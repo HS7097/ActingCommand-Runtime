@@ -4386,3 +4386,13 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_realtime_resume_first::resume_first_m1_the_four_presses_take_resume_first_and_run_ms",
 ]
 incident = ["REALTIME-RESUME-FIRST"]
+
+# gate_frames_answer (since 0.12.197; apps/actinglab-mcp/MANUAL.md, section 5): the row frames served by its own code on the runtime client's scripted Runtime, without a budget as the command line serves it and within the MCP server's: two frames of eighteen ledger records each, whose records alone are past the limit, answer every frame on both fronts, the records counted, what is left out named and the call that reads it, a tool the server offers, no file written (a1); the most frames one call takes are all in the command line's answer, and through the server written whole to the export directory, the answer answer_exported with the frames counted in their place, no error and within the limit (a2); where the file cannot be written the answer is still no error, material_export_failed its one warning, the frames counted and the call that reads their records named (a3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_frames_answer::frames_a1_two_frames_answer_whole_with_their_records_counted",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_frames_answer::frames_a2_the_most_frames_are_written_whole_and_counted",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_frames_answer::frames_a3_a_file_that_cannot_be_written_refuses_no_frames",
+]
+incident = ["two frames taken and stored, their answer refused output_budget_exceeded"]

@@ -468,8 +468,8 @@
         {"name": "count", "form": "option", "type": "integer", "required": false, "note": "CLI short form -n"},
         {"name": "interval", "form": "option", "type": "duration", "required": false}
       ],
-      "help": "Captures a short sequence of frames of one instance through the Runtime, read only.",
-      "output": "a frame sequence",
+      "help": "Captures a short sequence of frames of one instance, read only, and answers each frame's stored file, time and size, the ledger records only counted.",
+      "output": "the receipt, which holds every frame of the sequence, and the count of the request's ledger records",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
@@ -478,7 +478,7 @@
       "source": ["actinglab stream", "actinglab session stream"],
       "slice": "LAB-1b",
       "status": "planned",
-      "notes": "LAB-1b moved its code into lab-ops: `frames` (the capture of actingctl stream and its defaults); LAB-2: requests add Status, the read that resolves <inst>"
+      "notes": "LAB-1b moved its code into lab-ops: `frames` (the capture of actingctl stream and its defaults); LAB-2: requests add Status, the read that resolves <inst>; since 0.12.197 the answer is {receipt, events_total, truncated, rest}: the frames are receipt.result.sequence.observations, in order, each with its size, its verdict and its artifact (object_key the stored file, created_at_unix_ms the time); the request's ledger records (events before) are counted in events_total, and rest names the call of the row events that reads them; through MCP an answer past the budget is written whole to the export directory and answers export and the warning answer_exported, its frames counted as observations_total in their place and named in truncated"
     },
     {
       "name": "discover",
