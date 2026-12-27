@@ -5,7 +5,8 @@
 //!
 //! - `pipe`: the control channel, a named pipe the current user alone can open, one for each port a
 //!   gate stands on. Whoever holds its name is the gate of that port, so there is never a second one.
-//! - `words`: what is said over it, a line of JSON each way.
+//! - `words`: what is said over it, a line of JSON each way; `asked`: a gate as the Runtime's host asks
+//!   the one it keeps. These two and the codes are on every platform, since the host is.
 //! - `start`: what a gate of an installation is started with, and its start; and which adb an
 //!   installation has, by which the gate tells another one's.
 //! - `keep`: whether the gate that stands is the installation's, and what is done where it is not. The
@@ -14,19 +15,32 @@
 //! **Nothing here does anything while the adb server is on adb's own port**, the default of
 //! `adb_gate.server_port`: there is no gate then, none is asked for and none is started.
 
-#![cfg(windows)]
-
+mod asked;
 pub mod codes;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod gate_adb_gate_keep;
+#[cfg(windows)]
 mod keep;
+#[cfg(windows)]
 mod owner;
+#[cfg(windows)]
 mod pipe;
+#[cfg(windows)]
 mod start;
 mod words;
 
-pub use codes::{AdbGateCode, AdbGateTrouble};
-pub use keep::{Gates, InstalledGates, Kept, keep, keep_with, look, stands_until_it_ends};
+pub use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules, is_adb};
+pub use asked::KeptGate;
+pub use codes::{AdbGateCode, AdbGateRefusal, AdbGateTrouble};
+#[cfg(windows)]
+pub use keep::{
+    Gates, InstalledGate, InstalledGates, Kept, RulesFor, keep, keep_with, look,
+    stands_until_it_ends,
+};
+#[cfg(windows)]
 pub use pipe::{Channel, Line, Unanswered};
+#[cfg(windows)]
 pub use start::{GateStart, LOG_FILE, installation_by_place, listed_adb};
-pub use words::{Answer, Ask, Closed, ClosedServer, Counted, Counts, Mode, Place, Status, Trouble};
+pub use words::{
+    Answer, Ask, Closed, ClosedServer, Counted, Counts, News, Place, Refused, Status, Trouble,
+};

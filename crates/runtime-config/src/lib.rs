@@ -37,7 +37,8 @@
 //!   [`install::settings`]); `host` (RB-2, Alice's ruling of 2026-10-29: the memory and I/O
 //!   priority actingd gives its own process at start); `adb_gate` (since 0.12.195: the port of the
 //!   adb server the Runtime and its programs use, read by the Lab and the deploy check from the
-//!   configuration document, [`adb_gate::server_port`]); `store_foreground` (STORE-FG-2: the store
+//!   configuration document, [`adb_gate::server_port`]; since 0.12.197: and the rules of the adb gate
+//!   before it, read by the watchdog there too, [`adb_gate::of_file`]); `store_foreground` (STORE-FG-2: the store
 //!   applications a store update package may tap in, only from the configuration file);
 //!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
 //!   each performance level allows them and the original tier's largest picture; S6: the stream
@@ -49,8 +50,8 @@
 //!   and [`ExternalRunners::recheck`]).
 //!
 //! - Workflow #429 R-4 (since 0.12.36): the settings' version ([`EffectiveConfig::version`]), the
-//!   token `ConfigureSettings.expected_version` compares, and the console's three tiers of the
-//!   keys ([`ui_tier()`]).
+//!   token `ConfigureSettings.expected_version` compares, and the console's tiers of the keys
+//!   ([`ui_tier()`]).
 //! - #402 HS-1 (since 0.12.39): each instance's `touch_backend` and `capture_backend` rows, read
 //!   only until HS-2, and their whole-instance check, whose backends of each kind of device the
 //!   caller fills in ([`CheckContext::with_backends`], [`BackendKindRules`]).
@@ -75,7 +76,8 @@
 
 // ACT-1, ACT-2 (Workflow #407): `execution.action_gap.*`, how a step goes on after its input.
 pub mod action_gap;
-// Since 0.12.195: `adb_gate.*`, the adb server the Runtime and its programs use.
+// Since 0.12.195: `adb_gate.*`, the adb server the Runtime and its programs use, and since 0.12.197
+// what the gate before it judges by.
 pub mod adb_gate;
 // Workflow #432 AGT-1a: `agent_wake.*`, whole or absent; no section, no keys and no rows.
 pub mod agent_wake;

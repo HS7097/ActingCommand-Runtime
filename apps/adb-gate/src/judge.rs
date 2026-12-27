@@ -8,9 +8,12 @@
 //! passes may ask everything, and any other nothing: refused under `enforce`, let through and
 //! counted as one that would be refused under `observe`, let through without a look under `off`.
 
-use crate::peer::{Connection, Known, Machine, Peer, Standing, Untold, Unusable, tell, unusable};
+use crate::peer::{
+    Connection, Known, Machine, NamedProgram, Peer, Standing, Untold, Unusable, tell, unusable,
+};
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 pub(crate) use actingcommand_adb_gate_link::Mode;
+use actingcommand_adb_gate_link::{AdbGateRefusal, News, Rules};
 use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -36,15 +39,15 @@ pub(crate) enum Refusal {
 
 impl Refusal {
     /// The word it is handed on by.
-    pub(crate) const fn word(self) -> &'static str {
+    pub(crate) const fn word(self) -> AdbGateRefusal {
         match self {
-            Self::WholeServer => "whole_server",
-            Self::NoRequest => "no_request",
-            Self::OtherAdb => "other_adb",
-            Self::NoProtectedAdb(_) => "no_protected_adb",
-            Self::TheServer => "the_server",
-            Self::NotListed => "not_listed",
-            Self::Untold(_) => "untold",
+            Self::WholeServer => AdbGateRefusal::WholeServer,
+            Self::NoRequest => AdbGateRefusal::NoRequest,
+            Self::OtherAdb => AdbGateRefusal::OtherAdb,
+            Self::NoProtectedAdb(_) => AdbGateRefusal::NoProtectedAdb,
+            Self::TheServer => AdbGateRefusal::TheServer,
+            Self::NotListed => AdbGateRefusal::NotListed,
+            Self::Untold(_) => AdbGateRefusal::Untold,
         }
     }
 }
@@ -139,8 +142,19 @@ impl Gate {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// From now on every request is judged by `mode`, those of the connections there are already
-    /// too.
+    /// From now on every request is judged by the mode of `rules`, those of the connections there are
+    /// already too, and whoever connects by its list. `false`, and nothing changes, where the list names
+    /// a program the gate could not tell.
+    pub(crate) fn judge_by(&self, rules: &Rules) -> bool {
+        let listed = rules.allow.iter().map(NamedProgram::listed);
+        let Some(listed) = listed.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        self.known.list(listed);
+        self.set_mode(rules.mode);
+        true
+    }
+
     pub(crate) fn set_mode(&self, mode: Mode) {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
     }
@@ -157,8 +171,24 @@ impl Gate {
     }
 
     /// The first refusal of every program for every reason so far.
+    #[cfg(test)]
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.records().refused()
+    }
+
+    /// Keeps what the gate itself did until it is recorded.
+    pub(crate) fn note(&self, news: News) {
+        self.records().note(news);
+    }
+
+    /// What waits to be recorded, the first refusals among it, and how much was lost.
+    pub(crate) fn news(&self) -> (Vec<News>, u64) {
+        self.records().news()
+    }
+
+    /// The first `news` of them are recorded, and that `lost` were lost.
+    pub(crate) fn recorded(&self, news: usize, lost: u64) {
+        self.records().recorded(news, lost);
     }
 
     fn records(&self) -> MutexGuard<'_, Records> {

@@ -130,6 +130,7 @@ mod gate_513_b1_4;
 // #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
 mod policy_cycle_line;
 
+use actingcommand_adb_gate_link::InstalledGate;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, Code, Detail, IoOp, Location, Outcome,
@@ -747,7 +748,7 @@ fn start_daemon(
         adb_requirement,
         emulator_autostart,
         process_priority: priorities,
-        adb_server_port,
+        adb_gate: gate_section,
         mismatched_handsets,
         device_bindings,
         device_groups,
@@ -766,7 +767,7 @@ fn start_daemon(
     // Since 0.12.195 (`contracts/runtime-config.md`, "The `adb_gate` section"): the adb server every
     // adb command of this process uses, named before any of them runs. It is a value of the device
     // layer and no variable of this process, whose environment other programs may inherit.
-    actingcommand_device::use_adb_server_port(adb_server_port);
+    actingcommand_device::use_adb_server_port(gate_section.server_port);
     // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): a private
     // row of another device system than its handset's configuration names binds nothing; that
     // handset alone starts unbound, and the start says so in one warning daemon line each, its
@@ -831,12 +832,19 @@ fn start_daemon(
     // Workflow #485 START-1: `actingd start_stages` counts `daemon_ms` from the process's start.
     let host = host.with_process_started_at(process_started_at);
     let state_root = host.state_root().to_path_buf();
+    // Since 0.12.197 (`contracts/runtime-config.md`, "What the Runtime records of the gate"): the host
+    // tells the gate the rules in effect and records what it says; without one it knows of none.
+    let install_root = adb_requirement.install_root();
+    let host = match adb_gate::kept_for(gate_section.server_port, install_root) {
+        Some(root) => host.with_adb_gate(Arc::new(InstalledGate::of(root))),
+        None => host,
+    };
     let host = adb_gate::start_host(
         host,
         // Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): before any device opens the
         // gate is looked after, on a thread of its own; nothing at all while the adb server is on
         // adb's own port.
-        || adb_gate::look_after(adb_server_port, adb_requirement.install_root()),
+        || adb_gate::look_after(&gate_section, install_root),
         // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
         // the vendor sink in the state root, where a vendor library's load points both standard
         // slots, and writes one line: whether this process's stdout and stderr are valid handles and
@@ -966,6 +974,8 @@ fn serve(host: RuntimeHost, policy: Option<PolicyBootstrap>) -> Result<(), Actin
         .map_err(ActingdError::runtime)
         .and_then(|_| write_autostart_reports(&host.emulator_autostart_reports()))
         .and_then(|()| host.start_emulator_watch().map_err(ActingdError::runtime))
+        // Since 0.12.197: and the watch of the adb gate, where there is to be one.
+        .and_then(|()| host.start_adb_gate_watch().map_err(ActingdError::runtime))
     {
         let recorded =
             error.record_lifecycle_failure(&host, RuntimeLifecycleFailureStage::PolicyBootstrap);

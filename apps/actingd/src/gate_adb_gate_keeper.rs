@@ -122,9 +122,12 @@ fn status() -> Status {
         server_port: 25_037,
         protected_adb: PathBuf::from("adb.exe"),
         protected_sha256: String::new(),
+        began_ms: 1,
         mode: Mode::Enforce,
+        allow: Vec::new(),
         stand: Place::Pending,
         server: Place::Pending,
+        server_started: false,
         closed: Closed::default(),
     }
 }

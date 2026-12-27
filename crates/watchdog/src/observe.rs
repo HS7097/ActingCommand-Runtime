@@ -23,6 +23,7 @@ use actingcommand_contract::{
 use actingcommand_lab_ops::front;
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientConfig};
+use actingcommand_runtime_config::adb_gate::AdbGateConfig;
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
@@ -77,8 +78,9 @@ pub struct Installation {
     /// #411 A66: the start window of the configuration (`watchdog.start_window_ms`).
     pub start_window_ms: u64,
     /// Since 0.12.196: the port of the adb server (`adb_gate.server_port`). A tick looks after the adb
-    /// gate while it is not adb's own.
-    pub adb_server_port: u16,
+    /// gate while it is not adb's own; since 0.12.197: and has it judge by the section's rules while no
+    /// Runtime runs, which tells it the ones in effect itself.
+    pub adb_gate: AdbGateConfig,
 }
 
 impl Installation {
@@ -108,11 +110,11 @@ impl Installation {
     }
 
     fn ab(root: PathBuf, selected: InstalledProcess) -> Result<Self, Outcome> {
-        let (state_root, start_window_ms, adb_server_port) = selected_configuration(&selected)?;
+        let (state_root, start_window_ms, adb_gate) = selected_configuration(&selected)?;
         Ok(Self {
             state_root,
             start_window_ms,
-            adb_server_port,
+            adb_gate,
             root_plain: plain_path(&root),
             config_plain: plain_path(&selected.config_path()),
             layout: Layout::Ab {
@@ -133,7 +135,7 @@ impl Installation {
         Ok(Self {
             state_root,
             start_window_ms,
-            adb_server_port: adb_server_port(&bytes, &config_plain)?,
+            adb_gate: adb_gate(&bytes, &config_plain)?,
             root_plain: plain_path(&root),
             config_plain,
             layout: Layout::Single,
@@ -241,17 +243,15 @@ fn root_config_bytes(path: &Path, config_plain: &Path) -> Result<Vec<u8>, Outcom
     Ok(bytes)
 }
 
-fn selected_configuration(selected: &InstalledProcess) -> Result<(PathBuf, u64, u16), Outcome> {
+fn selected_configuration(
+    selected: &InstalledProcess,
+) -> Result<(PathBuf, u64, AdbGateConfig), Outcome> {
     let config = plain_path(&selected.config_path());
     let bytes = selected
         .config_bytes()
         .map_err(|error| Outcome::new(error.code()))?;
     let (state_root, start_window_ms) = configured(&bytes, &config)?;
-    Ok((
-        state_root,
-        start_window_ms,
-        adb_server_port(&bytes, &config)?,
-    ))
+    Ok((state_root, start_window_ms, adb_gate(&bytes, &config)?))
 }
 
 /// A configuration's `state_root` and its start window in milliseconds: a document that is not
@@ -281,10 +281,11 @@ fn document_of(bytes: &[u8], config: &Path) -> Result<Value, Outcome> {
     })
 }
 
-/// Since 0.12.196: a configuration's `adb_gate.server_port`, else the defaults file's; a value that is
-/// no port is the configuration's own refusal, `config_value_invalid` with the key.
-fn adb_server_port(bytes: &[u8], config: &Path) -> Result<u16, Outcome> {
-    actingcommand_runtime_config::adb_gate::server_port(&document_of(bytes, config)?)
+/// Since 0.12.196: a configuration's `adb_gate` section, what it does not name the defaults file's; a
+/// value that is none of its key's is the configuration's own refusal, `config_value_invalid` with the
+/// key.
+fn adb_gate(bytes: &[u8], config: &Path) -> Result<AdbGateConfig, Outcome> {
+    actingcommand_runtime_config::adb_gate::of_file(&document_of(bytes, config)?)
         .map_err(|failure| failure.outcome())
 }
 

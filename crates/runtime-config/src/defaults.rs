@@ -122,7 +122,8 @@ pub struct DefaultsFile {
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.
     #[serde(default)]
     pub artifact_store: Option<ArtifactStoreFile>,
-    /// Since 0.12.195: adb's own server port, 5037.
+    /// Since 0.12.195: adb's own server port, 5037; since 0.12.197: a gate before another port refuses
+    /// who does not pass (`enforce`), and nobody is on its list (`[]`).
     #[serde(default)]
     pub adb_gate: Option<AdbGateFile>,
 }

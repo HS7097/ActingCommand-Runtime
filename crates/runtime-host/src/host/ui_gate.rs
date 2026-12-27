@@ -67,12 +67,13 @@ pub(crate) const fn ui_takes_kind(kind: RuntimeOperationKind) -> bool {
 
 /// Whether the `ui` channel may change the configuration key `key`, as `config.parameters` names
 /// it (§2.3 step 5): the key's console tier (`ui_tier`, a per-instance key by its member) is
-/// `daily` or `advanced`, and its key-table row is settable. Settable is the row's static
+/// `daily`, `advanced` or (since 0.12.197) `developer`, which the console shows by a declaration of its
+/// own that nothing here knows of, and its key-table row is settable. Settable is the row's static
 /// property, not whether the Runtime's state allows the change now: the checks behind the gate
 /// answer that with their own codes. A key the key table does not have has no tier: refused. A
 /// change that clears the key is judged as one that sets it.
 pub(crate) fn ui_may_set(key: &str) -> bool {
-    matches!(ui_tier(key), UiTier::Daily | UiTier::Advanced)
+    ui_tier(key) != UiTier::Hidden
         && find_row(key).is_some_and(|(row, _)| row.settable.is_settable())
 }
 

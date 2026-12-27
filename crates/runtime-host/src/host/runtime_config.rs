@@ -631,6 +631,9 @@ impl HostShared {
         let config_version = config.version();
         self.put_config_in_effect(config)
             .map_err(RequestFailure::poison_without_terminal)?;
+        // Since 0.12.197: the adb gate is told its rules at the next tick of its watch.
+        self.adb_gate
+            .settings_changed(settings.iter().map(|setting| setting.key.as_str()));
         // Workflow #387 D1c (§5.8): the next trigger, admission and renewal read the new values;
         // a ladder already admitted keeps its snapshot (§4.7).
         self.refresh_ladder_config()

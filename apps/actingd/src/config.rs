@@ -385,7 +385,8 @@ pub(super) struct ActingdConfigFile {
     #[serde(default)]
     host: Option<actingcommand_runtime_config::HostFile>,
     /// Since 0.12.195: the port of the adb server the Runtime and its programs use
-    /// (`adb_gate.server_port`), optional; the defaults file holds adb's own.
+    /// (`adb_gate.server_port`), optional; the defaults file holds adb's own. Since 0.12.197
+    /// (`actingd-config` revision 76): and what the gate before another port judges by.
     // Interface anchor `actingd-config` revision 72 (contracts/component-interfaces.md): a Runtime
     // before it refuses a file that names the section, because the file denies unknown members; a
     // file that does not name it keeps its revision.
@@ -1337,9 +1338,10 @@ pub(super) struct RuntimeAssembly {
     /// RB-2: the `host` section in effect, the memory and I/O priority the start gives its own
     /// process before the Runtime host starts (`crate::process_priority`).
     pub(super) process_priority: actingcommand_runtime_config::HostProcessConfig,
-    /// Since 0.12.195: `adb_gate.server_port` in effect, the adb server every adb command of the
-    /// process uses from its start on (`actingcommand_device::use_adb_server_port`).
-    pub(super) adb_server_port: u16,
+    /// Since 0.12.195: the `adb_gate` section of the file: its port is the adb server's every adb
+    /// command of the process uses from its start on (`actingcommand_device::use_adb_server_port`);
+    /// its rules (since 0.12.197) are the ones a gate the Runtime starts begins with.
+    pub(super) adb_gate: actingcommand_runtime_config::adb_gate::AdbGateConfig,
     /// Workflow #437 MAPP-1: the device groups the entries name, derived here and never stored;
     /// `host` holds their member → device key map, and `check-config` reports each entry's group.
     pub(super) device_groups: DeviceGroups,
@@ -2477,14 +2479,14 @@ impl ActingdConfigFile {
                     external_runners
                         .refuse_unknown_instances(configured_aliases.iter().map(String::as_str))?;
                     // What the start applies to its own process.
-                    let process = (effective.host_process()?, effective.adb_server_port()?);
+                    let process = (effective.host_process()?, effective.adb_gate()?);
                     Ok((process, agent_wake_row, external_runners))
                 })
                 .map_err(|failure| {
                     *refused = Some(failure.outcome());
                     failure.failure_code().code()
                 })?;
-        let (process_priority, adb_server_port) = process;
+        let (process_priority, adb_gate) = process;
         // Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): each external
         // runner's program and files read here once, each with the digest the section writes for
         // it (a digest is optional). Fix round 2 of the review: a file that is not there, cannot
@@ -2577,7 +2579,7 @@ impl ActingdConfigFile {
             acib_missing,
             emulator_autostart,
             process_priority,
-            adb_server_port,
+            adb_gate,
             device_groups,
             external_runners_unavailable,
             external_runners_unattached,

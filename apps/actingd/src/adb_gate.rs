@@ -11,13 +11,18 @@
 //! gate's, and looks again at once, not at the watchdog's next minute; a gate that ends again and again
 //! is started with growing rests between.
 //!
+//! A gate that is started begins with the configuration file's rules. The ones in effect, which an
+//! instruction may have changed, the host tells it within seconds, as it does the gate that stands
+//! already (`crates/runtime-host/src/host/adb_gate.rs`); nothing is told here.
+//!
 //! **While the adb server is on adb's own port, the default, there is no thread and nothing is done.**
 //! A Runtime that runs from no installation has no gate to start either.
 
 use crate::{daemon_lines, write_stderr};
-use actingcommand_adb_gate_link::{self as link, AdbGateTrouble, Kept, Trouble};
+use actingcommand_adb_gate_link::{self as link, AdbGateTrouble, Kept, RulesFor, Trouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_runtime_config::adb_gate::AdbGateConfig;
 use actingcommand_runtime_host::{
     ExecutionBackendProvider, ProviderStartup, RuntimeHost, RuntimeHostConfig, RuntimeHostResult,
 };
@@ -50,12 +55,18 @@ pub(crate) trait Upkeep {
 
 struct Installed {
     root: PathBuf,
-    server_port: u16,
+    gate: AdbGateConfig,
 }
 
 impl Upkeep for Installed {
     fn keep(&self) -> Kept {
-        link::keep(self.root.clone(), self.server_port)
+        let gate = &self.gate;
+        link::keep(
+            self.root.clone(),
+            gate.server_port,
+            &gate.rules,
+            RulesFor::AStart,
+        )
     }
 
     fn stands(&self) -> Duration {
@@ -99,15 +110,15 @@ pub(crate) fn kept_for(server_port: u16, install_root: Option<&Path>) -> Option<
     install_root.filter(|_| server_port != DEFAULT_ADB_SERVER_PORT)
 }
 
-/// Looks after the gate of the installation at `install_root`, whose adb server is on `server_port`,
-/// for as long as the process runs, where there is to be one ([`kept_for`]).
-pub(crate) fn look_after(server_port: u16, install_root: Option<&Path>) {
-    let Some(root) = kept_for(server_port, install_root) else {
+/// Looks after the gate of the installation at `install_root`, as the section `gate` of its
+/// configuration has it, for as long as the process runs, where there is to be one ([`kept_for`]).
+pub(crate) fn look_after(gate: &AdbGateConfig, install_root: Option<&Path>) {
+    let Some(root) = kept_for(gate.server_port, install_root) else {
         return;
     };
     let installed = Installed {
         root: root.to_owned(),
-        server_port,
+        gate: gate.clone(),
     };
     let started = thread::Builder::new()
         .name("adb-gate-keeper".to_owned())

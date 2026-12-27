@@ -5,13 +5,15 @@
 //! (`src/fake_adb.rs`): that the server the gate starts, and the gate's port, outlive it; that a later
 //! gate takes both on, though a client holds on to its connection or many have come and gone; whose
 //! server is ended on the gate's port and whose is not, and that there are never two of the gate's
-//! making; and what the control channel answers, the end of the gate by it among that. The ports are
+//! making; what the gate has to say of all that until it is recorded; and what the control channel
+//! answers, the end of the gate by it among that. The ports are
 //! free ones of the machine, never adb's own. No adb runs, and no device and no adb server is reached.
 
 #![cfg(windows)]
 
 use actingcommand_adb_gate_link::{
-    AdbGateTrouble, Answer, Ask, Counts, Line, Mode, Place, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, Line, Mode, News, Place,
+    Rules, Status, Trouble,
 };
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -293,6 +295,14 @@ fn status(port: u16) -> Option<Status> {
     }
 }
 
+fn counts(port: u16) -> Counts {
+    let mut line = channel(port).expect("the gate's channel");
+    match line.ask(Ask::Counts, Instant::now() + WAIT) {
+        Ok(Answer::Counts(counts)) => *counts,
+        answer => panic!("{answer:?}"),
+    }
+}
+
 /// `request` as adb sends it.
 fn framed(request: &str) -> Vec<u8> {
     format!("{:04x}{request}", request.len()).into_bytes()
@@ -339,6 +349,7 @@ fn the_server_and_the_port_outlive_the_gate_and_the_next_one_takes_them_on() {
     let behind = (adb.as_path(), server_port);
     let mut first = Gate::start(&bench, gate_program(), 0, behind, &["--mode", "off"]);
     let stood = first.once_it_stands();
+    assert!(stood.server_started);
     assert_eq!(
         bench.starts(),
         [format!(
@@ -350,15 +361,17 @@ fn the_server_and_the_port_outlive_the_gate_and_the_next_one_takes_them_on() {
     first.process.end();
     assert_eq!(answer(server_port, "host:version"), VERSION);
     let next = Gate::start(&bench, gate_program(), first.port, behind, &[]);
-    assert_eq!(next.once_it_stands().server, stood.server);
+    let stands = next.once_it_stands();
+    assert_eq!(stands.server, stood.server);
+    assert!(!stands.server_started);
     assert_eq!(bench.starts().len(), 1);
     drop(held);
 }
 
 // A later build takes the place of the gate that stands while a client of that one holds on to its
 // connection and never lets go: it has the port, judges by the mode the earlier one was told, and
-// takes on the same server; the earlier one ends and the client's connection with it. The same gate
-// started once more leaves the one that stands alone and ends.
+// takes on the same server; the earlier one ends and the client's connection with it, and the later one
+// has both to say. The same gate started once more leaves the one that stands alone and ends.
 #[test]
 fn a_later_gate_takes_the_port_from_one_whose_client_holds_on() {
     let bench = Bench::new();
@@ -377,6 +390,24 @@ fn a_later_gate_takes_the_port_from_one_whose_client_holds_on() {
     assert!(earlier.process.ended().success(), "{}", earlier.said());
     assert!(matches!(held.read(&mut [0; 1]), Ok(0) | Err(_)));
     assert_eq!(bench.starts().len(), 1);
+    let news = counts(later.port).news;
+    let [
+        News::Relieved { process_id, .. },
+        News::Server {
+            process_id: server,
+            started,
+            ..
+        },
+    ] = news.as_slice()
+    else {
+        panic!("{news:?}");
+    };
+    assert_eq!(*process_id, Some(stood.process_id));
+    let process_id = *server;
+    assert_eq!(
+        (Place::Held { process_id }, *started),
+        (stood.server, false)
+    );
 
     let mut again = Gate::start(&bench, &later_program, earlier.port, behind, &[]);
     assert!(again.process.ended().success(), "{}", again.said());
@@ -476,10 +507,13 @@ fn another_adbs_server_is_ended_on_the_port_and_nobody_elses() {
         let stands = gate.once_it_stands();
         beside.ended();
         assert_eq!(stands.closed.count, 1);
-        assert_eq!(
-            stands.closed.last.map(|server| server.process_id),
-            Some(beside.id())
-        );
+        let last = stands.closed.last.expect("the one that was ended");
+        assert_eq!(last.process_id, beside.id());
+        let ended = News::Closed {
+            server: last,
+            count: 1,
+        };
+        assert!(counts(gate.port).news.contains(&ended));
     }
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a program that is no adb");
@@ -674,8 +708,10 @@ fn a_gate_that_is_told_to_leave_ends_and_its_server_runs_on() {
     assert_eq!(bench.starts().len(), 1);
 }
 
-// Over the control channel: what was judged is read, the mode is set and goes from the next request on,
-// and what is no ask, or is one out of its turn, is answered as that and changes nothing.
+// Over the control channel: what was judged is read, and what is to be recorded until it is said to be;
+// the rules are set and go from the next request on, `off` still refusing what touches the whole server,
+// and are what the gate says it goes by; and what is no ask, one out of its turn, or a list the gate could
+// not go by is answered as that and changes nothing.
 #[test]
 fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     let bench = Bench::new();
@@ -686,34 +722,70 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
 
     let soon = || Instant::now() + WAIT;
     let mut line = channel(gate.port).expect("the gate's channel");
-    let mut counts = || match line.ask(Ask::Counts, soon()) {
-        Ok(Answer::Counts(counts)) => *counts,
-        answer => panic!("{answer:?}"),
-    };
-    let Counts { rows, refused, .. } = counts();
+    let Counts { rows, news, .. } = counts(gate.port);
     let this = std::env::current_exe().expect("this test program");
     let [row] = rows.as_slice() else {
         panic!("{rows:?}");
     };
     assert_eq!(
-        (row.refusal.as_deref(), row.passed, row.count),
-        (Some("not_listed"), false, 1)
+        (row.refusal, row.passed, row.count),
+        (Some(AdbGateRefusal::NotListed), false, 1)
     );
     assert_eq!(
         row.program.as_deref().and_then(Path::file_name),
         this.file_name()
     );
-    assert!(
-        refused.len() == 1 && refused[0].advice.is_some(),
-        "{refused:?}"
-    );
-
-    let mode = Mode::Observe;
-    let Ok(Answer::Status(told)) = line.ask(Ask::SetMode { mode }, soon()) else {
-        panic!("the mode is set");
+    let [News::Server { started: true, .. }, News::Refused(first)] = news.as_slice() else {
+        panic!("{news:?}");
     };
-    assert_eq!(told.mode, mode);
-    assert_eq!(answer(gate.port, "host:version"), VERSION);
+    assert_eq!(
+        (first.refusal, &first.program, &first.sha256),
+        (AdbGateRefusal::NotListed, &row.program, &row.sha256)
+    );
+    let recorded = Ask::Recorded { news: 2, lost: 0 };
+    assert!(matches!(line.ask(recorded, soon()), Ok(Answer::Status(_))));
+    assert!(counts(gate.port).news.is_empty());
+
+    for mode in [Mode::Observe, Mode::Off] {
+        let rules = Rules {
+            mode,
+            allow: Vec::new(),
+        };
+        let Ok(Answer::Status(told)) = line.ask(
+            Ask::JudgeBy {
+                rules: rules.clone(),
+            },
+            soon(),
+        ) else {
+            panic!("the rules are set");
+        };
+        assert_eq!(told.rules(), rules);
+        assert_eq!(answer(gate.port, "host:version"), VERSION);
+        assert!(
+            answer(gate.port, "host:kill").starts_with(b"FAIL"),
+            "{mode}"
+        );
+    }
+    let allow = vec![AllowedProgram {
+        program: row.program.clone().expect("this test program"),
+        sha256: row.sha256.clone().expect("its digest"),
+    }];
+    let listed = Rules {
+        mode: Mode::Enforce,
+        allow,
+    };
+    let mut not_told = listed.clone();
+    not_told.allow[0].program = "this.exe".into();
+    for (rules, understood) in [(listed, true), (not_told, false)] {
+        let told = line.ask(Ask::JudgeBy { rules }, soon());
+        assert_eq!(
+            matches!(told, Ok(Answer::Status(_))),
+            understood,
+            "{told:?}"
+        );
+        assert_eq!(told == Ok(Answer::NotUnderstood), !understood);
+        assert_eq!(answer(gate.port, "host:version"), VERSION);
+    }
 
     line.say(&"no ask").expect("the gate takes it");
     let answered = line.line(Some(soon())).expect("an answer").expect("a line");

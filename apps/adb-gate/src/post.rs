@@ -11,13 +11,13 @@
 
 use crate::connection;
 use crate::connections::Connections;
-use crate::judge::{Gate, Judgment};
+use crate::judge::{Gate, Judgment, Refusal};
 use crate::occupant::{Cleared, Closes, Occupant, clear, occupant, untold, withholds_a_server};
 use crate::peer::{self, Program, RunningProcess};
 use crate::record::Times;
 use crate::{listen, note, say, server};
 use actingcommand_adb_gate_link::{
-    AdbGateTrouble, Closed, ClosedServer, Counted, Counts, GateStart, Place, Status, Trouble,
+    AdbGateTrouble, Closed, ClosedServer, Counted, Counts, GateStart, News, Place, Status, Trouble,
 };
 use std::io;
 use std::net::TcpListener;
@@ -43,8 +43,10 @@ pub(crate) struct Post {
     connections: Arc<Connections>,
     /// What this gate is.
     start: GateStart,
-    /// Since when it runs, the beginning of the time of the servers it ended.
+    /// Since when it runs, the beginning of the time of the servers it ended, and that moment as it is
+    /// told.
     began: Instant,
+    began_ms: u64,
     /// Held while the port is taken or left, one of it at a time, with the servers ended to take it.
     turn: Mutex<Closes>,
     /// Whether an adb server is started where none is, held while one is started.
@@ -61,6 +63,8 @@ struct Now {
     server: Place,
     closed: Closed,
     server_started: Option<Instant>,
+    /// The process that had the server's port last as it should, and whether this gate started it.
+    held: Option<(u32, bool)>,
 }
 
 /// The thread that takes connections, which holds the listening socket.
@@ -99,6 +103,7 @@ fn os_number(error: &io::Error) -> Option<u32> {
 impl Post {
     pub(crate) fn new(gate: Arc<Gate>, start: GateStart) -> Self {
         Self {
+            began_ms: gate.now(),
             gate,
             connections: Arc::default(),
             start,
@@ -112,6 +117,7 @@ impl Post {
                 server: Place::Pending,
                 closed: Closed::default(),
                 server_started: None,
+                held: None,
             }),
         }
     }
@@ -186,13 +192,18 @@ impl Post {
             self.gate.port(),
             process.image.display()
         ));
-        let mut now = lock(&self.now);
-        now.closed.count += 1;
-        now.closed.last = Some(ClosedServer {
+        let server = ClosedServer {
             process_id,
             program: process.image.clone(),
             at_ms: self.gate.now(),
-        });
+        };
+        let count = {
+            let mut now = lock(&self.now);
+            now.closed.count += 1;
+            now.closed.last = Some(server.clone());
+            now.closed.count
+        };
+        self.gate.note(News::Closed { server, count });
     }
 
     fn stand(&self, listener: Result<TcpListener, Trouble>) {
@@ -284,6 +295,7 @@ impl Post {
     /// started where nobody listens; never a second one, one on the gate's own port counted, and none
     /// where another program listens.
     fn look_after_server(&self) {
+        let mut started = false;
         let place = match self.server() {
             Some(place) => place,
             None => {
@@ -310,6 +322,7 @@ impl Post {
                         }
                         now.server_started = Some(Instant::now());
                     }
+                    started = true;
                     self.start_server()
                 }
             }
@@ -317,6 +330,21 @@ impl Post {
         let mut now = lock(&self.now);
         if now.server == place {
             return;
+        }
+        // One that listens only after its start was given up is this gate's too.
+        started |= matches!(
+            &now.server,
+            Place::Trouble(trouble) if trouble.kind == AdbGateTrouble::ServerNotStarted
+        );
+        if let Place::Held { process_id } = place
+            && now.held.is_none_or(|(held, _)| held != process_id)
+        {
+            now.held = Some((process_id, started));
+            self.gate.note(News::Server {
+                process_id,
+                started,
+                at_ms: self.gate.now(),
+            });
         }
         let port = self.gate.server_port();
         match &place {
@@ -417,9 +445,15 @@ impl Post {
             server_port: self.start.server_port,
             protected_adb: self.start.protected_adb.clone(),
             protected_sha256: self.start.protected_sha256.clone(),
+            began_ms: self.began_ms,
             mode: self.gate.mode(),
+            allow: self.gate.known().allowed(),
             stand: now.stand.clone(),
             server: now.server.clone(),
+            server_started: matches!(
+                (&now.server, now.held),
+                (Place::Held { process_id }, Some((held, true))) if *process_id == held
+            ),
             closed: now.closed.clone(),
         }
     }
@@ -433,6 +467,7 @@ impl Post {
             last_ms: times.last_ms,
             ..Counted::default()
         };
+        let (news, news_lost) = self.gate.news();
         Counts {
             rows: self
                 .gate
@@ -445,10 +480,10 @@ impl Post {
                         Judgment::Refused(refusal) => (false, Some(refusal)),
                     };
                     Counted {
-                        class: Some(judged.class.as_str().to_owned()),
+                        class: Some(judged.class),
                         for_a_device: judged.for_a_device,
                         passed,
-                        refusal: refusal.map(|refusal| refusal.word().to_owned()),
+                        refusal: refusal.map(Refusal::word),
                         ..counted(judged.program, times)
                     }
                 })
@@ -457,24 +492,8 @@ impl Post {
                 .gate
                 .rest()
                 .map(|times| counted(Program::default(), times)),
-            refused: self
-                .gate
-                .refused()
-                .into_iter()
-                .map(|first| {
-                    let once = Times {
-                        count: 1,
-                        first_ms: first.at_ms,
-                        last_ms: first.at_ms,
-                    };
-                    Counted {
-                        class: Some(first.class.as_str().to_owned()),
-                        refusal: Some(first.refusal.word().to_owned()),
-                        advice: Some(first.advice),
-                        ..counted(first.program, once)
-                    }
-                })
-                .collect(),
+            news,
+            news_lost,
         }
     }
 }

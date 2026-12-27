@@ -12,47 +12,42 @@
 //!
 //! Pure: the text in, the class out. Not re-exported at the crate root.
 
-/// What one request asks of adb, whoever asks it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AdbRequestClass {
-    /// Asks the server about itself: its version, its features, its status.
-    Server,
-    /// Looks at the devices, at one device's state or at the port forwards.
-    Devices,
-    /// Chooses the device of the next request on the same connection.
-    Choice,
-    /// A service of the chosen device: a shell, a file transfer, a port of the device.
-    DeviceService,
-    /// Restarts the chosen device or its adb in another mode: `root`, `tcpip`, `reboot`.
-    DeviceMode,
-    /// Makes, ends or renews the connection of one device.
-    Connection,
-    /// Makes or removes one port forward.
-    Forward,
-    /// Touches the server every device is reached through: ends it, clears every device's port
-    /// forwards or connections at once, or names the server's own port as an end of a forward.
-    WholeServer,
-    /// An emulator says that it started.
-    EmulatorReport,
-    /// A request to the server that is none of these.
-    Unrecognised,
-}
-
-impl AdbRequestClass {
-    /// The word the class is written by.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Server => "asks_the_server",
-            Self::Devices => "looks_at_devices",
-            Self::Choice => "chooses_a_device",
-            Self::DeviceService => "device_service",
-            Self::DeviceMode => "device_mode",
-            Self::Connection => "device_connection",
-            Self::Forward => "port_forward",
-            Self::WholeServer => "whole_server",
-            Self::EmulatorReport => "emulator_report",
-            Self::Unrecognised => "unrecognised",
-        }
+crate::outcome_vocabulary! {
+    /// What one request asks of adb, whoever asks it (vocabulary `adb_request`), which is also how
+    /// the gate hands it on over its control channel.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    pub enum AdbRequestClass: "adb_request" {
+        /// Asks the server about itself: its version, its features, its status.
+        #[serde(rename = "asks_the_server")]
+        Server => "asks_the_server",
+        /// Looks at the devices, at one device's state or at the port forwards.
+        #[serde(rename = "looks_at_devices")]
+        Devices => "looks_at_devices",
+        /// Chooses the device of the next request on the same connection.
+        #[serde(rename = "chooses_a_device")]
+        Choice => "chooses_a_device",
+        /// A service of the chosen device: a shell, a file transfer, a port of the device.
+        #[serde(rename = "device_service")]
+        DeviceService => "device_service",
+        /// Restarts the chosen device or its adb in another mode: `root`, `tcpip`, `reboot`.
+        #[serde(rename = "device_mode")]
+        DeviceMode => "device_mode",
+        /// Makes, ends or renews the connection of one device.
+        #[serde(rename = "device_connection")]
+        Connection => "device_connection",
+        /// Makes or removes one port forward.
+        #[serde(rename = "port_forward")]
+        Forward => "port_forward",
+        /// Touches the server every device is reached through: ends it, clears every device's port
+        /// forwards or connections at once, or names the server's own port as an end of a forward.
+        #[serde(rename = "whole_server")]
+        WholeServer => "whole_server",
+        /// An emulator says that it started.
+        #[serde(rename = "emulator_report")]
+        EmulatorReport => "emulator_report",
+        /// A request to the server that is none of these.
+        #[serde(rename = "unrecognised")]
+        Unrecognised => "unrecognised",
     }
 }
 

@@ -9,10 +9,12 @@
 //! it, a first refusal that is new to a full table is not said, and that a table is full is said once.
 //!
 //! Nothing here is written anywhere: a gate that ends loses it. Who asks over the control channel is
-//! given it (`control.rs`).
+//! given it (`control.rs`). The Runtime asks for it to record it: the first refusals and what the gate
+//! itself did wait for that in a row, the news, each until it is told that it is recorded.
 
 use crate::judge::{Judgment, Refusal};
 use crate::peer::Program;
+use actingcommand_adb_gate_link::{News, Refused};
 use actingcommand_contract::adb_request::AdbRequestClass;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -56,6 +58,18 @@ pub(crate) struct FirstRefusal {
     pub(crate) refusal: Refusal,
     pub(crate) at_ms: u64,
     pub(crate) advice: String,
+}
+
+impl FirstRefusal {
+    fn news(&self) -> News {
+        News::Refused(Refused {
+            program: self.program.path.clone(),
+            sha256: self.program.digest.map(|digest| digest.to_string()),
+            class: self.class,
+            refusal: self.refusal.word(),
+            at_ms: self.at_ms,
+        })
+    }
 }
 
 impl fmt::Display for FirstRefusal {
@@ -115,6 +129,10 @@ pub(crate) struct Records {
     refused: BTreeMap<(Program, Refusal), FirstRefusal>,
     /// Whether a first refusal found no place in `refused`.
     refusals_full: bool,
+    /// What waits to be recorded, the first come first; at most [`KEPT`].
+    news: Vec<News>,
+    /// How much more there was that found no place in `news`.
+    news_lost: u64,
 }
 
 impl Records {
@@ -152,6 +170,7 @@ impl Records {
             Entry::Occupied(_) => None,
             Entry::Vacant(place) if has_place => {
                 place.insert(refused.clone());
+                self.note(refused.news());
                 Some(Said::Refused(refused))
             }
             Entry::Vacant(_) => {
@@ -159,6 +178,27 @@ impl Records {
                 (!known).then_some(Said::RefusalsFull)
             }
         }
+    }
+
+    /// Keeps `news` until it is recorded. What is new to a full row of them is counted alone: the ones
+    /// there are first to be recorded, and which they are does not change meanwhile.
+    pub(crate) fn note(&mut self, news: News) {
+        if self.news.len() < KEPT {
+            self.news.push(news);
+        } else {
+            self.news_lost += 1;
+        }
+    }
+
+    /// What waits to be recorded, and how much was lost.
+    pub(crate) fn news(&self) -> (Vec<News>, u64) {
+        (self.news.clone(), self.news_lost)
+    }
+
+    /// The first `recorded` of the news are recorded, and that `lost` were lost.
+    pub(crate) fn recorded(&mut self, recorded: usize, lost: u64) {
+        self.news.drain(..recorded.min(self.news.len()));
+        self.news_lost = self.news_lost.saturating_sub(lost);
     }
 
     /// Every row counted so far.
@@ -175,6 +215,7 @@ impl Records {
     }
 
     /// The first refusal of every program for every reason so far.
+    #[cfg(test)]
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.refused.values().cloned().collect()
     }

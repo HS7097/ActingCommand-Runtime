@@ -246,7 +246,8 @@ impl Line {
 mod tests {
     use super::{Channel, Line, Unanswered};
     use crate::owner::CurrentUser;
-    use crate::words::{Answer, Ask, Mode};
+    use crate::words::{Answer, Ask};
+    use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
     use std::io::ErrorKind;
     use std::net::TcpListener;
     use std::os::windows::io::AsRawHandle;
@@ -276,6 +277,15 @@ mod tests {
     // and nobody holds the channel.
     #[test]
     fn a_channel_has_one_gate_and_answers_line_by_line() {
+        let ask = || Ask::JudgeBy {
+            rules: Rules {
+                mode: Mode::Observe,
+                allow: vec![AllowedProgram {
+                    program: "C:/apps/speaker.exe".into(),
+                    sha256: "ab".repeat(32),
+                }],
+            },
+        };
         let (_held, port) = port();
         assert_eq!(Line::open(port, soon()).err(), Some(Unanswered::Nobody));
         let mut channel = Channel::take(port).expect("the channel");
@@ -286,21 +296,13 @@ mod tests {
         let gate = thread::spawn(move || {
             let mut line = channel.accept().expect("a client");
             let asked = line.line(None).expect("a line").expect("an ask");
-            assert_eq!(
-                serde_json::from_str::<Ask>(&asked).expect("an ask"),
-                Ask::SetMode {
-                    mode: Mode::Observe
-                }
-            );
+            assert_eq!(serde_json::from_str::<Ask>(&asked).expect("an ask"), ask());
             line.say(&Answer::Busy).expect("the client takes it");
             assert_eq!(line.line(Some(soon())).expect("text").as_deref(), Some("?"));
             line.say(&"no answer").expect("the client takes it");
         });
         let mut line = Line::open(port, soon()).expect("the gate's channel");
-        let ask = Ask::SetMode {
-            mode: Mode::Observe,
-        };
-        assert_eq!(line.ask(ask, soon()), Ok(Answer::Busy));
+        assert_eq!(line.ask(ask(), soon()), Ok(Answer::Busy));
         assert_eq!(
             line.line(Some(Instant::now()))
                 .err()

@@ -13,15 +13,21 @@
 //!
 //! The gate of another installation of this machine is left alone: two that replaced each other in
 //! turn would cut every connection each time.
+//!
+//! A gate keeps nothing across its end, so it is started with the rules it judges by, the configuration
+//! file's. One that stands is told them too while no Runtime runs ([`RulesFor`]); a Runtime tells it the
+//! ones in effect itself (`crates/runtime-host/src/host/adb_gate.rs`), over [`InstalledGate`].
 
+use crate::asked::KeptGate;
 use crate::codes::{AdbGateCode, AdbGateTrouble};
 use crate::pipe::{Line, Unanswered};
-use crate::start::GateStart;
+use crate::start::{GateStart, same_place};
 use crate::words::{Answer, Ask, Place, Status, Trouble};
-use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
+use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_runtime_config::adb_gate::Rules;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,8 +43,10 @@ pub trait Gates {
     fn status(&self, port: u16) -> Result<Status, Unanswered>;
     /// What the installation's gate is started with.
     fn wanted(&self, server_port: u16) -> Result<GateStart, Trouble>;
-    /// Starts it; its process id.
-    fn start(&self, gate: &GateStart) -> io::Result<u32>;
+    /// Starts it with `rules`; its process id.
+    fn start(&self, gate: &GateStart, rules: &Rules) -> io::Result<u32>;
+    /// Has the gate that stands judge by `rules`; how it stands then.
+    fn tell(&self, rules: &Rules) -> Result<Status, Unanswered>;
     /// The gate on the port of `gate` once it is that one, or the last answer there was in the time a
     /// start has.
     fn status_once(&self, gate: &GateStart) -> Result<Status, Unanswered>;
@@ -47,21 +55,35 @@ pub trait Gates {
 /// The gates of this machine, for the installation at this root.
 pub struct InstalledGates(pub PathBuf);
 
+/// The answer of the gate on `port` to `ask`, on a line of its own.
+fn answer(port: u16, ask: Ask) -> Result<Answer, Unanswered> {
+    let until = Instant::now() + ANSWER;
+    Line::open(port, until)?.ask(ask, until)
+}
+
+fn status_answered(port: u16, ask: Ask) -> Result<Status, Unanswered> {
+    match answer(port, ask)? {
+        Answer::Status(status) => Ok(*status),
+        _ => Err(Unanswered::Garbled),
+    }
+}
+
 impl Gates for InstalledGates {
     fn status(&self, port: u16) -> Result<Status, Unanswered> {
-        let until = Instant::now() + ANSWER;
-        match Line::open(port, until)?.ask(Ask::Status, until)? {
-            Answer::Status(status) => Ok(*status),
-            _ => Err(Unanswered::Garbled),
-        }
+        status_answered(port, Ask::Status)
+    }
+
+    fn tell(&self, rules: &Rules) -> Result<Status, Unanswered> {
+        let rules = rules.clone();
+        status_answered(DEFAULT_ADB_SERVER_PORT, Ask::JudgeBy { rules })
     }
 
     fn wanted(&self, server_port: u16) -> Result<GateStart, Trouble> {
         GateStart::of(&self.0, server_port)
     }
 
-    fn start(&self, gate: &GateStart) -> io::Result<u32> {
-        gate.start(&self.0)
+    fn start(&self, gate: &GateStart, rules: &Rules) -> io::Result<u32> {
+        gate.start(&self.0, rules)
     }
 
     fn status_once(&self, gate: &GateStart) -> Result<Status, Unanswered> {
@@ -74,6 +96,60 @@ impl Gates for InstalledGates {
             }
         }
     }
+}
+
+/// The gate on adb's own port, where it is the one of the installation it is made for.
+pub struct InstalledGate {
+    program: PathBuf,
+}
+
+impl InstalledGate {
+    /// The gate of the installation at `install_root`.
+    pub fn of(install_root: &Path) -> Self {
+        Self {
+            program: install_root.join("tools").join(ADB_GATE_FILE),
+        }
+    }
+}
+
+impl KeptGate for InstalledGate {
+    fn ask(&self, ask: Ask) -> Result<Answer, Trouble> {
+        // Whose gate it is comes first: nothing is told to another installation's.
+        let status = status_answered(DEFAULT_ADB_SERVER_PORT, Ask::Status).map_err(untold)?;
+        if !same_place(&self.program, &status.program) {
+            return Err(of_another_installation(&status));
+        }
+        if ask == Ask::Status {
+            return Ok(Answer::Status(Box::new(status)));
+        }
+        answer(DEFAULT_ADB_SERVER_PORT, ask).map_err(untold)
+    }
+}
+
+/// What it means that the gate gave no answer.
+fn untold(why: Unanswered) -> Trouble {
+    match why {
+        Unanswered::Nobody => Trouble::of(AdbGateTrouble::Absent),
+        Unanswered::Refused(os_error) => {
+            Trouble::of(AdbGateTrouble::ChannelRefused).with_os_error(Some(os_error))
+        }
+        Unanswered::Silent | Unanswered::Garbled => Trouble::of(AdbGateTrouble::Silent),
+    }
+}
+
+fn of_another_installation(status: &Status) -> Trouble {
+    Trouble::of(AdbGateTrouble::OtherInstallation)
+        .with_process(status.process_id)
+        .with_program(&status.program)
+}
+
+/// Which gate the rules given to [`keep`] are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RulesFor {
+    /// One that is started alone: a Runtime runs and tells the one that stands what is in effect.
+    AStart,
+    /// The one that stands too: no Runtime runs, and the configuration file is all there is.
+    WhoeverStands,
 }
 
 /// How the gate stands once it was looked after.
@@ -108,6 +184,24 @@ impl Kept {
         status.closed.outcome(status.port)
     }
 
+    /// This gate once it judges by `rules`, told them where it goes by others.
+    fn judging_by(self, gates: &dyn Gates, rules: &Rules) -> Self {
+        if self
+            .status
+            .as_ref()
+            .is_none_or(|status| status.rules() == *rules)
+        {
+            return self;
+        }
+        match gates.tell(rules) {
+            Ok(status) => Self {
+                status: Some(status),
+                ..self
+            },
+            Err(why) => self.but(&untold(why)),
+        }
+    }
+
     /// Says `trouble` before anything else.
     fn but(mut self, trouble: &Trouble) -> Self {
         self.said.insert(0, trouble.not_standing());
@@ -115,21 +209,21 @@ impl Kept {
     }
 }
 
-/// Keeps the gate of the installation at `install_root`, whose adb server is on `server_port`. On adb's
-/// own port there is none: nothing is asked, read or started.
-pub fn keep(install_root: PathBuf, server_port: u16) -> Kept {
-    keep_with(&InstalledGates(install_root), server_port)
+/// Keeps the gate of the installation at `install_root`, whose adb server is on `server_port`, and has
+/// the one `rules_for` names judge by `rules`. On adb's own port there is none: nothing is asked, read
+/// or started.
+pub fn keep(install_root: PathBuf, server_port: u16, rules: &Rules, rules_for: RulesFor) -> Kept {
+    keep_with(&InstalledGates(install_root), server_port, rules, rules_for)
 }
 
 /// [`keep`] on `gates`.
-pub fn keep_with(gates: &dyn Gates, server_port: u16) -> Kept {
+pub fn keep_with(gates: &dyn Gates, server_port: u16, rules: &Rules, rules_for: RulesFor) -> Kept {
     if server_port == DEFAULT_ADB_SERVER_PORT {
         return Kept::default();
     }
     let answered = gates.status(DEFAULT_ADB_SERVER_PORT);
-    if let Err(Unanswered::Refused(os_error)) = answered {
-        return Kept::default()
-            .but(&Trouble::of(AdbGateTrouble::ChannelRefused).with_os_error(Some(os_error)));
+    if let Err(refused @ Unanswered::Refused(_)) = answered {
+        return Kept::default().but(&untold(refused));
     }
     let there = answered.map_or_else(|_| Kept::default(), Kept::standing);
     let wanted = match gates.wanted(server_port) {
@@ -139,16 +233,17 @@ pub fn keep_with(gates: &dyn Gates, server_port: u16) -> Kept {
     };
     if let Some(status) = &there.status {
         if wanted.is(status) {
-            return there;
+            return match rules_for {
+                RulesFor::AStart => there,
+                RulesFor::WhoeverStands => there.judging_by(gates, rules),
+            };
         }
         if !wanted.is_of_the_installation_of(status) {
-            let other = Trouble::of(AdbGateTrouble::OtherInstallation)
-                .with_process(status.process_id)
-                .with_program(&status.program);
+            let other = of_another_installation(status);
             return there.but(&other);
         }
     }
-    let started = match gates.start(&wanted) {
+    let started = match gates.start(&wanted, rules) {
         Ok(started) => started,
         Err(error) => {
             let refused = Trouble::of(AdbGateTrouble::StartRefused)
@@ -195,12 +290,7 @@ pub fn look(install_root: PathBuf, server_port: u16) -> Kept {
     }
     match InstalledGates(install_root).status(DEFAULT_ADB_SERVER_PORT) {
         Ok(status) => Kept::standing(status),
-        Err(Unanswered::Nobody) => Kept::default().but(&Trouble::of(AdbGateTrouble::Absent)),
-        Err(Unanswered::Refused(os_error)) => Kept::default()
-            .but(&Trouble::of(AdbGateTrouble::ChannelRefused).with_os_error(Some(os_error))),
-        Err(Unanswered::Silent | Unanswered::Garbled) => {
-            Kept::default().but(&Trouble::of(AdbGateTrouble::Silent))
-        }
+        Err(why) => Kept::default().but(&untold(why)),
     }
 }
 

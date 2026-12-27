@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The outcome codes of keeping the adb gate, listed in the fragment
+//! The outcome codes of the adb gate and of keeping it, listed in the fragment
 //! `contracts/outcome-codes/adb-gate-link.json`; the outcome guard (G1) checks both directions. The
-//! watchdog writes them in its log and the Runtime in its daemon's log.
+//! watchdog writes them in its log, the Runtime in its daemon's log and, since 0.12.197, in the ledger.
 
 actingcommand_contract::outcome_codes! {
     /// What became of the gate.
@@ -17,6 +17,46 @@ actingcommand_contract::outcome_codes! {
         /// The gate ended an adb server that was not the real one to have adb's own port (`pid`,
         /// `program`, `adb_port`, `at_unix_ms`; `count`, how many it ended since it was started).
         AdbGateServerClosed => "adb_gate_server_closed": warning / none,
+        /// The gate refused a program for a reason it had not refused it for (`adb_gate_refusal`,
+        /// `adb_request`, `adb_path` the protected adb, `at_unix_ms`; `program` and `actual_sha256`
+        /// where they could be told).
+        AdbGateProgramRefused => "adb_gate_program_refused": warning / none,
+        /// Refusals of one program for one reason, counted since the gate began (`count`, the last
+        /// `at_unix_ms`; `adb_gate_refusal`, and `program` where it could be told); without a reason,
+        /// those of the programs that have no record of their own.
+        AdbGateRefusalsCounted => "adb_gate_refusals_counted": info / none,
+        /// The same of a program the gate let through because its mode only observes.
+        AdbGateRefusalsObserved => "adb_gate_refusals_observed": info / none,
+        /// The gate had the real adb server started (`pid`, `adb_port`, `at_unix_ms`).
+        AdbGateServerStarted => "adb_gate_server_started": info / none,
+        /// The gate found the real adb server there and took it on (`pid`, `adb_port`, `at_unix_ms`).
+        AdbGateServerTakenOn => "adb_gate_server_taken_on": info / none,
+        /// A gate took an earlier one's place (`pid`, `at_unix_ms`; `replaced_pid` the earlier one).
+        AdbGateRelieved => "adb_gate_relieved": info / none,
+        /// The gate had no room to keep `count` of what it did or first refused until it was recorded.
+        AdbGateNewsLost => "adb_gate_news_lost": warning / none,
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Why the gate refuses a request, or would (vocabulary `adb_gate_refusal`).
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum AdbGateRefusal: "adb_gate_refusal" {
+        /// It touches the server every device is reached through, which nobody may.
+        WholeServer => "whole_server",
+        /// It is no request of adb's protocol.
+        NoRequest => "no_request",
+        /// An adb that is not the protected one asks.
+        OtherAdb => "other_adb",
+        /// An adb asks while none passes, for what is wrong with the protected one's file.
+        NoProtectedAdb => "no_protected_adb",
+        /// The adb server itself asks, for a device with a way back to the gate.
+        TheServer => "the_server",
+        /// A program that is no adb asks and is not on the list.
+        NotListed => "not_listed",
+        /// Nobody can say which program asks.
+        Untold => "untold",
     }
 }
 

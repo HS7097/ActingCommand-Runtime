@@ -12,6 +12,7 @@ use crate::words::{Status, Trouble};
 use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
 use actingcommand_contract::process_start::process_start_lock;
 use actingcommand_contract::{INSTALL_ROOT_ENV, INSTALL_SELECTION_ENV};
+use actingcommand_runtime_config::adb_gate::Rules;
 use actingcommand_runtime_config::{listed_sha256, listed_tool};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -35,7 +36,8 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
-/// Everything the gate of an installation is started with.
+/// Which gate the one of an installation is: everything it is started with but what it judges by
+/// ([`Rules`]), which it is told anew while it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateStart {
     pub program: PathBuf,
@@ -89,26 +91,34 @@ impl GateStart {
         same_place(&self.program, &status.program)
     }
 
-    /// The gate's options.
-    fn arguments(&self) -> Vec<OsString> {
+    /// The gate's options, `rules` the ones it begins with.
+    pub(crate) fn arguments(&self, rules: &Rules) -> Vec<OsString> {
+        let allow = rules.allow.iter().map(|allowed| {
+            let mut value = OsString::from(format!("{}=", allowed.sha256));
+            value.push(&allowed.program);
+            ("--allow", value)
+        });
         [
             ("--port", self.port.to_string().into()),
             ("--server-port", self.server_port.to_string().into()),
             ("--protected-adb", self.protected_adb.clone().into()),
             ("--protected-sha256", self.protected_sha256.clone().into()),
+            ("--mode", rules.mode.word().into()),
         ]
         .into_iter()
+        .chain(allow)
         .flat_map(|(option, value): (&str, OsString)| [option.into(), value])
         .collect()
     }
 
-    /// Starts the gate, whose log is in the watchdog's folder of `install_root`; its process id.
-    pub(crate) fn start(&self, install_root: &Path) -> io::Result<u32> {
+    /// Starts the gate with `rules`, its log in the watchdog's folder of `install_root`; its process
+    /// id.
+    pub(crate) fn start(&self, install_root: &Path, rules: &Rules) -> io::Result<u32> {
         let install_root = plain(install_root);
         let log = open_log(&install_root)?;
         let mut command = Command::new(&self.program);
         command
-            .args(self.arguments())
+            .args(self.arguments(rules))
             .current_dir(&install_root)
             .env_remove(INSTALL_ROOT_ENV)
             .env_remove(INSTALL_SELECTION_ENV)
@@ -164,7 +174,7 @@ pub fn listed_adb(install_root: &Path) -> Option<String> {
 
 /// Whether two paths lead to one place. The file there may be another one by now, or gone while it is
 /// being replaced; two paths that lead nowhere are compared as they are written.
-fn same_place(one: &Path, other: &Path) -> bool {
+pub(crate) fn same_place(one: &Path, other: &Path) -> bool {
     match (fs::canonicalize(one), fs::canonicalize(other)) {
         (Ok(one), Ok(other)) => one == other,
         _ => plain(one)

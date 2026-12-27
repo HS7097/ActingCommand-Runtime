@@ -153,6 +153,9 @@ const STARTUP_PACKAGE_CONNECTION_VALUE: u64 = u64::MAX - 2;
 /// Fixed connection of the dedicated preparation lease (Workflow #317 sc3).
 const CONNECTION_PREPARATION_CONNECTION_VALUE: u64 = u64::MAX - 3;
 
+// Since 0.12.197: the watch of the adb gate the Runtime keeps, which tells it its rules and records what
+// it did and refused.
+mod adb_gate;
 // Workflow #432 AGT-1b: the worker of the Runtime's messages to registered channels.
 mod agent_wake;
 // Workflow #432 AGT-2: the records the tap's tests commit.
@@ -735,6 +738,9 @@ pub struct RuntimeHostConfig {
     /// #411 A51: where the host hands outcomes for the daemon's log at once: the first fatal
     /// condition it latches, and a background step a ledger read skipped.
     daemon_reporter: Option<Arc<dyn RuntimeDaemonReporter>>,
+    /// Since 0.12.197: the adb gate the Runtime keeps, which the host tells its rules and whose
+    /// doings it records; none while the adb server is on adb's own port.
+    adb_gate: Option<Arc<dyn actingcommand_adb_gate_link::KeptGate>>,
     /// #411 A51: how long a caller waits for one ledger writer reply, when not the ledger's
     /// default; only a test sets it.
     ledger_reply_timeout: Option<Duration>,
@@ -909,6 +915,7 @@ impl RuntimeHostConfig {
             ledger_failure_sink: None,
             runtime_commit: None,
             daemon_reporter: None,
+            adb_gate: None,
             ledger_reply_timeout: None,
             process_started_at: None,
             #[cfg(test)]
@@ -1557,6 +1564,13 @@ impl RuntimeHostConfig {
     /// latches, and each background step a ledger read skipped, for the daemon's log.
     pub fn with_daemon_reporter(mut self, reporter: Arc<dyn RuntimeDaemonReporter>) -> Self {
         self.daemon_reporter = Some(reporter);
+        self
+    }
+
+    /// Since 0.12.197 (`contracts/runtime-config.md`, "What the Runtime records of the gate"): the adb
+    /// gate the Runtime keeps, watched once [`RuntimeHost::start_adb_gate_watch`] is called.
+    pub fn with_adb_gate(mut self, gate: Arc<dyn actingcommand_adb_gate_link::KeptGate>) -> Self {
+        self.adb_gate = Some(gate);
         self
     }
 
@@ -2613,6 +2627,7 @@ impl RuntimeHost {
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
             emulator_host_kept: Mutex::new(None),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
+            adb_gate: adb_gate::AdbGateWatch::new(config.adb_gate.clone()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
             idle: Mutex::new(crate::idle_action::IdlePlanner::default()),
@@ -3699,6 +3714,22 @@ impl RuntimeHost {
             )
         })?;
         emulator_watch::start(shared)
+    }
+
+    /// Since 0.12.197: starts the watch of the adb gate the Runtime keeps
+    /// ([`RuntimeHostConfig::with_adb_gate`]), which tells the gate the rules in effect and records
+    /// what it did and refused; without one nothing is started. actingd calls it once, after the
+    /// emulator watch; a second call does nothing. It does not block; the watch ends with the host.
+    /// Only a failure the Runtime does not survive is the error.
+    pub fn start_adb_gate_watch(&self) -> RuntimeHostResult<()> {
+        let shared = self.shared.as_ref().ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeHostClosed,
+                HostLocation::RecordAdbGate,
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+        })?;
+        adb_gate::start(shared)
     }
 
     /// emu-watch, test only: the number of finished polls once it reaches `polls`, waiting at
@@ -7912,6 +7943,13 @@ impl RuntimeHost {
             &mut failure,
             emulator_watch::stop(&shared),
         );
+        // Since 0.12.197: the watch of the adb gate ends with the shutdown request and is joined; a
+        // question to a gate that does not answer ends within seconds.
+        shared.record_lifecycle_result(
+            RuntimeLifecycleFailureStage::ShutdownJoin,
+            &mut failure,
+            adb_gate::stop(&shared),
+        );
         // Workflow #369 W-2: pumping stopped with the shutdown request; the queues are
         // cancelled (`lease.queue_disconnected`), then the instance workers are signalled and
         // joined, before the host's own close.
@@ -8570,6 +8608,9 @@ struct HostShared {
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,
+    // Since 0.12.197: the adb gate the Runtime keeps, its watch's thread and what that remembers (leaf
+    // locks).
+    adb_gate: adb_gate::AdbGateWatch,
     #[cfg(test)]
     emulator_watch_polled: Condvar,
     // IDLE-1: every instance's idle state (memory only). Taken by the idle check across its
