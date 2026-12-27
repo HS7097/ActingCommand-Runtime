@@ -27,7 +27,9 @@
 //!
 //! Every root is a real formal root on disk, written through the Runtime's writer and its shared
 //! connection. The scrub and the background copy each run on a stepping clock the test drives, so no
-//! wait follows the wall clock. `GATE_WAIT` only bounds a broken run.
+//! wait follows the wall clock. What a start reads on threads of its own beside those two has ended
+//! before the test goes on ([`await_the_starts_reads`]), so the only snapshots that hold the log are
+//! the test's. `GATE_WAIT` only bounds a broken run.
 
 use crate::global::sqlite::wal_checkpoint::LedgerWalSpawnFaultGate;
 use crate::global::{
@@ -109,6 +111,23 @@ fn draft(ids: &IdentifierIssuer) -> SanitizedEventDraft {
 fn append(ledger: &GlobalLedger) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     ledger.append(draft(&ids)).expect("a record");
+}
+
+/// Waits until the two reads a start leaves running have ended: the reader pool's build of its Lab
+/// relations and the run index's fill, each on a thread and a connection of its own and on no clock
+/// of the test's. While one of them holds its snapshot, a passive copy ends at that snapshot's last
+/// frame: what is committed after it waits for a later round, which the test may not drive. Neither
+/// reads again while the batches keep the run index.
+fn await_the_starts_reads(ledger: &GlobalLedger) {
+    assert!(
+        ledger.lab_relations_settled_for_test(GATE_WAIT).is_some(),
+        "the build of the Lab relations ends"
+    );
+    let fill = ledger.run_facts.as_ref().expect("the run index's fill");
+    assert!(
+        fill.wait_settled(GATE_WAIT),
+        "the run index has nothing left to fill"
+    );
 }
 
 /// The clocks of the scrub and of the background copy; both park until the test lets them run.
@@ -260,7 +279,7 @@ impl Root {
     }
 
     /// A start as [`Self::start`], its background copy on `wal`, with what `plan` adds to the
-    /// failure plan.
+    /// failure plan; returned once its own reads have ended ([`await_the_starts_reads`]).
     fn start_with(
         &self,
         clocks: &Clocks,
@@ -288,7 +307,7 @@ impl Root {
             .with_scrub(scrub),
         );
         let limits = MaintenanceLimits::default();
-        LedgerMaintenance::acquire(
+        let ledger = LedgerMaintenance::acquire(
             self.directory.path(),
             false,
             limits,
@@ -301,7 +320,9 @@ impl Root {
             Some(plan),
             &mut LedgerOpenTiming::default(),
         )
-        .expect("the Runtime's writer")
+        .expect("the Runtime's writer");
+        await_the_starts_reads(&ledger);
+        ledger
     }
 
     /// `RECORDS` records, and the table [`Self::ballast`] fills.
