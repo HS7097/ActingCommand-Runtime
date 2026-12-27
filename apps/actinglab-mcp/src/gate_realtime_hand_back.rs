@@ -11,7 +11,7 @@
 //!   `structuredContent` with the member's `release` `running_out`, `run_out` and the Runtime's
 //!   warning, the text the same line; a hand-over refused `package_changed`: an error whose
 //!   `structuredContent` holds `note` and `next`, since the developer line goes to stderr alone; the
-//!   instructions and the manual name `run_out`.
+//!   instructions and the manual name `run_out` and how long a held device is asked again.
 
 use crate::calls;
 use crate::protocol::{Era, LegacyVersion};
@@ -348,6 +348,10 @@ fn hand_back_m1_ac_handback_answers_what_runs_out_and_the_ways_on() {
         (MANUAL, "the manual"),
     ] {
         assert!(text.contains("run_out"), "{what} name run_out");
+        assert!(
+            text.contains("asked again for up to 45 s"),
+            "{what} say how long a hand-back may wait"
+        );
         assert!(
             !text.contains("hand-back resumes nothing"),
             "{what} say what a hand-back does now"

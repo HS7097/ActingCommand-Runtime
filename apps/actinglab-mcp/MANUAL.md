@@ -333,6 +333,8 @@ naming this file.
 - A member that could not be held undoes the call; the failure names the takeover id, `released`
   and `kept` (a kept hold still ends at the deadline, or hand it back with that id; one with
   `replaced` was kept on purpose, for the battle of an earlier takeover may still run there).
+  `running_out` names the applications `takeover.running_out` still holds: they were not taken
+  over (`note`), and there is nothing of them to hand back. Take them over again in a moment.
 - `ac_handback` (`instance`, `takeover` required) resumes only the pauses of that takeover id; a
   member whose takeover already ended (its deadline, a person's pause in its place, another
   takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
@@ -354,7 +356,11 @@ naming this file.
   again by itself). With no battle on the holds are released as under a normal takeover. The
   Runtime judges that by one frame, so hand back from the battle or its pause menu, not from a
   page in between.
-  - It takes up to 40 s and more: past the call budget it answers a handle, as every call does.
+  - It takes up to 45 s. A device held by other work (`lease_busy`: the Runtime doing the
+    takeover's deadline itself, say) is asked again for up to 45 s more, so give it about a
+    minute and a half: past the call budget it answers a handle, as every call does. Still
+    held then, it fails `lease_busy` and releases nothing: hand back again in a moment, or
+    leave it, and the Runtime hands the battle over at the deadline.
   - A failure releases nothing and keeps the takeover: `note` says why and what follows, `next`
     the ways on as command words (`takeover_mode_normal` is `ac_takeover_mode`, and so on). With
     `result_unknown` read `ac_status` first: a `pause_reason` of `takeover.running_out` means it was

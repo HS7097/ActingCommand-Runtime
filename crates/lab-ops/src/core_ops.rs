@@ -500,9 +500,14 @@ fn takeover_line(
     let client = connect(state_root, connection)?;
     let answered = match &given {
         Given::Take { minutes, mode } => takeover::take(&client, selector, *minutes, *mode, root),
-        Given::HandBack { id } => takeover::hand_back(&client, selector, id, root, &|| {
-            connect_again(state_root, connection)
-        }),
+        Given::HandBack { id } => takeover::hand_back(
+            &client,
+            selector,
+            id,
+            root,
+            &|| connect_again(state_root, connection),
+            &live_view_probe::MonotonicClock::default(),
+        ),
         Given::Switch { id, mode } => takeover::switch(&client, selector, id, *mode),
     };
     Ok(match answered {

@@ -33,6 +33,19 @@
 // - k: `takeover` of a device under `takeover.running_out` holds each member as a free one, normal and
 //   realtime, its row naming the pause it replaced.
 // - l: that takeover undone keeps the hold that replaced the pause, and says so; nothing is released.
+// - n: a hand-over refused `lease_busy` once: after a wait of one to two seconds and one status read
+//   the same request again, and its answer is the row's, with no word of the refusal.
+// - o: refused so while the Runtime does the takeover's deadline itself: the status read after the wait
+//   shows `takeover.running_out` (handed over, as in e), or no pause (every member `already_gone`): the
+//   request is not sent again, the refusal a warning.
+// - p: refused so for 45 seconds: the row fails with it, every hold kept and nothing released, `note`
+//   saying to hand back again in a moment or to leave it to the deadline.
+// - q: the deadline came first: `realtime_hold_missing` with the application under
+//   `takeover.running_out` is handed over; and a hand-back begun after it sends nothing.
+// - r: a takeover of a battle that runs out whose hold did not get its member quiet, the Runtime having
+//   put `takeover.running_out` back: the call fails, `running_out` names every application that pause
+//   holds and `note` says it was not taken over; one already taken is `kept`.
+// n, o and p call the row's own function with a clock that moves only when the row waits.
 
 use super::gate_realtime_s4::{
     A, App, B, BATTLE_PAGE, FACTS, GROUP, MINUTE, NOW, PAUSE, PERSON, REALTIME, RESUME, SET,
@@ -49,10 +62,15 @@ use actingcommand_contract::{
     RealtimeShortfall, RealtimeVerdict, RuntimeErrorCode, RuntimeErrorProjection, RuntimeReceipt,
     RuntimeReceiptState, RuntimeRequest, SchedulingPauseMode, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
+use actingcommand_lab_ops::front::{self, Front};
+use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_lab_ops::live_view_probe::ProbeClock;
+use actingcommand_lab_ops::takeover::{self, TakeoverId};
 use actingcommand_runtime_client::test_support::{
     ScriptedAnswer, ScriptedConnection, ScriptedConnectionRecord, ScriptedRuntime,
 };
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 /// The takeover's deadline, and the one of the pause its battle runs out under.
@@ -1100,5 +1118,446 @@ fn hand_back_l_an_undone_takeover_keeps_the_hold_over_a_battle_that_may_run() {
         operations(takeover),
         wire(&[STATUS, FACTS, PAUSE, PAUSE, STATUS]),
         "no release: without a hold a task could take the game from the front"
+    );
+}
+
+/// A hand-over refused because the device is held, as the Runtime refuses one: denied, `lease_busy`.
+fn busy(request: &RuntimeRequest) -> ScriptedAnswer {
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Denied,
+        RuntimeErrorProjection::new(RuntimeErrorCode::LeaseBusy, false).receipt_outcome(None, None),
+    )
+}
+
+/// A takeover's pause that did not get its member quiet: failed, its gate opened again.
+fn not_quiet(request: &RuntimeRequest) -> ScriptedAnswer {
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Failed,
+        RuntimeErrorProjection::new(RuntimeErrorCode::LeaseBusy, false)
+            .with_receipt_values(Outcome::relayed("scheduling_pause_release_busy")),
+    )
+}
+
+/// The clock of the row's wait, in milliseconds: it moves only when the row waits.
+#[derive(Default)]
+struct WaitedClock(Cell<u64>);
+
+impl ProbeClock for WaitedClock {
+    fn now_ms(&self) -> u64 {
+        self.0.get()
+    }
+
+    fn pause(&self, ms: u64) {
+        self.0.set(self.0.get() + ms);
+    }
+}
+
+/// `handback` of A under the takeover of [`DEADLINE`] by the row's own function, on a connection as the
+/// CLI module makes one, its wait by `clock`: the exit code and the line's members.
+fn handed_back(root: &Path, state: &Path, clock: &WaitedClock) -> (u8, Value) {
+    let connect =
+        || RuntimeClient::connect(front::config(Front::Actinglab(Initiator::LabCli), state));
+    let client = connect().expect("a connection");
+    let id = TakeoverId::parse(&id_of(DEADLINE)).expect("a takeover id");
+    match takeover::hand_back(&client, A, &id, Some(root), &connect, clock) {
+        Ok(answer) => (0, Value::Object(answer)),
+        Err(refusal) => {
+            let exit = refusal.into_exit();
+            (exit.code, exit.line.expect("the row's line"))
+        }
+    }
+}
+
+#[test]
+fn hand_back_n_a_device_held_for_a_moment_is_asked_again() {
+    let _guard = env_lock();
+    let (temp, state, _state_root) = state_root();
+    let root = program_root(temp.path(), "install", Some(&declaring(HAND_OVER)));
+    let (a, b) = pair();
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let holding = || {
+            vec![
+                a.status(takeover_hold(3, DEADLINE)),
+                b.status(takeover_hold(4, DEADLINE)),
+            ]
+        };
+        let answer = hand_over_answer(A, resumed_battle(), Some(run_out(&[A, B], true)));
+        vec![
+            ScriptedConnection::new()
+                .request(status_at(epoch, NOW + MINUTE, holding()))
+                .request(configuration_and_holds(
+                    vec![a, b],
+                    vec![hold_row(A, DEADLINE)],
+                ))
+                .request(busy)
+                .request(status_at(epoch, NOW + MINUTE, holding()))
+                .request(realtime_completed(answer)),
+        ]
+    });
+    let clock = WaitedClock::default();
+    let (code, line) = handed_back(&root, &state, &clock);
+    let record = runtime.finish();
+
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(
+        members_of(&line),
+        ["instance", "members", "run_out"],
+        "no word of a refusal that passed: {line}"
+    );
+    assert_eq!(
+        line["members"],
+        json!([with_judgement(runs_out(A), resumed_view()), runs_out(B)]),
+        "{line}"
+    );
+    assert_eq!(line["run_out"]["watched"], json!(true), "{line}");
+    assert!(
+        (1_000..=2_000).contains(&clock.now_ms()),
+        "one wait of a second or two: {}",
+        clock.now_ms()
+    );
+    assert!(record.unscripted.is_empty(), "a connection beyond the one");
+    let handback = only(&record.connections);
+    assert_eq!(
+        operations(handback),
+        wire(&[STATUS, FACTS, REALTIME, STATUS, REALTIME]),
+        "the status before the request again"
+    );
+    assert_eq!(
+        realtime_asked(handback),
+        [hand_over_of(A), hand_over_of(A)],
+        "the same request"
+    );
+}
+
+#[test]
+fn hand_back_o_the_runtime_that_does_the_deadline_itself_is_not_asked_again() {
+    let _guard = env_lock();
+    let (temp, state, _state_root) = state_root();
+    let root = program_root(temp.path(), "install", Some(&declaring(HAND_OVER)));
+    let (a, b) = pair();
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let refused = || {
+            ScriptedConnection::new()
+                .request(status_at(
+                    epoch,
+                    NOW + MINUTE,
+                    vec![
+                        a.status(takeover_hold(3, DEADLINE)),
+                        b.status(takeover_hold(4, DEADLINE)),
+                    ],
+                ))
+                .request(configuration_and_holds(
+                    vec![a, b],
+                    vec![hold_row(A, DEADLINE)],
+                ))
+                .request(busy)
+        };
+        let let_go = || status_at(epoch, DEADLINE, vec![a.status(None), b.status(None)]);
+        vec![
+            // Its look found the battle on.
+            refused().request(status_at(
+                epoch,
+                DEADLINE,
+                vec![a.status(running_out(6)), b.status(running_out(7))],
+            )),
+            // Its look found none: the takeover ended as every pause with a deadline.
+            refused()
+                .request(let_go())
+                .request(let_go())
+                .request(let_go()),
+        ]
+    });
+    let (on_code, on) = handed_back(&root, &state, &WaitedClock::default());
+    let (over_code, over) = handed_back(&root, &state, &WaitedClock::default());
+    let record = runtime.finish();
+
+    assert_eq!((on_code, over_code), (0, 0), "{on} {over}");
+    assert_eq!(on["members"], json!([runs_out(A), runs_out(B)]), "{on}");
+    assert_eq!(
+        on["run_out"],
+        json!({
+            "pause_reason": "takeover.running_out",
+            "expires_at_unix_ms": RUN_OUT_UNTIL,
+            "instance_aliases": [A, B],
+        }),
+        "as the status shows it: {on}"
+    );
+    assert_eq!(
+        over["members"],
+        json!([
+            {"alias": A, "release": "already_gone"},
+            {"alias": B, "release": "already_gone"},
+        ]),
+        "{over}"
+    );
+    assert!(over.get("run_out").is_none(), "{over}");
+    for line in [&on, &over] {
+        assert_eq!(line["warnings"].as_array().map(Vec::len), Some(1), "{line}");
+        assert_eq!(
+            line["warnings"][0]["outcome"]["code"], "lease_busy",
+            "the refusal is said: {line}"
+        );
+    }
+    assert!(record.unscripted.is_empty(), "a connection beyond the two");
+    let [battle_on, battle_over] = &record.connections[..] else {
+        panic!("two connections");
+    };
+    assert_eq!(
+        operations(battle_on),
+        wire(&[STATUS, FACTS, REALTIME, STATUS]),
+        "never asked again, nothing released"
+    );
+    assert_eq!(
+        operations(battle_over),
+        wire(&[STATUS, FACTS, REALTIME, STATUS, STATUS, STATUS]),
+        "never asked again, no pause of the takeover left to release"
+    );
+}
+
+#[test]
+fn hand_back_p_a_device_held_for_45_seconds_fails_and_releases_nothing() {
+    let _guard = env_lock();
+    let (temp, state, _state_root) = state_root();
+    let root = program_root(temp.path(), "install", Some(&declaring(HAND_OVER)));
+    let (a, b) = pair();
+    // The first request, and one after every wait until the last wait reaches the bound.
+    let asked = takeover::HAND_OVER_BUSY_WAIT_MS.div_ceil(takeover::HAND_OVER_RETRY_PAUSE_MS) + 1;
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let holding = || {
+            vec![
+                a.status(takeover_hold(3, DEADLINE)),
+                b.status(takeover_hold(4, DEADLINE)),
+            ]
+        };
+        let mut held = ScriptedConnection::new()
+            .request(status_at(epoch, NOW + MINUTE, holding()))
+            .request(configuration_and_holds(
+                vec![a, b],
+                vec![hold_row(A, DEADLINE)],
+            ));
+        for _ in 0..asked {
+            held = held
+                .request(busy)
+                .request(status_at(epoch, NOW + MINUTE, holding()));
+        }
+        vec![held]
+    });
+    let clock = WaitedClock::default();
+    let (code, line) = handed_back(&root, &state, &clock);
+    let record = runtime.finish();
+
+    assert_eq!(code, 1, "{line}");
+    assert_eq!(line["outcome"]["code"], "lease_busy", "{line}");
+    assert!(
+        (45_000..=47_000).contains(&clock.now_ms()),
+        "asked again for 45 seconds, and no longer: {}",
+        clock.now_ms()
+    );
+    assert_eq!(line["takeover"], id_of(DEADLINE), "{line}");
+    assert_eq!(line["members"][0]["release"], "kept", "{line}");
+    assert_eq!(
+        line["members"][0]["outcome"]["code"], "lease_busy",
+        "{line}"
+    );
+    assert_eq!(
+        line["members"][1],
+        json!({"alias": B, "release": "kept"}),
+        "{line}"
+    );
+    let note = line["note"].as_str().expect("a note");
+    for said in [
+        "nothing was released",
+        "hand back again in a moment",
+        "at the takeover's deadline the Runtime hands it over by itself",
+    ] {
+        assert!(note.contains(said), "{said}: {note}");
+    }
+    assert_eq!(
+        line["next"]["handback"],
+        handback_words(A),
+        "the way on: {line}"
+    );
+    assert!(record.unscripted.is_empty(), "a connection beyond the one");
+    let mut sent = vec![STATUS, FACTS];
+    for _ in 0..asked {
+        sent.extend([REALTIME, STATUS]);
+    }
+    assert_eq!(
+        operations(only(&record.connections)),
+        wire(&sent),
+        "nothing released"
+    );
+}
+
+#[test]
+fn hand_back_q_a_hand_over_after_the_deadline_was_done_is_handed_over() {
+    let _guard = env_lock();
+    let (temp, state, _state_root) = state_root();
+    let root = program_root(temp.path(), "install", Some(&declaring(HAND_OVER)));
+    let (a, b) = pair();
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let facts = || configuration_and_holds(vec![a, b], vec![hold_row(A, DEADLINE)]);
+        let replaced = || {
+            status_at(
+                epoch,
+                DEADLINE,
+                vec![a.status(running_out(6)), b.status(running_out(7))],
+            )
+        };
+        vec![
+            // The deadline is done between the row's first read and its request.
+            ScriptedConnection::new()
+                .request(status_at(
+                    epoch,
+                    NOW + MINUTE,
+                    vec![
+                        a.status(takeover_hold(3, DEADLINE)),
+                        b.status(takeover_hold(4, DEADLINE)),
+                    ],
+                ))
+                .request(facts())
+                .request(denied("realtime_hold_missing")),
+            ScriptedConnection::new().request(replaced()),
+            // The deadline was done before the row.
+            ScriptedConnection::new()
+                .request(replaced())
+                .request(facts())
+                .request(replaced())
+                .request(replaced()),
+        ]
+    });
+    let id = id_of(DEADLINE);
+    let words = ["handback", A, "--takeover", id.as_str()];
+    let (during_code, during) = answered_from(Some(&root), &state, &words);
+    let (after_code, after) = answered_from(Some(&root), &state, &words);
+    let record = runtime.finish();
+
+    assert_eq!((during_code, after_code), (0, 0), "{during} {after}");
+    assert_eq!(
+        during["members"],
+        json!([runs_out(A), runs_out(B)]),
+        "{during}"
+    );
+    assert_eq!(
+        during["run_out"]["expires_at_unix_ms"],
+        json!(RUN_OUT_UNTIL),
+        "{during}"
+    );
+    assert_eq!(
+        during["warnings"][0]["outcome"]["code"], "realtime_hold_missing",
+        "{during}"
+    );
+    let gone = |alias: &str| {
+        json!({
+            "alias": alias,
+            "release": "already_gone",
+            "pause_reason": TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+        })
+    };
+    assert_eq!(after["members"], json!([gone(A), gone(B)]), "{after}");
+    assert!(
+        record.unscripted.is_empty(),
+        "a connection beyond the three"
+    );
+    let [asked, read, unasked] = &record.connections[..] else {
+        panic!("three connections");
+    };
+    assert_eq!(operations(asked), wire(&[STATUS, FACTS, REALTIME]));
+    assert_eq!(operations(read), wire(&[STATUS]), "nothing released");
+    assert_eq!(
+        operations(unasked),
+        wire(&[STATUS, FACTS, STATUS, STATUS]),
+        "no hand-over, nothing released"
+    );
+}
+
+#[test]
+fn hand_back_r_a_battle_not_taken_over_is_said_to_run_out_still() {
+    let _guard = env_lock();
+    let (temp, state, _state_root) = state_root();
+    let root = program_root(temp.path(), "install", Some(&declaring(HAND_OVER)));
+    let (a, b) = pair();
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let first = || {
+            ScriptedConnection::new()
+                .request(status_at(
+                    epoch,
+                    NOW,
+                    vec![a.status(running_out(6)), b.status(running_out(7))],
+                ))
+                .request(configuration(vec![a, b]))
+        };
+        vec![
+            // A's hold fails, and its pause of before is back; B was not come to.
+            first().request(not_quiet).request(status_at(
+                epoch,
+                NOW + MINUTE,
+                vec![a.status(running_out(9)), b.status(running_out(7))],
+            )),
+            // A is held; B's hold fails so.
+            first()
+                .request(paused_at(8))
+                .request(not_quiet)
+                .request(status_at(
+                    epoch,
+                    NOW + MINUTE,
+                    vec![
+                        a.status(takeover_hold(8, DEADLINE)),
+                        b.status(running_out(10)),
+                    ],
+                )),
+        ]
+    });
+    let (none_code, none) = answered_from(Some(&root), &state, &["takeover", A]);
+    let (one_code, one) = answered_from(Some(&root), &state, &["takeover", A]);
+    let record = runtime.finish();
+
+    let still = |alias: &str| json!({"alias": alias, "expires_at_unix_ms": RUN_OUT_UNTIL});
+    let kept = json!([{"alias": A, "replaced": "takeover.running_out"}]);
+    for (code, line, member, kept, running_out) in [
+        (none_code, &none, A, json!([]), json!([still(A), still(B)])),
+        (one_code, &one, B, kept, json!([still(B)])),
+    ] {
+        assert_eq!(code, 1, "it is no takeover: {line}");
+        assert_eq!(
+            line["outcome"]["code"], "scheduling_pause_release_busy",
+            "{line}"
+        );
+        assert_eq!(
+            members_of(line),
+            [
+                "instance",
+                "takeover",
+                "member",
+                "expires_at_unix_ms",
+                "released",
+                "kept",
+                "running_out",
+                "note",
+                "outcome"
+            ],
+            "{line}"
+        );
+        assert_eq!(line["member"], member, "{line}");
+        assert_eq!(line["released"], json!([]), "{line}");
+        assert_eq!(line["kept"], kept, "the takeover's own holds alone: {line}");
+        assert_eq!(line["running_out"], running_out, "{line}");
+        assert!(
+            line["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("were not taken over")),
+            "{line}"
+        );
+    }
+    assert!(record.unscripted.is_empty(), "a connection beyond the two");
+    let [none, one] = &record.connections[..] else {
+        panic!("two connections");
+    };
+    assert_eq!(operations(none), wire(&[STATUS, FACTS, PAUSE, STATUS]));
+    assert_eq!(
+        operations(one),
+        wire(&[STATUS, FACTS, PAUSE, PAUSE, STATUS])
     );
 }

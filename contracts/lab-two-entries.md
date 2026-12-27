@@ -1531,8 +1531,12 @@ expiry").
   one is, in both modes, the takeover's hold taking that pause's place, and its row says so
   (`replaced`). The Runtime then looks at that earlier battle no longer: nothing presses its resume
   and nothing ends the hold when it is over. An undo keeps such a hold (`kept`, `{alias,
-  replaced}`): the pause it replaced cannot be put back, and without one a task could take the
-  game from the front while the battle runs.
+  replaced}`): the Lab cannot put back the pause it replaced, and without one a task could take
+  the game from the front while the battle runs. A failed takeover also says what it did not
+  take over: each application of the device that one status read after the undo shows under
+  `takeover.running_out` (its hold was refused, or did not get it quiet and the Runtime put that
+  pause back, or the call never came to it) is named in `running_out`, `{alias,
+  expires_at_unix_ms}`, with a `note`; both are absent where there is none.
 - **The deadline does not wait for the drain.** A member with work in flight is held only once
   that work ended, and the members after it keep the one deadline, now nearer. A drain that leaves
   a later member's pause less than a minute before the deadline on the Runtime's clock is refused
@@ -1564,12 +1568,19 @@ expiry").
   | answers `run_out`: the battle was resumed, or ran | replaced by its own pause `takeover.running_out`: nothing is released | exit 0; `release` `running_out` on each member it holds, `run_out` `{pause_reason, expires_at_unix_ms, instance_aliases, watched}` as it said it, its warnings in `warnings` |
   | answers without it: no battle on, or `normal` | released as "Hand back" says, each by the revision the status shows | as before |
   | fails, or gives no receipt; the application then shows `takeover.running_out` | replaced | exit 0; `run_out` without `watched` (not known), the failure in `warnings` |
-  | the same; it still shows the takeover's hold | all kept, nothing more sent | that failure, exit 1; `members` `kept`, `note`, `next` |
+  | the same; it still shows the takeover's hold (after `lease_busy`: 45 s long, below) | all kept, nothing more sent | that failure, exit 1; `members` `kept`, `note`, `next` |
   | the same; it shows neither | the others' released | as before, the failure in `warnings` |
   | the same; the status cannot be read | nothing more sent | that failure, exit 1; `result_unknown`, `note`, `next` |
 
-  The application's row holds what the Runtime saw and pressed (`realtime`). The request is never
-  sent twice: the status after a failure, read on a connection of its own, says what became of it.
+  The application's row holds what the Runtime saw and pressed (`realtime`). The request is not
+  sent again, with one exception: the status after a failure, read on a connection of its own,
+  says what became of it. The exception is `lease_busy`: the device is held by other work, which
+  may be the Runtime's own look at the battle once the takeover's deadline came, the takeover's
+  hold still shown while it looks. `handback` then waits 1.5 s, reads the status and, while the
+  application still shows that hold, asks again, for 45 s from the first refusal (the longest
+  the Runtime judges one battle, 40 s, and 5 s more); any other pause, or none, is its row of the
+  table. So a hand-back takes about a minute and a half at most (those 45 s, the last wait and
+  the last request's receipt, up to 45 s), beside the releases.
   A takeover kept so is handed over by the Runtime at its deadline. `next` names the ways on, each a
   command line's words: `takeover_mode_normal`, after which a hand-back leaves the game's own pause
   as it is (the way, too, to hand a battle back paused on purpose); after a refusal

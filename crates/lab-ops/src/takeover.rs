@@ -37,7 +37,10 @@
 //!   takeover handed back while its battle still ran ([`running_out_until`]), is nobody's any more: it
 //!   is held as a free member is, the Runtime putting the takeover's hold in that pause's place, and
 //!   its row says so (`replaced`). The Runtime looks at that battle no longer. An undo keeps such a
-//!   member's hold (`kept`): released, it would be given a task while its battle may still run.
+//!   member's hold (`kept`): released, it would be given a task while its battle may still run. A
+//!   member the call did not take over, whose status after the undo shows that pause (the Runtime
+//!   refused the hold, or put the pause back once the hold did not get its member quiet, or the call
+//!   ended before that member), is named in `running_out`, `note` saying it was not taken over.
 //! - **Hand back** ([`hand_back()`], in a module of its own): for each member, only a pause with
 //!   exactly the takeover id and exactly its deadline is resumed, by the pause the status shows then
 //!   (that owner epoch, that revision); a member that shows none, or another pause, is
@@ -45,7 +48,7 @@
 //!   shows the takeover's pause no more (it ended, or another hand changed it, after the read) is
 //!   `already_gone` too; one that still shows it fails the row. Nothing goes back to a home page.
 //!   Since 0.12.197 an application declared realtime is handed over first (`RealtimeControl`
-//!   `hand_over`).
+//!   `hand_over`), asked again for a while where the device is held.
 //!
 //! Realtime S4 (since 0.12.182; the owner's direction that a takeover is normal or realtime, the
 //! agent declaring which; the coordinator's rulings of 12-20): a takeover's mode.
@@ -106,7 +109,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod hand_back;
 
-pub use hand_back::{ConnectAgain, REALTIME_HAND_OVER_REVISION, hand_back};
+pub use hand_back::{
+    ConnectAgain, HAND_OVER_BUSY_WAIT_MS, HAND_OVER_RETRY_PAUSE_MS, REALTIME_HAND_OVER_REVISION,
+    hand_back,
+};
 
 /// The two rows.
 pub const TAKEOVER: &str = "takeover";
@@ -146,6 +152,17 @@ const REPLACED: &str = "replaced";
 const RESUMED: &str = "resumed";
 const ALREADY_GONE: &str = "already_gone";
 const KEPT: &str = "kept";
+/// Since 0.12.197: a member's release in `handback`'s answer, the Runtime's own pause under which the
+/// battle runs out took the hold's place; and in the line of a takeover undone the applications that
+/// pause holds as before ([`Undone`]).
+const RUNNING_OUT: &str = "running_out";
+/// Since 0.12.197: what a failure's line says to the caller in words.
+const NOTE: &str = "note";
+/// The `note` of a takeover undone beside `running_out`.
+const NOTE_NOT_TAKEN_OVER: &str = "the applications in running_out were not taken over: the \
+     Runtime's own pause takeover.running_out, under which the battle handed back runs out, holds \
+     them as before, until its deadline at the latest. There is nothing of them to hand back; to play \
+     that battle, take the application over again.";
 
 /// Why a row answered no success: its line's outcome, the developer text, and what the call did
 /// before it failed (the line's members beside the outcome), when it did anything.
@@ -344,7 +361,7 @@ pub fn take(
                         member,
                         may_stand,
                     };
-                    undone(client, failed, &taken, &id, refusal)
+                    undone(client, failed, &members, &taken, &id, refusal)
                 })?;
                 taken.push(member);
                 rows.push(taken_now(member, &paused.result, deadline));
@@ -372,6 +389,7 @@ pub fn take(
             let holding = Held {
                 alias: named.instance_alias(),
                 id: &id,
+                device: &members,
                 taken: &taken,
             };
             declared(client, holding, holder, answer)
@@ -385,10 +403,12 @@ const REALTIME: &str = "realtime";
 const WARNINGS: &str = "warnings";
 
 /// Realtime S4: what a realtime takeover holds when it declares its mode: the application named,
-/// the takeover id and every member the call held.
+/// the takeover id, the members of the device as the call's first status showed them and every one
+/// the call held.
 struct Held<'a> {
     alias: &'a str,
     id: &'a TakeoverId,
+    device: &'a [&'a RuntimeInstanceStatus],
     taken: &'a [Taken<'a>],
 }
 
@@ -872,27 +892,27 @@ struct Failed<'a> {
 /// The call undone after the pause of `failed.member` failed (`refusal`): every member in `taken`,
 /// and the failed member when a pause may stand on it, released as a hand-back of the takeover
 /// `id` releases it (`scheduling::release_hold_where`). The refusal carries `{instance, takeover,
-/// member, expires_at_unix_ms, released, kept}`: `released` the members whose pause was resumed
-/// again, `kept` each one whose release failed with its outcome, or whose hold took the place of the
-/// pause of a battle that runs out ([`released_and_kept`]; its pause ends at the deadline, or a
-/// hand-back given `takeover` releases it sooner).
+/// member, expires_at_unix_ms, released, kept, running_out?, note?}`: `released` the members whose
+/// pause was resumed again, `kept` each one whose release failed with its outcome, or whose hold took
+/// the place of the pause of a battle that runs out (its pause ends at the deadline, or a hand-back
+/// given `takeover` releases it sooner), and what of `device` that pause still holds ([`Undone`]).
 fn undone(
     client: &RuntimeClient,
     failed: Failed<'_>,
+    device: &[&RuntimeInstanceStatus],
     taken: &[Taken<'_>],
     id: &TakeoverId,
     mut refusal: Refusal,
 ) -> Refusal {
     let failed_member = failed.may_stand.then_some(failed.member);
-    let (released, kept) =
-        released_and_kept(client, taken.iter().copied().chain(failed_member), id);
+    let held = taken.iter().copied().chain(failed_member);
+    let undone = Undone::of(client, device, held, id);
     let mut answer = Map::new();
     answer.insert("instance".to_owned(), json!(failed.named));
     answer.insert("takeover".to_owned(), json!(id.reason));
     answer.insert("member".to_owned(), json!(failed.member.alias));
     answer.insert("expires_at_unix_ms".to_owned(), json!(id.deadline));
-    answer.insert("released".to_owned(), Value::Array(released));
-    answer.insert("kept".to_owned(), Value::Array(kept));
+    undone.write(&mut answer);
     refusal.answer = Some(answer);
     refusal
 }
@@ -900,62 +920,110 @@ fn undone(
 /// Realtime S4: the call undone after its realtime declaration did not stand (`refusal`, the
 /// declaration's failure: the coordinator's rulings of 12-20, a failed receipt without the
 /// Runtime's answer), every member held by it released as [`undone`] releases them. The refusal
-/// carries `{instance, takeover, expires_at_unix_ms, released, kept}`, as an undo's but `member`:
-/// no member failed to be held.
+/// carries `{instance, takeover, expires_at_unix_ms, released, kept, running_out?, note?}`, as an
+/// undo's but `member`: no member failed to be held.
 fn declaration_undone(client: &RuntimeClient, held: &Held<'_>, mut refusal: Refusal) -> Refusal {
-    let (released, kept) = released_and_kept(client, held.taken.iter().copied(), held.id);
+    let undone = Undone::of(client, held.device, held.taken.iter().copied(), held.id);
     let mut answer = Map::new();
     answer.insert("instance".to_owned(), json!(held.alias));
     answer.insert("takeover".to_owned(), json!(held.id.reason));
     answer.insert("expires_at_unix_ms".to_owned(), json!(held.id.deadline));
-    answer.insert("released".to_owned(), Value::Array(released));
-    answer.insert("kept".to_owned(), Value::Array(kept));
+    undone.write(&mut answer);
     refusal.answer = Some(answer);
     refusal
 }
 
-/// Each of `members` released as a hand-back of the takeover `id` releases it
-/// (`scheduling::release_hold_where`), one after another: the members whose pause was resumed, and
-/// `{alias, outcome}` of each whose release failed (its pause ends at the deadline, or a hand-back
-/// given the takeover id releases it sooner). A member that shows the takeover's pause no more is
-/// in neither. Since 0.12.197 a member whose hold took the place of the pause of a battle that runs out
-/// is not released: that pause cannot be put back, and without one it would be given a task while its
-/// battle may still run. It is kept, `{alias, replaced}`, where one status read shows the hold.
-fn released_and_kept<'a>(
-    client: &RuntimeClient,
-    members: impl Iterator<Item = Taken<'a>>,
-    id: &TakeoverId,
-) -> (Vec<Value>, Vec<Value>) {
-    let mut released = Vec::new();
-    let mut kept = Vec::new();
-    for Taken { alias, replaced } in members {
-        if replaced {
-            match scheduling::instance_pause_shown(client, alias) {
-                Ok(Some(pause)) if id.holds(&pause) => {
-                    let mut row = Map::new();
-                    row.insert("alias".to_owned(), json!(alias));
-                    row.insert(
-                        REPLACED.to_owned(),
-                        json!(TAKEOVER_RUNNING_OUT_PAUSE_REASON),
-                    );
-                    kept.push(Value::Object(row));
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    kept.push(json!({"alias": alias, "outcome": outcome_value(&error.outcome())}));
-                }
+/// What an undo of a takeover came to, a row for each member.
+#[derive(Default)]
+struct Undone {
+    /// The members whose pause was resumed.
+    released: Vec<Value>,
+    /// `{alias, outcome}` of each member whose release failed (its pause ends at the deadline, or a
+    /// hand-back given the takeover id releases it sooner), and `{alias, replaced}` of each whose hold
+    /// took the place of the pause of a battle that runs out.
+    kept: Vec<Value>,
+    /// `{alias, expires_at_unix_ms}` of each member of the device that pause of the Runtime's holds
+    /// as before: it was not taken over.
+    running_out: Vec<Value>,
+}
+
+impl Undone {
+    /// Each member of `held` that was free released as a hand-back of the takeover `id` releases it
+    /// (`scheduling::release_hold_where`), one after another; one that shows the takeover's pause no
+    /// more is in no row. Since 0.12.197 a member whose hold took the place of the pause of a battle
+    /// that runs out is not released: the Lab cannot put that pause back, and without one it would be
+    /// given a task while its battle may still run. Where the call's first status showed that pause on
+    /// a member of `device`, one status read after the releases says what each such member shows now:
+    /// the takeover's hold (`kept`), that pause (`running_out`: the hold was refused, or did not get
+    /// its member quiet and the Runtime put the pause back, or the call never came to the member), or
+    /// neither (no row). Where it cannot be read, those of `held` are `kept` with its outcome.
+    fn of<'a>(
+        client: &RuntimeClient,
+        device: &[&RuntimeInstanceStatus],
+        held: impl Iterator<Item = Taken<'a>>,
+        id: &TakeoverId,
+    ) -> Self {
+        let mut undone = Self::default();
+        let (replaced, free): (Vec<_>, Vec<_>) = held.partition(|member| member.replaced);
+        for Taken { alias, .. } in free {
+            match scheduling::release_hold_where(client, alias, |pause| id.holds(pause)) {
+                Ok(RecordingHoldReleased::Resumed(_)) => undone.released.push(json!(alias)),
+                Ok(RecordingHoldReleased::Gone(_)) => {}
+                Err(error) => undone.kept.push(unreleased(alias, &error)),
             }
-            continue;
         }
-        match scheduling::release_hold_where(client, alias, |pause| id.holds(pause)) {
-            Ok(RecordingHoldReleased::Resumed(_)) => released.push(json!(alias)),
-            Ok(RecordingHoldReleased::Gone(_)) => {}
+        let ran_out = device
+            .iter()
+            .filter(|member| member.pause().and_then(running_out_until).is_some())
+            .map(|member| member.instance_alias())
+            .collect::<Vec<_>>();
+        if ran_out.is_empty() {
+            return undone;
+        }
+        let now = match client.status() {
+            Ok(now) => now,
             Err(error) => {
-                kept.push(json!({"alias": alias, "outcome": outcome_value(&error.outcome())}));
+                let unread = replaced.iter();
+                undone
+                    .kept
+                    .extend(unread.map(|member| unreleased(member.alias, &error)));
+                return undone;
             }
+        };
+        for alias in ran_out {
+            let Some(pause) = scheduling::instance_pause(&now, alias) else {
+                continue;
+            };
+            if id.holds(pause) {
+                undone.kept.push(json!({
+                    "alias": alias,
+                    "replaced": TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+                }));
+            } else if let Some(deadline) = running_out_until(pause) {
+                undone.running_out.push(json!({
+                    "alias": alias,
+                    "expires_at_unix_ms": deadline,
+                }));
+            }
+        }
+        undone
+    }
+
+    /// The undo's members of the failure's line: `released` and `kept`, and, only where the pause of a
+    /// battle that runs out still holds a member, `running_out` and `note`.
+    fn write(self, answer: &mut Map<String, Value>) {
+        answer.insert("released".to_owned(), Value::Array(self.released));
+        answer.insert("kept".to_owned(), Value::Array(self.kept));
+        if !self.running_out.is_empty() {
+            answer.insert(RUNNING_OUT.to_owned(), Value::Array(self.running_out));
+            answer.insert(NOTE.to_owned(), json!(NOTE_NOT_TAKEN_OVER));
         }
     }
-    (released, kept)
+}
+
+/// The row of a member whose hold was not released, or not read again, for `error`.
+fn unreleased(alias: &str, error: &RuntimeClientError) -> Value {
+    json!({"alias": alias, "outcome": outcome_value(&error.outcome())})
 }
 
 /// An outcome as an answer's value, in the detail `ACTINGCOMMAND_DETAIL` asks for.
