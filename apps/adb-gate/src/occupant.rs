@@ -14,15 +14,16 @@
 //!   another process that runs the protected adb, or nobody, so that there is no real server. One
 //!   process on both ports is the real server, with a forward of adb's own port. Where nobody can say
 //!   who listens there, or another program does, the server on adb's own port may be in use;
-//! - it is no other installation's of this software: not the protected adb's bytes at another place,
-//!   and no adb in a folder of an installation;
+//! - its adb is not the one another installation of this software has: `tools\platform-tools\adb.exe`
+//!   below a folder with a build's manifests, with the bytes they list for it, and not below the
+//!   gate's own installation. Every other adb is another program's, with the protected one's bytes too;
 //! - the same program's server was not ended [`OFTEN`] times within [`WITHIN`] already.
 //!
 //! All but the last is looked at again while the process is held (`Machine::end`). Where any of it is
 //! missing nothing is ended, and it is said who stands there.
 
 use crate::peer::{Known, Machine, NotEnded, RunningProcess, is_adb};
-use actingcommand_adb_gate_link::{AdbGateTrouble, Trouble};
+use actingcommand_adb_gate_link::{AdbGateTrouble, Trouble, installation_by_place};
 use actingcommand_host_metrics::LoopbackListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -173,7 +174,7 @@ fn beside_the_server(
         }
     }
     if !protected {
-        match of_an_installation(machine, known, &process.image) {
+        match of_another_installation(machine, known, &process.image) {
             Some(false) => {}
             Some(true) => return left(AdbGateTrouble::PortOtherInstallation),
             None => return left(AdbGateTrouble::PortUntold),
@@ -182,11 +183,24 @@ fn beside_the_server(
     Ok((id, process))
 }
 
-/// Whether the adb at `image`, which is not the protected one, is another installation's of this
-/// software: it has the protected one's bytes, or lies in an installation. `None` when nobody can say.
-fn of_an_installation(machine: &dyn Machine, known: &Known, image: &Path) -> Option<bool> {
-    let file = machine.resolved(image)?;
-    Some(machine.digest(&file)? == known.protected.digest || machine.installed(&file)?)
+/// Whether the adb at `image`, which is not the protected one, is the very one another installation of
+/// this software has: at the place of an installation's adb, with the bytes that installation lists for
+/// it. The protected one's bytes at any other place, an adb put elsewhere in an installation, the
+/// gate's own among them, and one whose installation lists other bytes or none that can be read are no
+/// installation's. `None` when the file at an installation's place cannot be read.
+fn of_another_installation(machine: &dyn Machine, known: &Known, image: &Path) -> Option<bool> {
+    let adb = machine.resolved(image)?;
+    let protected = machine.resolved(&known.protected.path)?;
+    let Some(root) = installation_by_place(&adb) else {
+        return Some(false);
+    };
+    if installation_by_place(&protected).is_some_and(|own| root.starts_with(own)) {
+        return Some(false);
+    }
+    match machine.listed_adb(root) {
+        Some(listed) => Some(machine.digest(&adb)? == listed),
+        None => Some(false),
+    }
 }
 
 fn about(kind: AdbGateTrouble, id: u32, process: &RunningProcess) -> Trouble {

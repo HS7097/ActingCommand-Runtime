@@ -29,32 +29,59 @@ const ACCEPTED_AT: u64 = 1_000;
 /// The process that listens on [`SERVER_PORT`] where a test says no other.
 const SERVER: u32 = 25;
 
-const PROTECTED: &str = "C:/tools/adb.exe";
+/// The protected adb, at its place in the gate's own installation.
+const PROTECTED: &str = "C:/ours/tools/platform-tools/adb.exe";
 /// Another way to the protected adb's file.
 const PROTECTED_BY_A_LINK: &str = "C:/link/adb.exe";
 const SAME_BYTES_ELSEWHERE: &str = "C:/emulator/adb.exe";
 const OTHER_VERSION: &str = "C:/old/adb.exe";
 const ANOTHER_VERSION: &str = "C:/older/adb.exe";
-/// An adb of another version in an installation of this software.
+/// The adb of another installation of this software, of another version and of the protected one's.
 const INSTALLED: &str = "C:/installation/tools/platform-tools/adb.exe";
-/// An adb of another version below a folder nobody can look at.
-const CLOSED_FOLDER: &str = "C:/closed/adb.exe";
+const INSTALLED_SAME_BYTES: &str = "C:/twin/tools/platform-tools/adb.exe";
+/// An adb elsewhere in that other installation, with the bytes of the one it lists.
+const BESIDE_INSTALLED: &str = "C:/installation/runner/adb.exe";
+/// Adbs below the gate's own installation: a program's, and one laid out as an installation's.
+const BELOW_OURS: &str = "C:/ours/runner/adb.exe";
+const LAID_OUT_BELOW_OURS: &str = "C:/ours/kept/tools/platform-tools/adb.exe";
+/// Adbs at an installation's place: with other bytes than are listed there, without a list that can be
+/// read, and one that cannot be read itself.
+const NOT_AS_LISTED: &str = "C:/changed/tools/platform-tools/adb.exe";
+const WITHOUT_A_LIST: &str = "C:/unlisted/tools/platform-tools/adb.exe";
+const UNREADABLE: &str = "C:/closed/tools/platform-tools/adb.exe";
 /// A path without a file.
 const GONE: &str = "C:/gone/adb.exe";
 const LISTED: &str = "C:/apps/listed.exe";
 const SPEAKER: &str = "C:/apps/speaker.exe";
 
-/// The machine's files: a path, the file it leads to, and the byte that file's digest repeats.
-const FILES: [(&str, &str, u8); 9] = [
+/// The machine's files: a path, the file it leads to, and the byte that file's digest repeats, 0 for a
+/// file that cannot be read.
+const FILES: [(&str, &str, u8); 15] = [
     (PROTECTED, PROTECTED, 1),
     (PROTECTED_BY_A_LINK, PROTECTED, 1),
     (SAME_BYTES_ELSEWHERE, SAME_BYTES_ELSEWHERE, 1),
     (OTHER_VERSION, OTHER_VERSION, 2),
     (ANOTHER_VERSION, ANOTHER_VERSION, 5),
     (INSTALLED, INSTALLED, 2),
-    (CLOSED_FOLDER, CLOSED_FOLDER, 2),
+    (INSTALLED_SAME_BYTES, INSTALLED_SAME_BYTES, 1),
+    (BESIDE_INSTALLED, BESIDE_INSTALLED, 2),
+    (BELOW_OURS, BELOW_OURS, 2),
+    (LAID_OUT_BELOW_OURS, LAID_OUT_BELOW_OURS, 2),
+    (NOT_AS_LISTED, NOT_AS_LISTED, 2),
+    (WITHOUT_A_LIST, WITHOUT_A_LIST, 2),
+    (UNREADABLE, UNREADABLE, 0),
     (LISTED, LISTED, 3),
     (SPEAKER, SPEAKER, 4),
+];
+
+/// The installations whose lists can be read, and the byte the digest they list for their adb repeats.
+const INSTALLATIONS: [(&str, u8); 6] = [
+    ("C:/ours", 1),
+    ("C:/ours/kept", 2),
+    ("C:/installation", 2),
+    ("C:/twin", 1),
+    ("C:/changed", 5),
+    ("C:/closed", 2),
 ];
 
 /// What the system says of who listens on a port.
@@ -119,11 +146,15 @@ impl Machine for FakeMachine {
         FILES
             .iter()
             .find(|(_, file, _)| Path::new(file) == path)
+            .filter(|(_, _, byte)| *byte != 0)
             .map(|(_, _, byte)| Digest([*byte; 32]))
     }
 
-    fn installed(&self, path: &Path) -> Option<bool> {
-        (path != Path::new(CLOSED_FOLDER)).then_some(path == Path::new(INSTALLED))
+    fn listed_adb(&self, root: &Path) -> Option<Digest> {
+        INSTALLATIONS
+            .iter()
+            .find(|(installation, _)| Path::new(installation) == root)
+            .map(|(_, byte)| Digest([*byte; 32]))
     }
 
     fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded> {
@@ -572,9 +603,12 @@ fn cleared(
 // else's. Which is the real one is told by who listens on the server's port: another process that runs
 // the protected adb, or nobody, and then the one on adb's own port goes, the protected adb's too. The
 // very same process there is the real server itself and never ended; and where nobody can say who
-// listens there, or another program does, nothing is ended either. An adb of an installation of this
-// software, by its bytes or by where it lies, a program that is no adb, and everything nobody can tell
-// for sure is left and said.
+// listens there, or another program does, nothing is ended either. The adb another installation of this
+// software has, at its place there and with the bytes that installation lists, a program that is no
+// adb, and everything nobody can tell for sure is left and said. What only looks like an installation's
+// is another program's and ended: the protected one's bytes at another place, an adb anywhere else in
+// an installation or below the gate's own, laid out as one or not, and one at an installation's place
+// where other bytes are listed or no list can be read.
 #[test]
 fn nothing_but_another_adbs_server_is_ended_on_adbs_own_port() {
     let there = (PROTECTED, 1);
@@ -607,6 +641,30 @@ fn nothing_but_another_adbs_server_is_ended_on_adbs_own_port() {
         (
             "the protected adb where there is no real server",
             behind(PROTECTED, nobody),
+        ),
+        (
+            "the protected one's bytes at another place",
+            on_adbs_own_port(SAME_BYTES_ELSEWHERE),
+        ),
+        (
+            "an adb elsewhere in another installation",
+            on_adbs_own_port(BESIDE_INSTALLED),
+        ),
+        (
+            "an adb elsewhere in the gate's own installation",
+            on_adbs_own_port(BELOW_OURS),
+        ),
+        (
+            "an adb laid out as an installation's below the gate's own",
+            on_adbs_own_port(LAID_OUT_BELOW_OURS),
+        ),
+        (
+            "an adb at an installation's place with other bytes than listed",
+            on_adbs_own_port(NOT_AS_LISTED),
+        ),
+        (
+            "an adb at an installation's place without a list that can be read",
+            on_adbs_own_port(WITHOUT_A_LIST),
         ),
     ] {
         let ended = cleared(&machine, there, &mut Closes::default(), Duration::ZERO);
@@ -662,20 +720,20 @@ fn nothing_but_another_adbs_server_is_ended_on_adbs_own_port() {
             (AdbGateTrouble::PortServerUntold, its_id, None),
         ),
         (
-            "an adb at another place with the protected one's bytes",
-            on_adbs_own_port(SAME_BYTES_ELSEWHERE),
+            "another installation's adb of the protected one's version",
+            on_adbs_own_port(INSTALLED_SAME_BYTES),
             there,
             (AdbGateTrouble::PortOtherInstallation, its_id, None),
         ),
         (
-            "an adb of another version in an installation, where there is no real server",
+            "another installation's adb of another version, where there is no real server",
             behind(INSTALLED, nobody),
             there,
             (AdbGateTrouble::PortOtherInstallation, its_id, None),
         ),
         (
-            "an adb nobody can say of whether it is an installation's",
-            on_adbs_own_port(CLOSED_FOLDER),
+            "an adb at an installation's place that cannot be read",
+            on_adbs_own_port(UNREADABLE),
             there,
             (AdbGateTrouble::PortUntold, its_id, None),
         ),
@@ -876,7 +934,7 @@ impl Machine for Crowd {
         ))
     }
 
-    fn installed(&self, _path: &Path) -> Option<bool> {
+    fn listed_adb(&self, _root: &Path) -> Option<Digest> {
         panic!("an installation was looked for");
     }
 

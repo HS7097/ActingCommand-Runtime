@@ -824,22 +824,25 @@ fn start_daemon(
     };
     // Workflow #485 START-1: `actingd start_stages` counts `daemon_ms` from the process's start.
     let host = host.with_process_started_at(process_started_at);
-    // Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): the start is admitted, and before
-    // the first adb command the gate is looked after, on a thread of its own; nothing at all while the
-    // adb server is on adb's own port.
-    adb_gate::look_after(adb_server_port, adb_requirement.install_root());
-    // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
-    // the vendor sink in the state root, where a vendor library's load points both standard
-    // slots, and writes one line: whether this process's stdout and stderr are valid handles and
-    // whether the sink opened.
     let state_root = host.state_root().to_path_buf();
-    let host = RuntimeHost::start_with_provider(host, |startup| {
-        write_stdout(&format!(
-            "actingd vendor_output {}\n",
-            actingcommand_device::open_vendor_output_sink(&state_root)
-        ));
-        provider.assemble_provider(startup)
-    })
+    let host = adb_gate::start_host(
+        host,
+        // Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): before any device opens the
+        // gate is looked after, on a thread of its own; nothing at all while the adb server is on
+        // adb's own port.
+        || adb_gate::look_after(adb_server_port, adb_requirement.install_root()),
+        // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
+        // the vendor sink in the state root, where a vendor library's load points both standard
+        // slots, and writes one line: whether this process's stdout and stderr are valid handles and
+        // whether the sink opened.
+        |startup| {
+            write_stdout(&format!(
+                "actingd vendor_output {}\n",
+                actingcommand_device::open_vendor_output_sink(&state_root)
+            ));
+            provider.assemble_provider(startup)
+        },
+    )
     .map_err(state_root_refusal)?;
     Ok((host, policy))
 }

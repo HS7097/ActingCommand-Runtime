@@ -13558,7 +13558,7 @@
           "description": "An adb server listens on adb's own port (pid, program), and nobody can say whether it is the real one: who listens on the port configured for the adb server cannot be told, or is a program that is not the protected adb. Nothing was ended."
         },
         "port_other_installation": {
-          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb has the protected one's bytes at another place, or lies in a folder of an installation. It is never ended."
+          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb is the installation's own, tools\\platform-tools\\adb.exe with the bytes that installation's Tools manifest lists. It is never ended. An adb that only has the protected one's bytes, or lies anywhere else in an installation, is another program's and ended."
         },
         "port_keeps_coming": {
           "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."

@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, ErrorKind};
+use std::io;
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -105,9 +105,9 @@ pub(crate) trait Machine: Send + Sync {
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
     /// The SHA-256 of the file at `path`; `None` when it cannot be read.
     fn digest(&self, path: &Path) -> Option<Digest>;
-    /// Whether the file at `path` lies in an installation of this software, by the manifest an
-    /// installation has; `None` when a folder above it cannot be looked at.
-    fn installed(&self, path: &Path) -> Option<bool>;
+    /// The SHA-256 the installation of this software at `root` lists for its adb; `None` where there is
+    /// no installation, and where its manifest cannot be read or lists none.
+    fn listed_adb(&self, root: &Path) -> Option<Digest>;
     /// Ends the process `id`, but only where `still` holds once the process is held, so that its id is
     /// no other's until it ended: `still` looks at everything it is ended for once more.
     fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded>;
@@ -325,9 +325,6 @@ pub(crate) fn unusable(machine: &dyn Machine, protected: &NamedProgram) -> Optio
 /// How long a process that is ended has to be gone, in milliseconds.
 const ENDING_MS: u32 = 5_000;
 
-/// What an installation of this software has in its `runtime` folder and in its `tools` folder.
-const MANIFEST: &str = "BUILD-MANIFEST.json";
-
 /// Now, in the system's 100 ns units since 1601, as the creation times of processes are; 0 for a
 /// clock before 1970, which makes every process younger.
 pub(crate) fn now() -> u64 {
@@ -452,23 +449,10 @@ impl Machine for SystemMachine {
         self.read_digest(path).ok()
     }
 
-    fn installed(&self, path: &Path) -> Option<bool> {
-        for folder in path.ancestors().skip(1) {
-            for manifest in [folder.join(MANIFEST), folder.join("runtime").join(MANIFEST)] {
-                match fs::metadata(&manifest) {
-                    Ok(found) if found.is_file() => return Some(true),
-                    Ok(_) => {}
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            ErrorKind::NotFound | ErrorKind::NotADirectory
-                        ) => {}
-                    // The caller says that nobody can tell and ends nothing.
-                    Err(_) => return None,
-                }
-            }
-        }
-        Some(false)
+    fn listed_adb(&self, root: &Path) -> Option<Digest> {
+        actingcommand_adb_gate_link::listed_adb(root)
+            .as_deref()
+            .and_then(Digest::read)
     }
 
     fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded> {

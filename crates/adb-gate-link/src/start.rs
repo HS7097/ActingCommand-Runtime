@@ -12,7 +12,7 @@ use crate::words::{Status, Trouble};
 use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
 use actingcommand_contract::process_start::process_start_lock;
 use actingcommand_contract::{INSTALL_ROOT_ENV, INSTALL_SELECTION_ENV};
-use actingcommand_runtime_config::listed_tool;
+use actingcommand_runtime_config::{listed_sha256, listed_tool};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -135,6 +135,31 @@ fn open_log(install_root: &Path) -> io::Result<File> {
         let _ = fs::rename(&log, folder.join(LOG_BEFORE));
     }
     OpenOptions::new().create(true).append(true).open(log)
+}
+
+/// The folder an installation would be whose adb the file at `adb` is, by its place alone:
+/// `tools\platform-tools\adb.exe` below it. `None` for a file at any other place. Nothing is looked at.
+pub fn installation_by_place(adb: &Path) -> Option<&Path> {
+    PROTECTED_ADB
+        .rsplit('/')
+        .chain(["tools"])
+        .try_fold(adb, |path, name| {
+            let above = path.parent()?;
+            path.file_name()?
+                .eq_ignore_ascii_case(name)
+                .then_some(above)
+        })
+}
+
+/// The SHA-256, in lowercase, the Tools of the installation at `install_root` list for its adb. `None`
+/// where there is no installation, which has a `runtime\BUILD-MANIFEST.json`, and where its Tools' own
+/// manifest cannot be read or does not list one.
+pub fn listed_adb(install_root: &Path) -> Option<String> {
+    let runtime = install_root.join("runtime").join("BUILD-MANIFEST.json");
+    if !runtime.is_file() {
+        return None;
+    }
+    listed_sha256(install_root, PROTECTED_ADB)
 }
 
 /// Whether two paths lead to one place. The file there may be another one by now, or gone while it is

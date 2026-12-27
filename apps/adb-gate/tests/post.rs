@@ -29,6 +29,9 @@ const LOOK: Duration = Duration::from_millis(20);
 /// The version the fake server answers.
 const VERSION: &[u8] = b"OKAY00040029";
 
+/// What each half of a build has.
+const MANIFEST: &str = "BUILD-MANIFEST.json";
+
 /// The gate's own program.
 fn gate_program() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate"))
@@ -82,6 +85,19 @@ impl Bench {
         let adb = self.adb(place);
         with_other_bytes(&adb, &adb);
         adb
+    }
+
+    /// Makes the folder `name` an installation whose Tools list an adb of the digest `listed`.
+    fn installation(&self, name: &str, listed: &str) {
+        let root = self.folder.path().join(name);
+        let tools = serde_json::json!({
+            "files": [{ "path": "platform-tools/adb.exe", "sha256": listed }],
+        });
+        for (half, manifest) in [("runtime", "{}".to_owned()), ("tools", tools.to_string())] {
+            let half = root.join(half);
+            fs::create_dir_all(&half).expect("a folder of the installation");
+            fs::write(half.join(MANIFEST), manifest).expect("its manifest");
+        }
     }
 
     fn command(&self, program: &Path) -> Command {
@@ -533,18 +549,19 @@ fn the_real_server_is_never_ended_though_it_has_the_gates_port_too() {
     assert_eq!(bench.starts(), Vec::<String>::new());
 }
 
-// An adb server of another installation of this software on the gate's port, told by its adb's bytes or
-// by the manifest of the installation it lies in, is left running and said; and while it is there the
-// gate starts none of its own beside it, which it does once the other is gone.
+// The adb server of another installation of this software on the gate's port, told by its adb, which lies
+// at its place there with the bytes that installation lists, is left running and said, be it of the
+// protected adb's version or of another; and while it is there the gate starts none of its own beside
+// it, which it does once the other is gone.
 #[test]
 fn another_installations_server_is_left_and_none_is_started_beside_it() {
     let bench = Bench::new();
     let adb = bench.adb("protected");
-    let installed = bench.other_adb(r"installation\tools\platform-tools");
-    let runtime = bench.folder.path().join("installation").join("runtime");
-    fs::create_dir(&runtime).expect("the installation's runtime folder");
-    fs::write(runtime.join("BUILD-MANIFEST.json"), "{}").expect("its manifest");
-    for (starts, theirs) in [(1, bench.adb("elsewhere")), (2, installed)] {
+    let same_version = bench.adb(r"twin\tools\platform-tools");
+    bench.installation("twin", &sha256(&same_version));
+    let other_version = bench.other_adb(r"installation\tools\platform-tools");
+    bench.installation("installation", &sha256(&other_version));
+    for (starts, theirs) in [(1, same_version), (2, other_version)] {
         let (port, server_port) = (free_port(), free_port());
         let mut there = bench.server(&theirs, port);
         let gate = Gate::start(
@@ -567,6 +584,50 @@ fn another_installations_server_is_left_and_none_is_started_beside_it() {
         gate.once_it_stands();
         assert_eq!(bench.starts().len(), starts);
     }
+}
+
+// An adb that only looks like another installation's is another program's, and its server is ended: one
+// with the protected adb's bytes at a place of its own, one put elsewhere below the gate's own
+// installation, one below folders that have a build's manifests, which list its very bytes, and one at
+// an installation's place where the manifest lists other bytes or cannot be read.
+#[test]
+fn an_adb_that_only_looks_like_an_installations_is_ended() {
+    let bench = Bench::new();
+    let adb = bench.adb(r"ours\tools\platform-tools");
+    bench.installation("ours", &sha256(&adb));
+    let server_port = free_port();
+    let mut real = bench.server(&adb, server_port);
+
+    let below_manifests = bench.other_adb(r"program\bin");
+    bench.installation("program", &sha256(&below_manifests));
+    fs::write(bench.folder.path().join("program").join(MANIFEST), "{}").expect("one more");
+    let not_as_listed = bench.other_adb(r"changed\tools\platform-tools");
+    bench.installation("changed", &sha256(&adb));
+    let without_a_list = bench.other_adb(r"spoiled\tools\platform-tools");
+    bench.installation("spoiled", &sha256(&without_a_list));
+    let list = bench.folder.path().join("spoiled").join("tools");
+    fs::write(list.join(MANIFEST), "no manifest").expect("a spoiled one");
+    for theirs in [
+        bench.adb("elsewhere"),
+        bench.other_adb(r"ours\runner"),
+        below_manifests,
+        not_as_listed,
+        without_a_list,
+    ] {
+        let port = free_port();
+        let mut beside = bench.server(&theirs, port);
+        let behind = (adb.as_path(), server_port);
+        let gate = Gate::start(&bench, gate_program(), port, behind, &[]);
+        let stands = gate.once_it_stands();
+        beside.ended();
+        assert_eq!(stands.closed.count, 1, "{}", theirs.display());
+        assert_eq!(
+            stands.closed.last.map(|server| server.process_id),
+            Some(beside.id())
+        );
+    }
+    assert!(real.runs());
+    assert_eq!(bench.starts(), Vec::<String>::new());
 }
 
 // A gate that is told to leave ends and gives its port free, says which process the server is, and

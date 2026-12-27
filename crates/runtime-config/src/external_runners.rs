@@ -1289,27 +1289,13 @@ pub fn adb_guard(install_root: &Path) -> Result<PathBuf, FileState> {
 /// (`/` between its parts), checked now against the SHA-256 that manifest gives it: its path and that
 /// SHA-256 in lowercase when it passes, else its state, as [`adb_guard`] says them.
 pub fn listed_tool(install_root: &Path, listed: &str) -> Result<(PathBuf, String), FileState> {
-    let tools = install_root.join("tools");
     let path = listed
         .split('/')
-        .fold(tools.clone(), |path, part| path.join(part));
+        .fold(install_root.join("tools"), |path, part| path.join(part));
     if !path.is_file() {
         return Err(FileState::Missing);
     }
-    let sha256 = std::fs::read(tools.join("BUILD-MANIFEST.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|manifest| {
-            manifest
-                .get("files")?
-                .as_array()?
-                .iter()
-                .find(|file| file.get(PATH).and_then(Value::as_str) == Some(listed))?
-                .get(SHA256)?
-                .as_str()
-                .map(str::to_ascii_lowercase)
-        })
-        .ok_or(FileState::Unreadable)?;
+    let sha256 = listed_sha256(install_root, listed).ok_or(FileState::Unreadable)?;
     let tool = RunnerFile {
         path,
         sha256: Some(sha256.clone()),
@@ -1318,6 +1304,22 @@ pub fn listed_tool(install_root: &Path, listed: &str) -> Result<(PathBuf, String
         Ok(_) => Ok((tool.path, sha256)),
         Err(problem) => Err(problem.state),
     }
+}
+
+/// The SHA-256 the installation's Tools give the file `listed` in their own `BUILD-MANIFEST.json`, in
+/// lowercase; `None` for a manifest that does not read or does not list it. The file itself is not
+/// looked at.
+pub fn listed_sha256(install_root: &Path, listed: &str) -> Option<String> {
+    let bytes = std::fs::read(install_root.join("tools").join("BUILD-MANIFEST.json")).ok()?;
+    let manifest = serde_json::from_slice::<Value>(&bytes).ok()?;
+    manifest
+        .get("files")?
+        .as_array()?
+        .iter()
+        .find(|file| file.get(PATH).and_then(Value::as_str) == Some(listed))?
+        .get(SHA256)?
+        .as_str()
+        .map(str::to_ascii_lowercase)
 }
 
 impl ExternalRunner {

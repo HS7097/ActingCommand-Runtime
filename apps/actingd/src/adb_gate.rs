@@ -4,11 +4,12 @@
 //! adb gate, the program that stands on adb's own port once the adb server is on another
 //! (`actingcommand_adb_gate_link`, which the watchdog's tick goes by too).
 //!
-//! At its start the Runtime looks whether the installation's gate stands and starts it where it does
-//! not, on a thread of its own: nothing of the start waits for it, and a gate that cannot be had stops
-//! nothing, since the Runtime's own adb goes to the server's port directly. The thread then holds the
-//! gate's control channel, whose end is the gate's, and looks again at once, not at the watchdog's next
-//! minute; a gate that ends again and again is started with growing rests between.
+//! At its start, once it holds its owner lock ([`start_host`]), the Runtime looks whether the
+//! installation's gate stands and starts it where it does not, on a thread of its own: nothing of the
+//! start waits for it, and a gate that cannot be had stops nothing, since the Runtime's own adb goes to
+//! the server's port directly. The thread then holds the gate's control channel, whose end is the
+//! gate's, and looks again at once, not at the watchdog's next minute; a gate that ends again and again
+//! is started with growing rests between.
 //!
 //! **While the adb server is on adb's own port, the default, there is no thread and nothing is done.**
 //! A Runtime that runs from no installation has no gate to start either.
@@ -17,7 +18,11 @@ use crate::{daemon_lines, write_stderr};
 use actingcommand_adb_gate_link::{self as link, AdbGateTrouble, Kept, Trouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_runtime_host::{
+    ExecutionBackendProvider, ProviderStartup, RuntimeHost, RuntimeHostConfig, RuntimeHostResult,
+};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -70,6 +75,23 @@ impl Upkeep for Installed {
     fn goes_on(&self) -> bool {
         true
     }
+}
+
+/// Starts the host of `config`, whose devices `assemble` opens. `look_after` runs before that and once
+/// the host holds its owner lock: a gate that is started ends the adb server on adb's own port, which
+/// may be the one a Runtime that has the lock uses. A process that finds the lock held ends as ever,
+/// with neither of the two run.
+pub(crate) fn start_host(
+    config: RuntimeHostConfig,
+    look_after: impl FnOnce(),
+    assemble: impl FnOnce(
+        &mut ProviderStartup<'_>,
+    ) -> RuntimeHostResult<Arc<dyn ExecutionBackendProvider>>,
+) -> RuntimeHostResult<RuntimeHost> {
+    RuntimeHost::start_with_provider(config, |startup| {
+        look_after();
+        assemble(startup)
+    })
 }
 
 /// The installation whose gate the Runtime keeps; none on adb's own port, and none outside one.

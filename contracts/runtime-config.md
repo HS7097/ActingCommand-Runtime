@@ -2525,7 +2525,9 @@ which an adb prints and ends at.
   its own with growing rests (0, 1, 5, 30, 60 s) for one that ends again and again, by the port it
   started with; and the watchdog's tick, by the configuration's, while no Runtime holds its owner lock
   ([runtime-watchdog.md](runtime-watchdog.md), "The adb gate"). So a file that was changed under a
-  running Runtime starts no gate. Either asks the gate over its control channel, two seconds at most,
+  running Runtime starts no gate, neither by a tick nor by a second Runtime: a start looks after the
+  gate once it holds the owner lock and its ledger is open, before its devices, and one that finds the
+  lock held ends without a look. Either asks the gate over its control channel, two seconds at most,
   and starts one where none answers, or where the one that does is this installation's with another
   build, adb or port. The program and the protected adb have to be the files the Tools'
   `BUILD-MANIFEST.json` lists, else none is started. The gate of another installation is left alone.
@@ -2548,10 +2550,13 @@ which an adb prints and ends at.
   - on the configured port nobody listens, or another process that runs the protected adb. The same
     process on both is the real server, which was given a forward of 5037 (`port_the_server`): take the
     forward away, `adb -P <adb_gate.server_port> forward --remove tcp:5037` with the protected adb;
-  - its adb is no other installation's of this software: not one with the protected adb's bytes at
-    another place, and none below a folder that has a `BUILD-MANIFEST.json` or a
-    `runtime\BUILD-MANIFEST.json`. Such a one is only said (`port_other_installation`): it may be the
-    server of a Runtime that runs. Every other adb is another program's, whatever its version.
+  - its adb is not the one another installation of this software has: `tools\platform-tools\adb.exe`
+    of a folder with a `runtime\BUILD-MANIFEST.json`, with the SHA-256 that folder's
+    `tools\BUILD-MANIFEST.json` lists for it, and not below the gate's own installation. Such a one is
+    only said (`port_other_installation`): it may be the server of a Runtime that runs. Every other adb
+    is another program's, whatever its version: also one with the protected adb's bytes at another
+    place, one anywhere else in an installation, the gate's own among them, and one whose manifest
+    cannot be read or lists other bytes.
 
   In every other case nothing is ended; it is said and tried again every five seconds. A program whose
   server was ended three times within ten minutes is left too (`port_keeps_coming`) until the first of
@@ -2573,13 +2578,13 @@ which an adb prints and ends at.
 - **Changing the port, the adb, or removing the installation.** Nothing but a person ends the server on
   a port other than 5037; it does not end on request (above), only with its process.
   - *From 5037 to a port of its own.* The gate ends the server on 5037 itself, takes the port and then
-    starts one on the new port; only a server it leaves (`port_other_installation`, a copy of the same
-    adb at another place among them) has to be ended by hand. So that there are never two servers: see
-    that nobody listens on the new port and that the system does not reserve it (`netsh interface ipv4
-    show excludedportrange protocol=tcp`); `down`; `config replace` with the port; wait for the
-    watchdog's next tick, until `actingwatch status` shows `stand` and `server` of `adb_gate.status` as
-    `held`; `up`. A `config replace` while the Runtime runs comes to the same, except that the Runtime's
-    first adb command may start the new server a moment before the gate ends the old one.
+    starts one on the new port; only a server it leaves (`port_other_installation`) has to be ended by
+    hand. So that there are never two servers: see that nobody listens on the new port and that the
+    system does not reserve it (`netsh interface ipv4 show excludedportrange protocol=tcp`); `down`;
+    `config replace` with the port; wait for the watchdog's next tick, until `actingwatch status` shows
+    `stand` and `server` of `adb_gate.status` as `held`; `up`. A `config replace` while the Runtime runs
+    comes to the same, except that the Runtime's first adb command may start the new server a moment
+    before the gate ends the old one.
   - *From such a port to another one, or back to 5037*: `watchdog uninstall`; `down`; `--leave 5037`; end
     the process it names, once its file is seen to be the installation's `tools\platform-tools\adb.exe`;
     `config replace`; `watchdog install`; `up`. Without this the old server stays beside the new one,
@@ -2587,6 +2592,12 @@ which an adb prints and ends at.
   - *An update with another `adb.exe`*, which cannot be replaced while it runs: the same up to the end of
     that process, then the update, `watchdog install` and `up`.
   - *Removing the installation*: the same up to the end of that process, then the folder.
+  - *What `up` says at the end of the second and the third.* No adb server runs then, so its answer has
+    `install_caveat_noted` with `install_caveat` `guard_failed` and the guard `adb`. That is expected
+    and holds nothing up: the Runtime starts, and with it the gate and its server, or on 5037 the server
+    alone, with the Runtime's first adb command, and the guard finds a server from then on. `actingctl
+    install start` refuses there instead and takes `--ack-guard adb`. On another port than 5037, waiting
+    for `stand` and `server` to be `held` before `up`, as in the first, avoids it.
 - **What it goes by: the program that connects, not who started it.** The system's table of
   connections names the process, and the process its file. The one protected adb (its path, with
   every link followed, and its file's SHA-256) passes, whatever program started it. Any other adb, at

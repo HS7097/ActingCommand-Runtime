@@ -6,7 +6,8 @@
 //! - `pipe`: the control channel, a named pipe the current user alone can open, one for each port a
 //!   gate stands on. Whoever holds its name is the gate of that port, so there is never a second one.
 //! - `words`: what is said over it, a line of JSON each way.
-//! - `start`: what a gate of an installation is started with, and its start.
+//! - `start`: what a gate of an installation is started with, and its start; and which adb an
+//!   installation has, by which the gate tells another one's.
 //! - `keep`: whether the gate that stands is the installation's, and what is done where it is not. The
 //!   watchdog's tick and the Runtime both go by it.
 //!
@@ -27,5 +28,5 @@ mod words;
 pub use codes::{AdbGateCode, AdbGateTrouble};
 pub use keep::{Gates, InstalledGates, Kept, keep, keep_with, look, stands_until_it_ends};
 pub use pipe::{Channel, Line, Unanswered};
-pub use start::{GateStart, LOG_FILE};
+pub use start::{GateStart, LOG_FILE, installation_by_place, listed_adb};
 pub use words::{Answer, Ask, Closed, ClosedServer, Counted, Counts, Mode, Place, Status, Trouble};
