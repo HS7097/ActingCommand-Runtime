@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): when the Runtime looks after the adb
+// Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): when the Runtime looks after the adb
 // gate, on a machine of the test's own or, for the owner lock, by a real host without instances: no
 // gate, no pipe and no adb is touched, and nothing is waited for.
 

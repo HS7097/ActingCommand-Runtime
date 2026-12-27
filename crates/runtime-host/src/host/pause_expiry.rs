@@ -34,7 +34,7 @@
 //!   lock, a latched condition, a write the ledger gave up on) is returned, which stops the Runtime
 //!   as every step of the sweep does. The claim's run on the worker keeps the same rule.
 //!
-//! Since 0.12.195 (`realtime/run_out.rs`; `contracts/scheduling-pause.md`, "A battle that runs out"):
+//! Since 0.12.196 (`realtime/run_out.rs`; `contracts/scheduling-pause.md`, "A battle that runs out"):
 //! a pause under which a battle handed over ran out is lifted by this same step before its deadline,
 //! once the battle was seen over ([`HostShared::lift_pauses_of_a_battle_left`]): on the same claim, with
 //! the same reconnect and the same rest after a failure, its record `realtime_battle_left` in place of
@@ -63,7 +63,7 @@ pub(super) struct ExpiringPause {
 
 /// The attempts of one due pause's lift: its revision, the end of its rest after a failure (the
 /// Runtime's monotonic clock), the failures already said in the daemon's log, and whether a claim
-/// of its lift is queued or runs; since 0.12.195 whether the battle it waited for is over, so that it
+/// of its lift is queued or runs; since 0.12.196 whether the battle it waited for is over, so that it
 /// is due before its deadline.
 #[derive(Debug, Default)]
 pub(super) struct ExpiryAttempt {
@@ -270,7 +270,7 @@ impl HostShared {
     /// 2, the review's G2: the stage read there, so a hold whose own stages reached `released`
     /// meanwhile, which outside the multi-Nemu gate the mark does not stop, gets no note), so that
     /// the stages its request may still run end answering it; a lift that fails before the change
-    /// noted nothing. Nothing is reconnected here. Since 0.12.195 a pause whose battle was seen over is
+    /// noted nothing. Nothing is reconnected here. Since 0.12.196 a pause whose battle was seen over is
     /// lifted so before its deadline, its record `realtime_battle_left`, of the same values.
     fn lift_expired_pause(
         &self,
@@ -535,7 +535,7 @@ impl HostShared {
         }
     }
 
-    /// Since 0.12.195 (`realtime/run_out.rs`): the battle `pauses` waited for is over, so each of them,
+    /// Since 0.12.196 (`realtime/run_out.rs`): the battle `pauses` waited for is over, so each of them,
     /// while it is held at its revision, is lifted at the next tick as one whose deadline came is.
     pub(super) fn lift_pauses_of_a_battle_left(
         &self,
@@ -558,7 +558,7 @@ impl HostShared {
         Ok(())
     }
 
-    /// Since 0.12.195: whether the battle `pause` waited for was seen over.
+    /// Since 0.12.196: whether the battle `pause` waited for was seen over.
     fn battle_left(&self, pause: &ExpiringPause) -> RuntimeHostResult<bool> {
         Ok(lock(
             &self.pause_expiry_attempts,

@@ -162,9 +162,9 @@
 // renamed for the range it asserts, reads it and the rows that state it (revision 25 its floor,
 // revision 43 the range); the second asks the update from the build before this one, now [18, 42], and
 // the way back to it; the third asks the same refused edge on [18, 43] (I [18, 43] in the refused row).
-// A realtime takeover handed over (0.12.195; the `runtime-client` row of revision 44, 43 being another
-// change's) raises `max` to 44 and keeps the floor: this build declares [18, 44]. The first test,
-// renamed for the range it asserts, reads it and the rows that state it (revision 25 its floor,
+// A realtime takeover handed over (0.12.196; the `runtime-client` row of revision 44) raises `max` to
+// 44 and keeps the floor: this build declares [18, 44]. The first test, renamed for the range it
+// asserts, reads it and the rows that state it (revision 25 its floor,
 // revision 44 the range); the second asks the update from the build before this one, now [18, 42], and
 // the way back to it; the third asks the same refused edge on [18, 44] (I [18, 44] in the refused row).
 // No Runtime, no clock.

@@ -1183,7 +1183,7 @@ naming this file.
   (`in_effect` `not_applicable`). Since 0.12.194 the list says which application each runner is
   attached to (`instance`, `null` for none: no application may use it), the program's own folder
   (`home`) and what packages name it by (`kind`), and in `instances` what each application may use.
-- **Knowing a program by its folder** (External runners L2, 0.12.195; on Windows;
+- **Knowing a program by its folder** (External runners L2, 0.12.196; on Windows;
   `contracts/install-cli.md`, "Knowing a program by its folder"). `ac_external_runner_inspect` takes the
   program's own folder (`home`) and answers which program it is, by the declaration beside it or the one
   `declaration` names; it writes and runs nothing. Before an `ac_external_runner_add` show the person its
@@ -1207,7 +1207,7 @@ naming this file.
   `instance`, that application's alias, and `home`, the program's own folder, and does both or
   neither; an update takes either, to give the runner to another application or follow its program to
   another folder, and both to attach a runner registered before 0.12.194 (`instance` `null` in the
-  list). Since 0.12.195 an add needs no `declaration` and no `dir` where a declaration beside the
+  list). Since 0.12.196 an add needs no `declaration` and no `dir` where a declaration beside the
   program's folder knows it. One copy serves one application: `runner_home_in_use` means the folder is registered already
   (`external_runner`, and `alias` the application that has it); tell the person to put another copy in
   another folder, and give that one, never the same folder under another spelling; with a

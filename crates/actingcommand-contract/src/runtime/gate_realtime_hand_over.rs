@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// A realtime takeover handed over (`runtime-client` 44, since 0.12.195; contracts/runtime-interface.md,
+// A realtime takeover handed over (`runtime-client` 44, since 0.12.196; contracts/runtime-interface.md,
 // `RealtimeControl`; the coordinator's rulings of 12-27 on it), the contract's half: the action
 // `hand_over`, the answer's member `run_out` and the completed receipt that carries a warning. The
 // instance, the pages and the numbers are made up; no Runtime, no clock.

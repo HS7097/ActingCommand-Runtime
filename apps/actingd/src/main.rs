@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-// Since 0.12.195: the adb gate, looked after once the adb server is on a port of its own.
+// Since 0.12.196: the adb gate, looked after once the adb server is on a port of its own.
 mod adb_gate;
 mod check_config;
 mod codes;
@@ -46,7 +46,7 @@ mod gate_382_a4_cycle;
 // Test-only: Workflow #378 A2a, registered refusal codes and the env-override warning.
 #[cfg(test)]
 mod gate_a2a;
-// Test-only: since 0.12.195, when the Runtime looks after the adb gate and when it does not.
+// Test-only: since 0.12.196, when the Runtime looks after the adb gate and when it does not.
 #[cfg(test)]
 mod gate_adb_gate_keeper;
 // Test-only: Workflow #383 AO-7, the policy monitor wakes the driver from host notifications.
@@ -833,7 +833,7 @@ fn start_daemon(
     let state_root = host.state_root().to_path_buf();
     let host = adb_gate::start_host(
         host,
-        // Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): before any device opens the
+        // Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): before any device opens the
         // gate is looked after, on a thread of its own; nothing at all while the adb server is on
         // adb's own port.
         || adb_gate::look_after(adb_server_port, adb_requirement.install_root()),

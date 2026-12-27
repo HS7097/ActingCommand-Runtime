@@ -135,7 +135,7 @@
 //! Nothing more is recorded of a judgement that fell short: no command record of the request, so
 //! `realtime_not_pressed` and `realtime_unconfirmed` are in its receipt and its terminal record
 //! alone. A handback or a deadline resumes nothing: the game is left as it is (the coordinator's
-//! rulings of 12-20, the second of the two items the owner has yet to settle); since 0.12.195 the
+//! rulings of 12-20, the second of the two items the owner has yet to settle); since 0.12.196 the
 //! action `hand_over`, sent before a hand-back, does (`realtime/run_out.rs`).
 //!
 //! **The package in memory.** The loaded package is kept for the row it was loaded under, by
@@ -181,7 +181,7 @@ use actingcommand_contract::{
 };
 use actingcommand_execution_kernel::{PreparedPageObservation, canonical_page_anchor};
 
-// Since 0.12.195: a realtime takeover handed over with its battle on, and the looks at that battle
+// Since 0.12.196: a realtime takeover handed over with its battle on, and the looks at that battle
 // while it runs out.
 mod run_out;
 
@@ -562,7 +562,7 @@ impl HostShared {
     }
 
     /// The hold of `alias` a request names by `hold_reason` ([`Self::require_realtime_hold`]). Since
-    /// 0.12.195 the Runtime's own pause under which a battle handed over runs out is nobody's
+    /// 0.12.196 the Runtime's own pause under which a battle handed over runs out is nobody's
     /// takeover, so a request that names it is `realtime_hold_missing` too, with that pause found.
     fn require_takeover_hold(
         &self,
@@ -1159,7 +1159,7 @@ impl HostShared {
 
     /// The end of a request that judged: `answer` written as its terminal record, with the application
     /// and the package it judged by, under the lease it judged under; `failure_outcome` tops its
-    /// receipt where the answer fell short, and since 0.12.195 is the warning of a hand-over that
+    /// receipt where the answer fell short, and since 0.12.196 is the warning of a hand-over that
     /// replaced the holds with something short of it. A press in one action whose record cannot be
     /// written answers all the same, and so does such a hand-over, which the daemon's log then says too
     /// ([`unrecorded`]).
@@ -1789,14 +1789,14 @@ impl Judgements {
         }
     }
 
-    /// Since 0.12.195: whether its one judgement, a hand-over's resume, saw the battle run.
+    /// Since 0.12.196: whether its one judgement, a hand-over's resume, saw the battle run.
     fn saw_battle_run(&self) -> bool {
         self.judgement
             .as_ref()
             .is_some_and(RealtimeJudgement::saw_battle_run)
     }
 
-    /// Since 0.12.195: whether its one judgement, a hand-over's resume, found no battle on
+    /// Since 0.12.196: whether its one judgement, a hand-over's resume, found no battle on
     /// ([`RealtimeJudgement::found_no_battle`]).
     fn found_no_battle(&self) -> bool {
         self.judgement
@@ -1861,7 +1861,7 @@ impl Judgements {
 }
 
 /// What [`HostShared::judged_under_lease`] answers: the judgements, the instance and the lease,
-/// and the failure that came after a press (S3 item 1); since 0.12.195 also whether the judgement of a
+/// and the failure that came after a press (S3 item 1); since 0.12.196 also whether the judgement of a
 /// hand-over's resume saw the battle run, whatever came after it.
 struct LeaseJudged {
     judgements: Judgements,
@@ -2530,7 +2530,7 @@ impl Judging<'_> {
     }
 }
 
-/// Since 0.12.195, tests only: a write refused for want of room, which leaves the Runtime running.
+/// Since 0.12.196, tests only: a write refused for want of room, which leaves the Runtime running.
 #[cfg(test)]
 fn refused_write_for_test() -> RequestFailure {
     RequestFailure::request(
@@ -2581,7 +2581,7 @@ impl RuntimeHost {
         Ok(())
     }
 
-    /// Since 0.12.195: the fact store refuses the next change of `host.realtime_holds`.
+    /// Since 0.12.196: the fact store refuses the next change of `host.realtime_holds`.
     pub(crate) fn refuse_realtime_row_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(OPERATION)?
             .realtime_row_refusal_for_test
@@ -2609,6 +2609,6 @@ impl RuntimeHost {
     }
 }
 
-// Since 0.12.195: what a receipt without an answer says of the agent's input.
+// Since 0.12.196: what a receipt without an answer says of the agent's input.
 #[cfg(test)]
 mod tests;

@@ -8498,7 +8498,7 @@ struct HostShared {
     /// (dropped with its row, loaded again when wanted). A leaf lock: a request takes its entry out
     /// for its time and puts it back.
     realtime_observers: Mutex<BTreeMap<String, realtime::RealtimeObserver>>,
-    /// Since 0.12.195 (`realtime/run_out.rs`): what the Runtime saw and pressed so far of each battle
+    /// Since 0.12.196 (`realtime/run_out.rs`): what the Runtime saw and pressed so far of each battle
     /// handed over that runs out, by the alias of its paused application, memory only. A leaf lock.
     realtime_run_outs: Mutex<realtime::RunOutWatches>,
     // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
@@ -8795,7 +8795,7 @@ struct HostShared {
     // (`HostShared::persist_realtime_record`).
     #[cfg(test)]
     realtime_record_refusal_for_test: AtomicBool,
-    // Since 0.12.195, test only: the fact store refuses the next change of `host.realtime_holds`,
+    // Since 0.12.196, test only: the fact store refuses the next change of `host.realtime_holds`,
     // which leaves the Runtime running (`HostShared::write_realtime_holds_under_gate`).
     #[cfg(test)]
     realtime_row_refusal_for_test: AtomicBool,

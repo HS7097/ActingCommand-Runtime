@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A realtime takeover handed over (`runtime-client` 44, since 0.12.195; the owner's direction of
+//! A realtime takeover handed over (`runtime-client` 44, since 0.12.196; the owner's direction of
 //! 12-27 that an application handed back while its battle still runs is resumed and marked as being
 //! operated; the coordinator's rulings of 12-27 on it; contracts/scheduling-pause.md, "A battle that
 //! runs out"), through the host's own request entry on the harness of `gate_realtime_s2` and the

@@ -118,7 +118,7 @@ fn at_loopback(
     Ok(told(&every_address).unwrap_or(LoopbackListener::Nobody))
 }
 
-/// Since 0.12.195: who listens where a connection to 127.0.0.1:`port` arrives now; nobody on an
+/// Since 0.12.196: who listens where a connection to 127.0.0.1:`port` arrives now; nobody on an
 /// operating system other than Windows. The error is the system's number.
 pub fn loopback_listener(port: u16) -> Result<LoopbackListener, u32> {
     #[cfg(windows)]

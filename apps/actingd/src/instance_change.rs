@@ -46,7 +46,7 @@
 //!   instance, any member a running Runtime does not take
 //!   (`actingcommand_contract::instance_member_change`: its id, its device and its emulator, its
 //!   device group, its two backends, its adb and tool settings, its policy row), all of them named by
-//!   path (`keys`), so the file takes the restart path. Since 0.12.195 (the coordinator's ruling of
+//!   path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's ruling of
 //!   12-27, in place of his ruling 40 of 12-05 for a handset's change): of a handset's entry the same
 //!   members are taken but its `application_id`
 //!   (`actingcommand_contract::handset_member_change`), when both files name a handset of one device
@@ -199,7 +199,7 @@ struct ConfigInUse {
 }
 
 impl ConfigInUse {
-    /// Since 0.12.195: whether the private binding rows in use bind the handset `alias` of the device
+    /// Since 0.12.196: whether the private binding rows in use bind the handset `alias` of the device
     /// system `system`: a row of its alias and of that system, as the assembly binds one.
     fn binds(&self, alias: &str, system: DeviceSystem) -> bool {
         self.device_bindings
@@ -346,7 +346,7 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
         None => None,
         Some(alias) => {
             // Workflow #513 B1-H1 (the coordinator's ruling 40): of a handset's entry an Android
-            // handset added is made; since 0.12.195 (module documentation) a change of the entry of
+            // handset added is made; since 0.12.196 (module documentation) a change of the entry of
             // one the start bound too. That its row is the same now is `rows_differing`'s below.
             let handset = in_use.handsets.get(alias);
             let made = match (handset, candidate.handsets.get(alias)) {

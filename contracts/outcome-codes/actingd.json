@@ -67,10 +67,10 @@
       "review": "settled",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.195",
-      "description": "Retired in 0.12.195 with the check of its own (actingd-config revision 75): a configuration that names governance_capability is refused as one with an unknown member, config_decode_failed. Was: actingd's configuration named the retired governance capability member; check-config refused at stage config_assemble, a start before the ledger opened.",
+      "retired_in": "0.12.196",
+      "description": "Retired in 0.12.196 with the check of its own (actingd-config revision 74): a configuration that names governance_capability is refused as one with an unknown member, config_decode_failed. Was: actingd's configuration named the retired governance capability member; check-config refused at stage config_assemble, a start before the ledger opened.",
       "common_causes": "A configuration written for a Runtime release before 0.12.0.",
-      "handling": "None in 0.12.195 and later: the code is no longer emitted. Take the member out of the configuration and run actingd check-config again."
+      "handling": "None in 0.12.196 and later: the code is no longer emitted. Take the member out of the configuration and run actingd check-config again."
     },
     "vision_provider_manifest_retired": {
       "category": "error",
@@ -82,10 +82,10 @@
       "review": "settled",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.195",
-      "description": "Retired in 0.12.195 with the check of its own (actingd-config revision 75): a configuration that names vision_provider_manifest is refused as one with an unknown member, config_decode_failed. Was: actingd's configuration named the retired vision provider manifest, which the vision root replaced (Workflow #360); check-config refused at stage config_assemble, a start before the ledger opened.",
+      "retired_in": "0.12.196",
+      "description": "Retired in 0.12.196 with the check of its own (actingd-config revision 74): a configuration that names vision_provider_manifest is refused as one with an unknown member, config_decode_failed. Was: actingd's configuration named the retired vision provider manifest, which the vision root replaced (Workflow #360); check-config refused at stage config_assemble, a start before the ledger opened.",
       "common_causes": "A configuration written for a Runtime release before the vision root.",
-      "handling": "None in 0.12.195 and later: the code is no longer emitted. Take the member out of the configuration and configure the vision section instead."
+      "handling": "None in 0.12.196 and later: the code is no longer emitted. Take the member out of the configuration and configure the vision section instead."
     },
     "config_invalid": {
       "category": "error",
@@ -209,10 +209,10 @@
       "review": "settled",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.195",
-      "description": "Retired in 0.12.195 with the configuration's governance section (actingd-config revision 75), which had decided nothing since 0.12.63. Was: actingd rejected governance.allowed_clients while constructing its governance policy.",
+      "retired_in": "0.12.196",
+      "description": "Retired in 0.12.196 with the configuration's governance section (actingd-config revision 74), which had decided nothing since 0.12.63. Was: actingd rejected governance.allowed_clients while constructing its governance policy.",
       "common_causes": "The list was too long, contained an invalid client identifier or repeated a client.",
-      "handling": "None in 0.12.195 and later: the code is no longer emitted. Take the governance section out of the configuration: a file that names it is config_decode_failed."
+      "handling": "None in 0.12.196 and later: the code is no longer emitted. Take the governance section out of the configuration: a file that names it is config_decode_failed."
     },
     "vision_config_invalid": {
       "category": "error",
@@ -922,10 +922,10 @@
       "review": "settled",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.195",
-      "description": "Retired in 0.12.195 with allow_env_overrides (actingd-config revision 75): actingd reads none of the ACTINGCOMMAND_* fallback variables, so none is ignored. Was: such a variable (variable names it) was set but not read, because allow_env_overrides was off; check-config reported it as a note link of check_config_passed and the start went on without it.",
+      "retired_in": "0.12.196",
+      "description": "Retired in 0.12.196 with allow_env_overrides (actingd-config revision 74): actingd reads none of the ACTINGCOMMAND_* fallback variables, so none is ignored. Was: such a variable (variable names it) was set but not read, because allow_env_overrides was off; check-config reported it as a note link of check_config_passed and the start went on without it.",
       "common_causes": "A variable left in the user's or the launcher's environment from earlier tests.",
-      "handling": "None in 0.12.195 and later: the code is no longer emitted. Name the device tool paths in the configuration's device_paths and mumu_root."
+      "handling": "None in 0.12.196 and later: the code is no longer emitted. Name the device tool paths in the configuration's device_paths and mumu_root."
     },
     "adb_install_missing": {
       "category": "fatal",
@@ -2047,10 +2047,10 @@
       "review": "settled",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.195",
-      "description": "Retired in 0.12.195 with allow_env_overrides (actingd-config revision 75), whose subsystem row env_overrides was the last to say it. Was: the manifest reported that the subsystem's controlling flag is absent.",
+      "retired_in": "0.12.196",
+      "description": "Retired in 0.12.196 with allow_env_overrides (actingd-config revision 74), whose subsystem row env_overrides was the last to say it. Was: the manifest reported that the subsystem's controlling flag is absent.",
       "common_causes": "The configuration did not specify a value for that flag.",
-      "handling": "None in 0.12.195 and later: the code is no longer emitted."
+      "handling": "None in 0.12.196 and later: the code is no longer emitted."
     },
     "config_subsystem_section_absent": {
       "category": "info",

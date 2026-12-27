@@ -1282,7 +1282,7 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
-# A realtime takeover handed over (0.12.195; runtime-client 44; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action hand_over is one word, reads back and judges one judgement of 40 000 ms (h1); an answer without run_out is written as before, one with it holds together only beside the one judgement of a resume that did not find the battle over before it pressed, of the reason takeover.running_out, a deadline and the battle's application first, reads back and never falls short, handed_over_unresumed saying where the resume did and handed_over_unwatched where nothing looks at the battle (h2); its receipt is completed with the success code alone, or with the host's warning as that code's cause, always where the resume fell short or nothing looks at the battle and never where nothing was replaced, and a resume that fell short with the holds standing fails its request (h3). Adapted: every answer a test writes out names run_out none (gate_realtime_press, the host's gate_realtime_s2, actinglab's gate_realtime_s4 and gate_realtime_s5), asserting what it did
+# A realtime takeover handed over (0.12.196; runtime-client 44; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action hand_over is one word, reads back and judges one judgement of 40 000 ms (h1); an answer without run_out is written as before, one with it holds together only beside the one judgement of a resume that did not find the battle over before it pressed, of the reason takeover.running_out, a deadline and the battle's application first, reads back and never falls short, handed_over_unresumed saying where the resume did and handed_over_unwatched where nothing looks at the battle (h2); its receipt is completed with the success code alone, or with the host's warning as that code's cause, always where the resume fell short or nothing looks at the battle and never where nothing was replaced, and a resume that fell short with the holds standing fails its request (h3). Adapted: every answer a test writes out names run_out none (gate_realtime_press, the host's gate_realtime_s2, actinglab's gate_realtime_s4 and gate_realtime_s5), asserting what it did
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1521,7 +1521,7 @@ tests = [
 ]
 incident = ["live view S5"]
 
-# The adb gate, S2 (since 0.12.195; contracts/runtime-config.md, "The adb gate"), what the gate and its keepers share. While the server port is 5037 keeping a gate and looking at it ask, read and start nothing and say nothing. On another port a gate is started where none answers, or none in time or in words this build knows, and where the one there is of the same place with another build, adb or port; the right one and another installation's are left, a channel the system refuses starts nothing; files that are not as the Tools' manifest lists them, a refused start, a silent gate, an earlier one that still stands and what the gate says of its two ports are each said by their own word, the gate that stands staying as it was; of two starters at once the second says nothing of a start. The start is the gate and the adb the manifest lists, each checked, a path in the system's own spelling the same place
+# The adb gate, S2 (since 0.12.196; contracts/runtime-config.md, "The adb gate"), what the gate and its keepers share. While the server port is 5037 keeping a gate and looking at it ask, read and start nothing and say nothing. On another port a gate is started where none answers, or none in time or in words this build knows, and where the one there is of the same place with another build, adb or port; the right one and another installation's are left, a channel the system refuses starts nothing; files that are not as the Tools' manifest lists them, a refused start, a silent gate, an earlier one that still stands and what the gate says of its two ports are each said by their own word, the gate that stands staying as it was; of two starters at once the second says nothing of a start. The start is the gate and the adb the manifest lists, each checked, a path in the system's own spelling the same place
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1533,7 +1533,7 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
-# The adb gate, S2 (since 0.12.195), its control channel on real pipes of the test's own ports: one holder at a time, a line each way, a wait that ends, the end of the gate seen by its client; the access list the system keeps for both ends holds one entry, full access for the current user's SID, and nobody else
+# The adb gate, S2 (since 0.12.196), its control channel on real pipes of the test's own ports: one holder at a time, a line each way, a wait that ends, the end of the gate seen by its client; the access list the system keeps for both ends holds one entry, full access for the current user's SID, and nobody else
 [[gate]]
 coverage = "Y"
 tests = [

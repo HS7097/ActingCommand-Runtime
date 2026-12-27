@@ -33,7 +33,7 @@
 //! and of the pause after it; one that was not sent though the battle was seen running, or whose
 //! sending or pause is not known, fails the request as a judgement that fell short does.
 //!
-//! The hand-over (since 0.12.195, `runtime-client` 44; the owner's direction of 12-27 that an
+//! The hand-over (since 0.12.196, `runtime-client` 44; the owner's direction of 12-27 that an
 //! application handed back while its battle still runs is resumed and marked as being operated;
 //! the coordinator's rulings of 12-27 on it): [`RealtimeAction::HandOver`], sent before a realtime
 //! takeover's holds are released, resumes a paused battle and replaces those holds by the Runtime's
@@ -61,7 +61,7 @@ use std::time::Duration;
 /// application's pause is the one the row was written under.
 pub const REALTIME_HOLDS_FACT_KEY: &str = "host.realtime_holds";
 
-/// Since 0.12.195 (`runtime-client` 44): the reason of the Runtime's own pause of an application whose
+/// Since 0.12.196 (`runtime-client` 44): the reason of the Runtime's own pause of an application whose
 /// realtime takeover was handed over with its battle on ([`RealtimeAction::HandOver`]), until the
 /// battle is seen over or a deadline: nobody holds that takeover any more, so no `RealtimeControl`
 /// names it as its hold.
@@ -132,7 +132,7 @@ pub enum RealtimeAction {
         #[serde(default)]
         run_ms: u64,
     },
-    /// Since 0.12.195 (`runtime-client` 44): hands a realtime takeover over with its battle on: the
+    /// Since 0.12.196 (`runtime-client` 44): hands a realtime takeover over with its battle on: the
     /// Runtime resumes a paused battle (one that runs is not pressed) and replaces the takeover's
     /// holds on the device by its own pause until a deadline ([`RealtimeRunOut`]). Where no battle
     /// is on, and under a normal takeover, nothing is replaced: the caller releases its holds as
@@ -296,14 +296,14 @@ pub struct RealtimeControlAnswer {
     /// a press alone and in every one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_press: Option<RealtimeAgentPress>,
-    /// Since 0.12.195 (`runtime-client` 44): the pause that replaced the takeover's holds, in the
+    /// Since 0.12.196 (`runtime-client` 44): the pause that replaced the takeover's holds, in the
     /// answer of a hand-over alone and only where they were replaced; `judgement` is then its
     /// resume's. Without it every hold stands as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_out: Option<RealtimeRunOut>,
 }
 
-/// Since 0.12.195 (`runtime-client` 44): the Runtime's own pause under which a battle handed over runs
+/// Since 0.12.196 (`runtime-client` 44): the Runtime's own pause under which a battle handed over runs
 /// out ([`RealtimeAction::HandOver`]), one of the same reason and deadline on every application of the
 /// device the takeover held, put in the place of its holds in one step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -460,7 +460,7 @@ impl RealtimeControlAnswer {
             })
     }
 
-    /// Since 0.12.195 (`runtime-client` 44): whether a hand-over replaced the takeover's holds though its
+    /// Since 0.12.196 (`runtime-client` 44): whether a hand-over replaced the takeover's holds though its
     /// resume fell short: the request is completed all the same, its receipt carrying why as the
     /// success code's cause.
     pub fn handed_over_unresumed(&self) -> bool {
@@ -471,7 +471,7 @@ impl RealtimeControlAnswer {
                 .is_some_and(RealtimeJudgement::fell_short)
     }
 
-    /// Since 0.12.195 (`runtime-client` 44): whether a hand-over replaced the takeover's holds and
+    /// Since 0.12.196 (`runtime-client` 44): whether a hand-over replaced the takeover's holds and
     /// nothing looks at the battle ([`RealtimeRunOut::watched`]): the request is completed all the
     /// same, its receipt carrying why as the success code's cause.
     pub fn handed_over_unwatched(&self) -> bool {
@@ -702,7 +702,7 @@ impl RealtimeJudgement {
         self.verdict == Some(RealtimeVerdict::NotInBattle) && self.presses > 0
     }
 
-    /// Since 0.12.195: whether it saw a page that is no set's before anything was pressed: no battle
+    /// Since 0.12.196: whether it saw a page that is no set's before anything was pressed: no battle
     /// is on.
     pub fn found_no_battle(&self) -> bool {
         self.verdict == Some(RealtimeVerdict::NotInBattle) && self.presses == 0

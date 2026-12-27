@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): the gate's post, with the gate
+//! Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): the gate's post, with the gate
 //! itself and, for every adb, a program of the test's own copied under adb's name
 //! (`src/fake_adb.rs`): that the server the gate starts, and the gate's port, outlive it; that a later
 //! gate takes both on, though a client holds on to its connection or many have come and gone; whose

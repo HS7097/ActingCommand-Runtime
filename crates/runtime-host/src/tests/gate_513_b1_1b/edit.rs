@@ -28,7 +28,7 @@ use actingcommand_runtime_config::recovery_ladder::RULE_DIRECT_RUNS;
 use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_EMULATOR, START_PAUSED};
 use actingcommand_scheduler::ClaimKind;
 
-// Since 0.12.195: the entry of a handset changed, on a phone of two applications.
+// Since 0.12.196: the entry of a handset changed, on a phone of two applications.
 mod handset;
 
 /// The hash of the file that changes A's entry, and the candidate a dry run names.

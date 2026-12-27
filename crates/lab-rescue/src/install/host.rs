@@ -276,7 +276,7 @@ pub(crate) trait Host {
     fn listening_process(&self, port: u16) -> Result<Option<Listener>, Outcome>;
 }
 
-/// Since 0.12.195: the process that listens on a port.
+/// Since 0.12.196: the process that listens on a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listener {
     pub(crate) pid: u32,

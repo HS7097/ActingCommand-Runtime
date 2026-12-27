@@ -564,7 +564,7 @@ fn ib_ih_a_running_helper_is_renamed_aside_by_update_plan_and_apply() {
     assert_eq!(kept, [format!("neutral helper {C1}").into_bytes()]);
 }
 
-// IH1, since 0.12.195: the adb gate runs on through an update that replaces it, and through the stop
+// IH1, since 0.12.196: the adb gate runs on through an update that replaces it, and through the stop
 // of the Runtime: the plan lists it with the helpers, blocks on nothing and asks no client to
 // reconnect. The gate of the new build takes its place later.
 #[test]

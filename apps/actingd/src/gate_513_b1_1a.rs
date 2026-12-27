@@ -15,7 +15,7 @@
 // host's own checks. Workflow #513 B1-H1 (the coordinator's rulings of 12-05): an Android handset
 // added, against the private binding rows of the state root (written through the binding reader's
 // own module) as the start read them and as the candidate's assembly reads them; fix round 1: and
-// read and taken in use as an apply does, then judged against. Since 0.12.195 (the coordinator's ruling
+// read and taken in use as an apply does, then judged against. Since 0.12.196 (the coordinator's ruling
 // of 12-27): a bound handset's entry changed, on a phone of two applications beside an emulator, as
 // production has one. The ids, names, serials and paths
 // are made up; no device is touched.
@@ -1197,7 +1197,7 @@ fn b1_4_b_a_changed_application_is_handed_over_and_no_other_change_hands_one() {
     }
 }
 
-// ---- Since 0.12.195 (a bound handset's entry changed; the coordinator's ruling of 12-27) ----
+// ---- Since 0.12.196 (a bound handset's entry changed; the coordinator's ruling of 12-27) ----
 
 /// The Android handset `alias` of `id` as an entry of a phone of several applications is: a member of
 /// the phone's group with an application, a startup package and no idle action of its own.

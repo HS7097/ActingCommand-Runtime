@@ -241,15 +241,15 @@ pub use task_pause_lift::*;
 // the answer member `RealtimeControlAnswer.agent_press` (`realtime.rs`), which no client of 41 sends or
 // gets (every other action and its answer are byte for byte those of 41); `min` stays 18, declared
 // [18, 42].
-// Revision 43 (since 0.12.196; 42 is the number of another change under way): the request member
+// Revision 43 (how far the ledger's background check is, since 0.12.196): the request member
 // `PerformanceStatus.with_ledger_check` and the answer member `ledger_check`
 // (`performance_status.rs`), which only a request that asks for the ledger's background check sends
 // and gets (a request without it is byte for byte that of 41, its answer too); `min` stays 18,
 // declared [18, 43].
-// Revision 44 (a realtime takeover handed over, since 0.12.195; 43 is another change's): the
-// action `hand_over` of `RealtimeControl` with the answer member `RealtimeControlAnswer.run_out`
-// (`realtime.rs`), which no client of 43 sends or gets (every other action and its answer are byte for
-// byte those of 43); `min` stays 18, declared [18, 44].
+// Revision 44 (a realtime takeover handed over, since 0.12.196): the action `hand_over` of
+// `RealtimeControl` with the answer member `RealtimeControlAnswer.run_out` (`realtime.rs`), which no
+// client of 43 sends or gets (every other action and its answer are byte for byte those of 43); `min`
+// stays 18, declared [18, 44].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";

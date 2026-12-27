@@ -16,7 +16,7 @@ publish = false
 test-hooks = []
 
 [dependencies]
-# Since 0.12.195 (contracts/runtime-watchdog.md, "The adb gate"): the gate a tick looks after once the
+# Since 0.12.196 (contracts/runtime-watchdog.md, "The adb gate"): the gate a tick looks after once the
 # adb server is on a port of its own.
 actingcommand-adb-gate-link = { workspace = true }
 actingcommand-contract = { workspace = true }

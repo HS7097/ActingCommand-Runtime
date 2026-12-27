@@ -641,7 +641,7 @@ the backend self-check facts (source `device-proxy` or `capture`).
     `code` (string, the subsystem's `config_subsystem_*` outcome code, ledger
     revision 3) plus each scalar value of that outcome under its own key (for
     example `count`); no links. A row `env_overrides` an earlier Runtime
-    recorded may also carry `ignored_variables` (retired with it in 0.12.195).
+    recorded may also carry `ignored_variables` (retired with it in 0.12.196).
   - `config.parameters.<section>` rows (the section is the key's first
     segment, `top_level` for a key without a dot; since Workflow #515
     INSTANCE-FACTS a per-instance key `instance.<instance id>.<member>` is a
@@ -888,7 +888,7 @@ the backend self-check facts (source `device-proxy` or `capture`).
   persist gate, when a `RealtimeControl` declares a takeover realtime (its row
   written) or normal (its row dropped); a client cannot write a runtime fact. A
   row counts only while the application's own pause is the hold it names: the
-  same reason and the same deadline. Since 0.12.195 (`hand_over`,
+  same reason and the same deadline. Since 0.12.196 (`hand_over`,
   `runtime-client` 44) a takeover handed over with its battle on has its row
   written again, in the same shape, under the pause that replaced its hold
   (`hold_reason` `takeover.running_out` and that deadline): the row of the

@@ -89,10 +89,9 @@
 // take [18, 42] too, and its refused row, whose R* is that range. The ledger's background check in the
 // performance status (0.12.196) raises `max` to 43 and keeps the floor: [18, 43]; the first test,
 // renamed for the range it asserts, the second's consoles that pair, which take [18, 43] too, and its
-// refused row, whose R* is that range. A realtime takeover handed over
-// raises `max` to 44 (43 is another change's) and keeps the floor: [18, 44]; the first test, renamed
-// for the range it asserts, the second's consoles that pair, which take [18, 44] too, and its refused
-// row, whose R* is that range.
+// refused row, whose R* is that range. A realtime takeover handed over raises `max` to 44 and keeps
+// the floor: [18, 44]; the first test, renamed for the range it asserts, the second's consoles that
+// pair, which take [18, 44] too, and its refused row, whose R* is that range.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};

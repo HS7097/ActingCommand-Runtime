@@ -9,7 +9,7 @@
 //! Runtime applies, and whether it applies any, is the Runtime's. Workflow #501 E1
 //! (`runtime-client` revision 38): the answer may also be that no instance's part differs and only
 //! the section `external_runners` does. Workflow #513 B1-4 (no revision changes): how a Runtime takes
-//! each member of a changed entry ([`instance_member_change`]; since 0.12.195 of a handset's entry
+//! each member of a changed entry ([`instance_member_change`]; since 0.12.196 of a handset's entry
 //! [`handset_member_change`]), the one list the Runtime, the
 //! daemon's reader of the file and the Lab read. External runners E4 (`runtime-client` revision 40):
 //! an apply asked for them also answers the tasks a pause still holds over a runner it registered
@@ -86,7 +86,7 @@ pub fn instance_member_change(member: &str) -> Option<InstanceMemberChange> {
     }
 }
 
-/// Since 0.12.195 (`contracts/runtime-interface.md`, "A change of an entry"): how a running Runtime
+/// Since 0.12.196 (`contracts/runtime-interface.md`, "A change of an entry"): how a running Runtime
 /// takes a change of the member `member` of the entry of a handset the private binding file binds: as
 /// [`instance_member_change`] says of any entry, but for its application, which a start checks together
 /// with the handset's own members (its launch component, its Android user) and only a restart takes.

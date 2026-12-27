@@ -3,7 +3,7 @@
 External runners E3, since 0.12.191; the coordinator's rulings of 2026-12-26 on adding and removing
 external runners. Code: `crates/lab-rescue/src/install/runner_declaration.rs`. This page describes the
 first version of the format, which is read as before; "The second version" below says what the second
-(External runners L2, since 0.12.195) has more and has otherwise. A new declaration is written in the
+(External runners L2, since 0.12.196) has more and has otherwise. A new declaration is written in the
 second.
 
 An external runner is a program an external step of a package may run on this machine
@@ -123,7 +123,7 @@ each run and have no place here.
 
 ## The second version
 
-External runners L2 (since 0.12.195; the owner's direction of 2026-12-27): a person gives the program's
+External runners L2 (since 0.12.196; the owner's direction of 2026-12-27): a person gives the program's
 own folder, and the declaration says the rest. The program's host and its declaration are kept together,
 in a folder of their own beside the program's
 ([install-cli.md](install-cli.md), "Knowing a program by its folder").

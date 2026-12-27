@@ -813,7 +813,7 @@ judges against.
   the close, the rest put back, the start, its checks and the release); and an `op resume` that
   stops again answers the same members. Fix round 2: never `undo` there: with a kept copy gone it
   would leave the path without a file, with an actingd running it would move files under it. Clear
-  the cause first (put the kept copy back, let the actingd end), then `op resume`. Since 0.12.195 a
+  the cause first (put the kept copy back, let the actingd end), then `op resume`. Since 0.12.196 a
   replaced file another hand put back already (`.prev-<ms>` copied over the live file, as a person
   does whose Runtime does not come up) is the put-back, its swap recorded `by_hand`: the return, the
   command's own or `op resume`'s, goes on to the start on that file, and ends as above (before,
@@ -1444,7 +1444,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
     held), `apply`; the answer's `changed` is the journal's input. A handset's entry takes this path too
-    (since 0.12.195) while its `device`, its two backends and its row of the private binding file are as
+    (since 0.12.196) while its `device`, its two backends and its row of the private binding file are as
     they were: every member taken so may change but its `application_id`, which takes the restart; the
     handset alone is held, no other member of its device. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that
@@ -1456,7 +1456,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
     and in place and the command's own hold kept (`next` its `release-hold`), as after a restart. The
     file's value of such a key is in use then: nothing is left to do unless the instruction is wanted
-    again. Since 0.12.195 the answer has the way back to it beside `next`, never in it, since it is no
+    again. Since 0.12.196 the answer has the way back to it beside `next`, never in it, since it is no
     step of the change: `optional_revert` `{config_set, note}`, `config_set` one `config set` of the
     dropped keys with the values the instructions had, `note` saying that it is optional and sets
     those old values over the file's. With no hold to release there is no `next`.
@@ -1484,7 +1484,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     `undo` puts the file back before the apply is sent, or once no Runtime runs; while the Runtime
     runs on the new file, or the apply was sent, it is `change_applied`, `next` naming `op resume` of
     an unfinished operation and `config restore` of the kept file of an ended one.
-  - **The base, looked at again** (Workflow #513 hot slice 1, since 0.12.195), of `instance add` on
+  - **The base, looked at again** (Workflow #513 hot slice 1, since 0.12.196), of `instance add` on
     every path, `instance remove` and a change of one entry without a restart, in the command's own run
     and in `op resume`. Until the configuration is swapped in, the live file is looked at before each
     close, stage and swap: one that is no longer the file the candidate was composed from ends the
@@ -2719,7 +2719,7 @@ The rescue face:
     application the file has, in its order, `runners` each `{runner, kind}` it may use, `[]` for none.
     `last_run` is a run of the runner's kind on its own application; of a runner attached to none, on
     any.
-- **Knowing a program by its folder** (External runners L2, since 0.12.195;
+- **Knowing a program by its folder** (External runners L2, since 0.12.196;
   [external-runner-declaration.md](external-runner-declaration.md), "The second version"). One row,
   `writes` false, `runtime` `optional`: `external-runner inspect <folder> [--instance <alias>]
   [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--config <file>]` says which
@@ -2808,7 +2808,7 @@ The rescue face:
       `external_runner_remove` names the removal of each.
     - Changing where a runner belongs needs no restart, whatever the application's device is: only
       `external_runners` changes, never the application's own entry.
-  - **From the program's folder alone** (External runners L2, since 0.12.195). Without `--declaration` an
+  - **From the program's folder alone** (External runners L2, since 0.12.196). Without `--declaration` an
     `add` takes the one declaration that knows the program in `--home`, looked for and refused as
     `external-runner inspect` does; an `update` looks for none, and without one keeps the entry's files as
     before. A declaration of the second version says which folder is the program's own, so a `--home` that
@@ -3190,7 +3190,7 @@ gesture's at most its length and a margin), so the old image ends by itself. Onl
 on the list; every other image, `adb.exe` above all, is judged as before, and the plan document and
 its id do not change. Since 0.12.194 the adb guard `actingcommand-adb-guard.exe`
 ([linear-steps.md](linear-steps.md), "The adb guard") is on the list too: an external program starts
-one per adb command, and the process tree of its step, which has a limit, holds each. Since 0.12.195
+one per adb command, and the process tree of its step, which has a limit, holds each. Since 0.12.196
 the adb gate `actingcommand-adb-gate.exe` ([runtime-config.md](runtime-config.md), "The adb gate") is
 on it as well: it runs on, through the Runtime's stop too, until the gate of the new build, which the
 Runtime or the watchdog's next tick starts, takes its place.
@@ -3587,7 +3587,7 @@ the root) names that path as it is; a relative one is below the root, as before.
 B1-H2 (since 0.12.134): the `apply_change` of an Android handset added without a restart names
 the binding file's swap too (`bindings_swap`, before the configuration's), which a refused apply
 puts back after the configuration's ("An Android handset without a restart"). Workflow #513 hot slice
-1 (since 0.12.195): a `close`, `stage_file` or `swap_file` of `instance add`, `instance remove` or a
+1 (since 0.12.196): a `close`, `stage_file` or `swap_file` of `instance add`, `instance remove` or a
 change of one entry runs, resumed or not, only while the live configuration is the one its candidate
 was composed from ("The base, looked at again").
 
@@ -3994,7 +3994,7 @@ the fragment registers, names the command.
   the existing `files` (each file of the two swaps as it is now, its `.prev-<ms>` and its part)
   beside the `swap_not_reversed` link of each such file, and the existing `next` with `undo`; no
   code or key is new.
-- **Workflow #513 hot slice 1** (since 0.12.195; "The base, looked at again"): the existing
+- **Workflow #513 hot slice 1** (since 0.12.196; "The base, looked at again"): the existing
   `config_base_changed` (`path`) also ends an operation of `instance add`, `instance remove` or a
   change of one entry before its swap, `op resume`'s run too, and, like the existing
   `bindings_changed` (`path`), an `op resume` that finds no Runtime and another hand's file in place
@@ -4067,7 +4067,7 @@ the fragment registers, names the command.
   `runner_home_left_named` (`path`, `external_runner`, `json_pointer`), each before anything is written;
   the existing `instance_invalid` of `add`, `update` and `instance remove`, and `interface_edge` with
   the edge `runtime_reads_attachment` of `actingd-config`; no code, location or key is new.
-- **External runners L2** (since 0.12.195; "Knowing a program by its folder"): the location
+- **External runners L2** (since 0.12.196; "Knowing a program by its folder"): the location
   `install_external_runner_inspect`; `install_refusal` `runner_not_recognised` (`path`, `count`,
   `json_pointer`) and `runner_kind_ambiguous` (`path`, `count`), of `external-runner inspect` and `add`,
   the first of `update` too, and `runner_home_of_host` (`path`, `json_pointer`) of `add` and `update`,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // A realtime takeover handed over (`contracts/runtime-config.md`, "The `scheduling` section";
-// `actingd-config` revision 76): how long its battle runs out at most, how far apart the Runtime looks
+// `actingd-config` revision 75): how long its battle runs out at most, how far apart the Runtime looks
 // at it and in how many rounds it presses its resume are three keys of the `scheduling` section. A
 // file that names none has the defaults file's 1 200 000 ms, 20 000 ms and 3 (source `default`,
 // settable), and the section in effect reads them; their ranges are the key table's, and a value

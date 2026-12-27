@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Since 0.12.195 (contracts/runtime-watchdog.md, "The adb gate"): what a tick does of the adb gate, on
+// Since 0.12.196 (contracts/runtime-watchdog.md, "The adb gate"): what a tick does of the adb gate, on
 // the tick's seams (`start::TickSeams`): nothing at all while the adb server is on adb's own port;
 // on a port of its own the gate first, then the Runtime, whatever became of the gate; while a Runtime
 // runs only a question. The fake machine notes what it was asked for, in order; no gate and no adb is

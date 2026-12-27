@@ -41,7 +41,7 @@ pub const ACTINGCOMMAND_PPOCR_NODE_PLACEMENT_DIAGNOSTIC_ENV: &str =
 /// cfg3). This crate never reads these variables itself: every former read point takes
 /// the matching field, and `Default` (every field `None`) is "no fallback". The caller
 /// decides whether the environment is consulted at all: ActingLab passes its process's to
-/// [`resolve_adb_path`]; `actingd` consults none (Workflow #513, `actingd-config` revision 75).
+/// [`resolve_adb_path`]; `actingd` consults none (Workflow #513, `actingd-config` revision 74).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvOverrides {
     /// `ACTINGCOMMAND_ADB_PATH`: preferred over a configured ADB in [`resolve_adb_path`].

@@ -96,7 +96,7 @@ pub trait TickSeams {
     fn initiator(&self) -> Option<Initiator> {
         None
     }
-    /// Since 0.12.195 (`contracts/runtime-watchdog.md`, "The adb gate"): looks after the adb gate of
+    /// Since 0.12.196 (`contracts/runtime-watchdog.md`, "The adb gate"): looks after the adb gate of
     /// the installation at `root_plain`, whose adb server is on `server_port`, and starts it where it
     /// does not stand. A tick calls it only while that is not adb's own port and no Runtime holds the
     /// owner lock; seams without a gate say nothing of one.

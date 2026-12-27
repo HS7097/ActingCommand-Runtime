@@ -214,7 +214,7 @@ function New-ArtifactFixture {
         # Workflow #434 LAB-5G6: the MCP programs a Tools fixture's build carries, one payload its
         # archive holds and its manifest does not list, and one its manifest lists and its archive
         # does not hold.
-        # Since 0.12.194: and the adb guard of external steps. Since 0.12.195: and the adb gate.
+        # Since 0.12.194: and the adb guard of external steps. Since 0.12.196: and the adb gate.
         [ValidateSet('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe', 'actingcommand-adb-gate.exe')][string[]] $McpPrograms = @(),
         # Workflow #479 (since 0.12.111): acib and its third-party notices a Tools fixture carries.
         [ValidateSet('acib.exe', 'acib-third-party-notices.md')][string[]] $AcibFiles = @(),
@@ -426,7 +426,7 @@ try {
     # Workflow #479 (since 0.12.111): the Tools artifact carries acib.exe and, beside it, its
     # third-party notices, which the manifest lists with the Tools files. Workflow #434 LAB-7: the
     # first MCP entry actingcommand-mcp-entry.exe and actingctl.exe left the two lists. Since
-    # 0.12.194: the adb guard of external steps, actingcommand-adb-guard.exe. Since 0.12.195: the adb
+    # 0.12.194: the adb guard of external steps, actingcommand-adb-guard.exe. Since 0.12.196: the adb
     # gate, actingcommand-adb-gate.exe.
     $toolsSplit = '\$toolFiles\s*=\s*@\(\s*''actinglab\.exe'',\s*''actingledger\.exe'',\s*''actingcommand-vision-provider-check\.exe'',\s*''actingwatch\.exe'',\s*''actinglab-mcp\.exe'',\s*''actingcommand-mcp-entry-g2\.exe'',\s*''actingcommand-adb-guard\.exe'',\s*''actingcommand-adb-gate\.exe'',\s*''acib\.exe''\s*\)'
     Assert-True -Condition ([regex]::IsMatch($workflowText, $runtimeSplit)) -Message 'workflow Runtime artifact split is not exact'
@@ -568,7 +568,7 @@ try {
 
     # Workflow #434 LAB-5G6: a platform-tools-v3 Tools artifact verifies each MCP program its
     # manifest declares: the Lab's MCP server and the entry's second generation, and since 0.12.194
-    # the adb guard of external steps and since 0.12.195 the adb gate, which are judged as they are
+    # the adb guard of external steps and since 0.12.196 the adb gate, which are judged as they are
     # (thirteen payloads;
     # Workflow #434 LAB-7: the first entry is no longer one of them). The nine-payload artifact
     # above, built without them, still passes. A program the archive holds and the manifest does

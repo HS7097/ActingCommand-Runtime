@@ -1166,7 +1166,7 @@ outcome_keys! {
     last_press_changed: boolean,
     close_words_shown: integer,
     choice_words_shown: integer,
-    // ---- Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): what keeps the adb gate from
+    // ---- Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): what keeps the adb gate from
     // its place or the adb server from its port (`adb_gate_not_standing`,
     // `adb_gate_server_unready`). ----
     adb_gate_trouble: vocab(adb_gate_trouble),

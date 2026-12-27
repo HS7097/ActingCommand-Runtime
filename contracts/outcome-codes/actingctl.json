@@ -3916,7 +3916,7 @@
       "layer": "process",
       "review": "pending",
       "status": "active",
-      "since": "0.12.195",
+      "since": "0.12.196",
       "description": "Looking at which program is in a folder and what registering it as an external runner would write."
     }
   }

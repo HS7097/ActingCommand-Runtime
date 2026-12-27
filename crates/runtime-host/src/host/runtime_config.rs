@@ -1397,7 +1397,7 @@ impl HostShared {
         )
     }
 
-    /// Since 0.12.195 (`contracts/scheduling-pause.md`, "A battle that runs out"):
+    /// Since 0.12.196 (`contracts/scheduling-pause.md`, "A battle that runs out"):
     /// `scheduling.realtime.*` in effect, read when a realtime takeover is handed over and at every
     /// lease sweep tick while a battle handed over runs out.
     pub(super) fn realtime_run_out_config(

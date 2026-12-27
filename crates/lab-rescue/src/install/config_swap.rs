@@ -348,7 +348,7 @@ pub(crate) fn base_moved(operation: &Operation<'_>) -> Option<Outcome> {
     })
 }
 
-/// Workflow #513 hot slice 1 (since 0.12.195; `contracts/install-cli.md`, "The base, looked at again"):
+/// Workflow #513 hot slice 1 (since 0.12.196; `contracts/install-cli.md`, "The base, looked at again"):
 /// whether the live configuration of the `config_replace` `operation` of `instance add`, `instance
 /// remove` or one changed entry is still the file its candidate was composed from, asked before each
 /// step that closes the Runtime, stages a file or swaps one in while the configuration's own swap is

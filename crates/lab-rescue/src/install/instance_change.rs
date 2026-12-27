@@ -92,7 +92,7 @@
 //!   its undo is allowed as an addition's (before the apply is sent, or once it was with no Runtime
 //!   running), but refused `change_applied` while the running Runtime uses the new file, naming
 //!   `config restore` of the kept file ([`way_back`]).
-//! - **Hot slice 1** (Workflow #513, since 0.12.195), of all three kinds: a file from before that
+//! - **Hot slice 1** (Workflow #513, since 0.12.196), of all three kinds: a file from before that
 //!   another hand put back already (the kept copy copied over it) needs no put-back
 //!   (`config_swap::back_already`), so a refused apply ends with its refusal and nothing unfinished;
 //!   the candidate is gone with it, so no restart follows and `next` names the command again. A check

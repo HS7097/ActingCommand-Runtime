@@ -49,7 +49,7 @@ const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// on the old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of
 /// them. Since 0.12.194 the adb guard of external steps (`contracts/linear-steps.md`, "The adb
 /// guard") too: an external program starts one per command, and each ends with its step's process
-/// tree at the latest. Since 0.12.195 the adb gate (`contracts/runtime-config.md`, "The adb gate"),
+/// tree at the latest. Since 0.12.196 the adb gate (`contracts/runtime-config.md`, "The adb gate"),
 /// which runs on until the gate of the new build, started by the Runtime or by the watchdog's next
 /// tick, takes its place; an install neither ends nor waits for it, and no client reconnects.
 const HELPER_IMAGES: [&str; 3] = [

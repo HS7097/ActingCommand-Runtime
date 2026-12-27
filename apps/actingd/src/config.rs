@@ -248,7 +248,7 @@ pub(super) struct ActingdConfigFile {
     // Workflow #513 A3 (`actingd-config` revision 46): the section `agent_dispatcher`
     // (`max_attempts`, `max_session_ms`, `max_projection_events`) is retired with the agent
     // dispatcher; a file that still names it is refused as an unknown member.
-    // Workflow #513 (`actingd-config` revision 75): so are the section `governance`
+    // Workflow #513 (`actingd-config` revision 74): so are the section `governance`
     // (`allowed_clients`), `allow_env_overrides`, and the two keys only read to refuse them by a
     // code of their own, `governance_capability` and `vision_provider_manifest`.
     #[serde(default)]
@@ -5025,7 +5025,7 @@ mod tests {
         }
     }
 
-    // Workflow #513 (`actingd-config` revision 75): the section `governance`, `allow_env_overrides`
+    // Workflow #513 (`actingd-config` revision 74): the section `governance`, `allow_env_overrides`
     // and the two keys that were read only to refuse them, `governance_capability` and
     // `vision_provider_manifest`, are retired with no compatibility path. A configuration that still
     // names one, at a value it once accepted or not, is refused as an unknown member when it is

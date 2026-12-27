@@ -768,7 +768,7 @@ jobs:
           # platform-tools-v3; New-BuildManifest below lists every file of $toolFiles. Workflow #479
           # (since 0.12.111): and acib, the iOS device bridge, with its third-party notices, which
           # the step before wrote. Workflow #434 LAB-7: the first entry actingcommand-mcp-entry.exe
-          # left the list. Since 0.12.195: the adb gate, which the watchdog and the Runtime start once
+          # left the list. Since 0.12.196: the adb gate, which the watchdog and the Runtime start once
           # the adb server is on a port of its own, each checking it against this manifest. Since
           # 0.12.194: the adb guard, which the Runtime hands external programs
           # in place of adb and checks against this manifest.

@@ -66,7 +66,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         NoDefault,
         Derived,
     ),
-    // Workflow #513 (`actingd-config` revision 75): `allow_env_overrides` and
+    // Workflow #513 (`actingd-config` revision 74): `allow_env_overrides` and
     // `governance.allowed_clients` are retired and have no row.
     row(
         "policy.catalog_transition.kind",

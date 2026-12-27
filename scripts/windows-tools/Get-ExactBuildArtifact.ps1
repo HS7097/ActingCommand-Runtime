@@ -561,7 +561,7 @@ try {
         # manifest declares is required. Workflow #434 LAB-7: the first entry
         # actingcommand-mcp-entry.exe is no file of a Tools artifact. The adb guard of external steps
         # actingcommand-adb-guard.exe (built since 0.12.194) is one more such program, and so is the adb
-        # gate actingcommand-adb-gate.exe (built since 0.12.195).
+        # gate actingcommand-adb-gate.exe (built since 0.12.196).
         foreach ($mcpProgram in @('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe', 'actingcommand-adb-gate.exe')) {
             $declaresMcpProgram = (
                 $manifest.PSObject.Properties.Name -contains 'files' -and

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A realtime takeover handed over (since 0.12.195, `runtime-client` 44; the owner's direction of
+//! A realtime takeover handed over (since 0.12.196, `runtime-client` 44; the owner's direction of
 //! 12-27 that an application handed back while its battle still runs is resumed and marked as being
 //! operated; the coordinator's rulings of 12-27 on it): the action `hand_over` of `RealtimeControl`,
 //! and the looks at the battle while it runs out. `contracts/scheduling-pause.md`, "A battle that runs
@@ -833,7 +833,7 @@ fn look_request_invalid() -> RuntimeHostError {
     )
 }
 
-/// Since 0.12.195, tests only.
+/// Since 0.12.196, tests only.
 #[cfg(test)]
 impl RuntimeHost {
     /// What the looks at the battle of `alias` that runs out know: the rounds left, the looks one after

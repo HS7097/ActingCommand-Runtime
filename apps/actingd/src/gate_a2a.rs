@@ -3,7 +3,7 @@
 //! Workflow #378 A2a, part 2 (brief-a2a.md, test T1): every refusal of actingd's
 //! `ledger-maintenance` arguments carries an active registered code of category `error` (test
 //! plan A-1, the registry half). Workflow #434 LAB-6S4a (0.12.63): the `--install-held` input is
-//! gone, and with it its half of T1. Workflow #513 (`actingd-config` revision 75): the ignored
+//! gone, and with it its half of T1. Workflow #513 (`actingd-config` revision 74): the ignored
 //! environment override is gone, and with it T4.
 
 use super::{ActingdError, ledger_maintenance};

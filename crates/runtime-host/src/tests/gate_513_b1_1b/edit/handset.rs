@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Since 0.12.195 (the coordinator's ruling of 12-27; contracts/runtime-interface.md, "A change of an
+// Since 0.12.196 (the coordinator's ruling of 12-27; contracts/runtime-interface.md, "A change of an
 // entry"): the entry of a bound handset changed, on the bench of `gate_513_b1_1b::edit`. The file is of
 // the shape production has: A and B are two applications of one phone, handsets bound to one device
 // (an Android one by one made-up serial, an iOS one by one made-up key) in one device group, each with

@@ -13,7 +13,7 @@ actingcommand_contract::outcome_codes! {
         ConfigSizeInvalid => "config_size_invalid": error / none,
         InstallProviderRetired => "install_provider_retired": error / none,
         MaintenanceConfigInvalid => "maintenance_config_invalid": error / none,
-        // Workflow #513 (0.12.195, `actingd-config` revision 75): `governance_capability_retired`,
+        // Workflow #513 (0.12.196, `actingd-config` revision 74): `governance_capability_retired`,
         // `vision_provider_manifest_retired`, `governance_allowed_clients_invalid`,
         // `env_override_ignored` and `config_subsystem_flag_absent` are retired with the keys they
         // were of; a file that names one is `config_decode_failed`.

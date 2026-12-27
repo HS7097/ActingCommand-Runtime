@@ -185,14 +185,12 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   which an earlier Runtime refuses; revisions 5 to 71 are still read, so [5, 72]. The record of
 ///   the ledger's background check (0.12.196) raises it to 73: the `ledger_observer` keys
 ///   `scrub_progress_interval_ms` and `scrub_overdue_days`, which an earlier Runtime refuses;
-///   revisions 5 to 72 are still read, so [5, 73]. Workflow #513
-///   raises it to 75 (73 and 74 are two other changes', which go in before it): the section
+///   revisions 5 to 72 are still read, so [5, 73]. Workflow #513 raises it to 74: the section
 ///   `governance`, `allow_env_overrides`, `governance_capability` and `vision_provider_manifest`
 ///   are retired, and a file that names one is refused as an unknown member; a file of revisions 5
-///   to 74 that names none is still read, so [5, 75]. A realtime
-///   takeover handed over (0.12.195): revision 76 adds the member `scheduling.realtime`, which an
-///   earlier Runtime refuses; revisions 5 to 75 are still read (73 to 75 are other changes'), so
-///   [5, 76].
+///   to 73 that names none is still read, so [5, 74]. A realtime takeover handed over (0.12.196):
+///   revision 75 adds the member `scheduling.realtime`, which an earlier Runtime refuses; revisions 5
+///   to 74 are still read, so [5, 75].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -563,16 +561,16 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   raises `max` to 43: the request member `PerformanceStatus.with_ledger_check` with the answer's
 ///   `ledger_check`, which only a request that asks for it sends and gets; every request without it is
 ///   byte for byte that of 42 and answered as before, so `min` stays: [18, 43]. A realtime takeover
-///   handed over (0.12.195) raises `max` to 44 (43 is another change's): the action `hand_over` of
-///   `RealtimeControl` with the answer's `run_out`, which no client of 43 sends or gets; every other
-///   action and its answer are byte for byte those of 43, so `min` stays: [18, 44].
+///   handed over (0.12.196) raises `max` to 44: the action `hand_over` of `RealtimeControl` with the
+///   answer's `run_out`, which no client of 43 sends or gets; every other action and its answer are
+///   byte for byte those of 43, so `min` stays: [18, 44].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 76]),
+    ("actingd-config", [5, 75]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),

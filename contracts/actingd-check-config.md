@@ -314,7 +314,7 @@ The members of `report`:
       Workflow #513 A3 (`actingd-config` revision 46) retired the row
       `agent_dispatcher` that stood before it with its section: a file that
       names `agent_dispatcher` is refused as an unknown member
-      (`config_decode_failed`). Revision 75 retired the rows `governance` and
+      (`config_decode_failed`). Revision 74 retired the rows `governance` and
       `env_overrides` the same way ("Retired members" below).
     - `policy_driver` (the `policy` section) and `vision_provider` (the
       `vision` section): `config_subsystem_configured` or
@@ -1162,7 +1162,7 @@ is produced).
 
 ## Retired members
 
-Workflow #513 (`actingd-config` revision 75, since 0.12.195) retires four top-level
+Workflow #513 (`actingd-config` revision 74, since 0.12.196) retires four top-level
 members. A file that names one, whatever its value, is refused as one with an
 unknown member (`config_decode_failed`, stage `config_load`), here and at startup
 alike, so it comes out of the file before this version is installed:

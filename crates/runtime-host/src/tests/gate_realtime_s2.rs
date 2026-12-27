@@ -39,7 +39,7 @@
 //! the template target `pause_icon`, a 4x4 icon of four flat quadrants searched at (8, 4), which the
 //! sound set's pause follows; the frames show it swapped (never matched) unless a test draws it,
 //! and a click that follows a colour probe, which gives no box to press, is `target_boxless` (d).
-//! Since 0.12.195 the harness also starts with A and C on one device, and keeps the warnings handed to
+//! Since 0.12.196 the harness also starts with A and C on one device, and keeps the warnings handed to
 //! the daemon's log (`gate_realtime_hand_over`).
 
 use super::gate_369_s6c::of_request;

@@ -79,7 +79,7 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
         // Workflow #513: the rows `agent_dispatcher` (A3) and `governance` (`actingd-config`
-        // revision 75) are retired with their sections, and `env_overrides`, the last row, with
+        // revision 74) are retired with their sections, and `env_overrides`, the last row, with
         // its flag.
         subsystem(
             "policy_driver",

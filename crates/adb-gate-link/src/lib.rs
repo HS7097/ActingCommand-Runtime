@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the adb gate (`apps/adb-gate`; `contracts/runtime-config.md`, "The adb gate") and the
-//! programs that keep it running share, since 0.12.195.
+//! programs that keep it running share, since 0.12.196.
 //!
 //! - `pipe`: the control channel, a named pipe the current user alone can open, one for each port a
 //!   gate stands on. Whoever holds its name is the gate of that port, so there is never a second one.

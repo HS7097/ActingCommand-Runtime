@@ -76,7 +76,7 @@ pub struct Installation {
     pub state_root: PathBuf,
     /// #411 A66: the start window of the configuration (`watchdog.start_window_ms`).
     pub start_window_ms: u64,
-    /// Since 0.12.195: the port of the adb server (`adb_gate.server_port`). A tick looks after the adb
+    /// Since 0.12.196: the port of the adb server (`adb_gate.server_port`). A tick looks after the adb
     /// gate while it is not adb's own.
     pub adb_server_port: u16,
 }
@@ -281,7 +281,7 @@ fn document_of(bytes: &[u8], config: &Path) -> Result<Value, Outcome> {
     })
 }
 
-/// Since 0.12.195: a configuration's `adb_gate.server_port`, else the defaults file's; a value that is
+/// Since 0.12.196: a configuration's `adb_gate.server_port`, else the defaults file's; a value that is
 /// no port is the configuration's own refusal, `config_value_invalid` with the key.
 fn adb_server_port(bytes: &[u8], config: &Path) -> Result<u16, Outcome> {
     actingcommand_runtime_config::adb_gate::server_port(&document_of(bytes, config)?)

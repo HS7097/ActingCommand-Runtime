@@ -8,7 +8,7 @@ The Rust capture backend can use optional local tools named in `actingd`'s confi
 - `device_paths.nemu_folder`: local MuMu Player folder.
 - `device_paths.nemu_ipc_dll`: local path to `external_renderer_ipc.dll`.
 
-Since 0.12.195 (`actingd-config` revision 75) `actingd` reads no `ACTINGCOMMAND_*` variable for them. `actinglab` reads two when it resolves its own adb: `ACTINGCOMMAND_ADB_PATH`, local path to an adb executable, and `ACTINGCOMMAND_NEMU_FOLDER`, local MuMu Player folder (see "ADB version boundary"). The device crate never reads the environment itself; the calling program injects the values (`EnvOverrides`, Workflow #318 cfg3).
+Since 0.12.196 (`actingd-config` revision 74) `actingd` reads no `ACTINGCOMMAND_*` variable for them. `actinglab` reads two when it resolves its own adb: `ACTINGCOMMAND_ADB_PATH`, local path to an adb executable, and `ACTINGCOMMAND_NEMU_FOLDER`, local MuMu Player folder (see "ADB version boundary"). The device crate never reads the environment itself; the calling program injects the values (`EnvOverrides`, Workflow #318 cfg3).
 
 When one MuMu installation has several kernel versions (`nx_device\<version>`) and capture uses the shared `nx_main\adb.exe`, Runtime picks `external_renderer_ipc.dll` from the version the target instance's running `MuMuNxDevice.exe` belongs to. An explicit Nemu DLL configuration still takes priority. If no running process matches the target instance, capture keeps failing with the `shared_adb_multiple_dll_versions` ambiguity error.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): the Runtime's part in keeping the
+//! Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): the Runtime's part in keeping the
 //! adb gate, the program that stands on adb's own port once the adb server is on another
 //! (`actingcommand_adb_gate_link`, which the watchdog's tick goes by too).
 //!

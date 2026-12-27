@@ -13,7 +13,7 @@
 //!   `command.validated`. The file is read by the add's own read; a change goes on here.
 //! - **What only a restart takes** (`HostShared::edit_refusal`, a dry run's check too), each
 //!   `unsupported_change` naming the instance and its members by path: a member that is not one of
-//!   those above; any change of an instance the Runtime does not hold; of a handset (since 0.12.195
+//!   those above; any change of an instance the Runtime does not hold; of a handset (since 0.12.196
 //!   the coordinator's ruling of 12-27, in place of his ruling 40) its application
 //!   ([`actingcommand_contract::handset_member_change`]), and any change of one the private binding file
 //!   binds no device to; the application of a member of a device group (its session closes under
@@ -83,7 +83,7 @@
 //!   -> the configuration's gate -> the device's queue-order lock (the quiet, let go before anything
 //!   else) -> the close's own locks -> each lock of the records and of memory, one after the other.
 //!   Never the policy's lock: no evaluation reads its inputs from what changes here in one piece.
-//! - **A handset** (since 0.12.195). Its entry's members are taken as any entry's: its registration, its
+//! - **A handset** (since 0.12.196). Its entry's members are taken as any entry's: its registration, its
 //!   binding, the device-link watch, the device-state machine and its session are not touched, since a
 //!   start reads none of the members taken for them. Quiet is the instance's own, on a device of several
 //!   too: another member's lease, run or waiting claim does not count, and nothing here reaches another

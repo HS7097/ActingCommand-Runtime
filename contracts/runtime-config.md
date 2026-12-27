@@ -181,7 +181,7 @@ Workflow #513 A3 (since 0.12.137, `actingd-config` revision 46) retires three mo
 `agent_dispatcher` is refused as an unknown member (`config_decode_failed`).
 0.12.185 (`actingd-config` revision 64) retires Workflow #515 NAMED-TAP's one row,
 `named_tap.allowed_application_ids`, with its section ("The `named_tap` section" below).
-Workflow #513 (since 0.12.195, `actingd-config` revision 75) retires two more of D1b's rows,
+Workflow #513 (since 0.12.196, `actingd-config` revision 74) retires two more of D1b's rows,
 `allow_env_overrides` and `governance.allowed_clients`: neither has a row or a parameter, and a
 file that names `allow_env_overrides` or `governance` is refused as an unknown member
 (`config_decode_failed`), as is one that names `governance_capability` or
@@ -641,11 +641,11 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.unavailable_probe.factor` (Workflow #489 AVAIL-1, since 0.12.76) | integer `1..=16` | `2` |
 | `scheduling.unavailable_probe.max_interval_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `10000..=86400000` | `1800000` |
 | `scheduling.unavailable_probe.attention_after_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `60000..=604800000` | `3600000` |
-| `scheduling.realtime.run_out_within_ms` (a realtime takeover handed over, since 0.12.195) | milliseconds `60000..=86400000` | `1200000` |
-| `scheduling.realtime.look_interval_ms` (a realtime takeover handed over, since 0.12.195) | milliseconds `1000..=3600000` | `20000` |
-| `scheduling.realtime.resume_rounds` (a realtime takeover handed over, since 0.12.195) | integer `1..=10` | `3` |
+| `scheduling.realtime.run_out_within_ms` (a realtime takeover handed over, since 0.12.196) | milliseconds `60000..=86400000` | `1200000` |
+| `scheduling.realtime.look_interval_ms` (a realtime takeover handed over, since 0.12.196) | milliseconds `1000..=3600000` | `20000` |
+| `scheduling.realtime.resume_rounds` (a realtime takeover handed over, since 0.12.196) | integer `1..=10` | `3` |
 
-**A realtime takeover handed over (since 0.12.195; `actingd-config` revision 76;
+**A realtime takeover handed over (since 0.12.196; `actingd-config` revision 75;
 [scheduling-pause.md](scheduling-pause.md), "A battle that runs out").** `run_out_within_ms` is how
 long at most a battle handed over runs out under the Runtime's own pause, `look_interval_ms` how far
 apart the Runtime looks at it at most (sooner after a look that pressed), and `resume_rounds` in how
@@ -3438,7 +3438,7 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 The Lab writes an entry from a declaration and changes one without a restart (`external-runner add`,
 `remove` and `update`, External runners E3; [install-cli.md](install-cli.md), "Changing one external
 runner"; [external-runner-declaration.md](external-runner-declaration.md)); a person may write one by
-hand all the same. From a declaration of the second version (External runners L2, since 0.12.195) no
+hand all the same. From a declaration of the second version (External runners L2, since 0.12.196) no
 digest is written for a file of the program's own folder, which is updated freely: it is only checked
 to be there. `program` always has its digest from such a declaration, whichever folder it is in.
 

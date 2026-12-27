@@ -59,7 +59,7 @@ and `RecordApprovalDecision` are deleted, and with them the governance connectio
 checks and `RuntimeClient::declare_governance_identity`. No request declares a card; the
 configured approvals are transcribed by the Runtime in process, with no connection and no card;
 the configuration's `governance { allowed_clients }` section decided nothing from then on and is
-retired at `actingd-config` revision 75 (0.12.195). A request of either kind does not decode (the connection is dropped without a receipt,
+retired at `actingd-config` revision 74 (0.12.196). A request of either kind does not decode (the connection is dropped without a receipt,
 `runtime_protocol_invalid` recorded once). The `governance.identity_declared` records and the
 approval records of earlier releases stay readable. What follows is the section as it held until
 0.12.62.

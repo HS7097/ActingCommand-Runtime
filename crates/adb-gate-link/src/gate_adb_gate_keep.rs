@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): when a gate is started and when it is
+// Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): when a gate is started and when it is
 // left alone, on gates of the test's own, and what an installation's gate is started with, from a
 // temporary install root. No pipe is opened and nothing is started.
 

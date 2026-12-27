@@ -48,7 +48,7 @@ mod gate_503_halt1;
 // and what a run-out budget says.
 #[cfg(test)]
 mod gate_open_start;
-// Test-only: since 0.12.195, the adb gate a tick looks after once the adb server is on a port of its
+// Test-only: since 0.12.196, the adb gate a tick looks after once the adb server is on a port of its
 // own, and nothing of it before.
 #[cfg(test)]
 mod gate_adb_gate_tick;
@@ -436,7 +436,7 @@ struct Tick {
     runtime_info: Option<Value>,
     writer: Option<&'static str>,
     processes: Option<Vec<decide::RuntimeProcess>>,
-    /// Since 0.12.195: how the adb gate stands; `None` while the adb server is on adb's own port, where
+    /// Since 0.12.196: how the adb gate stands; `None` while the adb server is on adb's own port, where
     /// there is no gate.
     adb_gate: Option<Kept>,
 }
@@ -650,7 +650,7 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
         state.formal_start_at_unix_ms = Some(owner.started_at_unix_ms);
     }
     let mut attention = Vec::new();
-    // Since 0.12.195: the adb gate, asked and nothing done, while there is to be one.
+    // Since 0.12.196: the adb gate, asked and nothing done, while there is to be one.
     let adb_server_port = tick.installation.adb_server_port;
     if adb_server_port != DEFAULT_ADB_SERVER_PORT {
         let seen = actingcommand_adb_gate_link::look(
@@ -934,7 +934,7 @@ fn tick_once(
     }
 }
 
-/// Since 0.12.195 (`contracts/runtime-watchdog.md`, "The adb gate"): before the Runtime, the adb gate,
+/// Since 0.12.196 (`contracts/runtime-watchdog.md`, "The adb gate"): before the Runtime, the adb gate,
 /// while the configuration gives the adb server a port of its own; on adb's own port nothing at all.
 ///
 /// A gate that is started ends the adb server on adb's own port, and the configuration read here may
