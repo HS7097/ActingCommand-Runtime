@@ -1070,8 +1070,8 @@ naming this file.
 - **The offline check of a list reading** (Workflow #503 LIST-A3, 0.12.91;
   `contracts/resource-readings.md`, "List readings", "Offline"). `ac_package_list_check`
   (`package`, `frames`, `step`, `smoothed_retry`), through a child, offline and reading only: over a
-  package and a directory of saved frames, read as `ac_replay` reads them, it runs the kernel's dry run of one
-  `read_list` step (`step`) or of every one of the task, and answers for each step every position
+  package and a directory of saved frames, read as `ac_replay` reads them, it runs the kernel's dry
+  run of one `read_list` step (`step`) or of every one of the task, and answers for each step every position
   the scan read: where it stands, the reads of its name (the text as read, its confidence, the
   identity mapping's mark, why it names no key, the nearest wanted key and alias, the distance and
   the limit the distance had to exceed) and what it gives the list (its known key, passed over, or

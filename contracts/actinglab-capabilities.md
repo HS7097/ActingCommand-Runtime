@@ -105,7 +105,8 @@ the instance's runs compare it.
 Since 0.12.199 the offline readings of a saved frame larger than the base compare a template once
 too, as the Runtime ships, and a second time only with `--smoothed-retry` (MCP `smoothed_retry`),
 given to judge as a Runtime whose `execution.smoothed_retry.enabled` is `true` does; until then they
-compared a second time whatever the switch said. The commands that take it are `recognize`,
+compared a second time whatever the switch said (but for the page of `observe --scene`, compared
+once, beside targets compared twice). The commands that take it are `recognize`,
 `detect-page`, `current-page`, `is-visible`, the dry runs of `tap-target` and `navigate`, the
 `--scene` paths of `observe`, `do`, `ensure` and `wait`, `unknown-screen probe`, `resource
 regression` (one switch for the whole run), `replay` (with and without `--select`), `package
