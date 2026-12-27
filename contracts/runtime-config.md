@@ -2804,7 +2804,7 @@ Runtime's:
   refused.**
 
 Since 0.12.198 a run says one thing of the gate itself, under its own links: `adb_gate_step_untold`
-(warning), that its external step's program started without the gate knowing which device it was lent
+(warning), that the gate may not hold its external step's program to the one device it was lent
 ([linear-steps.md](linear-steps.md), "The adb gate").
 
 The gate says each thing until it is told that it is recorded, so what it did while no Runtime ran is

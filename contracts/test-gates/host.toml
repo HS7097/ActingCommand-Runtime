@@ -7841,10 +7841,12 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the host's half, on a gate of the test's own: the gate goes by the job and the device of an external step while the step runs, by those of two while two run and of none once they ended; one that was started anew is told at the very next tick, once; one that does not answer as the step begins is said with why, stops nothing and is told as soon as it answers. What a step does not lend its program is in the refusal's record, in its count and in the fact's row by the guard's word, two words of one program each on its own
+# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the host's half, on a gate of the test's own: the gate goes by the job and the device of an external step while the step runs, by those of two while two run and of none once they ended; one that was started anew is told at the very next tick, once; one that does not answer as the step begins is said with why, stops nothing and is told as soon as it answers. What a step does not lend its program is in the refusal's record, in its count and in the fact's row by the guard's word, two words of one program each on its own. The job itself, on the system's own: a tree of three processes in a job that has a name is ended whole at its deadline, and the name is taken until the job is let go and free for another then; a job has a machine-wide name until every one is taken, then one of the session with the system's number for why, and either is seen as the gate looks for it
 [[gate]]
 coverage = "Y"
 tests = [
+    "actingcommand-device::lib::process_tree::tests::a_tree_in_a_named_job_is_ended_at_its_deadline_and_the_name_is_free_again",
+    "actingcommand-device::lib::process_tree::tests::a_job_gets_a_name_of_the_session_once_no_machine_wide_one_is_left",
     "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::an_external_step_is_known_to_the_gate_for_as_long_as_it_runs",
     "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::what_a_step_does_not_lend_is_recorded_in_the_guards_words",
 ]

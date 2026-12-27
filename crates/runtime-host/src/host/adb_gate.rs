@@ -287,7 +287,8 @@ impl AdbGateWatch {
             // Not under the lock either: a step that ends meanwhile waits for no gate, and what its loan
             // was told on goes right here.
             let Ok(held) = gate.lend(&loan) else {
-                // Why was recorded when the step began, or is once the gate has been away for a while.
+                // Why was recorded when the step began, or is once the gate has been away for a while; of a
+                // gate that came meanwhile and does not see the job nothing is.
                 continue;
             };
             if let Some(step) = self.steps().running.get_mut(&number) {
@@ -417,8 +418,9 @@ impl HostShared {
 
     /// Has the external step `operation_label` of the runner `runner`, which is about to start its program
     /// and lends it `device`, or no device, known to the gate until what is given is dropped; none where
-    /// the Runtime keeps no gate. A gate that cannot be told stops no step, whose program has the adb guard
-    /// all the same: that is one warning under `links`, and only a failure to record it is the error.
+    /// the Runtime keeps no gate. A gate that cannot be told, or that may not see the job, stops no step,
+    /// whose program has the adb guard all the same: that is one warning under `links`, and only a failure
+    /// to record it is the error.
     pub(super) fn step_at_gate(
         &self,
         operation_label: &str,
@@ -438,11 +440,15 @@ impl HostShared {
                         device: device.map(str::to_owned),
                     })
                     .unzip();
+                // The gate that took it knows the step by that name; one in another session would not.
+                let unnamed = job.session_alone().map(|os_error| {
+                    Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(Some(os_error))
+                });
                 let at_gate = StepAtGate {
                     _loan: loan,
                     job: Some(job),
                 };
-                (at_gate, trouble.flatten())
+                (at_gate, trouble.flatten().or(unnamed))
             }
             Err(error) => {
                 let os_error = match error {

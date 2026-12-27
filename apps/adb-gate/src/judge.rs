@@ -323,10 +323,13 @@ impl Gate {
             (None, Err(refusal), _) => Judgment::WouldRefuse(*refusal),
             (None, Ok(_), _) => Judgment::Allowed,
         };
-        // A gate that only observes changes no answer either.
-        if of_a_step && judgment == Judgment::Allowed && mode == Mode::Enforce {
+        if of_a_step && judgment == Judgment::Allowed {
             caller.chooses_the_lent = class == AdbRequestClass::Choice;
-            caller.narrowed = asked.unwrap_or_default();
+            // A gate that only observes changes no answer either; what the step's program chose and made
+            // it has to know as one that enforces does, or it would take what comes after for refused.
+            caller.narrowed = asked.unwrap_or_default().filter(|narrowed| {
+                mode == Mode::Enforce || matches!(narrowed, Narrowed::Forward { .. })
+            });
         }
         let judged = Judged {
             program: peer.program.clone(),

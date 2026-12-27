@@ -24,14 +24,22 @@ use crate::adb_request::{
 };
 use crate::external_adb::AdbRefusal;
 
-/// How many jobs of external steps the gate knows by name, more than run at once on any machine: it
-/// looks each of them up for every connection.
-pub const STEP_JOBS: u32 = 64;
+/// How many of the jobs of external steps have a name that every session of the machine sees, more than run
+/// at once on any: the gate looks each name up for every connection.
+pub const MACHINE_WIDE_STEP_JOBS: u32 = 64;
 
-/// The name of the job numbered `number`, below [`STEP_JOBS`]; of the session's own names, since the
-/// Runtime and the gate run in the user's.
-pub fn step_job_name(number: u32) -> String {
-    format!(r"Local\actingcommand-external-step-{number}")
+/// How many the gate knows by name: behind the machine-wide ones as many of one session alone, for where
+/// the system gives none of those.
+pub const STEP_JOBS: u32 = 2 * MACHINE_WIDE_STEP_JOBS;
+
+/// The name of the job numbered `number`, below [`STEP_JOBS`], of the user whose SID is `user`: the names
+/// of one user's steps are no other's, whose jobs are not theirs to open.
+pub fn step_job_name(user: &str, number: u32) -> String {
+    let (seen_in, own) = match number.checked_sub(MACHINE_WIDE_STEP_JOBS) {
+        None => ("Global", number),
+        Some(own) => ("Local", own),
+    };
+    format!(r"{seen_in}\actingcommand-external-step-{user}-{own}")
 }
 
 /// The one device a step lends.
@@ -259,7 +267,7 @@ pub fn made_end(local: &str, told: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{LentDevice, LentRequest, STEP_JOBS, step_job_name};
+    use super::{LentDevice, LentRequest, MACHINE_WIDE_STEP_JOBS, STEP_JOBS, step_job_name};
     use crate::external_adb::AdbRefusal;
     use std::collections::BTreeSet;
 
@@ -420,9 +428,23 @@ mod tests {
         }
     }
 
+    // Every number is a name of its own, of its user's alone: the first ones are the machine's, seen in
+    // every session, the others the session's.
     #[test]
     fn every_job_of_a_step_has_a_name_of_its_own() {
-        let names = (0..STEP_JOBS).map(step_job_name).collect::<BTreeSet<_>>();
-        assert_eq!(names.len(), STEP_JOBS as usize);
+        let names = ["S-1-5-21-1", "S-1-5-21-2"]
+            .iter()
+            .flat_map(|user| (0..STEP_JOBS).map(move |number| step_job_name(user, number)))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names.len(), 2 * STEP_JOBS as usize);
+        for (number, name) in [
+            (0, r"Global\actingcommand-external-step-S-1-5-21-1-0"),
+            (
+                MACHINE_WIDE_STEP_JOBS,
+                r"Local\actingcommand-external-step-S-1-5-21-1-0",
+            ),
+        ] {
+            assert_eq!(step_job_name("S-1-5-21-1", number), name);
+        }
     }
 }

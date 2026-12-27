@@ -35,6 +35,8 @@ actingcommand-contract = { workspace = true }
 actingcommand-device = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+# For the fake runner of the tests alone: in which external step's job it runs, as the adb gate asks it.
+actingcommand-host-metrics = { workspace = true }
 # The job that ends the real adb with the guard.
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects"] }
 

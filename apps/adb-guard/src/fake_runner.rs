@@ -4,8 +4,9 @@
 //! arguments are the adb it was handed, the device's address and its working directory. It answers
 //! the Runtime's greeting, waits for the `begin`, then does what such programs do with their adb: it
 //! stops the adb server, twice, and runs one command on its device. What it was handed, the names of
-//! adb's own variables it was given and how each command ended it writes to `seen.txt` in its working
-//! directory, one line each, and exits with 0.
+//! adb's own variables it was given, in which external step's job the system says it runs (since 0.12.198)
+//! and how each command ended it writes to `seen.txt` in its working directory, one line each, and exits
+//! with 0.
 //! The adb behind the guard is `actingcommand-adb-guard-fake-adb`, whose notes go to `adb.log` there.
 //! Anything that goes otherwise ends it with a panic, whose text is its error output. Never shipped.
 
@@ -53,7 +54,15 @@ fn main() {
         .filter(|name| is_adb_variable(name))
         .collect::<Vec<_>>();
     given.sort();
-    let mut seen = format!("handed {adb}\ngiven [{}]\n", given.join(" "));
+    // As the adb gate asks the system of a program that connects to it.
+    #[cfg(windows)]
+    let job = actingcommand_host_metrics::step_job(std::process::id());
+    #[cfg(not(windows))]
+    let job = Ok::<Option<u32>, u32>(None);
+    let mut seen = format!(
+        "handed {adb}\ngiven [{}]\nin the step's job {job:?}\n",
+        given.join(" ")
+    );
     for words in [
         &["kill-server"][..],
         &["-s", device.as_str(), "shell", "getprop tool"][..],

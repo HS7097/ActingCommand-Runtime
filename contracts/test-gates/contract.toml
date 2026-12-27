@@ -1490,7 +1490,7 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the one table the adb guard and the adb gate judge an external step's program by, on requests alone: what is asked of the lent device by its very name or behind a choice of it passes, the server's version too, the two lists as ones to be cut to its rows, a port forward made and one removed each told by its local end; another device, one whose name only begins alike, none, one adb would choose, the device's restarts and disconnection, every request to the whole server, a forward that names the server's port or the gate's and what is not known are refused, each by the word the guard has for it, what is not known before anything else is told; and each job of a step has a name of its own
+# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the one table the adb guard and the adb gate judge an external step's program by, on requests alone: what is asked of the lent device by its very name or behind a choice of it passes, the server's version too, the two lists as ones to be cut to its rows, a port forward made and one removed each told by its local end; another device, one whose name only begins alike, none, one adb would choose, the device's restarts and disconnection, every request to the whole server, a forward that names the server's port or the gate's and what is not known are refused, each by the word the guard has for it, what is not known before anything else is told; and each job of a step has a name of its own and of its user's alone, the first ones the machine's and the others the session's
 [[gate]]
 coverage = "Y"
 tests = [

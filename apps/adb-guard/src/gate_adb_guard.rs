@@ -165,9 +165,11 @@ fn no_forward_and_no_reverse_names_the_adb_servers_port() {
         ] {
             assert!(judged(&line(end)).is_ok(), "{}", line(end));
         }
-        // The port is the one the Runtime's server listens on, not a fixed one.
-        assert!(judged_at(&line("tcp:5037"), 5038).is_ok());
+        // The port is the one the Runtime's server listens on and, since 0.12.198, adb's own beside it,
+        // where the gate stands then and leads to the server.
+        assert!(judged_at(&line("tcp:5039"), 5038).is_ok());
         assert!(judged_at(&line("tcp:5038"), 5038).is_err());
+        assert!(judged_at(&line("tcp:5037"), 5038).is_err());
     }
 }
 
@@ -318,14 +320,10 @@ fn another_server_and_a_form_outside_the_list_are_refused() {
 
 // Since 0.12.198: the guard on the command line and the gate on the connection say the same of the same
 // thing, each refusal by the same word: every line here is judged as the request adb makes of it is by
-// the table the gate goes by.
+// the table the gate goes by, with the server on adb's own port and, as where there is a gate, on another.
 #[test]
 fn the_gates_table_says_the_same_of_what_adb_asks_for_a_line() {
     use actingcommand_contract::adb_lent::LentDevice;
-    let table = LentDevice {
-        name: LENT,
-        server_ports: &[5037],
-    };
     let own = |command: &str| format!("-s {LENT} {command}");
     let named = |asked: &str| format!("host-serial:{LENT}:{asked}");
     let line = |line: &str| line.to_owned();
@@ -400,11 +398,20 @@ fn the_gates_table_says_the_same_of_what_adb_asks_for_a_line() {
             true,
         ),
     ] {
-        assert_eq!(
-            judged(&line).err().map(|refused| refused.refusal),
-            table.judge(request.as_bytes(), chosen).err(),
-            "{line}, {request}"
-        );
+        for server_port in [5037, 25037] {
+            // The gate's own port is adb's.
+            let table = LentDevice {
+                name: LENT,
+                server_ports: &[server_port, 5037],
+            };
+            assert_eq!(
+                judged_at(&line, server_port)
+                    .err()
+                    .map(|refused| refused.refusal),
+                table.judge(request.as_bytes(), chosen).err(),
+                "{line}, {request}, {server_port}"
+            );
+        }
     }
 }
 

@@ -35,8 +35,8 @@ actingcommand_contract::outcome_codes! {
         AdbGateRelieved => "adb_gate_relieved": info / none,
         /// The gate had no room to keep `count` of what it did or first refused until it was recorded.
         AdbGateNewsLost => "adb_gate_news_lost": warning / none,
-        /// Since 0.12.198: the program of an external step (`pack_operation_id`, `external_runner`)
-        /// started without the gate knowing which device it was lent (`adb_gate_trouble`).
+        /// Since 0.12.198: the gate may not hold the program of an external step (`pack_operation_id`,
+        /// `external_runner`) to the one device it was lent (`adb_gate_trouble`).
         AdbGateStepUntold => "adb_gate_step_untold": warning / none,
     }
 }
@@ -117,7 +117,7 @@ actingcommand_contract::outcome_vocabulary! {
         ServerNotStarted => "server_not_started",
         /// None was started, since another stands on adb's own port, or a program nobody can tell.
         ServerWithheld => "server_withheld",
-        /// Since 0.12.198: the system gave an external step's program no job by a name the gate knows.
+        /// Since 0.12.198: the system gave an external step's job no name that every session sees.
         JobUnnamed => "job_unnamed",
         /// Since 0.12.198: the system does not show the gate an external step's job.
         JobUnseen => "job_unseen",

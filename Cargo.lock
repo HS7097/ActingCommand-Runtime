@@ -148,6 +148,7 @@ dependencies = [
  "actingcommand-adb-gate-link",
  "actingcommand-contract",
  "actingcommand-device",
+ "actingcommand-host-metrics",
  "actingcommand-runtime-client",
  "actingcommand-runtime-host",
  "serde_json",

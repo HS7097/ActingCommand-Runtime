@@ -13803,10 +13803,10 @@
           "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
         },
         "job_unnamed": {
-          "description": "The system gave an external step no job by one of the names the gate knows such steps by (os_error), so the gate takes its program for any other one (since 0.12.198)."
+          "description": "The system gave an external step's job no name that every session of the machine sees (os_error), since 0.12.198. Where it gave one of the Runtime's own session instead, a gate in that session knows the step all the same and holds it to its device; for a gate in another session, and where the system gave no name at all, its program is as any other one."
         },
         "job_unseen": {
-          "description": "The gate that stands cannot open the job of an external step (os_error), as where one of the two, the Runtime and the gate, runs with more rights than the other or in another session (since 0.12.198)."
+          "description": "The gate that stands cannot open the job of an external step (os_error), since 0.12.198. With 2 it does not find it: the job has a name of the Runtime's session alone and the gate is in another one; it takes the step's program for any other one. With 5 the job is there and closed to the gate: as long as it is, the gate lets nobody pass, neither the step's program nor any other one."
         }
       }
     },

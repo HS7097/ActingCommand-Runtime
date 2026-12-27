@@ -1393,6 +1393,51 @@ fn an_external_steps_program_has_the_lent_device_and_nothing_else() {
     );
 }
 
+// What a gate that only observes counts as one it would refuse is what it refuses once it enforces, and
+// nothing that the step lends: all that adb asks for a shell on the lent device, the choice of it and the
+// service behind that among it, a port forward made and taken away again, and the list of devices are
+// allowed and counted so. The same for another device is let through too and counted as not lent.
+#[test]
+fn a_gate_that_observes_takes_nothing_the_step_lends_for_refused() {
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let (gate, _) = gate(in_a_step(PROTECTED).0, Mode::Observe);
+    let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    let would_be_refused = || {
+        gate.rows()
+            .iter()
+            .filter_map(|(judged, _)| match judged.judgment {
+                Judgment::WouldRefuse(refusal) => Some(refusal),
+                Judgment::Allowed => None,
+                Judgment::Refused(refusal) => panic!("{refusal:?} while it observes"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let shell_on = |device: &str| {
+        judged(&gate, Some("host:version"));
+        judged(&gate, Some(&format!("host-serial:{device}:features")));
+        let mut caller = gate.caller(client, ACCEPTED_AT);
+        let choice = format!("host:tport:serial:{device}");
+        gate.judge(&mut caller, Some(choice.as_bytes()));
+        caller.chose();
+        gate.judge(&mut caller, Some(b"shell,v2,raw:id")).1
+    };
+    assert_eq!(shell_on(LENT), Judgment::Allowed);
+    let named = |asked: &str| format!("host-serial:{LENT}:{asked}");
+    let mut caller = gate.caller(client, ACCEPTED_AT);
+    let made = named("forward:tcp:1718;tcp:1");
+    gate.judge(&mut caller, Some(made.as_bytes()));
+    let Some(Narrowed::Forward { loan: of, local }) = caller.narrowed() else {
+        panic!("the forward is noted");
+    };
+    of.upgrade().expect("the loan").note(local);
+    judged(&gate, Some(&named("killforward:tcp:1718")));
+    judged(&gate, Some("host:devices"));
+    assert_eq!(would_be_refused(), Vec::<Refusal>::new());
+
+    assert!(matches!(shell_on(OTHER), Judgment::WouldRefuse(_)));
+    assert!(would_be_refused().contains(&Refusal::Step(AdbRefusal::DeviceNotLent)));
+}
+
 // A loan lasts as long as whoever told it holds on, so that none outlives the step or the Runtime. While
 // the step's job is there and nobody says what is lent, before a loan, after one, and after a Runtime that
 // ended, its programs reach no device, the one they were lent neither, on a connection they had before too;

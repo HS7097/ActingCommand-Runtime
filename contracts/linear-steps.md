@@ -1970,7 +1970,8 @@ record, and the guard itself, without its variables, refuses everything and reco
   guard does not know among them; `--remove-all`; a `forward` or a `reverse` that names the adb
   server's own port on either side, a removal by that name included (adb keeps the server's listener
   among the forwards, so taking it away stops the server for everyone, and its list does not show
-  it); another device's `-s`, none, and an option by which adb would choose one (`-d`, `-e`, `-t`);
+  it), and since 0.12.198 one that names 5037 where the server has another port, which is the adb
+  gate's; another device's `-s`, none, and an option by which adb would choose one (`-d`, `-e`, `-t`);
   any other global option, `-H`, `-P` and `-L` unless they spell out the server the Runtime uses.
   Nothing is run, the exit code is 1, and standard error holds one line.
 - **No server, no command.** adb's client starts a server where it finds none, and one started under
@@ -2030,7 +2031,12 @@ Runtime starts alone**; every other program is judged by the file it runs, whoev
 
 - **Which programs.** The Runtime starts the step's program in a job with a name the gate knows, and the
   system tells the gate which process is in it: the program and whatever it starts, a process whose
-  parent is gone too; none leaves it. A program the step has another one start for it (a service, a
+  parent is gone too; none leaves it. Every session of the machine sees the name, which has the user's SID
+  in it, so the gate may run in another session than the Runtime; that user alone can open the job, and no
+  other account can end what is in it. Where the system gives no such name the job gets one of the
+  Runtime's session alone, which is said (`adb_gate_step_untold`, `job_unnamed`): **a gate in another
+  session does not see that one, and the step's programs are to it as every other program; the guard
+  stands all the same.** A program the step has another one start for it (a service, a
   scheduled task, a program that runs already) is not in it and is judged as every other program. What
   the gate cannot stop for others it cannot stop here: a program that reaches a device's own debug port
   without an adb server, or looks for the real server's port, does not come to it. The variables of the
@@ -2053,7 +2059,8 @@ Runtime starts alone**; every other program is judged by the file it runs, whoev
   lasts until either side ends it.
 - **A gate that does not answer stops no step.** The step runs as without a gate, its adb the guard, and
   one warning under the run says so, `adb_gate_step_untold` (`adb_gate_trouble`, the step's operation and
-  runner), also a line of the daemon's log; the Runtime waits two seconds at most.
+  runner), also a line of the daemon's log; the Runtime waits two seconds at most. So it is for a gate that
+  does not see the job, `job_unseen`; what that gate makes of the step's programs is in the code's text.
 - **What was refused** the Runtime records as every refusal of the gate's, `adb_gate_program_refused`
   with `adb_gate_refusal` `external_step` and the guard's word, once for each program and word while the
   gate runs. It fails no step.

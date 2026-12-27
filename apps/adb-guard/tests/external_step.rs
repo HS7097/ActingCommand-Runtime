@@ -421,7 +421,8 @@ fn write_package(directory: &Path) {
 // said. Since 0.12.195: the port the Runtime uses, another than adb's own, reaches the guard's adb
 // alone; of adb's variables the external program is given none, whatever the Runtime's process
 // inherited, and that process's own are as they were. Since 0.12.198: the gate was to be told the one
-// device the step lends, and that it does not answer stops nothing of all this: it is one warning of the
+// device the step lends and the job its program runs in, which is the job the system says it runs in, asked
+// as the gate asks; and that the gate does not answer stops nothing of all this: it is one warning of the
 // step's, with why.
 #[test]
 fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
@@ -477,12 +478,18 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
         .unwrap_or_else(|error| panic!("the run fails: {error:#?}\n{:#?}", log.external()));
     assert_eq!(ran.receipt().state(), RuntimeReceiptState::Completed);
 
+    let lent = gate.0.lock().expect("the loans").clone();
+    let [Loan { job, device }] = lent.as_slice() else {
+        panic!("one step: {lent:?}");
+    };
+    assert_eq!(device.as_deref(), Some(LENT));
     let guard = adb_guard_path(&install_root);
     let allowed = format!("-s {LENT} shell getprop tool");
     assert_eq!(
         fs::read_to_string(work_dir.join("seen.txt")).expect("what the program saw"),
         format!(
-            "handed {}\ngiven []\nkill-server ended Some(1) said \"\"\n\
+            "handed {}\ngiven []\nin the step's job Ok(Some({job}))\n\
+             kill-server ended Some(1) said \"\"\n\
              {allowed} ended Some(0) said {:?}\nkill-server ended Some(1) said \"\"\n",
             guard.display(),
             format!("ran {allowed}\n"),
@@ -513,11 +520,6 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
             "count": 2,
         })
     );
-    let lent = gate.0.lock().expect("the loans").clone();
-    let [Loan { device, .. }] = lent.as_slice() else {
-        panic!("one step: {lent:?}");
-    };
-    assert_eq!(device.as_deref(), Some(LENT));
     assert_eq!(
         log.of("adb_gate_"),
         [(

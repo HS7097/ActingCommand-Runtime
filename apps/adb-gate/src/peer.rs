@@ -15,15 +15,14 @@
 //!
 //! One program is told by who started it, whatever file it runs, the protected adb too: that of an
 //! external step of the Runtime's and whatever it starts (since 0.12.198). The Runtime starts it in a job
-//! with one of a few names (`actingcommand_contract::adb_lent::step_job_name`), and the system says
-//! whether a process is in such a job: none leaves it, and one whose parent is gone is in it still. A job
-//! is held here for no longer than that question, since one ends its processes with its last handle.
+//! with one of a few names (`actingcommand_contract::adb_lent::step_job_name`), which a gate in another
+//! session sees too, and the system says whether a process is in such a job: none leaves it, and one whose
+//! parent is gone is in it still.
 
 use crate::loans::{self, Loan};
 use crate::record::KEPT;
 use actingcommand_adb_gate_link::AllowedProgram;
 pub(crate) use actingcommand_adb_gate_link::is_adb;
-use actingcommand_contract::adb_lent::{STEP_JOBS, step_job_name};
 use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -465,37 +464,6 @@ impl Written {
     }
 }
 
-/// The number of this thread's last failed call.
-fn last_error() -> u32 {
-    // SAFETY: reads this thread's last error.
-    unsafe { windows_sys::Win32::Foundation::GetLastError() }
-}
-
-/// What a call that opens something gave: the handle, or the system's number.
-fn held(
-    opened: windows_sys::Win32::Foundation::HANDLE,
-) -> Result<std::os::windows::io::OwnedHandle, u32> {
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    if opened.is_null() {
-        return Err(last_error());
-    }
-    // SAFETY: the handle was just opened, is valid and has no other owner.
-    Ok(unsafe { OwnedHandle::from_raw_handle(opened) })
-}
-
-/// The external step's job numbered `number`, opened to be asked who is in it and nothing more.
-fn open_step_job(number: u32) -> Result<std::os::windows::io::OwnedHandle, u32> {
-    use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
-    /// The one right the question needs.
-    const JOB_OBJECT_QUERY: u32 = 0x0004;
-    let name = step_job_name(number)
-        .encode_utf16()
-        .chain([0])
-        .collect::<Vec<_>>();
-    // SAFETY: a NUL-terminated name.
-    held(unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, name.as_ptr()) })
-}
-
 /// This machine. It keeps the digest of each file it read, since every single command of an adb
 /// is a process and a connection of its own.
 #[derive(Default)]
@@ -548,42 +516,11 @@ impl Machine for SystemMachine {
     }
 
     fn step_job(&self, id: u32) -> Result<Option<u32>, u32> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE};
-        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
-        use windows_sys::Win32::System::Threading::{
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        // SAFETY: takes no pointers.
-        let process = held(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) })?;
-        let mut untold = None;
-        for number in 0..STEP_JOBS {
-            let job = match open_step_job(number) {
-                Ok(job) => job,
-                // Nothing has the name, or something that is no job.
-                Err(ERROR_FILE_NOT_FOUND | ERROR_INVALID_HANDLE) => continue,
-                Err(error) => {
-                    untold = Some(error);
-                    continue;
-                }
-            };
-            let mut inside = 0;
-            // A process in a job of its own below that one is in both.
-            // SAFETY: two live handles opened for it and a writable result.
-            let told = unsafe {
-                IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut inside)
-            };
-            if told == 0 {
-                untold = Some(last_error());
-            } else if inside != 0 {
-                return Ok(Some(number));
-            }
-        }
-        untold.map_or(Ok(None), Err)
+        actingcommand_host_metrics::step_job(id)
     }
 
     fn sees_step_job(&self, job: u32) -> Result<(), u32> {
-        open_step_job(job).map(drop)
+        actingcommand_host_metrics::sees_step_job(job)
     }
 
     // Why it did not come is told by what becomes of the request it was asked for.

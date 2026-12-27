@@ -13,6 +13,7 @@
 //! asked for the request adb makes of the line. The list of commands here is shorter than that table,
 //! never longer.
 
+use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::adb_lent::{LentDevice, plain_end};
 pub(crate) use actingcommand_contract::adb_lent::{held, made_end, own_rows};
 use actingcommand_contract::external_adb::{
@@ -32,9 +33,10 @@ impl Lent<'_> {
     /// Why the program of the step may not ask `request` of the lent device or of the server; `None`
     /// where it may.
     fn refusal_of(&self, request: &str) -> Option<AdbRefusal> {
+        // adb's own port leads to the server too, through the adb gate, where the server has another.
         let lent = LentDevice {
             name: self.device,
-            server_ports: &[self.server_port],
+            server_ports: &[self.server_port, DEFAULT_ADB_SERVER_PORT],
         };
         lent.judge(request.as_bytes(), true).err()
     }
