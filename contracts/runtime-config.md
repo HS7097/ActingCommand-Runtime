@@ -181,6 +181,12 @@ Workflow #513 A3 (since 0.12.137, `actingd-config` revision 46) retires three mo
 `agent_dispatcher` is refused as an unknown member (`config_decode_failed`).
 0.12.185 (`actingd-config` revision 64) retires Workflow #515 NAMED-TAP's one row,
 `named_tap.allowed_application_ids`, with its section ("The `named_tap` section" below).
+Workflow #513 (since 0.12.195, `actingd-config` revision 75) retires two more of D1b's rows,
+`allow_env_overrides` and `governance.allowed_clients`: neither has a row or a parameter, and a
+file that names `allow_env_overrides` or `governance` is refused as an unknown member
+(`config_decode_failed`), as is one that names `governance_capability` or
+`vision_provider_manifest`, two older keys that had codes of their own
+([actingd-check-config.md](actingd-check-config.md), "Retired members").
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,
@@ -3465,8 +3471,8 @@ hand all the same.
   runner, for its first file that does not pass, with `external_runner` the runner,
   `external_runner_file` the file by its place (never its path) and `state`; the start writes it
   as a warning daemon line, and `check-config` passes with it as a `note`. A file that names the
-  member, even `{}`, has the subsystem row `external_runners` in `config.subsystems`, right after
-  `env_overrides`: `config_subsystem_configured`, enabled when at least one runner passed, and each
+  member, even `{}`, has the subsystem row `external_runners` in `config.subsystems`, after the
+  rows every start has: `config_subsystem_configured`, enabled when at least one runner passed, and each
   `external_runner_unavailable` a `note` link of it (as a program a channel of `agent_wake` names
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
   start, or (Workflow #501 E1) the latest apply of a file, found; nothing reads it to hold a run

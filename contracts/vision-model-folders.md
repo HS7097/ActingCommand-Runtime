@@ -486,6 +486,9 @@ placement that cannot be read whole is a session that cannot be built
 (`placement_unread`). `ACTINGCOMMAND_PPOCR_NODE_PLACEMENT_DIAGNOSTIC`, still
 `1` only, is met for a DirectML session, still turns the read on for a CUDA
 session (whose report has no `device`) and is still refused for a CPU session.
+Since 0.12.195 (`actingd-config` revision 75) no program hands the variable to the
+engine: actingd reads no such variable any more, so a CUDA session's placement is
+not read.
 
 A DirectML OCR invocation attests the fallback policy `cpu_nodes`, and
 `fallback_observed` says whether a role whose session ran has a CPU-placed node.

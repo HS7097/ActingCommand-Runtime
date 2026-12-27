@@ -170,16 +170,15 @@ the outcome instead (described after the members below). v2 is the form v0.12.0
 prints.
 
 ```json
-{"schema_version":"actingcommand.actingd.check-config.v2","outcome":{"schema_version":"actingcommand.outcome.v1","code":"check_config_passed","category":"success","values":{},"causes":[{"code":"env_override_ignored","category":"warning","relation":"note","values":{"variable":"ACTINGCOMMAND_ADB_PATH"}}]},"report":{"config_path":"runtime.json","state_root":"D:/runtime/state","bind_host":"127.0.0.1","bind_port":0,"instance_count":3,"instances":[{"alias":"fixture.b","mode":"fixture_simulation","binding":"explicit","adb_host":null,"adb_port":null,"startup_package":null,"stuck_recovery":true,"stuck_recovery_cooldown_secs":600},{"alias":"mumu.c","mode":"device_registry","binding":"discovery_pending","instance_index":1,"instance_name":null,"startup_package":{"package":"D:/runtime/packages/neutral-startup.zip"},"stuck_recovery":true,"stuck_recovery_cooldown_secs":1800,"start_emulator":false},{"alias":"node.a","mode":"device_registry","binding":"explicit","adb_host":"127.0.0.1","adb_port":16384,"startup_package":null,"stuck_recovery":false,"stuck_recovery_cooldown_secs":600,"resource_package":{"path":"D:/runtime/packages/neutral.zip","kind":"file"}}],"policy_configured":false,"performance":{"pressure_start_samples":{"value":3,"source":"default"},"pressure_end_samples":{"value":5,"source":"explicit"}},"device_paths":{"nemu_folder":null,"nemu_ipc_dll":{"path":"D:/runtime/MuMuPlayer/nx_device/12.0/shell/sdk/external_renderer_ipc.dll","source":"explicit"},"droidcast_apk":null,"minitouch_path":null,"maatouch_path":null},"config_manifest":{"subsystems":[...],"parameters":[...]},"config_selection":{"config_sha256":"sha256:<64 hex>","defaults_sha256":"sha256:<64 hex>"},"not_checked":["vision_model_content","instruction_values"],"mumu_root":{"path":"D:/runtime/MuMuPlayer","source":"config"},"adb_default":null,"vision":null,"standard_packs":{"root":null,"root_problem":null,"games":[]},"policy_plan":{"state":"read","active":null,"driver":"off","configured":null,"plan":null,"approvals":null,"phase_ms":{"compile":0,"ledger":12,"projection":3,"approvals":1,"total":16}}}}
+{"schema_version":"actingcommand.actingd.check-config.v2","outcome":{"schema_version":"actingcommand.outcome.v1","code":"check_config_passed","category":"success","values":{}},"report":{"config_path":"runtime.json","state_root":"D:/runtime/state","bind_host":"127.0.0.1","bind_port":0,"instance_count":3,"instances":[{"alias":"fixture.b","mode":"fixture_simulation","binding":"explicit","adb_host":null,"adb_port":null,"startup_package":null,"stuck_recovery":true,"stuck_recovery_cooldown_secs":600},{"alias":"mumu.c","mode":"device_registry","binding":"discovery_pending","instance_index":1,"instance_name":null,"startup_package":{"package":"D:/runtime/packages/neutral-startup.zip"},"stuck_recovery":true,"stuck_recovery_cooldown_secs":1800,"start_emulator":false},{"alias":"node.a","mode":"device_registry","binding":"explicit","adb_host":"127.0.0.1","adb_port":16384,"startup_package":null,"stuck_recovery":false,"stuck_recovery_cooldown_secs":600,"resource_package":{"path":"D:/runtime/packages/neutral.zip","kind":"file"}}],"policy_configured":false,"performance":{"pressure_start_samples":{"value":3,"source":"default"},"pressure_end_samples":{"value":5,"source":"explicit"}},"device_paths":{"nemu_folder":null,"nemu_ipc_dll":{"path":"D:/runtime/MuMuPlayer/nx_device/12.0/shell/sdk/external_renderer_ipc.dll","source":"explicit"},"droidcast_apk":null,"minitouch_path":null,"maatouch_path":null},"config_manifest":{"subsystems":[...],"parameters":[...]},"config_selection":{"config_sha256":"sha256:<64 hex>","defaults_sha256":"sha256:<64 hex>"},"not_checked":["vision_model_content","instruction_values"],"mumu_root":{"path":"D:/runtime/MuMuPlayer","source":"config"},"adb_default":null,"vision":null,"standard_packs":{"root":null,"root_problem":null,"games":[]},"policy_plan":{"state":"read","active":null,"driver":"off","configured":null,"plan":null,"approvals":null,"phase_ms":{"compile":0,"ledger":12,"projection":3,"approvals":1,"total":16}}}}
 ```
 
 `config_manifest` for a zero-instance configuration that names only
-`bind_host`, `bind_port` and the salt, with no `ACTINGCOMMAND_*` variable set
-(the parameter list is shortened here to one entry per group; the real object
-carries every key listed below):
+`bind_host`, `bind_port` and the salt (the parameter list is shortened here to
+one entry per group; the real object carries every key listed below):
 
 ```json
-{"subsystems":[{"name":"frame_retention","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"governance","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"policy_driver","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"vision_provider","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"device_diagnostic","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"performance_monitor","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"mumu_discovery","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"emulator_control","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"runtime_fact_snapshot","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"env_overrides","enabled":false,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{}}}],"parameters":[{"key":"bind_host","value":{"type":"string","value":"127.0.0.1"},"source":"explicit","settable":false},{"key":"bind_port","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"secret_fingerprint_salt_bytes","value":{"type":"integer","value":64},"source":"explicit","settable":false},{"key":"allow_env_overrides","value":{"type":"boolean","value":false},"source":"default","settable":false},{"key":"governance.allowed_clients","value":{"type":"string","value":"any"},"source":"default","settable":false},{"key":"instances_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_deferred_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_startup_package_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"scheduler.lease_ttl_ms","value":{"type":"duration_ms","value":120000},"source":"default","settable":false},{"key":"policy_cadence.debounce_ms","value":{"type":"duration_ms","value":250},"source":"default","settable":false},{"key":"io_timeout_ms","value":{"type":"duration_ms","value":5000},"source":"default","settable":false},{"key":"maximum_frame_bytes","value":{"type":"integer","value":1048576},"source":"default","settable":false},{"key":"performance_control.escalation_samples","value":{"type":"integer","value":2},"source":"default","settable":false},{"key":"performance.monitor.sample_interval_ms","value":{"type":"duration_ms","value":2000},"source":"default","settable":false},{"key":"capacity_thresholds.hard_bytes","value":{"type":"integer","value":536870912},"source":"default","settable":false},{"key":"mumu_manager.control_timeout_ms","value":{"type":"duration_ms","value":60000},"source":"default","settable":false}]}
+{"subsystems":[{"name":"frame_retention","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"policy_driver","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"vision_provider","enabled":false,"outcome":{"code":"config_subsystem_section_absent","category":"info","values":{}}},{"name":"device_diagnostic","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"performance_monitor","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}},{"name":"mumu_discovery","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"emulator_control","enabled":false,"outcome":{"code":"config_subsystem_discovery_unbound","category":"info","values":{}}},{"name":"runtime_fact_snapshot","enabled":true,"outcome":{"code":"config_subsystem_always_on","category":"info","values":{}}}],"parameters":[{"key":"bind_host","value":{"type":"string","value":"127.0.0.1"},"source":"explicit","settable":false},{"key":"bind_port","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"secret_fingerprint_salt_bytes","value":{"type":"integer","value":64},"source":"explicit","settable":false},{"key":"instances_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_deferred_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"instances_startup_package_count","value":{"type":"integer","value":0},"source":"explicit","settable":false},{"key":"scheduler.lease_ttl_ms","value":{"type":"duration_ms","value":120000},"source":"default","settable":false},{"key":"policy_cadence.debounce_ms","value":{"type":"duration_ms","value":250},"source":"default","settable":false},{"key":"io_timeout_ms","value":{"type":"duration_ms","value":5000},"source":"default","settable":false},{"key":"maximum_frame_bytes","value":{"type":"integer","value":1048576},"source":"default","settable":false},{"key":"performance_control.escalation_samples","value":{"type":"integer","value":2},"source":"default","settable":false},{"key":"performance.monitor.sample_interval_ms","value":{"type":"duration_ms","value":2000},"source":"default","settable":false},{"key":"capacity_thresholds.hard_bytes","value":{"type":"integer","value":536870912},"source":"default","settable":false},{"key":"mumu_manager.control_timeout_ms","value":{"type":"duration_ms","value":60000},"source":"default","settable":false}]}
 ```
 
 The frame cleaner always runs (Workflow #513 A1, `actingd-config` revision 44,
@@ -272,9 +271,8 @@ The members of `report`:
 - `device_paths` echoes the daemon-level device tool paths, always with all
   five names (`nemu_folder`, `nemu_ipc_dll`, `droidcast_apk`,
   `minitouch_path`, `maatouch_path`): `{ path, source: "explicit" }` for a
-  configured path, `null` for an absent one (the injected environment variable
-  when `allow_env_overrides` is `true`, else discovery or the bundled tool, then
-  applies; nothing discovered or injected is reported here).
+  configured path, `null` for an absent one (discovery or the bundled tool then
+  applies; nothing discovered is reported here).
 - `config_manifest` is the in-memory runtime configuration manifest exactly
   as `assemble` hands it to the host (`RuntimeConfigManifest`, see
   `contracts/runtime-fact-store.md`, "Producers"); at startup the daemon
@@ -299,8 +297,6 @@ The members of `report`:
     - `config_subsystem_configured`: the flag is `true` or the section is
       present.
     - `config_subsystem_configured_off`: the flag is `false`.
-    - `config_subsystem_flag_absent`: the file does not name the flag, so its
-      default applies.
     - `config_subsystem_section_absent`: the file has no section for the
       subsystem.
     - `config_subsystem_always_on`: the Runtime always runs the subsystem.
@@ -318,11 +314,8 @@ The members of `report`:
       Workflow #513 A3 (`actingd-config` revision 46) retired the row
       `agent_dispatcher` that stood before it with its section: a file that
       names `agent_dispatcher` is refused as an unknown member
-      (`config_decode_failed`).
-    - `governance`: always on (`config_subsystem_always_on`). With a
-      `governance` section the value `count` is the size of the effective
-      allow-list; without one there is no `count` (any well-formed card is
-      accepted). See "Governance".
+      (`config_decode_failed`). Revision 75 retired the rows `governance` and
+      `env_overrides` the same way ("Retired members" below).
     - `policy_driver` (the `policy` section) and `vision_provider` (the
       `vision` section): `config_subsystem_configured` or
       `config_subsystem_section_absent`.
@@ -510,15 +503,9 @@ The members of `report`:
       ([scheduling-blackout.md](scheduling-blackout.md), "Order of the
       deferrals"); a catalog generator emits `maintenance` events only for a
       Runtime that names this row.
-    - `env_overrides`: on only when `allow_env_overrides` is `true`
-      (`config_subsystem_configured`, `config_subsystem_configured_off` or
-      `config_subsystem_flag_absent`). When the flag is off, the outcome
-      carries one `note` link per ignored variable: the outcome
-      `env_override_ignored` (category `warning`) with the value `variable`.
-      See "Environment overrides".
     - `external_runners` (Workflow #501 S2 fix round 2): this row is there
-      only with an `external_runners` member (`{}` included), right after
-      `env_overrides`.
+      only with an `external_runners` member (`{}` included), after every row
+      above.
       `config_subsystem_configured`, enabled when at least one runner the
       section names passed the start's look at its files, with one `note` link
       `external_runner_unavailable` per runner set aside (see "External
@@ -527,18 +514,11 @@ The members of `report`:
 
     The `config.subsystems` program fact holds one row per subsystem: `name`,
     `enabled`, `code` (the outcome's code) and each scalar value of the
-    outcome under its own key (`count` where present). A row carries no links;
-    instead the `env_overrides` row names the `variable` of each `note` link
-    under `ignored_variables`, comma-separated in link order, so an ignored
-    variable is never silent.
+    outcome under its own key (`count` where present). A row carries no links.
   - `parameters` (`key`, `value`, `source`): the effective values of
     `bind_host`, `bind_port`, `frame_retention_dedup_error`,
     `frame_retention_dedup_lab`, `secret_fingerprint_salt_bytes` (the byte
-    length only; the salt itself is never printed), `allow_env_overrides`
-    (boolean, default `false`), `governance.allowed_clients` (string: the
-    effective allow-list joined with `,`, which always includes
-    `actingd-policy-driver`, or `any`; `explicit` when the file has a
-    `governance` section, see "Governance"), `mumu_root` (only when
+    length only; the salt itself is never printed), `mumu_root` (only when
     set), `device_paths.<name>` (only the configured ones, see "Performance
     and device paths"), `instances_count`, `instances_deferred_count`,
     `instances_startup_package_count` (instances declaring a startup package),
@@ -684,9 +664,6 @@ What the check noted is not a member of `report`: each is one `note` link of
 `check_config_passed` (Workflow #378 A6a; v1's `warnings` strings and
 `mumu_root_unresolved`), in this order:
 
-- one `env_override_ignored` (warning, value `variable`) per `ACTINGCOMMAND_*`
-  fallback variable that is set while `allow_env_overrides` is off, in the order
-  of "Environment overrides";
 - the MuMu resolution's failure when `mumu_root` is `null` (see "MuMu install
   root");
 - Workflow #398 RD-1b: one `device_binding_unused` (info, value `alias`) per
@@ -776,9 +753,9 @@ are gone), and its other values and links name what was refused. The stage is
 `policy_instance_set_mismatch`, `policy_instance_host_unknown`,
 `catalog_transition_kind_unknown`, `catalog_transition_invalid`,
 `procedure_package_not_regular`,
-`procedure_package_container_unsupported`, `governance_capability_retired`,
-`governance_allowed_clients_invalid`, `config_manifest_value_out_of_range`, `config_manifest_invalid`,
-`config_manifest_incomplete`, `vision_provider_manifest_retired`,
+`procedure_package_container_unsupported`,
+`config_manifest_value_out_of_range`, `config_manifest_invalid`,
+`config_manifest_incomplete`,
 `vision_config_invalid`, the `prerequisite_package*` and `return_home_package*` codes
 of "Prerequisite packages", the device codes `device_config_invalid`,
 `device_binding_file_invalid` and, after the typed assembly, `device_binding_missing`
@@ -789,8 +766,7 @@ adb check `adb_install_missing` / `adb_install_mismatch`, see "Default ADB"),
 `vision_root_in_program_slot`, `vision_runtime_unavailable`,
 `vision_models_empty`, `vision_model_folder_invalid`, see "Vision root"),
 `config_validate` (`invalid_runtime_host_config`,
-`invalid_runtime_config_manifest`, `invalid_stuck_recovery`,
-`invalid_governance_policy` and the other
+`invalid_runtime_config_manifest`, `invalid_stuck_recovery` and the other
 `RuntimeHostConfig::validate` codes),
 `config_resource_package` (`resource_package_missing`, `resource_package_invalid`),
 `config_recognition_binding` (`fact_reader_binding_invalid`, see "Recognition
@@ -914,8 +890,8 @@ vision root is `<install root>\vision` when the daemon runs from an install
 root (for check-config, also the root `--install-root` names), else `vision`
 next to the configuration file; a relative `root` resolves
 against the configuration file's directory. A file that still names
-`vision_provider_manifest`, whatever its value, fails with
-`vision_provider_manifest_retired`, and an install selection that still names a
+`vision_provider_manifest` is refused as one with an unknown member
+("Retired members" below), and an install selection that still names a
 provider file fails loading with `install_provider_retired`.
 
 The check lists the vision root exactly as startup does and reads no model
@@ -1175,10 +1151,7 @@ DLL of Nemu IPC capture and input), `droidcast_apk` becomes
 the `MinitouchConfig` / `MaaTouchConfig` `local_path`. Each is optional; a set
 path must be absolute and exist (`device_path_invalid` otherwise; nothing is
 opened, resolved or compared against `mumu_root`). An absent path falls back
-to the `ACTINGCOMMAND_NEMU_FOLDER`, `ACTINGCOMMAND_NEMU_IPC_DLL`,
-`ACTINGCOMMAND_DROIDCAST_RAW_APK` and `ACTINGCOMMAND_MINITOUCH_PATH`
-environment variables only under `allow_env_overrides` (see "Environment
-overrides"), then to MuMu discovery and the bundled tool lookup. A per-instance
+to MuMu discovery and the bundled tool lookup. A per-instance
 `minitouch_local_path` /
 `maatouch_local_path` keeps precedence over the daemon-level value. A
 discovery-bound instance receives the same paths when it is registered after
@@ -1187,101 +1160,29 @@ discovery. Configured paths are reported as the manifest parameters
 from the manifest and `null` in `device_paths` here (no `discovered` value
 is produced).
 
-## Governance
+## Retired members
 
-Workflow #318 (cfg4) retires the shared governance secret: governance
-connections declare an identity card instead (`contracts/client-interactions.md`,
-"Governance connections: the identity card"). The top-level
-`governance_capability` key no longer exists. A file that still contains it,
-whatever its value (including `null`), fails at stage `config_assemble` with
-`governance_capability_retired`, before any other assembly check, both here and
-at startup; delete the key. `policy_governance_capability_missing` is retired
-with it: a `policy` section needs no governance setting.
+Workflow #513 (`actingd-config` revision 75, since 0.12.195) retires four top-level
+members. A file that names one, whatever its value, is refused as one with an
+unknown member (`config_decode_failed`, stage `config_load`), here and at startup
+alike, so it comes out of the file before this version is installed:
 
-The optional top-level section `governance { allowed_clients }` restricts which
-card `client` names the daemon accepts. `allowed_clients` is required inside the
-section: at most 32 entries, each following the card's client rule (`1..=64`
-bytes of `[A-Za-z0-9._-]`), no duplicates; anything else fails with
-`governance_allowed_clients_invalid`. An empty list accepts only the daemon's
-own driver. The client `actingd-policy-driver` is always allowed, whatever the
-list names: it is the card the daemon's policy driver declares on its own
-(User, Ui) connection before it records the configured `catalog_approval_ids`
-and revokes the approvals of superseded catalogs.
-Without the section any well-formed card is accepted. The effective list is the
-manifest parameter `governance.allowed_clients`. Its size is the value `count`
-of the `governance` subsystem's outcome, present only with the section (see
-`config_manifest`).
+- `governance` (`allowed_clients`): the list of the identity cards the daemon
+  accepted, which decided nothing since the card went with Workflow #434 LAB-6S4a
+  (0.12.63).
+- `allow_env_overrides`: the daemon reads none of `ACTINGCOMMAND_ADB_PATH`,
+  `ACTINGCOMMAND_NEMU_FOLDER`, `ACTINGCOMMAND_NEMU_IPC_DLL`,
+  `ACTINGCOMMAND_DROIDCAST_RAW_APK`, `ACTINGCOMMAND_MINITOUCH_PATH` and
+  `ACTINGCOMMAND_PPOCR_NODE_PLACEMENT_DIAGNOSTIC` any more, and no longer warns of
+  one that is set. `mumu_root`, `device_paths` and an instance's own `*_local_path`
+  name the paths. `PATH`, `ProgramFiles`, `ProgramFiles(x86)` and `SystemRoot` stay
+  discovery sources.
+- `governance_capability` (Workflow #318 cfg4) and `vision_provider_manifest`
+  (Workflow #360), two older keys that were still read only to be refused by a code
+  of their own.
 
-```json
-{"governance":{"allowed_clients":["ui"]}}
-```
-
-gives the parameter value `actingd-policy-driver,ui` (`explicit`) and the
-`governance` subsystem outcome
-`{"code":"config_subsystem_always_on","category":"info","values":{"count":2}}`,
-so its `config.subsystems` row carries `count` `2`.
-
-## Environment overrides
-
-Workflow #318 (cfg3) adds the optional top-level boolean
-`allow_env_overrides` (default `false`; manifest parameter
-`allow_env_overrides`, `explicit` when named). The device and PPOCR provider
-crates no longer read any `ACTINGCOMMAND_*` variable themselves: each former
-read point takes a value `actingd` injects (`EnvOverrides` in
-`crates/device/src/adb.rs`), and `actingd` fills those values from its
-environment only when `allow_env_overrides` is `true`. The variables, in
-warning order:
-
-- `ACTINGCOMMAND_ADB_PATH`: preferred over a configured ADB by the device
-  crate's ADB resolver. `actingd` itself never hands that resolver an empty
-  ADB path: an instance without `adb_path` uses the install root's adb when the
-  daemon runs from an install root (see "Default ADB"), otherwise an explicit
-  instance is refused and a discovery-bound one takes the discovered MuMu adb;
-  an instance with `adb_path` uses the configured one. The injected value
-  therefore still has no reader in the daemon.
-- `ACTINGCOMMAND_NEMU_FOLDER`: the `MuMuManager.exe` resolver's environment
-  rung (startup discovery and "MuMu install root" here) and the Nemu IPC
-  capture root when `device_paths.nemu_folder` is absent.
-- `ACTINGCOMMAND_NEMU_IPC_DLL`: the Nemu IPC capture DLL when
-  `device_paths.nemu_ipc_dll` is absent.
-- `ACTINGCOMMAND_DROIDCAST_RAW_APK`: the DroidCast_raw APK when
-  `device_paths.droidcast_apk` is absent.
-- `ACTINGCOMMAND_MINITOUCH_PATH`: the minitouch path in place of the bundled
-  one, below `device_paths.minitouch_path` and a per-instance
-  `minitouch_local_path`.
-- `ACTINGCOMMAND_PPOCR_NODE_PLACEMENT_DIAGNOSTIC`: sent to the PPOCR ONNX
-  provider with each OCR request (`node_placement_diagnostic`, omitted when
-  not injected); the provider requires exactly `1`. A CUDA session reads its
-  node placement only with it; a DirectML session always reads it, so the
-  variable is met there (Workflow #407 GPU-1 B1, design §2.2); a CPU session
-  refuses it.
-
-Precedence is otherwise unchanged: configured `device_paths`, then a
-per-instance `*_local_path`, then the injected variable (flag on only), then
-discovery or the bundled tool. `PATH`, `ProgramFiles`, `ProgramFiles(x86)`
-and `SystemRoot` stay discovery sources and are not governed by the flag.
-
-When the flag is off (absent or `false`), every variable above that is set is
-ignored and reported. This command's outcome carries it as a `note` link
-`env_override_ignored` with the value `variable` (Workflow #378 A6a; v1 listed
-`env_override_ignored:<VAR>` in `warnings`). The `env_overrides` manifest subsystem's outcome
-carries it as a `note` link, here and in the manifest startup hands to the
-host:
-
-```json
-{"name":"env_overrides","enabled":false,"outcome":{"code":"config_subsystem_flag_absent","category":"info","values":{},"causes":[{"code":"env_override_ignored","category":"warning","relation":"note","values":{"variable":"ACTINGCOMMAND_ADB_PATH"}}]}}
-```
-
-The host records the manifest as the `config.subsystems` program fact. Its
-rows keep the code and the scalar values but no links (ledger revision 3,
-Workflow #378 A3), so the `env_overrides` row names every ignored variable
-under `ignored_variables`, comma-separated in the order above, for example
-`"ignored_variables":"ACTINGCOMMAND_ADB_PATH"`. The flag is never silent: an
-ignored variable is named both here and in the ledger. No
-`provider.startup_observed` kind carries a warning. The variable's value is
-never printed. When the flag is `true` nothing is ignored and there is no such
-note; a bad injected value fails where it is used (for example the MuMu
-resolution's failure below, or the backend open).
+The manifest has no parameter `governance.allowed_clients` or `allow_env_overrides`
+and no subsystem row `governance` or `env_overrides` any more.
 
 ## Devices
 
@@ -1504,12 +1405,10 @@ three shapes:
 - `mumu_root` absent and resolved:
   `{"path":"<resolved root>","source":"<source>"}`. The command runs
   `resolve_mumu_manager` once with no explicit root, the same resolution as
-  startup: `ACTINGCOMMAND_NEMU_FOLDER` (only under `allow_env_overrides`, see
-  "Environment overrides"), then the install root of a running MuMu
-  process, then the Windows uninstall registry entries, then the vendor
-  folders. `path` is the canonical root the resolver returns (on Windows a
-  `\\?\` verbatim path), which startup accepts as `mumu_root`. `source` is
-  `env` (flag on only), `running_process`, `registry_uninstall` or
+  startup: the install root of a running MuMu process, then the Windows
+  uninstall registry entries, then the vendor folders. `path` is the canonical
+  root the resolver returns (on Windows a `\\?\` verbatim path), which startup
+  accepts as `mumu_root`. `source` is `running_process`, `registry_uninstall` or
   `vendor_enumeration`.
 - `mumu_root` absent and not resolved: `"mumu_root":null`, the resolution's
   failure as a `note` link of `check_config_passed` (Workflow #378 A6a; v1
@@ -1533,8 +1432,7 @@ three shapes:
 {"code":"installation_absent","category":"error","relation":"note","values":{…},"causes":[{"code":"foreign_other_error","category":"error","relation":"caused_by","values":{…}}]}
 ```
 
-The resolution is read-only: it uses the injected `ACTINGCOMMAND_NEMU_FOLDER`
-value (flag on only), the process list (on Windows one `Get-CimInstance Win32_Process` query through PowerShell,
+The resolution is read-only: it uses the process list (on Windows one `Get-CimInstance Win32_Process` query through PowerShell,
 as startup does), the uninstall registry keys and the file system. It never
 runs `MuMuManager.exe` or ADB, starts or stops no instance and records nothing.
 With two installations the winner can differ between runs (a running process
