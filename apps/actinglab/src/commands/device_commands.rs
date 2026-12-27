@@ -665,8 +665,10 @@ pub(crate) enum DirectTouchCommand {
 /// (the four with `--record` only, `record_flag_gate`). #517 LOOK: `--look` (the screen after the
 /// plain press, taken until still and answered with a small JPEG, `crate::look`) and its image's
 /// long edge `--look-edge`; with `--look` the four take the screen after it too, never with
-/// `--record`.
-pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 7] = [
+/// `--record`. Since 0.12.195: `--resume-first` (under a realtime takeover the battle resumed, the
+/// press sent and the battle paused again in one request, `realtime::press_resumed`) and, beside it
+/// alone, how long the battle runs on after the press, `--run-ms <ms>`.
+pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 9] = [
     "--record",
     "--after-ms",
     "--interval-ms",
@@ -674,11 +676,15 @@ pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 7] = [
     "--still-max-ms",
     "--look",
     "--look-edge",
+    crate::realtime::RESUME_FIRST,
+    crate::realtime::RUN_MS,
 ];
 
 /// #463 S1-1: of [`DIRECT_TOUCH_FLAGS`], those that take no value, as the command line of `tap`,
-/// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`). #517 LOOK: and `--look`.
-pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 2] = ["--record", "--look"];
+/// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`). #517 LOOK: and `--look`. Since
+/// 0.12.195: and `--resume-first`.
+pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 3] =
+    ["--record", "--look", crate::realtime::RESUME_FIRST];
 
 impl DirectTouchCommand {
     pub(crate) fn parse(command: &str, flags: &FlagArgs) -> CliOutcome<Self> {
@@ -856,6 +862,18 @@ pub(crate) fn run_direct_touch(
     // #517 LOOK: the look's flags, checked before anything is pressed (`--look` with `--record`
     // is `record_flag_gate`'s refusal, before this).
     let look = crate::look::LookRequest::of_press(&flags).map_err(input_not_submitted)?;
+    // Since 0.12.195: with `--resume-first` the press is the Runtime's one realtime request, never
+    // this command's own input.
+    if let Some(resume_first) = crate::realtime::ResumeFirst::of_press(&flags, global.dry_run)
+        .map_err(input_not_submitted)?
+    {
+        let press = crate::realtime::ResumedPress {
+            input: command.action(),
+            action: command.to_json(),
+            resume_first,
+        };
+        return run_resumed_press(global, &config, &press, look);
+    }
     if global.dry_run {
         // #517 LOOK: a dry run sends no press, so there is no screen after it to take.
         if look.is_some() {
@@ -917,6 +935,26 @@ pub(crate) fn run_direct_touch(
         pressed,
         crate::realtime::PressLook { asked: look, pins },
         judged,
+        &mut crate::realtime::RuntimeLookPorts::new(&place),
+    )
+}
+
+/// Since 0.12.195: `press`, of `tap`, `swipe`, `long-tap` or `key` with `--resume-first`, on the
+/// command's instance, `look` its `--look` (`key` takes none): one realtime request of the Runtime
+/// that resumes the battle, sends it and pauses the battle again (`realtime::press_resumed`). No
+/// lease, frame or input of this command's own.
+fn run_resumed_press(
+    global: &GlobalOptions,
+    config: &UserConfig,
+    press: &crate::realtime::ResumedPress,
+    look: Option<crate::look::LookRequest>,
+) -> CliOutcome<Value> {
+    let place = press_place(global, config).map_err(input_not_submitted)?;
+    crate::realtime::press_resumed(
+        &place,
+        crate::realtime::program_root().as_deref(),
+        press,
+        look,
         &mut crate::realtime::RuntimeLookPorts::new(&place),
     )
 }
@@ -1758,14 +1796,30 @@ pub(crate) fn run_direct_input(
     command: &str,
     args: &[String],
 ) -> CliOutcome<Value> {
-    let (command, config) = (|| -> CliOutcome<_> {
-        let flags = FlagArgs::parse(args)?;
+    let (command, config, resume_first) = (|| -> CliOutcome<_> {
+        // Since 0.12.195 `key` takes a switch; `text` takes none and is parsed as before.
+        let flags = if command == "key" {
+            FlagArgs::parse_switches(args, &DIRECT_KEY_SWITCHES)
+        } else {
+            FlagArgs::parse(args)?
+        };
         reject_legacy_session_routing(&flags)?;
         let command = DirectInputCommand::parse(command, &flags)?;
         let config = read_user_config()?;
-        Ok((command, config))
+        let resume_first = crate::realtime::ResumeFirst::of_press(&flags, global.dry_run)?;
+        Ok((command, config, resume_first))
     })()
     .map_err(input_not_submitted)?;
+    // Since 0.12.195: a key with `--resume-first` is the Runtime's one realtime request, as a tap
+    // with it is; `text`, whose parse refuses the flag, is none.
+    if let Some(resume_first) = resume_first {
+        let press = crate::realtime::ResumedPress {
+            input: command.action(),
+            action: command.to_json(),
+            resume_first,
+        };
+        return run_resumed_press(global, &config, &press, None);
+    }
     if global.dry_run {
         let instance = resolve_instance_id(global, &config).map_err(input_not_submitted)?;
         return Ok(crate::dry_run_gate::input_preview(
@@ -1949,7 +2003,10 @@ fn finish_direct_input(
     }
 }
 
-fn input_not_submitted(mut error: CliError) -> CliError {
+/// `error`, a direct input command's refusal before its input was submitted, with
+/// `details.input_outcome` saying so. Since 0.12.195 a press with `--resume-first` that was refused
+/// before its request (`realtime::press_resumed`) says so too.
+pub(crate) fn input_not_submitted(mut error: CliError) -> CliError {
     let outcome = json!({"input_stage": "not_submitted", "input_receipt": Value::Null});
     let mut details = match error.details.take() {
         Some(Value::Object(details)) => details,
@@ -1967,13 +2024,26 @@ pub(crate) enum DirectInputCommand {
     Text(String),
 }
 
-/// Workflow #434 LAB-5B2: the flags `key` and `text` take: none, they take positional arguments
-/// only.
+/// Workflow #434 LAB-5B2: the flags `text` takes: none, it takes positional arguments only. Since
+/// 0.12.195 `key` takes its own, [`DIRECT_KEY_FLAGS`].
 pub(crate) const DIRECT_INPUT_FLAGS: [&str; 0] = [];
+
+/// Since 0.12.195: the flags `key` takes beside its positional argument, `--resume-first` and
+/// `--run-ms <ms>`, as `tap` takes them ([`DIRECT_TOUCH_FLAGS`]).
+pub(crate) const DIRECT_KEY_FLAGS: [&str; 2] =
+    [crate::realtime::RESUME_FIRST, crate::realtime::RUN_MS];
+
+/// Since 0.12.195: of [`DIRECT_KEY_FLAGS`], the one that takes no value.
+pub(crate) const DIRECT_KEY_SWITCHES: [&str; 1] = [crate::realtime::RESUME_FIRST];
 
 impl DirectInputCommand {
     pub(crate) fn parse(command: &str, flags: &FlagArgs) -> CliOutcome<Self> {
-        flags.reject_flags(command, &DIRECT_INPUT_FLAGS)?;
+        let accepted: &[&str] = if command == "key" {
+            &DIRECT_KEY_FLAGS
+        } else {
+            &DIRECT_INPUT_FLAGS
+        };
+        flags.reject_flags(command, accepted)?;
         match command {
             "key" => {
                 flags.expect_positionals("key", 1)?;

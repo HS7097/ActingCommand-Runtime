@@ -3342,6 +3342,10 @@
       "type": "vocab:realtime_limit",
       "description": "The bound that ended a realtime judgement without its verdict, on realtime_not_pressed and realtime_unconfirmed; absent where a frame or a failure after a press ended it (Realtime S3, the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
     },
+    "realtime_screen": {
+      "type": "vocab:realtime_screen",
+      "description": "What the screen was, by the Runtime's judgements, when a press that was to resume its battle first was not sent, on lab_realtime_press_not_sent (contracts/lab-two-entries.md section 9.3 \"A press that resumes its battle first\", since 0.12.195)."
+    },
     "lift_reason": {
       "type": "vocab:lift_reason",
       "description": "The closed word of why a person lifted a pause, on policy_task_pause_released (a pause lifted by hand; contracts/policy-suspension.md \"Lifting (R19)\", since 0.12.183)."
@@ -13385,6 +13389,22 @@
         },
         "total": {
           "description": "The action's overall judging deadline was reached during settling or confirmation."
+        }
+      }
+    },
+    "realtime_screen": {
+      "description": "What the screen was when a press that was to resume its battle first was not sent, the value realtime_screen of lab_realtime_press_not_sent; it says how to send the press (contracts/lab-two-entries.md section 9.3 \"A press that resumes its battle first\", since 0.12.195).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "RealtimeScreen"
+      },
+      "tokens": {
+        "out_of_battle": {
+          "description": "A page of the declaration's package that is no battle's: from the start, or after the resume was pressed and still there when the judging ended. Send the press without resume_first."
+        },
+        "paused_again": {
+          "description": "The resume was pressed, another page came, and the battle that showed after it was paused again before the press could be sent. Send the press with resume_first."
         }
       }
     },

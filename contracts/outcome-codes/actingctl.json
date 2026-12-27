@@ -3411,9 +3411,26 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request.",
+      "description": "Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request, and, since 0.12.195, no press that was to resume its battle first.",
       "common_causes": "There was no pause, or the pause reason and deadline did not identify the same takeover.",
       "handling": "Check the current pause and any pause_reason with its owner. Establish a valid realtime takeover before requesting control."
+    },
+    "lab_realtime_press_not_sent": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "realtime_screen": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "A press that was to resume its battle first (resume_first) was not sent, because the screen was no running battle when its turn came. realtime_screen says what the screen was. Nothing of the press reached the device, though the battle's resume may have been pressed before it.",
+      "common_causes": "The battle was over or had not begun, so the screen was another page (out_of_battle). Or the resume led to a page between the pause menu and the battle, and the battle that showed after it was paused again without the press (paused_again).",
+      "handling": "Look at the answer's image. The press may be sent again: without resume_first for out_of_battle, with resume_first for paused_again. If paused_again keeps coming, the page between them is one the battle's declaration does not know as a part of the battle."
     },
     "run_index_not_covering": {
       "category": "warning",

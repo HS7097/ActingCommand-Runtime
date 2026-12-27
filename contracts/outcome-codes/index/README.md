@@ -50,7 +50,7 @@ locations are not in it, and 13 of the header's 42 owners have no fragment file 
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 217 | 202 | 202 | 202 |
+| [actingctl](actingctl.md) | 218 | 203 | 203 | 202 |
 | [actingd](actingd.md) | 158 | 150 | 150 | 149 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 44 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |

@@ -4273,3 +4273,22 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_an_interrupted_adopt_goes_on_by_its_choice",
 ]
 incident = ["MCP-OPTIONAL"]
+
+# gate_realtime_resume_first (since 0.12.195; contracts/lab-two-entries.md section 9.3, "A press that resumes its battle first"): on the runtime client's scripted Runtime, from a made-up install root whose manifest declares runtime-client 42, tap, swipe, long-tap and key with --resume-first send, after one status read and one read of the realtime fact, one RealtimeControl press with their own input and run_ms (0 when not given), once, and no lease, input or capture (a); without the switch each sends its own path's requests as before (b); a manifest declaring 41, no root, no takeover, another party's pause and a normal takeover are refused, not_submitted, no press sent (c); run_ms out of 0 to 10000 or no whole number, run_ms without the switch, a dry run, record and a look's timings are refused before any connection, text takes neither flag (d); a press that was sent answers status, agent_press, resend, realtime and look, and one the Runtime completed unsent fails, exit 1, lab_realtime_press_not_sent with realtime_screen out_of_battle (no battle from the start, or a page after the resume that stays) or paused_again (a battle paused again after such a page), not_sent, resend allowed, its message saying how to send it (e); each shortfall the Runtime answers fails with its code, exit 1, what became of the press, whether it may be sent again and its look (f); a battle left running with no pause judged is followed by one after_press, whose judgement or outcome the details hold, the press never sent twice (g); a refusal without an answer sent nothing, a failure without one may have (h); the operation table's two parameters reach the four commands as their flags (i); a connection that ended before the receipt, the same Runtime answering again, leaves what became of the press unknown: look_first, one after_press, the press not sent again (j); a press refused before it was sent and a resume not confirmed, whose pause could not be judged, are followed by one after_press too (k); the four MCP tools take them, neither required, and no other press tool does (m1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_a_each_command_sends_the_runtimes_one_press_once",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_b_without_the_switch_each_command_sends_its_own_input",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_c_no_takeover_a_normal_one_and_an_old_runtime_are_refused_unsent",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_d_its_values_and_conflicts_are_refused_before_the_runtime",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_e_a_completed_press_answers_what_became_of_it",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_f_each_shortfall_says_what_became_of_the_press_and_the_battle",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_g_a_battle_left_running_is_judged_once_more_and_the_press_never_resent",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_h_a_request_without_an_answer_says_whether_it_may_have_pressed",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_i_the_tables_parameters_reach_the_commands_as_their_flags",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_j_a_connection_that_ended_says_nothing_of_the_press",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_k_a_press_not_sent_whose_pause_was_not_judged_is_judged_once_more",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_realtime_resume_first::resume_first_m1_the_four_presses_take_resume_first_and_run_ms",
+]
+incident = ["REALTIME-RESUME-FIRST"]
