@@ -1325,10 +1325,10 @@ run" and "A removal" say and with this besides. No other application is paused, 
   or is lent its device, and none is under a realtime takeover or runs its battle out after one
   (`hold_reason`): else `instance_not_quiet`, `aliases` the application that has it (every other one of
   the phone when it cannot be told; none when it is the instance's own). A normal takeover of another
-  application that does nothing at that moment stands in no change's way and stays. The instance removed
-  is itself paused at `released`, as for any removal, and while others stay on the phone it is not
-  fenced for a close not confirmed yet (`instance_resources_fenced` the cause). A dry run judges none of
-  this.
+  application that does nothing at that moment stands in no change's way and stays. Nor is the phone
+  held for a close not confirmed yet, of an application a handset joins or of the one removed while
+  others stay (`instance_resources_fenced` the cause). The instance removed is itself paused at
+  `released`, as for any removal. A dry run judges none of this.
 - **The private binding file.** A dry run reads it as it stands and supposes what the change's own swap
   will leave there: a handset joining its phone bound to that phone, a removed one's row gone. An apply
   supposes nothing: a joining handset without its row, and a removed one's row left beside others of its

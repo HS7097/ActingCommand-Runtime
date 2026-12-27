@@ -464,21 +464,15 @@ impl HostShared {
         plan: &RemovePlan,
         admission: &MutexGuard<'_, ()>,
     ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
-        let members = self.members_on_device(plan.instance_id)?;
+        let mut members = self.members_on_device(plan.instance_id)?;
         if let Some(refused) = self.device_in_use(&plan.alias, &members, admission)? {
             return Ok(Some(refused));
         }
-        let holds_device = !plan.others.is_empty()
-            && lock(&self.resource_fences, HostLocation::ApplyInstanceChange)?
-                .get(&plan.instance_id)
-                .is_some_and(super::resource_fence::ResourceFence::holds_device);
-        Ok(holds_device.then(|| {
-            let fenced = super::resource_fence::resource_fence_error(
-                plan.instance_id,
-                RuntimeErrorCode::InvalidRequest,
-            );
-            not_quiet(&plan.alias).caused_by(fenced.outcome())
-        }))
+        if plan.others.is_empty() {
+            return Ok(None);
+        }
+        members.retain(|(member, _)| *member == plan.instance_id);
+        Ok(self.unconfirmed_close_on_device(&plan.alias, &members)?)
     }
 
     /// Whether `instance_id` (`alias`) is paused at stage `released` with no client's reset owed, no

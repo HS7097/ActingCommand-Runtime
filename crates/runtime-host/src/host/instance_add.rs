@@ -693,7 +693,9 @@ impl HostShared {
 
     /// Module documentation ("A handset that joins others on their device"): the last refusal of
     /// `plan`, whose device's admission guard the caller holds (`admission`): the device is not free
-    /// (`HostShared::device_in_use`), or a session kept there cannot be closed. The device is judged
+    /// (`HostShared::device_in_use`), it is held for a member's close not confirmed yet
+    /// (`HostShared::unconfirmed_close_on_device`), or a session kept there cannot be closed. The device
+    /// is judged
     /// once more after the closes, whose leases ended there. `None`: the device is free, and stays so
     /// while the guard is held.
     fn free_device_to_join(
@@ -704,6 +706,9 @@ impl HostShared {
     ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
         let members = self.members_on_device(plan.device)?;
         if let Some(refused) = self.device_in_use(&plan.alias, &members, admission)? {
+            return Ok(Some(refused));
+        }
+        if let Some(refused) = self.unconfirmed_close_on_device(&plan.alias, &members)? {
             return Ok(Some(refused));
         }
         if let Some(refused) = self.close_kept_sessions(&plan.alias, &members, links, admission)? {

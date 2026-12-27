@@ -79,6 +79,33 @@ impl HostShared {
         Ok(holder.map(met))
     }
 
+    /// The refusal of a change of `alias` while the fence of one of `members` holds their device for a
+    /// close of its own not confirmed yet (`ResourceFence::holds_device`): that member's session may
+    /// still be open, so nobody else is given the device, and a change of who shares it waits for the
+    /// fence's end (`instance_not_quiet`, that member in `aliases` when it is another one, its
+    /// `instance_resources_fenced` the cause). `None` when no such fence does.
+    pub(super) fn unconfirmed_close_on_device(
+        &self,
+        alias: &str,
+        members: &[(InstanceId, String)],
+    ) -> RuntimeHostResult<Option<InstanceChangeRefusal>> {
+        let fences = lock(&self.resource_fences, HostLocation::ApplyInstanceChange)?;
+        let held = members.iter().find(|(member, _)| {
+            fences
+                .get(member)
+                .is_some_and(super::resource_fence::ResourceFence::holds_device)
+        });
+        Ok(held.map(|(member, member_alias)| {
+            let fenced = super::resource_fence::resource_fence_error(
+                *member,
+                RuntimeErrorCode::InvalidRequest,
+            );
+            not_quiet(alias)
+                .with_aliases((member_alias != alias).then(|| member_alias.clone()))
+                .caused_by(fenced.outcome())
+        }))
+    }
+
     /// Module documentation ("One session at a time"): the sessions the `members` of a device keep,
     /// closed under the device's admission guard (`admission`) for `alias` to join them, each on a
     /// dedicated lease of its own member and recorded as that member's close. `Some`: the refusal of
