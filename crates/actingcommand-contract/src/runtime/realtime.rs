@@ -277,7 +277,9 @@ pub struct RealtimeControlAnswer {
 }
 
 /// Since 0.12.195 (`runtime-client` 42): what became of the agent's own input of a press
-/// ([`RealtimeAction::Press`]).
+/// ([`RealtimeAction::Press`]), as its answer says it. A receipt without an answer says it by its
+/// state: Denied, the request was refused and nothing of its input was sent; Failed, it is not
+/// known, as for [`Self::Uncertain`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RealtimeAgentPress {
@@ -354,7 +356,7 @@ impl RealtimeControlAnswer {
     /// sent, or may have been, only after a resume that saw the battle run; none was judged a pause
     /// after an input whose sending failed; and a pause is judged after an input that was not sent
     /// only where the battle may run (it was seen running, or its resume was pressed and not
-    /// confirmed).
+    /// confirmed, or led to a page that is no set's).
     fn agent_press_holds(&self) -> bool {
         let Some(press) = self.agent_press else {
             return true;
@@ -368,6 +370,7 @@ impl RealtimeControlAnswer {
             RealtimeAgentPress::NotSent => {
                 self.judgement.is_none()
                     || resumed.saw_battle_run()
+                    || resumed.pressed_out_of_battle()
                     || matches!(
                         resumed.shortfall,
                         Some(RealtimeShortfall::Unconfirmed { .. })
@@ -588,6 +591,12 @@ impl RealtimeJudgement {
             self.verdict,
             Some(RealtimeVerdict::Resumed | RealtimeVerdict::AlreadyRunning)
         )
+    }
+
+    /// Since 0.12.195: whether its click was pressed and a page that is no set's came after it: the
+    /// battle may be over, or that page may only stand between the click and the battle.
+    pub fn pressed_out_of_battle(&self) -> bool {
+        self.verdict == Some(RealtimeVerdict::NotInBattle) && self.presses > 0
     }
 
     /// Whether it holds together: of a set's own click, never of the agent's input; a verdict of

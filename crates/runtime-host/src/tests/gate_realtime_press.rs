@@ -21,14 +21,29 @@
 //!   resume's `realtime_unconfirmed`.
 //! - g: the input refused before anything was sent: the battle is paused again, and the request is
 //!   `realtime_not_pressed` (`agent`, `input_refused`) with the refusal its `caused_by`.
-//! - h: the input that fails at its device: `uncertain`, `realtime_unconfirmed` (`agent`) with the
-//!   failure its `caused_by`, nothing pressed after it.
+//! - h: the input that fails at its device, whether the failure passes or is fatal for its work (as
+//!   every one of an emulator's input is): `uncertain`, `realtime_unconfirmed` (`agent`) with the
+//!   failure its `caused_by`, nothing pressed after it; the Runtime runs on and pauses the battle at
+//!   the next request.
 //! - i: the battle not paused again: the input is `sent`, and the request is the pause's
-//!   `realtime_unconfirmed`, or, where the pause could not be judged, the input's own.
+//!   `realtime_unconfirmed`, or, where the pause could not be judged (a capture that failed, fatal or
+//!   not), the input's own.
 //! - j: the time the battle runs on, from 0 to 10 000 ms, one more refused, as an input of another
 //!   kind is.
 //! - k: the input waits for the set's countdown, this request's resume's or an earlier one's.
 //! - l: under a normal takeover, or under none, the press is refused at once, nothing captured.
+//! - m: a point outside the frame that showed the battle: refused before it is sent, as in g, and the
+//!   battle is paused again; the frame's last pixel is taken.
+//! - n: the takeover gone before the input: it is not sent, `realtime_not_pressed` (`agent`) with
+//!   `realtime_hold_missing` its `caused_by`, nothing pressed after it; gone right after the input, it
+//!   is `sent`.
+//! - o: another page after the resume's press: the input is not sent and the request completes,
+//!   `resumed` `not_in_battle`; a battle that shows after that page is paused, a page that stays is
+//!   not in battle once the entry's time passed.
+//! - p: a terminal record that cannot be written: what became of the input stays on the answer; a
+//!   press that pressed nothing, and another action, fail with that failure and no answer.
+//! - q: the capture after the resume's press fails, fatal or not: the input is not sent, the battle is
+//!   paused again, and the request is the resume's `realtime_unconfirmed`.
 //!
 //! Every path ends with the device's lease let go. Every game, server, package, page and target is
 //! made up.
@@ -92,24 +107,43 @@ fn causes(receipt: &RuntimeReceipt) -> Vec<String> {
         .collect()
 }
 
-/// After the `ahead`-th capture of A from now, the next input its device takes fails with what
-/// `error` makes, once.
-fn fail_input_after_capture(held: &Realtime, ahead: usize, error: fn() -> DeviceError) {
+/// What makes the failure of a device.
+type Failure = fn() -> DeviceError;
+
+/// `then` runs while the `ahead`-th capture of A from now is taken.
+fn at_capture(held: &Realtime, ahead: usize, then: impl Fn() + Send + Sync + 'static) {
     let state = &held.states[A];
-    let armed = Arc::downgrade(state);
     let at = state.capture_count.load(Ordering::Acquire) + ahead;
     let mut script = state.pixel_script.lock().expect("pixel script");
     let shown = script.clone().expect("A's screens are scripted");
     *script = Some(Arc::new(
         move |capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
-            if capture == at
-                && let Some(state) = armed.upgrade()
-            {
-                *state.input_error_once.lock().expect("one-shot input error") = Some(error());
+            if capture == at {
+                then();
             }
             shown(capture, inputs)
         },
     ));
+}
+
+/// After the `ahead`-th capture of A from now, the next input its device takes fails with what
+/// `error` makes, once.
+fn fail_input_after_capture(held: &Realtime, ahead: usize, error: Failure) {
+    let armed = Arc::downgrade(&held.states[A]);
+    at_capture(held, ahead, move || {
+        if let Some(state) = armed.upgrade() {
+            *state.input_error_once.lock().expect("one-shot input error") = Some(error());
+        }
+    });
+}
+
+/// The capture of A after the `ahead - 1` next ones fails, once: `fatal` for its work, as an
+/// emulator's fails, or passing.
+fn fail_capture(held: &Realtime, ahead: usize, fatal: bool) {
+    fail_capture_ahead(held, ahead);
+    held.states[A]
+        .transient_capture_failure
+        .store(!fatal, Ordering::Release);
 }
 
 #[test]
@@ -305,23 +339,32 @@ fn realtime_press_g_an_input_refused_unsent_is_not_pressed_and_the_battle_is_pau
 
 #[test]
 fn realtime_press_h_an_input_that_fails_at_its_device_is_uncertain_and_nothing_follows() {
-    let held = declared(&one_set(field(pause_box(), 1, 0)));
-    show(&held, fight);
-    fail_input_after_capture(&held, 2, || {
-        DeviceError::transient("injected input failure")
-    });
-    let receipt = act(&held, press(TAP, 0));
-    let answer = fell_short(&receipt, RealtimeCode::Unconfirmed.as_str());
-    assert_eq!(resumed(&answer).verdict, Some(RealtimeVerdict::Resumed));
-    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Uncertain));
-    assert_eq!(answer.judgement, None);
-    assert_eq!(answer.ran_ms, None);
-    assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
-    assert_eq!(value(&receipt, "presses"), Some(json!(0)));
-    assert!(!causes(&receipt).is_empty(), "the failure: {receipt:?}");
-    assert_eq!(inputs(&held), [RESUME_TAP, TAP], "nothing after it");
-    assert_let_go(&held);
-    held.close();
+    let failures: [Failure; 2] = [
+        || DeviceError::transient("injected input failure"),
+        || DeviceError::fatal("injected input failure"),
+    ];
+    for failure in failures {
+        let held = declared(&one_set(field(pause_box(), 1, 0)));
+        show(&held, fight_without_the_agent);
+        fail_input_after_capture(&held, 2, failure);
+        let receipt = act(&held, press(TAP, 0));
+        let answer = fell_short(&receipt, RealtimeCode::Unconfirmed.as_str());
+        assert_eq!(resumed(&answer).verdict, Some(RealtimeVerdict::Resumed));
+        assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Uncertain));
+        assert_eq!(answer.judgement, None);
+        assert_eq!(answer.ran_ms, None);
+        assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
+        assert_eq!(value(&receipt, "presses"), Some(json!(0)));
+        assert!(!causes(&receipt).is_empty(), "the failure: {receipt:?}");
+        assert_eq!(inputs(&held), [RESUME_TAP, TAP], "nothing after it");
+        assert_let_go(&held);
+        // The Runtime runs on: the next request pauses the battle the failure left running.
+        let answer = answered(&act(&held, RealtimeAction::AfterPress));
+        assert_eq!(judgement(&answer).verdict, Some(RealtimeVerdict::Paused));
+        assert_eq!(inputs(&held), [RESUME_TAP, TAP, PAUSE_TAP]);
+        assert_let_go(&held);
+        held.close();
+    }
 }
 
 #[test]
@@ -349,27 +392,29 @@ fn realtime_press_i_a_battle_that_is_not_paused_again_says_the_input_was_sent() 
     assert_eq!(inputs(&held), [RESUME_TAP, TAP, PAUSE_TAP]);
     assert_let_go(&held);
     held.close();
-    // The capture after the agent's input fails: no pause was judged, and the input's sending is
-    // not lost.
-    let held = declared(&one_set(field(pause_box(), 1, 0)));
-    fail_capture_ahead(&held, 1);
-    let own = assert_own_failure(&act(&held, RealtimeAction::AfterPress));
-    show(&held, fight);
-    fail_capture_ahead(&held, 3);
-    let receipt = act(&held, press(TAP, 0));
-    let answer = fell_short(&receipt, RealtimeCode::Unconfirmed.as_str());
-    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Sent));
-    assert_eq!(answer.judgement, None);
-    assert_eq!(answer.ran_ms, None);
-    assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
-    assert_eq!(value(&receipt, "presses"), Some(json!(1)));
-    assert!(
-        causes(&receipt).contains(&own),
-        "caused by {own}: {receipt:?}"
-    );
-    assert_eq!(inputs(&held), [RESUME_TAP, TAP]);
-    assert_let_go(&held);
-    held.close();
+    // The capture after the agent's input fails, passing or fatal: no pause was judged, and the
+    // input's sending is not lost.
+    for fatal in [false, true] {
+        let held = declared(&one_set(field(pause_box(), 1, 0)));
+        fail_capture(&held, 1, false);
+        let own = assert_own_failure(&act(&held, RealtimeAction::AfterPress));
+        show(&held, fight);
+        fail_capture(&held, 3, fatal);
+        let receipt = act(&held, press(TAP, 0));
+        let answer = fell_short(&receipt, RealtimeCode::Unconfirmed.as_str());
+        assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Sent));
+        assert_eq!(answer.judgement, None);
+        assert_eq!(answer.ran_ms, None);
+        assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
+        assert_eq!(value(&receipt, "presses"), Some(json!(1)));
+        assert!(
+            causes(&receipt).contains(&own),
+            "caused by {own}: {receipt:?}"
+        );
+        assert_eq!(inputs(&held), [RESUME_TAP, TAP]);
+        assert_let_go(&held);
+        held.close();
+    }
 }
 
 #[test]
@@ -460,4 +505,220 @@ fn realtime_press_l_under_a_normal_takeover_or_none_it_is_refused_at_once() {
     );
     assert_let_go(&held);
     held.close();
+}
+
+#[test]
+fn realtime_press_m_a_point_outside_the_frame_is_refused_unsent_and_the_battle_is_paused_again() {
+    // The frames are 16 by 9.
+    for input in [
+        InputAction::Tap { x: 16, y: 4 },
+        InputAction::Tap { x: 5, y: 9 },
+        InputAction::LongTap {
+            x: 40,
+            y: 4,
+            duration_ms: 700,
+        },
+        InputAction::Swipe {
+            x1: 3,
+            y1: 4,
+            x2: 16,
+            y2: 4,
+            duration_ms: 300,
+        },
+    ] {
+        let held = declared(&one_set(field(pause_box(), 1, 0)));
+        show(&held, fight_without_the_agent);
+        let receipt = act(&held, press(input.clone(), 0));
+        let answer = fell_short(&receipt, RealtimeCode::NotPressed.as_str());
+        assert_eq!(resumed(&answer).verdict, Some(RealtimeVerdict::Resumed));
+        assert_eq!(answer.agent_press, Some(RealtimeAgentPress::NotSent));
+        assert_eq!(judgement(&answer).verdict, Some(RealtimeVerdict::Paused));
+        assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
+        assert_eq!(
+            value(&receipt, "realtime_evidence"),
+            Some(json!("input_refused"))
+        );
+        assert_eq!(causes(&receipt), ["invalid_input_coordinate"], "{input:?}");
+        assert_eq!(
+            inputs(&held),
+            [RESUME_TAP, PAUSE_TAP],
+            "the device was not asked for {input:?}"
+        );
+        assert_let_go(&held);
+        held.close();
+    }
+    let corner = InputAction::Tap { x: 15, y: 8 };
+    let held = declared(&one_set(field(pause_box(), 1, 0)));
+    show(&held, fight);
+    let answer = answered(&act(&held, press(corner.clone(), 0)));
+    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Sent));
+    assert_eq!(inputs(&held), [RESUME_TAP, corner, PAUSE_TAP]);
+    assert_let_go(&held);
+    held.close();
+}
+
+#[test]
+fn realtime_press_n_a_takeover_gone_before_the_input_sends_nothing_and_one_gone_after_it_says_sent()
+{
+    // The second capture shows the battle resumed, its countdown of 300 ms not over: the takeover
+    // ends there, before the input.
+    let held = declared(&one_set(field(pause_box(), 1, 300)));
+    show(&held, fight);
+    let lift = held.host.pause_lift_for_test(A).expect("the pause's lift");
+    at_capture(&held, 2, lift);
+    let receipt = act(&held, press(TAP, 0));
+    let answer = fell_short(&receipt, RealtimeCode::NotPressed.as_str());
+    assert_eq!(resumed(&answer).verdict, Some(RealtimeVerdict::Resumed));
+    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::NotSent));
+    assert_eq!(answer.judgement, None);
+    assert_eq!(answer.ran_ms, None);
+    assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
+    assert_eq!(
+        value(&receipt, "realtime_evidence"),
+        Some(json!("input_refused"))
+    );
+    assert_eq!(causes(&receipt), [RealtimeCode::HoldMissing.as_str()]);
+    assert_eq!(inputs(&held), [RESUME_TAP], "nothing under no takeover");
+    assert_let_go(&held);
+    held.close();
+    // It ends while the first frame after the input is taken: the pause is not pressed, and the
+    // input's sending is not lost.
+    let held = declared(&one_set(field(pause_box(), 1, 0)));
+    show(&held, fight);
+    let lift = held.host.pause_lift_for_test(A).expect("the pause's lift");
+    at_capture(&held, 3, lift);
+    let receipt = act(&held, press(TAP, 0));
+    let answer = fell_short(&receipt, RealtimeCode::Unconfirmed.as_str());
+    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Sent));
+    assert_eq!(answer.judgement, None);
+    assert_eq!(value(&receipt, "realtime_press"), Some(json!("agent")));
+    assert_eq!(value(&receipt, "presses"), Some(json!(1)));
+    assert_eq!(causes(&receipt), [RealtimeCode::HoldMissing.as_str()]);
+    assert_eq!(inputs(&held), [RESUME_TAP, TAP]);
+    assert_let_go(&held);
+    held.close();
+}
+
+#[test]
+fn realtime_press_o_another_page_after_the_resume_sends_nothing_and_a_battle_after_it_is_paused() {
+    // That page stands between the resume and the battle.
+    let between: Screen = |capture, inputs| match inputs {
+        0 => vec!["battle_paused"],
+        1 if capture < 6 => vec!["result"],
+        1 => vec!["battle_field"],
+        _ => vec!["battle_paused"],
+    };
+    // It stays: the battle is over.
+    let over: Screen = |_, inputs| match inputs {
+        0 => vec!["battle_paused"],
+        _ => vec!["result"],
+    };
+    for (screen, paused, sent) in [
+        (
+            between,
+            RealtimeVerdict::Paused,
+            vec![RESUME_TAP, PAUSE_TAP],
+        ),
+        (over, RealtimeVerdict::NotInBattle, vec![RESUME_TAP]),
+    ] {
+        let held = declared(&one_set(field(pause_box(), 1, 0)));
+        show(&held, screen);
+        let answer = answered(&act(&held, press(TAP, 0)));
+        assert_eq!(resumed(&answer).verdict, Some(RealtimeVerdict::NotInBattle));
+        assert_eq!(resumed(&answer).presses, 1);
+        assert_eq!(answer.agent_press, Some(RealtimeAgentPress::NotSent));
+        assert_eq!(judgement(&answer).verdict, Some(paused));
+        assert!(judgement(&answer).captures > 1, "looked on: {answer:?}");
+        assert_eq!(inputs(&held), sent, "the agent's input is not among them");
+        assert_let_go(&held);
+        held.close();
+    }
+}
+
+/// The answer of a press whose terminal record was not written: Failed with `code`, the answer on it
+/// and no record.
+#[track_caller]
+fn fell_short_unrecorded(receipt: &RuntimeReceipt, code: &str) -> RealtimeControlAnswer {
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(receipt.outcome().code().as_str(), code, "{receipt:?}");
+    assert!(receipt.terminal().is_none(), "{receipt:?}");
+    let Some(RuntimeResult::RealtimeControlled { answer }) = receipt.result() else {
+        panic!("the answer on the failed receipt: {receipt:?}");
+    };
+    (**answer).clone()
+}
+
+#[test]
+fn realtime_press_p_a_terminal_record_that_is_not_written_keeps_what_became_of_the_input() {
+    let refused = SharedCode::CapacityAdmissionRefused.as_str();
+    // Sent, and the battle paused: the pause was the last press, ended unconfirmed by that failure.
+    let held = declared(&one_set(field(pause_box(), 1, 0)));
+    show(&held, fight);
+    held.host
+        .refuse_realtime_record_for_test()
+        .expect("the record's refusal");
+    let receipt = act(&held, press(TAP, 0));
+    let answer = fell_short_unrecorded(&receipt, RealtimeCode::Unconfirmed.as_str());
+    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::Sent));
+    assert_eq!(
+        judgement(&answer).shortfall,
+        Some(RealtimeShortfall::Unconfirmed { limit: None })
+    );
+    assert_eq!(judgement(&answer).presses, 1);
+    assert_eq!(value(&receipt, "realtime_press"), Some(json!("pause")));
+    assert_eq!(causes(&receipt), [refused]);
+    assert_eq!(inputs(&held), [RESUME_TAP, TAP, PAUSE_TAP]);
+    assert_let_go(&held);
+    held.close();
+    // Not sent: the input's own shortfall stays, that failure beside its cause.
+    let held = declared(&one_set(field(pause_box(), 1, 0)));
+    show(&held, fight_without_the_agent);
+    held.host
+        .refuse_realtime_record_for_test()
+        .expect("the record's refusal");
+    let outside = InputAction::Tap { x: 16, y: 4 };
+    let receipt = act(&held, press(outside, 0));
+    let answer = fell_short_unrecorded(&receipt, RealtimeCode::NotPressed.as_str());
+    assert_eq!(answer.agent_press, Some(RealtimeAgentPress::NotSent));
+    assert_eq!(judgement(&answer).verdict, Some(RealtimeVerdict::Paused));
+    assert_eq!(causes(&receipt), ["invalid_input_coordinate", refused]);
+    held.close();
+    // Nothing pressed, and an action that is no press: that failure itself, Failed, no answer.
+    let held = declared(&one_set(field(pause_box(), 1, 0)));
+    show(&held, |_, _| vec!["result"]);
+    for action in [press(TAP, 0), RealtimeAction::AfterPress] {
+        held.host
+            .refuse_realtime_record_for_test()
+            .expect("the record's refusal");
+        let receipt = act(&held, action);
+        assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+        assert_eq!(assert_own_failure(&receipt), refused);
+    }
+    assert!(inputs(&held).is_empty(), "nothing is pressed");
+    assert_let_go(&held);
+    held.close();
+}
+
+#[test]
+fn realtime_press_q_a_capture_that_fails_after_the_resume_sends_nothing_and_the_battle_is_paused_again()
+ {
+    for fatal in [false, true] {
+        let held = declared(&one_set(field(pause_box(), 1, 0)));
+        show(&held, fight_without_the_agent);
+        fail_capture(&held, 2, fatal);
+        let receipt = act(&held, press(TAP, 0));
+        let answer = fell_short(&receipt, RealtimeCode::Unconfirmed.as_str());
+        assert_eq!(
+            resumed(&answer).shortfall,
+            Some(RealtimeShortfall::Unconfirmed { limit: None })
+        );
+        assert_eq!(answer.agent_press, Some(RealtimeAgentPress::NotSent));
+        assert_eq!(judgement(&answer).verdict, Some(RealtimeVerdict::Paused));
+        assert_eq!(value(&receipt, "realtime_press"), Some(json!("resume")));
+        assert_eq!(value(&receipt, "presses"), Some(json!(1)));
+        assert!(!causes(&receipt).is_empty(), "the failure: {receipt:?}");
+        assert_eq!(inputs(&held), [RESUME_TAP, PAUSE_TAP]);
+        assert_let_go(&held);
+        held.close();
+    }
 }

@@ -219,6 +219,8 @@ fn realtime_press_c3_an_answer_says_what_became_of_the_input_and_falls_short_by_
     let resumed = || resume(Some(RealtimeVerdict::Resumed), None, 1);
     let running = || resume(Some(RealtimeVerdict::AlreadyRunning), None, 0);
     let elsewhere = || resume(Some(RealtimeVerdict::NotInBattle), None, 0);
+    // Another page after the resume was pressed: the battle may run, so a pause may be judged.
+    let pressed_elsewhere = || resume(Some(RealtimeVerdict::NotInBattle), None, 1);
     let unconfirmed = || {
         resume(
             None,
@@ -249,6 +251,7 @@ fn realtime_press_c3_an_answer_says_what_became_of_the_input_and_falls_short_by_
         (running(), NotSent, false, true),
         (resumed(), Uncertain, false, true),
         (elsewhere(), NotSent, false, false),
+        (pressed_elsewhere(), NotSent, true, false),
         (unconfirmed(), NotSent, true, true),
         (unconfirmed(), NotSent, false, true),
         (unpressed(), NotSent, false, true),
@@ -264,6 +267,7 @@ fn realtime_press_c3_an_answer_says_what_became_of_the_input_and_falls_short_by_
         (resumed(), Uncertain, true),
         (elsewhere(), Sent, true),
         (elsewhere(), NotSent, true),
+        (pressed_elsewhere(), Sent, true),
         (unpressed(), NotSent, true),
         (unconfirmed(), Sent, false),
         (None, Sent, true),
