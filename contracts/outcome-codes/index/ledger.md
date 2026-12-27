@@ -198,18 +198,18 @@ means. 298 codes.
 | `planning_recovery_interval_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused a page of planning recovery whose bounds, checkpoint or event count did not fit its interval. |
 | `planning_recovery_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The planning page check could not increment its expected sequence. |
 | `planning_recovery_upper_missing` | error | none | 0.12.0 | active | settled | written | Planning recovery during a start found no single event at the ledger head it was to recover up to. |
-| `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | settled | written | A start refused a ledger dump an earlier run left: it holds a record that closes a prior owner, which only a start's own reconciliation may write. |
+| `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | pending | TBD | A start refused a ledger dump an earlier run left: it holds a record closing a prior owner that is not marked as the record the dump's own writer was writing… |
 | `prior_epoch_close_deadline` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation reached its deadline before the operation could finish. |
 | `prior_epoch_close_invalid` | error | none | 0.12.0 | active | settled | written | A prior-owner closure fact failed validation against its writer. |
 | `prior_epoch_cursor_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner recovery received a cursor that did not advance. |
 | `prior_epoch_identifier_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not obtain identifiers for a prior-owner import or scope closure event. |
-| `prior_epoch_import_missing` | error | none | 0.12.0 | active | settled | written | A record closing a scope of a prior owner has no evidence import for that owner before it. |
-| `prior_epoch_import_prefix_conflict` | error | none | 0.12.0 | active | settled | written | An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import. |
+| `prior_epoch_import_missing` | error | none | 0.12.0 | active | pending | written | A record closing a scope of a prior owner has no evidence import for that owner before it. |
+| `prior_epoch_import_prefix_conflict` | error | none | 0.12.0 | active | pending | TBD | An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import; since 0.12.195 also one… |
 | `prior_epoch_import_source_conflict` | error | none | 0.12.0 | active | settled | written | The cited proof event differed from the indexed owner import. |
 | `prior_epoch_native_proof_conflict` | error | none | 0.12.0 | active | settled | written | The ledger could not reconcile a sealed prior-owner import with the journal evidence or scope boundary. |
 | `prior_epoch_native_proof_missing` | error | none | 0.12.0 | active | settled | written | The ledger had a proven prior-owner import but the owner journal supplied no corresponding closure proof. |
 | `prior_epoch_sanitize_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not sanitize the prior-owner import or scope close it had just built, so that record was not written. |
-| `prior_epoch_scope_prefix_conflict` | error | none | 0.12.0 | active | settled | written | A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. |
+| `prior_epoch_scope_prefix_conflict` | error | none | 0.12.0 | active | pending | written | A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. |
 | `prior_epoch_scope_range_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation found a scope beyond its closure boundary and stopped startup. |
 | `prior_epoch_scope_source_conflict` | error | none | 0.12.0 | active | settled | written | The cited event did not reproduce the owner and scope recorded for a prior closure. |
 | `prior_epoch_startup_barrier_conflict` | error | none | 0.12.0 | active | settled | written | A start began closing prior owners' scopes before eviction recovery was finished or its own owner epoch stood last in the ledger. |

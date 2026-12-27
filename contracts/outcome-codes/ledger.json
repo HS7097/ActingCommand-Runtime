@@ -3945,12 +3945,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A start refused a ledger dump an earlier run left: it holds a record that closes a prior owner, which only a start's own reconciliation may write. The ledger did not open, that record and those after it in the dump were not written, and the dump stays where it is.",
-      "common_causes": "An earlier start could not write such a record (an owner import or a scope close) while it closed the owner before it, so the record went into the dump and that start stopped with ledger_write_failed. The reconciliation itself does not raise this code: it sets the owner, origin and links that are checked, and nothing else in this build drafts such a record.",
-      "handling": "Starting again does not help: every start meets the same dump and is refused the same way, and an installed watchdog may start the Runtime up to three times in 30 minutes. A start reads two places, so look in both: ledger-dump.jsonl in the state root, and ledger-dump-<16 hex digits>.jsonl in the ActingCommand\\ledger-dumps folder under the LOCALAPPDATA of the account that runs actingd. ledger-maintenance verify imports no dump and does not show it. Correct the storage fault that stopped the earlier run, keep the dump and the whole state root, and report it: no command of this build gets past the record. Do not edit, move or delete the dump, because it can hold records that are written nowhere else. Records before this one may already be in the ledger; an import skips those by event id."
+      "description": "A start refused a ledger dump an earlier run left: it holds a record closing a prior owner that is not marked as the record the dump's own writer was writing (since 0.12.195), or whose writer is not the dump's owner and the ledger's latest one.",
+      "common_causes": "TBD",
+      "handling": "TBD"
     },
     "prior_epoch_close_deadline": {
       "category": "error",
@@ -4045,11 +4045,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "A record closing a scope of a prior owner has no evidence import for that owner before it. No path in this build reaches it: a start writes the import before any close of that owner, and history with a missing record is refused earlier.",
-      "common_causes": "None in this build. The start copies the proof of a close from the import it holds, a close brought in from a ledger dump is refused first as prior_epoch_close_admission_conflict, and a full read refuses a gap first as sequence_discontinuity.",
+      "common_causes": "None in this build. The start copies the proof of a close from the import it holds, a close its writer left in a ledger dump (imported since 0.12.195) follows an import that writer had committed, and a full read refuses a gap first as sequence_discontinuity.",
       "handling": "Seeing it means the ledger's own import and close records contradict each other. Keep the state database, the owner journal and the message and report a defect. Do not retry it away, add an import by hand or treat the scope as closed. If an offline read of the whole ledger reported it, only that read failed; if a start did, the Runtime did not come up."
     },
     "prior_epoch_import_prefix_conflict": {
@@ -4065,12 +4065,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import. No path in this build reaches it: the start builds the import from the index that checks it and writes it at once.",
-      "common_causes": "None in this build. The start builds an import only for an owner that has none, and copies the position and the owner's end from the same index with no other write in between. One brought in from a ledger dump is refused first as prior_epoch_close_admission_conflict.",
-      "handling": "Seeing it means the ledger's index of owners changed or broke between building and writing the import. Keep the state database, the owner journal and the message and report a defect. Do not retry it away or add a second import. If a start reported it, the Runtime did not come up, and imports and closes written earlier in that start stay; if an offline read of the whole ledger did, only that read failed."
+      "description": "An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import; since 0.12.195 also one a start brings in from the ledger dump its writer left.",
+      "common_causes": "TBD",
+      "handling": "TBD"
     },
     "prior_epoch_import_source_conflict": {
       "category": "error",
@@ -4165,11 +4165,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. No path in this build reaches it: the start copies each field from the index that checks it and skips closed scopes.",
-      "common_causes": "None in this build. A scope with an ordinary or prior-owner close is passed over, and an import or range that does not fit is refused earlier as prior_epoch_native_proof_conflict or prior_epoch_scope_range_conflict. A close from a ledger dump is refused first as prior_epoch_close_admission_conflict.",
+      "common_causes": "None in this build. A scope with an ordinary or prior-owner close is passed over, and an import or range that does not fit is refused earlier as prior_epoch_native_proof_conflict or prior_epoch_scope_range_conflict. A close its writer left in a ledger dump (imported since 0.12.195) was drafted from the same index, which no record imported before it changes.",
       "handling": "Seeing it means the ledger's index of imports and scopes changed or broke between building and writing the close. Keep the state database, the owner journal and the message and report a defect. Do not retry it away or add another close. If a start reported it, the Runtime did not come up, and imports and closes written earlier in that start stay; if an offline read of the whole ledger did, only that read failed."
     },
     "prior_epoch_scope_range_conflict": {
