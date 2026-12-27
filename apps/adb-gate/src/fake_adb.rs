@@ -5,7 +5,8 @@
 //! listens on the port `-L tcp:localhost:<port>` names, answers every request with `OKAY`, a question
 //! for its version, a list or a port forward made with what adb's says of it too (`whole_answer`), and
 //! keeps each other connection until the client ends it. As a client, `ask <port> <request>...`, it asks
-//! each request on a connection of its own and prints a line with what it is answered. Each other start
+//! each request on a connection of its own and prints a line with what it is answered, from a job of its
+//! own below the one it was started in, as programs have that end their children with them. Each other start
 //! of it is one line in the file `FAKE_ADB_NOTES` names: its words, then, after ` | `, the port and the
 //! switch of adb's own variables. A server that starts while another of the same notes runs notes that
 //! too, and one that is given the port `FAKE_ADB_ALSO` listens there beside its own, as adb's does for a
@@ -43,6 +44,7 @@ fn main() -> ExitCode {
         && ask == "ask"
     {
         let port = port.parse().expect("a port to ask on");
+        enter_a_job();
         for request in requests {
             println!("{}", asked(port, request));
         }
@@ -64,6 +66,19 @@ fn main() -> ExitCode {
     } else {
         serve(port)
     }
+}
+
+/// Puts this process into a new job, which the system nests in the one it runs in, if any.
+fn enter_a_job() {
+    use std::ptr::null;
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: no security attributes and no name: a new, unnamed job, kept to the end of the process.
+    let job = unsafe { CreateJobObjectW(null(), null()) };
+    assert!(!job.is_null(), "a job");
+    // SAFETY: a live job handle and this process's pseudo handle.
+    let entered = unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) };
+    assert_ne!(entered, 0, "this process is in it");
 }
 
 /// What is answered to `request` on `port`, on one line: all of it, but `OKAY` alone where the connection

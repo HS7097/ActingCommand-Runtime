@@ -414,8 +414,8 @@ impl Gate {
                  the step lends it and nothing else of adb: {refusal}"
             ),
             Refusal::StepUntold => {
-                "an external step of ActingCommand started this program, and which \
-                                    device that step lends is not known here now"
+                "an external step of ActingCommand started this program, and which device that step \
+                 lends is not known here now"
                     .to_owned()
             }
         }

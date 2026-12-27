@@ -794,7 +794,7 @@ fn refused_for(answer: &str, why: &str) {
 }
 
 // Since 0.12.198: the program of an external step, here the protected adb itself, in the job the Runtime
-// makes for it, told by the system. While the Runtime's line holds the loan it reaches the lent device and
+// makes for it, told by the system though the program put itself into one of its own below that. While the Runtime's line holds the loan it reaches the lent device and
 // is refused another one and the end of the server; of the device list it is handed the lent device's row;
 // and it removes the port forward it made, by the end the server gave it, and none it did not make. Once
 // that line has ended, as it does with the step and with the Runtime, the same job reaches no device, not

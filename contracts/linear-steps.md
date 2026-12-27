@@ -1946,7 +1946,8 @@ a closed list on the one device the step lends, and refuses the rest. That is th
 adb, by itself or after a `=`. The guard is no member of the configuration and cannot be turned off.
 
 **It is no sandbox.** A program that brings an adb of its own, or speaks to the adb server's port
-itself, does not go through it, and its environment names the real adb, which the guard needs. It
+itself, does not go through it (since 0.12.198 the adb gate, where there is one, holds it to the lent
+device then, "The adb gate" below), and its environment names the real adb, which the guard needs. It
 stops what such programs do by themselves when they start, lose their device or end; the check of
 the server below finds the rest and prevents none of it. Two limits follow. The computer's side of a
 `push` or a `pull` is any path: the program runs as the same user as the Runtime and reads and writes
@@ -2020,6 +2021,42 @@ record, and the guard itself, without its variables, refuses everything and reco
   `state` `missing`, `sha256_mismatch` or `unreadable`. The failure is a line of the daemon's log
   too, and a scheduled run's task is held for a person at it, as above. A start and `check-config`
   say it too ([runtime-config.md](runtime-config.md), "External runners").
+
+**The adb gate** (since 0.12.198). Where the Runtime keeps one ([runtime-config.md](runtime-config.md),
+"The adb gate"; none while `adb_gate.server_port` is 5037), a program of an external step that comes to
+adb's own port past the guard, with an adb of its own, with the protected one or speaking to the port
+itself, reaches the one device the step lends and nothing else. **This rule is of the external steps the
+Runtime starts alone**; every other program is judged by the file it runs, whoever started it.
+
+- **Which programs.** The Runtime starts the step's program in a job with a name the gate knows, and the
+  system tells the gate which process is in it: the program and whatever it starts, a process whose
+  parent is gone too; none leaves it. A program the step has another one start for it (a service, a
+  scheduled task, a program that runs already) is not in it and is judged as every other program. What
+  the gate cannot stop for others it cannot stop here: a program that reaches a device's own debug port
+  without an adb server, or looks for the real server's port, does not come to it. The variables of the
+  guard name that port, for the guard alone.
+- **What passes** is one table for the guard and the gate (`actingcommand_contract::adb_lent`), and a
+  refusal has the guard's word (`adb_refusal`): requests for the lent device by its very name or behind a
+  choice of it, its shell, files and ports among them; the server's version; `connect:` to the lent
+  device; the lists of devices and of port forwards with the lent device's rows alone; a port forward at
+  an end no other device holds, and the removal of one the step's program made through the gate. Refused:
+  another device, none, one adb would choose (`transport-any`, by USB, by a number), the lent device's
+  restarts (`root`, `tcpip`, `reboot`) and disconnection, `track-devices`, whatever touches the whole
+  server, and what the gate does not know. The guard's own list is shorter. A `proxy` program is lent no
+  device and gets nothing. `adb_gate.mode` holds here too: `observe` and `off` let all of it through but
+  what nobody may.
+- **How long.** The Runtime tells the gate the job and the device right before the program starts, on a
+  line it holds until the program's tree has ended, however it ended, one that could not be confirmed
+  empty too. The loan ends with that line, so with the Runtime's process as well, and a gate that was
+  started anew knows none; the Runtime tells it again within a second. A job without a loan reaches no
+  device meanwhile, not its own either (`external_step_untold`). A connection that was let through before
+  lasts until either side ends it.
+- **A gate that does not answer stops no step.** The step runs as without a gate, its adb the guard, and
+  one warning under the run says so, `adb_gate_step_untold` (`adb_gate_trouble`, the step's operation and
+  runner), also a line of the daemon's log; the Runtime waits two seconds at most.
+- **What was refused** the Runtime records as every refusal of the gate's, `adb_gate_program_refused`
+  with `adb_gate_refusal` `external_step` and the guard's word, once for each program and word while the
+  gate runs. It fails no step.
 
 **Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
 step lends the instance only in a run of the package a catalog task's dispatch or a direct run

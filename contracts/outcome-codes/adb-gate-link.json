@@ -89,6 +89,7 @@
         "adb_request": "required",
         "adb_path": "required",
         "at_unix_ms": "required",
+        "adb_refusal": "optional",
         "program": "optional",
         "actual_sha256": "optional"
       },
@@ -97,7 +98,7 @@
       "since": "0.12.197",
       "description": "The adb gate refused a program for a reason it had not refused it for before: program, whose file has the SHA-256 actual_sha256, asked adb_request at at_unix_ms, and adb_gate_refusal says why it was refused; adb_path is the one adb that passes. Both name nothing where the program could not be told. One record per program and reason; how often it is refused after that is counted (adb_gate_refusals_counted).",
       "common_causes": "Another program brings an adb of its own; a program speaks to the adb server's port without an adb; somebody asks the shared adb server to end.",
-      "handling": "Who it was is in the runtime fact provider.adb_gate, whose rows name the programs refused last (facts --program --prefix provider.adb_gate, or the block adb_gate of status): of this record only a forensic page shows program, actual_sha256 and adb_path. Read adb_gate_refusal. For other_adb have the program use the protected adb, adb_path, whose commands the gate passes on whatever program started it. For not_listed add the program to adb_gate.allow if it is to reach the devices: an object with the program and the sha256 of its row in that fact, just as they are written there; after an update of the program its file has another SHA-256, and it is refused and told again. For no_protected_adb install the Tools of this build again. For whole_server nothing lets it through: the server is shared by every device, so have the program not end or clear it. For the_server and untold nothing needs to be done unless the program that was meant to pass does not. To find out what else would be refused without refusing it, set adb_gate.mode to observe for a while."
+      "handling": "Who it was is in the runtime fact provider.adb_gate, whose rows name the programs refused last (facts --program --prefix provider.adb_gate, or the block adb_gate of status): of this record only a forensic page shows program, actual_sha256 and adb_path. Read adb_gate_refusal. For other_adb have the program use the protected adb, adb_path, whose commands the gate passes on whatever program started it. For not_listed add the program to adb_gate.allow if it is to reach the devices: an object with the program and the sha256 of its row in that fact, just as they are written there; after an update of the program its file has another SHA-256, and it is refused and told again. For no_protected_adb install the Tools of this build again. For whole_server nothing lets it through: the server is shared by every device, so have the program not end or clear it. For the_server and untold nothing needs to be done unless the program that was meant to pass does not. For external_step (since 0.12.198) the program belongs to an external step of the Runtime's and asked for something else than the one device it is lent, adb_refusal says what: nothing lets it through, not the protected adb either, so where it needs that for its work the program or its adapter is to be changed. For external_step_untold read adb_gate_step_untold and adb_gate_not_standing of the same time; the Runtime tells a gate that comes back within a second. To find out what else would be refused without refusing it, set adb_gate.mode to observe for a while."
     },
     "adb_gate_refusals_counted": {
       "category": "info",
@@ -109,6 +110,7 @@
         "count": "required",
         "at_unix_ms": "required",
         "adb_gate_refusal": "optional",
+        "adb_refusal": "optional",
         "program": "optional"
       },
       "review": "pending",
@@ -128,6 +130,7 @@
         "count": "required",
         "at_unix_ms": "required",
         "adb_gate_refusal": "optional",
+        "adb_refusal": "optional",
         "program": "optional"
       },
       "review": "pending",
@@ -207,6 +210,27 @@
       "description": "The adb gate pid did or refused count more things than it had room to keep for the ledger, which has no other record of them: what came while a thousand things waited there already, and, once the gate has said a thousand first refusals, every refusal of a program new to it. One record when that is first heard of and at most one an hour from then on. While the thousand rows it counts in are not full it counts every program all the same; from then on it counts one that is new to them in none, and counts_incomplete of the runtime fact provider.adb_gate is true.",
       "common_causes": "The gate ran for long without a Runtime, or a program that unpacks itself to a new place at every start was refused at a thousand of them.",
       "handling": "Read adb-gate.log in the watchdog folder of the installation: it has every adb server the gate ended and the first thousand first refusals, among them most likely the program that fills the gate's tables. Have that one use the protected adb or run from one place. A gate that is started anew begins with empty tables: tools\\actingcommand-adb-gate.exe --leave 5037 ends the one that stands, and the Runtime starts another at once."
+    },
+    "adb_gate_step_untold": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "adb-gate-link",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "adb_gate_trouble": "required",
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "pid": "optional",
+        "program": "optional",
+        "os_error": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The program of the external step pack_operation_id, of the runner external_runner, started without the adb gate knowing which one device it is lent; adb_gate_trouble says why. The step runs on: the adb it was handed is the adb guard all the same. One record at the step's start. The Runtime tells the gate again several times a second while the step runs. Until then the gate lets nothing through that a program of the step asks past the guard; with job_unnamed it takes such a program for any other one, so that the protected adb passes for every device.",
+      "common_causes": "The gate does not answer, or is being replaced, as the step starts; another installation's gate stands; the Runtime or the gate runs with more rights than the other.",
+      "handling": "Read adb_gate_trouble. For absent, silent, channel_refused and other_installation nothing needs to be done about the step: handle adb_gate_not_standing, which is recorded once that has lasted half a minute. For job_unseen have the Runtime and the gate run with the same rights in one session: tools\\actingcommand-adb-gate.exe --leave 5037 ends the one that stands, and the Runtime starts another at once. For job_unnamed see what the system's number os_error says; 183 means that every name is in use, as if more than sixty steps ran at once."
     }
   }
 }

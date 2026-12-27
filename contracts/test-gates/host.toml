@@ -7841,6 +7841,15 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
+# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the host's half, on a gate of the test's own: the gate goes by the job and the device of an external step while the step runs, by those of two while two run and of none once they ended; one that was started anew is told at the very next tick, once; one that does not answer as the step begins is said with why, stops nothing and is told as soon as it answers. What a step does not lend its program is in the refusal's record, in its count and in the fact's row by the guard's word, two words of one program each on its own
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::an_external_step_is_known_to_the_gate_for_as_long_as_it_runs",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::what_a_step_does_not_lend_is_recorded_in_the_guards_words",
+]
+incident = ["external programs and adb, 12-27"]
+
 # The adb guard (since 0.12.194; contracts/policy-suspension.md, "A failure that pauses at its first occurrence"), a run the policy dispatched on a fake device whose adb server's reads the test gives, no program started: a server that is another process once the external step ended fails the run with external_adb_server_changed, replaced_pid and pid the two processes; one that is not found right before the program would start fails it with external_run_spawn_failed at the stage adb_server, one external_adb_server_unknown in the daemon's log at the Runtime's start and one at the step; another file in the adb guard's place since the start fails it with that code at the stage adb_guard, its state sha256_mismatch, itself one line of the daemon's log. Each settles class severe and pauses its task at this first failure, no rerun scheduled, the pause told once in the daemon's log
 [[gate]]
 coverage = "Y"

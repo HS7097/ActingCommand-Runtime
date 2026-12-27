@@ -2697,7 +2697,8 @@ which an adb prints and ends at.
   recorded yet is in `adb-gate.log` alone.
 - **The control channel** is a named pipe only the current user can open. Over it a program asks how the
   gate stands, sets its rules, reads what was judged and what is to be recorded, says what of that is,
-  hands the port over and tells the gate to leave (`crates/adb-gate-link`). The gate keeps nothing across
+  says what an external step lends for as long as it holds the line (since 0.12.198), hands the port over
+  and tells the gate to leave (`crates/adb-gate-link`). The gate keeps nothing across
   its end.
 - **Telling it to leave.** `tools\actingcommand-adb-gate.exe --leave 5037` ends the gate that stands,
   which starts no adb server any more, and prints the process id of the one behind it, which runs on.
@@ -2740,6 +2741,11 @@ which an adb prints and ends at.
   protected adb: it is the process that listens on the server's port, and it connects to the gate
   only for a device with a way back to it. While nobody can say which process that is, nobody
   passes.
+- **The one exception: the programs of an external step** (since 0.12.198). What the Runtime itself
+  starts for an external step, and whatever that starts, is told by the job it runs in and not by its
+  file: it reaches the one device the step lends, the protected adb too, and is refused everything else
+  ([linear-steps.md](linear-steps.md), "The adb gate"). No other program is judged by who started it.
+  Where the system does not say whether a process is in such a job, who would pass is refused.
 - **What nobody may**, the protected adb included, in every mode: what touches the whole server.
   That is ending it (`host:kill`), clearing every forward or connection (`host:killforward-all`,
   `host:disconnect:` without an address, `host:reconnect-offline`), and a forward, a removal of one
@@ -2750,7 +2756,8 @@ which an adb prints and ends at.
   classification, `actingcommand_contract::adb_request`.
 - **It does not look after devices.** Whoever passes may do anything on any device, one the Runtime
   is using among them, exactly as without the gate: a shell, an install, `root`, a restart, taking a
-  device's connection away. Which device a request is for is neither judged nor recorded.
+  device's connection away. Which device a request is for is not judged but for the program of an
+  external step, and never recorded.
 - **Modes**: `enforce`; `observe`, which lets everyone through and counts who would be refused; `off`,
   by which a person switches the gate off: it keeps its port, lets everyone through, counts none of them
   and ends no adb server (above). What nobody may stays refused in all three.
@@ -2795,6 +2802,10 @@ Runtime's:
   the gate has not answered, or been without its port or its server, for half a minute. **While the gate
   does not answer nothing it refuses is recorded: no record of a refusal then does not mean that none was
   refused.**
+
+Since 0.12.198 a run says one thing of the gate itself, under its own links: `adb_gate_step_untold`
+(warning), that its external step's program started without the gate knowing which device it was lent
+([linear-steps.md](linear-steps.md), "The adb gate").
 
 The gate says each thing until it is told that it is recorded, so what it did while no Runtime ran is
 recorded by the next one, as long as that gate runs. A Runtime that ends between a record and telling

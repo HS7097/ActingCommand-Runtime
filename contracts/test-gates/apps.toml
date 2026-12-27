@@ -3820,11 +3820,23 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb guard (since 0.12.194), the whole way: a Runtime host runs a package whose second step is external, its program a real process of the host's own process tree that answers the line protocol and runs the adb it was handed, on an instance of the test's own whose own adb is a fake one, with the guard installed and listed as the Tools list it and a socket of the test's for the adb server. The program was handed the guard's path; the one command the list allows reached the instance's own adb, on the server's port, and its answer and exit code came back; two kill-server never reached it and ended with 1; the run completes, the daemon's log holds one external_adb_command_refused with the command, its class and the count 2 and nothing else of the step, and the guard's file is gone
+# The adb guard (since 0.12.194), the whole way: a Runtime host runs a package whose second step is external, its program a real process of the host's own process tree that answers the line protocol and runs the adb it was handed, on an instance of the test's own whose own adb is a fake one, with the guard installed and listed as the Tools list it and a socket of the test's for the adb server. The program was handed the guard's path; the one command the list allows reached the instance's own adb, on the server's port, and its answer and exit code came back; two kill-server never reached it and ended with 1; the run completes, the daemon's log holds one external_adb_command_refused with the command, its class and the count 2 and nothing else of the step, and the guard's file is gone. Since 0.12.198 the Runtime keeps a gate that never answers: it was to be told the one device the step lends, the step ran in a job by a name the gate knows, and that the gate could not be told is one warning adb_gate_step_untold with why, the step's operation and its runner, and changes nothing else
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-adb-guard::external_step::an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"). The guard says of a command line what the table the gate goes by says of the request adb makes of it, refusal for refusal by the same word. The gate's judgment, on a machine of the test's own: a program in an external step's job, running the protected adb, another one or no adb, has the lent device by its name and behind a choice of it and the server's version; another device, none, the server's end, a restart and an unknown request are refused by the guard's words, recorded so and without a device's name; observe and off let it through but what nobody may, and a device chosen meanwhile is not the lent one once the gate enforces; before a loan, after the one who told it is gone, and while two are said of one job no device is reached, on a connection from before too, the next loan is the next one's device alone, the same process once its job is gone is told by its file, one the system does not tell of is refused, a loan without a device passes nothing and one of an unknown or unseen job is none; a port forward is made at an end no other device holds and removed by the step that made it alone. The gate itself, with a program under adb's name in the very job the Runtime makes, and in one of its own below that: it reaches the lent device, is refused the other one and the end of the server, is handed its own row of the list and removes the forward it made by the end the server gave; once the line that told the loan has ended it reaches neither device, by the next loan that one's, and outside the job both
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::the_gates_table_says_the_same_of_what_adb_asks_for_a_line",
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::an_external_steps_program_has_the_lent_device_and_nothing_else",
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::a_loan_ends_with_whoever_told_it_and_a_step_without_one_reaches_no_device",
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::an_external_step_makes_and_removes_its_own_port_forwards_alone",
+    "actingcommand-adb-gate::post::a_program_in_an_external_steps_job_reaches_the_lent_device_alone",
 ]
 incident = ["external programs and adb, 12-27"]
 

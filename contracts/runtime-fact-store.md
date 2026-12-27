@@ -895,7 +895,9 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the reason, the last one refused first; past 20 the one refused longest ago is left out. `program` (its
   full path, where it lay the last time) and `sha256` (`sha256:` and 64 digits), both just as an entry of
   `adb_gate.allow` takes them, each absent where it could not be told; `refusal` (a word of
-  `adb_gate_refusal`); `request` (what it asked the last time, a word of `adb_request`);
+  `adb_gate_refusal`), for a program of an external step with `adb_refusal` (since 0.12.198: what the
+  step does not lend it, a word of `adb_refusal`); `request` (what it asked the last time, a word of
+  `adb_request`);
   `first_refused_at_unix_ms`, `last_refused_at_unix_ms` and `refused_requests` (how often). A file of the
   same name and bytes at another place is the same program, and one refused for two reasons has two rows.
   One that found no room in the gate's full table has none (`counts_incomplete`), and whom `observe` lets

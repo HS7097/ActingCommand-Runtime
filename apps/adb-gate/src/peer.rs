@@ -549,7 +549,7 @@ impl Machine for SystemMachine {
 
     fn step_job(&self, id: u32) -> Result<Option<u32>, u32> {
         use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE};
         use windows_sys::Win32::System::JobObjects::IsProcessInJob;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -560,13 +560,15 @@ impl Machine for SystemMachine {
         for number in 0..STEP_JOBS {
             let job = match open_step_job(number) {
                 Ok(job) => job,
-                Err(ERROR_FILE_NOT_FOUND) => continue,
+                // Nothing has the name, or something that is no job.
+                Err(ERROR_FILE_NOT_FOUND | ERROR_INVALID_HANDLE) => continue,
                 Err(error) => {
                     untold = Some(error);
                     continue;
                 }
             };
             let mut inside = 0;
+            // A process in a job of its own below that one is in both.
             // SAFETY: two live handles opened for it and a writable result.
             let told = unsafe {
                 IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut inside)

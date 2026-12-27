@@ -3300,7 +3300,7 @@
     },
     "adb_refusal": {
       "type": "vocab:adb_refusal",
-      "description": "Why the adb guard refused a command of an external step's program, on external_adb_command_refused, beside subcommand and count (contracts/linear-steps.md \"The adb guard\", since 0.12.194)."
+      "description": "Why the adb guard refused a command of an external step's program, on external_adb_command_refused, beside subcommand and count (contracts/linear-steps.md \"The adb guard\", since 0.12.194). Since 0.12.198 also what of such a program's request to the adb gate the step does not lend it, on adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed beside adb_gate_refusal external_step (\"The adb gate\" there)."
     },
     "required_measured": {
       "type": "boolean",
@@ -3376,7 +3376,7 @@
     },
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
-      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196)."
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
     },
     "adb_gate_refusal": {
       "type": "vocab:adb_gate_refusal",
@@ -13283,7 +13283,7 @@
       }
     },
     "adb_refusal": {
-      "description": "Why the adb guard refused a command of an external step's program, the value adb_refusal of external_adb_command_refused, one word per class; none of these commands reached adb (contracts/linear-steps.md \"The adb guard\", since 0.12.194).",
+      "description": "Why the adb guard refused a command of an external step's program, the value adb_refusal of external_adb_command_refused, one word per class; none of these commands reached adb (contracts/linear-steps.md \"The adb guard\", since 0.12.194). Since 0.12.198 the adb gate refuses what such a program asks past the guard by the same table and the same words (\"The adb gate\" there); there option_not_allowed is a device adb would choose by how it is connected or by a number, and server_not_found is the guard's alone.",
       "review": "pending",
       "source": {
         "file": "crates/actingcommand-contract/src/external_adb.rs",
@@ -13681,7 +13681,13 @@
           "description": "A program that is no adb speaks to the adb server's port itself and is not on the list adb_gate.allow."
         },
         "untold": {
-          "description": "Nobody can say which program asks: its process ended or cannot be opened, is younger than the connection, its file cannot be read, or the system does not say who the adb server is."
+          "description": "Nobody can say which program asks: its process ended or cannot be opened, is younger than the connection, its file cannot be read, or the system does not say who the adb server is or (since 0.12.198) whether an external step started it."
+        },
+        "external_step": {
+          "description": "A program that an external step of the Runtime's started, whatever file it runs, asks for something else than the one device the step lends it; adb_refusal says what in the adb guard's words (contracts/linear-steps.md \"The adb gate\", since 0.12.198)."
+        },
+        "external_step_untold": {
+          "description": "A program that an external step of the Runtime's started asks, and no Runtime says now which device that step lends: the gate was started anew or could not be told, or the step is just over. It reaches no device then, rather than another one than its own (since 0.12.198)."
         }
       }
     },
@@ -13726,7 +13732,7 @@
       }
     },
     "adb_gate_trouble": {
-      "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.196).",
+      "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.196); since 0.12.198 also what keeps the gate from knowing the program of an external step, on adb_gate_step_untold.",
       "review": "pending",
       "source": {
         "file": "crates/adb-gate-link/src/codes.rs",
@@ -13795,6 +13801,12 @@
         },
         "server_withheld": {
           "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
+        },
+        "job_unnamed": {
+          "description": "The system gave an external step no job by one of the names the gate knows such steps by (os_error), so the gate takes its program for any other one (since 0.12.198)."
+        },
+        "job_unseen": {
+          "description": "The gate that stands cannot open the job of an external step (os_error), as where one of the two, the Runtime and the gate, runs with more rights than the other or in another session (since 0.12.198)."
         }
       }
     },

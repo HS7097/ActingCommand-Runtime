@@ -36,8 +36,8 @@ sha2 = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 # The listening socket nobody else can bind beside it, the end of a connection at once, and whether a
-# process is in the job of an external step.
-windows-sys = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_JobObjects"] }
+# process is in the job of an external step (and, for the fake adb of the tests, a job of its own).
+windows-sys = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_Security", "Win32_System_IO", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
 # tests/post.rs: an external step's program in the very job the Runtime starts it in.
