@@ -368,15 +368,18 @@ naming this file.
     take, or the press was refused: `details.outcome` says which) or `uncertain` (it failed at the
     device). Absent where the Runtime gave no answer;
   - `resend`: `never` (it was sent), `allowed` (nothing of it was sent) or `look_first` (it may have
-    been sent: look at the screen before you decide);
+    been sent: look at the screen before you decide). A connection that ended during the call is
+    `look_first` too, `runtime_operation_unsupported` with `result_unknown` true;
   - `realtime`: `resumed`, the judgement of the resume, `judgement`, that of the pause after the
     press, and `ran_ms`, how long the battle ran; `look`, the screen after the pause, its image
     attached. With no battle on, the call succeeds with `status` `not_sent`.
 
   A press whose battle was not paused again fails with the Runtime's code, `agent_press` `sent`: do
-  not send it again, look, then `ac_realtime_pause`. Where the battle may run on with no pause judged
-  (the press failed at its device), the call asks for the pause once more by itself, never for the
-  press: `realtime.judgement` is that one, `realtime_outcome` its outcome where it fell short too.
+  not send it again, look, then `ac_realtime_pause`. Where the battle may run on and nobody judged
+  its pause, the call asks for the pause once more by itself, and never sends the press again: the
+  press failed at the device; the lease, the takeover or a capture was lost before the pause could be
+  judged; or the Runtime gave no answer. `realtime.judgement` is then that one's, `realtime_outcome`
+  its outcome where it fell short too.
 - `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
   holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
   `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or

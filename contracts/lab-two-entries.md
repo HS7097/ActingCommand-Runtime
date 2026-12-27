@@ -1623,12 +1623,27 @@ expiry").
   | the battle was not paused again | the pause's (`pause`) | `sent` | `never` |
   | the Runtime refused the request | its own | absent | `allowed` |
   | the Runtime failed it without an answer, or no receipt came (`request_sent`, `result_unknown`) | its own | absent | `look_first` |
+  | the connection ended while the request was written or before its receipt (`request_sent`, `result_unknown`) | the client's: `runtime_operation_unsupported` where the same Runtime answers again | absent | `look_first` |
 
-  Where the battle may run on with no pause judged (the press failed at its device, which ends the
-  request's lease; the lease or a capture was lost after the resume; no answer though the Runtime may
-  have pressed), one `after_press` follows, as after any press that may have been sent: its judgement
-  is `realtime.judgement`, its last frame the look, and where it fell short, was refused or got no
-  answer its outcome is `realtime_outcome`. The press itself is never sent again.
+  A connection that ended says nothing of the press, though the same Runtime answers again (which
+  for every other request is read as not performed): look before you send it again. A
+  `runtime_operation_unsupported` refused before the request has `input_outcome` and no `resend`.
+
+  Where the battle may run on and nobody judged its pause, the call asks one `after_press` under the
+  same takeover, on a connection of its own. The press itself is never sent again. It asks it in
+  these cases, and in no other:
+
+  - the press failed at its device, which ends the request's lease;
+  - the press was sent, and the lease, the hold or a capture was lost before the pause could be
+    judged;
+  - the press was refused before it was sent, or the resume was pressed and not confirmed, and the
+    pause could not be judged for the same reasons;
+  - the Runtime gave no answer and may have done some of the request: the last two rows of the table.
+
+  It asks nothing where the Runtime judged the pause itself, though that judgement fell short, where
+  nothing was pressed (the resume not pressed, no battle on), and after a refusal. The after-press's
+  judgement is `realtime.judgement`, its last frame the look, and where it fell short, was refused or
+  got no answer its outcome is `realtime_outcome`; the row's own code stays the press's.
 - **The realtime rows** (Realtime S5). `realtime pause` (judge now and pause a running battle,
   pressing nothing else), `realtime resume` and `realtime step --ms <n>` (run the battle `n`
   milliseconds, 1 to 10000, and pause it again), actinglab's own commands of the debugging module,

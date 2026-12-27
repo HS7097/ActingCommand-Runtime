@@ -272,8 +272,8 @@ pub(crate) fn answer_unlooked(
 /// whether it may have been sent with its effect unknown (`uncertain`: a receipt that did not come
 /// in time, `runtime_receipt_timeout`), its text, and (a press's) whether one status read after a
 /// refusal showed the takeover's hold gone. Since 0.12.195 also whether the Runtime may have done
-/// some of it (`may_have_run`, [`may_have_been_sent`]: a request it took and failed too), which a
-/// press in one action is read by.
+/// some of it (`may_have_run`: [`may_have_been_sent`], a request it took and failed too, or
+/// [`connection_ended`]), which a press in one action is read by.
 #[derive(Debug)]
 pub(crate) struct Unanswered {
     pub(crate) outcome: Outcome,
@@ -290,7 +290,7 @@ impl Unanswered {
             uncertain: error.disposition() == RuntimeClientErrorClass::Uncertain,
             text: error.to_string(),
             hold_gone: false,
-            may_have_run: may_have_been_sent(error),
+            may_have_run: may_have_been_sent(error) || connection_ended(error),
         }
     }
 
@@ -544,6 +544,21 @@ pub(crate) fn may_have_been_sent(error: &RuntimeClientError) -> bool {
         Some(receipt) => receipt.state() != RuntimeReceiptState::Denied,
         None => error.disposition() == RuntimeClientErrorClass::Uncertain,
     }
+}
+
+/// Since 0.12.195 (the coordinator's ruling of 12-27 on the press in one action): whether a request
+/// that failed with `error` lost its connection while it was written or before its receipt. The
+/// client concludes that such a request was not performed when the same Runtime answers again
+/// (`runtime_operation_unsupported`), or when its frame was not written whole; for a press neither is
+/// proof enough to say it may be sent again, so what became of it counts as not known.
+fn connection_ended(error: &RuntimeClientError) -> bool {
+    error.received_receipt().is_none()
+        && [
+            ClientCode::RuntimeOperationUnsupported,
+            ClientCode::RuntimeRequestWriteFailed,
+        ]
+        .into_iter()
+        .any(|ended| error.code() == ended.code())
 }
 
 /// The coordinator's rulings of 12-20 on S5, item 14: whether a Lab operation (`do --capture`)
@@ -1326,8 +1341,11 @@ const fn resend(agent_press: RealtimeAgentPress) -> &'static str {
 }
 
 /// Whether the battle of a press that fell short may run on with nobody having judged its pause: it
-/// was seen running, or its resume was pressed, and the Runtime judged no pause after it (the input
-/// failed at its device, which ends the request's lease; the lease was lost; a capture failed).
+/// was seen running, or its resume was pressed, and the Runtime judged no pause after it. So it is
+/// after a press that failed at its device, which ends the request's lease, and after any other
+/// press, sent or refused, or a resume not confirmed, where the lease, the hold or a capture was
+/// lost before the pause could be judged. A pause the Runtime judged is not asked again, though it
+/// fell short, and nothing is asked where nothing was pressed.
 fn may_run_unpaused(answer: &RealtimeControlAnswer) -> bool {
     answer.judgement.is_none()
         && answer
@@ -1398,7 +1416,8 @@ fn with_battle(
 /// The failure of a press with `--resume-first` whose request got no answer of the Runtime's
 /// (`unanswered`), its outcome as it is. One surely not taken (a refusal, no request sent) sent
 /// nothing: `details{instance, action, run_ms, resend: allowed, outcome}`. One the Runtime may have
-/// done some of (it failed it without an answer, or its receipt did not come) may have pressed:
+/// done some of (it failed it without an answer, its receipt did not come, or the connection ended,
+/// the same Runtime answering again or not) may have pressed:
 /// `resend` `look_first`, `request_sent` and `result_unknown` true, and one after-press follows
 /// ([`paused_after`]), its `realtime`, `look` and `realtime_outcome` as after a press that fell short.
 fn press_unanswered(

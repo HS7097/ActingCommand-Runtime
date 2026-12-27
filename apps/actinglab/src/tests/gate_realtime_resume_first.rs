@@ -31,6 +31,10 @@
 // - h: a refusal without an answer sent nothing and asks nothing more; a failure without one may have
 //   sent it: look first, one after-press.
 // - i: the operation table's `resume_first` and `run_ms` reach the four commands as their flags.
+// - j: a connection that ended before the receipt, the same Runtime answering again: what became of
+//   the press is not known (`look_first`), one after-press, the press not sent again.
+// - k: a press refused before it was sent, and a resume not confirmed, whose pause could not be
+//   judged: one after-press too; the press may be sent again.
 
 use super::gate_434_lab5b4::{Isolated, printed};
 use super::gate_realtime_s5::{
@@ -889,4 +893,136 @@ fn resume_first_i_the_tables_parameters_reach_the_commands_as_their_flags() {
             "{row}"
         );
     }
+}
+
+#[test]
+fn resume_first_j_a_connection_that_ended_says_nothing_of_the_press() {
+    let _guard = env_lock();
+    let (temp, state, place) = state_root();
+    let root = install_root(temp.path(), 42);
+    let a = App::new(A);
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        vec![
+            // The press is read and the connection ends without its receipt.
+            under_realtime(epoch, a).request(|_| ScriptedAnswer::Close),
+            // The same Runtime answers the client again.
+            ScriptedConnection::new(),
+            ScriptedConnection::new().request(completed(judged(paused_once()))),
+        ]
+    });
+    let mut ports = Ports::new(temp.path().join("look"));
+
+    let ended = press_resumed(&place, Some(root.as_path()), &tap(), None, &mut ports)
+        .expect_err("no receipt came");
+    assert_eq!(
+        ended.code, "runtime_operation_unsupported",
+        "the client's own conclusion, as it is: {}",
+        ended.message
+    );
+    assert!(
+        ended
+            .message
+            .contains("look at the screen before sending it again"),
+        "{}",
+        ended.message
+    );
+    let details = ended.details.expect("its details");
+    assert_eq!(
+        members_of(&details),
+        [
+            "instance",
+            "action",
+            "run_ms",
+            "resend",
+            "request_sent",
+            "result_unknown",
+            "realtime",
+            "look",
+            "outcome"
+        ],
+        "{details}"
+    );
+    assert_eq!(details["resend"], "look_first", "{details}");
+    assert_eq!(details["result_unknown"], true, "{details}");
+    assert_eq!(details["realtime"], paused_view(), "{details}");
+    assert_eq!(ports.framed, [32], "the after-press's paused frame");
+
+    let record = runtime.finish();
+    assert!(
+        record.unscripted.is_empty(),
+        "a connection beyond the three"
+    );
+    let asked = record
+        .connections
+        .iter()
+        .map(realtime_asked)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        asked,
+        [vec![tap_asked()], Vec::new(), vec![after_press_asked()]],
+        "the press sent once, its battle judged once"
+    );
+}
+
+#[test]
+fn resume_first_k_a_press_not_sent_whose_pause_was_not_judged_is_judged_once_more() {
+    let _guard = env_lock();
+    let (temp, state, place) = state_root();
+    let root = install_root(temp.path(), 42);
+    let a = App::new(A);
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let not_sent = |resumed, code| {
+            under_realtime(epoch, a).request(fell_short(
+                press_answer(resumed, RealtimeAgentPress::NotSent, None),
+                code,
+            ))
+        };
+        vec![
+            // The press refused before it was sent, the battle seen running.
+            not_sent(resumed_once(), "realtime_not_pressed"),
+            ScriptedConnection::new().request(completed(judged(paused_once()))),
+            // The resume pressed and not confirmed.
+            not_sent(of_the_resume(unconfirmed()), "realtime_unconfirmed"),
+            ScriptedConnection::new().request(completed(judged(paused_once()))),
+        ]
+    });
+    let mut ports = Ports::new(temp.path().join("look"));
+
+    for code in ["realtime_not_pressed", "realtime_unconfirmed"] {
+        let error = press_resumed(&place, Some(root.as_path()), &tap(), None, &mut ports)
+            .expect_err("the press fails");
+        assert_eq!(error.code, code, "{}", error.message);
+        assert!(
+            error.message.contains("the battle is paused again"),
+            "{}",
+            error.message
+        );
+        let details = error.details.expect("its details");
+        assert_eq!(details["agent_press"], "not_sent", "{details}");
+        assert_eq!(details["resend"], "allowed", "{details}");
+        assert_eq!(
+            details["realtime"]["judgement"],
+            paused_view()["judgement"],
+            "the after-press's pause: {details}"
+        );
+    }
+
+    assert_eq!(ports.framed, [32, 32], "the after-presses' paused frames");
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "a connection beyond the four");
+    let asked = record
+        .connections
+        .iter()
+        .flat_map(realtime_asked)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        asked,
+        [
+            tap_asked(),
+            after_press_asked(),
+            tap_asked(),
+            after_press_asked()
+        ],
+        "each press sent once, each battle judged once"
+    );
 }
