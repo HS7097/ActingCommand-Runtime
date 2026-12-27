@@ -305,10 +305,12 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   the capture fails, its cause the `acipb_problem` `no_answer`, `session_ended` or `adb_not_started`,
   or, with `capture_frame_invalid`, `frame_unreadable` or `picture_size_mismatch` with both sizes
   (`frame_width`, `frame_height` the header's, `picture_width`, `picture_height` the picture's); a
-  capture that gets no new enough frame in time names the step it waited at instead. An adb or a
-  reader of it that cannot be confirmed ended is `not_ended`: no other stream is started and the
-  close fails with the resources unconfirmed. No other way to a frame stands behind the stream; an
-  instance whose stream does not work is set to `capture_backend: "adb"`.
+  capture that gets no new enough frame in time names the step it waited at instead. An adb that
+  cannot be confirmed ended is `not_ended`, and so is a reader of its output or its errors that is
+  still not at its end 3 s after the next capture or the close began to wait for it (on a busy
+  machine a reader may come to it well after its adb ended, which is no failure): no other stream
+  is started and the close fails with the resources unconfirmed. No other way to a frame stands
+  behind the stream; an instance whose stream does not work is set to `capture_backend: "adb"`.
 - **Device state.** A handset whose touch backend in effect is `acipb` is awake and unlocked by
   convention: the start gate's and the in-run screen checks read neither its power nor its
   keyguard and send it nothing (no wake, no dismissal), and a sample records `device.screen` and

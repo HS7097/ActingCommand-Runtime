@@ -51,7 +51,9 @@ impl InputBridgeFrameFormat {
 pub struct InputBridgeFrameHeader {
     /// The frame's number in its stream, from 0.
     pub sequence: u64,
-    /// When the frame was taken, on the phone's monotonic clock, in nanoseconds.
+    /// When the frame was taken, on the phone's monotonic clock, in nanoseconds. That it is stamped
+    /// when the picture is taken and not once it is encoded was measured on a phone, and which frame
+    /// is of after an input is told by it ([`super::clock`]).
     pub capture_monotonic_ns: u64,
     /// The picture's width in pixels.
     pub width: u32,

@@ -3,7 +3,7 @@
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::BackendObservationStatus;
-use actingcommand_device::BackendOpenObservation;
+use actingcommand_device::{BackendOpenObservation, acipb_stream_ended_as_planned};
 
 impl HostShared {
     /// The opens `error` carries, recorded as every open is. Workflow #515 ACIPB-WIRE fix round 1:
@@ -84,7 +84,8 @@ impl HostShared {
     /// The records of `observations`; with `self_check`, each recorded open then becomes its
     /// instance's self-check facts as well. Workflow #515 ACIPB-WIRE fix round 1: `landed`, the
     /// code a failed ACIPB touch open's cause landed on, is the code its instance is unavailable
-    /// with.
+    /// with. Workflow #515 S2d: a passed open whose warnings only say that an ACIPB stream ended as
+    /// planned before it is an info record.
     fn append_backend_open_records(
         &self,
         observations: &[BackendOpenObservation],
@@ -114,7 +115,11 @@ impl HostShared {
                     || observation.report.input_check == BackendObservationStatus::Failed
                 {
                     EventSeverity::Error
-                } else if !observation.report.warnings.is_empty()
+                } else if observation
+                    .report
+                    .warnings
+                    .iter()
+                    .any(|warning| !acipb_stream_ended_as_planned(warning))
                     || observation
                         .report
                         .attempts

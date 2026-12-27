@@ -136,8 +136,9 @@ struct Script {
     ends: Option<Duration>,
     /// Whether its end is confirmed when the Runtime ends it.
     end_confirmed: bool,
-    /// Whether the reader of its errors comes to their end.
-    errors_end: bool,
+    /// How long after the Runtime ended it the reader of its errors comes to their end; `None`,
+    /// never.
+    errors_end: Option<Duration>,
 }
 
 impl Script {
@@ -147,7 +148,7 @@ impl Script {
             pieces,
             ends: None,
             end_confirmed: true,
-            errors_end: true,
+            errors_end: Some(Duration::ZERO),
         }
     }
 
@@ -163,7 +164,7 @@ struct Child {
     pieces: VecDeque<Piece>,
     ends: Option<Duration>,
     end_confirmed: bool,
-    errors_end: bool,
+    errors_end: Option<Duration>,
     ended_by_runtime: Option<Duration>,
 }
 
@@ -174,6 +175,12 @@ impl Child {
             return Some(Duration::ZERO);
         }
         self.pieces.front().map(|(at, _)| *at).or(self.ends)
+    }
+
+    /// When the reader of its errors comes to their end, once that is known.
+    fn errors_over(&self) -> Option<Duration> {
+        let (ended, late) = self.ended_by_runtime.zip(self.errors_end)?;
+        Some(ended + late)
     }
 
     fn ended(&self, now: Duration) -> bool {
@@ -275,8 +282,7 @@ struct Running {
     child: Arc<Mutex<Child>>,
     watch: Option<InputBridgeStreamWatch>,
     frames: Option<InputBridgeStreamReader>,
-    /// The reader of the errors, when it never comes to their end.
-    _errors: Option<InputBridgeStreamErrors>,
+    errors: Option<InputBridgeStreamErrors>,
     next_look: Duration,
 }
 
@@ -288,9 +294,14 @@ impl Running {
             .as_ref()
             .and_then(|_| held(&self.child).next_output());
         let look = self.watch.as_ref().map(|_| self.next_look);
+        let errors = self
+            .errors
+            .as_ref()
+            .and_then(|_| held(&self.child).errors_over());
         output
             .into_iter()
             .chain(look)
+            .chain(errors)
             .min()
             .unwrap_or(Duration::MAX)
     }
@@ -301,8 +312,15 @@ impl Running {
             .is_some_and(|next| next <= at)
     }
 
+    fn errors_due(&self, at: Duration) -> bool {
+        held(&self.child)
+            .errors_over()
+            .is_some_and(|over| over <= at)
+    }
+
     /// What happens at `at`: its output is read as far as it came, then the watch looks, as it
-    /// does at every change. Whether something was read or the stream is over.
+    /// does at every change, and the errors are read when they come to their end. Whether something
+    /// was read or the child is over.
     fn happen(&mut self, at: Duration) -> bool {
         let mut happened = false;
         while self.output_due(at) {
@@ -321,6 +339,12 @@ impl Running {
                 self.watch = None;
                 happened = true;
             }
+        }
+        if self.errors_due(at)
+            && let Some(errors) = self.errors.take()
+        {
+            errors.run();
+            happened = true;
         }
         happened
     }
@@ -423,17 +447,11 @@ impl InputBridgeStreamHost for Stage {
             .last()
             .map(|launched| Arc::clone(&launched.child))
             .expect("a launch");
-        let errors = if held(&child).errors_end {
-            parts.errors.run();
-            None
-        } else {
-            Some(parts.errors)
-        };
         held(&self.running).push(Running {
             child,
             watch: Some(parts.watch),
             frames: Some(parts.frames),
-            _errors: errors,
+            errors: Some(parts.errors),
             next_look: self.time(),
         });
         Ok(())
@@ -1058,8 +1076,8 @@ fn s2c_8_the_third_break_in_a_minute_is_a_failure() {
 /// started, reported as stuck. One that gives no first frame is given 10 s; the second in a capture
 /// is its failure, `no_answer` (the capture given longer here than the Runtime gives one, whose own
 /// limit is S2d's gate). A stream that goes on giving frames, all of them taken long ago, is
-/// not broken: the capture waits 5 s for one new enough and fails `capture_frame_stale`, the stream
-/// going on.
+/// not broken: the capture waits for one new enough, 5 s and the 950 ms this stream took to its first
+/// frame (S2d), and fails `capture_frame_stale`, the stream going on.
 #[test]
 fn s2c_9_a_stream_that_gives_nothing_is_stuck_and_one_that_gives_old_frames_is_stale() {
     let (stage, mut stream) = streaming(vec![
@@ -1114,7 +1132,7 @@ fn s2c_9_a_stream_that_gives_nothing_is_stuck_and_one_that_gives_old_frames_is_s
         error.diagnostic().map(|diagnostic| diagnostic.stage()),
         Some(DeviceStage::CaptureAcipbStreamFreshWait.location())
     );
-    assert_eq!((stage.launches(), stage.time()), (1, ms(6_000)));
+    assert_eq!((stage.launches(), stage.time()), (1, ms(6_950)));
     assert_eq!(stage.ended_by_runtime(0), None);
 }
 
@@ -1170,7 +1188,7 @@ fn s2c_10_the_close_confirms_the_stream_ended_or_says_it_could_not() {
     assert_eq!(kinds(&error), [DeviceResourceKind::ExternalChild]);
 
     let (stage, mut stream) = streaming(vec![Script {
-        errors_end: false,
+        errors_end: None,
         ..steadily()
     }]);
     stream.capture().expect("a frame");

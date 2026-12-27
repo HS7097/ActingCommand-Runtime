@@ -4,15 +4,26 @@
 //! clock, so that the capture time a frame's header gives ([`super::frame`]) can be told on the
 //! host's clock. In memory only. Made to be one per application, shared by its touch and its stream
 //! of frames; Workflow #515 S2d: the capture keeps one of its own instead, which only its stream's
-//! start tells, for the touch's samples stand on two premises nobody measured yet:
+//! start tells. What is told here stands on two premises, the second the touch's samples' alone:
 //!
-//! - **One clock.** The touch's answers and the frames' headers are on one clock of the phone. The
-//!   check below catches two that differ by more than the shortest way of a frame alone.
-//! - **The header's time is the picture's.** It is at most the stream's margin (50 ms) later than the
-//!   moment the picture was taken. A header stamped once its picture was encoded, a quarter of a
-//!   second and more later, would pass a frame of before an input for one of after it, and the check
-//!   would not see it. The stream's own sample does not need this: its first frame is as late as
-//!   the others.
+//! - **The header's time is the picture's.** The module stamps a frame's header when it takes the
+//!   picture, not once it encoded it. Measured on 12-27 on one Android phone of 2800 x 1272, by the
+//!   stream's own command, 20 frames of each screen: from the header's time to the whole frame's
+//!   arrival a nearly plain screen's frames (some 0.11 MB each) took 433 ms in the median (320 to
+//!   596), a dense screen's (some 2.8 MB) 1540 ms (1298 to 2161). The dense ones' 1.1 s more, far
+//!   more than their bytes take on the way, is their encoding: the header's time is from before it.
+//!   Stamped after it, each frame would be told as late as its own encoding took, which its picture
+//!   decides: on a stream that began with a plain screen a dense frame would be told a second late,
+//!   and one of before an input would pass for one of after it. Neither the stream's own sample nor
+//!   the check below would catch that, so the frames of a module that stamps after the encoding
+//!   cannot be told by this clock. That a header is some ten milliseconds late is not excluded: the
+//!   stream's margin (50 ms) is for that, and on the stream's own sample the time the module takes
+//!   to start as well.
+//! - **One clock.** The touch's answers and the frames' headers are on one clock of the phone. Nobody
+//!   measured that yet, which is why the capture is not told by the touch's samples. The check below
+//!   catches two clocks that differ by more than the shortest way of a frame alone.
+//!
+//! How a time is told:
 //!
 //! - **Never late.** A frame's time told too late would pass a frame of before an input for one of
 //!   after it, so every time told here is the earliest the frame can have been taken at, never an
@@ -27,8 +38,9 @@
 //!   gesture. Of all of them the one that tells the latest time is kept: every one is a bound, so
 //!   the latest is the closest.
 //! - **The stream's own sample** needs no touch: its first frame was taken after its adb was
-//!   started. It is the closer of the two only until the touch answered; it tells a time some half
-//!   a second early, the time the module takes to start.
+//!   started (measured too: some half a second after the phone's clock was read before that). It is
+//!   the closer of the two only until the touch answered; it tells a time some half a second early,
+//!   the time the module takes to start.
 //! - **Drift.** The two clocks do not run alike: each bound gives away one part in ten thousand of
 //!   the time between its moment and the frame's.
 //! - **The check.** A frame was taken before it arrived, so each arrival bounds the same clock from

@@ -367,8 +367,10 @@ An Android handset's touch and capture `acipb`
   first warning says why the stream before it ended: `stream_reopened idle`
   (nobody asked for a frame for 10 s), `stream_reopened expired` (it gave the
   3,000 frames its command asks for), `stream_reopened stuck` (no first frame
-  within 10 s, or none for 3 s after one) or `stream_reopened broken`. So a
-  passed one is a warning record, and an idle phone's next capture writes one.
+  within 10 s, or none for 3 s after one) or `stream_reopened broken`. A passed
+  one whose only warnings are `idle` or `expired` is an info record: the stream
+  ended as planned, which happens many times a day. Any other warning makes it a
+  warning record.
 - **A run's geometry record of an ACIPB frame** names the capture backend
   `acipb`, the source `acipb_frame_header` and the rotation source
   `frame_header` (the frame header's width, height and rotation, the picture
@@ -430,19 +432,42 @@ sequence is above `after_sequence`, when it was taken 50 ms or more after `after
 and when it was taken no more than 1 s before the capture was asked. When it was taken
 is told on the host's clock by the start of the stream it is of, never by how long it
 was on its way: the stream's first frame was taken no earlier than its adb was
-started, so every time told is early, by the half a second or so the module takes to
-start, and never late. A capture after an input therefore waits that much longer than
-the phone would need. The touch's answers would tell the time closer and are not
-used: that they are on the frames' clock, and that a header's time is not from after
-its picture was encoded, is not measured. How many frames a second the phone gives is
-not counted on; fewer only make a capture wait longer. A running stream has 5 s for a
-frame new enough, and one capture 14 s for all it meets (a stream that broke, its
-ending, the first frame of the next): then it fails with `capture_frame_stale`, its
-record's diagnostic detail naming the step, `capture_acipb_stream_fresh_wait` or
-`capture_acipb_stream_capture_wait`. A stream that breaks is started again once in a
-capture; the second break in it, or the third within a minute, is its failure with
-its `acipb_problem`. It never falls back to another backend; the way out is the
-instance's `capture_backend` set to `adb`.
+started, so a time told is early, by the half a second or so the module takes to
+start. A capture after an input therefore waits that much longer than the phone would
+need. The touch's answers would tell the time closer and are not used: that they are on
+the frames' clock is not measured.
+
+That no frame of before an input is given after it rests on one thing: the phone's
+module stamps a frame's header when it takes the picture, not once it encoded it. It
+was measured on 12-27 on one Android phone of 2800 x 1272, by the stream's own command,
+20 frames of each screen. From the header's time to the whole frame's arrival a nearly
+plain screen's frames (about 0.11 MB each) took 433 ms in the median (320 to 596), a
+dense screen's (about 2.8 MB) 1540 ms (1298 to 2161); the 1.1 s between them is the
+encoding, so the stamp is from before it. The first frame was taken after the stream
+was started, some 0.5 s after the phone's clock was read before that. Were a header
+stamped once its picture is encoded, a dense frame of a stream that began with a plain
+one would be told about a second late, and one of before an input would be given after
+it: this rule cannot be used with such a module.
+
+The same figures say what the stream does not make quicker. A dense screen's frame is
+whole here some 1.5 s after it was taken, so the first frame after an input comes no
+sooner than it did by a command of its own; quicker is only looking on, one capture
+after another with no input between, and by these figures a dense screen's still takes a
+second or more, as its frame may be no older than 1 s when it is asked for. A sooner
+first frame needs a smaller picture (a lossy format or a reduced size), which this
+stream does not ask for.
+
+How many frames a second the phone gives is not counted on; fewer only make a capture
+wait longer. A running stream has 5 s for a frame new enough, and beside them as long as
+it took to its first whole frame, since a stream slow to start tells every time that much
+earlier. One capture has 14 s for all it meets (a stream that broke, its ending, the
+first frame of the next); the command that opens the backend takes two captures, the
+open's and its own, each with its 14 s. A capture whose time passes fails with
+`capture_frame_stale`, its record's diagnostic detail naming the step,
+`capture_acipb_stream_fresh_wait` or `capture_acipb_stream_capture_wait`. A stream that
+breaks is started again once in a capture; the second break in it, or the third within a
+minute, is its failure with its `acipb_problem`. It never falls back to another backend;
+the way out is the instance's `capture_backend` set to `adb`.
 
 A still screen (Workflow #402 SCRCPY-STILL, since 0.12.170). The scrcpy server
 sends a frame only when the screen changes, so a still screen sends none. A
