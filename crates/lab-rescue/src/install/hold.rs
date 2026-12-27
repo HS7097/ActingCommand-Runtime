@@ -299,6 +299,13 @@ pub(crate) fn run_outs_of(value: &Value) -> BTreeMap<String, u64> {
         .collect()
 }
 
+/// Since 0.12.197: whether `pause`, as a status read shows it, is the Runtime's own under which a
+/// battle handed back runs out, by the same judgement as [`run_outs_of`]: that reason, with a
+/// deadline.
+pub(crate) fn runs_out(pause: &PauseSeen) -> bool {
+    pause.reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON && pause.expires_at_unix_ms.is_some()
+}
+
 /// What the hold defers, recorded before its first pause: per instance it takes, its queued
 /// lease requests, whether a run is in flight, and by the Runtime's latest plan its selected
 /// decision, its due tasks and its earliest wake. The owed idle wakes have no read in the builds

@@ -49,6 +49,13 @@
 //   expected no more;
 // - in its place a takeover's hold: a new takeover's, the deploy done; a person's pause: one more
 //   than expected, the row fails as on any instance S0 records no pause of.
+// And where S0 records something else (the coordinator's second ruling of 12-28):
+// - a takeover's hold, on two instances of one device, and the new Runtime shows that pause on both,
+//   the takeover handed back with its battle on: the deploy is done, the row naming both takeover's
+//   holds in `takeovers_handed_over`; a takeover's hold beside them that shows no pause at all is
+//   judged by DECOUPLE B-1's rule above (`takeovers_gone`), as before;
+// - a person's pause, now that pause, and a takeover's hold in whose place stands a pause of that
+//   reason without a deadline: the row fails, naming neither, and the deploy is rolled back.
 
 use super::fixture::{
     BuildSpec, C1, C2, FakeHost, FakeStart, TAG, code, live_root, run, tree, word, write_json,
@@ -1006,4 +1013,108 @@ fn pause_expiry_a_persons_pause_in_the_place_of_a_battle_that_ran_out_still_roll
         "{row}"
     );
     assert_eq!(row["values"]["actual"]["neutral.b"], "operator", "{row}");
+}
+
+// Handed back on the way with the battle still on: once the new Runtime is ready, before the checks, its
+// own pause stands in the place of the takeover's hold on both instances of the device. The takeover of
+// neutral.d, handed back with no battle on, shows no pause: DECOUPLE B-1's rule, as before.
+#[test]
+fn pause_expiry_a_takeover_handed_over_with_its_battle_on_does_not_roll_a_deploy_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = taken_over_root(
+        temp.path(),
+        "handed-over",
+        &host,
+        &["neutral.a", "neutral.b", "neutral.c", "neutral.d"],
+    );
+    let now = host.now_unix_ms();
+    let (deadline, other, run_out) = (now + 3_600_000, now + 5_400_000, now + 7_200_000);
+    let (id, other_id) = (takeover_id(deadline), takeover_id(other));
+    host.runtime.pause_until("neutral.b", &id, deadline);
+    host.runtime.pause_until("neutral.c", &id, deadline);
+    host.runtime.pause_until("neutral.d", &other_id, other);
+    for alias in ["neutral.b", "neutral.c"] {
+        paused_when_ready(
+            &host,
+            alias,
+            TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+            Some(run_out),
+        );
+    }
+    host.runtime
+        .lifted_when_ready
+        .borrow_mut()
+        .push("neutral.d".to_owned());
+
+    let (deployed, exit) = deploy(&host, &root, &release);
+
+    let row = pauses_row(&deployed);
+    assert_eq!(row["result"], "pass", "{row}");
+    assert_eq!(
+        row["values"]["takeovers_handed_over"],
+        json!([
+            {"alias": "neutral.b", "reason": id, "expires_at_unix_ms": deadline},
+            {"alias": "neutral.c", "reason": id, "expires_at_unix_ms": deadline},
+        ]),
+        "{row}"
+    );
+    assert_eq!(
+        row["values"]["takeovers_gone"],
+        json!([{"alias": "neutral.d", "reason": other_id, "expires_at_unix_ms": other,
+            "expired": false}]),
+        "the one that shows no pause, by the rule of before: {row}"
+    );
+    for named in ["takeovers_new", "run_outs_gone"] {
+        assert!(row["values"].get(named).is_none(), "{named}: {row}");
+    }
+    assert_deployed(&host, &deployed, exit);
+    for alias in ["neutral.b", "neutral.c"] {
+        assert_eq!(
+            host.runtime.pause_of(alias).as_deref(),
+            Some(TAKEOVER_RUNNING_OUT_PAUSE_REASON),
+            "{alias} runs out"
+        );
+        assert_eq!(host.runtime.deadline_of(alias), Some(run_out), "{alias}");
+    }
+}
+
+// The same pause where no takeover was: in the place of a person's (neutral.b), that pause is lost; and a
+// pause of its reason without a deadline (neutral.c), which the Runtime never sets, is no takeover's
+// successor. Each stays expected as S0 recorded it, and the row fails.
+#[test]
+fn pause_expiry_a_battle_running_out_in_a_persons_pauses_place_still_rolls_a_deploy_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = taken_over_root(
+        temp.path(),
+        "no-successor",
+        &host,
+        &["neutral.a", "neutral.b", "neutral.c"],
+    );
+    let now = host.now_unix_ms();
+    let (deadline, run_out) = (now + 3_600_000, now + 7_200_000);
+    let id = takeover_id(deadline);
+    host.runtime.pause_as("neutral.b", "operator");
+    host.runtime.pause_until("neutral.c", &id, deadline);
+    paused_when_ready(
+        &host,
+        "neutral.b",
+        TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+        Some(run_out),
+    );
+    paused_when_ready(&host, "neutral.c", TAKEOVER_RUNNING_OUT_PAUSE_REASON, None);
+
+    let (refused, exit) = deploy(&host, &root, &release);
+
+    let row = assert_rolled_back(&host, &refused, exit);
+    let (expected, actual) = (&row["values"]["expected"], &row["values"]["actual"]);
+    assert_eq!(expected["neutral.b"], "operator", "{row}");
+    assert_eq!(expected["neutral.c"], json!(id), "{row}");
+    for alias in ["neutral.b", "neutral.c"] {
+        assert_eq!(actual[alias], TAKEOVER_RUNNING_OUT_PAUSE_REASON, "{row}");
+    }
+    for named in ["takeovers_handed_over", "run_outs_gone"] {
+        assert!(row["values"].get(named).is_none(), "{named}: {row}");
+    }
 }
