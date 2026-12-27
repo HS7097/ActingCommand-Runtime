@@ -10,8 +10,10 @@
 //! without the mark. A condition that fails costs one reading, never a wrong one.
 //!
 //! What it does not see, and the contract names: an amount a package declares too small by less than a
-//! reading of a key that regenerates can tell, a package that takes a key and does not say so, and what is
-//! spent outside the Runtime. The declared `max_runs` and the reading's expiry bound those.
+//! reading of a key that regenerates can tell, a price that changed since the last match, a package that
+//! takes a key and does not say so, and what is spent outside the Runtime. The declared `max_runs` and the
+//! reading's expiry bound those: at either the key is read, and the reading is compared with the row while
+//! it stands (`crate::book_proof`, "Never compared", for a row that stops before).
 
 use crate::book_proof::KeptRow;
 use crate::resource_booking::BookBase;
@@ -60,6 +62,10 @@ pub(crate) fn covering_run<'a>(look: &CoveringLook<'a>) -> Option<&'a str> {
         && matches!(look.given, GivenBookState::InForce { .. })
         && row.state == ResourceBookState::InForce
         && row.runs > 0
+        // A run more would end it, and no reading is compared with a row that ended: at its last run the
+        // key is read while it stands, so that a price gone wrong shows and takes the proof with it. A row
+        // on which no package declared a bound has its reading's expiry alone.
+        && seen.max_runs.is_none_or(|most| row.runs < most)
         // The memory speaks of this very row: the same first run and the same last one.
         && row.first_run.is_some()
         && seen.first_run == row.first_run

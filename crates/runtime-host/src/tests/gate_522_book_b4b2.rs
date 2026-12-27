@@ -766,9 +766,10 @@ impl Kept {
 // The coordinator's rulings of 12-26 on B4b, 21:12, G. A range of 44 to 47 with 10 booked proves the
 // content that booked it. Full for a minute, the row's range is 64 wide after it (10 to 74): a match
 // proves the content whose one change was 100 and neither one of 10, the row's nor the reading's own
-// run's, and takes nothing back. A key full again since, 10 booked of a spending that may have been
-// 90, matches at 130 alone and proves nothing: it would read 130 either way. In a narrow range again, a
-// spending of 30 booked as 10 drifts by 20, and that content's proof is taken back, not another's.
+// run's, and leaves what is proved of a content not on that row. A key full again since, 10 booked of a
+// spending that may have been 90, matches at 130 alone and proves nothing: it would read 130 either way.
+// In a narrow range again, a spending of 30 booked as 10 drifts by 20, and that content's proof is taken
+// back, not another's.
 #[test]
 fn book_b4b2_p5_a_match_in_a_range_wider_than_a_change_does_not_prove_it() {
     let at = |seconds: u64| START_MS + 10_000 + seconds * 1_000;
@@ -1200,7 +1201,8 @@ fn book_b4b2_e1_a_run_books_what_its_pool_regenerated() {
 // The same pool, runs of a package that reads the key and gains 5 of it and of one that only gains. The
 // first's bookings are proved by its next reading. Four runs of the second eleven minutes apart leave
 // out most of a period each: 84 booked, 86 read, in a range at least 5 wide. No drift, and nothing
-// proved. The next, booked and read at once, proves it.
+// proved; Workflow #522 BOOK-B4b-4b: nor is what was proved before of a package on that row, by a match
+// that would not have shown it wrong now. The next, booked and read at once, proves both.
 #[test]
 fn book_b4b2_e2_a_reading_proves_a_package_only_in_a_narrow_range() {
     let bench = ReadBench::new(&key_a_catalog());
@@ -1224,8 +1226,8 @@ fn book_b4b2_e2_a_reading_proves_a_package_only_in_a_narrow_range() {
     }
     let row = bench.row();
     assert_eq!((row.regenerated, row.value, row.runs), (4, 84, 5));
-    ran(&both, 86, 1);
-    ran(&gains, 0, 1);
+    ran(&both, 86, 0);
+    ran(&gains, 0, 0);
     ran(&both, 96, 2);
     assert!(bench.drifts(None).is_empty());
     assert!(warnings_of(&bench.host, "resource_book_unwritten").is_empty());

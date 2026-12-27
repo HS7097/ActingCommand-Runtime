@@ -518,6 +518,7 @@ fn book_b4b4a_k2_a_head_is_measured_by_the_smallest_change_on_its_row() {
                     after_head: true,
                     read_back: false,
                     least,
+                    max_runs: Some(8),
                 },
             )],
             ..RunProof::default()
@@ -577,11 +578,13 @@ fn book_b4b4a_k3_a_row_read_back_is_told_from_one_that_confirmed_nothing() {
         first_run: text("run-2"),
         last_run: text("run-2"),
         contents: BTreeMap::from([(text("content-1"), None)]),
+        max_runs: Some(8),
         ..RowContents::default()
     };
     assert_eq!(counted.row(), &expected);
     let expected = RowContents {
         read_back: text("content-1"),
+        max_runs: None,
         ..expected
     };
     assert_eq!(back.row(), &expected);
@@ -1236,6 +1239,7 @@ fn book_b4b4a_e10_a_chains_head_is_kept_with_the_row_its_step_books_on() {
         last_run: Some(ran.run),
         last_changed: true,
         contents: BTreeMap::from([(content, Some(30))]),
+        max_runs: Some(8),
         ..expected
     };
     assert_eq!(row, expected);
@@ -1285,6 +1289,7 @@ fn book_b4b4a_e11_the_host_tells_a_row_read_back_from_one_that_confirmed_nothing
             last_run: Some(ran.run),
             contents: BTreeMap::from([(content.clone(), None)]),
             read_back: content.filter(|_| reads_back),
+            max_runs: (!reads_back).then_some(8),
             catalog_hash: catalog,
             ..RowContents::default()
         };

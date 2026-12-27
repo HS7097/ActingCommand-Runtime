@@ -1139,6 +1139,9 @@ pub(crate) struct BookedRun {
     pub(crate) read_back: bool,
     /// The smallest change it booked; `None` for a run that counted and changed nothing.
     pub(crate) least: Option<u64>,
+    /// Workflow #522 BOOK-B4b-4b: the fewest `max_runs` of its bookings of the key, past which its next run
+    /// ends the row; `None` for a run that declares none (it adjusted the key or read it back).
+    pub(crate) max_runs: Option<u32>,
 }
 
 /// What one run's end does ([`book_run`]).
@@ -1672,6 +1675,7 @@ enum KeyOutcome {
         after_head: bool,
         read_back: bool,
         least: Option<u64>,
+        max_runs: Option<u32>,
     },
     /// Workflow #522 BOOK-B4b, the chain's head: a row of no run yet, opened for the steps after the
     /// run.
@@ -1742,6 +1746,7 @@ pub(crate) fn book_run(
                 after_head,
                 read_back,
                 least,
+                max_runs,
             } => {
                 booked = Some(BookedRun {
                     first_run: row.first_run.clone(),
@@ -1750,6 +1755,7 @@ pub(crate) fn book_run(
                     after_head,
                     read_back,
                     least,
+                    max_runs,
                 });
                 (row, ResourceBookWrite::Booked)
             }
@@ -2068,6 +2074,7 @@ fn book_key(
                 after_head,
                 read_back,
                 least: least_change(&changes),
+                max_runs: most_runs,
             });
         }
     }

@@ -7,19 +7,22 @@
 // scheduler goes on by it without a reading after each run it told its turns.
 //
 // - The one function that judges a row (`crate::book_covering`): each thing it takes, alone (p1), and a
-//   row read back (p2). What it is told of a row of no run that ended or waits (p3), and of a catalog put
-//   in force while the row stood (p4).
+//   row read back (p2). What it is told of a row of no run that ended or waits (p3), of a catalog put in
+//   force while the row stood (p4), of a row no reading was compared with (p5) and of a match in too wide
+//   a range (p6).
 // - End to end, with what the instance truly holds kept beside it: switched off, or on alone, the inputs
 //   are those of before (e1); a proved pool is spent down to its reserve on one reading, never below it,
-//   by a package that books, through a chain and by one that reads the balance back (e2); a drift takes
-//   the trust away and a match gives it back (e3); either switch turned off reads the key once (e4); a
-//   start proves again (e5). (An admission after the trust was taken back:
-//   `gate_522_book_b4b4b_refusal`.)
+//   by a package that books, through a chain and by one that reads the balance back (e2), and so is one
+//   that comes back meanwhile (e7); a drift takes the trust away and a match gives it back (e3); either
+//   switch turned off reads the key once (e4); a start proves again (e5); a price that rose is found at
+//   the last run its package allows, before the reserve is spent (e8). (An admission after the trust was
+//   taken back, e6: `gate_522_book_b4b4b_refusal`.)
 // - End to end, what marks no row though everything else holds: a head no reading matched, and a select
 //   step (n1); a package that booked on a row another read back (n2); a last run that changed nothing
 //   (n3); another catalog (n4); a capacity that moved (n5); a reading that never expires (n6); a run that
-//   goes on without its lease (n7); a row whose first runs were not seen (n8). And a row of no run whose
-//   step lost its lease, or failed, is waited for (n9).
+//   goes on without its lease (n7); a row whose first runs were not seen (n8); one that follows a row no
+//   reading was compared with (n10). And a row of no run whose step lost its lease, or failed, is waited
+//   for (n9).
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock but the
 // manual one, which the fake device's frames carry too.
@@ -89,6 +92,7 @@ impl Looked {
                 contents: BTreeMap::from([(text("step"), Some(30))]),
                 heads: BTreeSet::from([text("head")]),
                 catalog_hash: text("one"),
+                max_runs: Some(3),
                 ..RowContents::default()
             },
             &["head", "step"],
@@ -134,6 +138,7 @@ impl Looked {
         seen.last_run = text("run-2");
         seen.last_changed = changed;
         seen.contents.insert(text("step"), Some(30));
+        seen.max_runs = Some(3);
         look
     }
 
@@ -161,7 +166,8 @@ impl Looked {
 
 // The row that stands is marked by its last run. With any one of the things it takes missing, wrong or
 // not known, and all the others as they were, it is not. A capacity that has been what it is since the
-// very instant the row was last set is no later one.
+// very instant the row was last set is no later one, and a row on which no package declared how many runs
+// it takes has no last one.
 #[test]
 fn book_b4b4b_p1_any_one_condition_missing_leaves_a_row_unmarked() {
     let but = |change: fn(&mut Looked)| {
@@ -172,6 +178,7 @@ fn book_b4b4b_p1_any_one_condition_missing_leaves_a_row_unmarked() {
     assert_eq!(but(|_| ()), text("run-2"));
     let since_it_was_set = but(|look| look.capacity_since_unix_ms = Some(look.row.as_of_unix_ms));
     assert_eq!(since_it_was_set, text("run-2"));
+    assert_eq!(but(|look| look.seen().max_runs = None), text("run-2"));
     for (case, found) in [
         ("the switch off", but(|look| look.spending = false)),
         ("a lease gone", but(|look| look.leases_held = false)),
@@ -188,6 +195,14 @@ fn book_b4b4b_p1_any_one_condition_missing_leaves_a_row_unmarked() {
             but(|look| look.row.state = ResourceBookState::Ended),
         ),
         ("no run booked on it", but(|look| look.row.runs = 0)),
+        (
+            "as many runs as a package on it allows",
+            but(|look| look.seen().max_runs = Some(2)),
+        ),
+        (
+            "more than one allows",
+            but(|look| look.seen().max_runs = Some(1)),
+        ),
         (
             "no first run named",
             but(|look| {
@@ -531,6 +546,133 @@ fn book_b4b4b_p4_a_catalog_that_came_back_is_not_the_row_s_again() {
     assert_eq!(kept.row().catalog_hash, text("one"), "a row of its own");
 }
 
+/// What ends a row, or not, before the reading that follows it: with the key's record then.
+type Ends = fn(&mut Kept, &BookBase);
+
+// A reading is compared only with a row in force on the record it replaces. Where the row stopped first (its
+// run failed, one more than its packages allow, an outside input), or nothing says how the reading is
+// compared, what was proved of the packages on it, its head's too, goes once another row takes its place, and
+// not what was proved of others; every one of the key goes where one on the row is not known. The next
+// reading that matches proves the package again. A row a reading was compared with leaves the proofs as they
+// are.
+#[test]
+fn book_b4b4b_p5_a_row_no_reading_was_compared_with_takes_its_proofs_along() {
+    let first = base("event-a", 1_000, START_MS + 10);
+    let mut stands = Kept::default();
+    stands.spends("other", "run-0", &first);
+    let second = stands.reads("event-a", "event-b", 970);
+    stands.heads(Some("head"), "run-h1", &second);
+    stands.spends("step", "run-1", &second);
+    let third = stands.reads("event-b", "event-c", 940);
+    stands.heads(Some("head"), "run-h2", &third);
+    stands.spends("step", "run-2", &third);
+    let every = ["head", "other", "step"];
+    assert_eq!(stands.proved(), every);
+
+    let mut compared = stands.clone();
+    let on = compared.reads("event-c", "event-d", 910);
+    compared.spends("step", "run-4", &on);
+    assert_eq!(compared.proved(), every, "compared");
+
+    let ways: [(&str, Ends, Option<BookRule>, bool); 5] = [
+        (
+            "its run failed",
+            |kept, on| {
+                let failed = run("run-3", None, vec![spent(8)], &[NOW_MS - 1]);
+                kept.end(Some("step"), &failed, on);
+            },
+            Some(BookRule::Exact),
+            true,
+        ),
+        (
+            "one more than its packages allow",
+            |kept, on| {
+                let past = run("run-3", Some("done"), vec![spent(1)], &[NOW_MS - 1]);
+                kept.end(Some("step"), &past, on);
+            },
+            Some(BookRule::Exact),
+            true,
+        ),
+        (
+            "an outside input",
+            |kept, _| {
+                let input = ResourceBookEndReason::OutsideInput;
+                stop_book(&mut kept.book, input, Some("request-1"));
+            },
+            Some(BookRule::Exact),
+            true,
+        ),
+        ("a reading of no known rule", |_, _| (), None, true),
+        (
+            "and one nobody knows on it",
+            |kept, on| {
+                let unknown = run("run-3", Some("done"), vec![spent(8)], &[NOW_MS - 1]);
+                kept.end(None, &unknown, on);
+            },
+            None,
+            false,
+        ),
+    ];
+    for (case, ends, rule, others_stay) in ways {
+        let mut kept = stands.clone();
+        ends(&mut kept, &third);
+        let on = base("event-d", 900, READ_AT);
+        let reading = reader("run-r", "event-c", "event-d", 900, rule);
+        kept.end(Some("reader"), &reading, &on);
+        kept.spends("step", "run-4", &on);
+        let left = if others_stay {
+            vec!["other"]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(kept.proved(), left, "{case}");
+        kept.reads("event-d", "event-e", 870);
+        let again = [left, vec!["step"]].concat();
+        assert_eq!(kept.proved(), again, "{case}: matched since");
+    }
+}
+
+// What was proved of a package, whose next row a reading matches in a range so wide: narrower than the 30 it
+// booked there, it stays; as wide as that, a price that is wrong by now would not have shown, and it goes. A
+// run that booked nothing says nothing of what the package books.
+#[test]
+fn book_b4b4b_p6_a_match_that_would_not_show_a_wrong_price_takes_the_proof_back() {
+    for (least, width, stays) in [
+        (Some(30), 29, true),
+        (Some(30), 30, false),
+        (None, 30, true),
+    ] {
+        let mut proofs = BookProofs::default();
+        for (run_id, least, width) in [("run-1", Some(30), 0), ("run-2", least, width)] {
+            let booked = BookedRun {
+                first_run: text(run_id),
+                run: run_id.to_owned(),
+                opened: true,
+                after_head: false,
+                read_back: false,
+                least,
+                max_runs: Some(8),
+            };
+            let booked = RunProof {
+                booked: vec![(KEY_A.to_owned(), booked)],
+                ..RunProof::default()
+            };
+            proofs.note(KEPT_ON, Some("package"), &booked, false);
+            let row = ComparedRow {
+                first_run: text(run_id),
+                found: Compared::Matched { width, own: None },
+            };
+            let matched = RunProof {
+                compared: vec![(KEY_A.to_owned(), row)],
+                ..RunProof::default()
+            };
+            proofs.note(KEPT_ON, Some("reader"), &matched, false);
+        }
+        let found = proofs.proves(KEPT_ON, KEY_A, "package");
+        assert_eq!(found, stays, "{least:?} in {width}");
+    }
+}
+
 // ---- End to end: the catalogs, the packages and the switches. ----
 
 /// What the reserve of [`reserved`] leaves of the pool.
@@ -561,9 +703,16 @@ fn reserved(sources: CatalogSources) -> CatalogSources {
     sources
 }
 
-// A package as most are: one turn a run, whose one tap may be made again, 30 booked a run.
+// A package as most are: one turn a run, whose one tap may be made again, 30 booked a run, up to eight runs
+// on a row.
 fn takes_one_turn(package_id: &str) -> Vec<u8> {
-    let booked = booking(&json!("run"), &["done"]);
+    takes_up_to(package_id, 8)
+}
+
+// The same, up to `max_runs` runs on a row.
+fn takes_up_to(package_id: &str, max_runs: u32) -> Vec<u8> {
+    let mut booked = booking(&json!("run"), &["done"]);
+    booked["max_runs"] = json!(max_runs);
     let mut parts = policy_package_parts(package_id, false, Some(booked));
     let tap = &mut parts.task["operations"][0];
     tap["retryable"] = json!(true);
@@ -764,20 +913,29 @@ fn book_b4b4b_e1_switched_off_or_on_alone_the_inputs_are_those_of_before() {
 // ---- End to end: an instance beside what it truly holds. ----
 
 /// How the instance's packages say what they take: `HEAD`'s books it, a step after it does, or `HEAD`'s
-/// reads the balance after.
+/// reads the balance after. And the first in two more ways: up to five runs on a row, and of a pool that
+/// comes back.
 #[derive(Debug, Clone, Copy)]
 enum Takes {
     Booked,
     InAChain,
     ReadBack,
+    UpToFive,
+    Returning,
 }
 
-/// An instance, and what it truly holds of the key, which only a reading shows: each run that takes the
-/// key takes 30.
+/// How long one of a pool that comes back takes.
+const RETURNS_MS: u64 = 360_000;
+
+/// An instance, and what it truly holds of the key, which only a reading shows.
 struct Account {
     bench: ChainBench,
     takes: &'static str,
+    /// What it holds but for what came back.
     holds: Cell<i64>,
+    /// What each run that takes the key truly takes, of which its package books 30.
+    price: Cell<i64>,
+    returns: bool,
 }
 
 impl Account {
@@ -785,10 +943,15 @@ impl Account {
     // key; the head leaves [`RESERVE`].
     fn new(takes: Takes, keys: &[&'static str], holds: i64) -> Self {
         let (task_id, steps, packages) = match takes {
-            Takes::Booked => (
+            Takes::Booked | Takes::Returning => (
                 HEAD,
                 Vec::new(),
                 vec![(HEAD, takes_one_turn("neutral.book.takes"))],
+            ),
+            Takes::UpToFive => (
+                HEAD,
+                Vec::new(),
+                vec![(HEAD, takes_up_to("neutral.book.five", 5))],
             ),
             Takes::InAChain => (
                 STEP,
@@ -801,16 +964,29 @@ impl Account {
             Takes::ReadBack => (HEAD, Vec::new(), vec![(HEAD, reads_back())]),
         };
         let reader = policy_package("neutral.book.reader", true, false);
+        let returns = matches!(takes, Takes::Returning);
+        let mut sources = reserved(chain(false, &steps));
+        if returns {
+            let mut pools: Value =
+                serde_json::from_slice(&sources.pools.bytes).expect("fixture pools");
+            pools["pools"][0]["projection"] = json!({"amount": 1, "per_ms": RETURNS_MS});
+            sources.pools.bytes = serde_json::to_vec_pretty(&pools).expect("pool bytes");
+        }
         Self {
-            bench: bench_with(
-                &reserved(chain(false, &steps)),
-                packages,
-                keys,
-                Some(reader),
-            ),
+            bench: bench_with(&sources, packages, keys, Some(reader)),
             takes: task_id,
             holds: Cell::new(holds),
+            price: Cell::new(30),
+            returns,
         }
+    }
+
+    // What the instance truly holds now: with one more for every six minutes since the bench began, where
+    // the pool comes back.
+    fn there(&self) -> i64 {
+        let since = self.bench.now() - POLICY_NOW_UNIX_MS;
+        let back = if self.returns { since / RETURNS_MS } else { 0 };
+        self.holds.get() + i64::try_from(back).expect("an amount")
     }
 
     // Five minutes on, one evaluation and the run of what it asks for, if anything: its task. The device
@@ -824,9 +1000,9 @@ impl Account {
         assert!(intents.len() <= 1, "one instance: {intents:#?}");
         let task_id = intents.first()?.task_id.clone();
         if task_id == self.takes {
-            self.holds.set(self.holds.get() - 30);
+            self.holds.set(self.holds.get() - self.price.get());
         }
-        let holds = self.holds.get();
+        let holds = self.there();
         assert!(holds >= RESERVE, "{holds} left of the reserve");
         let shows = u64::try_from(holds).expect("an amount");
         let (context, request) = bench.grant(&intent_of(&evaluation, &task_id), shows);
@@ -1008,6 +1184,58 @@ fn book_b4b4b_e5_a_start_proves_again() {
     assert_eq!(account.goes(8), [READS, HEAD, READS, HEAD, HEAD]);
     assert!(marked(&account.bench).is_some());
     assert_eq!((account.holds.get(), account.drifts()), (140, 0));
+    account.bench.close();
+}
+
+// A pool that comes back, one every six minutes: 195 there and 50 to leave. From the reading that proved the
+// package on, four runs of 30 go on by the row alone, no reading in between, the last of them paid for by
+// what came back since. The row holds that, and never more than there is.
+#[test]
+fn book_b4b4b_e7_a_proved_pool_that_comes_back_is_spent_to_its_reserve() {
+    let account = Account::new(Takes::Returning, &BOTH, 195);
+    let trusted = [READS, HEAD, READS, HEAD, HEAD, HEAD, HEAD];
+    assert_eq!(account.goes(14), trusted);
+    let row = account.bench.row();
+    assert_eq!(
+        (row.state, row.base_value, row.regenerated, row.value),
+        (ResourceBookState::InForce, 168, 3, 51)
+    );
+    assert_eq!(account.there(), 56);
+    assert!(marked(&account.bench).is_some());
+    assert_eq!(account.goes(4), [READS], "once its reading expired");
+    assert_eq!(account.drifts(), 0);
+    account.bench.close();
+}
+
+// A package that books 30 up to five runs on a row, proved, and then each run takes 50, which its content
+// does not say. The fifth run is the last that goes on by the row: the key is read while the row stands,
+// 100 below what it holds, well before the reading expired. One drift, and the package is proved no more. From
+// there each run waits for its reading, and the instance stops at its reserve. (What it truly holds is
+// never below that: [`Account::looks`].)
+#[test]
+fn book_b4b4b_e8_a_price_that_rose_is_found_before_the_reserve_is_spent() {
+    let account = Account::new(Takes::UpToFive, &BOTH, 480);
+    assert_eq!(account.goes(4), [READS, HEAD, READS]);
+    assert_eq!(account.bench.proved(), 1);
+
+    account.price.set(50);
+    assert_eq!(account.goes(9), [HEAD; 5]);
+    assert_eq!(account.bench.booked(), (ResourceBookState::InForce, 300, 5));
+    assert_eq!(account.holds.get(), 200);
+    assert_eq!(marked(&account.bench), None, "its last run");
+    assert_eq!(account.goes(2), [READS]);
+    let drifts = warnings_of(&account.bench.host, DRIFT);
+    let [drift] = drifts.as_slice() else {
+        panic!("one drift: {drifts:?}");
+    };
+    assert_eq!(drift.value("drift_by"), Some(&json!(-100)));
+    assert_eq!(account.bench.proved(), 0);
+
+    let waiting = [HEAD, READS, HEAD, READS, HEAD, READS];
+    assert_eq!(account.goes(9), waiting);
+    assert_eq!((account.holds.get(), account.drifts()), (RESERVE, 2));
+    assert_eq!(account.bench.proved(), 0);
+    assert!(account.goes(3).is_empty(), "at its reserve");
     account.bench.close();
 }
 
@@ -1301,6 +1529,29 @@ fn book_b4b4b_n8_a_row_whose_first_runs_were_not_seen_is_not_marked() {
     assert_eq!(bench.booked(), (ResourceBookState::InForce, 70, 1));
     assert_eq!(marked(&bench), Some(ran));
     bench.close();
+}
+
+// Trusted, and then a reading of the key no run took: nothing is compared with the row it takes the record
+// of. The next run's row, on that reading, is not marked though the package was proved: it waits for a
+// reading of its own, which proves it again.
+#[test]
+fn book_b4b4b_n10_a_row_no_reading_was_compared_with_leaves_nothing_proved() {
+    let account = Account::new(Takes::Booked, &BOTH, 320);
+    assert_eq!(account.goes(5), [READS, HEAD, READS, HEAD]);
+    assert!(marked(&account.bench).is_some());
+    account.bench.clock.advance(1_000);
+    account.bench.read(account.holds.get());
+    assert_eq!(marked(&account.bench), None);
+    assert_eq!(account.bench.proved(), 1, "no other row in its place yet");
+
+    assert_eq!(account.goes(2), [HEAD]);
+    assert_eq!(account.bench.booked(), (ResourceBookState::InForce, 230, 1));
+    assert_eq!(account.bench.proved(), 0);
+    assert_eq!(marked(&account.bench), None);
+    assert_eq!(account.goes(5), [READS, HEAD, HEAD]);
+    assert!(marked(&account.bench).is_some());
+    assert_eq!((account.holds.get(), account.drifts()), (170, 0));
+    account.bench.close();
 }
 
 // The head of a chain opened the row, and the step that takes the key loses its lease, or fails with a

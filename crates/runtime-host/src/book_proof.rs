@@ -12,8 +12,8 @@
 //! - **Too wide to prove** (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12,
 //!   G). A key that regenerates matches anywhere in a range. A match proves a content only where the
 //!   range is narrower than the smallest change that content booked on the row, so that one booked too
-//!   few or too many would have shown; otherwise it is as if nothing had been compared: it proves
-//!   nothing and takes nothing back. A key that does not regenerate has a range of one value.
+//!   few or too many would have shown; otherwise it is as if nothing had been compared, for that
+//!   content ("Never compared" below). A key that does not regenerate has a range of one value.
 //! - **A chain's head** (Workflow #522 BOOK-B4b-4a, since 0.12.198). A head that only hands the key on
 //!   books nothing, and that it took nothing is not shown until a reading matches: one whose package
 //!   changed and takes some of the key would else pass on its step's proof. So the content of each head
@@ -24,15 +24,25 @@
 //! - **Taken back.** A reading drifted from the row: every content that booked on it or handed it on,
 //!   and the reading's own, is proved no more; every content of the key when which ones did is not
 //!   known, and when no run had booked on the row yet.
+//! - **Never compared** (Workflow #522 BOOK-B4b-4b, since 0.12.198). What was proved once holds only while
+//!   each later row is compared too: a price that changed since is found by nothing else. A reading is
+//!   compared only with a row in force on the record it replaces, so a row that stopped first, whatever
+//!   stopped it (its `max_runs`, a failure, an end its package does not list, a takeover, an outside
+//!   input), one whose record something else replaced and one a reset or an unknown rule kept from being
+//!   compared would each let a wrong proof live on, row after row. So when another row takes the place of
+//!   one no reading was compared with since it last changed, what was proved of every content on that row
+//!   is taken back, as by a drift (every content of the key where one on it is not known); and a match in
+//!   a range too wide to prove a content takes back what was proved of it. Each is proved again by the
+//!   next reading that matches: one reading more, never a wrong one less.
 //! - **Proved again.** A start knows none (every row in force ends there too). A package whose content
 //!   changed is another content, proved by its own bookings.
 //! - **What else is kept of a row** (Workflow #522 BOOK-B4b-4a, [`RowContents`]), for what lets a row
 //!   stand for the runs before it: which content opened it by reading the key back, which is
 //!   said at the run's end and never read off the row (a run that books and confirmed nothing leaves the
 //!   same one, its base taken before what it did); the run that booked on it last, and whether it
-//!   changed anything; whether a package on it has a select step; and the catalog in force at each of
-//!   those ends, when it was one alone and no other was put in force while the row stood
-//!   ([`BookProofs::catalog_changed`]).
+//!   changed anything; the fewest `max_runs` declared on it; whether a package on it has a select step;
+//!   and the catalog in force at each of those ends, when it was one alone and no other was put in force
+//!   while the row stood ([`BookProofs::catalog_changed`]).
 //!
 //! **Its one reader** (Workflow #522 BOOK-B4b-4b, since 0.12.198) is `crate::book_covering`, where the
 //! instance's `scheduling.resource_book.spending` is on: an evaluation and an admission of its intents
@@ -94,6 +104,12 @@ pub(crate) struct RowContents {
     /// it or handed it on; `None` when there were several, when one is not known, and (BOOK-B4b-4b) once
     /// another was put in force while the row stood.
     pub(crate) catalog_hash: Option<String>,
+    /// Workflow #522 BOOK-B4b-4b: the fewest `max_runs` a run that booked on it declared, past which a run
+    /// ends it; `None` while none declared one.
+    pub(crate) max_runs: Option<u32>,
+    /// Workflow #522 BOOK-B4b-4b: a real reading was compared with the row since a run last booked on it or
+    /// handed it on.
+    pub(crate) compared: bool,
 }
 
 /// Workflow #522 BOOK-B4b-4b: what is kept of the latest row of one key, with the contents proved for
@@ -131,8 +147,15 @@ impl RowContents {
         }
     }
 
+    /// Every content that may have changed the key while the row stood: those that booked on it and the
+    /// heads that handed it on.
+    fn everyone(&self) -> impl Iterator<Item = &Option<String>> {
+        self.contents.keys().chain(&self.heads)
+    }
+
     /// Notes what the run whose end `proof` is of says of itself, whichever way it left the row.
     fn note_run(&mut self, proof: &RunProof) {
+        self.compared = false;
         self.chooses |= proof.chooses;
         if self.catalog_hash != proof.catalog_hash {
             self.catalog_hash = None;
@@ -148,6 +171,19 @@ fn note_least(
 ) {
     let noted = contents.entry(content).or_default();
     *noted = noted.iter().copied().chain(least).min();
+}
+
+/// Takes back from `proved` every content that may have changed the key while `row` stood; every one of
+/// the key where that is not known: without a row, or with a content on it nobody knows.
+fn take_back(proved: &mut BTreeSet<String>, row: Option<&RowContents>) {
+    match row.filter(|row| row.everyone().all(Option::is_some)) {
+        Some(row) => {
+            for changed in row.everyone().flatten() {
+                proved.remove(changed);
+            }
+        }
+        None => proved.clear(),
+    }
 }
 
 impl BookProofs {
@@ -233,10 +269,14 @@ impl BookProofs {
 impl KeyProofs {
     /// A real reading of a run of `content` was compared with the row `compared` names.
     fn judge(&mut self, content: Option<&str>, compared: &ComparedRow) {
-        let row = self
-            .row
-            .as_ref()
+        let Self { row, proved } = self;
+        let mut row = row
+            .as_mut()
             .filter(|row| row.first_run == compared.first_run);
+        if let Some(row) = &mut row {
+            row.compared = true;
+        }
+        let row = row.as_deref();
         match compared.found {
             Compared::Matched { width, own } => {
                 let mut contents = row.map(|row| row.contents.clone()).unwrap_or_default();
@@ -245,42 +285,47 @@ impl KeyProofs {
                 }
                 // A head booked nothing: the smallest change on the row stands for it.
                 let least = contents.values().flatten().copied().min();
-                let heads = row
-                    .filter(|_| least.is_some_and(|least| width < least))
-                    .map(|row| row.heads.clone())
-                    .unwrap_or_default();
-                self.proved.extend(
-                    contents
-                        .into_iter()
-                        .filter(|(_, least)| least.is_some_and(|least| width < least))
-                        .filter_map(|(content, _)| content),
-                );
-                self.proved.extend(heads.into_iter().flatten());
+                let heads = row.map(|row| row.heads.clone()).unwrap_or_default();
+                let heads = heads.into_iter().map(|head| (head, least));
+                // One that booked no change is as it was: a match says nothing of what it books.
+                for (content, least) in contents.into_iter().chain(heads) {
+                    let (Some(content), Some(least)) = (content, least) else {
+                        continue;
+                    };
+                    if width < least {
+                        proved.insert(content);
+                    } else {
+                        proved.remove(&content);
+                    }
+                }
             }
             Compared::Drifted => {
-                let changed_by = row
-                    .filter(|row| row.first_run.is_some())
-                    .map(|row| row.contents.keys().chain(&row.heads).collect::<Vec<_>>())
-                    .filter(|contents| contents.iter().all(|content| content.is_some()));
-                match changed_by {
-                    Some(contents) => {
-                        for changed in contents.into_iter().flatten() {
-                            self.proved.remove(changed);
-                        }
-                    }
-                    None => self.proved.clear(),
-                }
+                take_back(proved, row.filter(|row| row.first_run.is_some()));
                 if let Some(content) = content {
-                    self.proved.remove(content);
+                    proved.remove(content);
                 }
             }
         }
     }
 
+    /// The kept row, taken out, where it is the one a run came to (`is_it`). Else another row takes its
+    /// place: one no reading was compared with since it last changed leaves nothing of its contents
+    /// proved ("Never compared" above).
+    fn went_on_with(&mut self, is_it: impl FnOnce(&RowContents) -> bool) -> Option<RowContents> {
+        let row = self.row.take()?;
+        if is_it(&row) {
+            return Some(row);
+        }
+        if !row.compared {
+            take_back(&mut self.proved, Some(&row));
+        }
+        None
+    }
+
     /// A run of `content` booked as `booked` says, at the end `proof` is of.
     fn book(&mut self, content: Option<&str>, booked: &BookedRun, proof: &RunProof) {
         let content = content.map(str::to_owned);
-        let held = self.row.take().filter(|row| {
+        let held = self.went_on_with(|row| {
             if booked.opened {
                 // The first run on a row a head opened: the row this memory holds of no run yet.
                 booked.after_head && row.first_run.is_none()
@@ -300,6 +345,7 @@ impl KeyProofs {
             row.read_back.clone_from(&content);
         }
         note_least(&mut row.contents, content, booked.least);
+        row.max_runs = row.max_runs.into_iter().chain(booked.max_runs).min();
         row.note_run(proof);
         self.row = Some(row);
     }
@@ -307,10 +353,7 @@ impl KeyProofs {
     /// A chain's head of `content` left the row `handed` says to the steps after it, at the end `proof` is
     /// of.
     fn hand_on(&mut self, content: Option<&str>, handed: &HandedOn, proof: &RunProof) {
-        let held = self
-            .row
-            .take()
-            .filter(|row| !handed.opened && row.first_run == handed.first_run);
+        let held = self.went_on_with(|row| !handed.opened && row.first_run == handed.first_run);
         let mut row = match held {
             Some(row) => row,
             None if handed.opened => RowContents::begun(proof),

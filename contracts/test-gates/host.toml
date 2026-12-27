@@ -3482,6 +3482,17 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-4b"]
 
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Reconciliation", Proved, A row no reading was compared with): a price that rose since a package was proved is found by a reading compared with the row at the last run its max_runs allows, before the reserve is spent, and takes the proof back (e8, on a manual Runtime clock beside what the instance truly holds); what was proved of the packages on a row that stopped, or whose record something else replaced, before a reading was compared with it goes once another row takes its place (p5, and through the host n10), and so does what a match in a range as wide as its change would not have shown wrong (p6); each is proved again by the next reading that matches
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e8_a_price_that_rose_is_found_before_the_reserve_is_spent",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p5_a_row_no_reading_was_compared_with_takes_its_proofs_along",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n10_a_row_no_reading_was_compared_with_leaves_nothing_proved",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p6_a_match_that_would_not_show_a_wrong_price_takes_the_proof_back",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
 # Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Bookings", Stopping), a row a chain's head opened, no run on it yet: ended by a run (failed, an end not listed, turns not counted, below 0, no terminal) it is that run's, nothing booked, and ended by a start, a takeover or an outside input it counts as it is, so that its key is not known either way and the reading from before the step is not taken for what there is; in force it waits for a reading once something may have been left out since (p3); through the host's own path of a scheduled run, its step's lease gone while the step goes on, and the step failed with a terminal (n9)
 [[gate]]
 coverage = "Y"
@@ -3500,7 +3511,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-4b"]
 
-# Workflow #522 BOOK-B4b-4b (contracts/scheduling/README.md, "Pool lines", A run its row covers), end to end on a manual Runtime clock beside what the instance truly holds, its recognition maintenance package run where the evaluation asks for it: a pool read once and proved is spent down to its reserve and never below it with no reading in between, by a package that books, through a chain and by one that reads the balance back, where the first switch alone reads the key after each run (e2); a drift takes the trust back and the next match restores it (e3); either switch turned off by an instruction reads the key once (e4); a start proves again (e5)
+# Workflow #522 BOOK-B4b-4b (contracts/scheduling/README.md, "Pool lines", A run its row covers), end to end on a manual Runtime clock beside what the instance truly holds, its recognition maintenance package run where the evaluation asks for it: a pool read once and proved is spent down to its reserve and never below it with no reading in between, by a package that books, through a chain and by one that reads the balance back, where the first switch alone reads the key after each run (e2), and so is a pool that comes back meanwhile, what came back since the reading spent too (e7); a drift takes the trust back and the next match restores it (e3); either switch turned off by an instruction reads the key once (e4); a start proves again (e5)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3508,6 +3519,7 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e3_a_drift_takes_the_trust_back_and_a_match_restores_it",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e4_either_switch_turned_off_reads_the_key_once",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e5_a_start_proves_again",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e7_a_proved_pool_that_comes_back_is_spent_to_its_reserve",
 ]
 incident = ["#522 BOOK-B4b-4b"]
 
@@ -3558,7 +3570,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-2"]
 
-# Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G; contracts/resource-readings.md, "Reconciliation", Proved): a match proves a package content only where the range is narrower than the smallest change it booked on the row, the reading's own run's too; in a wider one it proves nothing and takes nothing back, and so where the capacity held the key at full since; a spending booked at a third of what it was drifts in a narrow range and takes its content's proof back, no other's
+# Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G; contracts/resource-readings.md, "Reconciliation", Proved): a match proves a package content only where the range is narrower than the smallest change it booked on the row, the reading's own run's too; in a wider one it proves nothing and leaves what is proved of a content not on the row, and so where the capacity held the key at full since; a spending booked at a third of what it was drifts in a narrow range and takes its content's proof back, no other's
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3590,7 +3602,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-2"]
 
-# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: a package's bookings of a regenerating key are proved by a reading that matches in a narrow range; four runs that each leave out most of a period widen it past what they gain, and the reading that matches then drifts nothing and proves nothing; the next, booked and read at once, proves theirs
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: a package's bookings of a regenerating key are proved by a reading that matches in a narrow range; four runs that each leave out most of a period widen it past what they gain, and the reading that matches then drifts nothing and proves nothing, nor is (0.12.198, Workflow #522 BOOK-B4b-4b) what was proved before of a package on that row; the next, booked and read at once, proves theirs
 [[gate]]
 coverage = "Y"
 tests = [

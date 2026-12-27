@@ -3426,7 +3426,9 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
     covering it, a spending gate lets through only what it would let through had the key been truly
     read when the row was last set. The second part rests on every run having been booked as what it
     really took, which the host answers for with the mark; what no book can see (a price that changed,
-    a spending outside the Runtime) shows at the next reading. What *What a book keeps, and what it
+    a spending outside the Runtime) shows at the next reading, which comes no later than the last run the
+    packages on the row allow (`max_runs`): at that run the row is not marked, so the key is read while the
+    row stands and the reading is compared with it. What *What a book keeps, and what it
     does not* says below holds in both. Workflow #522 BOOK-B4b-4b: of a marked row the capacity its pool
     regenerates up to and the catalog are those of when it was last set, so the amount an evaluation
     regenerates it to is not above what came back; and a mark given or taken back between an evaluation
@@ -3489,9 +3491,10 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
      tried again after a press, one counted on the operation that spends only when that one was.
   2. *One instance, one or two packages that book,* where a mistake costs least; the rest later.
   3. *Each booked key is read.* The instance's recognition maintenance package marks it, and its readings
-     expire (`valid_for_ms`): a reading that does not expire marks nothing. Of a key that regenerates
-     declare `max_runs` 5 or less at first: it bounds how far an error a match does not show can add up,
-     and says when the key is read again at the latest.
+     expire (`valid_for_ms`): a reading that does not expire marks nothing. Declare `max_runs` 5 or less at
+     first: it says when the key is read again at the latest, and so how much a wrong amount can take
+     before it shows, `max_runs` times what a run takes too much, below a line too (`max_runs` 1 saves
+     nothing: its one run is its last).
   4. *Each package that books* (`resource_bookings` in the answer of the Lab's `standard-pack check`),
      read once for what the Runtime cannot see in it. It declares no booking when
      - how many at once follows a balance, what its page shows, or what a page remembers of the last time
@@ -3500,7 +3503,14 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
      - the amount differs by a value it is given, a stage or an item a variable names: its content is
        proved once, for whichever it was;
      - part of what it takes is not declared, or a step of its chain takes the key and neither books it
-       nor names its pool in the catalog.
+       nor names its pool in the catalog;
+     - the game changes what a turn takes while the package stays the same: an event that doubles or halves
+       it, a new version. The content of the package is what is proved, so nothing says so until a reading
+       drifts. Before such an event begins and as it ends turn `spending` off, or hold the package.
+     And a step of a chain that reads the key before it spends lists every outcome it may end on after it
+     spent, or reads the key again after its last press: else the reading from before it spent is taken for
+     what there is, once, with either switch as without
+     ([../resource-readings.md](../resource-readings.md), "Bookings", *Stopping*).
      And where a booking is counted on an operation whose press may end the run on an ending page, the
      outcome of that page is not in its `on_outcomes`, or the booking is `per` `"run"`: that press is
      confirmed by nothing, so listed it books 0, and an earlier confirmation of the same run lets the row
@@ -3510,12 +3520,20 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
      balance read from a page that had not refreshed is found by nothing else.
   6. *A task whose trigger reads only keys that regenerate* has a cooldown: the no-progress guard compares
      booked values, and what comes back moves one ("No-progress guard").
-  7. *Nobody else spends the account's resources* outside the Runtime meanwhile.
+  7. *Nobody else spends the account's resources* outside the Runtime meanwhile, and the account is signed in
+     on no other instance: each instance keeps a book of its own and knows nothing of the other's, so what
+     one spends the other's rows do not hold. Of two such instances leave `spending` off on both.
+  8. *No package leaves an activity going on that takes a booked key* (an end marked `busy`), unless the key
+     is read once more when it is over. Such an end stops the row and the key is read while the activity
+     goes on; the next row rests on that reading and is too high by what the activity takes after it. Read
+     after every run that rights itself; with the switch on it may stay so for up to `max_runs` runs.
 
   Then look at whether the readings of these keys become fewer, at `resource_book_drift`, and at the holds
-  that name `pool_amount_source` `book`. After a start, a new content of a package, a drift, or another
-  catalog in force each key is read before its rows stand again. **The way back** is `spending` off by an
-  instruction: the next evaluation asks for each such key once.
+  that name `pool_amount_source` `book`. After a start, a new content of a package, a drift, or a row that
+  stopped before a reading was compared with it, a package is proved again by the reading after its next
+  run, and its rows stand from the run after that; after another catalog in force each key is read once
+  before its rows stand again. **The way back** is `spending` off by an instruction: the next evaluation
+  asks for each such key once.
 - **Below the cap** (SCHED-C1c, since 0.12.53: below the trigger line, while no episode is under way) a judged candidate that would pass the net-benefit gate (a positive `B`, or
   released in the zero tier) and whose run would leave `r − ⌈C/1000⌉ < H` is not dispatched:
   deferred with `pool_line_held` (info; `pool_line_hold` `would_cross_hard_line`, `pool_id`,

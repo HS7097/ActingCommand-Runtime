@@ -42,6 +42,7 @@ fn proved(bench: &Bench, alias: &str) {
         after_head: false,
         read_back: false,
         least: Some(30),
+        max_runs: Some(8),
     };
     let proof = RunProof {
         booked: vec![(KEY_A.to_owned(), booked)],

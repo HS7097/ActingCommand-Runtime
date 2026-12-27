@@ -914,7 +914,14 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   of before the run, and no dispatch is counted against it where the head took it on its way, so a row
   that said nothing would leave what there was before the run spent to be spent again; as the run's own
   it leaves the key not known until it is read. The ended row a run leaves on its own reading, so that no
-  other run opens one there ("Opening a row" above), stays with `runs` 0.
+  other run opens one there ("Opening a row" above), stays with `runs` 0, and an evaluation reads that
+  reading as it is. **It may be of before the run spent**: a step of a chain that reads the key on its way,
+  then takes some of it and ends on an outcome its booking does not list, or with turns that cannot be
+  counted, leaves the amount from before what it took, and no dispatch is counted against it (the head's
+  own came before that reading), whichever switch is on. The next round of the chain may be judged by it
+  once, and is told its turns, so the key is read after it. So a step that reads a key and books it lists
+  every outcome it may end on after it spent, or reads the key again after its last press. (A run that was
+  told its turns itself leaves the pool unread, as ever.)
 
   A run that ends without a terminal (Workflow #522 BOOK-B4b-4a, since 0.12.198). The book is written
   beside the run's terminal ("Writes" below), so such a run would leave every row as it was, whatever it
@@ -1015,6 +1022,11 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   is read once, as without the switch:
   - the row is in force on the key's record, runs booked on it, and nothing is doubted of it
     ([instance-fact-store.md](instance-fact-store.md), "What a row cannot be trusted for");
+  - fewer runs booked on it than the fewest `max_runs` declared by the runs on it. One more than that would
+    end the row, and a reading is compared only with a row in force ("Reconciliation" below), so at its
+    last run the key is read while the row stands: an amount that is wrong by now shows as a drift there. A
+    row on which no package declared a booking of the key (read back, or adjusted by an amount shown) has
+    its reading's expiry alone;
   - the Runtime has seen it since its first run: what it remembers of the key's latest row names the same
     first and the same last run ("Reconciliation" below, *Proved*). A start remembers none;
   - every package content that booked on it, and that of every chain's head that handed it on, is proved
@@ -1037,19 +1049,28 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
     key, and says so of the rows only as it ends ("Stopping" above). Until then a row on which no run
     booked yet leaves its key not known either: that run may be the step that takes it.
 
-  *What it costs.* Each package content is read for once on each key after a start, after its content
-  changed and after a drift; each key once whenever a catalog of another content is put in force; and a
-  key is read every `max_runs` runs, or as its reading expires, at the latest.
+  *What it costs.* A package content has to be proved for each key by one reading, the one after its next
+  run, whenever nothing of it is proved: after a start, after its content changed, after a drift, and after
+  a row it was on that no reading was compared with ("Reconciliation" below, *Proved*). Where the row ended
+  too, as a start ends every one, the key is read once before that run as well: two readings before the
+  first row stands. Each key is read once whenever a catalog of another content is put in force; and every
+  `max_runs` runs, or as its reading expires, at the latest.
 
   *What it does not see.* The declared amounts are the package's word, and these hold only by the next
-  match, `max_runs` and the reading's expiry: an amount declared too small, of a key that regenerates,
+  match, `max_runs` and the reading's expiry: a price the game changed (an event that doubles what a turn
+  takes, an update), since the package's content, by which it is proved, stays the same: up to `max_runs`
+  runs are booked at the old one before the reading that drifts, and what they took too much may lie below
+  a line; an amount declared too small, of a key that regenerates,
   where all of it on a row is less than the smallest change there, which a match may not show
   ("Reconciliation" below, *Proved*), so that each later turn leaves the row that much too high until the
   key is read; a package that takes some of a key and declares nothing of it; a balance read back from a
   page that had not refreshed; an operation booked per confirmation that ends the run on an ending page
   `on_outcomes` lists, which books 0 of it ("Not confirmed" above); how many at once a page remembers from
   the last time; an amount that differs by a value the package is given, a stage or an item chosen by a
-  variable, though its content is the same; and what is spent outside the Runtime. What to look at before
+  variable, though its content is the same; what an activity takes that a run left going on (it ended on an
+  outcome marked `busy`, which books nothing and ends the row) once the key was read after that run, since
+  the next row rests on that reading; what another instance on which the same account is signed in takes,
+  since each keeps a book of its own; and what is spent outside the Runtime. What to look at before
   the switch is turned on: [scheduling/README.md](scheduling/README.md), "Before its rows stand for the
   runs before them".
 
@@ -1211,6 +1232,8 @@ coordinator's rulings of 12-20 on B3, ruling 32).
     content on it proved, never that one, or it could never be marked. A run that books and changed nothing
     is not exempt;
   - *the latest run that booked on it*, and whether it booked a change;
+  - *the fewest `max_runs`* declared by the runs that booked on it (since 0.12.198);
+  - *whether a reading was compared with it* since a run last booked on it or handed it on (next);
   - *whether a package on it has a select step*, a head's included. How many at once such a step chooses may
     follow what its page shows, or a shared table that is no part of the package's content;
   - *the catalog in force* at the end of every run on it, by its hash: none once two differ, one is not
@@ -1219,17 +1242,30 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   A row this memory did not see from its first run on holds a content that is not known, which is never
   proved.
 
+  **A row no reading was compared with** (Workflow #522 BOOK-B4b-4b, since 0.12.198). A proof is of what the
+  package took then; that it still takes as much is shown only by comparing each later row too. A reading is
+  not compared with a row that stopped before it, whatever stopped it ("Stopping" in "Bookings": a failure, an
+  outcome not listed, turns that cannot be counted, a step out of range, a run past `max_runs`, a takeover,
+  an outside input, an end without a terminal), with one whose record something else replaced or a reset
+  cleared, nor where the rule or the run's own changes are not known ("Not compared" above). So once another
+  row takes the place of one no reading was compared with since it last changed, what was proved of every
+  content on that row, a head's included, is taken back, as by a drift (every content of the key where one on
+  it is not known). The next reading that matches proves each again: one reading more, and never more than
+  without the switch.
+
   A regenerating key (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12, G)
   matches anywhere in its range, so a match proves a content only where the range is narrower than the
   smallest change that content booked on the row, the reading's own run's changes included: there one
   change booked too few or too many would have been a drift. Where it is not, the match counts as no
-  comparison: it proves nothing and takes nothing back. Where the capacity held a regeneration back, the
-  bounds lie close only because the key is full, whatever was spent before, so the width then counted
-  is all that may have regenerated since on top of the row's value. A reading outside its range is a
-  drift however wide the range is. What such a match still leaves open is an error whose sum over the
-  row's runs is below that smallest change (10 declared where 12 is taken, once): the next rows then hold
-  that much too much a turn, for at most `max_runs` runs each. A key that does not regenerate shows an
-  error of 1.
+  comparison for that content: it does not prove it, and (since 0.12.198) what was proved of it before is
+  taken back, since a price that is wrong by now would not have shown, as of a key that is full again
+  whenever it is read. A content that booked no change on the row is left as it was. Where the capacity
+  held a regeneration back, the bounds lie close only because the key is full, whatever was spent before,
+  so the width then counted is all that may have regenerated since on top of the row's value. A reading
+  outside its range is a drift however wide the range is. What a match in a narrow range still leaves open
+  is an error whose sum over the row's runs is below that smallest change (10 declared where 12 is taken,
+  once): the next rows then hold that much too much a turn, for at most `max_runs` runs each. A key that
+  does not regenerate shows an error of 1.
 - **Nothing of the run changes.** The readings are published, and the run's terminal, receipt and
   other records written, exactly as without a book: the comparison is planned in the book's write
   before the terminal, its warning written after it. What goes wrong on its path (a lock, a catalog
