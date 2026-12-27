@@ -32,7 +32,7 @@ use super::gate_live_view_s2::{
     run_task, send, status_of,
 };
 use super::gate_live_view_s3::{FakeStream, INTERVAL_AT_60};
-use super::instance_workers::closed_ledger_events;
+use super::instance_workers::{closed_ledger_events, wait_until};
 use super::*;
 use actingcommand_contract::{
     AuditInput, CommandPayload, CommandPayloadDraft, EventAction, EventLinksDraft, LiveViewEdge,
@@ -355,11 +355,7 @@ fn s5_h4_a_ledger_that_answers_nothing_holds_up_no_view_and_stops_nothing() {
         assert!(hold.wait_held(GATE_WAIT), "the writer is in a read");
         // Another thread's ordinary append takes the fact write gate and waits for the held writer.
         let append = scope.spawn(move || append_another(host, other));
-        let limit = Instant::now() + GATE_WAIT;
-        while !gate_held() {
-            assert!(Instant::now() < limit, "the append takes the gate");
-            thread::yield_now();
-        }
+        wait_until("the append to take the fact write gate", &gate_held);
         let (tell, told) = mpsc::channel();
         scope.spawn(move || {
             let opened = open_of(host, ids, console, ALIAS, longest_lease());
