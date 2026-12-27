@@ -946,6 +946,10 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.history_scan_rows` (#422 LN-WS) | integer `1024..=1048576` | `65536` | no |
 | `ledger_observer.frame_query_steps_per_second` (#422 LN-7c Q) | integer `1000..=100000000` | `500000` | yes |
 | `ledger_observer.frame_query_chunk_frames` (#422 LN-7c Q) | integer `1..=4096` | `256` | no |
+| `ledger_observer.scrub_whole_file_check_interval_ms` (0.12.193) | milliseconds `3600000..=2592000000` | `86400000` | no |
+| `ledger_observer.wal_checkpoint_interval_ms` (0.12.193) | milliseconds `100..=60000` | `1000` | no |
+| `ledger_observer.wal_limit_bytes` (0.12.193) | integer `16777216..=17179869184` (bytes) | `1073741824` | no |
+| `ledger_observer.wal_over_limit_ms` (0.12.193) | milliseconds `1000..=86400000` | `300000` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1026,6 +1030,20 @@ read when the ledger opens (not settable); a value outside its range is `config_
 cleaner's statements take; it is settable, and the cleaner reads the value in effect after
 each statement. `frame_query_chunk_frames` is the frames of one statement L or K, read at
 start (not settable). A value outside its range is `config_value_invalid` (`out_of_range`).
+
+0.12.193 (`actingd-config` revision 69; the production stop of 2026-12-27,
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
+`scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
+checks, and from the ledger's open to the first; a due check runs at the end of a pass, so a
+Runtime that never runs that long never runs one, and on a busy one the check does not end
+(`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
+`wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
+database file in the background; no commit copies it. `wal_limit_bytes` is the length above which
+the whole-file check gives its read snapshot back, and `wal_over_limit_ms` how long the log may
+stay longer than that before `ledger_wal_over_limit` says so (again each time it doubled). All four
+are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
+(`out_of_range`).
+
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,
 which Workflow #513 A1 retired) is the age, by a frame's

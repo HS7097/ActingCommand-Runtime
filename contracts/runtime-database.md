@@ -43,8 +43,8 @@ just created.
 `RuntimeDatabase::quick_check(connection, operation)` (#422 LN-9) runs the whole-file
 `PRAGMA quick_check(1)` on a caller's own connection to the file, outside any transaction: the
 Ledger's background scrub runs it on its read-only snapshot connection
-(`read_snapshot_connection`) at the end of each pass
-([ledger-observer.md](ledger-observer.md) §15). A file that does not check is
+(`read_snapshot_connection`), since 0.12.193 at an interval of its own and until the write-ahead
+log passes its limit ([ledger-observer.md](ledger-observer.md) §15). A file that does not check is
 `state_database_corrupt`, a failed statement `database_maintenance_sql_failed`, both of the
 caller's operation.
 
@@ -114,6 +114,20 @@ a big-endian `u64`; state still selects the domains, fields and ordering. Existi
 keys are read unchanged even if a later bootstrap seed differs. A missing key
 beside an existing database fails instead of creating a replacement key. First
 creation retains the original seed/time/process derivation and write/sync sequence.
+
+## The write-ahead log
+
+Every connection opens with SQLite's default: a commit that leaves 1 000 pages or more in the log
+copies it into the database file, as far as no reader's snapshot holds it. The Runtime's Ledger
+writer turns that off on the shared connection while it runs (since 0.12.193;
+`set_commit_checkpoint(connection, CommitCheckpoint::Never, operation)`, read back, a failure
+`state_database_config_failed`) and copies the log from a thread of its own, on the read-write
+connection `wal_checkpointer(operation)` opens for that alone (`synchronous` `FULL`):
+`WalCheckpointer::copy` is one `PRAGMA wal_checkpoint(PASSIVE)` and answers the log's frames and
+how many of them are copied, or that another connection's checkpoint was under way. When to copy,
+and what is said when it fails or the log stays long, is the Ledger's
+([ledger-observer.md](ledger-observer.md) §15). Two connections that write and checkpoint one file
+at the same instant need SQLite 3.51.3 or later (its WAL-reset fix); the bundled one is 3.53.2.
 
 ## Release transactions and legacy provenance
 

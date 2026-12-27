@@ -14,37 +14,37 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1829
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1830
 locations are not in it, and 11 of the header's 40 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4112 |
+| active | 4115 |
 | retired | 168 |
-| all | 4280 |
+| all | 4283 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 127 |
-| info | 276 |
+| info | 277 |
 | warning | 260 |
-| error | 3378 |
+| error | 3380 |
 | fatal | 71 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4062 |
+| `common_causes` and `handling` both written | 4065 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 50 |
 | `settled` | 3995 |
-| `pending` | 117 |
-| all active codes | 4112 |
+| `pending` | 120 |
+| all active codes | 4115 |
 
 ## By owner
 
@@ -62,7 +62,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 220 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 36 |
-| [ledger](ledger.md) | 294 | 293 | 290 | 285 |
+| [ledger](ledger.md) | 297 | 296 | 293 | 285 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 40 | 40 |
@@ -79,4 +79,4 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4280 | 4112 | 4062 | 3995 |
+| all | 4283 | 4115 | 4065 | 3995 |

@@ -50,6 +50,9 @@ mod release_source;
 pub(super) mod synthetic;
 // LN-9 (#422, LEAN-L §6): the paced background scrub of the whole chain.
 pub(super) mod scrub;
+// The write-ahead log's background copy into the database file, off the commits (the production
+// stop of 2026-12-27).
+pub(super) mod wal_checkpoint;
 // #422 LN-7c R (final-query.md §3): the frame index links of payload-only pointers.
 pub(super) mod frame_refs;
 // Workflow #468 S1 (ledger-observer.md §11.9): the run index, written with each batch.

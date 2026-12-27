@@ -62,6 +62,8 @@ pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::scrub::SteppingScrubClock;
 pub use sqlite::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop};
+// The background copy of the write-ahead log, and what the storage threads hand to actingd.
+pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
 pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};
 // Workflow #468 S4b: the hold of the run index's fill, for a Runtime host's tests.
@@ -942,6 +944,17 @@ impl GlobalLedgerError {
         self
     }
 
+    /// Since 0.12.193: what the write-ahead log's background copy said beside an open that failed,
+    /// in its failure's detail.
+    fn with_storage_report(mut self, report: &LedgerStorageReport) -> Self {
+        let said = format!("{} {}", report.outcome.code().as_str(), report.developer);
+        self.detail = Some(match self.detail {
+            Some(original) => format!("{original}; {said}"),
+            None => said,
+        });
+        self
+    }
+
     fn terminal(&self) -> bool {
         self.terminal
     }
@@ -1676,6 +1689,13 @@ pub struct GlobalLedger {
     /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): the run index's background fill,
     /// at the scrub's pace; a writer with a scrub has one.
     run_facts: Option<sqlite::run_facts::RunFactsThread>,
+    /// Since 0.12.193 (`contracts/ledger-observer.md` §15): the background copy of the write-ahead
+    /// log into the database file, which this writer's commits then do not make; a writer whose
+    /// scrub policy names it has one.
+    wal: Option<sqlite::wal_checkpoint::WalCheckpointThread>,
+    /// What that copy said and nobody took before the close ended it, for
+    /// [`Self::close_reporting`].
+    closing_reports: Vec<LedgerStorageReport>,
     /// #422 LN-7c Q: the database the frame cleaner's queries read on their own connection (a
     /// formal writer's), and how often a query looks at its stop inside a statement
     /// (`ledger_observer.read_check_vm_steps`).
@@ -2334,6 +2354,24 @@ impl GlobalLedger {
             .unwrap_or_default()
     }
 
+    /// What the ledger's storage threads said since the previous call (`contracts/ledger-observer.md`
+    /// §15): the scrub's whole-file checks that gave their snapshot back
+    /// (`ledger_whole_file_check_stopped`), then the edges of the write-ahead log's background copy
+    /// (`ledger_wal_checkpoint_failed`, `ledger_wal_over_limit`), which are records of the ledger
+    /// too. actingd writes each; nothing is latched. Empty for a ledger without a scrub. Does not
+    /// enqueue a writer command.
+    pub fn take_storage_reports(&self) -> Vec<LedgerStorageReport> {
+        let mut reports = self
+            .scrub
+            .as_ref()
+            .map(sqlite::scrub::ScrubThread::take_reports)
+            .unwrap_or_default();
+        if let Some(wal) = &self.wal {
+            reports.extend(wal.take_reports());
+        }
+        reports
+    }
+
     /// #422 LN-7c Q (final-query §1.2): a frame query on its own read-only connection to this
     /// writer's database, which `stop` interrupts within a statement. Only a formal writer has
     /// one; any other answers `writer_unavailable` (not fatal). Does not enqueue a writer command.
@@ -2490,9 +2528,36 @@ impl GlobalLedger {
         SqliteLedgerReadOnly::open(config, database, verifier)
     }
 
-    fn open_with_store<S, F>(
+    /// Opens the ledger over `open_store`'s store. Since 0.12.193 the write-ahead log's background
+    /// copy starts before the store opens; an open that fails ends it as a close does, and what it
+    /// said is in the failure's detail.
+    fn open_with_store<S, F>(config: GlobalLedgerConfig, open_store: F) -> GlobalLedgerResult<Self>
+    where
+        S: LedgerStore,
+        F: FnOnce(GlobalLedgerConfig) -> GlobalLedgerResult<S>,
+    {
+        let (close_timeout, clock) = (config.close_timeout, Arc::clone(&config.clock));
+        let mut wal = None;
+        match Self::open_beside_log_copy(config, open_store, &mut wal) {
+            Ok(mut ledger) => {
+                ledger.wal = wal;
+                Ok(ledger)
+            }
+            Err(error) => Err(match wal {
+                Some(wal) => wal
+                    .finish(&CloseBound::starting(close_timeout, clock))
+                    .iter()
+                    .fold(error, GlobalLedgerError::with_storage_report),
+                None => error,
+            }),
+        }
+    }
+
+    /// The open itself; the log's copy it starts is left in `log_copy`, whatever becomes of it.
+    fn open_beside_log_copy<S, F>(
         mut config: GlobalLedgerConfig,
         open_store: F,
+        log_copy: &mut Option<sqlite::wal_checkpoint::WalCheckpointThread>,
     ) -> GlobalLedgerResult<Self>
     where
         S: LedgerStore,
@@ -2515,6 +2580,13 @@ impl GlobalLedger {
             )
         });
         config.run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
+        // Since 0.12.193: the write-ahead log's background copy, whose measure of the log the
+        // scrub's whole-file check watches.
+        let wal = scrub.as_ref().and_then(|(policy, database)| {
+            policy.wal_checkpoint().map(|wal| {
+                sqlite::wal_checkpoint::WalShared::new(wal.clone(), Arc::clone(database))
+            })
+        });
         // #422 LN-7c Q: a formal writer's frame queries read the same database.
         let frame_query_database = config.scrub_database.clone();
         let read_check_vm_steps = config.read_check_vm_steps;
@@ -2595,6 +2667,14 @@ impl GlobalLedger {
                 )
             })?;
 
+        // Since 0.12.193: the log's copy leaves the commits before the store opens, so neither the
+        // open's own commits nor an append of this ledger makes it: what a process that did not
+        // close left in the log is copied beside the start, not by its first commit. A copy that
+        // does not start is said, and the commits go on making it.
+        *log_copy = wal
+            .clone()
+            .map(|shared| sqlite::wal_checkpoint::WalCheckpointThread::start(shared, &queue));
+
         let store = match open_store(config) {
             Ok(store) => store,
             Err(store_error) => {
@@ -2668,7 +2748,7 @@ impl GlobalLedger {
                 let scrub_run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
                 let scrub = match scrub
                     .map(|(policy, database)| {
-                        sqlite::scrub::ScrubThread::start(database, policy, scrub_run_facts)
+                        sqlite::scrub::ScrubThread::start(database, policy, scrub_run_facts, wal)
                     })
                     .transpose()
                 {
@@ -2707,6 +2787,9 @@ impl GlobalLedger {
                     writer_work,
                     scrub,
                     run_facts,
+                    // `open_with_store` hands it over.
+                    wal: None,
+                    closing_reports: Vec::new(),
                     frame_query_database,
                     read_check_vm_steps,
                     reader_pool,
@@ -3534,6 +3617,15 @@ impl GlobalLedger {
         self.shutdown()
     }
 
+    /// [`Self::close`] for the Runtime, with what the write-ahead log's background copy said and
+    /// nobody took ([`Self::take_storage_reports`]), the close's own part included: a copy that
+    /// does not end within the close bound is left behind (`ledger_close_timeout`, its `stage`
+    /// `ledger_wal_checkpoint`). That fails no close: every record is in the log.
+    pub fn close_reporting(mut self) -> (GlobalLedgerResult<()>, Vec<LedgerStorageReport>) {
+        let closed = self.shutdown();
+        (closed, std::mem::take(&mut self.closing_reports))
+    }
+
     fn shutdown(&mut self) -> GlobalLedgerResult<()> {
         // #422 QR-1: the reader pool takes no page any more; a page in progress is interrupted.
         if let Some(mut pool) = self.reader_pool.take() {
@@ -3541,12 +3633,14 @@ impl GlobalLedger {
         }
         // Workflow #468 S2a: the run index's fill is told to stop here; it stops within one page
         // and writes no more. It is joined after the writer, within what is left of the close
-        // bound from here, so that the close waits one bound in all.
-        let run_facts = self.run_facts.take().map(|run_facts| {
+        // bound from here, so that the close waits one bound in all. Since 0.12.193 the log's
+        // background copy is too.
+        let run_facts = self.run_facts.take();
+        if let Some(run_facts) = &run_facts {
             run_facts.stop();
-            let started_ms = self.close_timeout.map(|_| (self.clock)());
-            (run_facts, started_ms)
-        });
+        }
+        let bound = (run_facts.is_some() || self.wal.is_some())
+            .then(|| CloseBound::starting(self.close_timeout, Arc::clone(&self.clock)));
         // LN-9 (#422): the scrub stops first, within one chunk, so it never holds the close.
         let scrub = self
             .scrub
@@ -3560,8 +3654,16 @@ impl GlobalLedger {
         // Workflow #468 S2a: a fill still waiting for the writer's shared connection once the
         // bound is spent (a writer whose commit did not end) is left behind; once it has the
         // connection it sees the stop and writes nothing.
-        if let Some((run_facts, started_ms)) = run_facts {
-            run_facts.join(self.close_left(started_ms));
+        if let Some((run_facts, bound)) = run_facts.zip(bound.as_ref()) {
+            run_facts.join(bound.left());
+        }
+        // Since 0.12.193: the log's copy ends after the writer, so the close's own commits make
+        // none either; it is interrupted at its next page. What is left in the log is copied by
+        // the last connection that closes, as before. A copy that does not end (its disk does not
+        // answer) is left behind once the bound is spent, so that the process can end and the
+        // watchdog can start it again: the log stays, and the next start copies it.
+        if let Some((wal, bound)) = self.wal.take().zip(bound.as_ref()) {
+            self.closing_reports = wal.finish(bound);
         }
         // Workflow #383 AO-2: the spill thread stops after the writer drained the queue; then
         // the queue lets go of the writer's queue and wakes any waiter of the barrier.
@@ -3666,14 +3768,6 @@ impl GlobalLedger {
         deferred_result.and(response_result).and(join_result)
     }
 
-    /// Workflow #468 S2a: what is left of the close bound on the writer's clock since
-    /// `started_ms`; none without a bound (the close waits as long as it takes).
-    fn close_left(&self, started_ms: Option<u64>) -> Option<Duration> {
-        let bound = self.close_timeout?;
-        let spent = started_ms.map_or(0, |started_ms| (self.clock)().saturating_sub(started_ms));
-        Some(bound.saturating_sub(Duration::from_millis(spent)))
-    }
-
     /// #411 A51 (R4): polls `ready` every `CLOSE_POLL` until it answers, without a bound when
     /// the ledger has no close bound; with one, at most the bound on the writer's clock from
     /// `started_ms`, after which the close is `ledger_close_timeout` naming what the writer is
@@ -3681,20 +3775,64 @@ impl GlobalLedger {
     fn await_writer<T>(
         &self,
         started_ms: u64,
-        mut ready: impl FnMut(Duration) -> Option<T>,
+        ready: impl FnMut(Duration) -> Option<T>,
     ) -> GlobalLedgerResult<T> {
+        CloseBound {
+            timeout: self.close_timeout,
+            clock: Arc::clone(&self.clock),
+            started_ms,
+        }
+        .wait(ready)
+        .map_err(|spent| {
+            GlobalLedgerError::close_timed_out(spent.timeout, self.writer_work.at(spent.now_ms))
+        })
+    }
+}
+
+/// #411 A51 (R4): the close bound (`ledger_observer.close_timeout_ms`), counted on the writer's
+/// clock from `started_ms`; without a `timeout` the close waits as long as it takes.
+struct CloseBound {
+    timeout: Option<Duration>,
+    clock: LedgerMonotonicClock,
+    started_ms: u64,
+}
+
+/// The close bound passed: its length, and the writer's clock then.
+struct CloseBoundSpent {
+    timeout: Duration,
+    now_ms: u64,
+}
+
+impl CloseBound {
+    /// The bound from now on.
+    fn starting(timeout: Option<Duration>, clock: LedgerMonotonicClock) -> Self {
+        let started_ms = timeout.map_or(0, |_| clock());
+        Self {
+            timeout,
+            clock,
+            started_ms,
+        }
+    }
+
+    /// Workflow #468 S2a: what is left of it; none without a timeout.
+    fn left(&self) -> Option<Duration> {
+        let timeout = self.timeout?;
+        let spent = (self.clock)().saturating_sub(self.started_ms);
+        Some(timeout.saturating_sub(Duration::from_millis(spent)))
+    }
+
+    /// Polls `ready` every `CLOSE_POLL` until it answers or the bound is spent; `ready` is asked
+    /// before the clock, so what is there is found however late it is.
+    fn wait<T>(&self, mut ready: impl FnMut(Duration) -> Option<T>) -> Result<T, CloseBoundSpent> {
         loop {
             if let Some(answer) = ready(CLOSE_POLL) {
                 return Ok(answer);
             }
-            if let Some(timeout) = self.close_timeout {
+            if let Some(timeout) = self.timeout {
                 let now_ms = (self.clock)();
                 let bound_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-                if now_ms.saturating_sub(started_ms) >= bound_ms {
-                    return Err(GlobalLedgerError::close_timed_out(
-                        timeout,
-                        self.writer_work.at(now_ms),
-                    ));
+                if now_ms.saturating_sub(self.started_ms) >= bound_ms {
+                    return Err(CloseBoundSpent { timeout, now_ms });
                 }
             }
         }

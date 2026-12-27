@@ -1174,6 +1174,9 @@ mod gate_ln9;
 // #422 LN-7c O: a start's first owner record is its capacity sample, the first record it captured,
 // so the open after a start that failed before its start record is bounded.
 mod gate_ln7c_o;
+// The production stop of 2026-12-27 (register §1.574): the host's ledger copies its write-ahead log
+// in the background by `ledger_observer.wal_*`, and what the copy says is a daemon line.
+mod gate_wal_1227;
 // #422 LN-VERIFY: `ledger-maintenance verify` without flags is the start's bounded check; the
 // complete read moved behind `--full`.
 mod gate_ln_verify;

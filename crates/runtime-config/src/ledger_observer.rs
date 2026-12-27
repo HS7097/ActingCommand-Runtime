@@ -20,6 +20,9 @@
 //! a view page spans (both read when the ledger opens). LN-7c Q (#422, `actingd-config` revision
 //! 16) adds the pace and the chunk of the frame cleaner's ledger queries: their SQLite steps per
 //! second (settable, read after each chunk) and the live frames of one statement (read at start).
+//! `actingd-config` revision 69 (0.12.193, the production stop of 2026-12-27) adds the interval of
+//! the scrub's whole-file check, how often the write-ahead log is copied back in the background,
+//! its limit, and how long it may stay over it (all read when the ledger opens).
 //!
 //! The section is read whole and checked whole (M387 §5.3): the tiers rise strictly within
 //! `(0, 1]`, the hysteresis lies within `(0, 1)` so each release line is below its activation
@@ -110,6 +113,20 @@ pub const SCRUB_CHUNK_ROWS: &str = "ledger_observer.scrub_chunk_rows";
 /// #422 LN-9: the least time from the start of one scrub pass to the start of the next, in
 /// milliseconds; the first pass starts when the ledger opens.
 pub const SCRUB_PASS_INTERVAL_MS: &str = "ledger_observer.scrub_pass_interval_ms";
+/// Since 0.12.193: the least time between the starts of two of the scrub's whole-file checks, and
+/// from the ledger's open to the first, in milliseconds. A due check runs at the end of a pass.
+pub const SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS: &str =
+    "ledger_observer.scrub_whole_file_check_interval_ms";
+/// Since 0.12.193: the time from one background copy of the database's write-ahead log into the
+/// database file to the next, in milliseconds; no commit of the ledger copies it.
+pub const WAL_CHECKPOINT_INTERVAL_MS: &str = "ledger_observer.wal_checkpoint_interval_ms";
+/// Since 0.12.193: the length of the write-ahead log, in bytes, above which the whole-file check
+/// gives its read snapshot back, and which the log may pass for `wal_over_limit_ms` at most before
+/// it is reported.
+pub const WAL_LIMIT_BYTES: &str = "ledger_observer.wal_limit_bytes";
+/// Since 0.12.193: how long the log may stay longer than `wal_limit_bytes`, in milliseconds,
+/// before `ledger_wal_over_limit` says so.
+pub const WAL_OVER_LIMIT_MS: &str = "ledger_observer.wal_over_limit_ms";
 /// #422 LN-WS (R1; the stop of 2026-10-26 19:12:43): the SQLite virtual-machine steps between
 /// two looks at the clock of a read that serves a Runtime request (a view page, a subscription's
 /// replay); its budget then holds inside a statement too.
@@ -160,6 +177,32 @@ const SCRUB_CHUNK_ROWS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 4_096 
 /// #422 LN-9: a pass starts at most once a minute and at least once a day.
 const SCRUB_PASS_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
     min: 60_000,
+    max: 86_400_000,
+};
+
+/// Since 0.12.193: whole-file checks lie at least an hour and at most 30 days apart.
+const SCRUB_WHOLE_FILE_CHECK_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 3_600_000,
+    max: 2_592_000_000,
+};
+
+/// Since 0.12.193: the write-ahead log is copied ten times a second at most and once a minute at
+/// least.
+const WAL_CHECKPOINT_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 100,
+    max: 60_000,
+};
+
+/// Since 0.12.193: the log's limit lies within 16 MiB and 16 GiB.
+const WAL_LIMIT_BYTES_RANGE: KeyRange = KeyRange::Integer {
+    min: 16_777_216,
+    max: 17_179_869_184,
+};
+
+/// Since 0.12.193: a log over its limit is reported after a second at the earliest and a day at
+/// the latest.
+const WAL_OVER_LIMIT_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_000,
     max: 86_400_000,
 };
 
@@ -288,6 +331,17 @@ pub struct LedgerObserverFile {
     frame_query_steps_per_second: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     frame_query_chunk_frames: Option<Value>,
+    // Interface anchor `actingd-config` revision 69 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.193 refuses a file that names one, because the section denies unknown members; a
+    // file that names none keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_whole_file_check_interval_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wal_checkpoint_interval_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wal_limit_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wal_over_limit_ms: Option<Value>,
 }
 
 /// The `buffer` member: the capture queue's tiers.
@@ -605,6 +659,35 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "LN-7c Q",
         since: "0.12.17",
     },
+    // Since 0.12.193: read when the ledger opens, as the scrub's other limits are.
+    row_since(
+        SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
+        SCRUB_WHOLE_FILE_CHECK_INTERVAL_RANGE,
+        "WAL-1227",
+        "0.12.193",
+    ),
+    row_since(
+        WAL_CHECKPOINT_INTERVAL_MS,
+        WAL_CHECKPOINT_INTERVAL_RANGE,
+        "WAL-1227",
+        "0.12.193",
+    ),
+    KeyRow {
+        name: KeyName::Exact(WAL_LIMIT_BYTES),
+        file_path: FilePath::Key,
+        value_type: ValueType::Integer,
+        range: WAL_LIMIT_BYTES_RANGE,
+        default: DefaultSource::File,
+        settable: AT_OPEN,
+        reader: "WAL-1227",
+        since: "0.12.193",
+    },
+    row_since(
+        WAL_OVER_LIMIT_MS,
+        WAL_OVER_LIMIT_RANGE,
+        "WAL-1227",
+        "0.12.193",
+    ),
 ];
 
 /// A milliseconds key read when the ledger opens, with the release that added its row.
@@ -685,6 +768,14 @@ pub struct LedgerObserverConfig {
     pub frame_query_steps_per_second: u64,
     /// #422 LN-7c Q: the live frames of one statement L of the frame cleaner.
     pub frame_query_chunk_frames: u64,
+    /// Since 0.12.193: the least time between two whole-file checks of the scrub.
+    pub scrub_whole_file_check_interval_ms: u64,
+    /// Since 0.12.193: the time from one background copy of the write-ahead log to the next.
+    pub wal_checkpoint_interval_ms: u64,
+    /// Since 0.12.193: the write-ahead log's limit.
+    pub wal_limit_bytes: u64,
+    /// Since 0.12.193: how long the log may stay over its limit before it is reported.
+    pub wal_over_limit_ms: u64,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -856,6 +947,11 @@ impl LedgerObserverConfig {
             history_scan_rows: reader.count(HISTORY_SCAN_ROWS)?,
             frame_query_steps_per_second: reader.count(FRAME_QUERY_STEPS_PER_SECOND)?,
             frame_query_chunk_frames: reader.count(FRAME_QUERY_CHUNK_FRAMES)?,
+            scrub_whole_file_check_interval_ms: reader
+                .duration(SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS)?,
+            wal_checkpoint_interval_ms: reader.duration(WAL_CHECKPOINT_INTERVAL_MS)?,
+            wal_limit_bytes: reader.count(WAL_LIMIT_BYTES)?,
+            wal_over_limit_ms: reader.duration(WAL_OVER_LIMIT_MS)?,
         })
     }
 }
