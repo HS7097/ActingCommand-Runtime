@@ -1381,9 +1381,25 @@ impl ContainedRunControl {
         if self.is_host_package() {
             return None;
         }
-        let entry = self.run_entry();
         self.run_book
-            .take(entry.checked && !entry.started, !self.policy_dispatch())
+            .take(self.failed_at_entry(), !self.policy_dispatch())
+    }
+
+    /// Workflow #522 BOOK-B4b-4a (`contracts/resource-readings.md`, "Bookings", *Stopping*): the
+    /// instance's alias and the run's identifier's text, for a run that ends without its terminal once
+    /// its own package's run began and did not end at its entry: answered once. `None` for one that has its
+    /// terminal, for a run the host starts itself, which stops nothing, and for one that noted no package.
+    pub(super) fn end_book_without_terminal(&self) -> Option<(String, Option<String>)> {
+        if self.is_host_package() || !self.package_began() || self.failed_at_entry() {
+            return None;
+        }
+        self.run_book.end_without_terminal()
+    }
+
+    /// Whether the run checked its entry and its main package never started.
+    fn failed_at_entry(&self) -> bool {
+        let entry = self.run_entry();
+        entry.checked && !entry.started
     }
 
     /// Workflow #429 R-6 (register §1.302) and R-6b2 (§1.314 R6B-1, §1.316): who started a run
@@ -5833,6 +5849,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// LINEAR-AGAIN: a round of `again` that did not take, a row of the task diagnostic on the
     /// frame captured last, the one the block's page passed on.
     fn record_again_round(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        // Workflow #522 BOOK-B4b-4a: no layer goes again, so the round is the run's own.
+        self.control.run_book().note_went_again();
         self.within_run(|run| run.diagnostic_again_round(outcome))
     }
 
@@ -7499,6 +7517,12 @@ impl RuntimeContainedTask<'_> {
         }
     }
 
+    /// Workflow #522 BOOK-B4b-4a: whether the traces recorded now are of the run's own package: its run
+    /// began, and no interrupt layer runs.
+    fn in_own_package(&self) -> bool {
+        self.control.package_began() && !self.interrupt_layer
+    }
+
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
     /// starts with: its runner and the way it reaches the device, when it is an external step of
     /// the run's own package (its run began, and no interrupt layer runs); `None` for every other
@@ -8687,6 +8711,12 @@ impl RuntimeContainedTask<'_> {
                 self.control
                     .run_book()
                     .note_step_started(&operation_label, self.reading_frames.len());
+                // Workflow #522 BOOK-B4b-4a: one more attempt of a step keeps the step's index.
+                if self.in_own_package() {
+                    self.control
+                        .run_book()
+                        .note_attempt(step_index, &operation_label);
+                }
                 // Since 0.12.181 (the coordinator's ruling of 12-19): a step (each attempt of one
                 // too) starts with no committed input of its own, so a step that sends none names
                 // no earlier step's span.
@@ -8865,6 +8895,15 @@ impl RuntimeContainedTask<'_> {
                 self.control
                     .run_book()
                     .note_effect(&operation_label, self.reading_frames.len());
+                // Workflow #522 BOOK-B4b-4a: the frame captured last was taken before the press.
+                if self.in_own_package() {
+                    let before = self
+                        .last_frame_captured_at
+                        .and_then(|captured_at| reading_unix_ms(captured_at).ok());
+                    self.control
+                        .run_book()
+                        .note_press(before.unwrap_or_default());
+                }
                 let action_id =
                     contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
                 let identity = task_timing::BoundaryIdentity {
@@ -9142,6 +9181,8 @@ impl RuntimeContainedTask<'_> {
                 };
                 self.adjustment_confirmations
                     .push((captured_at, frame_id, step_sequence));
+                // Workflow #522 BOOK-B4b-4a: the attempt it ends was confirmed.
+                self.control.run_book().note_adjusted(&operation_label);
                 Ok(())
             }
             // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): an operation a
@@ -12307,7 +12348,17 @@ impl HostShared {
         // books: its instance, its package's bookings and the keys its adjustments change; a
         // package that books nothing notes nothing while books are not in use.
         // BOOK-B4b-1: and what of the turns it was told to make its bookings count, and its content.
-        self.note_book_package(&control, instance_alias, &prepared, one_turn);
+        self.note_book_package(
+            &control,
+            instance_alias,
+            run_id.transport(),
+            &prepared,
+            one_turn,
+        );
+        // Workflow #522 BOOK-B4b-4a: the book is written beside the run's terminal. From here on every way
+        // out of this function that wrote none (each return below, one added later, a panic) ends the
+        // rows in force of the run's instance as this value drops.
+        let _book = super::resource_book::BookUntilTerminal::of(self, Arc::clone(&control));
         let mut runtime = RuntimeContainedTask {
             host: self,
             request,
@@ -12872,6 +12923,8 @@ impl HostShared {
             {
                 return refused;
             }
+            // Workflow #522 BOOK-B4b-4a: nothing for a run whose terminal was written, failed or not.
+            self.stop_book_of_unended_run(control.request_id);
             match end {
                 TerminalStepEnd::FailedRun => self.cleanup_composite_failure_with_run_links(
                     request,
@@ -16078,6 +16131,8 @@ impl HostShared {
             self.synchronize_fact_store_under_gate()
                 .map_err(RequestFailure::poison_without_terminal)?;
             drop(gate);
+            // Workflow #522 BOOK-B4b-4a: the run has its terminal and its book is written beside it.
+            self.note_run_terminal(request.request_id());
             for event in &appended {
                 self.observe_pipeline_event(event)
                     .map_err(RequestFailure::poison_without_terminal)?;

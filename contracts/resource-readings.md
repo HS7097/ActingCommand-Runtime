@@ -763,6 +763,29 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   nor that a page graph goes round by itself with no cap declared. **A package that chooses how many at
   once by a reading or by what its page shows declares no `resource_bookings`**, and one that goes
   round books per confirmation, never per run.
+- **Not confirmed** (Workflow #522 BOOK-B4b-4a, since 0.12.198). A press may take effect though its page
+  did not come in time. What it took is then in no confirmation, so where a run that succeeded went on
+  from such a press its turns are not counted, and it ends the row `turns_uncounted` ("Stopping" below).
+  It went on from one when
+
+  - it tried a step again (`retryable`) after an attempt that had pressed, whether or not a later attempt
+    was confirmed. An attempt that pressed nothing (its guard refused) is none, nor is one whose page came
+    late, before another press;
+  - it left a step with no confirmation of its operation, where a booking counts that operation or an
+    adjustment reads the amount it moved; or
+  - a round of `again` did not take.
+
+  Which keys: one booked per confirmation, or adjusted by the amount shown, when the press was of that
+  operation; one booked per run when it was of any operation of the package, since the declaration does
+  not say which one changes the key; after such a round of `again`, every key the package books or adjusts
+  by the amount shown. A key it leaves to its own reading ("Read back" below) is never one: that reading
+  is the balance, whatever was pressed before it. **A press the run ends on, on an ending page, is not one
+  either**: the run books what its package's `on_outcomes` says of that end. Each retry that pressed thus
+  costs a reading of the key.
+
+  It holds only while `scheduling.resource_book.enabled` is on for the instance, read as the run ends.
+  Off, the book is written as without this rule, and what it holds is doubted in memory
+  ([instance-fact-store.md](instance-fact-store.md), "What a row cannot be trusted for").
 - **Booking.** A run whose terminal is a success on an outcome every booking of the key lists books
   its changes in the order they were confirmed (a booking of the run at the run's end) on the row
   in force that rests on the record the key held before the run. A run counts once even with no
@@ -871,7 +894,11 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   run ends every row in force of a key it does not book. A run that succeeded on an outcome each
   booking of the key lists, but made turns one of them does not count ("Counting" above), ends that
   row `turns_uncounted` instead, and so says the ended row its own reading of the key gets ("Opening
-  a row" above). A run of no catalog task submitted from outside (a
+  a row" above). So does one that went on from a press no page confirmed ("Not confirmed" above); there a
+  row no run had booked on, one the run would have opened itself or one the head of its chain opened, ends
+  as the run's own (`runs` 1), with what it did confirm, so that the key is not known until it is read:
+  ended with no run on it, it would say nothing, and the record it rests on would stand for what there is.
+  A run of no catalog task submitted from outside (a
   client's, the Lab's `run start`) ends every row in force of a key its package does not book
   (ruling 3). A run the Runtime starts itself (a startup package, a return home when idle or on a
   ladder, a ladder's other rungs) books nothing and stops nothing, as a layer of a scheduled run
@@ -879,6 +906,20 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   change no resource, and a change it makes all the same shows as drift at the next reading. A run
   that failed at its entry (it checked its entry and its main package never started) changes
   nothing.
+
+  A run that ends without a terminal (Workflow #522 BOOK-B4b-4a, since 0.12.198). The book is written
+  beside the run's terminal ("Writes" below), so such a run would leave every row as it was, whatever it
+  took: one whose lease is gone when its end begins, one whose failure writes none
+  ([policy-suspension.md](policy-suspension.md), "A failure without task evidence"), one whose terminal
+  the Runtime could not write, and one a panic ended. Once its own package's run had begun, unless it
+  failed at its entry, it ends **every** row in force of its instance (`run_unbooked`, by the run), since
+  nothing says which keys it changed: before its lease ends, where the run ends it itself, and else as its
+  execution is left, whichever way that is. A run the Runtime starts itself ends none, as above. It holds
+  only while `scheduling.resource_book.enabled` is on for the instance, read then; off, nothing is written
+  and what the rows hold is doubted in memory, and so it is where a panic ended the run
+  ([instance-fact-store.md](instance-fact-store.md), "What a row cannot be trusted for"). A run a stop of
+  the Runtime cut off needs none of it: the next start ends every row.
+
   The start ends every row in force of every book the store holds, its instance's device attached
   or not (`restart`, rulings 7 and 11); a client's pause of the instance (`takeover`) and every
   input no run sent on it, a client's `Input` and a Lab operation's alike (`outside_input`), end
@@ -936,10 +977,10 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   key whose row stopped after it booked as unknown, which asks for its reading
   ([instance-fact-store.md](instance-fact-store.md), "What a row says to an evaluation";
   [scheduling/README.md](scheduling/README.md), "Fact Refresh" and "Pool lines"). Everything above and
-  below is done the same whether it is on or off, but for "Read back" above, which is done only while it
-  is on. BOOK-B4b-3: the evaluator can also take a row as
-  covering the runs before it, so a run told its turns no longer costs a reading; no Runtime marks a
-  row so yet ("Pool lines" there, *A run its row covers*).
+  below is done the same whether it is on or off, but for "Read back" and "Not confirmed" above and the end
+  of a run without a terminal ("Stopping"), which are done only while it is on. BOOK-B4b-3: the evaluator
+  can also take a row as covering the runs before it, so a run told its turns no longer costs a reading;
+  no Runtime marks a row so yet ("Pool lines" there, *A run its row covers*).
 
   Shown (Workflow #522 BOOK-B5-1, since 0.12.192; `runtime-client` revision 39; the coordinator's
   rulings of 12-26 on B5): a view of the application's pools that asks for it says beside each reading
@@ -970,10 +1011,11 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   round's ruling 14).
 - **Cost.** Until a book is in the store or a package that books is prepared, nothing of a book is
   noted, read or written; a scheduled run of a package that leaves a key to its own reading brings books
-  into use too, where the instance's switch is on ("Read back" above), which is read for such a package
-  alone. A run of a package that books nothing on an instance that holds no book
-  reads that it holds none and nothing more, but when it read a key itself it may have changed
-  after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
+  into use too, where the instance's switch is on ("Read back" above). The switch is read for such a
+  package, and (Workflow #522 BOOK-B4b-4a) at the end of a run that went on from a press no page confirmed
+  and of one without a terminal, for no other run. A run of a package that books nothing on an instance
+  that holds no book reads that it holds none and nothing more, but when it read a key itself it may have
+  changed after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
   still writes nothing. A scheduled run whose catalog task changes a key its package does not book
   reads, in memory, whether it hands the key on ("In a chain" above) and, when it does, goes on as a
   run that books. Once books are in use, and for a run whose package books, a scheduled run's
@@ -1027,7 +1069,9 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   run could not be counted, the expectation is unknown and nothing is compared; nor is it known
   (Workflow #522 BOOK-B4b-1) when turns a booking of the key does not count ("Counting" above) may
   have been made by the reading's frame: a booking of the run, or one whose operation was confirmed on
-  or before it. A key that no
+  or before it; nor (Workflow #522 BOOK-B4b-4a) when a press no page confirmed may have changed the key by
+  then ("Not confirmed" above): the reading's frame is a later one than the last before the first such
+  press. A key that no
   `ledger_fact` pool which regenerates reads must read exactly `V + d_1 + … + d_n`.
 - **A regenerating key** (the coordinator's rulings of 12-20 on B3, rulings 22 and 28; wide rather
   than a false drift): a key whose regenerating pools all have one rule (`amount` every `per_ms`)
@@ -1081,17 +1125,34 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   on the row and from the reading's own (from every content of the key when who booked on the row is
   not known). It is kept in memory alone: a start knows none, a package whose content changed is
   another content, and a write of the book the store refused proves nothing and still takes back.
-  Nothing reads it: no evaluation, admission or view differs by it. The content of a chain's
-  head that only handed the key on ("In a chain" above) books nothing and is not among those proved:
-  before a Runtime marks a row as covering the runs before it ([scheduling/README.md](scheduling/README.md),
-  "Pool lines", *A run its row covers*), that content must be proved with the others. A run that read a
-  key back ("Read back" above) booked no change, so its content is never proved by its row and has nothing
-  to be proved of: that row's base is the run's own real reading, taken after its last press. A Runtime
-  that marks rows exempts that content, whoever books on the row after it: a row no other run booked on
-  since needs no proof at all, and one that packages which book went on with needs every other content on
-  it proved, never that one, or it could never be marked. What is kept in memory says of both that they
-  booked no change, the run that read back and one that books and changed nothing, which is not exempt:
-  the Runtime that marks rows must first tell the two apart.
+  Nothing reads it: no evaluation, admission or view differs by it.
+
+  The content of a chain's head that only handed the key on ("In a chain" above) is kept with the row it
+  opened or left, and proved and taken back with the others (Workflow #522 BOOK-B4b-4a, since 0.12.198):
+  that it took nothing is shown by a match alone, and a head whose package changed is another content, not
+  covered by what its step or the head before it proved. It booked no change to measure a range by (below),
+  so the smallest change any run booked on the row stands for it, and where none did it is not proved. A
+  row a run opened on a reading of its own holds no head from before that reading.
+
+  What else is kept of a key's latest row (Workflow #522 BOOK-B4b-4a), for a Runtime that will mark a row
+  as covering the runs before it ([scheduling/README.md](scheduling/README.md), "Pool lines", *A run its row
+  covers*); none marks one yet:
+  - *the content that opened it by reading the key back* ("Read back" above). It is said at that run's end,
+    never read off the row: a run that books and confirmed nothing leaves the very same one, its base taken
+    before what it did. Such a run booked no change, so its content is never proved by its row and has
+    nothing to be proved of: that row's base is the run's own real reading, taken after its last press. A
+    Runtime that marks rows exempts that content, whoever books on the row after it: a row no other run
+    booked on since needs no proof at all, and one that packages which book went on with needs every other
+    content on it proved, never that one, or it could never be marked. A run that books and changed nothing
+    is not exempt;
+  - *the latest run that booked on it*, and whether it booked a change;
+  - *whether a package on it has a select step*, a head's included. How many at once such a step chooses may
+    follow what its page shows, or a shared table that is no part of the package's content;
+  - *the catalog in force* at the end of every run on it, by its hash: none once two differ or one is not
+    known.
+
+  A row this memory did not see from its first run on holds a content that is not known, which is never
+  proved.
 
   A regenerating key (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12, G)
   matches anywhere in its range, so a match proves a content only where the range is narrower than the
