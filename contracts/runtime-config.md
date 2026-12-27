@@ -2709,14 +2709,18 @@ which an adb prints and ends at.
 
 Since 0.12.197, and only while the Runtime keeps a gate: with `adb_gate.server_port` 5037 it asks,
 records and answers nothing of all this. Every ten seconds it asks the gate over its channel and
-records what there is, each a `runtime.failed` record under system links whose severity is its code's:
+records what there is, each a `runtime.lifecycle_observed` record of the existing phase
+`device_state_observed` under system links whose severity is its code's; none of it is a failure of the
+Runtime's:
 
 - `adb_gate_program_refused` (warning, also a line of the daemon's log): the first refusal of a program
   for a reason, with who it was, what it asked, why it was refused and the one adb that passes. **This is
   where a person sees why another program's adb does not work any more, and its code says what lets it
   through**: use the protected adb, or, for a program that speaks to the port itself, an entry in
-  `adb_gate.allow` with the record's `program` and `actual_sha256` as they stand there. The same file
-  from another place is not said once more.
+  `adb_gate.allow`. **Who it was is read from the fact `provider.adb_gate`** (below), whose rows have
+  `program` and `sha256` just as that entry takes them: of the record a page shows the program, its
+  digest and the adb in the `forensic` profile alone; `ui`, `normal`, `lab` and `verbose` show the code,
+  the severity, the reason and the request. The same file from another place is not said once more.
 - `adb_gate_refusals_counted`: how often a program was refused by now, for one that was refused again; at
   most one record an hour for each program and reason, the twenty that grew most apart and the others
   together. An hour after its start a Runtime records each count there is, also one the Runtime before it
@@ -2734,8 +2738,9 @@ records what there is, each a `runtime.failed` record under system links whose s
 
 The gate says each thing until it is told that it is recorded, so what it did while no Runtime ran is
 recorded by the next one, as long as that gate runs. A Runtime that ends between a record and telling
-the gate so records it twice. How the gate stands is the runtime fact `provider.adb_gate`
-([runtime-fact-store.md](runtime-fact-store.md)), the block `adb_gate` of the Lab's `status`.
+the gate so records it twice. How the gate stands and which twenty programs it refused last is the
+runtime fact `provider.adb_gate` ([runtime-fact-store.md](runtime-fact-store.md)), the block `adb_gate` of
+the Lab's `status`.
 
 ## The `store_foreground` section (STORE-FG-2)
 

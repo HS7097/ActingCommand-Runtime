@@ -14,10 +14,12 @@
 //!   them; the gate is told them where they differ. So a gate that was started anew, which begins with
 //!   the configuration file's, has them within a look, and nothing has to be remembered of it.
 //! - **What it did.** Each first refusal of a program for a reason, each adb server it ended, the real
-//!   server it started or took on and the earlier gate whose place it took is one `runtime.failed`
-//!   record, severity by its code. The gate says each until it is told that it is recorded, so a Runtime
-//!   that was not there loses none of a gate that was. The first refusal is a warning, for everyone to
-//!   see: who, what it wanted, and by its code what lets it through.
+//!   server it started or took on and the earlier gate whose place it took is one
+//!   `runtime.lifecycle_observed` record of the phase `device_state_observed`, severity by its code: none
+//!   of it is a failure of the Runtime's. The gate says each until it is told that it is recorded, so a
+//!   Runtime that was not there loses none of a gate that was. The first refusal is a warning, for
+//!   everyone to see: what was wanted, why it was refused, and by its code what lets it through; who it
+//!   was a page shows in its `forensic` profile alone, and the fact below everywhere.
 //! - **What is refused again** is counted by the gate. Every [`COUNTS_MS`] each program whose count
 //!   grew is one record with the count since the gate began, the [`COUNTED_APART`] that grew most apart
 //!   and the others together. A program that runs from another place each time, told by its name and its
@@ -29,8 +31,10 @@
 //! - **A gate that does not answer**, or that has not its port or its server, for [`LASTS_MS`] is one
 //!   record too, once for as long as it lasts: that nothing is recorded then does not mean that nothing
 //!   was refused.
-//! - **How it stands** is the runtime fact [`ADB_GATE_FACT_KEY`], one row, recorded when it changes and,
-//!   for how often it refused, with the counts; `status` of the Lab shows it.
+//! - **How it stands** is the first row of the runtime fact [`ADB_GATE_FACT_KEY`], and **who was refused
+//!   last** the rows behind it, one for each program and reason, the [`NAMED_LAST`] refused last. It is
+//!   recorded when how it stands changes or somebody new is among them, and, for how often and when last
+//!   they were refused, with the counts; `status` of the Lab shows it.
 //!
 //! Nothing the gate says or does not say stops the Runtime, whose own adb does not go through it; only a
 //! failure of the ledger does, as everywhere.
@@ -41,6 +45,7 @@ use actingcommand_adb_gate_link::{
     AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, Counts, KeptGate, News, Place, Rules,
     Status, Trouble,
 };
+use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
 use actingcommand_runtime_config::adb_gate::{ALLOW, AdbGateConfig, MODE};
@@ -60,8 +65,13 @@ const COUNTS_MS: u64 = 3_600_000;
 const COUNTED_APART: usize = 20;
 /// How many programs the watch knows as said already; past them it begins anew.
 const KNOWN_PROGRAMS: usize = 1000;
+/// How many of the refused ones the fact names.
+const NAMED_LAST: usize = 20;
 
-/// The members of the fact's row that change with every refusal, which alone is no reason to record it.
+/// One row of the fact.
+type Row = BTreeMap<String, FactScalar>;
+
+/// The members of the fact's rows that change with every refusal, which alone is no reason to record it.
 const REFUSED_REQUESTS: &str = "refused_requests";
 const LAST_REFUSED_AT: &str = "last_refused_at_unix_ms";
 /// The member that says whether there is more than the row counts.
@@ -101,9 +111,11 @@ impl Stranger {
 /// observes.
 #[derive(Debug, Clone, Default)]
 struct Total {
-    /// Where the program lay the last time.
+    /// Where the program lay the last time, and what it asked.
     program: Option<PathBuf>,
+    class: Option<AdbRequestClass>,
     count: u64,
+    first_ms: u64,
     last_ms: u64,
 }
 
@@ -122,10 +134,13 @@ struct Memory {
     server: Lasting,
     /// Whose first refusal was recorded.
     said: BTreeSet<Stranger>,
-    /// Which gate `counted` is of: its process and when it began.
+    /// Which gate `counted` and `named` are of: its process and when it began.
     gate: Option<(u32, u64)>,
     /// The counts recorded last.
     counted: BTreeMap<(Stranger, bool), u64>,
+    /// Whom the fact named once already: one that is refused by turns with more than [`NAMED_LAST`]
+    /// others comes and goes there with the counts alone.
+    named: BTreeSet<Stranger>,
 }
 
 /// Something that is wrong with the gate, for as long as it is.
@@ -254,10 +269,14 @@ fn totals(counts: &Counts) -> Totals {
         };
         let who = Stranger::of(row.program.as_deref(), row.sha256.as_ref(), refusal);
         let total = totals.entry((who, row.passed)).or_default();
+        if total.count == 0 || row.first_ms < total.first_ms {
+            total.first_ms = row.first_ms;
+        }
         total.count += row.count;
         if row.last_ms >= total.last_ms {
             total.last_ms = row.last_ms;
             total.program.clone_from(&row.program);
+            total.class = row.class;
         }
     }
     totals
@@ -387,6 +406,7 @@ impl HostShared {
         if memory.gate != which {
             memory.gate = which;
             memory.counted.clear();
+            memory.named.clear();
         }
         let totals = totals(counts);
         let due_ms = *memory
@@ -397,7 +417,13 @@ impl HostShared {
             memory.next_counts_ms = Some(now_ms.saturating_add(COUNTS_MS));
             self.record_refused_again(memory, &totals)?;
         }
-        self.record_adb_gate_row(standing_row(status, &totals, counts.rest.is_some()), due)
+        let mut rows = vec![standing_row(status, &totals, counts.rest.is_some())];
+        let mut new = false;
+        for (who, total) in refused_last(&totals) {
+            rows.push(refused_row(who, total));
+            new |= memory.named.insert(who.clone());
+        }
+        self.record_adb_gate_rows(rows, due || new)
     }
 
     /// One record for each program that was refused, or let through though it does not pass, more often
@@ -454,34 +480,33 @@ impl HostShared {
             return Ok(());
         }
         self.record_adb_gate(trouble.not_standing())?;
-        let mut row = BTreeMap::from([
+        let mut row = Row::from([
             ("answers".to_owned(), FactScalar::Boolean(false)),
             ("server_port".to_owned(), integer(u64::from(server_port))),
         ]);
         put_place(&mut row, "stand", &Place::Trouble(trouble.clone()));
-        self.record_adb_gate_row(row, false)
+        self.record_adb_gate_rows(vec![row], false)
     }
 
-    /// One `runtime.failed` record of `outcome`, whose category is its severity; a warning is a line of
-    /// the daemon's log too.
+    /// One `runtime.lifecycle_observed` record of `outcome`, whose category is its severity, in the phase
+    /// `device_state_observed`, which takes any outcome; it names no instance. A warning is a line of the
+    /// daemon's log too. It is no `runtime.failed`: most of these are no failure, and one of those without
+    /// an instance ends every fact that lists that type in its `invalidate_on`.
     fn record_adb_gate(&self, outcome: Outcome) -> RuntimeHostResult<()> {
         if outcome.category() > Category::Info {
             self.fatal.report_warning(&outcome);
         }
-        let at = HostLocation::RecordAdbGate;
         let recorded = self.events.system_links().and_then(|links| {
             self.append_event_raw(
                 // The envelope derives the record's severity from the outcome's category.
-                EventSeverity::Warning,
+                EventSeverity::Info,
                 EventSource::Runtime,
                 OriginModule::Runtime,
                 EventActor::Runtime,
                 links,
-                RuntimePayloadDraft::failed(
-                    DiagnosticCode::RuntimeDiagnostic,
-                    EffectDisposition::NotPerformed,
-                    outcome,
-                    DiagnosticDetailDraft::new("adb_gate", at, "adb_gate", at.as_str()),
+                RuntimePayloadDraft::lifecycle_observed(
+                    self.owner_epoch,
+                    RuntimeLifecyclePhase::DeviceStateObserved { outcome },
                     AuditInput::new(),
                 ),
             )
@@ -489,33 +514,28 @@ impl HostShared {
         self.unless_fatal(recorded.map(|_| ()))
     }
 
-    /// Records `row` as how the gate stands where it says something else than the one before; how often
-    /// it refused alone counts only when `counts` are due.
-    fn record_adb_gate_row(
-        &self,
-        row: BTreeMap<String, FactScalar>,
-        counts: bool,
-    ) -> RuntimeHostResult<()> {
+    /// Records `rows`, how the gate stands and who was refused last, where they say something else than
+    /// the ones before. Whom they name and how often anybody was refused alone counts only `now`.
+    fn record_adb_gate_rows(&self, rows: Vec<Row>, now: bool) -> RuntimeHostResult<()> {
         let stored = lock(&self.runtime_facts, HostLocation::RecordAdbGate)?
             .get(&RuntimeFactScope::Runtime, ADB_GATE_FACT_KEY)
             .cloned();
-        let without_counts = |row: &BTreeMap<String, FactScalar>| {
-            let mut row = row.clone();
+        let stands = |rows: &[Row]| {
+            let mut row = rows.first().cloned().unwrap_or_default();
             row.remove(REFUSED_REQUESTS);
             row.remove(LAST_REFUSED_AT);
             row
         };
         let same = stored.as_ref().is_some_and(|record| match &record.value {
-            FactValue::RecordList(rows) => {
-                matches!(rows.as_slice(), [before] if *before == row
-                    || (!counts && without_counts(before) == without_counts(&row)))
+            FactValue::RecordList(before) => {
+                *before == rows || (!now && stands(before) == stands(&rows))
             }
             _ => false,
         });
         if same {
             return Ok(());
         }
-        self.record_adb_gate_fact(vec![row], stored.map(|record| record.observed_at_unix_ms))
+        self.record_adb_gate_fact(rows, stored.map(|record| record.observed_at_unix_ms))
     }
 
     /// What an earlier start recorded of a gate is recorded empty where the Runtime keeps none.
@@ -534,7 +554,7 @@ impl HostShared {
     /// Records `rows`, observed now and after the record before it.
     fn record_adb_gate_fact(
         &self,
-        rows: Vec<BTreeMap<String, FactScalar>>,
+        rows: Vec<Row>,
         before_unix_ms: Option<u64>,
     ) -> RuntimeHostResult<()> {
         let now = self.runtime_clock_sample()?.unix_ms;
@@ -576,7 +596,7 @@ fn integer(number: u64) -> FactScalar {
 }
 
 /// Writes who has a place of the gate's, in the words of the gate's own answer.
-fn put_place(row: &mut BTreeMap<String, FactScalar>, name: &str, place: &Place) {
+fn put_place(row: &mut Row, name: &str, place: &Place) {
     let mut process = None;
     let is = match place {
         Place::Pending => "pending",
@@ -599,13 +619,49 @@ fn put_place(row: &mut BTreeMap<String, FactScalar>, name: &str, place: &Place) 
     }
 }
 
-/// The fact's row of a gate that answers (`contracts/runtime-fact-store.md`, `provider.adb_gate`);
+/// The [`NAMED_LAST`] that were refused last, the last one first.
+fn refused_last(totals: &Totals) -> Vec<(&Stranger, &Total)> {
+    let mut refused = totals
+        .iter()
+        .filter(|((_, passed), _)| !passed)
+        .map(|((who, _), total)| (who, total))
+        .collect::<Vec<_>>();
+    refused.sort_by_key(|(_, total)| std::cmp::Reverse(total.last_ms));
+    refused.truncate(NAMED_LAST);
+    refused
+}
+
+/// The fact's row of one that was refused (`contracts/runtime-fact-store.md`, `provider.adb_gate`):
+/// `program` and `sha256` as an entry of `adb_gate.allow` takes them. What nobody could tell is left out.
+fn refused_row(who: &Stranger, total: &Total) -> Row {
+    let text = |text: &str| FactScalar::String(text.to_owned());
+    let mut row = Row::from([
+        ("refusal".to_owned(), text(who.refusal.as_str())),
+        (
+            "first_refused_at_unix_ms".to_owned(),
+            FactScalar::TimestampMs(total.first_ms),
+        ),
+        (
+            LAST_REFUSED_AT.to_owned(),
+            FactScalar::TimestampMs(total.last_ms),
+        ),
+        (REFUSED_REQUESTS.to_owned(), integer(total.count)),
+    ]);
+    if let Some(program) = &total.program {
+        row.insert("program".to_owned(), text(&program.to_string_lossy()));
+    }
+    if let Some(sha256) = &who.sha256 {
+        row.insert("sha256".to_owned(), text(&format!("sha256:{sha256}")));
+    }
+    if let Some(class) = total.class {
+        row.insert("request".to_owned(), text(class.as_str()));
+    }
+    row
+}
+
+/// The fact's first row of a gate that answers (`contracts/runtime-fact-store.md`, `provider.adb_gate`);
 /// `incomplete` where it judged more than `totals` can say.
-fn standing_row(
-    status: &Status,
-    totals: &Totals,
-    incomplete: bool,
-) -> BTreeMap<String, FactScalar> {
+fn standing_row(status: &Status, totals: &Totals, incomplete: bool) -> Row {
     let refused = totals
         .iter()
         .filter(|((_, passed), _)| !passed)
@@ -618,7 +674,7 @@ fn standing_row(
         .collect::<BTreeSet<_>>()
         .len();
     let requests = refused.iter().map(|(_, total)| total.count).sum::<u64>();
-    let mut row = BTreeMap::from([
+    let mut row = Row::from([
         ("answers".to_owned(), FactScalar::Boolean(true)),
         (
             "server_port".to_owned(),
@@ -670,10 +726,9 @@ impl RuntimeHost {
             .adb_gate_tick()
     }
 
-    /// Test only: how the gate stands as the store holds it; `None` without a record.
-    pub(crate) fn adb_gate_rows_for_test(
-        &self,
-    ) -> RuntimeHostResult<Option<Vec<BTreeMap<String, FactScalar>>>> {
+    /// Test only: how the gate stands and who was refused last as the store holds it; `None` without a
+    /// record.
+    pub(crate) fn adb_gate_rows_for_test(&self) -> RuntimeHostResult<Option<Vec<Row>>> {
         let shared = self.shared_ref(HostLocation::RecordAdbGate)?;
         let facts = lock(&shared.runtime_facts, HostLocation::RecordAdbGate)?;
         Ok(facts
