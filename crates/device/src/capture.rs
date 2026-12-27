@@ -286,11 +286,11 @@ pub struct CaptureFloor {
 }
 
 /// Workflow #515 S2a: how old, when a capture asks for it, the latest frame of a stream backend
-/// may be where no input bounds it. The place of the number alone: nothing reads it yet. scrcpy
-/// goes on delivering its latest frame whatever its age (a still screen sends none, so its latest
-/// frame is the screen as it is), and a snapshot backend's frame is never older than the call. The
-/// handset's stream is the one to hold it, in its own `capture_fresh`, and beside a floor as well
-/// as without one: `after` is the last input's completion however long ago that was, so an old
+/// may be where no input bounds it. scrcpy goes on delivering its latest frame whatever its age (a
+/// still screen sends none, so its latest frame is the screen as it is), and a snapshot backend's
+/// frame is never older than the call. The handset's stream (S2c, [`inputbridge::stream`], wired
+/// into no backend yet) is the one to hold it, in its own `capture_fresh`, and beside a floor as
+/// well as without one: `after` is the last input's completion however long ago that was, so an old
 /// one bounds no frame's age.
 pub const STREAM_FRAME_MAX_AGE: Duration = Duration::from_secs(1);
 

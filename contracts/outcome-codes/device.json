@@ -1107,6 +1107,46 @@
       "since": "0.12.170",
       "description": "Start the selected Android launcher component for the specified user and check both command output streams for an activity manager error."
     },
+    "capture_acipb_stream_close": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "End the ADB child of an ACIPB frame stream and confirm that it and the readers of its output ended."
+    },
+    "capture_acipb_stream_first_frame": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Wait for the first whole frame of an ACIPB frame stream just started."
+    },
+    "capture_acipb_stream_fresh_wait": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Wait for a frame of a running ACIPB frame stream taken after the last input and new enough for the capture."
+    },
+    "capture_acipb_stream_read": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Read the frames of a running ACIPB frame stream from the output of its ADB child."
+    },
+    "capture_acipb_stream_start": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Start the ADB child of an ACIPB frame stream and the threads that read and watch it."
+    },
     "capture_frame_layout": {
       "owner": "device",
       "layer": "device",

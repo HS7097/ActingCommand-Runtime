@@ -105,7 +105,7 @@ struct HandshakeRead {
 /// The error of an ACIPB operation `what` that failed with `problem` on the handset `label`: a
 /// fixed text naming the cause, never a text of the phone; what of a child could not be confirmed
 /// merged in.
-fn acipb_error(
+pub(super) fn acipb_error(
     what: &str,
     failure: AcipbFailure,
     unconfirmed: Option<Box<DeviceError>>,
@@ -176,6 +176,7 @@ const fn command_word(command: InputBridgeCommand) -> &'static str {
         InputBridgeCommand::Session => "session",
         InputBridgeCommand::DisplayStatus => "display_status",
         InputBridgeCommand::OneFrame => "one_frame",
+        InputBridgeCommand::Stream { .. } => "stream",
     }
 }
 
@@ -754,7 +755,7 @@ pub fn acipb_frame_geometry(
 impl AcipbCaptureBackend {
     /// The error of a frame whose bytes are no frame, `failure` its cause: a frame of no usable
     /// layout (`capture_frame_invalid`).
-    fn frame_error(failure: AcipbFailure) -> DeviceError {
+    pub(super) fn frame_error(failure: AcipbFailure) -> DeviceError {
         acipb_error("frame", failure, None).with_diagnostic(
             DeviceErrorCategory::FrameLayout,
             crate::codes::DeviceStage::CaptureFrameLayout.location(),

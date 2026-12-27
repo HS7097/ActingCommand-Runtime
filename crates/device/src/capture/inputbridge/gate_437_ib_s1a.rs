@@ -33,6 +33,9 @@ mod gate_515_acipb_keep;
 // Workflow #515 S2b: the gate of the phone's clock (exec gate map row "#515 S2b"), on this gate's
 // scripted adb.
 mod gate_515_s2b;
+// Workflow #515 S2c: the gate of the stream of frames (exec gate map row "#515 S2c"), on a scripted
+// adb and scripted threads of its own.
+mod gate_515_s2c;
 
 use super::answer::{
     InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeCapabilities,

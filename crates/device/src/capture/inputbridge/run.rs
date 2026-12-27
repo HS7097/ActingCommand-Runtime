@@ -325,7 +325,7 @@ fn is_exit_marker(line: &[u8]) -> bool {
 }
 
 /// The resource error of streams that did not end after their child did, or was ended.
-fn unconfirmed_readers() -> DeviceError {
+pub(super) fn unconfirmed_readers() -> DeviceError {
     DeviceError::fatal("inputbridge output reader remains open at close deadline")
         .with_resource_close_cause(
             DeviceResourceKind::PipeReader,

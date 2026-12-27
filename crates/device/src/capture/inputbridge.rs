@@ -4,8 +4,8 @@
 //! what an Android handset's touch and frames through its InputBridge module are built from
 //! (Workflow #515 ACIPB-WIRE wires it in: [`acipb`]).
 //!
-//! - **The closed command set** ([`command`]): the six commands the Runtime may send, each with
-//!   its adb arguments. No other InputBridge command line can be built.
+//! - **The closed command set** ([`command`]): the seven commands the Runtime may send (six before
+//!   Workflow #515 S2c), each with its adb arguments. No other InputBridge command line can be built.
 //! - **The runner** ([`run`]): one adb child per command, started through a launcher
 //!   ([`InputBridgeLauncher`]: the system's processes, or a test's scripted ones), after the iOS
 //!   handset's `acib` runner. A one-shot command has its standard input from nowhere and its
@@ -88,6 +88,11 @@
 //! Workflow #515 S2b (since 0.12.193): the phone's own time that the touch's answers carry is kept
 //! ([`clock`]), one clock for each application ([`InputBridgeSource::with_clock`]), so that a later
 //! slice can tell when a frame was taken on the host's clock. Nothing reads it yet.
+//!
+//! Workflow #515 S2c (since 0.12.193): the frames as one stream instead of one command each
+//! ([`stream`]): the seventh command of the set, its frames read as they come ([`frame`]), and a
+//! capture given only a frame taken after its floor, told by [`clock`]. Wired into no backend yet:
+//! the capture `acipb` still takes each frame by its own command.
 
 pub mod acipb;
 pub mod answer;
@@ -98,6 +103,7 @@ pub mod command;
 pub mod frame;
 pub mod gesture;
 pub mod run;
+pub mod stream;
 
 // Workflow #515 ACIPB-T4: the device crate's gate of this slice (exec gate map row "#515
 // ACIPB-T4").
