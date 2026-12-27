@@ -51,9 +51,9 @@
 //!   (`config_swap::BindingsSwap`), and the step names it (`bindings_swap`). The checks stay three
 //!   (ruling 50: with the binding file swapped first, the three passing say it is in place too). A
 //!   refused apply puts both back, the configuration first ([`refused_apply`]). Fix round 1 (ruling
-//!   62): a binding file another hand replaced is left as it is and the configuration put back all
-//!   the same; a configuration another hand replaced leaves both as they are; either ends refused,
-//!   its answer listing both files as they are now (`files`) and naming the undo (`next`). Every
+//!   62): a file another hand replaced is left as it is, and the answer lists both files as they are
+//!   now (`files`); hot slice 5 fix round 1: what that file has of the instance says where the other
+//!   one goes ([`fitted`]), and two files that do not agree never end the operation. Every
 //!   stop resumes and undoes as above: between the two swaps `op resume` swaps the configuration in
 //!   and sends the apply, `undo` puts the binding file back. The checks also read the handset's
 //!   link (`device.link` of the fact snapshot, `super::runtime::config_seen`); `unwatched`, which
@@ -113,7 +113,7 @@
 //!   instance or its phone is not free now never restarts it: the answer says who has the phone and until
 //!   when ([`waits_for`]).
 
-use super::config_swap::{self, BY_HAND, Candidate};
+use super::config_swap::{self, BY_HAND, Candidate, PAIR, PairSaid};
 use super::deploy::StepEnd;
 use super::files;
 use super::hold::OwnRelease;
@@ -122,15 +122,17 @@ use super::journal::{Journal, Operation, PlannedStep, StepKind, StepState};
 use super::manifest::{self, Half};
 use super::plan::{self, Loaded};
 use super::postcheck::INSTRUCTIONS;
-use super::runtime::{ChangeFailed, ConfigSeen, PauseFailed};
+use super::runtime::{ChangeFailed, ConfigSeen, PauseFailed, RuntimeSeen};
 use super::state::{KindLocation, Paths};
 use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     BACKEND_MEMBERS, DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange,
-    InstanceChangeKind, SchedulingResumeSelfCheck, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+    InstanceChangeKind, SchedulingPauseReason, SchedulingResumeSelfCheck,
+    TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
+use actingcommand_lab_ops::devices::AliasRow;
 use actingcommand_lab_ops::takeover::{HANDBACK, TakeoverId};
 use actingcommand_runtime_client::ClientCode;
 use serde::Deserialize;
@@ -219,6 +221,13 @@ const RUNNING_OUT_NOTE: &str = "a battle runs out after its takeover was handed 
 const FENCED_NOTE: &str = "a close of these applications' session is not confirmed, which keeps the phone: \
                            a self-check of theirs that passes ends that; then run the command again. The \
                            configuration was not changed and the Runtime was not restarted";
+const CHANGED_WAIT_NOTE: &str = "these applications have the phone now. Both files have the change \
+                                 already, so there is nothing to run again: the Runtime takes it at its \
+                                 next start; restart it only once they are free";
+/// Workflow #513 hot slice 5 fix round 1: the members of an addition's record that name its device group
+/// and the applications given that group with it (`super::instance_add`).
+const DEVICE_GROUP: &str = "device_group";
+const GROUPED: &str = "grouped";
 /// Workflow #513 hot slice 1 fix round 1 (the coordinator's ruling): the member of an answer, beside
 /// `next`, that holds the way back to the instructions an applied file dropped, for who wants their
 /// old values: `config set` of them ([`set_again`]) and what it says of itself. `next` names only what
@@ -787,18 +796,16 @@ fn ended_by_hand(
     notes: &mut Vec<Outcome>,
 ) -> Result<StepEnd, Outcome> {
     let back = files_back(operation, intent, None)?;
-    let mut members = super::deploy::hand_back_own_at(operation, state_root, notes, true)?;
+    let members = super::deploy::hand_back_own_at(operation, state_root, notes, true)?;
     evidence[PUT_BACK] = Value::Bool(back.replaced.is_empty());
     if back.by_hand {
         evidence[BY_HAND] = Value::Bool(true);
     }
-    let refusal = if back.replaced.is_empty() {
-        changed
-    } else {
-        naming_replaced(operation, intent, changed, back.replaced, &mut members)?
-    };
+    if !back.replaced.is_empty() {
+        return end_replaced(operation, n, intent, evidence, changed, None, back, members);
+    }
     operation.close_with_end(n, evidence);
-    Ok(StepEnd::Ends(refusal, members))
+    Ok(StepEnd::Ends(changed, members))
 }
 
 /// Workflow #513 hot slice 1 fix round 1: what became of the files of an apply that took no effect
@@ -809,22 +816,62 @@ struct FilesBack {
     replaced: Vec<Outcome>,
     /// Whether another hand had put one of them back already ([`BY_HAND`]).
     by_hand: bool,
+    /// Hot slice 5 fix round 1: of a handset's two files, one of which another hand replaced: how the
+    /// two stand now, and what each has of the instance ([`fitted`]).
+    stands: Option<(Stands, PairSaid)>,
+}
+
+/// Workflow #513 hot slice 5 fix round 1 (`contracts/install-cli.md`, "The applications of one phone"):
+/// how the configuration and the private binding file stand once an apply took no effect and another
+/// hand's file is left in place of one of them, judged by what the two files have of the instance,
+/// whoever wrote them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// Neither file has the change: as far as the instance goes, both are as before the command.
+    Before,
+    /// Both files have it, though the Runtime runs without it: its next start takes them.
+    Changed,
+    /// The configuration has no such handset, and the binding file a row of it, the only one of its
+    /// phone, which a start only notes.
+    RowLeft,
+    /// The two do not agree, or one of them cannot be read: only a person can say which is right.
+    Apart,
+}
+
+const BEFORE_NOTE: &str = "another hand replaced one of the two files meanwhile; the other one was put \
+                           back to go with it, so neither has this change";
+const CHANGED_NOTE: &str = "another hand replaced one of the two files meanwhile, with one that has this \
+                            change already; the other one was left to go with it. So both files have the \
+                            change, though the Runtime refused it: it runs as before until its next \
+                            start, which takes it. There is nothing to run again and nothing to undo";
+const ROW_LEFT_NOTE: &str = "another hand replaced the binding file meanwhile, which keeps a row of this \
+                             application the configuration has no handset for: the only one of its \
+                             phone, so a start notes it and binds nothing by it";
+
+impl Stands {
+    /// What `said` means of an operation that takes its instance out (`remove`) or puts it in.
+    fn of(said: PairSaid, remove: bool) -> Self {
+        match said.agreed() {
+            Some(has) if has != remove => Self::Changed,
+            Some(_) => Self::Before,
+            None if said.row_left() => Self::RowLeft,
+            None => Self::Apart,
+        }
+    }
 }
 
 /// The files of an apply that took no effect put back, each recorded undone (rulings 37, 51 and 62):
-/// the configuration's first, then an Android handset's binding file ([`ApplyIntent::swaps`]). One
-/// another hand replaced since its swap is left as it is, and a configuration so replaced leaves
-/// both; a swap recorded undone by an earlier run is not put back again. One that cannot be put back
-/// is the caller's failure, caused by `refused` too, the Runtime's refusal, when there is one. Hot
-/// slice 5: a removal's in its own order ([`ApplyIntent::put_back_order`]), and either of its files
-/// replaced by another hand leaves both: the configuration put back beside a binding file that hand
-/// wrote from the one without the row would hold a handset that file does not bind.
+/// the configuration's first, then an Android handset's binding file, hot slice 5: a removal's in its
+/// own order ([`ApplyIntent::put_back_order`]). A swap recorded undone by an earlier run is not put back
+/// again. One that cannot be put back is the caller's failure, caused by `refused` too, the Runtime's
+/// refusal, when there is one. A file another hand replaced since its swap is left as it is; hot slice 5
+/// fix round 1: of a handset's two files, the other one is then put where it goes with that file
+/// ([`fitted`]).
 fn files_back(
     operation: &mut Operation<'_>,
     intent: &ApplyIntent,
     refused: Option<&Outcome>,
 ) -> Result<FilesBack, Outcome> {
-    let host = operation.host();
     let swaps = intent.put_back_order();
     let mut replaced = Vec::new();
     for &swap in &swaps {
@@ -832,35 +879,17 @@ fn files_back(
             replaced.push((swap, found));
         }
     }
-    // Fix round 1 (ruling 62): a configuration another hand replaced keeps both files as they are;
-    // otherwise each swap still the operation's own is put back, the configuration's first.
-    // Hot slice 5: a removal keeps both once either was replaced.
-    let keep_both = replaced
-        .iter()
-        .any(|(swap, _)| intent.remove || *swap == intent.swap);
-    if !keep_both {
+    let mut stands = None;
+    if replaced.is_empty() {
         for &swap in &swaps {
-            let left = replaced.iter().any(|(other, _)| *other == swap);
-            let undone = operation
-                .journal()
-                .steps
-                .get(swap.saturating_sub(1))
-                .is_some_and(|step| step.state == StepState::Undone);
-            if left || undone {
-                continue;
-            }
-            // Workflow #513 hot slice 1: another hand put the file from before back already: that is
-            // the put-back.
-            let by_hand = config_swap::back_already(operation, swap)?;
-            if !by_hand {
-                config_swap::put_back(operation, swap).map_err(|failure| match refused {
-                    Some(refused) => failure.joined(CauseRelation::CausedBy, refused.clone()),
-                    None => failure,
-                })?;
-            }
-            operation.undone(swap, Some(config_swap::put_back_record(by_hand)))?;
-            host.after_undone(operation.id(), swap)?;
+            put_one_back(operation, swap, refused)?;
         }
+    } else if let Some(bindings) = intent.bindings_swap {
+        let own = swaps
+            .iter()
+            .copied()
+            .find(|swap| !replaced.iter().any(|(other, _)| other == swap));
+        stands = Some(fitted(operation, intent, bindings, own, refused)?);
     }
     let by_hand = swaps
         .iter()
@@ -868,35 +897,150 @@ fn files_back(
     Ok(FilesBack {
         replaced: replaced.into_iter().map(|(_, found)| found).collect(),
         by_hand,
+        stands,
     })
 }
 
-/// Rulings 37 and 62: `refusal` naming each file of `replaced` ([`FilesBack`]) as a related link; of an
-/// Android handset's operation, with both its files as they are now (`files`), and `next` naming the
-/// undo, which puts back what is still the operation's own.
-fn naming_replaced(
-    operation: &Operation<'_>,
+/// The file of the swap step `swap` of `operation` put back and recorded undone ([`files_back`]);
+/// nothing when an earlier run did.
+fn put_one_back(
+    operation: &mut Operation<'_>,
+    swap: usize,
+    refused: Option<&Outcome>,
+) -> Result<(), Outcome> {
+    let undone = operation
+        .journal()
+        .steps
+        .get(swap.saturating_sub(1))
+        .is_some_and(|step| step.state == StepState::Undone);
+    if undone {
+        return Ok(());
+    }
+    // Workflow #513 hot slice 1: another hand put the file from before back already: that is the
+    // put-back.
+    let by_hand = config_swap::back_already(operation, swap)?;
+    if !by_hand {
+        config_swap::put_back(operation, swap).map_err(|failure| match refused {
+            Some(refused) => failure.joined(CauseRelation::CausedBy, refused.clone()),
+            None => failure,
+        })?;
+    }
+    operation.undone(swap, Some(config_swap::put_back_record(by_hand)))?;
+    operation.host().after_undone(operation.id(), swap)
+}
+
+/// Workflow #513 hot slice 5 fix round 1: the two files of a handset's operation, one or both replaced by
+/// another hand since their swaps (`own`: the step of the one still the operation's, if any). That hand's
+/// file is never touched, and what it has of the instance says which version of the other goes with it:
+/// the one swapped in, which stays or is swapped in again (`config_swap::keep_own`), or the one from
+/// before, put back. One that cannot be read says nothing, and nothing is moved. An addition whose row
+/// is the only one of its phone has its configuration put back as before (ruling 62), the row then being
+/// one a start only notes. How the two stand is then read from the files themselves.
+fn fitted(
+    operation: &mut Operation<'_>,
     intent: &ApplyIntent,
+    bindings: usize,
+    own: Option<usize>,
+    refused: Option<&Outcome>,
+) -> Result<(Stands, PairSaid), Outcome> {
+    let said = PairSaid::live(operation, intent.swap, bindings, &intent.alias)?;
+    if let Some(own) = own {
+        let configuration = own == intent.swap;
+        let has = if configuration {
+            said.bound()
+        } else {
+            said.config
+        };
+        let row_alone = configuration && !intent.remove && said.row == Some(AliasRow::Alone);
+        match has {
+            Some(has) if has != intent.remove && !row_alone => {
+                config_swap::keep_own(operation, own)?;
+            }
+            Some(_) => put_one_back(operation, own, refused)?,
+            None => {}
+        }
+    }
+    let said = PairSaid::live(operation, intent.swap, bindings, &intent.alias)?;
+    Ok((Stands::of(said, intent.remove), said))
+}
+
+/// Rulings 37 and 62: the end of an apply that took no effect with a file another hand replaced left in
+/// place: `refusal` naming each such file as a related link and, of a handset's operation, both its
+/// files as they are now (`files`), nothing of the operation unfinished and no restart after it. Hot
+/// slice 5 fix round 1: `members` say how the two files stand ([`PAIR`]), and `next` names only what
+/// leaves them agreeing: of files without the change the command again, of a row left alone the undo,
+/// which then moves nothing; of files that have the change nothing: there an undo would take the two
+/// apart. Two files that do not agree keep the operation unfinished (`config_swap::stays_apart`).
+/// `refused` is the Runtime's refusal, none when none answered; one because the phone is not free says
+/// who has it all the same ([`waits_for`]).
+#[allow(clippy::too_many_arguments)]
+fn end_replaced(
+    operation: &mut Operation<'_>,
+    n: usize,
+    intent: &ApplyIntent,
+    mut evidence: Value,
     refusal: Outcome,
-    replaced: Vec<Outcome>,
-    members: &mut Map<String, Value>,
-) -> Result<Outcome, Outcome> {
-    let refusal = replaced.into_iter().fold(refusal, |refusal, found| {
+    refused: Option<&Outcome>,
+    back: FilesBack,
+    mut members: Map<String, Value>,
+) -> Result<StepEnd, Outcome> {
+    let refusal = back.replaced.into_iter().fold(refusal, |refusal, found| {
         refusal.joined(CauseRelation::Related, found)
     });
-    if intent.bindings_swap.is_none() {
-        return Ok(refusal);
-    }
+    let Some((stands, said)) = back.stands else {
+        evidence[PUT_BACK] = Value::Bool(false);
+        operation.close_with_end(n, evidence);
+        return Ok(StepEnd::Ends(refusal, members));
+    };
     let mut files = Vec::new();
     for swap in intent.swaps() {
         files.extend(config_swap::swap_files(operation, swap)?);
     }
-    next_form(
-        members,
-        "undo",
-        undo_words(operation.paths(), operation.id()),
-    );
-    Ok(refusal.files(files))
+    let refusal = refusal.files(files);
+    let note = match stands {
+        Stands::Before => BEFORE_NOTE,
+        Stands::Changed => CHANGED_NOTE,
+        Stands::RowLeft => ROW_LEFT_NOTE,
+        Stands::Apart => {
+            // Not an end: neither `put_back` is recorded, so that nothing takes the apply for settled
+            // but by its refusal.
+            if let Some(record) = evidence.as_object_mut() {
+                record.remove(PUT_BACK);
+                record.remove(BY_HAND);
+            }
+            operation.progress(n, evidence)?;
+            return Ok(config_swap::stays_apart(
+                operation,
+                refusal,
+                members,
+                &intent.alias,
+                said,
+            ));
+        }
+    };
+    let pair = said.value(&intent.alias, note);
+    evidence[PUT_BACK] = Value::Bool(false);
+    evidence[PAIR] = pair.clone();
+    members.insert(PAIR.to_owned(), pair);
+    if let Some(refused) = refused {
+        // The row left alone is an addition's file without the change; of a removal it is one with it.
+        let without = stands == Stands::Before || (stands == Stands::RowLeft && !intent.remove);
+        let again = without.then(|| again_words(operation.journal(), intent));
+        if stands == Stands::RowLeft && !intent.remove {
+            next_form(
+                &mut members,
+                "undo",
+                undo_words(operation.paths(), operation.id()),
+            );
+        } else if let Some((name, words)) = again.clone() {
+            next_form(&mut members, name, words);
+        }
+        if problem(refused) == Some(NOT_QUIET_PROBLEM) {
+            waits_for(&mut members, refused, again);
+        }
+    }
+    operation.close_with_end(n, evidence);
+    Ok(StepEnd::Ends(refusal, members))
 }
 
 /// Workflow #513 B1-4 fix round 1: the instructions the Runtime that answered `config` holds recorded
@@ -1361,12 +1505,11 @@ pub(crate) fn say_backends(
 /// Workflow #513 B1-H2 (the coordinator's rulings of 12-05, 51): an Android handset's two swaps,
 /// the configuration's first, then the binding file's ([`ApplyIntent::swaps`]); a swap recorded
 /// undone (by an earlier run stopped between the two) is not put back again. Fix round 1 (ruling
-/// 62): a binding file another hand replaced is left as it is and the configuration is put back
-/// all the same (what stays is a row of no instance in that other file, which a start only notes);
-/// a configuration another hand replaced leaves both as they are (that configuration may hold the
-/// entry the binding file binds). Either way the operation ends refused with nothing unfinished and
-/// no restart, each such file named, the refusal's `files` listing both files as they are now and
-/// `next` naming the undo. Each swap put back and recorded undone lets the host stop there
+/// 62): a file another hand replaced is left as it is, the operation ending refused with nothing
+/// unfinished and no restart, each such file named, the refusal's `files` listing both files as they
+/// are now. Hot slice 5 fix round 1: where the other file goes is judged by what that hand's file has of
+/// the instance ([`fitted`]), and two files that do not agree keep the operation unfinished
+/// ([`end_replaced`]). Each swap put back and recorded undone lets the host stop there
 /// (`Host::after_undone`, a test's crash). Workflow #513 B1-3b (the coordinator's ruling 91): a
 /// removal's file put back (or left as another hand replaced it), the pause its operation set on
 /// the target is handed back, and that alone ([`hand_back`]: another party's pause stays); its
@@ -1410,7 +1553,7 @@ fn refused_apply(
     let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
         .path(operation.paths().config())
         .joined(CauseRelation::CausedBy, refused.clone());
-    let FilesBack { replaced, by_hand } = files_back(operation, intent, Some(&refused))?;
+    let back = files_back(operation, intent, Some(&refused))?;
     // Workflow #513 B1-3b (ruling 91): then a removal's own pause handed back (Workflow #513 B1-4:
     // and a change's).
     let mut members = if intent.holds_target() {
@@ -1418,12 +1561,13 @@ fn refused_apply(
     } else {
         Map::new()
     };
-    if !replaced.is_empty() {
-        let refusal = naming_replaced(operation, intent, refusal, replaced, &mut members)?;
-        evidence[PUT_BACK] = Value::Bool(false);
-        operation.close_with_end(n, evidence);
-        return Ok(StepEnd::Ends(refusal, members));
+    if !back.replaced.is_empty() {
+        let refused = Some(&refused);
+        return end_replaced(
+            operation, n, intent, evidence, refusal, refused, back, members,
+        );
     }
+    let by_hand = back.by_hand;
     evidence[PUT_BACK] = Value::Bool(true);
     // Workflow #513 hot slice 1: the operation's own version went with the file the other hand
     // replaced, so no restart follows with it ([`restarts`]): the answer names the command again, as
@@ -1488,7 +1632,7 @@ fn refused_apply(
     // or its phone, and until when.
     if !intent.change && problem(&refused) == Some(NOT_QUIET_PROBLEM) {
         let again = again_words(operation.journal(), intent);
-        waits_for(&mut members, &refused, again);
+        waits_for(&mut members, &refused, Some(again));
     }
     Ok(StepEnd::Ends(refusal, members))
 }
@@ -1529,23 +1673,36 @@ fn in_the_way(outcome: &Outcome) -> Option<&Outcome> {
 /// `due_at_unix_ms`, each as the refusal names it, with a `note` in words. `next` names the ways on that
 /// are the caller's: the hand-back of a takeover, by its id (never of `takeover.running_out`, which
 /// nobody holds any more), the self-check that ends a fence, and `again`, the command, for once the
-/// phone is free. Whether the refusal names anyone; nothing is said otherwise.
+/// phone is free. Whether the refusal names anyone; nothing is said otherwise. Fix round 1: with no
+/// `again`, both files have the change already ([`Stands::Changed`]): who has the phone is said for the
+/// restart that takes them, and `next` names nothing.
 pub(crate) fn waits_for(
     members: &mut Map<String, Value>,
     refusal: &Outcome,
-    again: (&'static str, Value),
+    again: Option<(&'static str, Value)>,
 ) -> bool {
     let Some(refused) = in_the_way(refusal) else {
         return false;
     };
     let text = |key: &str| refused.value(key).and_then(Value::as_str);
-    let aliases = match refused.value("aliases").and_then(Value::as_array) {
-        Some(aliases) if !aliases.is_empty() => aliases.clone(),
-        _ => text("alias")
-            .map(|alias| json!(alias))
-            .into_iter()
-            .collect(),
+    let named = |outcome: &Outcome| {
+        outcome
+            .value("aliases")
+            .and_then(Value::as_array)
+            .filter(|aliases| !aliases.is_empty())
+            .cloned()
     };
+    // The hold's own refusal names every instance held so, its causes one each.
+    let aliases = named(refused)
+        .or_else(|| {
+            named(refusal).filter(|_| refused.is(SharedCode::SchedulingPauseHeldUntilDeadline))
+        })
+        .unwrap_or_else(|| {
+            text("alias")
+                .map(|alias| json!(alias))
+                .into_iter()
+                .collect()
+        });
     let Some(first) = aliases.first().cloned() else {
         return false;
     };
@@ -1553,6 +1710,7 @@ pub(crate) fn waits_for(
     let mut waiting = Map::new();
     waiting.insert("aliases".to_owned(), Value::Array(aliases));
     let note = match hold {
+        _ if again.is_none() => CHANGED_WAIT_NOTE,
         Some(TAKEOVER_RUNNING_OUT_PAUSE_REASON) => RUNNING_OUT_NOTE,
         Some(_) => HELD_NOTE,
         None if fenced(refused) => FENCED_NOTE,
@@ -1560,6 +1718,16 @@ pub(crate) fn waits_for(
     };
     if let Some(hold) = hold {
         waiting.insert("hold_reason".to_owned(), json!(hold));
+    }
+    if let Some(due) = refused.value("due_at_unix_ms") {
+        waiting.insert("due_at_unix_ms".to_owned(), due.clone());
+    }
+    waiting.insert("note".to_owned(), json!(note));
+    members.insert(WAITING_FOR.to_owned(), Value::Object(waiting));
+    let Some((name, words)) = again else {
+        return true;
+    };
+    if let Some(hold) = hold {
         if TakeoverId::parse(hold).is_some() {
             next_form(
                 members,
@@ -1570,14 +1738,62 @@ pub(crate) fn waits_for(
     } else if fenced(refused) {
         next_form(members, SELF_CHECK, json!(["emu", "selfcheck", first]));
     }
-    if let Some(due) = refused.value("due_at_unix_ms") {
-        waiting.insert("due_at_unix_ms".to_owned(), due.clone());
-    }
-    waiting.insert("note".to_owned(), json!(note));
-    members.insert(WAITING_FOR.to_owned(), Value::Object(waiting));
-    let (name, words) = again;
     next_form(members, name, words);
     true
+}
+
+/// Workflow #513 hot slice 5 fix round 1 (the coordinator's ruling): who has the phone of the addition
+/// `record` records, which also gives an application that ran there alone its group ([`GROUPED`]) and so
+/// is taken only with a restart: an application of the candidate `config`'s same device group that the
+/// running Runtime (`seen`) shows under a takeover, of either mode, or whose battle runs out after one
+/// (`super::hold::runs_out`). The refusal of `command` naming them, each with its hold and its deadline,
+/// as a hold with the reason `own` that takes no such pause gives it; `None` for any other addition, and
+/// while nobody has it.
+pub(crate) fn phone_in_use(
+    record: &Value,
+    config: &Value,
+    seen: &RuntimeSeen,
+    own: &SchedulingPauseReason,
+    command: InstallLocation,
+) -> Option<Outcome> {
+    record.get(GROUPED)?;
+    let group = record.get(DEVICE_GROUP)?;
+    let members = config
+        .get("instances")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|entry| entry.get(DEVICE_GROUP) == Some(group))
+        .filter_map(|entry| entry.get("alias")?.as_str())
+        .filter(|alias| {
+            seen.instance(alias)
+                .and_then(|instance| instance.pause.as_ref())
+                .is_some_and(|pause| {
+                    super::hold::takeover_of(pause).is_some() || super::hold::runs_out(pause)
+                })
+        });
+    super::hold::held_until_deadline(seen, members, own, command)
+}
+
+/// Workflow #513 hot slice 5 fix round 1: the command of the addition `record` records again, as
+/// [`waits_for`] names it.
+pub(crate) fn added_again(record: &Value) -> (&'static str, Value) {
+    (INSTANCE_ADD, add_again(record))
+}
+
+/// Workflow #513 hot slice 5 fix round 1: what to run in place of the undo of `operation`, which would
+/// take its two files apart (`config_swap::undo_pair`), as `next` forms: `op resume` of one that is not
+/// over; of one that is, the command that changes both files the other way: the removal of the instance
+/// it added, or the addition of the one it removed. `None` for any other.
+pub(crate) fn instead_of_undo(operation: &Operation<'_>) -> Option<Value> {
+    let journal = operation.journal();
+    if !journal.finished() {
+        return Some(json!({"resume": ["op", "resume", operation.id()]}));
+    }
+    let (name, words) = match journal.inputs.get(config_swap::ADDED_INPUT) {
+        Some(record) => remove_again(record.get("alias")?.as_str()?),
+        None => added_again(journal.inputs.get(config_swap::REMOVED_INPUT)?),
+    };
+    Some(json!({ name: words }))
 }
 
 /// `config replace` of the file a journal's operation puts in place (its input `file`), as the

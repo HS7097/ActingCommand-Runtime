@@ -35,7 +35,7 @@
 //! looks at the live file again before each step until its configuration is swapped in, whoever runs
 //! it ([`base_changed`]), and ends there when another hand changed it since ([`end_on_changed_base`]).
 
-use super::deploy::HoldStart;
+use super::deploy::{HoldStart, StepEnd};
 use super::files;
 use super::host::Host;
 use super::instance_change::ApplyKind;
@@ -48,6 +48,7 @@ use super::update::SwapIntent;
 use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
+use actingcommand_lab_ops::devices::{self, AliasRow};
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_config::ConfigCode;
 use serde_json::{Map, Value, json};
@@ -423,21 +424,38 @@ pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>,
 /// pauses are handed back, as [`base_moved`]'s caller does. The refusal and the members of the answer;
 /// a Runtime the operation closed and that does not run, or (fix round 1) one whose close began and is
 /// not recorded done, has `next` name the start, beside the `release-hold` of the pauses that stay.
-/// The other hand's configuration is not touched.
+/// The other hand's configuration is not touched. Hot slice 5 fix round 1: with a binding file another
+/// hand replaced after its swap, the two files must agree on the operation's instance (or differ by a
+/// row a start only notes): otherwise the operation is not over ([`stays_apart`]).
 pub(crate) fn end_on_changed_base(
     operation: &mut Operation<'_>,
     state_root: &Path,
     mut refusal: Outcome,
     notes: &mut Vec<Outcome>,
-) -> Result<(Outcome, Map<String, Value>), Outcome> {
+) -> Result<StepEnd, Outcome> {
     let host = operation.host();
     let steps = operation.journal().steps.clone();
+    let config = steps
+        .iter()
+        .find(|step| step.kind == StepKind::SwapFile && step.target == CONFIG_FILE)
+        .map(|step| step.n);
+    let mut apart = None;
     for n in put_back_order(&steps) {
         if steps[n - 1].target == CONFIG_FILE {
             continue;
         }
         if let Some(found) = replaced(operation, n)? {
             refusal = refusal.joined(CauseRelation::Related, found);
+            if taken_over(operation, n)?
+                && let Some(config) = config
+            {
+                for alias in changed_aliases(operation.journal()) {
+                    let said = PairSaid::live(operation, config, n, &alias)?;
+                    if said.agreed().is_none() && !said.row_left() {
+                        apart = Some((alias, said));
+                    }
+                }
+            }
             continue;
         }
         let by_hand = back_already(operation, n)?;
@@ -458,7 +476,10 @@ pub(crate) fn end_on_changed_base(
     let down = close(StepState::Started)
         || (close(StepState::Done) && !matches!(host.runtime().status(state_root), Ok(Some(_))));
     let members = super::deploy::hand_back_own_at(operation, state_root, notes, down)?;
-    Ok((refusal, members))
+    Ok(match apart {
+        Some((alias, said)) => stays_apart(operation, refusal, members, &alias, said),
+        None => StepEnd::Ends(refusal, members),
+    })
 }
 
 /// Whether the file at `path` holds `sha256` (lowercase hex), or is not there when that is none.
@@ -709,6 +730,10 @@ pub(crate) const CHANGED_INPUT: &str = "instance_change";
 /// External runners E3: the input of a `config_replace` journal that records the change of an
 /// external runner's entry (`super::runner_edit::Composed::record`).
 pub(crate) const RUNNER_INPUT: &str = "external_runner";
+/// Workflow #513 hot slice 5 fix round 1: the input of a `config_replace` journal of `config replace` or
+/// `config restore` that names the aliases whose rows of the private binding file went with the file,
+/// and the member of the answer that does.
+pub(crate) const UNBOUND_INPUT: &str = "unbound";
 
 /// Workflow #479 INST-H: the binding file's two steps as the journal plans them: the file and its
 /// part in their ordinary spelling, their SHA-256 (none for a file that is not there), and the
@@ -1247,6 +1272,241 @@ pub(crate) fn replaced(operation: &Operation<'_>, n: usize) -> Result<Option<Out
                 super::refusal(command, InstallRefusal::BuildInvalid).path(&dst),
             ),
     ))
+}
+
+/// Workflow #513 hot slice 5 fix round 1: whether another hand's file stands where the operation's own
+/// version was swapped in by the step `n`: neither that version nor the one from before, and the part
+/// went in with the swap (a part still there was never swapped in, or was put back since).
+fn taken_over(operation: &Operation<'_>, n: usize) -> Result<bool, Outcome> {
+    let part = operation.intent::<SwapIntent>(n)?.part;
+    Ok(!operation.paths().step(&part).exists() && replaced(operation, n)?.is_some())
+}
+
+/// Workflow #513 hot slice 5 fix round 1 (`contracts/install-cli.md`, "The applications of one phone"):
+/// the operation's own version of the file of its swap step `n` in place, where an earlier run of it, or
+/// a stop, left the one from before: swapped in again from its part and recorded done. Nothing when it is
+/// in place, and nothing when its part is gone too: what the file has then is read, never supposed
+/// ([`PairSaid`]).
+pub(crate) fn keep_own(operation: &mut Operation<'_>, n: usize) -> Result<(), Outcome> {
+    if not_in_place(operation, n)?.is_none() {
+        return Ok(());
+    }
+    let intent = operation.intent::<SwapIntent>(n)?;
+    let part = operation.paths().step(&intent.part);
+    if !file_is(&part, Some(intent.sha256.as_str())) {
+        return Ok(());
+    }
+    swap_again(operation, n)?;
+    operation.done(n, None)
+}
+
+/// Workflow #513 hot slice 5 fix round 1: the member of an answer, and of a refused apply's record, that
+/// says what each of the two files of a handset's operation has of its instance, once another hand
+/// replaced one of them: `alias`, `in_configuration` (a handset of that alias) and `in_device_bindings`
+/// (a row of it), each `null` when the file cannot be read, and what that means in words (`note`).
+pub(crate) const PAIR: &str = "pair";
+const APART_NOTE: &str = "the two files do not agree on this application: in_configuration and \
+                          in_device_bindings say which of them has it (null: the file cannot be \
+                          read), and a start may refuse them. Another hand wrote what is there, so \
+                          only a person can say which is right: give both files the application, or \
+                          neither, then run op resume, which ends the operation; it is not over \
+                          until then";
+const UNDO_NOTE: &str = "another hand replaced one of the two files since, which an undo leaves as it is: \
+                         in_configuration and in_device_bindings say what each file would have of this \
+                         application after one, and they would not agree. Nothing was changed";
+
+/// Workflow #513 hot slice 5 fix round 1: what the configuration and the private binding file have of
+/// one alias, read from the two files, whoever wrote them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PairSaid {
+    /// Whether the configuration has a handset of that alias.
+    pub(crate) config: Option<bool>,
+    /// What the binding file has of it.
+    pub(crate) row: Option<AliasRow>,
+}
+
+impl PairSaid {
+    /// The files at `config` and `bindings` (none: no file there) of `alias`.
+    fn of(config: Option<&Path>, bindings: Option<&Path>, alias: &str) -> Self {
+        Self {
+            config: config.and_then(|config| devices::handset_in(config, alias)),
+            row: bindings.map_or(Some(AliasRow::Absent), |bindings| {
+                devices::row_of(bindings, alias)
+            }),
+        }
+    }
+
+    /// The live files of the swap steps `config` and `bindings` of `operation`.
+    pub(crate) fn live(
+        operation: &Operation<'_>,
+        config: usize,
+        bindings: usize,
+        alias: &str,
+    ) -> Result<Self, Outcome> {
+        let paths = operation.paths();
+        let config = paths.step(&operation.intent::<SwapIntent>(config)?.dst);
+        let bindings = paths.step(&operation.intent::<SwapIntent>(bindings)?.dst);
+        Ok(Self::of(
+            Some(config.as_path()),
+            Some(bindings.as_path()),
+            alias,
+        ))
+    }
+
+    /// Whether the binding file has a row of the alias, when it can be read.
+    pub(crate) fn bound(self) -> Option<bool> {
+        self.row.map(|row| row != AliasRow::Absent)
+    }
+
+    /// Whether both have it (`Some(true)`) or neither does; `None` when they differ or one says nothing.
+    pub(crate) fn agreed(self) -> Option<bool> {
+        self.config.filter(|has| self.bound() == Some(*has))
+    }
+
+    /// Whether all that differs is a row of no handset that is the only one of its phone, which a start
+    /// only notes.
+    pub(crate) fn row_left(self) -> bool {
+        self.config == Some(false) && self.row == Some(AliasRow::Alone)
+    }
+
+    /// The member [`PAIR`] of an answer.
+    pub(crate) fn value(self, alias: &str, note: &str) -> Value {
+        json!({
+            "alias": alias,
+            "in_configuration": self.config,
+            "in_device_bindings": self.bound(),
+            "note": note,
+        })
+    }
+}
+
+/// Workflow #513 hot slice 5 fix round 1: `operation` as it stays, unfinished, with two files that do
+/// not agree on `alias` (`said`), `refusal` its cause: `members` with the [`PAIR`] and `next` naming `op
+/// resume` alone, which looks at the files again and ends the operation once they agree.
+pub(crate) fn stays_apart(
+    operation: &Operation<'_>,
+    refusal: Outcome,
+    mut members: Map<String, Value>,
+    alias: &str,
+    said: PairSaid,
+) -> StepEnd {
+    members.insert(PAIR.to_owned(), said.value(alias, APART_NOTE));
+    members.insert(
+        "next".to_owned(),
+        json!({"resume": ["op", "resume", operation.id()]}),
+    );
+    StepEnd::Stays(refusal, members)
+}
+
+/// The aliases whose handset or row the `config_replace` `journal` put in or took out: the one its input
+/// names, or (`UNBOUND_INPUT`) those whose rows went with the file.
+fn changed_aliases(journal: &journal::Journal) -> Vec<String> {
+    let named = [ADDED_INPUT, REMOVED_INPUT, DEVICE_INPUT]
+        .into_iter()
+        .filter_map(|input| journal.inputs.get(input)?.get("alias"));
+    let unbound = journal
+        .inputs
+        .get(UNBOUND_INPUT)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    named
+        .chain(unbound)
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// One of the two files as an undo would leave it ([`undo_pair`]).
+struct AfterUndo {
+    /// The file whose content is there then; none: no file.
+    content: Option<PathBuf>,
+    /// The live file.
+    live: PathBuf,
+    /// Whether the undo moves it.
+    moved: bool,
+    /// Whether another hand's file stands there ([`taken_over`]), which an undo leaves.
+    left: bool,
+}
+
+impl AfterUndo {
+    /// As `super::undo::reverse_step` reverses the swap `step`.
+    fn of(operation: &Operation<'_>, step: &journal::Step) -> Result<Self, Outcome> {
+        let paths = operation.paths();
+        let intent = operation.intent::<SwapIntent>(step.n)?;
+        let live = paths.step(&intent.dst);
+        let old = intent.old.as_deref().map(|old| paths.step(old));
+        let own = file_is(&live, Some(intent.sha256.as_str())) || (!live.exists() && old.is_some());
+        let moved = own && matches!(step.state, StepState::Started | StepState::Done);
+        Ok(Self {
+            content: if moved { old } else { Some(live.clone()) },
+            left: taken_over(operation, step.n)?,
+            live,
+            moved,
+        })
+    }
+}
+
+/// Workflow #513 hot slice 5 fix round 1: why an undo is refused before it moves anything: its refusal
+/// and what each file would have after it ([`PAIR`]).
+pub(crate) struct UndoApart {
+    pub(crate) refusal: Outcome,
+    pub(crate) pair: Value,
+}
+
+/// Workflow #513 hot slice 5 fix round 1 (`contracts/install-cli.md`, "Undo and resume"): the undo of a
+/// `config_replace` `operation` that swapped the configuration and the private binding file, one of which
+/// another hand replaced since: an undo leaves that one and puts the other back, so it is refused before
+/// anything is moved, `swap_not_reversed` naming both files, when they would then not agree on an alias
+/// the operation put in or took out ([`changed_aliases`]). Where nothing is left to put back, a row that
+/// is the only one of its phone refuses nothing. Otherwise the paths of the files it leaves to that hand,
+/// for the answer; none, in the usual case and for any other operation.
+pub(crate) fn undo_pair(
+    operation: &Operation<'_>,
+) -> Result<Result<Vec<String>, UndoApart>, Outcome> {
+    let journal = operation.journal();
+    let swap_of = |configuration: bool| {
+        journal.steps.iter().find(|step| {
+            step.kind == StepKind::SwapFile && (step.target == CONFIG_FILE) == configuration
+        })
+    };
+    if journal.kind != OperationKind::ConfigReplace {
+        return Ok(Ok(Vec::new()));
+    }
+    let (Some(config_step), Some(bindings_step)) = (swap_of(true), swap_of(false)) else {
+        return Ok(Ok(Vec::new()));
+    };
+    let config = AfterUndo::of(operation, config_step)?;
+    let bindings = AfterUndo::of(operation, bindings_step)?;
+    let left = [&config, &bindings]
+        .into_iter()
+        .filter(|file| file.left)
+        .map(|file| files::plain(&file.live))
+        .collect::<Vec<_>>();
+    if left.is_empty() {
+        return Ok(Ok(left));
+    }
+    let moves = config.moved || bindings.moved;
+    for alias in changed_aliases(journal) {
+        let said = PairSaid::of(
+            config.content.as_deref(),
+            bindings.content.as_deref(),
+            &alias,
+        );
+        if said.agreed().is_some() || (!moves && said.row_left()) {
+            continue;
+        }
+        let mut records = swap_files(operation, config_step.n)?;
+        records.extend(swap_files(operation, bindings_step.n)?);
+        return Ok(Err(UndoApart {
+            refusal: super::refusal(InstallLocation::Undo, InstallRefusal::SwapNotReversed)
+                .install_operation_id(operation.id().to_owned())
+                .alias(alias.clone())
+                .files(records),
+            pair: said.value(&alias, UNDO_NOTE),
+        }));
+    }
+    Ok(Ok(left))
 }
 
 /// Workflow #513 B1-H2 fix round 1 (the coordinator's ruling 62 of 12-05): the files of the swap

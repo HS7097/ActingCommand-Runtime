@@ -1832,7 +1832,10 @@ fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::B
 /// beside another handset's of the same phone, which no start of that file takes
 /// (`devices::rows_left_beside`), has those rows taken out in the same operation, as `instance device`
 /// takes one out; before, check-config refused every such file. The path a removal that needs a restart
-/// names is this one.
+/// names is this one. Fix round 1: the answer names those rows' aliases (`unbound`); and an addition that
+/// gives an application of the phone its group, which only a restart takes, is refused before anything is
+/// held while somebody has that phone (`install::instance_change::phone_in_use`), `waiting_for` saying
+/// who and until when.
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1875,6 +1878,10 @@ fn commit(
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
     if let Some(swap) = &bindings {
         checked["device_bindings"] = json!(files::plain(&swap.part));
+    }
+    // Hot slice 5 fix round 1: whose rows go with the file, said from here on.
+    if !left.is_empty() {
+        checked[config_swap::UNBOUND_INPUT] = json!(left);
     }
     let mut steps = vec![step(
         "check_config",
@@ -2044,7 +2051,29 @@ fn commit(
             context.face(),
             DeadlinePauses::Borrow,
         )? {
-            Ok(begun) => Some(begun),
+            Ok(begun) => {
+                // Hot slice 5 fix round 1 (the coordinator's ruling): the restart an application that ran
+                // alone on its phone needs to be given its group is not taken while somebody has that
+                // phone, by the status the hold itself was judged by: nothing is recorded, paused or
+                // swapped yet. Before the slice such an addition was refused outright.
+                if let Some(adding) = commit.adding {
+                    let config = files::read_json::<Value>(&candidate.path)?;
+                    let own = &begun.hold.reason;
+                    if let Some(refusal) = instance_change::phone_in_use(
+                        &adding.record,
+                        &config,
+                        &begun.seen,
+                        own,
+                        command,
+                    ) {
+                        let mut members = Map::new();
+                        let again = instance_change::added_again(&adding.record);
+                        instance_change::waits_for(&mut members, &refusal, Some(again));
+                        return Ok(composite_exit(context, steps, refusal, members));
+                    }
+                }
+                Some(begun)
+            }
             Err(answer) => return Ok(stopped(context, steps, answer)),
         }
     } else {
@@ -2073,7 +2102,7 @@ fn commit(
             apply: false,
         }),
     };
-    let operation = config_swap::open(
+    let mut operation = config_swap::open(
         context.host,
         paths,
         loaded,
@@ -2082,6 +2111,12 @@ fn commit(
         Some(context.initiator),
         staged.as_ref(),
     )?;
+    // Hot slice 5 fix round 1: the aliases whose rows go, which the undo judges its two files by.
+    if !left.is_empty() {
+        operation
+            .set_input(config_swap::UNBOUND_INPUT, json!(left))
+            .map_err(|cause| operation.interrupted(cause))?;
+    }
     let operation_id = operation.id().to_owned();
     // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
     // the instance's own.
@@ -2181,8 +2216,22 @@ fn commit(
     if let Some(adding) = commit.adding {
         members.insert(adding.member.to_owned(), adding.record.clone());
     }
+    if !left.is_empty() {
+        members.insert(
+            config_swap::UNBOUND_INPUT.to_owned(),
+            json!({"aliases": left, "note": UNBOUND_NOTE}),
+        );
+    }
     Ok(composite_exit(context, steps, done, members))
 }
+
+/// Hot slice 5 fix round 1: what the answer of [`commit`] says of the rows of the private binding file
+/// it took out with the file, by alias.
+const UNBOUND_NOTE: &str = "the rows of these aliases were taken out of the private binding file: the file \
+                            put in place has no such handset, and their phone is bound to another alias \
+                            too, which no start takes. undo puts both files back; config restore of the \
+                            backup alone would leave these applications without their phone, to be bound \
+                            again by devices bind";
 
 /// Workflow #513 B1-2 (the coordinator's rulings 27 to 30): the hot path of `instance add`, once the
 /// dry run took `candidate` as the one instance `adding` added. Under the writer lock one
@@ -2695,7 +2744,7 @@ fn remove_commit(
         Ok(Err(answer)) => return Ok(stopped(context, steps, answer)),
         Err(refusal) => {
             let mut members = Map::new();
-            if !instance_change::waits_for(&mut members, &refusal, again()) {
+            if !instance_change::waits_for(&mut members, &refusal, Some(again())) {
                 return Err(refusal);
             }
             return Ok(composite_exit(context, steps, refusal, members));
@@ -2756,9 +2805,13 @@ fn remove_commit(
     );
     if stops(&applied) {
         // Hot slice 5: another party's hold set between the hold's reads and its pause step refuses the
-        // operation there, with no way on of its own: the same way on as above.
-        if !applied.members.contains_key("next") {
-            instance_change::waits_for(&mut applied.members, &applied.outcome, again());
+        // operation there, with no way on of its own: the same way on as above. Fix round 1: an answer
+        // that says how the two files stand said its own, or that there is none.
+        let said = ["next", config_swap::PAIR]
+            .iter()
+            .any(|member| applied.members.contains_key(*member));
+        if !said {
+            instance_change::waits_for(&mut applied.members, &applied.outcome, Some(again()));
         }
         return Ok(stopped(context, steps, applied));
     }

@@ -21,16 +21,33 @@
 //   between the two swaps, `undo` puts both back and `op resume` goes on to the end;
 // - `hot5_t5_a_refused_removal_puts_the_binding_row_back_first`: stopped between the two put-backs, the
 //   row is back and the entry not yet; `op resume` puts it back too; a binding file another hand
-//   replaced meanwhile leaves both files, named;
+//   replaced meanwhile, from the one without the row, keeps the entry out too (fix round 1), `next`
+//   names nothing and the `undo` is refused;
 // - `hot5_t6_an_addition_that_gives_the_first_application_its_group_restarts_once`: the entry alone on
 //   the phone names no group: the candidate gives it the asked one, the Runtime answers that this is no
 //   single instance's change, and one restart puts both in place; what was written is named;
 // - `hot5_t7_the_application_the_others_are_keyed_by_leaves_by_the_restart_named`: refused naming
-//   `config replace` of the candidate, which takes the row out with the entry.
+//   `config replace` of the candidate, which takes the row out with the entry and names whose it was.
+// Fix round 1 (the coordinator's rulings of 12-28 on the review): a file another hand replaced between
+// the swaps and the refused apply is judged by what it has of the application (`replaced_meanwhile`, the
+// `undo` after each too):
+// - `hot5_t8_a_binding_file_that_still_has_the_row_brings_the_entry_back`,
+// - `hot5_t9_a_configuration_without_the_entry_keeps_the_row_out`,
+// - `hot5_t10_a_configuration_that_still_has_the_entry_brings_the_row_back`: a removal's other three
+//   cases beside `t5`'s;
+// - `hot5_t11_an_addition_beside_another_application_ends_with_two_files_that_agree`: an addition's four;
+// - `hot5_t12_two_files_that_do_not_agree_are_no_end`: both written over, and an addition whose base
+//   changed too: the operation stays, what each file has is said, `op resume` alone is named and ends it
+//   once a person made the two agree; the `undo` is refused;
+// - `hot5_t13_the_restart_that_gives_a_group_waits_for_whoever_has_the_phone`: `t6`'s restart while the
+//   first application is taken over, or runs a battle out: refused before anything is held, who and
+//   until when; the same command goes on once nobody has it;
+// - `hot5_t14_a_file_without_the_phone_takes_every_row_of_it_and_says_whose`: a file with neither of the
+//   phone's applications put in place takes both rows out, and the answer and the journal name them.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every root is a
 // temporary folder with neutral files, every serial and id made up.
 
-use super::fixture::{FakeHost, sha256_hex, write_json};
+use super::fixture::{FakeHost, write_json};
 use super::gate_513_b1_3b::{
     APPLIES, TARGET, config_of, file_hash, journal_of, journals, link_of, new_journals,
     request_words, rescue_line, running, step_kinds, step_named, step_names, step_of, top_code,
@@ -808,7 +825,7 @@ fn hot5_t5_a_refused_removal_puts_the_binding_row_back_first() {
     joined(&host, &root, SECOND);
     let old = both_files(&root);
     let before = journals(&root);
-    runs.borrow_mut().in_the_way = Some(in_the_way.clone());
+    runs.borrow_mut().in_the_way = Some(in_the_way);
     host.crash_after_undone.set(Some(BINDINGS_SWAP));
     let (line, exit) = remove(&host, &root, SECOND);
     assert_ne!(exit, 0, "{line}");
@@ -836,52 +853,419 @@ fn hot5_t5_a_refused_removal_puts_the_binding_row_back_first() {
     assert_eq!(host.runtime.pause_of(SECOND), None);
     assert!(!unfinished(&root));
 
-    // The binding file written by another hand once both were swapped: neither is put back, since the
-    // entry beside a file without its row is a handset no file binds.
-    let host = FakeHost::new(&temp.path().join("work-replaced"));
+    // The binding file written by another hand once both were swapped, from the one without the row: the
+    // entry is not put back beside it, by the command or by an undo.
+    replaced_meanwhile(true, Replaced::Bindings, false);
+}
+
+/// The file another hand replaces once both are swapped in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Replaced {
+    Config,
+    Bindings,
+}
+
+/// The step of an addition's last swap, the configuration's.
+const ADDITION_SWAPPED: usize = 4;
+
+/// Whether the configuration has [`SECOND`], and whether the binding file has a row of it.
+fn has_second(root: &Path) -> (bool, bool) {
+    (
+        entries_of(&config_of(root)).contains_key(SECOND),
+        bound(root).iter().any(|alias| alias == SECOND),
+    )
+}
+
+/// `bytes` as another hand writes them again: one more line end, so that no version of the operation's.
+fn rewritten(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.extend_from_slice(b"\n");
+    bytes
+}
+
+/// Writes `bytes` over the file `replaced` of `root`.
+fn write_over(root: &Path, replaced: Replaced, bytes: Vec<u8>) {
+    let path = match replaced {
+        Replaced::Config => root.join(CONFIG),
+        Replaced::Bindings => binding_file(root),
+    };
+    fs::write(path, bytes).expect("another hand's write");
+}
+
+/// Fix round 1: [`SECOND`] taken out beside [`FIRST`] (`removes`) or put in, the Runtime refusing the
+/// apply once another hand wrote the file `replaced` over: from the version that has [`SECOND`]
+/// (`has`), or from the one that has not. Whatever it is, that file stays and the two agree at the end;
+/// `next` names the command again where neither has the change, and nothing where both have it; the
+/// `undo` after it leaves both as they are, refused where it would take them apart.
+fn replaced_meanwhile(removes: bool, replaced: Replaced, has: bool) {
+    let label = format!("removes {removes}, {replaced:?} replaced, has it {has}");
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
     let root = phone_root(temp.path(), "replaced", &host);
     let runs = judge(&host, &root);
     joined(&host, &root, FIRST);
-    joined(&host, &root, SECOND);
+    if removes {
+        joined(&host, &root, SECOND);
+    }
+    let old = both_files(&root);
     let before = journals(&root);
-    runs.borrow_mut().in_the_way = Some(in_the_way);
+    runs.borrow_mut().in_the_way = Some(json!({
+        "instance_change_problem": "instance_not_quiet",
+        "alias": SECOND,
+        "aliases": [FIRST],
+    }));
+    let wrote = Rc::new(RefCell::new(Vec::new()));
+    {
+        let wrote = Rc::clone(&wrote);
+        let watched = root.clone();
+        let (config, bindings) = old.clone();
+        let from_before = has == removes;
+        let swapped = if removes {
+            BINDINGS_SWAP
+        } else {
+            ADDITION_SWAPPED
+        };
+        *host.on_step.borrow_mut() = Some(Box::new(move |n| {
+            if n != swapped {
+                return;
+            }
+            let (now_config, now_bindings) = both_files(&watched);
+            let bytes = match (replaced, from_before) {
+                (Replaced::Config, true) => config.clone(),
+                (Replaced::Config, false) => now_config,
+                (Replaced::Bindings, true) => bindings.clone(),
+                (Replaced::Bindings, false) => now_bindings,
+            };
+            let bytes = rewritten(bytes);
+            *wrote.borrow_mut() = bytes.clone();
+            write_over(&watched, replaced, bytes);
+        }));
+    }
+    let (line, exit) = if removes {
+        remove(&host, &root, SECOND)
+    } else {
+        add(&host, &root, SECOND, Some(GROUP))
+    };
+    host.on_step.replace(None);
+    assert_eq!(exit, 1, "{label}: {line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{label}: {line}"
+    );
+
+    // The two agree, whichever of them that hand wrote; its file is as it wrote it.
+    assert_eq!(has_second(&root), (has, has), "{label}");
+    let files = both_files(&root);
+    let (theirs, own, own_before) = match replaced {
+        Replaced::Config => (&files.0, &files.1, &old.1),
+        Replaced::Bindings => (&files.1, &files.0, &old.0),
+    };
+    assert_eq!(*theirs, *wrote.borrow(), "{label}: that hand's file");
+    let changed = has != removes;
+    assert_eq!(own == own_before, !changed, "{label}: the other file");
+    assert_eq!(line["pair"]["alias"], SECOND, "{label}: {line}");
+    assert_eq!(line["pair"]["in_configuration"], has, "{label}: {line}");
+    assert_eq!(line["pair"]["in_device_bindings"], has, "{label}: {line}");
+    assert!(top_value(&line, "files").is_array(), "{label}: {line}");
+    let (id, journal) = the_operation(&root, &before);
+    assert_eq!(
+        step_of(&journal, "apply_change")["evidence"]["put_back"],
+        json!(false),
+        "{label}: {journal}"
+    );
+    assert!(!unfinished(&root), "{label}");
+    assert_eq!(host.runtime.pause_of(SECOND), None, "{label}");
+    let (again, instead) = if removes {
+        (
+            json!({"instance_remove": ["instance", "remove", SECOND]}),
+            json!({"instance_add": ["instance", "add", SECOND]}),
+        )
+    } else {
+        (
+            json!({"instance_add": ["instance", "add", SECOND]}),
+            json!({"instance_remove": ["instance", "remove", SECOND]}),
+        )
+    };
+    if changed {
+        assert!(line.get("next").is_none(), "{label}: {line}");
+    } else {
+        assert_eq!(line["next"], again, "{label}: {line}");
+    }
+    // Who has the phone is said all the same, where that is what the Runtime refused.
+    if replaced == Replaced::Bindings {
+        assert_eq!(
+            line["waiting_for"]["aliases"],
+            json!([FIRST]),
+            "{label}: {line}"
+        );
+    }
+
+    // The undo, whoever asks it: never one file put back beside that hand's other one.
+    let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+    assert_eq!(both_files(&root), files, "{label}: {undone}");
+    if changed {
+        assert_eq!(exit, 1, "{label}: {undone}");
+        assert_eq!(
+            top_value(&undone, "install_refusal"),
+            "swap_not_reversed",
+            "{label}: {undone}"
+        );
+        let pair = &undone["pair"];
+        assert_ne!(
+            pair["in_configuration"], pair["in_device_bindings"],
+            "{label}: what the undo would leave: {undone}"
+        );
+        assert_eq!(undone["next"], instead, "{label}: {undone}");
+    } else {
+        assert_eq!(exit, 0, "{label}: {undone}");
+        assert_eq!(
+            undone["left"].as_array().map(Vec::len),
+            Some(1),
+            "{label}: that hand's file named: {undone}"
+        );
+    }
+    assert!(!unfinished(&root), "{label}");
+    assert_eq!(restarts(&host), 0, "{label}");
+}
+
+#[test]
+fn hot5_t8_a_binding_file_that_still_has_the_row_brings_the_entry_back() {
+    replaced_meanwhile(true, Replaced::Bindings, true);
+}
+
+#[test]
+fn hot5_t9_a_configuration_without_the_entry_keeps_the_row_out() {
+    replaced_meanwhile(true, Replaced::Config, false);
+}
+
+#[test]
+fn hot5_t10_a_configuration_that_still_has_the_entry_brings_the_row_back() {
+    replaced_meanwhile(true, Replaced::Config, true);
+}
+
+#[test]
+fn hot5_t11_an_addition_beside_another_application_ends_with_two_files_that_agree() {
+    for replaced in [Replaced::Bindings, Replaced::Config] {
+        for has in [true, false] {
+            replaced_meanwhile(false, replaced, has);
+        }
+    }
+}
+
+#[test]
+fn hot5_t12_two_files_that_do_not_agree_are_no_end() {
+    /// The operation `id` is not over, `line` its answer: what each file has, and `op resume` alone.
+    fn assert_stays(root: &Path, id: &str, line: &Value, exit: u8, has: (bool, bool)) {
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(top_code(line), "install_operation_interrupted", "{line}");
+        assert_eq!(line["pair"]["in_configuration"], has.0, "{line}");
+        assert_eq!(line["pair"]["in_device_bindings"], has.1, "{line}");
+        assert_eq!(
+            line["next"],
+            json!({"resume": ["op", "resume", id]}),
+            "{line}"
+        );
+        assert!(unfinished(root), "{line}");
+    }
+    let temp = TempDir::new().expect("tempdir");
+
+    // A removal: both files written over once both were swapped in, the entry in one and no row in the
+    // other.
+    let host = FakeHost::new(&temp.path().join("work-both"));
+    let root = phone_root(temp.path(), "both", &host);
+    judge(&host, &root);
+    joined(&host, &root, FIRST);
+    joined(&host, &root, SECOND);
+    let old = both_files(&root);
+    let before = journals(&root);
     {
         let watched = root.clone();
+        let config = old.0.clone();
         *host.on_step.borrow_mut() = Some(Box::new(move |n| {
             if n == BINDINGS_SWAP {
-                let path = binding_file(&watched);
-                let mut bytes = fs::read(&path).expect("the binding file");
-                bytes.extend_from_slice(b"\n");
-                fs::write(path, bytes).expect("another hand's write");
+                let (_, bindings) = both_files(&watched);
+                write_over(&watched, Replaced::Config, rewritten(config.clone()));
+                write_over(&watched, Replaced::Bindings, rewritten(bindings));
             }
         }));
     }
     let (line, exit) = remove(&host, &root, SECOND);
     host.on_step.replace(None);
-    assert_eq!(exit, 1, "{line}");
+    let (id, _) = the_operation(&root, &before);
+    assert_stays(&root, &id, &line, exit, (true, false));
+    assert_eq!(host.runtime.pause_of(SECOND), None, "its own pause is back");
+    // Neither the undo nor `op resume` ends it so, and neither touches a file.
+    let files = both_files(&root);
+    let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id.clone()}));
+    assert_eq!(exit, 1, "{undone}");
     assert_eq!(
-        top_value(&line, "install_refusal"),
+        top_value(&undone, "install_refusal"),
+        "swap_not_reversed",
+        "{undone}"
+    );
+    assert_eq!(
+        undone["next"],
+        json!({"resume": ["op", "resume", id.clone()]}),
+        "{undone}"
+    );
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_stays(&root, &id, &resumed, exit, (true, false));
+    assert_eq!(both_files(&root), files);
+    // A person gives the binding file its row again: `op resume` ends it, both files as that hand left
+    // them.
+    write_over(&root, Replaced::Bindings, rewritten(old.1));
+    let files = both_files(&root);
+    let (ended, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+    assert_eq!(exit, 1, "{ended}");
+    assert_eq!(
+        top_value(&ended, "install_refusal"),
         "config_refused_by_target",
+        "{ended}"
+    );
+    assert_eq!(has_second(&root), (true, true));
+    assert_eq!(both_files(&root), files);
+    assert!(!unfinished(&root));
+    assert_eq!(restarts(&host), 0);
+
+    // An addition stopped once the binding file is in: that file and the configuration written over
+    // since, so that the configuration is no longer the one the candidate was composed from.
+    let host = FakeHost::new(&temp.path().join("work-base"));
+    let root = phone_root(temp.path(), "base", &host);
+    judge(&host, &root);
+    joined(&host, &root, FIRST);
+    let old = both_files(&root);
+    let before = journals(&root);
+    host.crash_after.set(Some(ADDITION_SWAPPED - 1));
+    let (line, exit) = add(&host, &root, SECOND, Some(GROUP));
+    assert_ne!(exit, 0, "{line}");
+    let (id, _) = the_operation(&root, &before);
+    let (config, bindings) = both_files(&root);
+    write_over(&root, Replaced::Config, rewritten(config));
+    write_over(&root, Replaced::Bindings, rewritten(bindings));
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_stays(&root, &id, &resumed, exit, (false, true));
+    write_over(&root, Replaced::Bindings, rewritten(old.1));
+    let (ended, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+    assert_eq!(exit, 1, "{ended}");
+    assert_eq!(
+        top_value(&ended, "install_refusal"),
+        "config_base_changed",
+        "{ended}"
+    );
+    assert_eq!(has_second(&root), (false, false));
+    assert!(!unfinished(&root));
+}
+
+#[test]
+fn hot5_t13_the_restart_that_gives_a_group_waits_for_whoever_has_the_phone() {
+    let temp = TempDir::new().expect("tempdir");
+    for (label, hold, handed_back) in [
+        ("taken-over", TAKEOVER, true),
+        ("runs-out", RUNNING_OUT, false),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
+        let root = phone_root(temp.path(), label, &host);
+        judge(&host, &root);
+        let (line, exit) = add(&host, &root, FIRST, None);
+        assert_eq!(exit, 0, "{label}: {line}");
+        host.runtime.pause_until(FIRST, hold, DUE);
+        let old = both_files(&root);
+        let before = journals(&root);
+        let asked = request_words(&host).len();
+
+        let (line, exit) = add(&host, &root, SECOND, Some(GROUP));
+        assert_eq!(exit, 1, "{label}: {line}");
+        assert_eq!(
+            step_names(&line),
+            ["check_config", "dry_run"],
+            "{label}: {line}"
+        );
+        let waiting = &line["waiting_for"];
+        assert_eq!(waiting["aliases"], json!([FIRST]), "{label}: {line}");
+        assert_eq!(waiting["hold_reason"], hold, "{label}: {line}");
+        assert_eq!(waiting["due_at_unix_ms"], json!(DUE), "{label}: {line}");
+        let mut next = json!({"instance_add": ["instance", "add", SECOND]});
+        if handed_back {
+            next["handback"] = json!(["handback", FIRST, "--takeover", TAKEOVER]);
+        }
+        assert_eq!(line["next"], next, "{label}: {line}");
+        // Nothing stopped, held, swapped or recorded.
+        assert_eq!(both_files(&root), old, "{label}");
+        assert!(new_journals(&root, &before).is_empty(), "{label}");
+        assert_eq!(restarts(&host), 0, "{label}");
+        assert_eq!(since(&host, asked), ["dry run"], "{label}");
+        assert_eq!(
+            host.runtime.pause_of(FIRST).as_deref(),
+            Some(hold),
+            "{label}"
+        );
+
+        // Once nobody has it, the same command takes its one restart.
+        resumed_by_hand(&host, FIRST);
+        host.runtime
+            .registers_at_start
+            .borrow_mut()
+            .push(SECOND.to_owned());
+        host.runtime
+            .pauses_at_start
+            .borrow_mut()
+            .push((SECOND.to_owned(), ADDED.to_owned()));
+        let (line, exit) = add(&host, &root, SECOND, Some(GROUP));
+        assert_eq!(exit, 0, "{label}: {line}");
+        assert_eq!(restarts(&host), 1, "{label}");
+        assert_eq!(bound(&root), [FIRST, SECOND], "{label}");
+    }
+}
+
+#[test]
+fn hot5_t14_a_file_without_the_phone_takes_every_row_of_it_and_says_whose() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = phone_root(temp.path(), "all-rows", &host);
+    judge(&host, &root);
+    joined(&host, &root, FIRST);
+    joined(&host, &root, SECOND);
+    let before = journals(&root);
+    // The configuration as it was before the phone: neither of its applications, so that two rows of one
+    // phone are left with no handset at all, which no start takes either.
+    let mut config = config_of(&root);
+    let gone = |entry: &Value, member: &str| {
+        [FIRST, SECOND]
+            .iter()
+            .any(|alias| entry[member].as_str() == Some(*alias))
+    };
+    if let Some(entries) = config["instances"].as_array_mut() {
+        entries.retain(|entry| !gone(entry, "alias"));
+    }
+    if let Some(rows) = config
+        .pointer_mut("/policy/facts/instances")
+        .and_then(Value::as_array_mut)
+    {
+        rows.retain(|row| !gone(row, "instance_id"));
+    }
+    let file = temp.path().join("before-the-phone.json");
+    write_json(&file, &config);
+    host.runtime
+        .drops_at_start
+        .borrow_mut()
+        .extend([FIRST.to_owned(), SECOND.to_owned()]);
+
+    let (line, exit) = rescue_line(&host, &root, "config replace", json!({"file": file}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(
+        step_named(&line, "check_config")["result"]["unbound"],
+        json!([FIRST, SECOND]),
         "{line}"
     );
-    let (id, journal) = the_operation(&root, &before);
-    let (config, bindings) = both_files(&root);
-    let swap = |n: usize| journal["steps"][n - 1]["intent"]["sha256"].clone();
-    assert_eq!(json!(sha256_hex(&config)), swap(CONFIG_SWAP), "{journal}");
-    assert_ne!(
-        json!(sha256_hex(&bindings)),
-        swap(BINDINGS_SWAP),
-        "that hand's file stays"
-    );
-    assert_eq!(bound(&root), [FIRST]);
+    assert_eq!(line["unbound"]["aliases"], json!([FIRST, SECOND]), "{line}");
+    assert!(line["unbound"]["note"].is_string(), "{line}");
+    assert!(bound(&root).is_empty(), "{:?}", bound(&root));
+    let (_, journal) = the_operation(&root, &before);
     assert_eq!(
-        step_of(&journal, "apply_change")["evidence"]["put_back"],
-        json!(false),
+        journal["inputs"]["unbound"],
+        json!([FIRST, SECOND]),
         "{journal}"
     );
-    assert_eq!(line["next"], json!({"undo": ["undo", id]}), "{line}");
-    assert!(top_value(&line, "files").is_array(), "{line}");
-    assert_eq!(host.runtime.pause_of(SECOND), None);
     assert!(!unfinished(&root));
 }
 
@@ -1030,6 +1414,7 @@ fn hot5_t7_the_application_the_others_are_keyed_by_leaves_by_the_restart_named()
     assert!(!checked.is_empty() && !checked[0].is_empty(), "{checked:?}");
     assert!(!entries_of(&config_of(&root)).contains_key(FIRST));
     assert_eq!(bound(&root), [SECOND]);
+    assert_eq!(line["unbound"]["aliases"], json!([FIRST]), "{line}");
     let (_, journal) = the_operation(&root, &before);
     assert_eq!(swapped(&journal).len(), 2, "{journal}");
     assert_eq!(restarts(&host), 1);

@@ -113,6 +113,10 @@ pub(crate) enum StepEnd {
     Done(Option<Value>),
     /// The operation ends with this refusal; the members say what stays (the hold, the build).
     Ends(Outcome, Map<String, Value>),
+    /// Workflow #513 hot slice 5 fix round 1: the operation is not over, its two files left as another
+    /// hand's change made them and not agreeing (`super::config_swap::stays_apart`): it stays for `op
+    /// resume`, `install_operation_interrupted` caused by this refusal, with these members.
+    Stays(Outcome, Map<String, Value>),
 }
 
 /// The members of an answer whose hold stays: `next` names `release-hold` with its reason, and

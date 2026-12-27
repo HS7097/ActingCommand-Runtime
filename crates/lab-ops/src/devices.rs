@@ -2259,31 +2259,77 @@ pub fn stage_unbinding_all(
 
 /// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
 /// phone"): the aliases whose rows in the private file of the candidate `config`'s state root no start
-/// of `config` takes: no handset of it has the alias, and the row's device is bound to a handset of it
-/// too (`duplicate_serial`; such a row of a device of its own only is noted, `device_binding_unused`).
+/// of `config` takes: no handset of it has the alias, and the row's device is bound to another alias
+/// too, whether a handset of it has that one or not (fix round 1: the rule of a start,
+/// `duplicate_serial`; such a row of a device of its own only is noted, `device_binding_unused`).
 /// Read only; none, in the usual case.
 pub fn rows_left_beside(config: &Path) -> Result<Vec<String>, Outcome> {
     let candidate = read_candidate(config)?;
     let bindings = bindings(&candidate.state_root)?;
-    let configured = |alias: &str| {
-        candidate.instances.iter().any(|instance| {
-            instance.alias == alias
-                && instance
-                    .device
-                    .as_ref()
-                    .is_some_and(|device| device.kind == InstanceDeviceKind::Handset)
-        })
-    };
     Ok(bindings
         .iter()
-        .filter(|row| !configured(&row.alias))
-        .filter(|row| {
-            bindings
-                .iter()
-                .any(|other| configured(&other.alias) && other.bound_device() == row.bound_device())
-        })
+        .filter(|row| !has_handset(&candidate.instances, &row.alias))
+        .filter(|row| shares_device(&bindings, row))
         .map(|row| row.alias.clone())
         .collect())
+}
+
+/// Whether `instances` has a handset `alias`.
+fn has_handset(instances: &[ConfigInstance], alias: &str) -> bool {
+    instances.iter().any(|instance| {
+        instance.alias == alias
+            && instance
+                .device
+                .as_ref()
+                .is_some_and(|device| device.kind == InstanceDeviceKind::Handset)
+    })
+}
+
+/// Whether `bindings` binds the device of `row`, one of its rows, to another alias too.
+fn shares_device(bindings: &DeviceBindings, row: &DeviceBinding) -> bool {
+    bindings
+        .iter()
+        .any(|other| other.alias != row.alias && other.bound_device() == row.bound_device())
+}
+
+/// Workflow #513 hot slice 5 fix round 1: what a private binding file has of one alias ([`row_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AliasRow {
+    /// No row of it.
+    Absent,
+    /// Its row, the only one of its device: a start whose configuration has no such handset notes it
+    /// (`device_binding_unused`) and binds nothing by it.
+    Alone,
+    /// Its row beside another alias's of the same device: a start whose configuration has no such
+    /// handset refuses the file (`duplicate_serial`).
+    Shared,
+}
+
+/// Workflow #513 hot slice 5 fix round 1: what the private binding file at `file` (the live one or a
+/// kept copy) has of `alias`; a file that is not there has no row. `None` when it cannot be read or
+/// breaks the file's rules, so that it says nothing.
+pub fn row_of(file: &Path, alias: &str) -> Option<AliasRow> {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(AliasRow::Absent);
+        }
+        Err(_) => return None,
+    };
+    let bindings = parse_device_bindings(&bytes).ok()?;
+    Some(match bindings.get(alias) {
+        None => AliasRow::Absent,
+        Some(row) if shares_device(&bindings, row) => AliasRow::Shared,
+        Some(_) => AliasRow::Alone,
+    })
+}
+
+/// Workflow #513 hot slice 5 fix round 1: whether the configuration file at `config` has a handset
+/// `alias`. `None` when it is not there, cannot be read or does not decode, so that it says nothing.
+pub fn handset_in(config: &Path, alias: &str) -> Option<bool> {
+    let bytes = fs::read(config).ok()?;
+    let file = serde_json::from_slice::<ConfigFile>(&bytes).ok()?;
+    Some(has_handset(&file.instances, alias))
 }
 
 /// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
