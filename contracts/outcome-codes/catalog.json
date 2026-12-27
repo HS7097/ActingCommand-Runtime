@@ -8239,7 +8239,7 @@
           "description": "adb reports another state (authorizing, connecting, recovery, sideload, bootloader and the like)."
         },
         "unwatched": {
-          "description": "The link watch is not running, so the Runtime cannot see the link."
+          "description": "The link watch is not running, or (since 0.12.198) runs and has not given its first list in time, so the Runtime cannot see the link."
         },
         "unbound": {
           "description": "The private binding file binds no device to the handset instance."
@@ -8998,6 +8998,9 @@
         },
         "restart_budget_spent": {
           "description": "The watch ended more often within the restart window than the restart limit allows."
+        },
+        "first_list_overdue": {
+          "description": "The watch runs, but its first device list did not come within the time adb has for one command (since 0.12.198). The watch is left running."
         }
       }
     },

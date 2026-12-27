@@ -149,7 +149,8 @@ crate::outcome_vocabulary! {
         /// adb reports another state (`authorizing`, `connecting`, `recovery`, `sideload`,
         /// `bootloader` and the like).
         Other => "other",
-        /// The link watch is not running, so the Runtime cannot see the link.
+        /// The link watch is not running, or (since 0.12.198) runs and has not given its first list
+        /// in time, so the Runtime cannot see the link.
         Unwatched => "unwatched",
         /// The private binding file binds no device to the handset instance.
         Unbound => "unbound",
@@ -168,6 +169,9 @@ crate::outcome_vocabulary! {
         ProtocolInvalid => "protocol_invalid",
         /// The watch ended more often within the restart window than the restart limit allows.
         RestartBudgetSpent => "restart_budget_spent",
+        /// Since 0.12.198: the watch runs, but its first list did not come within the time adb has
+        /// for one command. The watch is left running.
+        FirstListOverdue => "first_list_overdue",
     }
 }
 

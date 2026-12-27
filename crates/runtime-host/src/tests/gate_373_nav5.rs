@@ -33,10 +33,11 @@ use crate::suspension_lift::{
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Category, CodeStr, Outcome};
 use actingcommand_contract::{
-    RecoveryLadderOutcome, RecoveryRung, RecoveryRungPlan, RecoveryRungSkipReason,
+    DeviceLinkState, RecoveryLadderOutcome, RecoveryRung, RecoveryRungPlan, RecoveryRungSkipReason,
     RecoveryRungState, RecoveryTriggerMatch, RuntimeConfigManifest, RuntimeLifecyclePhase,
     RuntimePayload, TaskEntryRecoveryRole, TaskNavigationHop,
 };
+use actingcommand_execution_kernel::DeviceLinkWatchEvent;
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
 };
@@ -44,6 +45,8 @@ use serde_json::{Value, json};
 
 const ALIAS: &str = "neutral.instance";
 const SERIAL: &str = "TESTSERIAL0097";
+// The serial of the handset the watch sees gone.
+const AWAY_SERIAL: &str = "TESTSERIAL0098";
 // The device-state sampler's interval and fact lifetime of the handset host: an hour, so no
 // sample reads the handset while a test runs.
 const QUIET_MS: u64 = 3_600_000;
@@ -1117,6 +1120,57 @@ fn n5_7_a_spent_chain_ends_the_run_exhausted_by_the_last_locate() {
             (1, "contained_task_navigation_page_unrecognized".to_owned()),
             (2, "contained_task_navigation_page_ambiguous".to_owned()),
         ]
+    );
+    assert_eq!(inputs(&state), 1);
+}
+
+// Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): N5-7's run on a bound
+// handset the watch sees gone. The handset gave every frame and took the input; the navigation ran
+// out on what they showed. The run ends with the navigation's own code, caused by its last locate,
+// and names no link state: no lost link is why.
+#[test]
+fn n5_7_a_spent_chain_on_a_handset_the_watch_sees_gone_keeps_its_code() {
+    let state = Arc::new(FakeState::default());
+    screens(&state, vec![DARK, SHOP_MENU]);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    state.observed_open.store(true, Ordering::Release);
+    let temp = TempDir::new().expect("tempdir");
+    let root = world(temp.path());
+    root.default_navigation();
+    let instance = instance_id();
+    let handset = resolved_handset(ALIAS, instance, bound(ALIAS, AWAY_SERIAL));
+    let host = RuntimeHost::start(
+        config(&temp).with_standard_packs_root(Some(root.root.clone())),
+        Arc::new(
+            FakeProvider::one(ALIAS, instance, Arc::clone(&state))
+                .with_resolved_for(ALIAS, handset)
+                .with_link_watch(Arc::default()),
+        ),
+    )
+    .expect("runtime host with a handset");
+    host.device_link_event_for_test(DeviceLinkWatchEvent::Links(BTreeMap::from([(
+        ALIAS.to_owned(),
+        DeviceLinkState::Absent,
+    )])))
+    .expect("the host applies the list");
+    let run = run_direct(&host, &temp, "main", &graph_main());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close runtime host");
+
+    let failure = run.failure();
+    assert_eq!(
+        failure.code().as_str(),
+        "contained_task_navigation_recovery_exhausted",
+        "{failure:?}"
+    );
+    assert_eq!(text(&failure, "device_link_state"), None);
+    assert_eq!(
+        failure
+            .causes()
+            .iter()
+            .map(|link| link.outcome().code().as_str())
+            .collect::<Vec<_>>(),
+        ["contained_task_navigation_page_ambiguous"]
     );
     assert_eq!(inputs(&state), 1);
 }

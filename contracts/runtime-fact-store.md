@@ -459,7 +459,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `string`, a bound handset only: the state of its wired device link as the
   `adb track-devices` watch reports it (`device`, `absent`, `offline`,
   `unauthorized`, `no_permissions`, `other`) or `unwatched` while the watch is
-  failed. Recorded only when it changes, with source `runtime`. A handset back at
+  failed or (since 0.12.198) its first list is overdue. Recorded only when it
+  changes, with source `runtime`. A handset back at
   `device` gets its connection preparation on a self-check claim after
   `device_link.settle_ms` (a new trigger of the preparation phase, cause: the
   link was restored).

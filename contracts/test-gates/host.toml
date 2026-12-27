@@ -8858,3 +8858,20 @@ tests = [
     "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t4_a_lost_link_explains_the_devices_failures_and_none_of_the_display",
 ]
 incident = ["12-28 handsets unwatched"]
+
+# The device-link watch, what the review of its repair of 12-28 left (since 0.12.198; contracts/runtime-config.md, "The device_link section"). A first list that does not come: nothing told before its time, then one device_watch_failed (first_list_overdue) in the ledger and one line of the daemon's log, every handset unwatched and unavailable, the watch neither stopped nor opened again; the late list one device_watch_recovered, the handset at device restored after its settle wait with nobody asked, one that is gone waiting as gone (rd2_t8, through the host and in the machine); an overdue watch that ends is started again by the budget, and a person's self-check starts another, whose own overdue list makes the handset wait again. Lines: a serial keeps its spaces; a line without a tab, a serial or a printable state, or that is no text, is left out and counted wherever it stands and the bound handset beside it is read, while a payload of such a line alone stays protocol_invalid; they are told before their list, again only when there are more, as one device_watch_lines_skipped that moves no handset. A lost link: on a handset the watch sees gone, a spent recovery chain keeps contained_task_navigation_recovery_exhausted and a page for a person contained_task_person_required, no link state named; the fatal input of a scheduled run isolates the instance over the input's own failure while its handset is unwatched, and ends device_link_lost with nothing isolated when the watch sees it gone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_serial_with_spaces_is_kept_as_it_is_and_the_others_are_read",
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_line_that_names_no_device_is_left_out_and_counted_and_takes_no_other_with_it",
+    "actingcommand-runtime-host::lib::provider::tests::rd2_t1_lines_left_out_of_a_list_are_told_before_its_links_and_not_with_each_list",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t1_the_lines_a_list_leaves_out_are_recorded_and_move_no_handset",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t8_a_watch_without_a_first_list_is_told_and_its_late_list_brings_the_handset_back",
+    "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t8_a_first_list_that_does_not_come_is_told_once_until_it_comes",
+    "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t8_an_overdue_watch_is_started_again_by_its_end_or_a_persons_self_check",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t4_a_fatal_input_of_a_scheduled_run_isolates_an_unwatched_handset_and_not_one_that_left",
+    "actingcommand-runtime-host::lib::tests::gate_373_nav5::n5_7_a_spent_chain_on_a_handset_the_watch_sees_gone_keeps_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_a_run_meeting_the_page_on_a_handset_the_watch_sees_gone_still_waits_for_the_person",
+]
+incident = ["12-28 handsets unwatched"]

@@ -4533,7 +4533,8 @@ impl RuntimeContainedTask<'_> {
                         HostCode::CapturePressurePauseStopped,
                         HostLocation::AdmitContainedTaskCapture,
                         RuntimeErrorCode::CaptureFailed,
-                    ),
+                    )
+                    .into_run_verdict(),
                     RuntimeReceiptState::Denied,
                     None,
                 ));
@@ -12535,9 +12536,10 @@ impl HostShared {
         // instance's handset at another state than `device` ends the run with `device_link_lost`,
         // the device failure its `caused_by` link; the run sends nothing more to the device. Since
         // 0.12.197 a failure of the run's display map or task geometry, and any failure while the
-        // link is `unwatched`, keeps its own code. The lost link explains the failure, so a device
-        // failure the device layer called fatal no longer poisons the Runtime (only this handset's
-        // run ends); a select record's poison below still joins.
+        // link is `unwatched`, keeps its own code; since 0.12.198 so does a verdict of the run
+        // itself (its navigation, a page or a dialog it met). The lost link explains the failure,
+        // so a device failure the device layer called fatal no longer poisons the Runtime (only
+        // this handset's run ends); a select record's poison below still joins.
         // RUN-SCOPE: a breach of the run is no device failure and keeps its code.
         if let Err(
             ContainedTaskRunError::Boundary(failure)

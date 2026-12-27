@@ -28,6 +28,7 @@ use super::gate_373_nav6::{
     b43_failed_scheduled_run, b43_recorded_failure, clock_now, frame, handler_task, interrupt,
     ladder_started, overlay_then_away_then_home, pausing_policy_sources, run, script, start, text,
 };
+use super::gate_398_rd1b::{bound, resolved_handset};
 use super::*;
 use crate::codes::{HostCode, PersonRequiredCode};
 use crate::failure_identity::failure_accumulates;
@@ -35,9 +36,10 @@ use crate::person_required::PersonWait;
 use crate::schedule_explanation::ScheduleExplanationTable;
 use actingcommand_contract::outcome::{Category, CodeStr, LadderClass, Outcome};
 use actingcommand_contract::{
-    InstanceStuckRecovery, OwnerEpoch, RuntimeChannel, SchedulingPauseExpectation,
+    DeviceLinkState, InstanceStuckRecovery, OwnerEpoch, RuntimeChannel, SchedulingPauseExpectation,
     SchedulingPauseReason, SchedulingPauseScope, StartupPackageDisposition, TaskInterruptThen,
 };
+use actingcommand_execution_kernel::DeviceLinkWatchEvent;
 use actingcommand_policy::{
     DeviceGroupWait, EligibilityState, PolicyCode, PolicyEvaluation, SchedulingDecisionState,
     TaskDecision,
@@ -214,6 +216,56 @@ fn person_a_run_meeting_the_page_ends_with_its_code_with_a_handler_or_without() 
                 "{scope} {restart_segment}"
             );
         }
+    }
+}
+
+/// Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): the page for a person,
+/// with its handler and without, on a bound handset the watch sees gone. The handset showed the page
+/// and took the handler's tap, so the page is why the run ends, not the lost link: it ends with
+/// `contained_task_person_required`, names no link state, and the instance waits for the person as on
+/// any device.
+#[test]
+fn person_a_run_meeting_the_page_on_a_handset_the_watch_sees_gone_still_waits_for_the_person() {
+    const SERIAL: &str = "TESTSERIAL0480";
+    for handler in [true, false] {
+        let state = Arc::new(FakeState::default());
+        state.physical_task_geometry.store(true, Ordering::Release);
+        state.observed_open.store(true, Ordering::Release);
+        let temp = TempDir::new().expect("tempdir");
+        let root = person_root(temp.path(), handler);
+        overlay_then_away_then_home(&state, 0, Overlay::Notice);
+        let instance = instance_id();
+        let handset = resolved_handset(ALIAS, instance, bound(ALIAS, SERIAL));
+        let host = RuntimeHost::start(
+            config(&temp).with_standard_packs_root(Some(root.root.clone())),
+            Arc::new(
+                FakeProvider::one(ALIAS, instance, Arc::clone(&state))
+                    .with_resolved_for(ALIAS, handset)
+                    .with_link_watch(Arc::default()),
+            ),
+        )
+        .expect("runtime host with a handset");
+        host.device_link_event_for_test(DeviceLinkWatchEvent::Links(BTreeMap::from([(
+            ALIAS.to_owned(),
+            DeviceLinkState::Absent,
+        )])))
+        .expect("the host applies the list");
+        let ended = run(&host, &temp, "run", &away_to_home());
+        let (wait, _) = host
+            .person_required_for_test(ALIAS)
+            .expect("the instance fact");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close runtime host");
+
+        let failure = ended.failure();
+        assert_eq!(
+            failure.code().as_str(),
+            PERSON_REQUIRED,
+            "handler {handler}: {failure:?}"
+        );
+        assert_eq!(text(&failure, "page_id"), Some("notice"));
+        assert_eq!(text(&failure, "device_link_state"), None);
+        assert_eq!(wait.map(|wait| wait.page_id).as_deref(), Some("notice"));
     }
 }
 
