@@ -14,8 +14,9 @@
 //! The watchdog's tick and the Runtime start it and look whether it runs, over its control channel
 //! (`control.rs`); one gate at a time stands on a port, and a later build takes an earlier one's place
 //! (`relieve.rs`). It takes and keeps its port, ends an adb server that stands there and is not the real
-//! one, and no other process ever (`occupant.rs`), and has the real server started where none is, which
-//! outlives it (`post.rs`, `server.rs`). A person ends the gate with this program too: `--leave 5037`.
+//! one, unless its mode is `off`, and no other process ever (`occupant.rs`), and has the real server
+//! started where none is, which outlives it (`post.rs`, `server.rs`). A person ends the gate with this
+//! program too: `--leave 5037`.
 //!
 //! Its start names everything (`arguments.rs`), and what it judges by can be told anew over the control
 //! channel; it reads no configuration and writes no file: what it has to say goes to its standard output

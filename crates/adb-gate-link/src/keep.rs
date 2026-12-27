@@ -114,16 +114,30 @@ impl InstalledGate {
 
 impl KeptGate for InstalledGate {
     fn ask(&self, ask: Ask) -> Result<Answer, Trouble> {
-        // Whose gate it is comes first: nothing is told to another installation's.
-        let status = status_answered(DEFAULT_ADB_SERVER_PORT, Ask::Status).map_err(untold)?;
-        if !same_place(&self.program, &status.program) {
-            return Err(of_another_installation(&status));
-        }
-        if ask == Ask::Status {
-            return Ok(Answer::Status(Box::new(status)));
-        }
-        answer(DEFAULT_ADB_SERVER_PORT, ask).map_err(untold)
+        ask_own(&self.program, ask, |ask| {
+            answer(DEFAULT_ADB_SERVER_PORT, ask)
+        })
     }
+}
+
+/// The answer to `ask` of the gate `there` reaches, where that is the one started from `program`. Whose
+/// gate it is comes first and is all another installation's is ever asked: nothing is told to it.
+pub(crate) fn ask_own(
+    program: &Path,
+    ask: Ask,
+    mut there: impl FnMut(Ask) -> Result<Answer, Unanswered>,
+) -> Result<Answer, Trouble> {
+    let status = match there(Ask::Status).map_err(untold)? {
+        Answer::Status(status) => status,
+        _ => return Err(untold(Unanswered::Garbled)),
+    };
+    if !same_place(program, &status.program) {
+        return Err(of_another_installation(&status));
+    }
+    if ask == Ask::Status {
+        return Ok(Answer::Status(status));
+    }
+    there(ask).map_err(untold)
 }
 
 /// What it means that the gate gave no answer.

@@ -5,9 +5,9 @@
 //! as long as the gate runs; what is in the way is said once and asked for over the control channel
 //! (`control.rs`), and stops nothing else.
 //!
-//! Its own port comes first: an adb server there that is not the real one is ended, the port taken, and
-//! only then a server started. While one stands there that is not ended, none is started: two would
-//! take the phones on USB from each other.
+//! Its own port comes first: an adb server there that is not the real one is ended, unless the mode is
+//! `off`, the port taken, and only then a server started. While one stands there that is not ended, none
+//! is started: two would take the phones on USB from each other.
 
 use crate::connection;
 use crate::connections::Connections;
@@ -144,8 +144,8 @@ impl Post {
     }
 
     /// Takes the port unless the gate has it or leaves it to another one. An adb server on it that is not
-    /// the real one is ended first; whoever else stands there is left and said, and the next look tries
-    /// again.
+    /// the real one is ended first, unless the mode is `off`; whoever else stands there is left and said,
+    /// and the next look tries again.
     pub(crate) fn take_port(&self) {
         let mut closes = lock(&self.turn);
         {
@@ -168,7 +168,8 @@ impl Post {
             Err(error) => error,
         };
         let (machine, known) = (self.gate.machine(), self.gate.known());
-        match clear(machine, known, ports, closes, self.began.elapsed()) {
+        let mode = || self.gate.mode();
+        match clear(machine, known, ports, &mode, closes, self.began.elapsed()) {
             Cleared::Free => return Err(refused(&error)),
             Cleared::Left(trouble) => return Err(trouble),
             Cleared::Ended(process_id, process) => self.closed(process_id, &process),

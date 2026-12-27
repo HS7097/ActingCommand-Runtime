@@ -585,7 +585,8 @@ fn on_adbs_own_port(image: &'static str) -> FakeMachine {
     }
 }
 
-/// What becomes of who is on adb's own port of `machine` at the time `now` of `closes`.
+/// What becomes of who is on adb's own port of `machine` at the time `now` of `closes`, by a gate that
+/// enforces.
 fn cleared(
     machine: &FakeMachine,
     protected: (&str, u8),
@@ -596,9 +597,80 @@ fn cleared(
         machine,
         &known(protected),
         (GATE_PORT, SERVER_PORT),
+        &|| Mode::Enforce,
         closes,
         now,
     )
+}
+
+/// What becomes of who is on adb's own port of `machine` by the `mode` there is at each look.
+fn cleared_under(machine: &FakeMachine, mode: &dyn Fn() -> Mode) -> Cleared {
+    clear(
+        machine,
+        &known((PROTECTED, 1)),
+        (GATE_PORT, SERVER_PORT),
+        mode,
+        &mut Closes::default(),
+        Duration::ZERO,
+    )
+}
+
+// An adb server on adb's own port that is not the real one is ended by a gate that enforces and by one
+// that only observes, which is of who connects alone; one that is switched off ends none, another adb's
+// or the protected one's, and says that it is left for that. A gate that is switched off while it holds
+// the process does not end it either. What is ended under no mode is said under `off` as under the others.
+#[test]
+fn an_adb_server_is_ended_under_enforce_and_observe_and_left_under_off() {
+    for image in [OTHER_VERSION, PROTECTED] {
+        for mode in [Mode::Enforce, Mode::Observe] {
+            let machine = on_adbs_own_port(image);
+            let ended = cleared_under(&machine, &|| mode);
+            assert!(
+                matches!(ended, Cleared::Ended(THERE, _)),
+                "{mode} {image}: {ended:?}"
+            );
+            assert_eq!(*machine.ended.lock().expect("the ended"), [THERE]);
+        }
+
+        let machine = on_adbs_own_port(image);
+        let left = cleared_under(&machine, &|| Mode::Off);
+        let Cleared::Left(trouble) = &left else {
+            panic!("{image}: {left:?}");
+        };
+        assert_eq!(
+            (trouble.kind, trouble.process_id, trouble.program.as_deref()),
+            (
+                AdbGateTrouble::PortModeOff,
+                Some(THERE),
+                Some(Path::new(image))
+            )
+        );
+        assert!(!machine.held.load(Ordering::Relaxed), "{image}");
+    }
+
+    let machine = on_adbs_own_port(OTHER_VERSION);
+    let left = cleared_under(&machine, &|| {
+        if machine.held.load(Ordering::Relaxed) {
+            Mode::Off
+        } else {
+            Mode::Enforce
+        }
+    });
+    assert!(matches!(left, Cleared::Left(_)), "{left:?}");
+    assert!(machine.ended.lock().expect("the ended").is_empty());
+
+    for (image, kind) in [
+        (SPEAKER, AdbGateTrouble::PortOtherProgram),
+        (INSTALLED, AdbGateTrouble::PortOtherInstallation),
+    ] {
+        for mode in [Mode::Enforce, Mode::Observe, Mode::Off] {
+            let left = cleared_under(&on_adbs_own_port(image), &|| mode);
+            assert!(
+                matches!(&left, Cleared::Left(trouble) if trouble.kind == kind),
+                "{mode} {image}: {left:?}"
+            );
+        }
+    }
 }
 
 // Whose process on adb's own port is ended: that of an adb server which is not the real one, and nobody
@@ -948,7 +1020,7 @@ impl Machine for Crowd {
 // The tables do not grow with the programs for ever. Up to their bound every program has a row and
 // its first refusal is said. What is new from there on is refused all the same and counted together
 // in one row, and that a table is full is said once; a program that has its row is counted in it
-// still.
+// still. Whoever records what the gate says hears of each refusal that found no place that it was lost.
 #[test]
 fn past_the_bound_what_is_new_is_counted_in_one_row_and_that_is_said_once() {
     let (gate, said) = gate(Crowd, Mode::Enforce);
@@ -968,11 +1040,14 @@ fn past_the_bound_what_is_new_is_counted_in_one_row_and_that_is_said_once() {
     let of_each = heard(&said);
     assert_eq!(of_each.len(), KEPT);
     assert!(of_each.iter().all(|said| matches!(said, Said::Refused(_))));
+    assert_eq!(gate.news().1, 0);
 
     for port in bound + 1..=bound + 3 {
         ask(port);
     }
     ask(1);
+    let (news, lost) = gate.news();
+    assert_eq!((news.len(), lost), (KEPT, 3));
     assert_eq!(gate.rows().len(), KEPT);
     assert_eq!(gate.refused().len(), KEPT);
     let first_past = 100 + u64::from(bound);

@@ -92,6 +92,8 @@ actingcommand_contract::outcome_vocabulary! {
         PortOtherInstallation => "port_other_installation",
         /// The same program's adb server was ended on adb's own port again and again and is back.
         PortKeepsComing => "port_keeps_coming",
+        /// An adb server on adb's own port that is not the real one is left, since the mode is `off`.
+        PortModeOff => "port_mode_off",
         /// Nobody can say which program listens on adb's own port.
         PortUntold => "port_untold",
         /// An adb server on adb's own port that is not the real one could not be ended.

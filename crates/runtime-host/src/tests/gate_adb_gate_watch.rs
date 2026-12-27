@@ -30,6 +30,7 @@ const OTHER_KEY: &str = "frame_retention_evidence_max_age_days";
 struct Said {
     status: Status,
     rows: Vec<Counted>,
+    rest: Option<Counted>,
     news: Vec<News>,
     news_lost: u64,
     /// Why it does not answer.
@@ -66,6 +67,7 @@ impl FakeGate {
                     closed: Closed::default(),
                 },
                 rows: Vec::new(),
+                rest: None,
                 news: Vec::new(),
                 news_lost: 0,
                 trouble: None,
@@ -96,7 +98,7 @@ impl KeptGate for FakeGate {
             Ask::Counts => {
                 return Ok(Answer::Counts(Box::new(Counts {
                     rows: said.rows.clone(),
-                    rest: None,
+                    rest: said.rest.clone(),
                     news: said.news.clone(),
                     news_lost: said.news_lost,
                 })));
@@ -312,8 +314,9 @@ fn first_refusal(path: &str, byte: u8) -> News {
 
 // The gate goes by the rules in effect: an instruction that changes the mode or the list is told it by
 // the very next tick, whole, one that changes anything else is not, and a gate that goes by them already
-// is told nothing. One that was started anew, which begins with the file's, is told them at the next
-// look; and with the instruction cleared the file's are in effect again.
+// is told nothing. A program is put on the list by the digest just as the record of its refusal has it.
+// A gate that was started anew, which begins with the file's rules, is told them at the next look; and
+// with the instruction cleared the file's are in effect again.
 #[test]
 fn the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew() {
     let root = TempDir::new().expect("a state root");
@@ -336,7 +339,9 @@ fn the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew() 
     assert_eq!(runtime.row()["mode"], text("off"));
 
     let sha256 = "04".repeat(32);
-    let entry = json!({"program": SPEAKER, "sha256": sha256});
+    // As the record of its refusal writes the digest.
+    let as_recorded = format!("sha256:{sha256}");
+    let entry = json!({"program": SPEAKER, "sha256": as_recorded});
     runtime.configure(&[("adb_gate.allow", Some(json!([entry])))]);
     runtime.tick();
     let listed = Rules {
@@ -415,6 +420,7 @@ fn what_the_gate_did_and_first_refused_is_recorded_once() {
             ("adb_gate_program_refused", EventSeverity::Warning),
         ]
     );
+    let speakers_digest = format!("sha256:{}", "04".repeat(32));
     for (at, key, value) in [
         (0, "pid", json!(12)),
         (0, "replaced_pid", json!(11)),
@@ -425,7 +431,7 @@ fn what_the_gate_did_and_first_refused_is_recorded_once() {
         (2, "adb_port", json!(25_037)),
         (3, "pid", json!(26)),
         (4, "program", json!(SPEAKER)),
-        (4, "actual_sha256", json!("04".repeat(32))),
+        (4, "actual_sha256", json!(speakers_digest)),
         (4, "adb_request", json!("asks_the_server")),
         (4, "adb_gate_refusal", json!("not_listed")),
         (4, "adb_path", json!("C:/ours/tools/platform-tools/adb.exe")),
@@ -560,6 +566,65 @@ fn who_is_refused_again_is_counted_in_one_record_an_hour() {
     runtime.close();
 }
 
+// A gate whose tables are full goes on refusing programs it can keep nothing of: that it lost what it had
+// to say is a warning at the look that first hears of it, not one at each look while it goes on, and one an
+// hour later with all it lost since; and the row says from the first on that its counts are not whole.
+// The news there are beside it are recorded and need not wait.
+#[test]
+fn what_the_gate_had_no_room_for_is_told_and_the_counts_say_that_they_are_not_whole() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    runtime.tick();
+    assert_eq!(
+        runtime.row()["counts_incomplete"],
+        FactScalar::Boolean(false)
+    );
+    let lost = || {
+        runtime
+            .recorded()
+            .iter()
+            .filter(|(_, outcome)| outcome.code().as_str() == "adb_gate_news_lost")
+            .map(|(severity, outcome)| (*severity, outcome.value("count").cloned()))
+            .collect::<Vec<_>>()
+    };
+    let warning = |count: u64| (EventSeverity::Warning, Some(json!(count)));
+    {
+        let mut said = gate.said();
+        said.rest = Some(Counted {
+            count: 2,
+            first_ms: 1_000,
+            last_ms: 1_001,
+            ..Counted::default()
+        });
+        said.news_lost = 2;
+    }
+    runtime.look();
+    assert_eq!(lost(), [warning(2)]);
+    assert_eq!(gate.said().news_lost, 0);
+    assert_eq!(
+        runtime.row()["counts_incomplete"],
+        FactScalar::Boolean(true)
+    );
+
+    for more in 1..=3 {
+        {
+            let mut said = gate.said();
+            said.news_lost += more;
+            said.news.push(first_refusal(SPEAKER, 4));
+        }
+        runtime.look();
+        assert!(gate.said().news.is_empty());
+    }
+    assert_eq!(lost(), [warning(2)]);
+    assert_eq!(gate.said().news_lost, 6);
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    assert_eq!(lost(), [warning(2), warning(6)]);
+    assert_eq!(gate.said().news_lost, 0);
+    runtime.close();
+}
+
 // A gate that does not answer is no gate that refused nobody: once it has not answered for half a minute
 // that is one warning, with why, and the row says so; it is not said again while it lasts, and is when it
 // comes back after the gate answered. One that is away for shorter, as one that is replaced, is not said.
@@ -654,6 +719,7 @@ fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
             ("server_started", FactScalar::Boolean(true)),
             ("refused_programs", FactScalar::Integer(1)),
             ("refused_requests", FactScalar::Integer(5)),
+            ("counts_incomplete", FactScalar::Boolean(false)),
             ("last_refused_at_unix_ms", FactScalar::TimestampMs(1_005)),
             ("closed_servers", FactScalar::Integer(2)),
             ("last_closed_at_unix_ms", FactScalar::TimestampMs(1_500)),

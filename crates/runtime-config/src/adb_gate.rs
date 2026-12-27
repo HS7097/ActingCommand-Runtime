@@ -8,8 +8,8 @@
 //!   5037, unless the configuration names another.
 //! - `mode` (since 0.12.197): what becomes of a program that does not pass ([`Mode`]).
 //! - `allow` (since 0.12.197): the programs that speak to the adb server themselves and pass, each its
-//!   full path and its file's SHA-256 ([`AllowedProgram`]), at most [`MAX_ALLOWED_PROGRAMS`]. An adb
-//!   is none: only the protected one passes, and it needs no entry.
+//!   full path and its file's SHA-256, with `sha256:` before it or without ([`AllowedProgram`]), at most
+//!   [`MAX_ALLOWED_PROGRAMS`]. An adb is none: only the protected one passes, and it needs no entry.
 //!
 //! The Runtime reads the port once, at its assembly, so an instruction may not change it: every adb
 //! connection it holds is on the server it started with. The Lab, the deploy check and the watchdog
@@ -123,7 +123,8 @@ pub enum Mode {
     Enforce,
     /// Lets everyone through and counts who would be refused.
     Observe,
-    /// Lets everyone through.
+    /// Lets everyone through, and ends no adb server that has adb's own port: a person switched the
+    /// gate off.
     Off,
 }
 
@@ -252,6 +253,8 @@ fn allowed_program(entry: &Map<String, Value>) -> Result<AllowedProgram, ConfigV
     };
     let program = PathBuf::from(text(PROGRAM)?);
     let sha256 = text(SHA256)?;
+    // The record of a refused program writes the digest with this before it; from here on it is without.
+    let sha256 = sha256.strip_prefix("sha256:").unwrap_or(sha256);
     if !program.is_absolute() {
         return Err(ConfigValueProblem::PathNotAbsolute);
     }
@@ -369,7 +372,8 @@ mod tests {
 
     // The rules the gate judges by: without a word in the file it refuses who does not pass, and nobody
     // is on its list; a file's mode and list are read as they are written, by the start and by the
-    // watchdog alike.
+    // watchdog alike. A digest written as the record of a refused program writes it, with `sha256:` before
+    // it, is the same digest.
     #[test]
     fn the_gate_refuses_strangers_unless_the_file_says_otherwise() {
         let listed = AllowedProgram {
@@ -377,6 +381,8 @@ mod tests {
             sha256: "ab".repeat(32),
         };
         let entry = json!({"program": r"C:\apps\speaker.exe", "sha256": "ab".repeat(32)});
+        let recorded = format!("sha256:{}", "ab".repeat(32));
+        let as_recorded = json!({"program": r"C:\apps\speaker.exe", "sha256": recorded});
         for (written, rules) in [
             (json!({}), Rules::default()),
             (json!({"mode": "enforce", "allow": []}), Rules::default()),
@@ -391,6 +397,13 @@ mod tests {
                 json!({"mode": "observe", "allow": [entry]}),
                 Rules {
                     mode: Mode::Observe,
+                    allow: vec![listed.clone()],
+                },
+            ),
+            (
+                json!({"allow": [as_recorded]}),
+                Rules {
+                    mode: Mode::Enforce,
                     allow: vec![listed],
                 },
             ),
@@ -451,6 +464,14 @@ mod tests {
             (
                 ALLOW,
                 json!([entry(r"C:\apps\speaker.exe", "AB")]),
+                ConfigValueProblem::Sha256Invalid,
+            ),
+            (
+                ALLOW,
+                json!([entry(
+                    r"C:\apps\speaker.exe",
+                    &format!("sha256:sha256:{digest}")
+                )]),
                 ConfigValueProblem::Sha256Invalid,
             ),
             (

@@ -22,6 +22,10 @@
 //!   grew is one record with the count since the gate began, the [`COUNTED_APART`] that grew most apart
 //!   and the others together. A program that runs from another place each time, told by its name and its
 //!   bytes, is one program here.
+//! - **What the gate had no room for.** Its tables end at a thousand entries. How much it could not keep
+//!   for the record is one warning when it is first heard of and at most one every [`COUNTS_MS`] from
+//!   then on, and once something was judged that has no row of its own the fact's row says that its counts
+//!   are not whole ([`COUNTS_INCOMPLETE`]).
 //! - **A gate that does not answer**, or that has not its port or its server, for [`LASTS_MS`] is one
 //!   record too, once for as long as it lasts: that nothing is recorded then does not mean that nothing
 //!   was refused.
@@ -49,7 +53,8 @@ const LOOK_MS: u64 = 10_000;
 /// How long the gate has not to answer, or to be without its port or its server, before that is
 /// recorded: one that is replaced by a later build, or was just started, is there again long before.
 const LASTS_MS: u64 = 30_000;
-/// How far apart two records of what one program was refused again are, at least.
+/// How far apart two records of what one program was refused again are, at least, and two of how much the
+/// gate had no room for.
 const COUNTS_MS: u64 = 3_600_000;
 /// How many programs have a record of their own then.
 const COUNTED_APART: usize = 20;
@@ -59,6 +64,8 @@ const KNOWN_PROGRAMS: usize = 1000;
 /// The members of the fact's row that change with every refusal, which alone is no reason to record it.
 const REFUSED_REQUESTS: &str = "refused_requests";
 const LAST_REFUSED_AT: &str = "last_refused_at_unix_ms";
+/// The member that says whether there is more than the row counts.
+const COUNTS_INCOMPLETE: &str = "counts_incomplete";
 
 pub(super) struct AdbGateWatch {
     /// The gate the Runtime keeps; none where there is to be none.
@@ -109,6 +116,8 @@ type Totals = BTreeMap<(Stranger, bool), Total>;
 struct Memory {
     next_look_ms: u64,
     next_counts_ms: Option<u64>,
+    /// From when on it is recorded again how much the gate had no room for.
+    next_lost_ms: u64,
     stand: Lasting,
     server: Lasting,
     /// Whose first refusal was recorded.
@@ -236,7 +245,7 @@ const fn wrong_at(place: &Place) -> Option<&Trouble> {
 }
 
 /// Who was refused, and who would have been, how often by now. What found no row of its own in the gate
-/// says nothing of either and is left to its log.
+/// says nothing of either; that there is any is said beside the counts ([`COUNTS_INCOMPLETE`]).
 fn totals(counts: &Counts) -> Totals {
     let mut totals = Totals::new();
     for row in &counts.rows {
@@ -289,7 +298,7 @@ impl HostShared {
         let mut memory = lock(&self.adb_gate.memory, HostLocation::RecordAdbGate)?;
         let said = match &seen {
             Ok((status, counts)) => {
-                self.record_what_the_gate_did(gate.as_ref(), &mut memory, status, counts)?
+                self.record_what_the_gate_did(gate.as_ref(), &mut memory, (status, counts), now_ms)?
             }
             Err(trouble) => Err(trouble.clone()),
         };
@@ -304,13 +313,14 @@ impl HostShared {
     }
 
     /// Records what the gate has to say and tells it so; its trouble where it does not hear that, and
-    /// then it says it again.
+    /// then it says it again. How much it had no room for it goes on counting while its tables are full,
+    /// at every refusal of a program new to them: that is recorded, and told to be, once in [`COUNTS_MS`].
     fn record_what_the_gate_did(
         &self,
         gate: &dyn KeptGate,
         memory: &mut Memory,
-        status: &Status,
-        counts: &Counts,
+        (status, counts): (&Status, &Counts),
+        now_ms: u64,
     ) -> RuntimeHostResult<Result<(), Trouble>> {
         for news in &counts.news {
             if let News::Refused(refused) = news {
@@ -329,19 +339,25 @@ impl HostShared {
             }
             self.record_adb_gate(news.outcome(status))?;
         }
-        if counts.news_lost > 0 {
+        let lost = if now_ms >= memory.next_lost_ms {
+            counts.news_lost
+        } else {
+            0
+        };
+        if lost > 0 {
+            memory.next_lost_ms = now_ms.saturating_add(COUNTS_MS);
             self.record_adb_gate(
                 Outcome::new(AdbGateCode::AdbGateNewsLost)
                     .pid(status.process_id)
-                    .count(counts.news_lost),
+                    .count(lost),
             )?;
         }
-        if counts.news.is_empty() && counts.news_lost == 0 {
+        if counts.news.is_empty() && lost == 0 {
             return Ok(Ok(()));
         }
         let recorded = Ask::Recorded {
             news: u64::try_from(counts.news.len()).unwrap_or(u64::MAX),
-            lost: counts.news_lost,
+            lost,
         };
         Ok(gate.ask(recorded).map(|_| ()))
     }
@@ -381,7 +397,7 @@ impl HostShared {
             memory.next_counts_ms = Some(now_ms.saturating_add(COUNTS_MS));
             self.record_refused_again(memory, &totals)?;
         }
-        self.record_adb_gate_row(standing_row(status, &totals), due)
+        self.record_adb_gate_row(standing_row(status, &totals, counts.rest.is_some()), due)
     }
 
     /// One record for each program that was refused, or let through though it does not pass, more often
@@ -583,8 +599,13 @@ fn put_place(row: &mut BTreeMap<String, FactScalar>, name: &str, place: &Place) 
     }
 }
 
-/// The fact's row of a gate that answers (`contracts/runtime-fact-store.md`, `provider.adb_gate`).
-fn standing_row(status: &Status, totals: &Totals) -> BTreeMap<String, FactScalar> {
+/// The fact's row of a gate that answers (`contracts/runtime-fact-store.md`, `provider.adb_gate`);
+/// `incomplete` where it judged more than `totals` can say.
+fn standing_row(
+    status: &Status,
+    totals: &Totals,
+    incomplete: bool,
+) -> BTreeMap<String, FactScalar> {
     let refused = totals
         .iter()
         .filter(|((_, passed), _)| !passed)
@@ -621,6 +642,10 @@ fn standing_row(status: &Status, totals: &Totals) -> BTreeMap<String, FactScalar
         ),
         ("refused_programs".to_owned(), integer(programs as u64)),
         (REFUSED_REQUESTS.to_owned(), integer(requests)),
+        (
+            COUNTS_INCOMPLETE.to_owned(),
+            FactScalar::Boolean(incomplete),
+        ),
         ("closed_servers".to_owned(), integer(status.closed.count)),
     ]);
     put_place(&mut row, "stand", &status.stand);

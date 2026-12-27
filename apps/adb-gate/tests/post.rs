@@ -529,6 +529,41 @@ fn another_adbs_server_is_ended_on_the_port_and_nobody_elses() {
     assert_eq!(bench.starts(), Vec::<String>::new());
 }
 
+// A gate that is switched off ends nobody's server: it leaves another adb's on its port, starts none
+// beside it and says why it does not stand. Told to go by its rules again, here to observe alone, it ends
+// that server, takes the port and has its own started.
+#[test]
+fn a_gate_that_is_switched_off_leaves_another_adbs_server_until_it_is_switched_on() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let other = bench.other_adb("other");
+    let port = free_port();
+    let mut beside = bench.server(&other, port);
+    let behind = (adb.as_path(), free_port());
+    let gate = Gate::start(&bench, gate_program(), port, behind, &["--mode", "off"]);
+    let its_id = Some(beside.id());
+    let left = gate.once(|status| {
+        in_the_way(&status.stand) == Some((AdbGateTrouble::PortModeOff, its_id))
+            && in_the_way(&status.server) == Some((AdbGateTrouble::ServerWithheld, its_id))
+    });
+    assert_eq!(left.closed.count, 0);
+    assert!(beside.runs());
+    assert_eq!(bench.starts(), Vec::<String>::new());
+
+    let rules = Rules {
+        mode: Mode::Observe,
+        allow: Vec::new(),
+    };
+    let mut line = channel(port).expect("the gate's channel");
+    let told = line.ask(Ask::JudgeBy { rules }, Instant::now() + WAIT);
+    assert!(matches!(told, Ok(Answer::Status(_))), "{told:?}");
+    let stands = gate.once_it_stands();
+    beside.ended();
+    assert_eq!(stands.closed.count, 1);
+    assert_eq!(bench.starts().len(), 1);
+    assert!(!bench.had_two(), "{}", gate.said());
+}
+
 // The server's port was changed: the server from before still stands on the gate's port, and nobody
 // listens on the new one. It is ended and the port taken before another is started, once, so that there
 // are never two.

@@ -3718,9 +3718,10 @@ impl RuntimeHost {
 
     /// Since 0.12.197: starts the watch of the adb gate the Runtime keeps
     /// ([`RuntimeHostConfig::with_adb_gate`]), which tells the gate the rules in effect and records
-    /// what it did and refused; without one nothing is started. actingd calls it once, after the
-    /// emulator watch; a second call does nothing. It does not block; the watch ends with the host.
-    /// Only a failure the Runtime does not survive is the error.
+    /// what it did and refused; without one nothing is started. actingd calls it once, first of all
+    /// when the host has started: the values of instructions are in effect by then, and until then the
+    /// gate goes by the configuration file's. A second call does nothing. It does not block; the watch
+    /// ends with the host. Only a failure the Runtime does not survive is the error.
     pub fn start_adb_gate_watch(&self) -> RuntimeHostResult<()> {
         let shared = self.shared.as_ref().ok_or_else(|| {
             RuntimeHostError::fatal(

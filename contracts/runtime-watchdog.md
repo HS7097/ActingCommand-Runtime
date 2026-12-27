@@ -438,8 +438,8 @@ tick looks after the adb gate once it has observed the root and before it decide
 asks the gate that stands, two seconds at most.
 
 **While a process holds the owner lock** (what the tick observed already, whether it answers or not) that
-is all: a gate that is started ends the adb server on 5037, and the port in the file may be one the
-Runtime that runs does not use yet, since it reads it at its start alone. That Runtime keeps the gate
+is all: a gate that is started ends the adb server on 5037, unless its mode is `off`, and the port in the
+file may be one the Runtime that runs does not use yet, since it reads it at its start alone. That Runtime keeps the gate
 itself, by its own port, once its start has opened its ledger. A gate that is missing then is said
 (`absent`) at every tick; after a change of the port that lasts until the Runtime is restarted.
 

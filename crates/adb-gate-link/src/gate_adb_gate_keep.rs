@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): when a gate is started and when it is
-// left alone, on gates of the test's own, and what an installation's gate is started with, from a
-// temporary install root. No pipe is opened and nothing is started.
+// left alone, on gates of the test's own, whose gate is told anything, and what an installation's gate is
+// started with, from a temporary install root. No pipe is opened and nothing is started.
 
 use crate::codes::{AdbGateCode, AdbGateTrouble};
-use crate::keep::{Gates, Kept, RulesFor, keep_with, look};
+use crate::keep::{Gates, Kept, RulesFor, ask_own, keep_with, look};
 use crate::pipe::Unanswered;
 use crate::start::GateStart;
-use crate::words::{Closed, Place, Status, Trouble};
+use crate::words::{Answer, Ask, Closed, Place, Status, Trouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::outcome::{FileState, Outcome};
 use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
@@ -357,6 +357,74 @@ fn while_no_runtime_runs_the_gate_that_stands_is_told_the_files_rules() {
         from_the_mode,
         ["--mode", "observe", "--allow", listed.as_str()]
     );
+}
+
+/// The answer to `ask`, for the gate started from `own`, of a gate that answers `there` when it is asked
+/// which one it is and that it is busy to all else, and what that gate heard.
+fn asked(
+    own: &Path,
+    ask: Ask,
+    there: Result<Answer, Unanswered>,
+) -> (Result<Answer, Trouble>, Vec<Ask>) {
+    let mut heard = Vec::new();
+    let answered = ask_own(own, ask, |ask| {
+        heard.push(ask.clone());
+        if ask == Ask::Status {
+            there.clone()
+        } else {
+            Ok(Answer::Busy)
+        }
+    });
+    (answered, heard)
+}
+
+// What the Runtime's host asks and tells goes to the gate of its own installation alone. Another
+// installation's on the port is asked which one it is and nothing more, whatever was to be asked or told,
+// and is said by its process and its file; so is the trouble where nobody answers which gate it is. The
+// installation's own, by whatever spelling of its place, is told and asked, and its answer is given.
+#[test]
+fn what_the_host_says_reaches_no_other_installations_gate() {
+    let own = wanted().program;
+    let mut another = status(&wanted(), EARLIER);
+    another.program = PathBuf::from(r"C:\another\tools\actingcommand-adb-gate.exe");
+    let mut ours = status(&wanted(), STARTED);
+    ours.program = PathBuf::from(r"c:\NEUTRAL\tools\actingcommand-adb-gate.exe");
+    let asks = [
+        Ask::Status,
+        Ask::JudgeBy { rules: rules() },
+        Ask::Counts,
+        Ask::Recorded { news: 1, lost: 0 },
+    ];
+    for ask in asks {
+        let there = Ok(Answer::Status(Box::new(another.clone())));
+        let (answered, heard) = asked(&own, ask.clone(), there);
+        let theirs = Trouble::of(AdbGateTrouble::OtherInstallation)
+            .with_process(EARLIER)
+            .with_program(&another.program);
+        assert_eq!(answered, Err(theirs), "{ask:?}");
+        assert_eq!(heard, [Ask::Status], "{ask:?}");
+
+        for (there, kind) in [
+            (Err(Unanswered::Nobody), AdbGateTrouble::Absent),
+            (Err(Unanswered::Silent), AdbGateTrouble::Silent),
+            (Err(Unanswered::Refused(5)), AdbGateTrouble::ChannelRefused),
+            (Ok(Answer::NotUnderstood), AdbGateTrouble::Silent),
+        ] {
+            let (answered, heard) = asked(&own, ask.clone(), there);
+            assert_eq!(answered.map_err(|trouble| trouble.kind), Err(kind));
+            assert_eq!(heard, [Ask::Status], "{ask:?}");
+        }
+
+        let it_is = Answer::Status(Box::new(ours.clone()));
+        let (answered, heard) = asked(&own, ask.clone(), Ok(it_is.clone()));
+        if ask == Ask::Status {
+            assert_eq!(answered, Ok(it_is));
+            assert_eq!(heard, [Ask::Status]);
+        } else {
+            assert_eq!(answered, Ok(Answer::Busy), "{ask:?}");
+            assert_eq!(heard, [Ask::Status, ask]);
+        }
+    }
 }
 
 // An installation's gate is started with the gate and the adb its Tools list, with the bytes they

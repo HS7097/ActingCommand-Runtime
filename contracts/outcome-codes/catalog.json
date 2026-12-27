@@ -9718,7 +9718,7 @@
           "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2); or its home, that is not an absolute path on a drive of this machine without .. (a network path is none; External runners R1, since 0.12.194)."
         },
         "sha256_invalid": {
-          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
+          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2). Or that of a program adb_gate.allow lists, which may have sha256: before them and may not be left out (since 0.12.197)."
         },
         "device_access_unknown": {
           "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
@@ -13767,6 +13767,9 @@
         },
         "port_keeps_coming": {
           "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
+        },
+        "port_mode_off": {
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and was left, since adb_gate.mode is off (since 0.12.197): under enforce and under observe the gate ends it and takes the port."
         },
         "port_untold": {
           "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."

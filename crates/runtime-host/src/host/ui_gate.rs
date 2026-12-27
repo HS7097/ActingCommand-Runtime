@@ -74,8 +74,11 @@ pub(crate) const fn ui_takes_kind(kind: RuntimeOperationKind) -> bool {
 /// answer that with their own codes. A key the key table does not have has no tier: refused. A
 /// change that clears the key is judged as one that sets it.
 pub(crate) fn ui_may_set(key: &str) -> bool {
-    ui_tier(key) != UiTier::Hidden
-        && find_row(key).is_some_and(|(row, _)| row.settable.is_settable())
+    // Each tier by its name: one that is added is refused until it is named here.
+    matches!(
+        ui_tier(key),
+        UiTier::Daily | UiTier::Advanced | UiTier::Developer
+    ) && find_row(key).is_some_and(|(row, _)| row.settable.is_settable())
 }
 
 impl UiRefusal {

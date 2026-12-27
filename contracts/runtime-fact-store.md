@@ -886,8 +886,9 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `server`, `server_trouble` and `server_process_id` of the real adb server in the same form,
   `server_started` (boolean: whether this gate started that server; it found it there otherwise),
   `began_at_unix_ms`, and since then `refused_programs` and `refused_requests` with
-  `last_refused_at_unix_ms`, and `closed_servers` with `last_closed_at_unix_ms` (the times absent where
-  there was none). Recorded when it changes; `refused_requests` and its time alone do not count as a
+  `last_refused_at_unix_ms`, `counts_incomplete` (boolean: whether the gate judged requests its full table
+  of a thousand rows has no row for, so that the two may be more than they say), and `closed_servers` with
+  `last_closed_at_unix_ms` (the times absent where there was none). Recorded when it changes; `refused_requests` and its time alone do not count as a
   change and are as old as the record, an hour at most while programs go on being refused. A gate that
   does not answer is recorded once that lasted half a minute. Its family is observed anew by every
   start (`tag.reobserve_prefixes`), so it is never tagged.

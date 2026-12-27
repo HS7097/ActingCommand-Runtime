@@ -6,7 +6,8 @@
 //! out) is an adb server on adb's own port that is not the real one. Two servers would take the phones
 //! on USB from each other, so one the protected adb started there is no exception: whoever uses that
 //! adb reaches the real server through the gate. It is narrow on purpose, since a process that was
-//! ended cannot be brought back. All of it has to be known:
+//! ended cannot be brought back. A gate whose mode is `off`, which is a person's word that it be switched
+//! off, ends nothing at all. Otherwise all of it has to be known:
 //!
 //! - exactly one process listens where a client of adb's own port arrives, and the file it runs is the
 //!   protected adb or named as adb's is;
@@ -19,9 +20,10 @@
 //!   gate's own installation. Every other adb is another program's, with the protected one's bytes too;
 //! - the same program's server was not ended [`OFTEN`] times within [`WITHIN`] already.
 //!
-//! All but the last is looked at again while the process is held (`Machine::end`). Where any of it is
-//! missing nothing is ended, and it is said who stands there.
+//! All but the last, the mode too, is looked at again while the process is held (`Machine::end`). Where
+//! any of it is missing nothing is ended, and it is said who stands there.
 
+use crate::judge::Mode;
 use crate::peer::{Known, Machine, NotEnded, RunningProcess, is_adb};
 use actingcommand_adb_gate_link::{AdbGateTrouble, Trouble, installation_by_place};
 use actingcommand_host_metrics::LoopbackListener;
@@ -108,11 +110,12 @@ pub(crate) enum Cleared {
 }
 
 /// Clears `port`, adb's own, of an adb server that is not the real one, whose port is `server_port`,
-/// and of nothing else. `now` is the time of `closes`.
+/// and of nothing else; under the `mode` `off` of nothing. `now` is the time of `closes`.
 pub(crate) fn clear(
     machine: &dyn Machine,
     known: &Known,
     (port, server_port): (u16, u16),
+    mode: &dyn Fn() -> Mode,
     closes: &mut Closes,
     now: Duration,
 ) -> Cleared {
@@ -121,12 +124,16 @@ pub(crate) fn clear(
         Err(None) => return Cleared::Free,
         Err(Some(trouble)) => return Cleared::Left(trouble),
     };
+    if mode() == Mode::Off {
+        return Cleared::Left(about(AdbGateTrouble::PortModeOff, id, &process));
+    }
     if closes.too_many(&process.image, now) {
         return Cleared::Left(about(AdbGateTrouble::PortKeepsComing, id, &process));
     }
     let still = || {
-        beside_the_server(machine, known, (port, server_port))
-            .is_ok_and(|(again, same)| again == id && same == process)
+        mode() != Mode::Off
+            && beside_the_server(machine, known, (port, server_port))
+                .is_ok_and(|(again, same)| again == id && same == process)
     };
     match machine.end(id, &still) {
         Ok(()) => {

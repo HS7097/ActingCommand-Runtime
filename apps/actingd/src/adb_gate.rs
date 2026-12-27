@@ -12,8 +12,9 @@
 //! is started with growing rests between.
 //!
 //! A gate that is started begins with the configuration file's rules. The ones in effect, which an
-//! instruction may have changed, the host tells it within seconds, as it does the gate that stands
-//! already (`crates/runtime-host/src/host/adb_gate.rs`); nothing is told here.
+//! instruction may have changed, the host tells it, as it does the gate that stands already
+//! (`crates/runtime-host/src/host/adb_gate.rs`): within seconds, but during the Runtime's own start once
+//! that is through, since the values of instructions are known only then. Nothing is told here.
 //!
 //! **While the adb server is on adb's own port, the default, there is no thread and nothing is done.**
 //! A Runtime that runs from no installation has no gate to start either.

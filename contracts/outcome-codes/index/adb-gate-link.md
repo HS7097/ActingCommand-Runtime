@@ -6,7 +6,7 @@ hand. The [summary](README.md) says what each column means. 11 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `adb_gate_news_lost` | warning | none | 0.12.197 | active | pending | written | The adb gate pid did or refused count more things than it had room to keep until a Runtime recorded them; they are not in the ledger. |
+| `adb_gate_news_lost` | warning | none | 0.12.197 | active | pending | written | The adb gate pid did or refused count more things than it had room to keep for the ledger, which has no other record of them: what came while a thousand things… |
 | `adb_gate_not_standing` | warning | none | 0.12.196 | active | pending | written | The installation's adb gate does not stand on adb's own port, so another program's adb can start a server of its own there; adb_gate_trouble says what is in the… |
 | `adb_gate_program_refused` | warning | none | 0.12.197 | active | pending | written | The adb gate refused a program for a reason it had not refused it for before: program, whose file has the SHA-256 actual_sha256, asked adb_request at… |
 | `adb_gate_refusals_counted` | info | none | 0.12.197 | active | pending | written | The adb gate refused program again for the reason adb_gate_refusal, count times by now since the gate began, the last time at at_unix_ms. |

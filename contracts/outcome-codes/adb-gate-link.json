@@ -35,8 +35,8 @@
       "status": "active",
       "since": "0.12.196",
       "description": "The installation's adb gate does not stand on adb's own port, so another program's adb can start a server of its own there; adb_gate_trouble says what is in the way. The Runtime's own adb uses the configured port and is not affected. The watchdog looks again every minute and the gate itself tries again every few seconds. In the ledger (since 0.12.197) it is one record once it has lasted half a minute; while the gate does not answer (absent, silent, channel_refused, other_installation) nothing it refuses is recorded, so that no record of a refusal then does not mean that none was refused.",
-      "common_causes": "Another program listens on adb's own port, among them an adb server the gate does not end; the configuration was given a port for the adb server and the Runtime that runs was started before that; the Tools are not installed as their manifest lists them; the gate of another installation stands.",
-      "handling": "Read adb_gate_trouble. For a program on the port, end it or let it end (pid, program); the gate takes the port then by itself. For port_the_server do not end it: take the forward away, with the protected adb on the configured port (adb -P <adb_gate.server_port> forward --remove tcp:5037). For absent while a Runtime runs, restart the Runtime when adb_gate.server_port was changed since it was started. For a file, install the Tools of this build again. For a start or a gate that does not answer, read adb-gate.log in the watchdog folder of the installation."
+      "common_causes": "Another program listens on adb's own port, among them an adb server the gate does not end, which is any while adb_gate.mode is off; the configuration was given a port for the adb server and the Runtime that runs was started before that; the Tools are not installed as their manifest lists them; the gate of another installation stands.",
+      "handling": "Read adb_gate_trouble. For a program on the port, end it or let it end (pid, program); the gate takes the port then by itself. For port_mode_off nothing needs to be done while the gate is to be off; set adb_gate.mode to enforce or observe to have it end that server. For port_the_server do not end it: take the forward away, with the protected adb on the configured port (adb -P <adb_gate.server_port> forward --remove tcp:5037). For absent while a Runtime runs, restart the Runtime when adb_gate.server_port was changed since it was started. For a file, install the Tools of this build again. For a start or a gate that does not answer, read adb-gate.log in the watchdog folder of the installation."
     },
     "adb_gate_server_unready": {
       "category": "warning",
@@ -97,7 +97,7 @@
       "since": "0.12.197",
       "description": "The adb gate refused a program for a reason it had not refused it for before: program, whose file has the SHA-256 actual_sha256, asked adb_request at at_unix_ms, and adb_gate_refusal says why it was refused; adb_path is the one adb that passes. Both name nothing where the program could not be told. One record per program and reason; how often it is refused after that is counted (adb_gate_refusals_counted).",
       "common_causes": "Another program brings an adb of its own; a program speaks to the adb server's port without an adb; somebody asks the shared adb server to end.",
-      "handling": "Read adb_gate_refusal. For other_adb have the program use the protected adb, adb_path, whose commands the gate passes on whatever program started it. For not_listed add the program to adb_gate.allow, program and actual_sha256 as its program and sha256, if it is to reach the devices; it is told again after an update of it. For no_protected_adb install the Tools of this build again. For whole_server nothing lets it through: the server is shared by every device, so have the program not end or clear it. For the_server and untold nothing needs to be done unless the program that was meant to pass does not. To find out what else would be refused without refusing it, set adb_gate.mode to observe for a while."
+      "handling": "Read adb_gate_refusal. For other_adb have the program use the protected adb, adb_path, whose commands the gate passes on whatever program started it. For not_listed add the program to adb_gate.allow if it is to reach the devices: an object with this record's program as its program and actual_sha256, just as it is written here, as its sha256; after an update of the program its file has another SHA-256, and it is refused and told again. For no_protected_adb install the Tools of this build again. For whole_server nothing lets it through: the server is shared by every device, so have the program not end or clear it. For the_server and untold nothing needs to be done unless the program that was meant to pass does not. To find out what else would be refused without refusing it, set adb_gate.mode to observe for a while."
     },
     "adb_gate_refusals_counted": {
       "category": "info",
@@ -114,7 +114,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.197",
-      "description": "The adb gate refused program again for the reason adb_gate_refusal, count times by now since the gate began, the last time at at_unix_ms. At most one record an hour per program and reason, and only when it was refused since the one before; a record without a reason is of all the programs together that have none of their own.",
+      "description": "The adb gate refused program again for the reason adb_gate_refusal, count times by now since the gate began, the last time at at_unix_ms. At most one record an hour per program and reason, and only when it was refused since the one before, or when the Runtime was started since; a record without a reason is of all the programs together that have none of their own. A program that is new to the gate's full tables is not among them (adb_gate_news_lost).",
       "common_causes": "A program that is refused goes on asking.",
       "handling": "Nothing needs to be done for the devices. adb_gate_program_refused of the same program says what lets it through; a program that asks without end can be told to stop, or be ended."
     },
@@ -204,9 +204,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.197",
-      "description": "The adb gate pid did or refused count more things than it had room to keep until a Runtime recorded them; they are not in the ledger. How often each program was refused is counted all the same.",
-      "common_causes": "The gate ran for long without a Runtime, or a program that unpacks itself to a new place at every start was refused a thousand times.",
-      "handling": "Read adb-gate.log in the watchdog folder of the installation for what is missing: it has every first refusal and every adb server the gate ended."
+      "description": "The adb gate pid did or refused count more things than it had room to keep for the ledger, which has no other record of them: what came while a thousand things waited there already, and, once the gate has said a thousand first refusals, every refusal of a program new to it. One record when that is first heard of and at most one an hour from then on. While the thousand rows it counts in are not full it counts every program all the same; from then on it counts one that is new to them in none, and counts_incomplete of the runtime fact provider.adb_gate is true.",
+      "common_causes": "The gate ran for long without a Runtime, or a program that unpacks itself to a new place at every start was refused at a thousand of them.",
+      "handling": "Read adb-gate.log in the watchdog folder of the installation: it has every adb server the gate ended and the first thousand first refusals, among them most likely the program that fills the gate's tables. Have that one use the protected adb or run from one place. A gate that is started anew begins with empty tables: tools\\actingcommand-adb-gate.exe --leave 5037 ends the one that stands, and the Runtime starts another at once."
     }
   }
 }

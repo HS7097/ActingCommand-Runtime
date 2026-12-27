@@ -6,7 +6,8 @@
 //! name or anything of a request but its class.
 //!
 //! Neither table grows for ever ([`KEPT`]): what is new to full rows is counted in one row for all of
-//! it, a first refusal that is new to a full table is not said, and that a table is full is said once.
+//! it, a refusal that is new to a full table of first ones is not said but counted among the news that
+//! were lost, and that a table is full is said once.
 //!
 //! Nothing here is written anywhere: a gate that ends loses it. Who asks over the control channel is
 //! given it (`control.rs`). The Runtime asks for it to record it: the first refusals and what the gate
@@ -131,7 +132,8 @@ pub(crate) struct Records {
     refusals_full: bool,
     /// What waits to be recorded, the first come first; at most [`KEPT`].
     news: Vec<News>,
-    /// How much more there was that found no place in `news`.
+    /// How much more there was that found no place in `news`, and each refusal of a program that found
+    /// none in `refused`: nobody can say any more which is such a program's first.
     news_lost: u64,
 }
 
@@ -160,7 +162,8 @@ impl Records {
         None
     }
 
-    /// Keeps `refused` when it is its program's first for its reason, and says it.
+    /// Keeps `refused` when it is its program's first for its reason, and says it; past [`KEPT`] of them it
+    /// is lost, which is counted.
     pub(crate) fn first(&mut self, refused: FirstRefusal) -> Option<Said> {
         let has_place = self.refused.len() < KEPT;
         let said = match self
@@ -173,6 +176,7 @@ impl Records {
                 Some(Said::Refused(refused))
             }
             Entry::Vacant(_) => {
+                self.news_lost += 1;
                 let known = std::mem::replace(&mut self.refusals_full, true);
                 (!known).then_some(Said::RefusalsFull)
             }

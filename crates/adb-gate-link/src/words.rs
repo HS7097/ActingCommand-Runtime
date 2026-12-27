@@ -283,7 +283,8 @@ impl News {
                     outcome = outcome.program(program);
                 }
                 if let Some(sha256) = &refused.sha256 {
-                    outcome = outcome.actual_sha256(sha256.clone());
+                    // As the key table writes a digest; the list of the programs that pass takes it so.
+                    outcome = outcome.actual_sha256(format!("sha256:{sha256}"));
                 }
                 outcome
             }
@@ -321,7 +322,8 @@ pub struct Counts {
     pub rest: Option<Counted>,
     /// What was not recorded yet.
     pub news: Vec<News>,
-    /// How many more there were that the gate had no room for.
+    /// How many more there were that the gate had no room for, each refusal of a program that found no
+    /// place among the first refusals counted.
     pub news_lost: u64,
 }
 

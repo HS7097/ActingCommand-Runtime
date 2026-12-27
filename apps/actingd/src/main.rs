@@ -933,6 +933,12 @@ fn start_emulator_refused(code: Code, alias: Option<String>) -> Option<ActingdEr
 /// The started Runtime until it stops: the policy's initial cycle, `runtime_ready`, then the
 /// monitor. `Ok` once a requested stop closed the host, else the condition that stopped it.
 fn serve(host: RuntimeHost, policy: Option<PolicyBootstrap>) -> Result<(), ActingdError> {
+    // Since 0.12.197 (`contracts/runtime-config.md`, "The adb gate", *Whose rules it judges by*): the
+    // watch of the adb gate, where there is to be one, before all else. Until it runs the gate goes by
+    // the configuration file's rules, and the policy's first cycle may take long.
+    if let Err(error) = host.start_adb_gate_watch().map_err(ActingdError::runtime) {
+        return close_unready(host, error);
+    }
     // Workflow #427-A (plan r2 point 4): the driver's control exists before the initial cycle, so
     // that the runs this cycle hands to the instance workers (`scheduling.parallel.enabled`) can
     // report their ends before the driver starts; `runtime_ready` no longer waits for them.
@@ -974,18 +980,8 @@ fn serve(host: RuntimeHost, policy: Option<PolicyBootstrap>) -> Result<(), Actin
         .map_err(ActingdError::runtime)
         .and_then(|_| write_autostart_reports(&host.emulator_autostart_reports()))
         .and_then(|()| host.start_emulator_watch().map_err(ActingdError::runtime))
-        // Since 0.12.197: and the watch of the adb gate, where there is to be one.
-        .and_then(|()| host.start_adb_gate_watch().map_err(ActingdError::runtime))
     {
-        let recorded =
-            error.record_lifecycle_failure(&host, RuntimeLifecycleFailureStage::PolicyBootstrap);
-        let closed = host.close();
-        return combine_monitor_results(
-            Err(error.with_recording_result(recorded)),
-            Ok(()),
-            Ok(()),
-            closed.map_err(ActingdError::runtime),
-        );
+        return close_unready(host, error);
     }
     let info = host.runtime_info();
     write_stderr(&daemon_lines(
@@ -1014,6 +1010,19 @@ fn serve(host: RuntimeHost, policy: Option<PolicyBootstrap>) -> Result<(), Actin
             )
         }
     }
+}
+
+/// Closes a host that started and does not get to `runtime_ready` for `error`, which is recorded first.
+fn close_unready(host: RuntimeHost, error: ActingdError) -> Result<(), ActingdError> {
+    let recorded =
+        error.record_lifecycle_failure(&host, RuntimeLifecycleFailureStage::PolicyBootstrap);
+    let closed = host.close();
+    combine_monitor_results(
+        Err(error.with_recording_result(recorded)),
+        Ok(()),
+        Ok(()),
+        closed.map_err(ActingdError::runtime),
+    )
 }
 
 #[cfg(test)]
