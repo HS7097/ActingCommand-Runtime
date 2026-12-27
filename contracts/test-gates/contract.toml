@@ -1500,6 +1500,16 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
+# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the one table the adb guard and the adb gate judge an external step's program by, on requests alone: what is asked of the lent device by its very name or behind a choice of it passes, the server's version too, the two lists as ones to be cut to its rows, a port forward made and one removed each told by its local end; another device, one whose name only begins alike, none, one adb would choose, the device's restarts and disconnection, every request to the whole server, a forward that names the server's port or the gate's and what is not known are refused, each by the word the guard has for it, what is not known before anything else is told; and each job of a step has a name of its own and of its user's alone, the first ones the machine's and the others the session's
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::adb_lent::tests::what_is_for_the_lent_device_passes",
+    "actingcommand-contract::lib::adb_lent::tests::everything_else_is_refused_by_the_guards_words",
+    "actingcommand-contract::lib::adb_lent::tests::every_job_of_a_step_has_a_name_of_its_own",
+]
+incident = ["external programs and adb, 12-27"]
+
 # The adb gate, S0 (since 0.12.195; contracts/runtime-config.md, "The adb_gate section"): the one function that starts adb sets the server's port and ADB_REJECT_KILL_SERVER, takes the other three of adb's variables that choose a device or a server out and touches nothing else; adb's five variables are told whatever the case of their names. Every start of a program in production code is that function's or one listed with what it starts, a list entry that starts nothing fails too, and the Runtime's start alone names the port to the device layer
 [[gate]]
 coverage = "Y"

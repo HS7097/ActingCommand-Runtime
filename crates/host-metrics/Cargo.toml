@@ -18,4 +18,6 @@ actingcommand-contract = { workspace = true }
 # Workflow #71 FLK-10: `Win32_Security_Cryptography` for `BCryptGenRandom`, the system random source.
 # Since 0.12.195 (from the device crate): `Win32_NetworkManagement_IpHelper` for the owner of a
 # listening TCP socket.
-windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Security_Cryptography"] }
+# Since 0.12.198: `Win32_System_JobObjects` for the job a process is in, `Win32_Security_Authorization` for
+# the current user's SID as text.
+windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Security_Authorization", "Win32_Security_Cryptography"] }

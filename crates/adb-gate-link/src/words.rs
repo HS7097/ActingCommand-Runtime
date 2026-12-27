@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a program and the gate say to each other over the control channel, a line of JSON each. A
-//! program asks ([`Ask`]), the gate answers each ask with one [`Answer`]. No device's name and nothing
-//! of a request is ever said, only its class.
+//! program asks ([`Ask`]), the gate answers each ask with one [`Answer`]. The gate says no device's name
+//! and nothing of a request but its class; the one device it is told of, which an external step lends
+//! ([`Loan`]), it says to nobody.
 
 use crate::codes::{AdbGateCode, AdbGateRefusal, AdbGateTrouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{FileState, Outcome};
 use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,9 @@ pub enum Ask {
     /// The first `news` of [`Counts::news`] are recorded and need not be said again, and so are `lost`
     /// of [`Counts::news_lost`].
     Recorded { news: u64, lost: u64 },
+    /// Since 0.12.198: have the processes of an external step's job reach the device of `loan` alone, for
+    /// as long as this line lasts.
+    Lend { loan: Loan },
     /// Leave the port to the gate that asks: listen no more and end every connection. The gate takes
     /// its place back when the one that asks goes away without having said [`Self::Taken`].
     HandOver,
@@ -34,6 +39,18 @@ pub enum Ask {
     /// End, and start no adb server any more; the one that runs goes on. Nobody takes the gate's place,
     /// but whoever keeps one starts another at its next look.
     Leave,
+}
+
+/// What an external step lends its program (`contracts/linear-steps.md`, "External steps", "The adb
+/// gate").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loan {
+    /// The number of the job the program and whatever it starts run in
+    /// (`actingcommand_contract::adb_lent::step_job_name`).
+    pub job: u32,
+    /// The one device, as adb names it; none for a program that is to reach no device by adb.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 /// What the gate answers.
@@ -46,6 +63,13 @@ pub enum Answer {
     HandedOver {
         mode: Mode,
         stood: bool,
+    },
+    /// Since 0.12.198: the gate goes by the loan until the line ends.
+    Lent,
+    /// Since 0.12.198: the gate keeps no loan, since the system does not show it the job; the system's
+    /// number.
+    JobUnseen {
+        os_error: u32,
     },
     /// Another program is taking the place right now.
     Busy,
@@ -114,8 +138,8 @@ pub enum Place {
     Trouble(Trouble),
 }
 
-/// What keeps the gate from its place or the adb server from its port, or why another program's server was
-/// left, and whom it is about.
+/// What keeps the gate from its place, the adb server from its port or an external step from being known to
+/// the gate, or why another program's server was left, and whom it is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trouble {
     pub kind: AdbGateTrouble,
@@ -170,6 +194,11 @@ impl Trouble {
     /// The outcome of an adb server this keeps from its port.
     pub fn server_unready(&self) -> Outcome {
         self.outcome(AdbGateCode::AdbGateServerUnready)
+    }
+
+    /// The outcome of an external step whose program this keeps the gate from knowing.
+    pub fn step_untold(&self) -> Outcome {
+        self.outcome(AdbGateCode::AdbGateStepUntold)
     }
 
     fn outcome(&self, about: AdbGateCode) -> Outcome {
@@ -337,6 +366,10 @@ pub struct Refused {
     pub sha256: Option<String>,
     pub class: AdbRequestClass,
     pub refusal: AdbGateRefusal,
+    /// What the step does not lend, in the adb guard's words, where a program of an external step is
+    /// refused for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adb_refusal: Option<AdbRefusal>,
     pub at_ms: u64,
 }
 
@@ -350,6 +383,9 @@ impl News {
                     .adb_request(refused.class)
                     .adb_path(&status.protected_adb)
                     .at_unix_ms(refused.at_ms);
+                if let Some(refusal) = refused.adb_refusal {
+                    outcome = outcome.adb_refusal(refusal);
+                }
                 if let Some(program) = &refused.program {
                     outcome = outcome.program(program);
                 }
@@ -419,6 +455,9 @@ pub struct Counted {
     /// Why it was refused, or would have been.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<AdbGateRefusal>,
+    /// As [`Refused::adb_refusal`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adb_refusal: Option<AdbRefusal>,
     pub count: u64,
     pub first_ms: u64,
     pub last_ms: u64,

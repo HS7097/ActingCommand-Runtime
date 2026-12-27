@@ -31,4 +31,5 @@ sha2 = { workspace = true }
 # and their windows, `Win32_System_LibraryLoader` for ntdll's process query (a command line).
 # HOSTDESK-3: `Win32_System_JobObjects` for the job a started process must leave and
 # `Win32_System_Environment` for the user's default environment it starts with.
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem","Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }
+# Since 0.12.198: `Win32_Security_Authorization` for who may open a job that has a name.
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem","Win32_Security", "Win32_Security_Authorization", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }

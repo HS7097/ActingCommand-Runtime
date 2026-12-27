@@ -11,6 +11,10 @@
 // Since 0.12.195 (`contracts/runtime-config.md`, "The `adb_gate` section"): the one start of an adb
 // program, its environment made here; not re-exported at the root.
 pub mod adb_child;
+// Since 0.12.198 (`contracts/linear-steps.md`, "External steps", "The adb gate"): what the program of an
+// external step may ask of adb, the one table of the adb guard and the adb gate; not re-exported at the
+// root.
+pub mod adb_lent;
 // Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): what a request to the adb server
 // is, the one classification of the adb guard and the adb gate; not re-exported at the root.
 pub mod adb_request;

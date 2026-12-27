@@ -120,6 +120,7 @@ version = "0.1.0"
 dependencies = [
  "actingcommand-adb-gate-link",
  "actingcommand-contract",
+ "actingcommand-device",
  "actingcommand-host-metrics",
  "serde_json",
  "sha2",
@@ -144,8 +145,10 @@ dependencies = [
 name = "actingcommand-adb-guard"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-adb-gate-link",
  "actingcommand-contract",
  "actingcommand-device",
+ "actingcommand-host-metrics",
  "actingcommand-runtime-client",
  "actingcommand-runtime-host",
  "serde_json",

@@ -44,6 +44,9 @@ actingcommand_contract::outcome_codes! {
         AdbGateRelieved => "adb_gate_relieved": info / none,
         /// The gate had no room to keep `count` of what it did or first refused until it was recorded.
         AdbGateNewsLost => "adb_gate_news_lost": warning / none,
+        /// Since 0.12.198: the gate may not hold the program of an external step (`pack_operation_id`,
+        /// `external_runner`) to the one device it was lent (`adb_gate_trouble`).
+        AdbGateStepUntold => "adb_gate_step_untold": warning / none,
     }
 }
 
@@ -66,12 +69,19 @@ actingcommand_contract::outcome_vocabulary! {
         NotListed => "not_listed",
         /// Nobody can say which program asks.
         Untold => "untold",
+        /// Since 0.12.198: a program of an external step asks for what the step does not lend it
+        /// (`adb_refusal`).
+        ExternalStep => "external_step",
+        /// Since 0.12.198: a program of an external step asks, and no Runtime says now which device that
+        /// step lends.
+        ExternalStepUntold => "external_step_untold",
     }
 }
 
 actingcommand_contract::outcome_vocabulary! {
-    /// What keeps the gate from its place, or the adb server from its port, or why another program's
-    /// adb server elsewhere was left (vocabulary `adb_gate_trouble`).
+    /// What keeps the gate from its place, the adb server from its port, or the gate from knowing an
+    /// external step's program, or why another program's adb server elsewhere was left (vocabulary
+    /// `adb_gate_trouble`).
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum AdbGateTrouble: "adb_gate_trouble" {
@@ -117,6 +127,10 @@ actingcommand_contract::outcome_vocabulary! {
         ServerNotStarted => "server_not_started",
         /// None was started, since another stands on adb's own port, or a program nobody can tell.
         ServerWithheld => "server_withheld",
+        /// Since 0.12.198: the system gave an external step's job no name that every session sees.
+        JobUnnamed => "job_unnamed",
+        /// Since 0.12.198: the system does not show the gate an external step's job.
+        JobUnseen => "job_unseen",
         /// Another program's adb server on another port than adb's own could not be ended.
         ElsewhereCloseRefused => "elsewhere_close_refused",
         /// Nobody can say whether what listens on such a port is another program's adb server.

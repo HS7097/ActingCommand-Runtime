@@ -43,18 +43,27 @@
 //!   recorded, and, for how often and when last any of it happened, with the counts; `status` of the Lab
 //!   shows it.
 //!
+//! - **What an external step lends** (since 0.12.198; `contracts/linear-steps.md`, "External steps", "The
+//!   adb gate"; [`HostShared::step_at_gate`]). Right before the program of a step starts, the gate is told
+//!   the job it will run in and the one device it is lent, and forgets both once the program's tree has
+//!   ended, or this process has. A gate that does not take that stops no step: it is one warning, and the
+//!   watch tells it again every [`WATCH_TICK`] while the step runs, as it does a gate that came in place of
+//!   the one that was told.
+//!
 //! Nothing the gate says or does not say stops the Runtime, whose own adb does not go through it; only a
 //! failure of the ledger does, as everywhere.
 
 use super::*;
 use crate::codes::ConfigHostLocation;
 use actingcommand_adb_gate_link::{
-    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts, KeptGate,
-    LeftServer, News, Place, Rules, Status, Trouble,
+    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts, HeldLoan,
+    KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
+use actingcommand_device::{NamedProcessTree, ProcessTreeSystem, ProcessTreeSystemError};
 use actingcommand_runtime_config::adb_gate::{ALLOW, AdbGateConfig, MODE};
 use std::ffi::OsString;
 
@@ -112,6 +121,50 @@ pub(super) struct AdbGateWatch {
     changed: AtomicBool,
     /// Held by the watch alone, while it records.
     memory: Mutex<Memory>,
+    /// The external steps that run now, and what the gate goes by of each.
+    steps: Mutex<Steps>,
+}
+
+/// The external steps that run now, each by a number of its own.
+#[derive(Default)]
+struct Steps {
+    next: u64,
+    running: BTreeMap<u64, Step>,
+}
+
+struct Step {
+    loan: Loan,
+    /// The gate goes by the loan while this is held; none where none took it yet.
+    held: Option<Box<dyn HeldLoan>>,
+}
+
+/// One external step the watch has the gate know of; dropped, the gate forgets it.
+struct StepLoan<'a> {
+    watch: &'a AdbGateWatch,
+    number: u64,
+}
+
+impl Drop for StepLoan<'_> {
+    fn drop(&mut self) {
+        // The line goes once the lock is let go.
+        let ended = self.watch.steps().running.remove(&self.number);
+        drop(ended);
+    }
+}
+
+/// An external step as the gate knows it, for as long as its program runs: its job, and what is lent
+/// there.
+pub(super) struct StepAtGate<'a> {
+    /// The gate forgets the loan before the job goes, and with it the name another step's may get.
+    _loan: Option<StepLoan<'a>>,
+    job: Option<NamedProcessTree>,
+}
+
+impl StepAtGate<'_> {
+    /// What the step's program is started among: the job the gate knows it by; none where there is none.
+    pub(super) fn system(&self) -> Option<&dyn ProcessTreeSystem> {
+        self.job.as_ref().map(|job| job as &dyn ProcessTreeSystem)
+    }
 }
 
 /// A program and why it is refused: the program by its file's name and its bytes, wherever it lies.
@@ -120,16 +173,24 @@ struct Stranger {
     name: Option<OsString>,
     sha256: Option<String>,
     refusal: AdbGateRefusal,
+    /// What an external step does not lend it, where that is why.
+    adb_refusal: Option<AdbRefusal>,
 }
 
 impl Stranger {
-    fn of(program: Option<&Path>, sha256: Option<&String>, refusal: AdbGateRefusal) -> Self {
+    fn of(
+        program: Option<&Path>,
+        sha256: Option<&String>,
+        refusal: AdbGateRefusal,
+        adb_refusal: Option<AdbRefusal>,
+    ) -> Self {
         Self {
             name: program
                 .and_then(Path::file_name)
                 .map(|name| name.to_ascii_lowercase()),
             sha256: sha256.cloned(),
             refusal,
+            adb_refusal,
         }
     }
 }
@@ -232,6 +293,59 @@ impl AdbGateWatch {
             thread: Mutex::new(None),
             changed: AtomicBool::new(false),
             memory: Mutex::default(),
+            steps: Mutex::default(),
+        }
+    }
+
+    /// The steps whatever state the lock is in: one left behind would have the gate go by it still.
+    fn steps(&self) -> std::sync::MutexGuard<'_, Steps> {
+        self.steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Has the gate go by `loan` until what is given is dropped, and why it does not yet; none where there
+    /// is no gate.
+    fn lend(&self, loan: Loan) -> Option<(StepLoan<'_>, Option<Trouble>)> {
+        // Not under the lock: a gate that does not answer takes seconds.
+        let (held, trouble) = match self.gate.as_ref()?.lend(&loan) {
+            Ok(held) => (Some(held), None),
+            Err(trouble) => (None, Some(trouble)),
+        };
+        let mut steps = self.steps();
+        let number = steps.next;
+        steps.next += 1;
+        steps.running.insert(number, Step { loan, held });
+        let step = StepLoan {
+            watch: self,
+            number,
+        };
+        Some((step, trouble))
+    }
+
+    /// Tells `gate` each loan again that it does not go by: one it did not take before, and one another
+    /// gate had taken.
+    fn lend_again(&self, gate: &dyn KeptGate) {
+        let untold = self
+            .steps()
+            .running
+            .iter_mut()
+            .filter_map(|(number, step)| {
+                let stands = step.held.as_mut().is_some_and(|held| held.stands());
+                (!stands).then(|| (*number, step.loan.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (number, loan) in untold {
+            // Not under the lock either: a step that ends meanwhile waits for no gate, and what its loan
+            // was told on goes right here.
+            let Ok(held) = gate.lend(&loan) else {
+                // Why was recorded when the step began, or is once the gate has been away for a while; of a
+                // gate that came meanwhile and does not see the job nothing is.
+                continue;
+            };
+            if let Some(step) = self.steps().running.get_mut(&number) {
+                step.held = Some(held);
+            }
         }
     }
 
@@ -319,7 +433,12 @@ fn totals(counts: &Counts) -> Totals {
         let Some(refusal) = row.refusal else {
             continue;
         };
-        let who = Stranger::of(row.program.as_deref(), row.sha256.as_ref(), refusal);
+        let who = Stranger::of(
+            row.program.as_deref(),
+            row.sha256.as_ref(),
+            refusal,
+            row.adb_refusal,
+        );
         let total = totals.entry((who, row.passed)).or_default();
         if total.count == 0 || row.first_ms < total.first_ms {
             total.first_ms = row.first_ms;
@@ -372,11 +491,70 @@ impl HostShared {
             })
     }
 
-    /// One tick: a look at the gate when one is due, or when an instruction changed its rules.
+    /// Has the external step `operation_label` of the runner `runner`, which is about to start its program
+    /// and lends it `device`, or no device, known to the gate until what is given is dropped; none where
+    /// the Runtime keeps no gate. A gate that cannot be told, or that may not see the job, stops no step,
+    /// whose program has the adb guard all the same: that is one warning under `links`, and only a failure
+    /// to record it is the error.
+    pub(super) fn step_at_gate(
+        &self,
+        operation_label: &str,
+        runner: &str,
+        device: Option<&str>,
+        links: &EventLinksDraft,
+    ) -> Result<Option<StepAtGate<'_>>, RequestFailure> {
+        if self.adb_gate.gate.is_none() {
+            return Ok(None);
+        }
+        let (at_gate, trouble) = match NamedProcessTree::new() {
+            Ok(job) => {
+                let (loan, trouble) = self
+                    .adb_gate
+                    .lend(Loan {
+                        job: job.number(),
+                        device: device.map(str::to_owned),
+                    })
+                    .unzip();
+                // The gate that took it knows the step by that name; one in another session would not.
+                let unnamed = job.session_alone().map(|os_error| {
+                    Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(Some(os_error))
+                });
+                let at_gate = StepAtGate {
+                    _loan: loan,
+                    job: Some(job),
+                };
+                (at_gate, trouble.flatten().or(unnamed))
+            }
+            Err(error) => {
+                let os_error = match error {
+                    ProcessTreeSystemError::Os(number) => Some(number),
+                    ProcessTreeSystemError::Io(_) | ProcessTreeSystemError::Unsupported => None,
+                };
+                let at_gate = StepAtGate {
+                    _loan: None,
+                    job: None,
+                };
+                let unnamed = Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(os_error);
+                (at_gate, Some(unnamed))
+            }
+        };
+        if let Some(trouble) = trouble {
+            let untold = trouble
+                .step_untold()
+                .pack_operation_id(operation_label)
+                .external_runner(runner);
+            self.warn_external_step(untold, links.clone())?;
+        }
+        Ok(Some(at_gate))
+    }
+
+    /// One tick: what the gate does not know of the external steps that run, and a look at the gate when
+    /// one is due, or when an instruction changed its rules.
     fn adb_gate_tick(&self) -> RuntimeHostResult<()> {
         let Some(gate) = &self.adb_gate.gate else {
             return Ok(());
         };
+        self.adb_gate.lend_again(gate.as_ref());
         let now_ms = self.monotonic_ms()?;
         let changed = self.adb_gate.changed.swap(false, Ordering::AcqRel);
         {
@@ -422,6 +600,7 @@ impl HostShared {
                     refused.program.as_deref(),
                     refused.sha256.as_ref(),
                     refused.refusal,
+                    refused.adb_refusal,
                 );
                 // The same program from another place: it is counted, not said once more.
                 if !is_new(&mut memory.said, who) {
@@ -528,6 +707,9 @@ impl HostShared {
                 .adb_gate_refusal(who.refusal)
                 .count(total.count)
                 .at_unix_ms(total.last_ms);
+            if let Some(refusal) = who.adb_refusal {
+                outcome = outcome.adb_refusal(refusal);
+            }
             if let Some(program) = &total.program {
                 outcome = outcome.program(program);
             }
@@ -778,6 +960,9 @@ fn refused_row(who: &Stranger, total: &Total) -> Row {
     if let Some(sha256) = &who.sha256 {
         row.insert("sha256".to_owned(), text(&format!("sha256:{sha256}")));
     }
+    if let Some(refusal) = who.adb_refusal {
+        row.insert("adb_refusal".to_owned(), text(refusal.as_str()));
+    }
     if let Some(class) = total.class {
         row.insert("request".to_owned(), text(class.as_str()));
     }
@@ -898,6 +1083,20 @@ impl RuntimeHost {
     pub(crate) fn adb_gate_tick_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(HostLocation::RecordAdbGate)?
             .adb_gate_tick()
+    }
+
+    /// Test only: has the gate go by `loan`, as a step that begins does, runs `during` with why it does not
+    /// yet, and ends the step.
+    pub(crate) fn lend_at_gate_for_test(
+        &self,
+        loan: Loan,
+        during: impl FnOnce(Option<AdbGateTrouble>),
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::RecordAdbGate)?;
+        let (step, trouble) = shared.adb_gate.lend(loan).expect("a gate");
+        during(trouble.map(|trouble| trouble.kind));
+        drop(step);
+        Ok(())
     }
 
     /// Test only: how the gate stands and who was refused last as the store holds it; `None` without a

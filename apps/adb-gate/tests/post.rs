@@ -6,9 +6,10 @@
 //! gate takes both on, though a client holds on to its connection or many have come and gone; whose
 //! server is ended on the gate's port and whose is not, and that there are never two of the gate's
 //! making; whose is ended on another port, of the programs below the test's folder alone; what the gate
-//! has to say of all that until it is recorded; and what the control channel answers, the end of the gate
-//! by it among that. The ports are free ones of the machine, never adb's own, and every gate looks for
-//! other programs' servers below the folder of its test alone (`support/mod.rs`). No adb runs, and no
+//! has to say of all that until it is recorded; what the control channel answers, the end of the gate by
+//! it among that; and that a program in the very job the Runtime starts an external step in reaches the
+//! device it is lent alone. The ports are free ones of the machine, never adb's own, and every gate looks
+//! for other programs' servers below the folder of its test alone (`support/mod.rs`). No adb runs, and no
 //! device and no adb server is reached.
 
 #![cfg(windows)]
@@ -16,8 +17,11 @@
 mod support;
 
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, Line, Mode, News, Place,
-    ProtectedServer, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, Line, Loan, Mode, News,
+    Place, ProtectedServer, Rules, Status, Trouble,
+};
+use actingcommand_device::{
+    NamedProcessTree, ProcessTreeEnd, ProcessTreeRequest, ProcessTreeStdio, run_process_tree,
 };
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -871,6 +875,136 @@ fn a_gate_that_is_told_to_leave_ends_and_its_server_runs_on() {
     assert!(gate.process.ended().success(), "{}", gate.said());
     assert_eq!(answer(server_port, "host:version"), VERSION);
     assert_eq!(bench.starts().len(), 1);
+}
+
+/// The device an external step lends here, and the other one the fake server lists.
+const LENT: &str = "127.0.0.1:16384";
+const OTHER: &str = "127.0.0.1:16416";
+
+/// What the program `adb`, started in `job` as the Runtime starts a step's program, is answered on `port`
+/// to each of `requests`.
+fn asked_in(
+    job: &NamedProcessTree,
+    adb: &Path,
+    port: u16,
+    requests: &[impl AsRef<str>],
+) -> Vec<String> {
+    let arguments = ["ask".to_owned(), port.to_string()]
+        .into_iter()
+        .chain(requests.iter().map(|request| request.as_ref().to_owned()))
+        .collect::<Vec<_>>();
+    let run = run_process_tree(
+        job,
+        ProcessTreeRequest {
+            program: adb,
+            arguments: &arguments,
+            directory: adb.parent().expect("its folder"),
+            environment: &[],
+            time_limit: WAIT,
+            stop: &|| false,
+            output_limit: 64 * 1024,
+            stdio: ProcessTreeStdio::Collected,
+        },
+    );
+    assert_eq!(run.end, ProcessTreeEnd::Exited { exit_code: 0 }, "{run:?}");
+    let output = run.output.expect("what it printed");
+    String::from_utf8_lossy(&output.bytes)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `answer` is a refusal that ends with `why`.
+#[track_caller]
+fn refused_for(answer: &str, why: &str) {
+    assert!(
+        answer.starts_with("FAIL") && answer.ends_with(why),
+        "{answer}"
+    );
+}
+
+// Since 0.12.198: the program of an external step, here the protected adb itself, in the job the Runtime
+// makes for it, told by the system though the program put itself into one of its own below that. While
+// the Runtime's line holds the loan it reaches the lent device and is refused another one and the end of
+// the server; of the device list it is handed the lent device's row; and it removes the port forward it
+// made, by the end the server gave it, and none it did not make. Once that line has ended, as it does with the step and with the Runtime, the same job reaches no device, not
+// the one it was lent either, until the next loan, and then that one's. The same program in no such job is
+// told by its file alone, as ever.
+#[test]
+fn a_program_in_an_external_steps_job_reaches_the_lent_device_alone() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let gate = Gate::start(&bench, gate_program(), 0, (adb.as_path(), free_port()), &[]);
+    gate.once_it_stands();
+    let job = NamedProcessTree::new().expect("a job by a name the gate knows");
+    let lend = |device: &str| {
+        let loan = Loan {
+            job: job.number(),
+            device: Some(device.to_owned()),
+        };
+        let mut line = channel(gate.port).expect("the gate's channel");
+        assert_eq!(
+            line.ask(Ask::Lend { loan }, Instant::now() + WAIT),
+            Ok(Answer::Lent)
+        );
+        line
+    };
+    let choices = [LENT, OTHER].map(|device| format!("host:transport:{device}"));
+
+    let line = lend(LENT);
+    let named = |asked: &str| format!("host-serial:{LENT}:{asked}");
+    let answers = asked_in(
+        &job,
+        &adb,
+        gate.port,
+        &[
+            "host:version".to_owned(),
+            choices[0].clone(),
+            choices[1].clone(),
+            "host:kill".to_owned(),
+            "host:devices".to_owned(),
+            named("killforward:tcp:41234"),
+            named("forward:tcp:0;localabstract:tool"),
+            named("killforward:tcp:41234"),
+        ],
+    );
+    let [version, lent, other, kill, devices, not_made, made, removed] = answers.as_slice() else {
+        panic!("{answers:?}");
+    };
+    assert_eq!(version.as_bytes(), VERSION);
+    assert_eq!(lent, "OKAY");
+    refused_for(other, "device_not_lent");
+    refused_for(kill, "command_not_allowed");
+    assert_eq!(*devices, format!("OKAY0017{LENT}\tdevice|"));
+    refused_for(not_made, "device_not_lent");
+    assert_eq!(made, "OKAYOKAY000541234");
+    assert_eq!(removed, "OKAY");
+
+    drop(line);
+    // The gate hears of the line's end on a thread of its own.
+    let after = within_the_wait(|| {
+        let answers = asked_in(&job, &adb, gate.port, &choices);
+        answers
+            .iter()
+            .all(|answer| answer.starts_with("FAIL"))
+            .then_some(answers)
+    });
+    for answer in after.expect("the loan is over") {
+        refused_for(&answer, "is not known here now");
+    }
+    let _line = lend(OTHER);
+    let answers = asked_in(&job, &adb, gate.port, &choices);
+    refused_for(&answers[0], "device_not_lent");
+    assert_eq!(answers[1], "OKAY");
+
+    let output = bench
+        .on_the_bench(Command::new(&adb))
+        .args(["ask", &gate.port.to_string()])
+        .args(&choices)
+        .output()
+        .expect("it runs");
+    let answers = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(answers.lines().collect::<Vec<_>>(), ["OKAY", "OKAY"]);
 }
 
 // Over the control channel: what was judged is read, and what is to be recorded until it is said to be;

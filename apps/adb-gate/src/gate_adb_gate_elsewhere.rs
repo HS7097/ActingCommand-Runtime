@@ -144,6 +144,19 @@ impl Machine for FakeMachine {
         panic!("the port {port} alone was asked for");
     }
 
+    // What an external step lends is `gate_adb_gate.rs`'s.
+    fn step_job(&self, _id: u32) -> Result<Option<u32>, u32> {
+        panic!("a step's job was asked for");
+    }
+
+    fn sees_step_job(&self, _job: u32) -> Result<(), u32> {
+        panic!("a step's job was looked for");
+    }
+
+    fn forwards(&self, _server_port: u16) -> Option<Vec<u8>> {
+        panic!("the port forwards were asked for");
+    }
+
     fn listening(&self) -> Result<Ports, u32> {
         self.looks.fetch_add(1, Ordering::Relaxed);
         if let Some(error) = self.unsaid {

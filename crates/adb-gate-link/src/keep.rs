@@ -19,11 +19,11 @@
 //! file's. One that stands is told them too while no Runtime runs ([`RulesFor`]); a Runtime tells it the
 //! ones in effect itself (`crates/runtime-host/src/host/adb_gate.rs`), over [`InstalledGate`].
 
-use crate::asked::KeptGate;
+use crate::asked::{HeldLoan, KeptGate};
 use crate::codes::{AdbGateCode, AdbGateTrouble};
 use crate::pipe::{Line, Unanswered};
 use crate::start::{GateStart, same_place};
-use crate::words::{Answer, Ask, Place, Status, Trouble};
+use crate::words::{Answer, Ask, Loan, Place, Status, Trouble};
 use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_config::adb_gate::Rules;
@@ -118,6 +118,28 @@ impl KeptGate for InstalledGate {
         ask_own(&self.program, ask, |ask| {
             answer(DEFAULT_ADB_SERVER_PORT, ask)
         })
+    }
+
+    fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
+        let until = Instant::now() + ANSWER;
+        let mut line = Line::open(DEFAULT_ADB_SERVER_PORT, until).map_err(untold)?;
+        let ask = Ask::Lend { loan: loan.clone() };
+        match ask_own(&self.program, ask, |ask| line.ask(ask, until))? {
+            Answer::Lent => Ok(Box::new(HeldLine(line))),
+            Answer::JobUnseen { os_error } => {
+                Err(Trouble::of(AdbGateTrouble::JobUnseen).with_os_error(Some(os_error)))
+            }
+            _ => Err(untold(Unanswered::Garbled)),
+        }
+    }
+}
+
+/// The line a loan was told on, whose end is the loan's.
+struct HeldLine(Line);
+
+impl HeldLoan for HeldLine {
+    fn stands(&mut self) -> bool {
+        !self.0.ends(Some(Instant::now()))
     }
 }
 

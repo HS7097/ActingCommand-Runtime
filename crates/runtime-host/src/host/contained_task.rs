@@ -7755,6 +7755,20 @@ impl RuntimeContainedTask<'_> {
                 None,
             ));
         };
+        // Since 0.12.198 (`adb_gate.rs`): the adb gate, where the Runtime keeps one, is told which job
+        // the program will run in and which device it is lent, none for a proxy program; it forgets that
+        // once the tree has ended, however it ended. Before the limit is taken: a gate that does not
+        // answer takes seconds.
+        let lent_device = own_device
+            .as_ref()
+            .filter(|_| !proxy_form)
+            .map(|own| own.address.as_str());
+        let at_gate = host.step_at_gate(
+            &request.operation_label,
+            &request.runner,
+            lent_device,
+            &links,
+        )?;
         // Fix round 1 (the review's sixth finding, its first point; the coordinator's eighth
         // item): the limit takes the time the run has left before its deadline too, less the
         // margin the end of a tree takes, so the program never runs past the package's timeout
@@ -7834,8 +7848,10 @@ impl RuntimeContainedTask<'_> {
             let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        let system: &dyn actingcommand_device::ProcessTreeSystem =
-            &actingcommand_device::SystemProcessTree;
+        let system: &dyn actingcommand_device::ProcessTreeSystem = at_gate
+            .as_ref()
+            .and_then(|at_gate| at_gate.system())
+            .unwrap_or(&actingcommand_device::SystemProcessTree);
         // External runners R2, tests only: the processes a test gives the step in place of this
         // machine's.
         #[cfg(test)]
@@ -7901,6 +7917,7 @@ impl RuntimeContainedTask<'_> {
                 &mut keeper,
                 verified,
             );
+            drop(at_gate);
             // E7: a tree not confirmed empty fences its instance alone; nothing was lent.
             let tree_fence = (!run.tree_confirmed)
                 .then(|| self.fence_external_tree(request, &run, links.clone()));
@@ -7957,6 +7974,7 @@ impl RuntimeContainedTask<'_> {
                 &mut keeper,
                 verified,
             );
+            drop(at_gate);
             // Fix round 1 (the review's second finding): a tree confirmed empty gives the device
             // back at its end; one that is not fences its instance first, and the instance stays
             // marked lent until that fence is lifted, since what the program started may still

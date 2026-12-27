@@ -165,9 +165,11 @@ fn no_forward_and_no_reverse_names_the_adb_servers_port() {
         ] {
             assert!(judged(&line(end)).is_ok(), "{}", line(end));
         }
-        // The port is the one the Runtime's server listens on, not a fixed one.
-        assert!(judged_at(&line("tcp:5037"), 5038).is_ok());
+        // The port is the one the Runtime's server listens on and, since 0.12.198, adb's own beside it,
+        // where the gate stands then and leads to the server.
+        assert!(judged_at(&line("tcp:5039"), 5038).is_ok());
         assert!(judged_at(&line("tcp:5038"), 5038).is_err());
+        assert!(judged_at(&line("tcp:5037"), 5038).is_err());
     }
 }
 
@@ -313,6 +315,103 @@ fn another_server_and_a_form_outside_the_list_are_refused() {
         ),
     ] {
         refused(line, word, AdbRefusal::FormNotAllowed);
+    }
+}
+
+// Since 0.12.198: the guard on the command line and the gate on the connection say the same of the same
+// thing, each refusal by the same word: every line here is judged as the request adb makes of it is by
+// the table the gate goes by, with the server on adb's own port and, as where there is a gate, on another.
+#[test]
+fn the_gates_table_says_the_same_of_what_adb_asks_for_a_line() {
+    use actingcommand_contract::adb_lent::LentDevice;
+    let own = |command: &str| format!("-s {LENT} {command}");
+    let named = |asked: &str| format!("host-serial:{LENT}:{asked}");
+    let line = |line: &str| line.to_owned();
+    // Behind a choice of the lent device, or the first request of its connection.
+    for (line, request, chosen) in [
+        (own("shell id"), line("shell,v2,raw:id"), true),
+        (own("exec-out screencap"), line("exec:screencap"), true),
+        (own("push a b"), line("sync:"), true),
+        (own("reverse --list"), line("reverse:list-forward"), true),
+        (own("get-state"), named("get-state"), false),
+        (own("wait-for-device"), named("wait-for-any-device"), false),
+        (own("forward --list"), named("list-forward"), false),
+        (
+            own("forward tcp:1717 localabstract:tool"),
+            named("forward:tcp:1717;localabstract:tool"),
+            false,
+        ),
+        (
+            own("forward --remove tcp:1717"),
+            named("killforward:tcp:1717"),
+            false,
+        ),
+        (line("devices -l"), line("host:devices-l"), false),
+        (line("version"), line("host:version"), false),
+        (
+            format!("connect {LENT}"),
+            format!("host:connect:{LENT}"),
+            false,
+        ),
+        (
+            format!("-s {OTHER} shell id"),
+            format!("host:tport:serial:{OTHER}"),
+            false,
+        ),
+        (
+            format!("-s {OTHER} get-state"),
+            format!("host-serial:{OTHER}:get-state"),
+            false,
+        ),
+        (
+            format!("connect {OTHER}"),
+            format!("host:connect:{OTHER}"),
+            false,
+        ),
+        (line("shell id"), line("host:tport:any"), false),
+        (line("get-state"), line("host:get-state"), false),
+        (line("forward --list"), line("host:list-forward"), false),
+        (line("-d shell id"), line("host:tport:usb"), false),
+        (line("-t 3 shell id"), line("host:transport-id:3"), false),
+        (line("kill-server"), line("host:kill"), false),
+        (line("disconnect"), line("host:disconnect:"), false),
+        (own("reconnect"), named("reconnect"), false),
+        (line("track-devices"), line("host:track-devices"), false),
+        (line("server-status"), line("host:server-status"), false),
+        (own("root"), line("root:"), true),
+        (own("tcpip 5555"), line("tcpip:5555"), true),
+        (own("reboot"), line("reboot:"), true),
+        (own("forward --remove-all"), named("killforward-all"), false),
+        (
+            own("forward --remove tcp:5037"),
+            named("killforward:tcp:5037"),
+            false,
+        ),
+        (
+            own("reverse --remove-all"),
+            line("reverse:killforward-all"),
+            true,
+        ),
+        (
+            own("reverse localabstract:tool tcp:5037"),
+            line("reverse:forward:localabstract:tool;tcp:5037"),
+            true,
+        ),
+    ] {
+        for server_port in [5037, 25037] {
+            // The gate's own port is adb's.
+            let table = LentDevice {
+                name: LENT,
+                server_ports: &[server_port, 5037],
+            };
+            assert_eq!(
+                judged_at(&line, server_port)
+                    .err()
+                    .map(|refused| refused.refusal),
+                table.judge(request.as_bytes(), chosen).err(),
+                "{line}, {request}, {server_port}"
+            );
+        }
     }
 }
 

@@ -9,16 +9,24 @@
 //! counted as one that would be refused under `observe`, let through without a look under `off`. The
 //! mode says too whether an adb server on the gate's port is ended (`occupant.rs`), and another program's
 //! on any other port (`elsewhere.rs`).
+//!
+//! A program of an external step passes neither way: it may ask what the step lends it and nothing else
+//! (`loans.rs`), in the same modes.
 
+use crate::loans::{Loan, Loans, Narrowed};
 use crate::peer::{
     Connection, Known, Machine, NamedProgram, Peer, Standing, Untold, Unusable, tell, unusable,
 };
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 pub(crate) use actingcommand_adb_gate_link::Mode;
-use actingcommand_adb_gate_link::{AdbGateRefusal, ClosedProgram, ClosedServer, News, Rules};
+use actingcommand_adb_gate_link::{
+    AdbGateRefusal, Answer, ClosedProgram, ClosedServer, Loan as Lent, News, Rules,
+};
+use actingcommand_contract::adb_lent::STEP_JOBS;
 use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
+use actingcommand_contract::external_adb::AdbRefusal;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 /// Why a request is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,6 +45,11 @@ pub(crate) enum Refusal {
     NotListed,
     /// Nobody can say who asks.
     Untold(Untold),
+    /// A program of an external step asks for what the step does not lend it: what of it, in the adb
+    /// guard's words.
+    Step(AdbRefusal),
+    /// A program of an external step asks, and nobody says now what that step lends.
+    StepUntold,
 }
 
 impl Refusal {
@@ -50,6 +63,16 @@ impl Refusal {
             Self::TheServer => AdbGateRefusal::TheServer,
             Self::NotListed => AdbGateRefusal::NotListed,
             Self::Untold(_) => AdbGateRefusal::Untold,
+            Self::Step(_) => AdbGateRefusal::ExternalStep,
+            Self::StepUntold => AdbGateRefusal::ExternalStepUntold,
+        }
+    }
+
+    /// What of a request an external step does not lend; `None` for every other refusal.
+    pub(crate) const fn not_lent(self) -> Option<AdbRefusal> {
+        match self {
+            Self::Step(refusal) => Some(refusal),
+            _ => None,
         }
     }
 }
@@ -69,12 +92,24 @@ pub(crate) struct Caller {
     connection: Connection,
     peer: Option<Peer>,
     chose_a_device: bool,
+    /// Whether that device is the one a step lends this program, judged as that when it was chosen, and
+    /// whether the request judged last chooses it.
+    chose_the_lent: bool,
+    chooses_the_lent: bool,
+    /// What is done with the answer to the request judged last.
+    narrowed: Option<Narrowed>,
 }
 
 impl Caller {
     /// The server took this connection's choice of a device.
     pub(crate) fn chose(&mut self) {
         self.chose_a_device = true;
+        self.chose_the_lent = self.chooses_the_lent;
+    }
+
+    /// What is done with the answer to the request judged last where it does not go back as it comes.
+    pub(crate) fn narrowed(&mut self) -> Option<Narrowed> {
+        self.narrowed.take()
     }
 }
 
@@ -94,6 +129,8 @@ pub(crate) struct Gate {
     clock: Clock,
     notice: Notice,
     records: Mutex<Records>,
+    /// What the external steps that run lend their programs.
+    loans: Loans,
 }
 
 impl Gate {
@@ -116,6 +153,7 @@ impl Gate {
             clock,
             notice,
             records: Mutex::default(),
+            loans: Loans::default(),
         }
     }
 
@@ -155,6 +193,20 @@ impl Gate {
         self.known.list(listed);
         self.set_mode(rules.mode);
         true
+    }
+
+    /// From now on the programs of an external step reach what `lent` says and nothing else, for as long as
+    /// what is given is held; else what to answer to whoever told it: the gate goes by no loan it cannot
+    /// tell the job of.
+    pub(crate) fn lend(&self, lent: Lent) -> Result<Arc<Loan>, Answer> {
+        let Lent { job, device } = lent;
+        if job >= STEP_JOBS || device.as_deref() == Some("") {
+            return Err(Answer::NotUnderstood);
+        }
+        self.machine
+            .sees_step_job(job)
+            .map_err(|os_error| Answer::JobUnseen { os_error })?;
+        Ok(self.loans.lend(job, device))
     }
 
     pub(crate) fn set_mode(&self, mode: Mode) {
@@ -229,16 +281,23 @@ impl Gate {
             connection,
             peer: (self.mode() != Mode::Off).then(|| self.tell(&connection)),
             chose_a_device: false,
+            chose_the_lent: false,
+            chooses_the_lent: false,
+            narrowed: None,
         }
     }
 
     fn tell(&self, connection: &Connection) -> Peer {
-        tell(
+        let mut peer = tell(
             self.machine.as_ref(),
             &self.known,
             self.server_port,
             connection,
-        )
+        );
+        if let Standing::OfAStep(job) = peer.standing {
+            peer.loan = self.loans.of(job);
+        }
+        peer
     }
 
     /// Judges `request`, the next one of `caller` without its length; `None` for bytes that are no
@@ -259,19 +318,37 @@ impl Gate {
             _ => None,
         };
         let mode = self.mode();
+        caller.narrowed = None;
+        caller.chooses_the_lent = false;
         if mode == Mode::Off && to_everyone.is_none() {
             return (class, Judgment::Allowed);
         }
         let peer = caller
             .peer
             .get_or_insert_with(|| self.tell(&caller.connection));
-        let judgment = match (to_everyone, refusal_of(peer.standing), mode) {
-            (Some(refusal), _, _) | (None, Some(refusal), Mode::Enforce) => {
-                Judgment::Refused(refusal)
+        let of_a_step = matches!(peer.standing, Standing::OfAStep(_));
+        let asked = match request {
+            Some(request) if of_a_step => {
+                self.judge_by_loan(&peer.loan, request, caller.chose_the_lent)
             }
-            (None, Some(refusal), _) => Judgment::WouldRefuse(refusal),
-            (None, None, _) => Judgment::Allowed,
+            _ => refusal_of(peer.standing).map_or(Ok(None), Err),
         };
+        let judgment = match (to_everyone, &asked, mode) {
+            // What a step does not lend is told in the adb guard's words, this too.
+            (Some(Refusal::WholeServer), Err(refusal @ Refusal::Step(_)), _)
+            | (None, Err(refusal), Mode::Enforce) => Judgment::Refused(*refusal),
+            (Some(refusal), _, _) => Judgment::Refused(refusal),
+            (None, Err(refusal), _) => Judgment::WouldRefuse(*refusal),
+            (None, Ok(_), _) => Judgment::Allowed,
+        };
+        if of_a_step && judgment == Judgment::Allowed {
+            caller.chooses_the_lent = class == AdbRequestClass::Choice;
+            // A gate that only observes changes no answer either; what the step's program chose and made
+            // it has to know as one that enforces does, or it would take what comes after for refused.
+            caller.narrowed = asked.unwrap_or_default().filter(|narrowed| {
+                mode == Mode::Enforce || matches!(narrowed, Narrowed::Forward { .. })
+            });
+        }
         let judged = Judged {
             program: peer.program.clone(),
             class,
@@ -281,6 +358,20 @@ impl Gate {
         };
         self.record(judged);
         (class, judgment)
+    }
+
+    /// What becomes of `request`, of a program of the external step that lends it `loan`: what is done
+    /// with its answer where it passes and that does not go back as it is.
+    fn judge_by_loan(
+        &self,
+        loan: &Weak<Loan>,
+        request: &[u8],
+        chosen: bool,
+    ) -> Result<Option<Narrowed>, Refusal> {
+        let loan = loan.upgrade().ok_or(Refusal::StepUntold)?;
+        let ports = [self.server_port, self.port];
+        loan.judge(self.machine.as_ref(), ports, request, chosen)
+            .map_err(Refusal::Step)
     }
 
     fn record(&self, judged: Judged) {
@@ -339,6 +430,15 @@ impl Gate {
             Refusal::Untold(untold) => {
                 format!("the program that asks could not be told: {untold}")
             }
+            Refusal::Step(refusal) => format!(
+                "an external step of ActingCommand started this program, which may use the one device \
+                 the step lends it and nothing else of adb: {refusal}"
+            ),
+            Refusal::StepUntold => {
+                "an external step of ActingCommand started this program, and which device that step \
+                 lends is not known here now"
+                    .to_owned()
+            }
         }
     }
 }
@@ -352,6 +452,8 @@ fn refusal_of(standing: Standing) -> Option<Refusal> {
         Standing::TheServer => Some(Refusal::TheServer),
         Standing::NotListed => Some(Refusal::NotListed),
         Standing::Untold(untold) => Some(Refusal::Untold(untold)),
+        // What it may ask is its loan's to say.
+        Standing::OfAStep(_) => Some(Refusal::StepUntold),
     }
 }
 

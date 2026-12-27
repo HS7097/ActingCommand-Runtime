@@ -572,6 +572,7 @@ impl Post {
                         for_a_device: judged.for_a_device,
                         passed,
                         refusal: refusal.map(Refusal::word),
+                        adb_refusal: refusal.and_then(Refusal::not_lent),
                         ..counted(judged.program, times)
                     }
                 })

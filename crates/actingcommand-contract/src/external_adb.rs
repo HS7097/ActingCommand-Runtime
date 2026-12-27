@@ -42,7 +42,10 @@ pub fn adb_guard_path(install_root: &Path) -> PathBuf {
 }
 
 crate::outcome_vocabulary! {
-    /// Why the adb guard refused a command (vocabulary `adb_refusal`).
+    /// Why the adb guard refused a command, and since 0.12.198 the adb gate a request of such a
+    /// program's that did not come through the guard (vocabulary `adb_refusal`; `crate::adb_lent`).
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
     pub enum AdbRefusal: "adb_refusal" {
         /// The subcommand is not on the guard's list, whatever device it is for.
         CommandNotAllowed => "command_not_allowed",
