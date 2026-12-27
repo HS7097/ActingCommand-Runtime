@@ -7871,6 +7871,14 @@ tests = [
 ]
 incident = ["#522"]
 
+# Workflow #522, since 0.12.197 (contracts/display-adapter.md section 15, "What a failure measured"; no interface revision; new key misplaced_px): a calibrated instance's run whose calibration fails names, on the receipt and on its one failure record, page_id, factor_milli and score_milli; calibration_misplaced, on marks drawn by 1.75 with one where a layout by 2.1 puts it, also misplaced_px 4 and that mark's target_id, though the other scores lower; calibration_unmatched the candidate of the highest score and no distance; calibration_unverified the placed candidate and page_ids, the page the second frame showed. No input record, no fact.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_c3::c3_a_failed_measurement_names_its_page_its_candidate_and_the_farthest_mark",
+]
+incident = ["#522"]
+
 # Workflow #522 (contracts/display-adapter.md section 15, "The entries that only read"; the coordinator's rulings of 12-20 on the first-run calibration, items 21, 22 and 26): on a calibrated instance a Lab request (its press included), a ladder's comparison and DisplayRuleView map by the row a run stored for their frame's exact shape as by the factor given; without it calibration_missing, no input record and the fact as it was, byte for byte.
 [[gate]]
 coverage = "Y"

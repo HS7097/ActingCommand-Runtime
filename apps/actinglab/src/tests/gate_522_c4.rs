@@ -32,6 +32,24 @@ fn image(width: usize, height: usize, gray: impl Fn(usize, usize) -> u8) -> Vec<
     .unwrap()
 }
 
+// The 280x112 frame with the two marks drawn by 1.75 at these places of its 160x64 scale frame;
+// `broken` blackens one cell of `last` that its template has white.
+fn scene(first: (usize, usize), last: (usize, usize), broken: bool) -> Vec<u8> {
+    image(280, 112, |x, y| {
+        let (x, y) = (x * 160 / 280, y * 64 / 112);
+        for (mark, (left, top)) in [(0, first), (1, last)] {
+            if (left..left + 12).contains(&x) && (top..top + 12).contains(&y) {
+                let (x, y) = (x - left, y - top);
+                if broken && (mark, x / 4, y / 4) == (1, 1, 0) {
+                    return 0;
+                }
+                return cell(mark, x, y);
+            }
+        }
+        128
+    })
+}
+
 fn write(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
 }
@@ -65,16 +83,7 @@ fn draw(root: &Path) {
     for (mark, file) in ["first.png", "last.png"].into_iter().enumerate() {
         fs::write(assets.join(file), image(12, 12, |x, y| cell(mark, x, y))).unwrap();
     }
-    let scene = image(280, 112, |x, y| {
-        let (x, y) = (x * 160 / 280, y * 64 / 112);
-        for (mark, left, top) in [(0, 8, 8), (1, 140, 44)] {
-            if (left..left + 12).contains(&x) && (top..top + 12).contains(&y) {
-                return cell(mark, x - left, y - top);
-            }
-        }
-        128
-    });
-    fs::write(root.join("frame.png"), scene).unwrap();
+    fs::write(root.join("frame.png"), scene((8, 8), (140, 44), false)).unwrap();
     write(
         &root.join("display-calibration.json"),
         &json!({
@@ -144,6 +153,34 @@ fn c4_the_first_frame_uses_the_runs_placement_and_checks_every_page() {
     assert!((1749..=1751).contains(&answer["rule"]["factor_milli"].as_u64().unwrap()));
     assert_eq!(answer["from_milli"], 1555);
     assert_eq!(answer["to_milli"], 2188);
+    // What a refusal names since 0.12.197 adds nothing to a candidate's answer.
+    let mut members = answer
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    members.sort_unstable();
+    assert_eq!(
+        members,
+        [
+            "base",
+            "frame",
+            "from_milli",
+            "limit_s",
+            "marks",
+            "misplaced_px",
+            "page",
+            "rule",
+            "score",
+            "second_frame_required",
+            "status",
+            "steps_milli",
+            "to_milli",
+            "tolerance_px",
+            "widened",
+        ]
+    );
 
     // With both pages overlays, the first eligible declaration wins. Only
     // the lower bound changes when the safe height is 111 instead of 112.
@@ -166,6 +203,77 @@ fn c4_the_first_frame_uses_the_runs_placement_and_checks_every_page() {
     assert_eq!(answer["from_milli"], 1541);
     assert_eq!(answer["to_milli"], 2188);
     assert_eq!(answer["rule"]["insets"]["bottom"], 1);
+}
+
+// Since 0.12.197: the probe's refusal names what it measured by a run's keys (the pictures of
+// `gate_522_c3`). Both declared pages measure alike, so the earlier one, `shop`, is told, whose
+// first mark is `last`.
+#[test]
+fn c4_a_refused_measurement_answers_its_page_its_candidate_and_the_farthest_mark() {
+    let _guard = env_lock();
+    let _app = set_isolated_app_env();
+    set_missing_config_env();
+    let files = TempDir::new().unwrap();
+    let _runtime = use_runtime_state_root(files.path());
+    let root = game_root(&files, HOME_TO_SHOP);
+    draw(&root);
+    for (frame, problem, score, farthest, recognised) in [
+        // The score's peak at 1.75, `last` where a layout by 2.1 puts it.
+        (
+            scene((8, 10), (136, 40), false),
+            "calibration_misplaced",
+            988,
+            Some(4),
+            None,
+        ),
+        (
+            scene((8, 8), (140, 44), true),
+            "calibration_unmatched",
+            903,
+            None,
+            None,
+        ),
+        // Two whole pages show at once.
+        (
+            scene((8, 8), (140, 44), false),
+            "calibration_unverified",
+            1000,
+            Some(0),
+            Some(["home", "shop"]),
+        ),
+    ] {
+        fs::write(root.join("frame.png"), frame).unwrap();
+        let error = refused(probe(&root, &[]), "display_map_unresolved");
+        let values = &error["outcome"]["values"];
+        assert_eq!(values["display_problem"], problem, "{values}");
+        assert_eq!(values["page_id"], "shop", "{values}");
+        assert!(
+            matches!(values["factor_milli"].as_u64(), Some(1749..=1751)),
+            "{values}"
+        );
+        assert_eq!(values["score_milli"], score, "{values}");
+        assert_eq!(
+            values.get("misplaced_px"),
+            farthest.map(|off| json!(off)).as_ref(),
+            "{values}"
+        );
+        assert_eq!(
+            values.get("target_id"),
+            farthest.map(|_| json!("last")).as_ref(),
+            "{values}"
+        );
+        let mut pages = values
+            .get("page_ids")
+            .map(|pages| pages.as_array().unwrap().clone());
+        if let Some(pages) = &mut pages {
+            pages.sort_by_key(|page| page.to_string());
+        }
+        assert_eq!(
+            pages,
+            recognised.map(|pages| pages.map(|page| json!(page)).to_vec()),
+            "{values}"
+        );
+    }
 }
 
 #[test]
