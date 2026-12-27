@@ -50,7 +50,8 @@ fn live_run_a_a_view_that_follows_a_run_says_the_runs_host_deadline() {
         entered
             .recv_timeout(GATE_WAIT)
             .expect("the run takes its first frame");
-        let seen = [0, 1_000].map(|step| {
+        // Less than any bound of the package's one step.
+        let seen = [0, 10].map(|step| {
             clock.advance(step);
             (
                 status_of(&host, &ids, console, opened.view_id),
