@@ -898,7 +898,9 @@ impl HostShared {
     /// run, but never the entry of a runner its package names (`runner_change.rs`). Fix round 1 (the
     /// run-scope tripwire): a refusal here is not fatal, so the run that reads the section ends
     /// alone with it; only the configuration's lock that failed (fatal, as every lock of a table
-    /// every instance shares) is the Runtime's.
+    /// every instance shares) is the Runtime's. External runners R3: a policy cycle reads it too, once
+    /// as it starts, for position 5b of its evaluation; a refusal there skips that evaluation, said
+    /// and tried again as any that is not the Runtime's (`HostShared::skip_policy_evaluation`).
     pub(super) fn external_runners_in_effect(
         &self,
     ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {

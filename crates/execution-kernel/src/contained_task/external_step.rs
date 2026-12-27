@@ -282,7 +282,7 @@ impl TaskExternalEffect {
 
 /// A runner's identifier of the configuration's form: 1 to 32 bytes of lowercase ASCII letters,
 /// digits and `_`.
-fn runner_valid(runner: &str) -> bool {
+pub(super) fn runner_valid(runner: &str) -> bool {
     (1..=MAX_RUNNER_BYTES).contains(&runner.len())
         && runner
             .bytes()

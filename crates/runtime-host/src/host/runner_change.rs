@@ -6,7 +6,8 @@
 //! an external step may run on this machine are added, removed or replaced without a restart. Nothing
 //! else of the Runtime is touched but the pairs that waited for a runner (below): no instance is
 //! paused or held, no run is stopped or waited for, no device is reached, and the policy's lock is not
-//! taken to make the change (no evaluation reads the section).
+//! taken to make the change (External runners R3: an evaluation reads the section once, as its cycle
+//! starts, and the change wakes one that reads it anew).
 //!
 //! - **Why the configuration in effect is all there is to replace.** A run reads its runners from it
 //!   at each use (`HostShared::external_runners_in_effect`: the question before any of its layers,

@@ -208,14 +208,17 @@
       "layer": "config",
       "uncertain": false,
       "values": {
-        "external_runner": "required"
+        "external_runner": "required",
+        "instance_id": "optional",
+        "task_id": "optional",
+        "package_id": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.194",
-      "description": "An external runner the configuration registers is attached to no application: its entry has no instance (contracts/runtime-config.md, \"External runners\", One copy, one application). Result: the configuration is read and the Runtime starts; no other runner and no application is touched. A note of check-config and a line of the daemon's log at a start, one per such runner; never a record.",
-      "common_causes": "An entry written before 0.12.194, when an entry named no application, or one whose application was left out on purpose.",
-      "handling": "To let an application's packages use it, give its entry the program's own folder (home) and the application's alias (instance), with {home} in args or the program below home. An entry nobody needs is taken out. Nothing else has to be done."
+      "description": "An external runner is not attached where it could be used (contracts/runtime-config.md, \"External runners\", One copy, one application). The values say which of two cases it is. With external_runner alone, the identifier of an entry: that entry of the configuration names no application (instance). Result: the configuration is read and the Runtime starts; no other runner and no application is touched. A note of check-config and a line of the daemon's log at a start, one per such entry; never a record. With instance_id, task_id and package_id, external_runner the kind the package's external step names: no runner of that kind is attached to that application, so the scheduler does not dispatch the task there (contracts/scheduling-blackout.md, \"Order of the deferrals\", position 5b). Result: the task waits, with no wake of its own; nothing failed, no budget is taken, no rule pauses it, and the application's other tasks go on. The reason of a decision and of a not-run row.",
+      "common_causes": "An entry written before 0.12.194, when an entry named no application, or one whose application was left out on purpose. For a waiting task also: no entry of that kind at all, or one attached to another application, which alone may use it.",
+      "handling": "To let an application's packages use a runner, give its entry the program's own folder (home) and the application's alias (instance), with {home} in args or the program below home; a second application takes a second copy in another folder. A task that waits is dispatched by the next evaluation after that, without a restart. An entry nobody needs is taken out, and a task that is not to use one may be left waiting. Nothing else has to be done."
     },
     "external_runner_unavailable": {
       "category": "warning",

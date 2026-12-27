@@ -457,6 +457,25 @@ carries the value, ends it. A stored value never excludes a rule by such a varia
 value is read for it). None of the three codes is a gate the clock-slot planning records of
 Workflow #372 K2 name (below), so a due clock slot any of them holds writes no clock-slot record;
 
+**5b.** the task's package needs an external runner that is not attached to the application
+(`external_runner_not_attached`, info, values `instance_id`, `task_id`, `package_id` and
+`external_runner`, the kind the package names; External runners R3, since 0.12.194, the owner's
+direction of 12-27; [runtime-config.md](runtime-config.md), "External runners", *One copy, one
+application*): an external step of the package names a kind (`external.runner`, as the remedy
+table's metadata-only scan reads it, the first one missing in the order of its steps) and no runner
+of that kind has the application as its `instance` in the configuration in effect. One attached to
+another application, or to none, is not there for it. Every candidate of the pair waits, an owed
+rerun, an immediate rerun, a remedy request or retry and a chain's successor included, with no wake
+of its own; nothing is dispatched, so nothing fails, no budget is taken and no rule's failure count
+moves. A chain whose head needs none runs up to the step that does, and that step waits. The
+instance's other tasks are not held. Attaching one ends it: that change of the configuration is
+applied without a restart and wakes the evaluation
+([runtime-interface.md](runtime-interface.md), "The external runners"). A package the scan could not
+read is not held here: its run asks for its runners itself before it reaches the device
+([linear-steps.md](linear-steps.md), "External steps"). Both looks ahead of the idle plan read this
+position after 5a, and such a candidate is held back with no time for it, as at 5a. The code is no
+gate the clock-slot planning records name;
+
 6. performance pacing pauses the instance or its run interval has not passed
    (`perf_scheduling_paused`, `perf_pacing_gap`, Workflow #385), an owed rerun waits for the
    pacing stage (`policy_rerun_waiting`), or an entry-cost task waits for it

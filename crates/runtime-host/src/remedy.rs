@@ -20,7 +20,9 @@
 //!   package location it was built from ([`PackageFiles`]: path, length, modification time).
 //!   Where a round, a stop or a client update has it looked at once per interval, that list is
 //!   compared first, and the packages are read again only when it differs, when a location cannot
-//!   be listed or when the table holds a package it could not read.
+//!   be listed or when the table holds a package it could not read. External runners R3: the same
+//!   scan keeps the kinds of external runner each package's steps name, which position 5b of the
+//!   evaluation reads (`policy_host::external_runner_deferral`).
 //! - **The state** (§7.8): the outcome key each settled run of a task that declares a remedy
 //!   ended on (read from its terminal's `scheduling_disposition` whether or not the catalog
 //!   references it), the `signal:remedy:` planning signals already recorded and the stops no
@@ -247,6 +249,11 @@ pub(crate) struct BuiltTable {
     /// books nothing; a task whose package the scan could not read, or whose procedure locates none,
     /// has no entry.
     booked_keys: BTreeMap<String, Vec<KeyChange>>,
+    /// External runners R3 (`contracts/scheduling-blackout.md`, "Order of the deferrals", position
+    /// 5b): the kinds of external runner the steps of the bound package of each catalog task name,
+    /// by task id, read by the same scan; only the tasks whose package names one, so one the scan
+    /// could not read has no entry.
+    external_runners: BTreeMap<String, Vec<String>>,
     /// Workflow #442 REM-1: the digest of the procedure manifest the table was built from
     /// ([`ProcedureManifest::digest`]); `None` when it was built without one.
     manifest_digest: Option<String>,
@@ -386,6 +393,15 @@ impl BuiltTable {
         &self.booked_keys
     }
 
+    /// External runners R3: the `package_id` of the package `task_id` runs and the kinds of external
+    /// runner its steps name, each once, in operation order; `None` for a package that names none,
+    /// and for one the scan could not read.
+    pub(crate) fn external_runners(&self, task_id: &str) -> Option<(&str, &[String])> {
+        let kinds = self.external_runners.get(task_id)?;
+        let package_id = self.task_packages.get(task_id)?;
+        Some((package_id.as_str(), kinds.as_slice()))
+    }
+
     /// The hash of the catalog this table was built for.
     pub(crate) fn catalog_hash(&self) -> &str {
         &self.catalog_hash
@@ -506,12 +522,16 @@ pub(crate) fn build_table(
     let mut packages = BTreeMap::<&str, &str>::new();
     let mut store_tasks = BTreeSet::new();
     let mut booked_keys = BTreeMap::new();
+    let mut external_runners = BTreeMap::new();
     for task in tasks {
         let Some(declarations) = declared.get(task.id.as_str()) else {
             continue;
         };
         packages.insert(task.id.as_str(), declarations.package_id.as_str());
         booked_keys.insert(task.id.clone(), declarations.booked_fact_keys.clone());
+        if !declarations.external_runners.is_empty() {
+            external_runners.insert(task.id.clone(), declarations.external_runners.clone());
+        }
         if declarations.store_update {
             store_tasks.insert(task.id.clone());
         }
@@ -582,6 +602,7 @@ pub(crate) fn build_table(
         store_tasks,
         task_packages,
         booked_keys,
+        external_runners,
         manifest_digest: manifest.map(ProcedureManifest::digest),
         catalog_tasks: tasks.len(),
         located_tasks: tasks.len().saturating_sub(unbound_tasks.len()),

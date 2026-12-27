@@ -30,12 +30,16 @@ use actingcommand_policy::PolicyEvaluation;
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_scheduler::ClaimKind;
 
+// External runners R3: what a runner's attachment decides before a dispatch.
+mod dispatch;
+
 /// The hash of the applied file.
 const CHANGED: &str = "sha256:5555555555555555555555555555555555555555555555555555555555555555";
 /// The candidate a dry run names.
 const PART: &str = "actingd.config.json.new-1.part";
-/// The runners of these tests; the package below names `ONE`.
-const ONE: &str = "neutral_one";
+/// The runners of these tests; the package below names `ONE`, both shared with
+/// `gate_486_asleep::external_runner`.
+pub(in crate::tests) const ONE: &str = "neutral_one";
 const TWO: &str = "neutral_two";
 const THREE: &str = "neutral_three";
 /// The code a run ends with whose package names a runner the configuration does not.
@@ -316,7 +320,7 @@ fn stays_at_home(state: &FakeState) {
 
 /// The path of a `linear_steps` package of two steps: `open` taps from `home` (a red first pixel)
 /// into `list` (a white one), and `run` runs the external runner `ONE` from `list` to `done`.
-fn external_package(root: &TempDir) -> String {
+pub(in crate::tests) fn external_package(root: &TempDir) -> String {
     let after = |page: &str| json!({"page_id": page, "timeout_ms": 200});
     let colour = |id: &str, expected: [u8; 3]| {
         json!({"type": "color", "id": id,
