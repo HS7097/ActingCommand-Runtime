@@ -24,8 +24,8 @@ use crate::codes::ActingdCode;
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
 use actingcommand_contract::{
-    EventActor, EventSource, IdentifierIssuer, InstallConfigPurpose, InstanceChangeKind,
-    InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
+    DeviceSystem, EventActor, EventSource, IdentifierIssuer, InstallConfigPurpose,
+    InstanceChangeKind, InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -467,22 +467,12 @@ fn b1_1a_actingd_an_entry_keeps_its_place_and_an_added_one_is_the_last() {
     assert_eq!(judged.instance, Some((B.to_owned(), in_use.ids[1])));
 }
 
-// (5) An iOS handset's entry added is a change the Runtime does not make (`unsupported_change`, its
-// alias; Workflow #513 B1-H1: an Android handset's is its add, test (7)); two entries of one alias,
-// and two of one id, are what a start's registry refuses (`candidate_invalid`, caused by
-// `duplicate_instance_alias` and `duplicate_instance_id`).
+// (5) Two entries of one alias, and two of one id, are what a start's registry refuses
+// (`candidate_invalid`, caused by `duplicate_instance_alias` and `duplicate_instance_id`). A handset
+// added is its add: an Android one's test (7), an iOS one's `hot5_a3`.
 #[test]
-fn b1_1a_actingd_an_ios_handset_and_two_entries_of_one_alias_or_id_are_refused() {
+fn b1_1a_actingd_two_entries_of_one_alias_or_id_are_refused() {
     let in_use = in_use();
-    let mut with_handset = in_use.json();
-    with_handset["instances"]
-        .as_array_mut()
-        .expect("the entries")
-        .push(ios_handset(C, instance_id()));
-    let refusal = refused(in_use.judge(16, &with_handset));
-    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
-    assert_eq!(refusal.alias(), Some(C));
-
     for (ms, duplicate, cause) in [
         (
             17,
@@ -607,6 +597,16 @@ fn b1_1a_actingd_the_readers_candidate_passes_the_hosts_checks_on_a_running_host
     host.close().expect("close the host");
 }
 
+/// `in_use`'s file without its last entry.
+fn without_last(in_use: &InUse) -> Value {
+    let mut candidate = in_use.json();
+    candidate["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .pop();
+    candidate
+}
+
 /// `in_use`'s file with `added` the last entry.
 fn with_last(in_use: &InUse, added: Value) -> Value {
     let mut candidate = in_use.json();
@@ -647,7 +647,8 @@ fn b1_h1_actingd_an_android_handset_added_is_its_add_with_or_without_its_row() {
 // (8) Workflow #513 B1-H1 (the coordinator's ruling 44): the private binding rows are compared by
 // alias outside the added handset's. A and the Android handset D in use, the file binding D and
 // already C (a row no instance had at the start): C added is its add while both rows are those in
-// use. D bound again, C's row bound again, and D's row gone are each `unsupported_change`.
+// use and, since 0.12.197, once C's own is bound again, as nothing that runs is bound by it. D bound
+// again and D's row gone are each `unsupported_change`.
 #[test]
 fn b1_h1_actingd_the_binding_rows_of_the_other_aliases_must_be_those_in_use() {
     let ids = vec![instance_id(), instance_id()];
@@ -659,20 +660,22 @@ fn b1_h1_actingd_the_binding_rows_of_the_other_aliases_must_be_those_in_use() {
     );
     let added = instance_id();
     let candidate = with_last(&in_use, handset(C, added));
-    let judged = in_use
-        .judge(33, &candidate)
-        .unwrap_or_else(|refusal| panic!("C's row as it was: {}", refusal.problem().as_str()));
-    assert_eq!(judged.kind, InstanceChangeKind::Add);
-    assert_eq!(judged.instance, Some((C.to_owned(), added)));
+    for (ms, bound_at) in [(33, BOUND_AT_UNIX_MS), (35, BOUND_AGAIN_UNIX_MS)] {
+        bind(
+            in_use.root.path(),
+            vec![row(D, BOUND_AT_UNIX_MS), row(C, bound_at)],
+        );
+        let judged = in_use
+            .judge(ms, &candidate)
+            .unwrap_or_else(|refusal| panic!("C's row, {ms}: {}", refusal.problem().as_str()));
+        assert_eq!(judged.kind, InstanceChangeKind::Add);
+        assert_eq!(judged.instance, Some((C.to_owned(), added)));
+    }
 
     for (ms, rows) in [
         (
             34,
             vec![row(D, BOUND_AGAIN_UNIX_MS), row(C, BOUND_AT_UNIX_MS)],
-        ),
-        (
-            35,
-            vec![row(D, BOUND_AT_UNIX_MS), row(C, BOUND_AGAIN_UNIX_MS)],
         ),
         (36, vec![row(C, BOUND_AT_UNIX_MS)]),
     ] {
@@ -686,20 +689,35 @@ fn b1_h1_actingd_the_binding_rows_of_the_other_aliases_must_be_those_in_use() {
     }
 }
 
-// (9) Workflow #513 B1-H1 (the coordinator's ruling 40): a handset's removal is still a change the
-// Runtime does not make. A and the Android handset D in use, bound: D removed is `unsupported_change`
-// naming D. (D's entry changed: `hot3_a` to `hot3_d`.)
+// (9) Workflow #513 B1-H1 (the coordinator's ruling 40), since 0.12.197: A and the Android handset D in
+// use: D removed is its removal, whether the binding file still holds its row, holds it bound again, or
+// holds it no more. The removal of a handset the start bound no device to is a start's alone:
+// `unsupported_change` naming it.
 #[test]
-fn b1_h1_actingd_a_handsets_removal_stays_unsupported() {
+fn hot5_a1_a_bound_handsets_removal_is_its_removal_whatever_its_row() {
     let ids = vec![instance_id(), instance_id()];
     let entries = vec![entry(A, ids[0]), handset(D, ids[1])];
-    let in_use = in_use_bound(ids, entries, Some(vec![row(D, BOUND_AT_UNIX_MS)]));
-    let mut without_d = in_use.json();
-    without_d["instances"]
-        .as_array_mut()
-        .expect("the entries")
-        .pop();
-    let refusal = refused(in_use.judge(37, &without_d));
+    let in_use = in_use_bound(
+        ids.clone(),
+        entries.clone(),
+        Some(vec![row(D, BOUND_AT_UNIX_MS)]),
+    );
+    let without_d = without_last(&in_use);
+    for (ms, rows) in [
+        (37, vec![row(D, BOUND_AT_UNIX_MS)]),
+        (38, vec![row(D, BOUND_AGAIN_UNIX_MS)]),
+        (39, Vec::new()),
+    ] {
+        bind(in_use.root.path(), rows);
+        let judged = in_use
+            .judge(ms, &without_d)
+            .unwrap_or_else(|refusal| panic!("D removed, {ms}: {}", refusal.problem().as_str()));
+        assert_eq!(judged.kind, InstanceChangeKind::Remove, "{ms}");
+        assert_eq!(judged.instance, Some((D.to_owned(), ids[1])), "{ms}");
+    }
+
+    let unbound = in_use_bound(ids, entries, Some(Vec::new()));
+    let refusal = refused(unbound.judge(40, &without_last(&unbound)));
     assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
     assert_eq!(refusal.alias(), Some(D));
 }
@@ -709,9 +727,9 @@ fn b1_h1_actingd_a_handsets_removal_stays_unsupported() {
 // C, an Android handset, replaces the configuration (the binding first, as the Lab writes them).
 // The reader reads the file as an apply reads it: C's add, registered as a device addressed by its
 // bound serial; the host applied it and the reader takes the file in use. Then, against the rows
-// and handsets in use now: a fixture E added is its add; C removed is `unsupported_change` naming
-// C; and once C's row is bound again, E added is `unsupported_change` naming C among the aliases
-// whose rows differ.
+// and handsets in use now: a fixture E added is its add; C removed is its removal (since 0.12.197); and
+// once C's row is bound again, E added is `unsupported_change` naming C among the aliases whose rows
+// differ.
 #[test]
 fn b1_h1_actingd_an_applied_handset_and_its_row_are_in_use_for_the_next_dry_runs() {
     let in_use = in_use();
@@ -762,9 +780,11 @@ fn b1_h1_actingd_an_applied_handset_and_its_row_are_in_use_for_the_next_dry_runs
         .as_array_mut()
         .expect("the entries")
         .pop();
-    let refusal = refused(in_use.judge(42, &without_c));
-    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
-    assert_eq!(refusal.alias(), Some(C));
+    let judged = in_use
+        .judge(42, &without_c)
+        .unwrap_or_else(|refusal| panic!("C removed: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Remove);
+    assert_eq!(judged.instance, Some((C.to_owned(), added)));
 
     bind(in_use.root.path(), vec![row(C, BOUND_AGAIN_UNIX_MS)]);
     let refusal = refused(in_use.judge(43, &with_e));
@@ -805,10 +825,15 @@ fn ios_member_row(alias: &str) -> Value {
     })
 }
 
-/// Workflow #437 AG-1: `refusal` is `unsupported_change` naming the added instance `alias`, its
-/// entry's `device_group` and the group's other members `members`.
+/// Workflow #437 AG-1: `refusal` is `unsupported_change` naming the added or removed instance `alias`,
+/// its entry's `device_group` and the group's other members `members`.
 #[track_caller]
-fn assert_joins_group(refusal: &InstanceChangeRefusal, alias: &str, members: &[&str], case: &str) {
+fn assert_group_restarts(
+    refusal: &InstanceChangeRefusal,
+    alias: &str,
+    members: &[&str],
+    case: &str,
+) {
     assert_eq!(
         refusal.problem(),
         InstanceChangeProblem::UnsupportedChange,
@@ -844,31 +869,225 @@ fn refused_apply(in_use: &InUse, candidate: &Value, rows: Vec<Value>) -> Instanc
     }
 }
 
-// ag1_a1 (the coordinator's ruling 6a; the acceptance scenario "a second member is added"): A, a
-// fixture, and the Android handset D, alone in its group and bound, are in use; the Android handset
-// E added last in D's group, with a new instance id larger and then smaller than D's. The dry run,
-// whose private file does not bind E yet (its assembly would answer `device_mismatch`), and the
-// apply, whose file binds E to D's serial, both answer `unsupported_change` naming E, its entry's
-// `device_group` and D, before the assembly.
+/// The handset `alias` of `id` on the phone of the device group [`GROUP`], of `system`: an application
+/// and a startup package of its own, no idle action.
+fn phone_of(system: DeviceSystem, alias: &str, id: InstanceId) -> Value {
+    if system == DeviceSystem::Android {
+        return phone_member(alias, id);
+    }
+    let mut member = in_group(ios_handset(alias, id));
+    member["application_id"] = json!(format!("com.example.fixture.{}", &alias[alias.len() - 1..]));
+    member["startup_package"] = json!({"package": format!("{alias}-startup.zip")});
+    member["idle"] = json!({"action": "none"});
+    member
+}
+
+/// The private row of `alias` on the phone of the group, of `system`.
+fn phone_row(system: DeviceSystem, alias: &str) -> Value {
+    if system == DeviceSystem::Android {
+        member_row(alias)
+    } else {
+        ios_member_row(alias)
+    }
+}
+
+// hot5_a2 (in place of `ag1_a1` and `ag1_a3`; the coordinator's ruling 6a gave way in 0.12.197): A, a
+// fixture, and the handset D, alone in its group and bound, are in use; the handset E is added last in
+// D's group, on one Android phone and on one iOS phone. With a new instance id larger than D's it is
+// E's add in the dry run, whose private file does not bind E yet, and in the apply, whose file binds
+// both, E registered and keyed to D's device; an apply whose file does not bind E is what a start of it
+// refuses (`candidate_invalid`, `device_group_config_invalid` its cause). With an id smaller than D's,
+// which would key D anew, the dry run and the apply are both `other_instances_affected` naming E, its
+// entry's `instance_id` and D, so that an add under a new id is tried and no restart is taken.
 #[test]
-fn ag1_a1_an_android_handset_added_to_a_group_that_has_a_member_takes_the_restart_path() {
+fn hot5_a2_a_handset_joins_its_phones_group_under_a_larger_id_alone() {
     let mut pair = [instance_id(), instance_id()];
     pair.sort();
     let [small, large] = pair;
-    for (case, member_id, added_id) in [
-        ("the new id larger", small, large),
-        ("the new id smaller", large, small),
-    ] {
-        let entries = vec![entry(A, instance_id()), in_group(handset(D, member_id))];
-        let in_use = in_use_bound(vec![member_id], entries, Some(vec![member_row(D)]));
-        let mut phone = in_group(handset(E, added_id));
-        phone["application_id"] = json!("com.example.fixture.e");
-        phone["start_paused"] = json!(true);
-        let candidate = with_last(&in_use, phone);
-        let dry_run = refused(in_use.judge(51, &candidate));
-        assert_joins_group(&dry_run, E, &[D], &format!("{case}, the dry run"));
-        let apply = refused_apply(&in_use, &candidate, vec![member_row(D), member_row(E)]);
-        assert_joins_group(&apply, E, &[D], &format!("{case}, the apply"));
+    for system in [DeviceSystem::Android, DeviceSystem::Ios] {
+        let case = system.as_str();
+        let entries = |id| vec![entry(A, instance_id()), phone_of(system, D, id)];
+        let rows = || vec![phone_row(system, D), phone_row(system, E)];
+        let joined = |id| {
+            let mut phone = phone_of(system, E, id);
+            phone["start_paused"] = json!(true);
+            phone
+        };
+
+        let in_use = in_use_bound(
+            vec![small],
+            entries(small),
+            Some(vec![phone_row(system, D)]),
+        );
+        let candidate = with_last(&in_use, joined(large));
+        let judged = in_use
+            .judge(51, &candidate)
+            .unwrap_or_else(|refusal| panic!("{case}, E joins: {refusal:?}"));
+        assert_eq!(judged.kind, InstanceChangeKind::Add, "{case}");
+        assert_eq!(judged.instance, Some((E.to_owned(), large)), "{case}");
+        let unbound = refused_apply(&in_use, &candidate, vec![phone_row(system, D)]);
+        assert_eq!(
+            unbound.problem(),
+            InstanceChangeProblem::CandidateInvalid,
+            "{case}"
+        );
+        assert_eq!(
+            unbound.cause().map(|cause| cause.code().as_str()),
+            Some(ActingdCode::DeviceGroupConfigInvalid.as_str()),
+            "{case}"
+        );
+        bind(in_use.root.path(), rows());
+        let sha256 = write(&in_use.root.path().join(LIVE), &candidate);
+        let applied = match in_use.reader.reassemble_configuration(&sha256, &[]) {
+            Ok(applied) => applied,
+            Err(refusal) => panic!("{case}, the apply: {refusal:?}"),
+        };
+        assert_eq!(applied.candidate.kind, InstanceChangeKind::Add, "{case}");
+        assert!(
+            matches!(applied.added, Some(AddedInstance::Registered(_))),
+            "{case}"
+        );
+
+        let in_use = in_use_bound(
+            vec![large],
+            entries(large),
+            Some(vec![phone_row(system, D)]),
+        );
+        let candidate = with_last(&in_use, joined(small));
+        for refusal in [
+            refused(in_use.judge(52, &candidate)),
+            refused_apply(&in_use, &candidate, rows()),
+        ] {
+            assert_eq!(
+                refusal.problem(),
+                InstanceChangeProblem::OtherInstancesAffected,
+                "{case}"
+            );
+            assert_eq!(refusal.alias(), Some(E), "{case}");
+            assert_eq!(
+                refusal.keys(),
+                [format!("instances[{E}].instance_id")],
+                "{case}"
+            );
+            assert_eq!(refusal.aliases(), [D.to_owned()], "{case}");
+        }
+    }
+}
+
+// hot5_a3: an iOS handset C added to A and B, which drive no handset, is its add as an Android one is
+// (test (7)), while the private binding file does not bind it yet and once it does.
+#[test]
+fn hot5_a3_an_ios_handset_added_is_its_add_with_or_without_its_row() {
+    let in_use = in_use();
+    let added = instance_id();
+    let mut phone = ios_handset(C, added);
+    phone["start_paused"] = json!(true);
+    let candidate = with_last(&in_use, phone);
+    for (ms, bound) in [(16, false), (19, true)] {
+        if bound {
+            bind(in_use.root.path(), vec![ios_member_row(C)]);
+        }
+        let judged = in_use
+            .judge(ms, &candidate)
+            .unwrap_or_else(|refusal| panic!("bound {bound}: {}", refusal.problem().as_str()));
+        assert_eq!(judged.kind, InstanceChangeKind::Add, "bound {bound}");
+        assert_eq!(
+            judged.instance,
+            Some((C.to_owned(), added)),
+            "bound {bound}"
+        );
+    }
+}
+
+// hot5_a4: the phone of D and E beside the emulator A, D's id the smaller. E removed is its removal: in
+// the dry run, whose private file still holds E's row (a start would refuse a row of no handset on a
+// device others have), and in the apply, whose file does not; an apply whose file still holds it is
+// what a start refuses (`candidate_invalid`). D removed, whose id keys E too, takes the restart path:
+// `unsupported_change` naming D, its entry's `device_group` and E, in the dry run and in the apply.
+#[test]
+fn hot5_a4_a_member_leaves_its_phone_unless_the_others_are_keyed_by_its_id() {
+    let mut pair = [instance_id(), instance_id()];
+    pair.sort();
+    let [small, large] = pair;
+    let ids = vec![instance_id(), small, large];
+    let entries = vec![
+        discovered(A, ids[0], 2),
+        phone_member(D, small),
+        phone_member(E, large),
+    ];
+    let in_use = in_use_bound(ids, entries, Some(vec![member_row(D), member_row(E)]));
+    let without_e = without_last(&in_use);
+    let judged = in_use
+        .judge(57, &without_e)
+        .unwrap_or_else(|refusal| panic!("E leaves: {refusal:?}"));
+    assert_eq!(judged.kind, InstanceChangeKind::Remove);
+    assert_eq!(judged.instance, Some((E.to_owned(), large)));
+    let left = refused_apply(&in_use, &without_e, vec![member_row(D), member_row(E)]);
+    assert_eq!(left.problem(), InstanceChangeProblem::CandidateInvalid);
+    bind(in_use.root.path(), vec![member_row(D)]);
+    let judged = read_as_applied(&in_use, &without_e)
+        .unwrap_or_else(|refusal| panic!("E left: {refusal:?}"));
+    assert_eq!(judged.kind, InstanceChangeKind::Remove);
+
+    bind(in_use.root.path(), vec![member_row(D), member_row(E)]);
+    let mut without_d = in_use.json();
+    without_d["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .remove(1);
+    let dry_run = refused(in_use.judge(58, &without_d));
+    assert_group_restarts(&dry_run, D, &[E], "the dry run");
+    let apply = refused_apply(&in_use, &without_d, vec![member_row(E)]);
+    assert_group_restarts(&apply, D, &[E], "the apply");
+}
+
+// hot5_a5: on real files, as an apply goes: E removed from the phone of D and E and the file taken in
+// use, then E added again under a new id, larger, its row bound anew: its removal, then its add, in the
+// dry run and in the apply alike, against the rows in use each time.
+#[test]
+fn hot5_a5_a_member_removed_is_added_again_on_the_same_phone() {
+    let mut three = [instance_id(), instance_id(), instance_id()];
+    three.sort();
+    let [d, e, again] = three;
+    let entries = vec![
+        entry(A, instance_id()),
+        phone_member(D, d),
+        phone_member(E, e),
+    ];
+    let in_use = in_use_bound(
+        vec![d, e],
+        entries,
+        Some(vec![member_row(D), member_row(E)]),
+    );
+    let without_e = without_last(&in_use);
+    bind(in_use.root.path(), vec![member_row(D)]);
+    let removed = read_as_applied(&in_use, &without_e)
+        .unwrap_or_else(|refusal| panic!("E removed: {refusal:?}"));
+    assert_eq!(removed.kind, InstanceChangeKind::Remove);
+    assert!(
+        in_use.reader.adopt(&removed.config_sha256),
+        "the applied file is in use"
+    );
+
+    let mut with_e = without_e;
+    let mut phone = phone_member(E, again);
+    phone["start_paused"] = json!(true);
+    with_e["instances"]
+        .as_array_mut()
+        .expect("the entries")
+        .push(phone);
+    let judged = in_use
+        .judge(59, &with_e)
+        .unwrap_or_else(|refusal| panic!("E again, the dry run: {refusal:?}"));
+    assert_eq!(judged.kind, InstanceChangeKind::Add);
+    assert_eq!(judged.instance, Some((E.to_owned(), again)));
+    let mut bound_again = member_row(E);
+    bound_again["bound_at_unix_ms"] = json!(BOUND_AGAIN_UNIX_MS);
+    bind(in_use.root.path(), vec![member_row(D), bound_again]);
+    let sha256 = write(&in_use.root.path().join(LIVE), &with_e);
+    match in_use.reader.reassemble_configuration(&sha256, &[]) {
+        Ok(applied) => assert_eq!(applied.candidate.instance, Some((E.to_owned(), again))),
+        Err(refusal) => panic!("E again, the apply: {refusal:?}"),
     }
 }
 
@@ -898,42 +1117,18 @@ fn ag1_a2_the_first_member_of_a_group_is_added_as_any_instance() {
     }
 }
 
-// ag1_a3 (the coordinator's ruling 6a; an iOS handset as before, its refusal naming more): A and the
-// iOS handset D, alone in its group and bound, are in use; the iOS handset E added last in D's group
-// is `unsupported_change` in the dry run (its row not in the file yet) and in the apply (its row
-// there), naming E, its entry's `device_group` and D.
-#[test]
-fn ag1_a3_an_ios_handset_added_to_a_group_that_has_a_member_takes_the_restart_path() {
-    let member_id = instance_id();
-    let entries = vec![entry(A, instance_id()), in_group(ios_handset(D, member_id))];
-    let in_use = in_use_bound(vec![member_id], entries, Some(vec![ios_member_row(D)]));
-    let mut phone = in_group(ios_handset(E, instance_id()));
-    phone["application_id"] = json!("com.example.fixture.e");
-    phone["start_paused"] = json!(true);
-    let candidate = with_last(&in_use, phone);
-    let dry_run = refused(in_use.judge(54, &candidate));
-    assert_joins_group(&dry_run, E, &[D], "the dry run");
-    let apply = refused_apply(
-        &in_use,
-        &candidate,
-        vec![ios_member_row(D), ios_member_row(E)],
-    );
-    assert_joins_group(&apply, E, &[D], "the apply");
-}
-
 // ag1_a4 (fix round 1, the coordinator's ruling 16): A, a fixture, and the Android handset D, alone
 // in its group and bound, are in use; the Android handset E added last in D's group beside another
-// difference (a top-level key, and A's entry changed), so that the file is no one instance's change,
-// is still `unsupported_change` naming E, its entry's `device_group` and D: in the dry run, whose
-// private file does not bind E yet (its assembly would answer `device_mismatch`), and in the apply,
-// whose file binds E to D's serial.
+// difference (a top-level key, and A's entry changed) is no one instance's change, which takes the
+// restart path: `not_single_instance`, in the dry run, whose private file does not bind E yet (its
+// assembly, left to that file alone, would answer `device_mismatch`), and in the apply, whose file
+// binds E to D's serial.
 #[test]
 fn ag1_a4_a_member_added_beside_another_difference_still_takes_the_restart_path() {
     let member_id = instance_id();
-    let entries = vec![entry(A, instance_id()), in_group(handset(D, member_id))];
+    let entries = vec![entry(A, instance_id()), phone_member(D, member_id)];
     let in_use = in_use_bound(vec![member_id], entries, Some(vec![member_row(D)]));
-    let mut phone = in_group(handset(E, instance_id()));
-    phone["application_id"] = json!("com.example.fixture.e");
+    let mut phone = phone_member(E, instance_id());
     phone["start_paused"] = json!(true);
     let with_e = with_last(&in_use, phone);
     let mut top = with_e.clone();
@@ -946,9 +1141,14 @@ fn ag1_a4_a_member_added_beside_another_difference_still_takes_the_restart_path(
     ] {
         bind(in_use.root.path(), vec![member_row(D)]);
         let dry_run = refused(in_use.judge(ms, &candidate));
-        assert_joins_group(&dry_run, E, &[D], &format!("{case}, the dry run"));
         let apply = refused_apply(&in_use, &candidate, vec![member_row(D), member_row(E)]);
-        assert_joins_group(&apply, E, &[D], &format!("{case}, the apply"));
+        for (way, refusal) in [("the dry run", dry_run), ("the apply", apply)] {
+            assert_eq!(
+                refusal.problem(),
+                InstanceChangeProblem::NotSingleInstance,
+                "{case}, {way}"
+            );
+        }
     }
 }
 

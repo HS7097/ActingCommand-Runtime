@@ -2,7 +2,8 @@
 
 //! Workflow #513 B1-3a (the coordinator's rulings of 12-05 on removing an instance while the
 //! Runtime runs): the apply of an `ApplyInstanceChange` (`dry_run` false) whose file removes one
-//! emulator or fixture instance that is in no device group. The instance leaves the running
+//! emulator or fixture instance that is in no device group, or (since 0.12.197) one bound handset. The
+//! instance leaves the running
 //! Runtime without a restart, without a global pause and without touching another instance; the
 //! standard is a start of the applied file: what the Runtime holds of the instance afterwards is
 //! what such a start would hold of it, nothing.
@@ -10,8 +11,9 @@
 //! - **The command** is the add's (`instance_add.rs`): the client's command record and
 //!   `command.received` first, a refusal `command.rejected` alone, a completed apply ended by
 //!   `command.validated`. The file is read by the add's own read; a removal goes on here.
-//! - **Everything that may refuse, before anything is written or closed.** A handset, a member of
-//!   a device group and an instance the Runtime does not hold are `unsupported_change` naming it
+//! - **Everything that may refuse, before anything is written or closed.** An emulator that names a
+//!   device group, a handset bound to no device, a handset whose id is the device key of others and an
+//!   instance the Runtime does not hold are `unsupported_change` naming it
 //!   (`HostShared::removal_refusal`, a dry run's check too), so they take the restart path; a
 //!   removal names no added registration. The dry run's checks (`check_over_candidate`, the
 //!   removed instance the target, so its instruction values are dropped as a start drops them and
@@ -38,6 +40,20 @@
 //!   reaches the scheduler after it among them: nothing is queued, prepared or granted there and no
 //!   state of it is built again (`DeviceRetired`), the removal's own close lease aside. An instance
 //!   of the id added again later opens its device again.
+//! - **A handset** (since 0.12.197; `device_membership.rs`). Its admission guard and its queue-order lock
+//!   are its device's, which other applications of the phone may share, so its removal is judged for the
+//!   device as well as for itself: nobody has the device (`HostShared::device_in_use`: no lease, no run
+//!   of any member, no realtime takeover and no battle that runs out after one, the handset's own
+//!   included), else `instance_not_quiet` with the member that has it (`aliases`) and, for a takeover,
+//!   its hold (`hold_reason`); and, while others are on the device, no fence of its own holds the device
+//!   for a close not confirmed yet (`instance_resources_fenced` the cause), since the others would get
+//!   the device with that session perhaps still open. No other application is paused, stopped or waited
+//!   for. As soon as the door closed it leaves the device-link watch's machine and the device-state
+//!   machine, before its session is closed and its registration goes, so neither the watch nor the
+//!   sampler has it in hand any more; the watch goes on for the other handsets, and after the last one,
+//!   with every gate let go, it is ended (`device_link.rs`). The others keep the device's worker, its
+//!   guard, its queue with their entries in place, and its scheduler state; one left alone keeps its
+//!   sessions past its leases again, from its next one on.
 //! - **Then nothing turns back** (the coordinator's ruling 80): every failure from the door on is
 //!   the Runtime's own and stops it, whatever instance it names (`into_global_fatal`: no boundary
 //!   fences the removed instance instead), and the next start of the file reaches the state the
@@ -99,7 +115,7 @@ use super::instance_change::{CheckedCandidate, instance_change};
 use super::runtime_config::AppliedConfigFacts;
 use super::*;
 use crate::codes::InstanceChangeProblem;
-use actingcommand_contract::InstancePauseStage;
+use actingcommand_contract::{DeviceSystem, InstancePauseStage};
 use actingcommand_runtime_config::RestoreNote;
 
 /// What a removal took before it closed anything (module documentation).
@@ -108,6 +124,12 @@ struct RemovePlan {
     host: RuntimeHostConfig,
     alias: String,
     instance_id: InstanceId,
+    /// Its device key, and the members it leaves on that device; its own id and none for an instance
+    /// alone on its device.
+    device: InstanceId,
+    others: Vec<(InstanceId, String)>,
+    /// The device system of a handset.
+    handset: Option<DeviceSystem>,
     registry: Arc<dyn crate::InstanceRegistry>,
     /// The coordinator's ruling 78: the package locations of the instance's game the composition
     /// binds, when no instance of the file plays that game any more (composer mode); else none.
@@ -116,6 +138,10 @@ struct RemovePlan {
 
 /// The refusal or the plan of a removal; the outer error is the Runtime's own failure.
 type RemovePlanned = Result<Result<RemovePlan, InstanceChangeRefusal>, RequestFailure>;
+
+/// The refusal at a removal's door, or, the door closed, whether the instance's session is to be
+/// closed; the outer error is the Runtime's own failure.
+type RemovalDoor = Result<Result<bool, InstanceChangeRefusal>, RequestFailure>;
 
 /// `instance_not_quiet` naming `alias`.
 pub(super) fn not_quiet(alias: &str) -> InstanceChangeRefusal {
@@ -130,10 +156,13 @@ fn stopping(failure: RequestFailure) -> RequestFailure {
 
 impl HostShared {
     /// Workflow #513 B1-3a (module documentation): the removal a dry run answers and an apply
-    /// makes only of an emulator or fixture instance the Runtime holds, in no device group:
+    /// makes only of an emulator or fixture instance the Runtime holds, in no device group, or
+    /// (since 0.12.197) of a bound handset:
     /// `unsupported_change` naming `alias` for an instance the Runtime does not hold as `alias`,
-    /// a handset (bound or not, of either system), or a member of a device group (with its
-    /// entry's `device_group` as the key); `None` for a removal it makes.
+    /// a handset of either system the private binding file binds to no device, an emulator or fixture
+    /// that is a member of a device group (with its entry's `device_group` as the key), or a handset
+    /// whose id is the device key of others (that key, and the others: their key would move); `None`
+    /// for a removal it makes.
     pub(super) fn removal_refusal(
         &self,
         alias: &str,
@@ -142,7 +171,7 @@ impl HostShared {
         let unsupported = || {
             InstanceChangeRefusal::new(InstanceChangeProblem::UnsupportedChange).with_alias(alias)
         };
-        let handset = {
+        let bound_handset = {
             let registered = lock(
                 &self.registered_instances,
                 HostLocation::ApplyInstanceChange,
@@ -151,19 +180,21 @@ impl HostShared {
                 Some(instance) if instance.instance_alias == alias => instance
                     .bound_adb_endpoint()
                     .and_then(ResolvedAdbEndpoint::handset)
-                    .is_some(),
+                    .map(actingcommand_execution_kernel::HandsetEndpoint::is_bound),
                 _ => return Ok(Some(unsupported())),
             }
         };
-        if handset {
-            return Ok(Some(unsupported()));
+        let group = || unsupported().with_keys([format!("instances[{alias}].device_group")]);
+        match bound_handset {
+            Some(false) => Ok(Some(unsupported())),
+            Some(true) if self.device_key(instance_id) == instance_id => {
+                let others = self.others_on_device(instance_id)?;
+                Ok((!others.is_empty())
+                    .then(|| group().with_aliases(others.into_iter().map(|(_, other)| other))))
+            }
+            Some(true) => Ok(None),
+            None => Ok(self.in_device_group(instance_id)?.then(group)),
         }
-        if self.in_device_group(instance_id)? {
-            return Ok(Some(
-                unsupported().with_keys([format!("instances[{alias}].device_group")]),
-            ));
-        }
-        Ok(None)
     }
 
     /// Workflow #513 B1-3a (module documentation): the apply of a removal, on the file the apply
@@ -188,7 +219,10 @@ impl HostShared {
         let admission = match instance_guard.try_lock() {
             Ok(admission) => admission,
             Err(std::sync::TryLockError::WouldBlock) => {
-                return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
+                // Of a handset others share the device with, whichever of them it is held for.
+                let refused = not_quiet(&plan.alias)
+                    .with_aliases(plan.others.iter().map(|(_, other)| other.clone()));
+                return Err(self.refuse_instance_change(links, refused));
             }
             Err(std::sync::TryLockError::Poisoned(_)) => {
                 return Err(RequestFailure::poison_without_terminal(lock_poison_error(
@@ -223,10 +257,13 @@ impl HostShared {
             return Err(self.refuse_instance_change(links, refused));
         }
         // The coordinator's ruling 77: the quiet and the door in one step, the last refusal.
-        let Some(needs_close) = self.close_removal_door(&plan.alias, plan.instance_id)? else {
-            drop(config_gate);
-            drop(admission);
-            return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
+        let needs_close = match self.close_removal_door(&plan, &admission)? {
+            Ok(needs_close) => needs_close,
+            Err(refused) => {
+                drop(config_gate);
+                drop(admission);
+                return Err(self.refuse_instance_change(links, refused));
+            }
         };
         // The coordinator's ruling 80: from the door on nothing turns back; every failure is the
         // Runtime's own and stops it, whatever instance it names.
@@ -236,6 +273,10 @@ impl HostShared {
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::DoorClosed)
             .map_err(fatal)?;
+        // Module documentation ("A handset"): nothing for any other instance.
+        super::device_link::forget_handset(self, plan.instance_id).map_err(fatal)?;
+        super::device_state::forget_handset(self, plan.instance_id).map_err(fatal)?;
+        let handset = plan.handset;
         self.close_removed_session(plan.instance_id, needs_close, links.clone(), &admission)
             .map_err(fatal)?;
         #[cfg(test)]
@@ -260,6 +301,10 @@ impl HostShared {
         }
         drop(config_gate);
         drop(admission);
+        // The watch's reader may have waited for either gate.
+        if handset == Some(DeviceSystem::Android) {
+            super::device_link::end_watch_without_handsets(self).map_err(fatal)?;
+        }
         let event = self
             .append_event(
                 EventSeverity::Info,
@@ -319,7 +364,16 @@ impl HostShared {
             return Ok(Err(refused));
         }
         let left_packages = self.left_game_packages(&alias, &host)?;
+        let handset = lock(
+            &self.registered_instances,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .get(&instance_id)
+        .and_then(RegisteredInstance::handset_system);
         Ok(Ok(RemovePlan {
+            device: self.device_key(instance_id),
+            others: self.others_on_device(instance_id)?,
+            handset,
             candidate,
             host,
             alias,
@@ -360,26 +414,29 @@ impl HostShared {
     }
 
     /// The coordinator's ruling 77 (module documentation): the removal's last refusal, its quiet
-    /// and its door in one step, under the queue-order lock of the device of `instance_id`
-    /// (`alias`, alone on its device), which every request takes as it queues or is granted there,
-    /// the caller holding its admission guard: paused at stage `released`, no client's reset owed,
+    /// and its door in one step, under the queue-order lock of the device of `plan`'s instance,
+    /// which every request takes as it queues or is granted there,
+    /// the caller holding its admission guard (`admission`): of a handset, first, what of its device
+    /// stands in the way (module documentation, "A handset"); then paused at stage `released`, no
+    /// client's reset owed,
     /// no contained run, no policy run registered, and then, under the scheduler's lock, its device
     /// retired when it holds no lease, no queued entry but routine ones its pause holds back
     /// (ruling 83) and, when a session is open, is out of its takeover cool-down. The routine
     /// entries the door took out are then ended, still under the lock (`end_retired_entries`;
     /// a failure there is past the door and stops the Runtime, ruling 80). Answers whether the
-    /// session is to be closed once the door closed, `None` when the instance is not quiet (nothing
-    /// changed).
-    fn close_removal_door(
-        &self,
-        alias: &str,
-        instance_id: InstanceId,
-    ) -> Result<Option<bool>, RequestFailure> {
+    /// session is to be closed once the door closed, or `instance_not_quiet` (nothing changed).
+    fn close_removal_door(&self, plan: &RemovePlan, admission: &MutexGuard<'_, ()>) -> RemovalDoor {
         let at = HostLocation::ApplyInstanceChange;
+        let (alias, instance_id) = (plan.alias.as_str(), plan.instance_id);
+        if plan.handset.is_some()
+            && let Some(refused) = self.handset_held(plan, admission)?
+        {
+            return Ok(Err(refused));
+        }
         let order_lock = self.queue_order_lock(instance_id)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
         if !self.released_with_no_run(alias, instance_id)? {
-            return Ok(None);
+            return Ok(Err(not_quiet(alias)));
         }
         // Nothing opens a session without a lease of the device, and none is granted from here on.
         let needs_close = self
@@ -393,10 +450,35 @@ impl HostShared {
             .retire_quiet_device(instance_id, needs_close, now_monotonic_ms)
             .map_err(|error| RuntimeHostError::scheduler(at, &error).into_global_fatal())?;
         let Some(dropped) = retired else {
-            return Ok(None);
+            return Ok(Err(not_quiet(alias)));
         };
         self.end_retired_entries(dropped).map_err(stopping)?;
-        Ok(Some(needs_close))
+        Ok(Ok(needs_close))
+    }
+
+    /// Module documentation ("A handset"): what of the device of `plan`'s handset stands in the way of
+    /// its removal, whose device's admission guard the caller holds (`admission`); `None` when nothing
+    /// does.
+    fn handset_held(
+        &self,
+        plan: &RemovePlan,
+        admission: &MutexGuard<'_, ()>,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let members = self.members_on_device(plan.instance_id)?;
+        if let Some(refused) = self.device_in_use(&plan.alias, &members, admission)? {
+            return Ok(Some(refused));
+        }
+        let holds_device = !plan.others.is_empty()
+            && lock(&self.resource_fences, HostLocation::ApplyInstanceChange)?
+                .get(&plan.instance_id)
+                .is_some_and(super::resource_fence::ResourceFence::holds_device);
+        Ok(holds_device.then(|| {
+            let fenced = super::resource_fence::resource_fence_error(
+                plan.instance_id,
+                RuntimeErrorCode::InvalidRequest,
+            );
+            not_quiet(&plan.alias).caused_by(fenced.outcome())
+        }))
     }
 
     /// Whether `instance_id` (`alias`) is paused at stage `released` with no client's reset owed, no
@@ -568,6 +650,8 @@ impl HostShared {
             host,
             alias,
             instance_id,
+            device,
+            others,
             registry,
             left_packages,
             ..
@@ -586,8 +670,9 @@ impl HostShared {
                 ),
                 host.policy_inputs.clone(),
             )?;
+            self.forget_order_of_member(&mut policy, device, (instance_id, &alias), &others)?;
         }
-        self.forget_removed_instance(instance_id, &alias)?;
+        self.forget_removed_instance(instance_id, &alias, device == instance_id)?;
         // The coordinator's ruling 78: the packages of a game no instance plays any more.
         self.pack_admission.forget_removed(&left_packages, &alias)?;
         self.hand_over_owned_images_of_registered()?;
@@ -598,11 +683,14 @@ impl HostShared {
 
     /// Every other memory of `instance_id` (`alias`) once it left the registered set (module
     /// documentation), each by its own lock (the pause table under its persist gate, the idle
-    /// planner while its record is written).
+    /// planner while its record is written). `keyed_device`: its id was its device's key, under which
+    /// nobody else is (`HostShared::removal_refusal`), so what is kept by that key goes with it; of a
+    /// handset that leaves others on their device nothing is kept by its own id there, and theirs stays.
     fn forget_removed_instance(
         &self,
         instance_id: InstanceId,
         alias: &str,
+        keyed_device: bool,
     ) -> RuntimeHostResult<()> {
         let at = HostLocation::ApplyInstanceChange;
         {
@@ -617,7 +705,9 @@ impl HostShared {
             }
         }
         self.remove_fact_refresh_binding(alias)?;
-        super::host_claims::retire_instance_worker(self, instance_id, alias)?;
+        if keyed_device {
+            super::host_claims::retire_instance_worker(self, instance_id)?;
+        }
         lock(&self.scheduler, at)?.forget_idle_device(instance_id);
         lock(&self.person_waits, at)?.remove(&instance_id);
         lock(&self.resource_fences, at)?.remove(&instance_id);

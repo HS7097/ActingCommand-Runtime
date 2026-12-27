@@ -321,3 +321,121 @@ fn b1_4_an_instance_is_quiet_without_a_lease_or_a_claim_of_its_own() {
         "another member's claim does not count"
     );
 }
+
+// Workflow #513 (a handset's applications changed while the Runtime runs): `second` joins the device
+// of `first`, which held it alone, while `first` holds a lease there: from then on the two take turns
+// on the one device (`second` is refused `Busy`, its claim waits in the device's queue and is granted
+// once the lease ends), `first`'s token still its own. An instance the scheduler holds a state of
+// joins no device, and nobody joins a member that keys no device of its own. `second` then leaves:
+// not while `first` holds the device, though `second` itself is quiet; on the free device its routine
+// claim goes with it and `first`'s waiting claim keeps its place, every request of `second` is refused
+// from then on, `first`'s are taken, and once `second` is forgotten nothing of it is left and the
+// device's state is `first`'s as it was.
+#[test]
+fn hot5_a_member_joins_a_device_and_leaves_it_without_moving_the_others_state() {
+    let issuer = ids();
+    let mut members = [instance(&issuer), instance(&issuer), instance(&issuer)];
+    members.sort();
+    let [first, second, third] = members;
+    let mut scheduler =
+        SeedScheduler::new(epoch(&issuer), claim_config(), [], 0).expect("scheduler");
+    let held = scheduler
+        .acquire(request(&issuer), first, holder(&issuer).1, connection(1), 1)
+        .expect("the free device");
+    scheduler.join_device(second, first).expect("it joins");
+    assert_eq!(scheduler.device_key(second), first);
+    assert_eq!(scheduler.device_key(first), first);
+    assert!(matches!(
+        scheduler.acquire(
+            request(&issuer),
+            second,
+            holder(&issuer).1,
+            connection(2),
+            2
+        ),
+        Err(SchedulerError::Busy { .. })
+    ));
+    let waiting = queue(&issuer, &mut scheduler, second, ClaimKind::SelfCheck);
+    assert_eq!(scheduler.queued_count(first), 1, "the device's one queue");
+    assert!(!scheduler.holds_device(second), "no state of its own");
+    assert_eq!(
+        scheduler.join_device(third, second),
+        Err(SchedulerError::InstanceMismatch),
+        "a member that keys no device"
+    );
+    queue(&issuer, &mut scheduler, third, ClaimKind::Ladder);
+    assert_eq!(
+        scheduler.join_device(third, first),
+        Err(SchedulerError::InstanceMismatch),
+        "an instance with a state of its own"
+    );
+    assert_eq!(scheduler.device_key(third), third);
+
+    scheduler
+        .release(request(&issuer), &held, connection(1), 3)
+        .expect("the lease ends");
+    let granted = scheduler
+        .prepare_queued_grant(first, ClaimGate::Open, 4)
+        .expect("the queue's grant")
+        .expect("the claim that waits");
+    assert_eq!(granted.request_id(), waiting);
+    assert_eq!(granted.token().instance_id(), second);
+    let taken = scheduler
+        .commit_acquire(crate::LeasePreparation::New(granted), 4)
+        .expect("granted");
+    scheduler
+        .release_owned(
+            &taken,
+            connection(20),
+            crate::LeaseReleaseReason::ConnectionPrepared,
+        )
+        .expect("the turn ends");
+
+    queue(&issuer, &mut scheduler, second, ClaimKind::Ladder);
+    let of_first = queue(&issuer, &mut scheduler, first, ClaimKind::SelfCheck);
+    let turn = scheduler
+        .prepare_queued_grant_of(first, of_first, ClaimGate::Open, 5)
+        .expect("the queue's grant")
+        .expect("the claim of the first");
+    let turn = scheduler
+        .commit_acquire(crate::LeasePreparation::New(turn), 5)
+        .expect("granted");
+    assert!(scheduler.instance_is_quiet(second), "of itself");
+    assert_eq!(
+        retire(&mut scheduler, second, false, 6),
+        None,
+        "the device is held"
+    );
+    scheduler
+        .release_owned(
+            &turn,
+            connection(20),
+            crate::LeaseReleaseReason::ConnectionPrepared,
+        )
+        .expect("the turn ends");
+    let of_first = queue(&issuer, &mut scheduler, first, ClaimKind::Ladder);
+    let dropped = retire(&mut scheduler, second, true, 7).expect("a free device");
+    assert_eq!(dropped.len(), 1, "the routine claim of the second alone");
+    assert_ne!(dropped, [of_first]);
+    assert_eq!(
+        scheduler.queued_of_kind(first, ClaimKind::Ladder),
+        [of_first]
+    );
+    assert_all_retired(&requests_of(&issuer, &mut scheduler, second, 8));
+    assert!(!scheduler.forget_idle_device(second), "no state of its own");
+    assert_eq!(scheduler.device_key(second), second);
+    assert!(!scheduler.holds_device(second));
+    assert_all_retired(&requests_of(&issuer, &mut scheduler, second, 9));
+    assert!(!scheduler.holds_device(second), "nothing is built again");
+    assert_eq!(
+        scheduler.queued_of_kind(first, ClaimKind::Ladder),
+        [of_first]
+    );
+    assert!(
+        scheduler
+            .prepare_queued_grant(first, ClaimGate::Open, 10)
+            .expect("the queue's grant")
+            .is_some(),
+        "the first member's device goes on"
+    );
+}

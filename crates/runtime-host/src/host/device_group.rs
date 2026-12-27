@@ -209,7 +209,8 @@ impl HostShared {
     }
 
     /// The registered aliases of `members`, by id. A member the registry does not hold is not a
-    /// member the host runs: it is refused, as an unknown instance is.
+    /// member the host runs and is left out: since 0.12.197 one may leave its device while the Runtime
+    /// runs, between the read of the members and this one.
     fn member_aliases(
         &self,
         members: &[InstanceId],
@@ -218,21 +219,14 @@ impl HostShared {
             &self.registered_instances,
             HostLocation::ReadInstanceRegistry,
         )?;
-        members
+        Ok(members
             .iter()
-            .map(|member| {
+            .filter_map(|member| {
                 registered
                     .get(member)
                     .map(|instance| (*member, instance.instance_alias.clone()))
-                    .ok_or_else(|| {
-                        RuntimeHostError::request(
-                            RuntimeErrorCode::InstanceUnknown,
-                            HostLocation::ReadInstanceRegistry,
-                            RuntimeErrorCode::InstanceUnknown,
-                        )
-                    })
             })
-            .collect()
+            .collect())
     }
 
     /// The occupancy of `instance_id`'s device read across its group (`contracts/device-group.md`,

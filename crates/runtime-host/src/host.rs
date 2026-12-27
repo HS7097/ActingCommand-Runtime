@@ -181,6 +181,9 @@ mod display_calibration;
 // Workflow #437 MAPP-1b: the host's half of a device group: its members, its holder, the waits
 // of its members and the refusals of device-level actions.
 mod device_group;
+// Workflow #513: the applications of one phone changed while the Runtime runs, when the device is free
+// for it and what the members keep.
+mod device_membership;
 // Workflow #398 RD-2: the wired device link of the handsets, its wait and restore.
 mod device_link;
 // Workflow #398 RD-5b: the device state of the handsets, its holds and the start gate.

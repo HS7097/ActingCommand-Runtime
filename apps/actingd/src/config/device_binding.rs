@@ -36,7 +36,7 @@ use actingcommand_contract::{
 use actingcommand_device::{CaptureBackendChoice, DeviceKind, DeviceSerial, TouchBackendChoice};
 use actingcommand_runtime_host::{HandsetBinding, HandsetEndpoint, KeyedHandsetBinding};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -251,6 +251,19 @@ pub(super) fn device_system(instance: &InstanceConfig) -> DeviceSystem {
     }
 }
 
+/// Workflow #513 (`contracts/runtime-interface.md`, "Changing one instance while the Runtime runs"):
+/// what the dry run of a change of a handset supposes of the private binding file, which it reads as it
+/// stands while the change itself swaps that file only before its apply. Nothing (the default) for a
+/// start, for check-config and for an apply, whose file is judged as it is.
+#[derive(Debug, Default)]
+pub(crate) struct SupposedBindings {
+    /// By alias, a handset added to a device group that has members, each with the member whose device
+    /// it is taken to be bound to while the file has no row of it yet.
+    pub(crate) joining: BTreeMap<String, String>,
+    /// The handsets removed, whose rows, still there, count for nothing.
+    pub(crate) leaving: BTreeSet<String>,
+}
+
 /// The handsets' bindings from the private binding file (§3.2, §3.6).
 pub(super) struct HandsetBindings {
     /// Per handset alias: its device, or unbound when the file has no binding for it.
@@ -283,11 +296,14 @@ pub(super) struct HandsetBindings {
 /// handsets of one device make one device group is the group rules', to which each bound handset's
 /// device is handed (`devices`). Workflow #479 INST-H: `file`, check-config's `--device-bindings
 /// <file>`, is read in place of the state root's private file, by the same rules; a refusal names
-/// it.
+/// it. Workflow #513: `supposed` is what a dry run takes for granted ([`SupposedBindings`]): a removed
+/// handset's row shares no device with anyone, and a handset added to a group is compared by the device
+/// of the member named beside it, itself still unbound.
 pub(super) fn bind_handsets(
     state_root: &Path,
     file: Option<&Path>,
     handsets: &[(String, DeviceSystem)],
+    supposed: &SupposedBindings,
 ) -> Result<HandsetBindings, DeviceBindingRefusal> {
     let refusal = |problem| DeviceBindingRefusal {
         path: bindings_file(state_root, file),
@@ -301,6 +317,7 @@ pub(super) fn bind_handsets(
     let configured = |alias: &str| handsets.iter().any(|(handset, _)| handset == alias);
     if bindings.iter().any(|binding| {
         !configured(&binding.alias)
+            && !supposed.leaving.contains(&binding.alias)
             && bindings.iter().any(|other| {
                 other.alias != binding.alias && other.bound_device() == binding.bound_device()
             })
@@ -350,6 +367,12 @@ pub(super) fn bind_handsets(
                 // No row, or a row of the other device system (fix round 1): unbound.
                 if row.is_some() {
                     mismatched.push(alias.clone());
+                } else if let Some(member) = supposed
+                    .joining
+                    .get(alias)
+                    .and_then(|member| bindings.get(member))
+                {
+                    devices.insert(alias.clone(), member.bound_device());
                 }
                 unbound.push(alias.clone());
                 match system {

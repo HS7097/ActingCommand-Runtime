@@ -3,8 +3,9 @@
 //! Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
 //! `ApplyInstanceChange`, its dry run. Workflow #513 B1-1b: its apply, of one instance added
 //! (`instance_add.rs`). Workflow #513 B1-3a: and of one instance removed (`instance_remove.rs`);
-//! a dry run of a removal answers it as of any change, but a removal of a handset, of a member of
-//! a device group, or of an instance the Runtime does not hold is `unsupported_change` naming it
+//! a dry run of a removal answers it as of any change, but a removal of an emulator in
+//! a device group, of a handset bound to no device or (since 0.12.197) one whose id is the device key
+//! of others, or of an instance the Runtime does not hold is `unsupported_change` naming it
 //! (`HostShared::removal_refusal`), in a dry run and an apply alike, so it takes the restart path.
 //! A dry run is not refused because the instance is not quiet: only an apply judges that. Workflow
 //! #501 E1: a file that differs in the section `external_runners` alone is a change too, of no

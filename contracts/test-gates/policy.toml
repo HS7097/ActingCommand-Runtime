@@ -2288,3 +2288,11 @@ tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_chain::only_the_first_business_task_of_a_chain_is_its_head",
 ]
 incident = ["#522 BOOK-B4b"]
+
+# Workflow #513, the applications of one phone (0.12.197; contracts/runtime-interface.md, Changing one instance while the Runtime runs), the scheduler's half, with fake ids and a fake clock: an instance joins the device of one that holds a lease there and the two then take turns on its one queue, each token its own member's; an instance the scheduler holds a state of joins no device and nobody joins a member that keys none; the member leaves a free device alone, its routine claim taken out and the other's left in its place, every request of it refused from then on, before and after it is forgotten, and the other's taken.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-scheduler::lib::tests::gate_513_b1_3a::hot5_a_member_joins_a_device_and_leaves_it_without_moving_the_others_state",
+]
+incident = ["#513"]
