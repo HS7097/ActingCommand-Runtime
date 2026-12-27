@@ -49,6 +49,10 @@ const SETTLE_MS: u64 = 60_000;
 const WINDOW_MS: u64 = 30_000;
 /// The settings of the tests' passes: the keys' defaults.
 const SETTINGS: CleanerSettings = CleanerSettings {
+    switches: FrameRetentionSwitches {
+        dedup_error: true,
+        dedup_lab: false,
+    },
     evidence_max_age_days: 15,
     steps_per_second: 500_000,
     chunk_frames: 256,

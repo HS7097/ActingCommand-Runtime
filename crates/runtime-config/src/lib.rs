@@ -79,6 +79,8 @@ pub mod action_gap;
 pub mod adb_gate;
 // Workflow #432 AGT-1a: `agent_wake.*`, whole or absent; no section, no keys and no rows.
 pub mod agent_wake;
+// Workflow #513: `capacity_thresholds.*` in effect, which an instruction may change.
+pub mod capacity_thresholds;
 mod codes;
 mod defaults;
 // Workflow #437 MAPP-1: an instance entry's `device_group` and the device-level actions a member

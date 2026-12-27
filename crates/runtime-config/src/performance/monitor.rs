@@ -5,11 +5,13 @@
 //! The streaks were already in the file; they keep their members `pressure_start_samples` and
 //! `pressure_end_samples` of the section (M387 §5.1: a section moves with its file names
 //! unchanged) and the start-up assembly reads them as before. The other keys are read by P-m;
-//! [`MonitorSettings`] is every key of the row as P-m reads it (Workflow #385 PM-CFG).
+//! [`MonitorSettings`] is every key of the row as P-m reads it (Workflow #385 PM-CFG). Workflow
+//! #513 (since 0.12.197): the sampling period is settable; the performance tick takes the one in
+//! effect ([`sample_interval_ms`]), every other key is read at start.
 
 use super::{
-    AT_START, BASIS_POINTS, Values, at_least, between, exact_object, failure, integer_within,
-    pair_within, row, rule,
+    AT_START, BASIS_POINTS, Values, WHEN_USED, at_least, between, exact_object, failure,
+    integer_within, pair_within, row, rule,
 };
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -77,7 +79,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         SAMPLE_INTERVAL_MS,
         ValueType::DurationMs,
         between(1_000, 5_000),
-        AT_START,
+        WHEN_USED,
         READER,
     ),
     row(
@@ -288,6 +290,17 @@ impl MonitorSettings {
             gpu_aggregate: gpu_aggregate(&values)?,
         })
     }
+}
+
+/// Workflow #513: `performance.monitor.sample_interval_ms` in effect, in milliseconds; `None` when
+/// the configuration does not carry the key (a host started without actingd's manifest).
+pub(crate) fn sample_interval_ms(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<Option<u64>, ConfigFailure> {
+    if value(SAMPLE_INTERVAL_MS).is_none() {
+        return Ok(None);
+    }
+    Values { value }.unsigned(SAMPLE_INTERVAL_MS).map(Some)
 }
 
 /// §10.1: each window and summary at least one sampling period; each pressure ends below where

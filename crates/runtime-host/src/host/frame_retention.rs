@@ -159,7 +159,7 @@ impl super::HostShared {
                 unix_ms: self.clock.sample()?.unix_ms,
                 monotonic_ms: retention.monotonic_ms(),
             };
-            let settings = self.frame_cleaner_settings()?;
+            let settings = self.frame_cleaner_settings(retention.switches())?;
             let fatal = self.fatal.clone();
             let stop: FrameQueryStop = Arc::new(move || fatal.is_shutdown_requested());
             // Workflow #503 SD-1 (ruling 7): the round's stop checks also give way to a shutdown
@@ -333,6 +333,9 @@ const READING_DAYS: u64 = 7;
 /// #422 LN-7c Q: what the cleaner reads from the configuration in effect, at each round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CleanerSettings {
+    /// Workflow #513: `frame_retention_dedup_error` and `frame_retention_dedup_lab`, taken at each
+    /// pass start.
+    pub(super) switches: FrameRetentionSwitches,
     /// `frame_retention_evidence_max_age_days`, taken at each pass start.
     pub(super) evidence_max_age_days: u64,
     /// `ledger_observer.frame_query_steps_per_second`, read after each statement.
@@ -486,6 +489,7 @@ impl FrameAnswers for FrameQuery {
 /// objects of ended runs with their use locks ([`Diagnostics`]): frames first, a backlog of
 /// objects never holds a pass open, and a failure of that work never ends or voids a pass.
 pub(super) struct FrameRetention {
+    /// The dedup switches the last pass start took; the start's before the first.
     switches: FrameRetentionSwitches,
     moves: KeptMoves,
     /// Live frames this process removed, moved or found absent: never touched again.
@@ -1115,6 +1119,11 @@ impl FrameRetention {
         self.diagnostic_failure.take()
     }
 
+    /// Workflow #513: the dedup switches the last pass start took (the start's before the first).
+    pub(super) const fn switches(&self) -> FrameRetentionSwitches {
+        self.switches
+    }
+
     /// The process's monotonic milliseconds since the cleaner was made.
     pub(super) fn monotonic_ms(&self) -> u64 {
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -1428,7 +1437,10 @@ impl FrameRetention {
     /// Begins a pass over the live frames `live` (the store's listing) and the kept listing
     /// `kept`: statement W, then the frames due for examination (§1.4). Workflow #503 FR-1: a
     /// frame W held and no longer holds is due now; the frames statement C makes due are added
-    /// by the pass's first step.
+    /// by the pass's first step. Workflow #513: the pass takes the dedup switches of `settings` and
+    /// keeps them to its end, its re-checks included; switches other than the last pass's make every
+    /// live frame waiting for its decision age due now, as a start with them does, since its class
+    /// can be another one.
     pub(super) fn begin_pass(
         &mut self,
         answers: &mut dyn FrameAnswers,
@@ -1443,6 +1455,10 @@ impl FrameRetention {
             FrameQueryOutcome::Incomplete => return Ok(PassStart::Skipped),
             FrameQueryOutcome::Stopped => return Ok(PassStart::Stopped),
         };
+        if self.switches != settings.switches {
+            self.switches = settings.switches;
+            self.schedule.clear();
+        }
         // A frame that left the store is forgotten.
         self.handled.retain(|id| live.contains(id));
         self.failed.retain(|id| live.contains(id));

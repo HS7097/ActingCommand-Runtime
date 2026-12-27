@@ -268,9 +268,9 @@ impl HostShared {
     /// Workflow #513 B1-1b (`instance_add.rs`): the configuration over the applied file in
     /// effect from now on, its facts recorded first ([`Self::record_applied_config`]); the
     /// caller holds `config_override_gate`. Its readers take it as after an instruction (the
-    /// ladder's section, the scrub's rate, the stream's chunk), and the instance `instance_alias`
-    /// takes its backends in effect when its registration names others, by the start's step for
-    /// one instance (`apply_restored_backends_of`).
+    /// ladder's section, the scrub's rate, the stream's chunk, the capacity thresholds), and the
+    /// instance `instance_alias` takes its backends in effect when its registration names others, by
+    /// the start's step for one instance (`apply_restored_backends_of`).
     pub(super) fn take_applied_config(
         &self,
         applied: EffectiveConfig,
@@ -299,7 +299,7 @@ impl HostShared {
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
         self.refresh_stream_admit_chunk()?;
-        Ok(())
+        self.refresh_capacity_thresholds()
     }
 
     /// Workflow #513 B1-4 (`instance_edit.rs`): [`Self::take_applied_config`] of one instance's entry
@@ -315,7 +315,8 @@ impl HostShared {
         self.put_config_in_effect(applied)?;
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
-        self.refresh_stream_admit_chunk()
+        self.refresh_stream_admit_chunk()?;
+        self.refresh_capacity_thresholds()
     }
 
     /// Workflow #454 (register §1.348): records `config.start`, what this start found: one row
@@ -640,6 +641,9 @@ impl HostShared {
             .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #407 PF-1: a stream opened from now on takes the chunk in effect.
         self.refresh_stream_admit_chunk()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        // Workflow #513: every capacity admission from here on is decided by the pair in effect.
+        self.refresh_capacity_thresholds()
             .map_err(RequestFailure::poison_without_terminal)?;
         // The console's live view, S6 (since 0.12.190): an instruction that sets the list of the
         // managed streams is told which of its entries do nothing, as a start is.
@@ -1003,14 +1007,62 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513: the `capacity_thresholds` pair in effect (settable), handed to the capacity
+    /// monitor at start, once the instruction values are restored, and with every change of the
+    /// configuration, before the request that changed it is answered. A pair other than the
+    /// monitor's is in force from its own sample, taken and recorded at once
+    /// (`PerformanceMonitor::take_capacity_thresholds`), so no admission after it is decided by the
+    /// pair before; the same pair samples nothing.
+    pub(super) fn refresh_capacity_thresholds(&self) -> RuntimeHostResult<()> {
+        let thresholds = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .capacity_thresholds()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })?;
+        let Some(thresholds) = thresholds else {
+            return Ok(());
+        };
+        lock(&self.performance, HostLocation::AdmitCapacity)?.take_capacity_thresholds(
+            thresholds,
+            &self.ledger,
+            &self.events,
+        )
+    }
+
+    /// Workflow #513: `performance.monitor.sample_interval_ms` in effect (settable), read at each
+    /// performance tick; `None` when the configuration does not carry the key (a host started
+    /// without actingd's manifest), which keeps the monitor's own.
+    pub(super) fn performance_sample_interval(&self) -> RuntimeHostResult<Option<Duration>> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .performance_sample_interval_ms()
+            .map(|interval| interval.map(Duration::from_millis))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// #422 LN-7c Q (`rd-1026/ln7c/final-query.md` §5): the frame cleaner's keys in effect, read at
     /// each of its rounds: `frame_retention_evidence_max_age_days` (settable; a pass takes it at
     /// its start), `ledger_observer.frame_query_steps_per_second` (settable; read after each
     /// statement) and `ledger_observer.frame_query_chunk_frames` (not settable); and
     /// `frame_retention_diagnostic_max_age_days` (settable, no default: a pass takes it at its
-    /// start, and without it removes no JSON object).
+    /// start, and without it removes no JSON object). Workflow #513: and the two dedup switches
+    /// (settable; a pass takes them at its start), each the one of `switches`, those the cleaner
+    /// holds, when the configuration does not carry its key (a host started without actingd's
+    /// manifest).
     pub(super) fn frame_cleaner_settings(
         &self,
+        switches: actingcommand_ledger::FrameRetentionSwitches,
     ) -> RuntimeHostResult<super::frame_retention::CleanerSettings> {
         let refused = |failure: actingcommand_runtime_config::ConfigFailure| {
             RuntimeHostError::fatal(
@@ -1022,7 +1074,12 @@ impl HostShared {
         };
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
         let section = config.ledger_observer().map_err(refused)?;
+        let (dedup_error, dedup_lab) = config.frame_retention_dedup().map_err(refused)?;
         Ok(super::frame_retention::CleanerSettings {
+            switches: actingcommand_ledger::FrameRetentionSwitches {
+                dedup_error: dedup_error.unwrap_or(switches.dedup_error),
+                dedup_lab: dedup_lab.unwrap_or(switches.dedup_lab),
+            },
             evidence_max_age_days: config
                 .frame_retention_evidence_max_age_days()
                 .map_err(refused)?,

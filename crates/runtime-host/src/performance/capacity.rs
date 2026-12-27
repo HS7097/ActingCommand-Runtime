@@ -34,6 +34,7 @@ pub(crate) type CapacityResampler = Arc<dyn Fn() -> RuntimeHostResult<()> + Send
 
 pub(crate) struct CapacityPreflightConfig {
     pub(crate) performance: Option<PerformanceMonitorConfig>,
+    /// The configuration file's: no instruction value is restored yet (Workflow #513).
     pub(crate) thresholds: CapacityThresholds,
     /// Workflow #383 AO-7: where the capacity monitor's records raise the policy driver's wakes.
     pub(crate) policy_wakes: Arc<PolicyWakeSignal>,
@@ -363,6 +364,29 @@ impl PerformanceMonitor {
             .lock()
             .map_err(|_| failure(HostCode::CapacityProjectionPoisoned))? = Some(resample);
         Ok(())
+    }
+
+    /// Workflow #513 (`contracts/capacity-admission.md`, "Changing the thresholds"): takes the
+    /// thresholds in effect. A pair other than the monitor's is in force at once: one fresh sample
+    /// is judged by it and recorded through the monitor's own commit
+    /// ([`Self::resample_capacity`]), whose committed fact every admission after it decides by, so
+    /// no admission falls between two pairs. The same pair samples and records nothing.
+    pub(crate) fn take_capacity_thresholds(
+        &mut self,
+        thresholds: CapacityThresholds,
+        ledger: &GlobalLedger,
+        events: &RuntimeEvents,
+    ) -> RuntimeHostResult<()> {
+        thresholds
+            .validate()
+            .map_err(|_| failure(SharedCode::InvalidCapacityThresholds))?;
+        match self.capacity.as_mut() {
+            Some(capacity) if capacity.thresholds != thresholds => {
+                capacity.thresholds = thresholds;
+            }
+            _ => return Ok(()),
+        }
+        self.resample_capacity(ledger, events)
     }
 
     pub(crate) fn capacity_enabled(&self) -> bool {

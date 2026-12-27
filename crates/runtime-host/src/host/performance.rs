@@ -79,7 +79,9 @@ impl HostShared {
 
     /// One performance tick. `read_clock` is read under the monitor's lock, and the tick has one
     /// time, settled there (`PerformanceMonitor::tick_time`; the coordinator's ruling): a record
-    /// another thread handed over while this tick waited is never later than it.
+    /// another thread handed over while this tick waited is never later than it. Workflow #513: the
+    /// tick takes the sampling period in effect, for the sleep that follows it: its capacity sample
+    /// stays fresh by that period, and the controller's window by it from the next tick on.
     fn sample_performance(
         &self,
         read_clock: impl FnOnce() -> RuntimeHostResult<u64>,
@@ -91,8 +93,12 @@ impl HostShared {
         // released before the monitor's lock.
         let measurement = self.performance_measurement()?;
         let instances = self.pacing_instances()?;
+        let sample_interval = self.performance_sample_interval()?;
         let (observed_at_unix_ms, tick, control_observation, pipeline, slow_records) = {
             let mut performance = lock(&self.performance, HostLocation::SamplePerformance)?;
+            if let Some(sample_interval) = sample_interval {
+                performance.take_capacity_interval(sample_interval);
+            }
             let observed_at_unix_ms = performance.tick_time(read_clock()?);
             let mut tick = if performance.counters_enabled() {
                 // The shadow evaluates first, so this tick's summary carries its views; it acts
@@ -121,6 +127,9 @@ impl HostShared {
             } else {
                 (None, None)
             };
+            if let Some(sample_interval) = sample_interval {
+                performance.take_sample_interval(sample_interval);
+            }
             // Since 0.12.179: what this tick's evaluation judged of slow signals.
             let slow_records = performance.take_slow_records();
             (
@@ -139,6 +148,19 @@ impl HostShared {
         self.record_slow_signals(slow_records)?;
         self.reconcile_tick_control(observed_at_unix_ms, control_observation, pipeline)?;
         Ok(stop_sampling)
+    }
+
+    /// Workflow #513: how long the performance loop sleeps after a tick: the period that tick took,
+    /// `slept` (the loop's last) for a monitor that holds none. A poisoned lock stops the Runtime,
+    /// as in a tick.
+    fn next_sample_interval(&self, slept: Duration) -> RuntimeHostResult<Duration> {
+        match lock(&self.performance, HostLocation::SamplePerformance) {
+            Ok(performance) => Ok(performance.sample_interval().unwrap_or(slept)),
+            Err(error) => {
+                self.fatal.mark(error.clone())?;
+                Err(error)
+            }
+        }
     }
 
     /// Since 0.12.179 (`contracts/performance-control.md`, "Slow judgment"): each record of the
@@ -936,9 +958,13 @@ const fn is_pipeline_event(event_type: EventType) -> bool {
     )
 }
 
+/// The performance monitor's loop, the host's one periodic sample: a sleep of the sampling period,
+/// then a tick. The first sleep is `sample_interval`, the start's; Workflow #513: each later one is
+/// the period the tick before it took (`HostShared::sample_performance`), so a changed
+/// `performance.monitor.sample_interval_ms` is in force from the next tick on.
 pub(super) fn performance_monitor_loop(
     shared: Arc<HostShared>,
-    sample_interval: Duration,
+    mut sample_interval: Duration,
 ) -> RuntimeHostResult<()> {
     let snapshot_interval = Duration::from_millis(RUNTIME_FACT_SNAPSHOT_INTERVAL_MS);
     let mut since_runtime_fact_snapshot = Duration::ZERO;
@@ -994,6 +1020,7 @@ pub(super) fn performance_monitor_loop(
         if stop_sampling && !retention_enabled {
             break;
         }
+        sample_interval = shared.next_sample_interval(sample_interval)?;
     }
     Ok(())
 }
@@ -1044,6 +1071,16 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<bool> {
         self.shared_ref(crate::codes::test_spellings::TestLocation::SamplePerformanceForTest)?
             .sample_performance(|| Ok(clock_unix_ms))
+    }
+
+    /// Workflow #513: how long the monitor's loop would sleep after the last tick
+    /// (`next_sample_interval`).
+    pub(crate) fn next_sample_interval_for_test(
+        &self,
+        slept: Duration,
+    ) -> RuntimeHostResult<Duration> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::SamplePerformanceForTest)?
+            .next_sample_interval(slept)
     }
 }
 

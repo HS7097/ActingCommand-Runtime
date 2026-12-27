@@ -48,6 +48,10 @@ const WARNED: u64 = CAPTURED[2] + 1_000;
 pub(super) const NOW: u64 = CAPTURED[2] + DAY_MS + MINUTE_MS;
 /// #422 LN-7c Q: the cleaner's keys at their defaults.
 pub(super) const SETTINGS: CleanerSettings = CleanerSettings {
+    switches: FrameRetentionSwitches {
+        dedup_error: true,
+        dedup_lab: false,
+    },
     evidence_max_age_days: 15,
     steps_per_second: 500_000,
     chunk_frames: 256,
