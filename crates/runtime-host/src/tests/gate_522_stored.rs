@@ -382,17 +382,27 @@ fn the_rule_view_answers_by_the_stored_row_and_by_no_other_shape() {
 /// then. A frame that recorded another rotation, or none, has no row and says so; a frame the
 /// Runtime does not hold (an identity it never answered, another size) is judged with its rotation
 /// unknown, as without its identity, and the answer says no rotation. The fact stays as it was.
+///
+/// The row is the one a run of this host wrote. The view looks for it under the server of the
+/// instance's configured identity, else of the last package a run admitted on it; this instance has
+/// no configured identity, so the run gives the server too.
 #[test]
 fn the_rule_view_of_an_observed_frame_takes_the_rotation_that_frame_recorded() {
-    let temp = TempDir::new().expect("tempdir");
-    let (host, state) = lab_host(&temp, calibrated());
-    host.publish_calibration_for_test(lab::ALIAS, measured().0.clone())
-        .expect("seed the row");
-    let before = stored(&host, lab::ALIAS);
-    let client = lab::lab_client(&temp);
+    let fixture = c3::Fixture::new();
+    let run = fixture.run(FRAME, Picture::Good);
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{:?}",
+        run.receipt
+    );
+    let (host, state) = (&fixture.host, &fixture.state);
+    let before = stored(host, da2a::ALIAS);
+    let sent = input_records(host);
+    let client = lab::lab_client(&fixture.temp);
     let observe = || {
         let observed = client
-            .observe_readonly(lab::ALIAS)
+            .observe_readonly(da2a::ALIAS)
             .expect("the observation");
         let Some(RuntimeResult::ReadonlyObservationCompleted { observation }) =
             observed.receipt().result()
@@ -415,7 +425,7 @@ fn the_rule_view_of_an_observed_frame_takes_the_rotation_that_frame_recorded() {
 
     let by_rotation = |frame: (u32, u32), rotation: Option<CaptureRotationObservation>| {
         client
-            .display_rule_view(lab::ALIAS, c1::GAME, frame, Some(BASE), rotation)
+            .display_rule_view(da2a::ALIAS, c1::GAME, frame, Some(BASE), rotation)
             .unwrap_or_else(|error| panic!("{frame:?} at {rotation:?}: {error:?}"))
     };
     let found = by_rotation(FRAME, stated(CaptureRotation::R0));
@@ -464,7 +474,7 @@ fn the_rule_view_of_an_observed_frame_takes_the_rotation_that_frame_recorded() {
         ),
     ] {
         let view = client
-            .display_rule_view_of_frame(lab::ALIAS, c1::GAME, frame, Some(BASE), frame_id)
+            .display_rule_view_of_frame(da2a::ALIAS, c1::GAME, frame, Some(BASE), frame_id)
             .unwrap_or_else(|error| panic!("{case}: {error:?}"));
         // The answer to the stated rotation says no frame's; every other member is its.
         assert_eq!(expected.frame_rotation, None, "{case}");
@@ -483,9 +493,9 @@ fn the_rule_view_of_an_observed_frame_takes_the_rotation_that_frame_recorded() {
         );
     }
     drop(client);
-    assert_eq!(input_records(&host), 0, "nothing sent");
-    assert_eq!(stored(&host, lab::ALIAS), before, "the fact");
-    host.close().expect("close host");
+    assert_eq!(input_records(host), sent, "nothing sent");
+    assert_eq!(stored(host, da2a::ALIAS), before, "the fact");
+    fixture.host.close().expect("close host");
 }
 
 /// A calibrated instance with the stored row whose scheduled run and return-home run failed on an
