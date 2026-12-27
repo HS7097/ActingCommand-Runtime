@@ -10,11 +10,11 @@ use super::scores::{ScoreSource, TargetScore};
 use super::source::Geometry;
 use super::{
     ERRORS_ON_SUMMARY, ERRORS_PER_INSTANCE, InstanceErrors, MEMBERS, MIB, Mask, NOT_YET, Page,
-    RunReport, SCHEMA, VIEW_ERRORS, not_yet, row_json, window_json,
+    RunReport, SCHEMA, View, not_yet, row_json, window_json,
 };
 use crate::cli_line;
 use crate::code_lookup::{self, Answer, Query};
-use crate::codes::{ReportFit, ReportPartReason};
+use crate::codes::{ReportFit, ReportPartReason, RunState};
 use actingcommand_contract::outcome::{CodeStr, Outcome};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -399,10 +399,14 @@ fn run_section(number: usize, report: &RunReport, page: &Page<'_>, mask: &Mask) 
     out.push_str(&targets_table(report, mask));
     out.push_str(&frames_line(report, page));
     if report.excerpt_cut {
-        out.push_str(
+        // Workflow #467 RPT-2: a run that succeeded has no failing step; its last is the one read.
+        out.push_str(if row.state == RunState::Succeeded {
+            "- The last step's stream records were cut to their bound, the newest kept \
+             / 最后一步的诊断记录超出上限，只留最新的\n"
+        } else {
             "- The failing step's stream records were cut to their bound, the newest kept \
-             / 失败那一步的诊断记录超出上限，只留最新的\n",
-        );
+             / 失败那一步的诊断记录超出上限，只留最新的\n"
+        });
     }
     for warning in &report.warnings {
         out.push_str(&format!(
@@ -570,15 +574,26 @@ fn listings_lines(page: &Page<'_>, mask: &Mask) -> String {
     out
 }
 
-/// `SUMMARY.md`: its first line says the view, the instances and the window; then the
+/// `SUMMARY.md`: its first line says the view, the instances and the window (Workflow #467 RPT-2:
+/// the view `run` its run's id, and it has no listing and no errors view to show); then the
 /// versions, the screenshots, the size, the runs' listings and table, each run, the errors view
 /// of each instance, what was left out, what is not in this report yet, and the warnings. Each
 /// value is masked as it is written (fix round 2, item 1).
 pub(super) fn page(page: &Page<'_>, mask: &Mask) -> String {
     let request = page.request;
-    let until = request
-        .until_unix_ms
-        .map_or_else(|| utc(request.now_unix_ms), utc);
+    let scope = match &request.view {
+        View::Errors(asked) => {
+            let until = asked
+                .window
+                .until_unix_ms
+                .map_or_else(|| utc(request.now_unix_ms), utc);
+            format!(
+                "window / 时间窗: {} to {until}",
+                utc(asked.window.since_unix_ms)
+            )
+        }
+        View::Run(id) => format!("run / 运行: {}", cell(&mask.member("run_id", id))),
+    };
     let instances = if page.instances.is_empty() {
         "none".to_owned()
     } else {
@@ -595,10 +610,10 @@ pub(super) fn page(page: &Page<'_>, mask: &Mask) -> String {
     };
     let mut out = String::from("# Problem report / 问题报告\n\n");
     out.push_str(&format!(
-        "View / 视图: {VIEW_ERRORS} · instances / 实例: {} · window / 时间窗: {} to {until} · \
+        "View / 视图: {} · instances / 实例: {} · {scope} · \
          Runtime online / Runtime 在运行 · frames: {frames}\n\n",
-        cell(&instances),
-        utc(request.since_unix_ms)
+        request.view.name(),
+        cell(&instances)
     ));
     out.push_str(&format!(
         "Versions / 版本: {}\n\n",
@@ -606,10 +621,14 @@ pub(super) fn page(page: &Page<'_>, mask: &Mask) -> String {
     ));
     out.push_str(privacy_line(request.frames));
     out.push_str(&size_line(page));
-    out.push_str(&format!(
-        "## Runs / 运行: {} failed or unfinished, newest first / 失败或未结束的运行，新的在前\n\n",
-        page.reports.len()
-    ));
+    let listed = match &request.view {
+        View::Errors(_) => format!(
+            "{} failed or unfinished, newest first / 失败或未结束的运行，新的在前",
+            page.reports.len()
+        ),
+        View::Run(_) => "the one asked for / 指定的这一趟".to_owned(),
+    };
+    out.push_str(&format!("## Runs / 运行: {listed}\n\n"));
     out.push_str(&listings_lines(page, mask));
     let unread = page
         .listings
@@ -695,13 +714,10 @@ pub(super) fn data(page: &Page<'_>) -> Value {
     let request = page.request;
     json!({
         "schema_version": SCHEMA,
-        "view": VIEW_ERRORS,
+        "view": request.view.name(),
         "generated_unix_ms": request.now_unix_ms,
         "instances": page.instances,
-        "window": window_json(super::Window {
-            since_unix_ms: request.since_unix_ms,
-            until_unix_ms: request.until_unix_ms,
-        }),
+        "window": request.view.window().map(window_json),
         "runtime_online": true,
         "frames": request.frames,
         "within_bound": page.fit == ReportFit::Fits,

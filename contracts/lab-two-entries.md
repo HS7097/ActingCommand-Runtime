@@ -965,14 +965,14 @@ sentence fails that test.
   - **`report export`** (Workflow #467 RPT-1, 0.12.61; register §1.379;
     [problem-report.md](problem-report.md)): a core row the CLI module serves, `lab_ops::report`
     called by `core_ops`, which reads its parameters itself (`core_reads::READ_HERE`). It writes
-    one problem report archive of the view `errors` into the directory `out` names, after it has
-    refused an output inside the installation root or the state root and before it reaches the
-    Runtime; it reads only through the rows' own read code (`status`, `runs`, `events`, `run
+    one problem report archive of the view `errors`, or since RPT-2 of the view `run` (one run by
+    its `id`, a success too), into the directory `out` names, after it has refused an output
+    inside the installation root or the state root and before it reaches the Runtime; it reads only through the rows' own read code (`status`, `runs`, `events`, `run
     show`, `run evidence`, `material`), each read that selects a record by a request id or by an
     instance with the window (the one read that selects none, the errors view's search's read of
     the ledger's head, a page whose range starts past every sequence, carries neither; fix round
     2), and confirms, captures and pins nothing. Its Runtime is required; the part that needs
-    none, and the views `package` and `run`, come with later slices. The words took the place of
+    none, and the view `package`, come with later slices. The words took the place of
     actinglab's own placeholder of the same words (the coordinator's ruling Q6).
   - `--envelope` is gone: nothing needs it once actinglab's own command lines answer as before.
   - The catalog holds no phrase for a code, so the line for people is the code with its values,

@@ -3267,7 +3267,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "The diagnostic report writer produced an archive for the selected evidence window.",
+      "description": "The diagnostic report writer produced an archive for the selected evidence window or the one run named.",
       "common_causes": "Archive publication completed, possibly with separate warnings about unavailable or trimmed parts.",
       "handling": "Check the returned archive identity, coverage and warnings before relying on its contents. Keep private evidence within the intended audience."
     },

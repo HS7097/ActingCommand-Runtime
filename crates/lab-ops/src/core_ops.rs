@@ -322,7 +322,9 @@ fn shutdown_line(params: Params<'_>, client: Reached<'_>, state_root: &Path) -> 
 
 /// Workflow #467 RPT-1 (`contracts/problem-report.md`): `report export [<inst>] --out <dir>
 /// [--view errors] [--since <d>] [--until-unix-ms <ms>] [--max-runs <n>] [--max-mib <n>]
-/// [--no-frames]`. Its parameters are read and its output is refused inside the installation
+/// [--no-frames]`, and (Workflow #467 RPT-2) `report export --view run --id <id> --out <dir>
+/// [--max-mib <n>] [--no-frames]` ([`report_run`]; the view `errors` refuses an `--id`,
+/// `conflicting`). Its parameters are read and its output is refused inside the installation
 /// root or the state root before anything is read or the Runtime is reached; then the report is
 /// read on `connection` and written. A Runtime that does not answer is the client's failure:
 /// the part that needs no Runtime comes with a later slice.
@@ -332,11 +334,17 @@ fn report_line(
     state_root: &Path,
     connection: Connection<'_>,
 ) -> Result<Exit, Exit> {
-    if text(params, "view").is_some_and(|view| view != report::VIEW_ERRORS) {
-        return Err(usage("--view", ArgumentProblem::NotRecognised));
-    }
+    let run = match text(params, "view") {
+        None | Some(report::VIEW_ERRORS) if params.contains_key("id") => {
+            return Err(usage("--id", ArgumentProblem::Conflicting));
+        }
+        None | Some(report::VIEW_ERRORS) => None,
+        Some(report::VIEW_RUN) => Some(report_run(params)?),
+        Some(_) => return Err(usage("--view", ArgumentProblem::NotRecognised)),
+    };
     let out = text(params, "out").ok_or_else(|| usage("--out", ArgumentProblem::Required))?;
     let out = std::path::absolute(out).map_err(|_| usage("--out", ArgumentProblem::Unusable))?;
+    // The view `run` refused it already: only the view `errors` uses it.
     let max_runs = within(
         params,
         "max_runs",
@@ -353,26 +361,18 @@ fn report_line(
         .duration_since(UNIX_EPOCH)
         .map(millis)
         .map_err(|_| cli_line::refused(&Outcome::new(ActingctlCode::ClockUnavailable), None))?;
-    let since = duration(params, "since")?.unwrap_or(report::DEFAULT_WINDOW);
-    if since > report::MAX_WINDOW {
-        let oldest_unix_ms = now_unix_ms.saturating_sub(millis(report::MAX_WINDOW));
-        return Err(cli_line::failure(
-            &Outcome::new(ActingctlCode::SinceOutOfRange).range_min(oldest_unix_ms),
-            None,
-        ));
-    }
-    let since_unix_ms = now_unix_ms.saturating_sub(millis(since));
-    let until_unix_ms = unsigned(params, "until_unix_ms")?;
-    if until_unix_ms.is_some_and(|until| until < since_unix_ms) {
-        return Err(usage("--until-unix-ms", ArgumentProblem::Conflicting));
-    }
+    let view = match run {
+        Some(id) => report::View::Run(id),
+        None => report::View::Errors(report::ErrorsAsked {
+            instance: text(params, "instance").map(str::to_owned),
+            window: report_window(params, now_unix_ms)?,
+            max_runs: usize::try_from(max_runs).unwrap_or(usize::MAX),
+        }),
+    };
     let request = report::Request {
-        instance: text(params, "instance").map(str::to_owned),
+        view,
         out,
-        since_unix_ms,
-        until_unix_ms,
         now_unix_ms,
-        max_runs: usize::try_from(max_runs).unwrap_or(usize::MAX),
         max_bytes: max_mib.saturating_mul(report::MIB),
         frames: !switch(params, "no_frames"),
     };
@@ -389,6 +389,46 @@ fn report_line(
     )
     .map_err(|outcome| cli_line::refused(&outcome, None))?;
     Ok(report::line(&exported))
+}
+
+/// Workflow #467 RPT-2: the id the view `run` exports, a request_id or a run_id as `run show` takes
+/// it: absent it is `required`, text that is neither `not_recognised`. The parameters that choose
+/// the runs of the view `errors` say nothing of a run named by its id, and each one given is
+/// refused `conflicting`, never ignored.
+fn report_run(params: Params<'_>) -> Result<String, Exit> {
+    if let Some(chooses) = ["instance", "since", "until_unix_ms", "max_runs"]
+        .into_iter()
+        .find(|name| params.contains_key(name))
+    {
+        return Err(usage(&flag_name(chooses), ArgumentProblem::Conflicting));
+    }
+    let id = text(params, "id").ok_or_else(|| usage("--id", ArgumentProblem::Required))?;
+    if run_show::by_request_id(id).is_none() && run_show::by_run_id(id).is_none() {
+        return Err(usage("--id", ArgumentProblem::NotRecognised));
+    }
+    Ok(id.to_owned())
+}
+
+/// The window of the report's view `errors`: `since` back from `now_unix_ms` (a day, at most
+/// [`report::MAX_WINDOW`]) to `until_unix_ms`, which lies in it.
+fn report_window(params: Params<'_>, now_unix_ms: u64) -> Result<report::Window, Exit> {
+    let since = duration(params, "since")?.unwrap_or(report::DEFAULT_WINDOW);
+    if since > report::MAX_WINDOW {
+        let oldest_unix_ms = now_unix_ms.saturating_sub(millis(report::MAX_WINDOW));
+        return Err(cli_line::failure(
+            &Outcome::new(ActingctlCode::SinceOutOfRange).range_min(oldest_unix_ms),
+            None,
+        ));
+    }
+    let since_unix_ms = now_unix_ms.saturating_sub(millis(since));
+    let until_unix_ms = unsigned(params, "until_unix_ms")?;
+    if until_unix_ms.is_some_and(|until| until < since_unix_ms) {
+        return Err(usage("--until-unix-ms", ArgumentProblem::Conflicting));
+    }
+    Ok(report::Window {
+        since_unix_ms,
+        until_unix_ms,
+    })
 }
 
 /// #517 TAKEOVER (`contracts/lab-two-entries.md` §9.3, "Taking an application over"):

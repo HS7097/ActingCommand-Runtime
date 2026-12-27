@@ -118,7 +118,7 @@ column means. 217 codes.
 | `preflight_failed` | warning | none | 0.12.0 | active | settled | written | The recorded package did not pass the preflight used for the binding draft. |
 | `process_probe_failed` | error | none | 0.12.0 | active | settled | written | A process or host probe could not establish the information needed by this operation. |
 | `recovery_ladder_drill_queued` | success | none | 0.12.0 | active | settled | written | The Runtime accepted a recovery drill for the instance and placed it in the queue. |
-| `report_exported` | success | none | 0.12.61 | active | settled | written | The diagnostic report writer produced an archive for the selected evidence window. |
+| `report_exported` | success | none | 0.12.61 | active | settled | written | The diagnostic report writer produced an archive for the selected evidence window or the one run named. |
 | `report_output_refused` | error | none | 0.12.61 | active | settled | written | The proposed problem-report destination is inside a protected installation or state root. |
 | `report_part_missing` | warning | none | 0.12.61 | active | settled | written | Some requested report evidence is missing or incomplete. |
 | `report_trimmed` | warning | none | 0.12.61 | active | settled | written | Report sizing omitted one or more parts or the remaining archive was still above its byte limit. |

@@ -97,7 +97,9 @@ its request and when a RunId is reversed, queries only the record types its proj
 folds, `RUN_STATUS_EVENT_TYPES` (Workflow #411 A6: the request's origin, the run's
 semantic facts other than its evidence, recognition, selection and effect records, and
 its lease's release or expiry), so a run's captures do not count against them. A partial
-timed read stays incomplete.
+timed read stays incomplete. `named_run_status` (Workflow #467 RPT-2) is the same Brief read
+under a deadline, with the two times a run list's row carries (the run's first fact and its
+terminal); it answers no value when the deadline ended it.
 
 A stored terminal has priority. Without one, a maintenance-only run in the current
 epoch is `running`; a later `runtime.started` or `runtime.takeover` makes it

@@ -8,11 +8,12 @@ which target was looked for and what it scored against which threshold, what the
 and whether the device's frames were the package's size or reduced. The code is
 `crates/lab-ops/src/report.rs` with `report/{source,scores,summary,archive}.rs`.
 
-The export is a view of the ledger (the owner's answer of 11-14 on board #467). This slice builds
-the view `errors`: the newest failed and unfinished runs of a window and the rows of the ledger's
-`errors` view in it. Every parameter, answer and manifest says which view it holds (`view`), so
-the next views come without renaming anything. Not built yet, and named as missing in every
-report ("Not in this report yet"): the views `package` and `run`, successes included (RPT-2);
+The export is a view of the ledger (the owner's answer of 11-14 on board #467). Two views are
+built: `errors`, the newest failed and unfinished runs of a window and the rows of the ledger's
+`errors` view in it (RPT-1), and `run`, one run by its id, a success too (RPT-2, section 1.1).
+Every parameter, answer and manifest says which view it holds (`view`), so the next views come
+without renaming anything. Not built yet, and named as missing in every report ("Not in this
+report yet"): the view `package`, successes included (RPT-2);
 the part that needs no Runtime (the configuration without its secrets, the tails of the Runtime's
 and the console's logs, each instance's schedule and status, the machine, the plan of a report
 before it is written, a report while the Runtime is stopped: RPT-3); an MCP tool of its own
@@ -22,12 +23,13 @@ before it is written, a report while the Runtime is stopped: RPT-3); an MCP tool
 
 | Parameter | Form | Meaning |
 |---|---|---|
-| `instance` | positional (also `--instance`) | the instance read (alias, `instance_id` or ADB port); absent: every instance of the Runtime's status |
-| `view` | option, `enum:errors` | the view; `errors` (the default) is the only one of this slice |
+| `instance` | positional (also `--instance`) | the instance read (alias, `instance_id` or ADB port); absent: every instance of the Runtime's status; view `errors` only |
+| `view` | option, `enum:errors\|run` | the view; default `errors` |
+| `id` | option, `run_ref` | the run the view `run` exports: a request_id or a run_id, as `run show` takes it; that view requires it, the view `errors` refuses it |
 | `out` | option, `dir` | the directory the archive is written into, made when missing; required on the command line and in `serve` (`--out` `required`); the Lab's MCP server gives its export directory (`%TEMP%\actingcommand-mcp\materials`), as for `frame`, and the tool takes no `out` |
-| `since` | option, duration | how far back the window reaches; default `24h`, at most 7 days (`since_out_of_range` with the oldest start) |
-| `until_unix_ms` | option, unsigned | the window's end; absent: now; one before the window's start is `actingctl_usage_invalid` (`--until-unix-ms`, `conflicting`) |
-| `max_runs` | option, integer 1..10 | the failed and unfinished runs kept; default 5 |
+| `since` | option, duration | how far back the window reaches; default `24h`, at most 7 days (`since_out_of_range` with the oldest start); view `errors` only |
+| `until_unix_ms` | option, unsigned | the window's end; absent: now; one before the window's start is `actingctl_usage_invalid` (`--until-unix-ms`, `conflicting`); view `errors` only |
+| `max_runs` | option, integer 1..10 | the failed and unfinished runs kept; default 5; view `errors` only |
 | `max_mib` | option, integer 4..64 | the archive's bound in MiB; default 24 |
 | `no_frames` | switch | no frame, and nothing read from one (text, values, labels), in the archive (section 6) |
 
@@ -41,6 +43,7 @@ gives the line the Runtime client gives (the part that needs none comes with RPT
 ```text
 actinglab report export --out C:\Users\<user>\Documents\reports
 actinglab report export <inst> --since 48h --no-frames --out C:\Users\<user>\Documents\reports
+actinglab report export --view run --id <request_id or run_id> --out C:\Users\<user>\Documents\reports
 ```
 
 **Before anything is read.** The parameters are read, then the output is checked: a path that
@@ -52,11 +55,44 @@ and `..` taken out, compared without regard to ASCII case) is `report_output_ref
 (`install_root` or `state_root`). Only then are the installation's versions read and the Runtime
 reached.
 
+### 1.1 The view `run`
+
+One run, whatever it ended with, or as far as it went when it has not ended: the parts a run has in
+the view `errors` (its `run.json`, `steps.json`, `scores.json`, `geometry.json`, excerpt and
+frames, byte for byte the same) and its section of the summary. Where this contract says the
+failing step, a run without a failure has its last step (section 2). Nothing of its instance is in
+it: no other run, no listing, no errors view.
+
+| Parameter | With the view `run` |
+|---|---|
+| `id` | required (`--id`, `required`); text that is neither id is `not_recognised` |
+| `instance` | refused (`--instance`, `conflicting`): the run is on one instance, which the report names |
+| `since`, `until_unix_ms` | refused (`conflicting`): the view has no window |
+| `max_runs` | refused (`conflicting`): the view has one run |
+| `out`, `max_mib`, `no_frames` | as with `errors`, their refusals and sections 6 and 8 included |
+
+Each refusal is `actingctl_usage_invalid`, before anything is read; the view `errors`, named or by
+default, refuses `id` the same way (`--id`, `conflicting`).
+
+- **No such run**: the export ends with `run_unknown` (`run_state` `not_found`, and the
+  `request_id` when one was given), exit 1; nothing is written.
+- **Its evidence is gone**: the ledger holds the run, the Runtime's cleaner removed its frames or
+  its diagnostic stream. The report is written from what the ledger holds, and each part that is
+  gone is `report_part_missing` (`frame` or `run_excerpt`, `runtime_refused`) caused by the
+  Runtime's answer for that material (`material_read_missing`), as in the view `errors`.
+
+In the manifest and the summary's data `window` (and the manifest's `max_runs`) is null, `listings`
+and `errors` are empty and `succeeded_before_newest` is null; the answer's `window` is null and its
+`runs` holds the one run. An instance the Runtime's status no longer lists is named by its
+`instance_id`.
+
 ## 2 What is read
 
 Every read that selects a record names a request id, or an instance with the report's window;
 none reads without one, and none starts from the ledger's first record (a page with a time bound
 starts at the first record of the window, [ledger-observer.md](ledger-observer.md), "LN-WS").
+The view `run` reads by its run's id (its materials by their references), never by an instance or
+a window: of the table below, "the run `id` names" and then the rows of a run.
 One read selects no record and so names neither (fix round 2): the errors view's search first
 reads the ledger's head with one page whose range starts past every sequence a ledger reaches
 and that has no other condition, which the Runtime answers with its snapshot and no row; every
@@ -72,6 +108,7 @@ slow errors view never spends the time the runs need.
 | Read | Through | Bound |
 |---|---|---|
 | the instances | `Status` | the one named, else every one |
+| view `run`: the run `id` names | the brief status `run show` reads, by the request id or the run id, with its first and last times; then `Status`, for its instance's alias | one run |
 | each instance's failed and unfinished runs | the run listing (`runs`' code): the instance, the window, the states `failed`, `admitted`, `running`, `interrupted_unterminated`; Workflow #468 S5: the run index's rows (`QueryRuns`) where it covers the window, else run by run with the warning `run_index_not_covering` naming the instance ([global-ledger-query.md](global-ledger-query.md), "The Lab's readers") | 20 an instance, newest first |
 | the run before the newest | the run listing on the newest run's instance, from the window's start to just before that run | one; kept only when it ended normally |
 | a run's status | `run show`'s read, by its request id | one run |
@@ -105,7 +142,7 @@ one, and the only file written is the archive.
 **The runs.** The failed and unfinished runs of every instance read, newest first (by their first
 record), at most `max_runs`, at most two of one package that ended with one code. The run that
 ended normally just before the newest on its instance is listed in the summary's table only (one
-line), so a reader sees where the game was left.
+line), so a reader sees where the game was left. The view `run` has the one run `id` names.
 
 **The failing step** of a run: the last step that carries the run's failure, else the last that
 did not finish, else the last.

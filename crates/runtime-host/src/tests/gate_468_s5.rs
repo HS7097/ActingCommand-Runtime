@@ -32,6 +32,10 @@
 //   the first page denied `ledger_index_mismatch` sends `runs` and `diagnose` the old way, the
 //   warning caused by that denial; an `r2` cursor's page so denied is `run_index_coverage_changed`
 //   caused by it.
+// - Workflow #467 RPT-2 (contracts/problem-report.md, the view `run`): `report export`'s Runtime
+//   source reads each run of the window by its request id and by its run id alone, whatever it
+//   ended with, as its instance's listing holds it; an instance the status does not list is named
+//   by its id, and an id no run has is `run_unknown`.
 //
 // Real formal roots, fixed record times, no sleep; the readers' deadline is the never reached one,
 // but (g)'s clock that stands at the deadline.
@@ -1292,4 +1296,54 @@ fn s5_h_a_mismatched_index_row_sends_the_first_page_the_old_way_and_refuses_a_la
     drop(client);
     host.close().expect("close the Runtime host");
     drop(held);
+}
+
+#[test]
+fn rpt2_a_run_named_by_either_id_is_its_listings_row() {
+    let fixture = seeded_root();
+    let host = start(&fixture.root, |config| config);
+    let client = connect_lab(&fixture.root);
+    let source = RuntimeSource::new(&client, unreached_deadline());
+    let mut read = 0;
+    for instance in [fixture.x, fixture.y] {
+        // The fixture's instances are none of the host's own: the named run says their ids.
+        let alias = json!(instance)
+            .as_str()
+            .expect("an instance id is text")
+            .to_owned();
+        let listed = source
+            .runs(
+                &Instance {
+                    alias,
+                    id: Some(instance),
+                },
+                Window {
+                    since_unix_ms: SINCE,
+                    until_unix_ms: Some(UNTIL),
+                },
+                Which::Any,
+                CANDIDATES_PER_INSTANCE,
+            )
+            .expect("the instance's listing");
+        assert!(listed.cut.is_none(), "{listed:?}");
+        for row in &listed.runs {
+            let run_id = row.run_id.as_deref().expect("the row's run id");
+            for id in [row.request_id.as_str(), run_id] {
+                let named = source
+                    .named(id)
+                    .unwrap_or_else(|outcome| panic!("{id}: {outcome}"));
+                assert_eq!(format!("{named:?}"), format!("{row:?}"), "{id}");
+            }
+            read += 1;
+        }
+    }
+    assert_eq!(read, fixture.runs.len());
+
+    let unknown = source
+        .named(UNMATCHED_RUN)
+        .expect_err("no run of the ledger has this id");
+    assert_eq!(unknown.code().as_str(), "run_unknown");
+    assert_eq!(unknown.value("run_state"), Some(&json!("not_found")));
+    drop(client);
+    host.close().expect("close the Runtime host");
 }
