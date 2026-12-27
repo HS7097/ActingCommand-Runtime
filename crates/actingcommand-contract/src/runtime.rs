@@ -345,6 +345,13 @@ pub fn is_instance_backend_key(key: &str) -> bool {
 /// turn in the instance's queue before it is refused `lease_queue_expired`. A client adds it to
 /// the receipt wait of either (W-3).
 pub const INPUT_LIFECYCLE_CLAIM_WAIT_MS: u64 = 3_000;
+/// Workflow #369 Q-2: the longest a direct task run (CLI, console, MCP `ac_run_pack`) waits in
+/// its instance's queue before it is refused `lease_queue_expired`; one with less of its deadline
+/// left waits less (W-3). The Runtime counts it from once the two records of the run's queueing
+/// are written, so on a slow ledger the run is in the queue somewhat longer. The rescue module's
+/// `place` takes from it how long a queue behind its own pause must be quiet
+/// (contracts/install-cli.md, "What waits behind the placement's own pause").
+pub const DIRECT_TASK_RUN_CLAIM_WAIT_MS: u64 = 60_000;
 pub const RUNTIME_PLANNING_DOCUMENT_SCHEMA_VERSION: &str =
     "actingcommand.runtime.planning-document.v1";
 pub const MAX_RUNTIME_PLANNING_DOCUMENT_BYTES: usize = 512 * 1024;
