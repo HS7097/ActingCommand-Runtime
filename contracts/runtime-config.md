@@ -135,7 +135,8 @@ the `execution` section below (default `file`, settable). Workflow #407 PF-1's r
 `display_safe_area` section below (default `file`, settable) and the per-instance
 `display_safe_area.model` (string, default `section:display_safe_area.model`, settable). RB-2's
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
-before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground` section below
+before the ledger opens; since 0.12.28). The adb gate's row: the `adb_gate` section below (integer,
+default `file` `5037`, not settable: read once at assembly; since 0.12.195). STORE-FG-2's row: the `store_foreground` section below
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
@@ -2466,6 +2467,48 @@ normal under the watchdog's task): no key names it and the start never changes i
 - **Elsewhere.** On an operating system without these priorities (not Windows) nothing is set
   or read, and the record is `host_process_priority_applied` with the two levels asked for and no
   level read. The tests apply the section through a fake of the same calls.
+
+## The `adb_gate` section
+
+Since 0.12.195. Every device of a machine, emulator or phone, is reached through one adb server;
+when it ends, every instance's connection drops at once. What ends it most often is another
+program's adb of another version: it asks the server to end and starts its own. This section is the
+first step towards keeping such programs off the Runtime's server: which server the Runtime uses is
+said in one place, and every adb the Runtime starts is started in one way.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `adb_gate.server_port` | integer `1..=65535`, the TCP port of this machine the adb server listens on | `5037`, adb's own | no (read once at assembly) |
+
+- **One way to start adb.** Every adb child of the Runtime, of the Lab, of the deploy check and of
+  the adb guard ([linear-steps.md](linear-steps.md), "The adb guard") is made by
+  `actingcommand_contract::adb_child::adb_command`; an architecture test names every other start of
+  a program and refuses one it does not know. The child's own environment is given the port
+  (`ANDROID_ADB_SERVER_PORT`) and `ADB_REJECT_KILL_SERVER=1`, and is taken `ANDROID_SERIAL`,
+  `ADB_SERVER_SOCKET` and `ANDROID_ADB_SERVER_ADDRESS`, whatever the parent inherited: a variable of
+  the Runtime's own environment no longer chooses its adb server.
+- **A server that does not end on request.** An adb client that finds no server starts one, which
+  keeps the client's environment. With `ADB_REJECT_KILL_SERVER` set such a server does not end when
+  a client asks it to, so any adb of this workspace may be the one that starts it. The switch is
+  adb's own; whether the pinned adb honours it has not been measured. It takes effect with the next
+  server that starts, never on one that runs. Such a server ends with its process alone: neither
+  `adb kill-server` nor an adb of another version ends it, one the Runtime itself is configured with
+  (`adb_path`) included, whose commands then fail and say so.
+- **Never in the Runtime's environment.** The port is a value of the device layer and a variable of
+  the adb children alone. An external program is started with the user's environment and none of
+  adb's five variables above, those a person set for themselves included; the adb guard is told the
+  port in a variable of its own (`ACTINGCOMMAND_ADB_GUARD_SERVER_PORT`).
+- **Who reads it.** The Runtime once, at its assembly, so `ConfigureSettings` refuses it
+  (`config_key_not_settable`) and the file changes it at the next start; `devices` of the Lab from
+  the selected configuration or the candidate it is given (adb's own port where neither is there or
+  can be read); the guard `adb` of a deploy ([install-cli.md](install-cli.md), "Guards"). Changing
+  the port moves no server: the next adb command starts one on the new port, and the old one keeps
+  running until its process ends.
+- **Refusal.** A value that is no integer is `config_value_invalid` (`wrong_type`), 0 or a number no
+  port has `config_value_invalid` (`out_of_range`, with `range_min` and `range_max`), each naming
+  the key, at start, in `check-config` and by the Lab's `devices`. `actingd-config` revision 72
+  ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name it
+  keeps its revision.
 
 ## The `store_foreground` section (STORE-FG-2)
 

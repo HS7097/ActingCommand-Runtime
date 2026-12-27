@@ -17,12 +17,15 @@ pub mod process_priority;
 // actingd's start; #398 DB-3: with its stdin, at the start of the workspace's other programs
 // that start a child.
 pub mod standard_handles;
+// Since 0.12.195 (moved from the device crate): which process listens on a TCP port.
+mod tcp_listener;
 // Workflow #382 H-5 (test plan v2.2 §3.6 G20): capacity sampling with an injected volume
 // resolver and free-space query.
 #[cfg(test)]
 mod gate_382_h5;
 pub use capacity::{CapacitySample, CapacityTarget, CapacityUnavailable, sample_capacity};
 pub use codes::{ConnectivityReason, HostMetricsCode, HostMetricsLocation};
+pub use tcp_listener::listening_process;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalMemorySample {

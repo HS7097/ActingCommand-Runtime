@@ -31,6 +31,7 @@ mod job;
 mod gate_adb_guard;
 
 use crate::allow::{Allowed, Lent, held, judge, made, made_end, made_line, own_rows, subcommand};
+use actingcommand_contract::adb_child::adb_command;
 use actingcommand_contract::external_adb::{
     ADB_GUARD_ADB_ENV, ADB_GUARD_DEVICE_ENV, ADB_GUARD_REFUSALS_ENV, ADB_GUARD_SERVER_PORT_ENV,
     AdbRefusal, RefusedAdbCommand,
@@ -44,16 +45,6 @@ use std::process::{Command, Stdio};
 
 /// The exit code of a refused command and of one that could not run, adb's own for a failure.
 const FAILED: i32 = 1;
-
-/// adb's variables that choose a device or a server: the real adb gets none of the program's.
-const ADB_CHOICES: [&str; 4] = [
-    "ANDROID_SERIAL",
-    "ADB_SERVER_SOCKET",
-    "ANDROID_ADB_SERVER_ADDRESS",
-    ADB_SERVER_PORT,
-];
-/// The one of them the guard sets itself, to the Runtime's server.
-const ADB_SERVER_PORT: &str = "ANDROID_ADB_SERVER_PORT";
 
 /// What the Runtime gave the guard through the program's environment.
 struct Settings {
@@ -74,17 +65,15 @@ impl Settings {
         })
     }
 
-    /// The real adb with `arguments`, on the Runtime's server and with no window of its own.
+    /// The real adb with `arguments`, on the Runtime's server and with no window of its own: started
+    /// as every adb of the Runtime is (`actingcommand_contract::adb_child`), so with none of the
+    /// program's own choices of a device or a server.
     fn adb<I>(&self, arguments: I) -> Command
     where
         I: IntoIterator<Item = OsString>,
     {
-        let mut command = Command::new(&self.adb);
+        let mut command = adb_command(&self.adb, self.server_port);
         command.args(arguments);
-        for name in ADB_CHOICES {
-            command.env_remove(name);
-        }
-        command.env(ADB_SERVER_PORT, self.server_port.to_string());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

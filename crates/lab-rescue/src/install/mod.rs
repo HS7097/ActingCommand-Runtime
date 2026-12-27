@@ -353,6 +353,10 @@ mod gate_external_e3;
 // take, write and say, and `instance remove` of an application a runner is attached to.
 #[cfg(test)]
 mod gate_external_l1;
+// Test-only: the adb gate, S0, the guard `adb` on the adb server of the configuration's port, and
+// what the check's adb is started with.
+#[cfg(test)]
+mod gate_adb_port;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

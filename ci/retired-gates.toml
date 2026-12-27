@@ -4661,3 +4661,18 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #522 BOOK-B5-3 (the coordinator's rulings of 12-26 on B5; contracts/component-interfaces.md, the runtime-client row of revision 41: the request member GoalPageView.with_book and the member booked_pools of the row set, declared [18, 41])"
 reason = "Renamed: the name gave the range [18, 40] and the row of revision 40, while the test asserts the declaration [18, 41] and the rows of revision 25 (its floor 18) and 41 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_41_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 41], the row of revision 25 says min is 18 and the row of revision 41 declares [18, 41]."
+
+# The adb gate, S0 (0.12.195): host.toml, the row of what the device crate reads for the adb guard.
+[[retired]]
+fragment = "host"
+test = "actingcommand-device::lib::adb_server::tests::the_server_is_the_owner_of_its_ports_listener"
+ruling = "The adb gate, S0 (the coordinator's brief of 12-27 on the adb gate; contracts/install-cli.md, \"Guards\": the deploy check tells the adb server by the listener of its port)"
+reason = "Moved: the read of the system's table of listening sockets is the host metrics crate's, so that the deploy check, which may not build on the device crate, reads it too."
+covered_by = "actingcommand-host-metrics::lib::tcp_listener::tests::the_owner_of_a_ports_row_is_the_ports_listener, in the same host.toml row: the same tables and the same answers."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-device::lib::adb_server::tests::the_port_is_adbs_variable_or_its_default"
+ruling = "The adb gate, S0 (the coordinator's brief of 12-27 on the adb gate; contracts/runtime-config.md, \"The adb_gate section\": the port is the configuration's and never read from this process's environment)"
+reason = "The behaviour is gone: the port no longer comes from ANDROID_ADB_SERVER_PORT of the Runtime's process, which an external program could inherit, but from adb_gate.server_port."
+covered_by = "actingcommand-runtime-config::lib::adb_gate::tests::the_port_is_adbs_own_unless_the_file_names_another and actingcommand-runtime-config::lib::adb_gate::tests::a_value_that_is_no_port_is_refused_naming_its_key, in the host.toml row of the adb gate, S0; that a variable of the process changes nothing is actingcommand-adb-guard::runtime_adb::every_adb_child_of_the_runtime_is_given_the_configured_port_and_the_switch, in the apps.toml row of the adb gate, S0."

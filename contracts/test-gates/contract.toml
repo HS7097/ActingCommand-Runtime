@@ -1462,6 +1462,16 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
+# The adb gate, S0 (since 0.12.195; contracts/runtime-config.md, "The adb_gate section"): the one function that starts adb sets the server's port and ADB_REJECT_KILL_SERVER, takes the other three of adb's variables that choose a device or a server out and touches nothing else; adb's five variables are told whatever the case of their names. Every start of a program in production code is that function's or one listed with what it starts, a list entry that starts nothing fails too, and the Runtime's start alone names the port to the device layer
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::adb_child::tests::an_adb_start_sets_the_port_and_the_switch_and_clears_adbs_other_choices",
+    "actingcommand-contract::lib::adb_child::tests::adbs_variables_are_told_whatever_their_case",
+    "actingcommand-actinglab-architecture::workspace_guards::adb_gate_s0_adb_is_started_by_one_function_alone",
+]
+incident = ["another program's adb stops the shared server"]
+
 # gate_color_evidence: the evidence of the two color judgements (`ledger` 19; the coordinator's rulings of 12-26, question 1; contracts/component-interfaces.md, the ledger row of revision 19; contracts/task-diagnostic-stream.md, the `target` row), shape and reader only, no writer: a target row without `color_share` and `color_compare` is byte for byte the literal a Runtime of revision 18 writes and reads back to itself (c1); a row with the share, with the comparison in luma and with the one per channel reads back typed and writes the same bytes (c2); in each a member too many, a member of the other measure and a missing one are refused, and an unknown measure (c3).
 [[gate]]
 coverage = "Y"

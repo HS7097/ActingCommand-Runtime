@@ -7,8 +7,9 @@
 //! `install.guard.min_available_memory_mb`; before a stop the running Runtime's own working set
 //! counts as available, since the stop releases it (fix round 1, review S2 M2); before every
 //! start attempt too), `adb` (each configured instance with a port answers `shell echo ok`
-//! through an adb server already running from `<root>\tools\platform-tools\`, a probe that does
-//! not answer tried once more; Tools never starts, connects or kills one), `foreign_pauses` (no
+//! through an adb server already running from `<root>\tools\platform-tools\` (since 0.12.195 the one
+//! on the configuration's `adb_gate.server_port`), a probe that does not answer tried once more;
+//! Tools never starts, connects or kills one), `foreign_pauses` (no
 //! global pause and no unnamed pause of another party, neither of which an acknowledgment
 //! passes; a pause `--known-pause` names is kept) and `schedule_near`. Decision 75 as Alice
 //! changed it on 10-27: `schedule_near` is informational (it lists what is due on a held
@@ -23,6 +24,7 @@ use super::runtime::{PlanSeen, RuntimeSeen};
 use super::state::Paths;
 use crate::codes::{InstallCaveat, InstallGuard, InstallLocation, InstallRefusal};
 use actingcommand_contract::SchedulingPauseReason;
+use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_config::install::InstallSettings;
 use serde::Serialize;
@@ -146,6 +148,13 @@ pub(crate) fn memory_before_stop(
 /// that already runs from the root's `tools\platform-tools\`. No running server is
 /// `not_evaluated`; a probe still running at `install.guard.adb_timeout_ms` is left running and
 /// fails its instance.
+///
+/// Since 0.12.195 the server is the one on the port the configuration names
+/// (`adb_gate.server_port`), which each probe asks. On adb's own port, the default, it is told as
+/// before: an `adb.exe` of the root runs. On another port it is the process that listens there, and
+/// only the root's `adb.exe` is one: another program there, or an adb of the root that listens
+/// elsewhere or on nothing (a client left running), is `not_running`, with the port. A port that
+/// cannot be read, or whose listener cannot, is `not_evaluated` with the failure.
 pub(crate) fn adb(
     host: &dyn Host,
     paths: &Paths,
@@ -179,13 +188,8 @@ pub(crate) fn adb(
             json!({"instances": []}),
         );
     }
-    let server = match host.processes_under(&paths.root) {
-        Ok(images) => images.iter().any(|image| {
-            image
-                .path
-                .to_ascii_lowercase()
-                .ends_with("\\tools\\platform-tools\\adb.exe")
-        }),
+    let (server_port, server) = match adb_server(host, paths, config) {
+        Ok(read) => read,
         Err(failure) => {
             return row(
                 InstallGuard::Adb,
@@ -195,11 +199,11 @@ pub(crate) fn adb(
         }
     };
     if !server {
-        return row(
-            InstallGuard::Adb,
-            GuardResult::NotEvaluated,
-            json!({"server": "not_running", "path": files::plain(&program)}),
-        );
+        let mut values = json!({"server": "not_running", "path": files::plain(&program)});
+        if server_port != DEFAULT_ADB_SERVER_PORT {
+            values["port"] = json!(server_port);
+        }
+        return row(InstallGuard::Adb, GuardResult::NotEvaluated, values);
     }
     let mut answered = Vec::new();
     let mut passes = true;
@@ -213,7 +217,12 @@ pub(crate) fn adb(
         // and not started again beside it.
         let mut result = "not_run";
         for _ in 0..2 {
-            result = match host.run_program(&program, &arguments, settings.guard_adb_timeout_ms) {
+            result = match host.run_adb_program(
+                &program,
+                &arguments,
+                server_port,
+                settings.guard_adb_timeout_ms,
+            ) {
                 Ok(ran)
                     if ran.exit_code == Some(0)
                         && String::from_utf8_lossy(&ran.stdout).trim() == "ok" =>
@@ -240,6 +249,28 @@ pub(crate) fn adb(
         },
         json!({"instances": answered}),
     )
+}
+
+/// The port of the adb server `config` names, and whether that server runs: on adb's own port, as
+/// before 0.12.195, while any `adb.exe` of the root's `tools\platform-tools\` does; on another port,
+/// when the process that listens on it now is one.
+fn adb_server(host: &dyn Host, paths: &Paths, config: &Value) -> Result<(u16, bool), Outcome> {
+    let server_port = actingcommand_runtime_config::adb_gate::server_port(config)
+        .map_err(|failure| failure.outcome())?;
+    let mut own = host.processes_under(&paths.root)?;
+    own.retain(|image| {
+        image
+            .path
+            .to_ascii_lowercase()
+            .ends_with("\\tools\\platform-tools\\adb.exe")
+    });
+    let server = if server_port == DEFAULT_ADB_SERVER_PORT {
+        !own.is_empty()
+    } else {
+        let listening = host.listening_process(server_port)?;
+        own.iter().any(|image| Some(image.pid) == listening)
+    };
+    Ok((server_port, server))
 }
 
 /// `foreign_pauses`: no global pause, and every instance pause of another party named by

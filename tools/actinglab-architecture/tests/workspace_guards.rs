@@ -2612,6 +2612,191 @@ fn production_facts(root: &Path, directories: &[&str]) -> Vec<SourceFacts> {
         .collect()
 }
 
+/// The adb gate, S0 (since 0.12.195; `contracts/runtime-config.md`, "The `adb_gate` section"): the
+/// one function that starts an adb program.
+const ADB_START: &str =
+    "crates/actingcommand-contract/src/adb_child.rs::adb_command -> Command::new";
+
+/// The adb gate, S0: how production code starts a program: the standard library's command and the
+/// system's own call.
+const PROGRAM_START_CALLS: &[&str] = &["Command::new", "CreateProcessW"];
+
+/// The adb gate, S0: every other start of a program in production code, with what it starts, none of
+/// them an adb. A new one is listed here once somebody saw that it can start none; a start of adb
+/// goes through [`ADB_START`]'s function instead, which gives it the adb server's port.
+const OTHER_PROGRAM_STARTS: &[(&str, &str)] = &[
+    (
+        "apps/actinglab-mcp/src/children.rs::Worker::start -> Command::new",
+        "the Lab's own `actinglab serve`",
+    ),
+    (
+        "apps/actinglab/src/record_draft.rs::check_config -> Command::new",
+        "the installed actingd",
+    ),
+    (
+        "apps/actinglab/src/resource_verify/git.rs::Git::command -> Command::new",
+        "git",
+    ),
+    (
+        "apps/actinglab/src/standard_pack_cli.rs::GitWorktree::changes_under -> Command::new",
+        "git",
+    ),
+    (
+        "apps/adb-guard/src/fake_runner.rs::main -> Command::new",
+        "a test helper: the guard, as an external program starts the adb it was handed",
+    ),
+    (
+        "apps/mcp-entry-g2/src/fake_child.rs::start_lingerer -> Command::new",
+        "a test helper: itself",
+    ),
+    (
+        "apps/mcp-entry-g2/src/main.rs::command -> Command::new",
+        "the Lab's MCP server",
+    ),
+    (
+        "crates/agent-forward/src/claude/restore.rs::CompiledHelper::executable -> Command::new",
+        "the system's compiler",
+    ),
+    (
+        "crates/agent-forward/src/claude/restore.rs::CompiledHelper::run -> Command::new",
+        "the helper it compiled",
+    ),
+    (
+        "crates/agent-forward/src/dsh.rs::NodeHelper::command -> Command::new",
+        "a channel's node",
+    ),
+    (
+        "crates/device/src/adb.rs::run_raw_with_boundary -> Command::new",
+        "the emulator's manager and the system's PowerShell; its adb is installation_adb_command's",
+    ),
+    (
+        "crates/device/src/capture/acib.rs::SystemAcibLauncher::launch -> Command::new",
+        "the iOS bridge",
+    ),
+    (
+        "crates/device/src/desktop.rs::start_process -> CreateProcessW",
+        "the emulator's host program",
+    ),
+    (
+        "crates/device/src/process_tree.rs::start -> CreateProcessW",
+        "an external step's program, whose environment holds none of adb's variables",
+    ),
+    (
+        "crates/lab-ops/src/devices.rs::run_acib -> Command::new",
+        "the iOS bridge",
+    ),
+    (
+        "crates/lab-ops/src/diagnose.rs::SuspensionReport::start -> Command::new",
+        "the installed actingd",
+    ),
+    (
+        "crates/lab-ops/src/lab_child.rs::Actinglab::command -> Command::new",
+        "the Lab itself",
+    ),
+    (
+        "crates/lab-ops/src/process_probe.rs::pid_alive -> Command::new",
+        "the system's process listing",
+    ),
+    (
+        "crates/lab-rescue/src/install/host.rs::SystemHost::run_program -> Command::new",
+        "a program of a build; its adb is run_adb_program's",
+    ),
+    (
+        "crates/lab-rescue/src/install/host.rs::SystemHost::run_program_ending -> Command::new",
+        "a read-only program of a build",
+    ),
+    (
+        "crates/lab/src/env_detection/lock.rs::inspect_system_process -> Command::new",
+        "the system's process listing",
+    ),
+    (
+        "crates/lab/src/env_detection/lock.rs::system_host_identity -> Command::new",
+        "the system's host name",
+    ),
+    (
+        "crates/resource-tooling/src/package_publish.rs::inspect_system_process -> Command::new",
+        "the system's process listing",
+    ),
+    (
+        "crates/resource-tooling/src/package_publish.rs::system_random_seed -> Command::new",
+        "the system's PowerShell",
+    ),
+    (
+        "crates/watchdog/src/powershell.rs::run -> Command::new",
+        "the system's PowerShell",
+    ),
+    (
+        "crates/watchdog/src/start.rs::spawn_breakaway -> Command::new",
+        "the installation's start entry",
+    ),
+    (
+        "crates/watchdog/src/task.rs::run -> Command::new",
+        "the system's task scheduler command",
+    ),
+];
+
+/// The production sources of the shipped crates (`src` trees, without test files) whose text holds
+/// one of `words`, parsed.
+fn shipped_facts_naming(root: &Path, words: &[&str]) -> Vec<SourceFacts> {
+    production_sources(root, &["apps", "crates", "providers"])
+        .iter()
+        .filter(|(path, source)| {
+            let file = path.rsplit('/').next().unwrap_or_default();
+            path.contains("/src/")
+                && !file.starts_with("gate_")
+                && !file.ends_with("_tests.rs")
+                && words.iter().any(|word| source.contains(word))
+        })
+        .map(|(path, source)| {
+            inspect_source_facts(path, source).unwrap_or_else(|error| panic!("{error}"))
+        })
+        .collect()
+}
+
+// The adb gate, S0: one function starts adb, so that every adb child has the adb server's port and
+// the switch that keeps a server from ending on another program's request, and none of the
+// variables its parent inherited. Every start of a program in production code is that function's or
+// one of the list; a start that is neither, and an entry that starts nothing any more, fail here.
+// The port the device layer gives its adb children is named by the Runtime's start and nowhere
+// else.
+#[test]
+fn adb_gate_s0_adb_is_started_by_one_function_alone() {
+    let root = workspace_root();
+    let found = inspect_call_sites(
+        &shipped_facts_naming(&root, PROGRAM_START_CALLS),
+        PROGRAM_START_CALLS,
+    )
+    .into_iter()
+    .collect::<BTreeSet<_>>();
+    let listed = OTHER_PROGRAM_STARTS
+        .iter()
+        .map(|(site, _)| (*site).to_owned())
+        .chain([ADB_START.to_owned()])
+        .collect::<BTreeSet<_>>();
+    let unlisted = found.difference(&listed).collect::<Vec<_>>();
+    assert!(
+        unlisted.is_empty(),
+        "production code starts a program that is not listed; adb is started by \
+         actingcommand_contract::adb_child::adb_command alone, any other program is added to \
+         OTHER_PROGRAM_STARTS with what it is: {unlisted:#?}"
+    );
+    let stale = listed.difference(&found).collect::<Vec<_>>();
+    assert!(
+        stale.is_empty(),
+        "the list of program starts names some that start nothing any more: {stale:#?}"
+    );
+
+    const NAMES_THE_PORT: &str = "use_adb_server_port";
+    assert_eq!(
+        inspect_call_sites(
+            &shipped_facts_naming(&root, &[NAMES_THE_PORT]),
+            &[NAMES_THE_PORT]
+        ),
+        ["apps/actingd/src/main.rs::start_daemon -> use_adb_server_port"],
+        "the Runtime's start, and nothing else, names the adb server's port to the device layer"
+    );
+}
+
 /// B5 (b): the forensic read chain: the ledger's read-only snapshot module and the forensic
 /// leaf crate.
 const FORENSIC_READ_CHAIN: &[&str] = &[

@@ -18,9 +18,9 @@ publish = false
 name = "actingcommand-adb-guard"
 path = "src/main.rs"
 
-# Test helper of the process tests (tests/guard_process.rs, tests/external_step.rs): stands for the
-# real adb and notes what it was started with. Never shipped. It keeps the default `test = true`, as
-# the MCP entry's fake child does.
+# Test helper of the process tests (tests/guard_process.rs, tests/external_step.rs and, for the
+# Runtime's own adb children, tests/runtime_adb.rs): stands for the real adb and notes what it was
+# started with. Never shipped. It keeps the default `test = true`, as the MCP entry's fake child does.
 [[bin]]
 name = "actingcommand-adb-guard-fake-adb"
 path = "src/fake_adb.rs"

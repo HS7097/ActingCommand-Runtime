@@ -531,6 +531,9 @@
     "attempts": 25,
     "retry_interval_ms": 10000
   },
+  "adb_gate": {
+    "server_port": 5037
+  },
   "touch": {
     "sampling": {
       "sigma_ratio_milli": 250,
