@@ -25,7 +25,7 @@ use actingcommand_adb_gate_link::AllowedProgram;
 pub(crate) use actingcommand_adb_gate_link::is_adb;
 use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io;
@@ -142,6 +142,9 @@ pub(crate) struct RunningProcess {
     pub(crate) created_at: u64,
 }
 
+/// The processes that listen, by their ids, each with the ports it listens on.
+pub(crate) type Ports = BTreeMap<u32, BTreeSet<u16>>;
+
 /// What the gate asks the system; the program's is [`SystemMachine`] and a test passes its own.
 /// None of it says who started a process, but that an external step did ([`Self::step_job`]).
 pub(crate) trait Machine: Send + Sync {
@@ -161,6 +164,15 @@ pub(crate) trait Machine: Send + Sync {
     /// adb's list of port forwards, asked of the server on `server_port` now; `None` when it does not
     /// come.
     fn forwards(&self, server_port: u16) -> Option<Vec<u8>>;
+    /// Every process that listens on a TCP port now, at whatever address. The error is the system's
+    /// number.
+    fn listening(&self) -> Result<Ports, u32>;
+    /// The processes whose program goes by adb's own name, those that cannot be opened too; `None` when
+    /// the system does not say.
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>>;
+    /// The command line the process `id` was started with; `None` when it does not run, cannot be opened
+    /// or its command line cannot be read.
+    fn command_line(&self, id: u32) -> Option<String>;
     /// The one spelling of the file at `path`, with every link followed; `None` when it is not there
     /// or cannot be reached.
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
@@ -177,6 +189,8 @@ pub(crate) trait Machine: Send + Sync {
 /// Why a process was not ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotEnded {
+    /// It does not run any more and ended by itself; nothing was done.
+    Gone,
     /// Something it was to be ended for does not hold any more; nothing was done.
     Changed,
     /// The system refused, or the process did not end in time; the system's number.
@@ -528,6 +542,20 @@ impl Machine for SystemMachine {
         loans::forwards(server_port).ok().flatten()
     }
 
+    fn listening(&self) -> Result<Ports, u32> {
+        actingcommand_host_metrics::listening_ports()
+    }
+
+    // A list that cannot be taken is the caller's to tell.
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>> {
+        let named = actingcommand_host_metrics::processes_named("adb.exe").ok()?;
+        Some(named.into_iter().map(|process| process.pid).collect())
+    }
+
+    fn command_line(&self, id: u32) -> Option<String> {
+        actingcommand_host_metrics::process_command_line(id)
+    }
+
     // Both failures are the caller's to tell: the program is then one that could not be told.
     fn resolved(&self, path: &Path) -> Option<PathBuf> {
         fs::canonicalize(path).ok()
@@ -545,7 +573,9 @@ impl Machine for SystemMachine {
 
     fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::Foundation::{
+            ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        };
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
             TerminateProcess, WaitForSingleObject,
@@ -561,7 +591,11 @@ impl Machine for SystemMachine {
             )
         };
         if handle.is_null() {
-            return Err(refused());
+            return Err(match refused() {
+                // As the system says it of an id no process has.
+                NotEnded::Refused(ERROR_INVALID_PARAMETER) => NotEnded::Gone,
+                refused => refused,
+            });
         }
         // SAFETY: the handle was just opened, is valid and has no other owner.
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
@@ -572,7 +606,11 @@ impl Machine for SystemMachine {
         }
         // SAFETY: a live handle opened for it.
         if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
-            return Err(refused());
+            let refused = refused();
+            // The system refuses it of one that has ended too.
+            // SAFETY: a live handle opened for it, and no wait.
+            let ended = unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0;
+            return Err(if ended { NotEnded::Gone } else { refused });
         }
         // SAFETY: a live handle opened for it; the wait has an end.
         match unsafe { WaitForSingleObject(handle.as_raw_handle(), ENDING_MS) } {
@@ -585,8 +623,19 @@ impl Machine for SystemMachine {
 
 #[cfg(test)]
 mod tests {
-    use super::SystemMachine;
+    use super::{Machine, NotEnded, SystemMachine};
     use std::fs::{self, File};
+
+    // A process that ended by itself before it could be held is told apart from one the system does not
+    // let go, and nothing is looked at once more for it. The id is one the system gives no process.
+    #[test]
+    fn a_process_that_is_gone_is_not_one_that_cannot_be_ended() {
+        let never = || -> bool { panic!("there is nothing to look at") };
+        assert_eq!(
+            SystemMachine::default().end(u32::MAX - 3, &never),
+            Err(NotEnded::Gone)
+        );
+    }
 
     // The digest a file was kept with is not another file's: one put in its place, as an update puts
     // it there, is read anew though it has the same length and the same times, which the system itself

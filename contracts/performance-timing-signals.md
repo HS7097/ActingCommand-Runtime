@@ -90,7 +90,8 @@ governance, planning, release control, policy catalog) observe explicitly once
 the gate is dropped. The pipeline maxima therefore appear in the host-level
 `perf.summary`. It has one producer, recorded on the summary interval (60 s) or
 on a material capacity change (see `capacity-admission.md`; at most every 10 s
-unless a volume's capacity state changed), never on every sample; each
+unless a volume's capacity state changed or the disk gate closed or opened),
+never on every sample; each
 recorded summary carries both the monitor context of that moment
 and the capacity admission fact. Its context is `PerformanceContext::unavailable`
 only when counters are disabled or the window holds no data.

@@ -685,6 +685,15 @@ actingcommand_contract::outcome_codes! {
         BackupProjectionMismatch => "backup_projection_mismatch": error / none,
         C4ClientSourceUnsupported => "c4_client_source_unsupported": error / none,
         CandidateRequiresExplicitDisposition => "candidate_requires_explicit_disposition": error / none,
+        /// Error (since 0.12.198; `contracts/capacity-admission.md`, "While the gate is closed").
+        /// The disk capacity gate closed: a volume's free space is below the hard line or cannot be
+        /// read, and no new work is let in until it opens (keys `limit_bytes`, the hard line,
+        /// `capacity_purposes`, `free_bytes`, `count`). Once for each closing, and once by a start
+        /// that finds it closed.
+        CapacityGateClosed => "capacity_gate_closed": error / none,
+        /// Info (since 0.12.198). The gate opened again (keys `elapsed_ms`, how long it was closed,
+        /// and `limit_bytes`, the hard line). Once for each opening.
+        CapacityGateOpened => "capacity_gate_opened": info / none,
         CapacityInstallationPathFailed => "capacity_installation_path_failed": error / none,
         CapacityProjectionPoisoned => "capacity_projection_poisoned": error / none,
         CapacityRecordedFactMissing => "capacity_recorded_fact_missing": error / none,
@@ -1919,8 +1928,17 @@ actingcommand_contract::outcome_codes! {
         /// ended more often than its restart budget allows: every handset is `unwatched` and
         /// unavailable until a person's self-check (keys `device_watch_problem`). Workflow #513
         /// B1-H1: one with `device_label` is the watch that would list that handset, added while
-        /// the Runtime runs: it alone is `unwatched`, and the running watch goes on.
+        /// the Runtime runs: it alone is `unwatched`, and the running watch goes on. Since 0.12.198
+        /// one with `first_list_overdue` is a watch that runs and gave no first list in time: it is
+        /// left running, and its first list ends the wait (`device_watch_recovered`).
         DeviceWatchFailed => "device_watch_failed": error / none,
+        /// Info. Since 0.12.198: the first list of a watch told `first_list_overdue` came after all:
+        /// every handset's link state is read again (keys `device_watch_problem`).
+        DeviceWatchRecovered => "device_watch_recovered": info / none,
+        /// Warning. Since 0.12.198: a list of the watch has more lines than the one before it that
+        /// are no serial, tab and state; they are left out and the others are read (keys `count`,
+        /// the list's such lines).
+        DeviceWatchLinesSkipped => "device_watch_lines_skipped": warning / none,
         /// Warning. The one reconnect of an `offline` handset's transport
         /// (`device_link.offline_action = kick_once`) failed; the Runtime waits for the link as
         /// under `wait` (keys `device_label`; adb's text is the cause).
@@ -4256,7 +4274,8 @@ actingcommand_contract::outcome_locations! {
         /// gate its terminal is committed in (`HostShared::book_run_under_gate`).
         BookRun => "write_run_resource_book",
         /// Workflow #522 BOOK-B2: an instance's book stopped outside a run: at the start, by a
-        /// takeover or by an input no run sent (`HostShared::stop_resource_book`).
+        /// takeover or by an input no run sent (`HostShared::stop_resource_book`); BOOK-B4b-4a: or by a
+        /// run that ended without its terminal.
         Stop => "stop_resource_book",
     }
 }

@@ -554,7 +554,7 @@ gate"). The handset's wake key
 | `ClearKeptFolder` (#375 R5e, planned) | option two | operation (clear kept frames) | actinglab `clear-kept` (moved from the planned actingctl command) | yes |
 | `FactRefreshStatus` (#384 D2-S5, the D2 S5 transition query; register §1.68) | general | read (what the fact refresh waits for, from the transition recorder's memory; nothing read from or written to the ledger) | cli `fact-refresh`; mcp `ac_overview` (block `fact_refresh`) | no |
 | `PerformanceStatus` (#385 P-m; register §1.61 W15) | general | read (the shadow measurement's status, from memory; nothing read from or written to the ledger); #422 W1-8 (register W20, since 0.12.25): `ledger_read_pages {pages, total_ms, longest_ms, last_ms}`, the view pages the ledger's reader pool read since the start and their times, from the ledger's memory, absent without a pool; since 0.12.196 (`runtime-client` 43), only with the optional request member `with_ledger_check` `true` (`false`, its default, is not written): `ledger_check {checked_at_unix_ms? \| unchecked_since_unix_ms?, phase, rows_checked, rows_total, interrupted? {at_unix_ms, by}}`, how far the ledger's background check is, from the ledger's memory; #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): `memory {process?, frame_stores, vision_models, ledger_capture, packages, facts}`, the process's counters and the parts its owners hold (the parts' bytes never above the private bytes; `process` absent, never zero, with `perf_memory_unavailable`), and `vision [{model_ref, kind, requests, inferences, lock_wait_total_us, lock_wait_longest_us, inference_total_us, inference_longest_us}]`, each vision model's lock waits and inference times since the start, both from memory ([performance-control.md](performance-control.md)) | cli `perf-status`; mcp `ac_overview` (block `performance`) | no |
-| `ScheduleExplanation{instance?, candidates}` (#386 SR-6b, MCP-19a; register §1.143, §3 W5) | general | read (the latest evaluation's not-run explanation, from the policy host's memory; nothing read from or written to the ledger) | cli `schedule`; mcp `ac_schedule`, `ac_overview` (`not_running`), `ac_diagnose` (`not_run`) | no |
+| `ScheduleExplanation{instance?, candidates, with_paused_tasks?}` (#386 SR-6b, MCP-19a; register §1.143, §3 W5; `with_paused_tasks`, since 0.12.198, `runtime-client` 45: the answer's `paused_tasks`, every task a pause holds whatever the evaluation said, [policy-suspension.md](policy-suspension.md), "What a client reads") | general | read (the latest evaluation's not-run explanation, from the policy host's memory; nothing read from or written to the ledger) | cli `schedule`; mcp `ac_schedule`, `ac_overview` (`not_running`), `ac_diagnose` (`not_run`) | no |
 | `StartReport` (#421 INST-2; #421 deploy design §4; served since v0.12.19 under `runtime-client` 2, as `ScheduleExplanation` is: only actingctl of the same build sent it; Workflow #429 R-0c, register §1.216: part of `runtime-client` revision 3, as §3 W5 is, since it reads only memory and the console reads its `instructions_dropped`) | general | read (what the Runtime knows about its own start, from memory: the ledger open's eight phases, their sum, the deadline, `slow`, the owner read and the frame index note; the tagged state `load` or `seed`; the recovery's time; the pauses restored and the aliases dropped; the instructions restored (`instructions_restored`, those kept over a changed default included), the keys not restored (`instructions_dropped`: `config_override_dropped` or `config_override_superseded`) and, from v0.12.21 (#421 S2-IF), the keys restored although the default they override changed (`instructions_base_changed`, `config_override_base_changed`; informational, never in `instructions_dropped`; additive, absent when empty); the instances bound; the standard packs registered with their counts; the dispatches admitted per instance since the start; `ready_at_unix_ms` once ready; nothing read from or written to the ledger; success `request_start_report_completed`, a wrong shape `invalid_start_report`). A build before it drops the connection without a receipt; the client reports `runtime_operation_unsupported` and the installer checks from status, the configuration facts and the start log instead | cli: `actingctl install start` and the composite `install update apply … --start` (post-start checks) | no |
 | `QueryRuns{request}` (#422 P32 B-1: the request `QueryRunsRequest` `{instance_id?, since_unix_ms, until_unix_ms?, cursor?, limit, states?, dispatch?, task_prefix?, package_prefix?}` and the result `QueryRunsPage` defined in 0.12.27; Workflow #468 S4b, since 0.12.179, `runtime-client` 32: the operation, answered `RunsQueried{page}`) | general | read (not from an in-memory run summary: the ledger's reader pool reads one page in one read transaction at the point the writer published, a later page at its cursor's snapshot, the run index choosing the runs and each run's own records, folded by the contract's `RunFold`, giving its row; [global-ledger-query.md](global-ledger-query.md) "QueryRuns by the run index". The window's runs newest first by their first listing fact in it, each row a run's brief status, its order sequence, first fact and terminal times, policy task id, `settled` and `opened_in_window`; the page's snapshot; `next` `{snapshot_ledger_position, before_sequence}` while runs are left to examine (a page its read budget ended holds fewer rows and `next`, never an error); and the coverage `{state, from_sequence?}` the page was answered under: `complete`, the index covers the window from its first record through the snapshot and every run of it is listed but the few that contract names; `partial`, the index starts after the window's first record, at `from_sequence`, and only the runs ordered at or after it are listed, the reader listing the earlier ones the old way; `unavailable`, the index is missing, untrusted or does not reach the snapshot, no row and no `from_sequence`, the reader reading the window the old way. Neither `partial` nor `unavailable` is a failure: the Runtime answers the page as the ledger read it. Success `request_query_runs_completed`. A wrong request or cursor is `invalid_query_runs` (runtime-client refuses a wrong request before sending it, `runtime_request_invalid`), a run whose records are no one run's status `ledger_run_inconsistent`, a window that holds more than `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` (245 760) rows of the run index `query_runs_window_too_wide` (counted from the window's first record through the snapshot, so a later `since_unix_ms` or an instance narrows it, not `until_unix_ms`; Workflow #468 S4c: with `task_prefix` or `package_prefix` on an index that starts at 1, only when the index's rows whose key starts with the prefix are past it too), each Denied with the ledger's code and the operation `query_runtime_runs`, as a `QueryEvents` page's refusal is (the ledger's detail, the member, the anomaly or the count, stays in the ledger's error); a read the writer did not answer in time Failed `runtime_unavailable` with the ledger's code; nothing is recorded) | the Lab's `runs`, `diagnose` and `report export` (Workflow #468 S5, since 0.12.181; [global-ledger-query.md](global-ledger-query.md) "The Lab's readers"); on the UI list since that slice (the coordinator's ruling of 12-20), so that the three operations stay whole on the `ui` entry | no |
 | `PoolView{instance_alias, with_book?}` (POOL-VIEW, `runtime-client` 23; answered `PoolViewed{view}`; `with_book`, Workflow #522 BOOK-B5-1, `runtime-client` 39: what the resource book says too; section "The pools of an application") | general | read (one application's pools read at the request from the catalog in force, the fact store and the list readings; records nothing and stores nothing) | ui (on the UI list, its first reader the console's resource bar); the Lab's `pools` (actinglab, mcp `ac_pools`) | no |
@@ -1538,9 +1538,9 @@ connection's IO timeout, as its other long requests do. A receipt that does not 
 
 Workflow #392 (since 0.12.137; `runtime-client` revision 22; the coordinator's rulings of 12-05;
 [display-adapter.md](display-adapter.md) section 11): `DisplayRuleView {instance_alias, game,
-frame_width, frame_height, base_width?, base_height?, rotation?}`, a general read on the `ui` list
-(its first reader the console) that records nothing and touches no device, answers
-`DisplayRuleViewed {view}`: `{rule_source, map_kind?, unresolved?}`.
+frame_width, frame_height, base_width?, base_height?, rotation?, frame_id?}`, a general read on the
+`ui` list (its first reader the console) that records nothing and touches no device, answers
+`DisplayRuleViewed {view}`: `{rule_source, map_kind?, unresolved?, frame_rotation?}`.
 
 - **What the caller gives.** `game` is the game of the package the caller asks about, and
   `base_width` x `base_height` that package's coordinate space when the caller knows it: both or
@@ -1635,13 +1635,26 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
   Here `rotation` counts on every instance: not stated, it matches only a factor measured on a
   source that records no rotation. The read opens the game root's calibration and the feature
   package of the instance's server; it measures nothing and records nothing.
+- **The rotation of an observed frame** (since 0.12.198, `runtime-client` 45). A frame the Runtime
+  answers a client has its size and no rotation, so a client that wants a frame of its own judged
+  names it: `frame_id`, the `frame_id` of the observation's artifact, in place of `rotation` (with
+  both the request is `invalid_arguments`). The Runtime takes the rotation that frame's capture
+  recorded, not the display's rotation at the request, and answers as if it had been stated;
+  `frame_rotation` says it, in the shape of `rotation` (`not_provided_by_source` when the frame's
+  source records none). It holds the rotations of the latest 64 observed frames of each instance, in
+  memory only: of a frame let go or observed before the start, of another instance or another size
+  than the one asked, or of a frame that is a part of its display, `frame_rotation` is absent and the
+  rotation is unknown, answered as when it is not stated. So an answer never rests on a rotation the
+  frame did not record. A request without `frame_id` is answered as under revision 44, without the
+  member.
 - **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
   `display-layout.json` that cannot be read or is not one refuses the read with the root's code
   (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
   is no identifier is `invalid_arguments`, and a size with a side of 0, a base with one side or a
   base with a side of 0 `invalid_frame_dimensions`, each before anything is read; a `rotation` of
-  the closed form is never refused (an unknown one is answered, above). A client sends it only to a
-  Runtime whose manifest declares `runtime-client` 22 or later.
+  the closed form is never refused (an unknown one is answered, above) but beside a `frame_id`. A
+  client sends it only to a Runtime whose manifest declares `runtime-client` 22 or later, and
+  `frame_id` only to one that declares 45 or later: an earlier one cannot decode the request.
 
 ### The pools of an application
 
@@ -1732,8 +1745,10 @@ is asked for the book.
   - `stopped_by` is a closed list. A row's own end, by its word (`end_reason`): `run_unbooked`,
     `underflow`, `max_runs`, `takeover`, `outside_input`, `restart`, `turns_uncounted` (Workflow #522
     BOOK-B4b-1). Else what keeps a row that did not end from being taken as it stands:
-    `book_unwritten` (a write of the book failed and the key was not read since), `book_unreadable` (the stored book could not be read, so which runs it had
-    booked is not known), `switched_off` (the switch was turned off and the key, booked before, was
+    `book_unwritten` (a write of the book failed and the key was not read since; Workflow #522
+    BOOK-B4b-4a, since 0.12.198: or a run ended whose end was to stop the row and is not written, the
+    switch being off then or the run ended by a panic), `book_unreadable` (the stored book could not be
+    read, so which runs it had booked is not known), `switched_off` (the switch was turned off and the key, booked before, was
     not read since) and `past_capacity` (the booked amount is past the constant capacity of a pool
     read from the key). A row that ended says its own end, whatever else holds. There is no `drift`:
     such a row rests on the reading that did not match it, and that reading is read as it is.

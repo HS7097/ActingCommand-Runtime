@@ -2790,6 +2790,44 @@
       "common_causes": "The operating system failed to return the executable path, or the path had no parent directory.",
       "handling": "Check the executable location and access from the service account. Restore a resolvable installation path and verify capacity preflight on restart."
     },
+    "capacity_gate_closed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "limit_bytes": "required",
+        "capacity_purposes": "optional",
+        "free_bytes": "optional",
+        "count": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The disk capacity gate closed: the free space of a volume the Runtime writes to fell below the hard line, or cannot be read. Result: no new work is let in on any application until it opens. Due tasks wait and are not dispatched, a run, a lease or a capture a client asks for is refused capacity_admission_refused; the Runtime does not stop, and work under way goes on as far as its own writes are let in. limit_bytes is the hard line (capacity_thresholds.hard_bytes), capacity_purposes what the volume is used for, free_bytes its free space, absent when it cannot be read, and count how many volumes keep the gate closed; of several, the one with the least free space is named. One runtime.failed record and one ERROR line of the daemon's log for each closing, and once more by a start that finds the gate closed; none while it stays closed (contracts/capacity-admission.md, \"While the gate is closed\").",
+      "common_causes": "The disk is full, or capacity_thresholds.hard_bytes was set above the space that is free. Caused by capacity_sample_unavailable, the volume did not answer: a disk that was taken away or an access that was refused.",
+      "handling": "Operation: free space on that volume until more than limit_bytes is free, or lower capacity_thresholds.hard_bytes, or clear it when an instruction set it. Nothing else has to be done: the next sample opens the gate, capacity_gate_opened says so, and the waiting tasks are dispatched. A start is refused while the space is below the configuration file's own line, so free the space before a restart."
+    },
+    "capacity_gate_opened": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "elapsed_ms": "required",
+        "limit_bytes": "required",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The disk capacity gate opened again: every volume the Runtime writes to has at least limit_bytes free, the hard line. Result: new work is let in, and the next policy evaluation dispatches the tasks that waited. elapsed_ms is how long the gate was closed, counted from its capacity_gate_closed by this start of the Runtime. One runtime.failed record and one INFO line of the daemon's log for each opening (contracts/capacity-admission.md, \"While the gate is closed\").",
+      "common_causes": "Space was freed on the volume, or capacity_thresholds.hard_bytes was lowered or cleared.",
+      "handling": "Nothing has to be done. When it closes and opens again and again, the free space stands at the hard line: free more."
+    },
     "capacity_projection_poisoned": {
       "category": "error",
       "ladder_class": "none",
@@ -22981,7 +23019,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A handset link hold interrupted work. A qualifying task failure carries the original backend or capture error as its cause. Since 0.12.197 a task failure qualifies only while the link watch sees the handset at a state other than device, not while the handset is unwatched, and a failure of the run's display map or task geometry never does.",
+      "description": "A handset link hold interrupted work. A qualifying task failure carries the original backend or capture error as its cause. Since 0.12.197 a task failure qualifies only while the link watch sees the handset at a state other than device, not while the handset is unwatched, and a failure of the run's display map or task geometry never does. Since 0.12.198 neither does an end the run's own navigation or its handling of a page or dialog decided.",
       "common_causes": "The handset was no longer linked when the host checked a failing operation or recovery guard. A recovery guard also stops on a handset that is unwatched.",
       "handling": "Check device_link_state and the linked failure when available. Verify reconnection and actual task state before any further input; do not replay the failed action blindly."
     },
@@ -23067,9 +23105,41 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A device watch operation failed. With device_watch_problem and no device_label the watch itself failed: every watched handset is unwatched and unavailable. With device_label only that handset is, and the running watch goes on. While the host runs, an old watch whose stop is not confirmed or a reader that cannot start halts it.",
-      "common_causes": "The watch or reader could not start or stop, or the watch failed while monitoring or refreshing the device list. With device_watch_problem protocol_invalid, adb track-devices wrote an output the watch cannot read: until 0.12.196 that was every output of a Windows adb, which writes a carriage return before each newline and leaves it out of the frame's length; since 0.12.197 the watch reads that, so it is another adb's own format.",
-      "handling": "Check device_watch_problem, device_label and any linked cause when present. After fixing the cause, run a self-check of the named handset, or of any watched handset when none is named; the host then tries the watch again. If host_halted is true, verify the replacement reader and fresh handset observations after restart before allowing work."
+      "description": "A device watch operation failed. With device_watch_problem and no device_label the watch itself failed: every watched handset is unwatched and unavailable. With device_label only that handset is, and the running watch goes on. Since 0.12.198 device_watch_problem first_list_overdue is a watch that runs and has not given its first device list in time: it is left running, and the list ends the wait when it comes (device_watch_recovered). While the host runs, an old watch whose stop is not confirmed or a reader that cannot start halts it.",
+      "common_causes": "The watch or reader could not start or stop, or the watch failed while monitoring or refreshing the device list. With device_watch_problem protocol_invalid, adb track-devices wrote an output the watch cannot read: until 0.12.196 that was every output of a Windows adb, which writes a carriage return before each newline and leaves it out of the frame's length; since 0.12.197 the watch reads that, so it is another adb's own format. With first_list_overdue, the adb server did not answer adb track-devices, or its answer has another length than it says.",
+      "handling": "Check device_watch_problem, device_label and any linked cause when present. After fixing the cause, run a self-check of the named handset, or of any watched handset when none is named; the host then tries the watch again. After first_list_overdue look for device_watch_recovered first: with it nothing is left to do. If host_halted is true, verify the replacement reader and fresh handset observations after restart before allowing work."
+    },
+    "device_watch_recovered": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "device_watch_problem": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The first device list of a link watch told as device_watch_failed with first_list_overdue came after all. The link of every watched handset is read again: one at device is prepared after its settle wait (device_link_restored when that passed), another waits by its own state.",
+      "common_causes": "The adb server was busy or starting when the watch asked it for its devices.",
+      "handling": "Nothing to do for the watch. Check the device.link of each handset, and why the adb server took so long if it happens again."
+    },
+    "device_watch_lines_skipped": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "count": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "A device list of the link watch has count lines that are no serial, tab and state, more than the list before it. They are left out and the other lines are read; no handset's link changes for them. What the lines say is not recorded, for they may hold a serial.",
+      "common_causes": "A device whose serial holds a tab or a line break, or one adb lists in another form.",
+      "handling": "Nothing to do while every watched handset shows its link. If one shows absent though it is connected, compare its line in adb devices with its bound serial."
     },
     "device_link_reconnect_failed": {
       "category": "warning",

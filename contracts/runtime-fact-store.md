@@ -459,7 +459,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `string`, a bound handset only: the state of its wired device link as the
   `adb track-devices` watch reports it (`device`, `absent`, `offline`,
   `unauthorized`, `no_permissions`, `other`) or `unwatched` while the watch is
-  failed. Recorded only when it changes, with source `runtime`. A handset back at
+  failed or (since 0.12.198) its first list is overdue. Recorded only when it
+  changes, with source `runtime`. A handset back at
   `device` gets its connection preparation on a self-check claim after
   `device_link.settle_ms` (a new trigger of the preparation phase, cause: the
   link was restored).
@@ -889,7 +890,17 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `began_at_unix_ms`, and since then `refused_programs` and `refused_requests` with
   `last_refused_at_unix_ms`, `counts_incomplete` (boolean: whether the gate judged requests its full table
   of a thousand rows has no row for, so that the two may be more than they say), and `closed_servers` with
-  `last_closed_at_unix_ms` (the times absent where there was none).
+  `last_closed_at_unix_ms` (the times absent where there was none). Since 0.12.198 also `left_servers`:
+  how many adb servers, or what may be one, of other programs stand on other ports than adb's own that the
+  gate did not end, and of one of them, one that is another program's for sure first,
+  `left_server_trouble` (why, a word of `adb_gate_trouble`), `left_server_program` (its full path) and
+  `left_server_port`, each absent where it is not known. Also since 0.12.198, only where there is one: of
+  the program whose adb server the gate ended last on another port than adb's own,
+  `closed_elsewhere_program` (the full path of its adb), `closed_elsewhere_servers` (how many of that
+  program's it ended there since it began), `closed_elsewhere_port` and `closed_elsewhere_at_unix_ms` (the
+  last one's); and `protected_elsewhere`, how many servers of the protected adb run on other ports than the
+  configured one, which nothing ends, with `protected_elsewhere_port` and `protected_elsewhere_process_id`
+  of one of them.
 
   *Each further row, 20 at most, only while the gate answers*: a program it refused since it began and
   the reason, the last one refused first; past 20 the one refused longest ago is left out. `program` (its
@@ -905,11 +916,12 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the `forensic` profile alone. The rows are for this machine: a path has the user's folder name in it, so
   they are copied into no report, issue or document.
 
-  Recorded when the first row changes or a program is among the others that was in none of them since the
-  gate began; `refused_requests`, the times and the order alone do not count as a change and are as old as
-  the record, an hour at most while programs go on being refused. A gate that does not answer is recorded
-  once that lasted half a minute. Its family is observed anew by every start (`tag.reobserve_prefixes`),
-  so it is never tagged.
+  Recorded when the first row changes, a program is among the others that was in none of them since the
+  gate began or an `adb_gate_server_closed` was recorded; `refused_requests`, `closed_servers`, the
+  `closed_elsewhere_` members, the times and the order alone do not count as a change and are as old as
+  the record, an hour at most while programs go on being refused or their servers ended. A gate that does
+  not answer is recorded once that lasted half a minute. Its family is observed anew by every start
+  (`tag.reobserve_prefixes`), so it is never tagged.
 - `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
   coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
   `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source

@@ -9,7 +9,10 @@
 //! - `--mode`: `enforce`, `observe` or `off`; without it the mode of the gate whose place this one
 //!   takes, else `enforce`;
 //! - `--allow <sha256>=<path>`, as often as needed: a program that speaks to the adb server itself
-//!   and passes too. An adb is none: only the protected one passes.
+//!   and passes too. An adb is none: only the protected one passes;
+//! - `--look-below` (since 0.12.198): the folder below which alone the gate looks for other programs' adb
+//!   servers on other ports (`elsewhere.rs`). Without it the gate on adb's own port looks on the whole
+//!   machine, and one on any other port nowhere. Nobody but a test, whose gate is on another port, gives it.
 //!
 //! Or, alone, `--leave` with the port of a gate that stands: that one ends and starts no adb server any
 //! more, and this program stands nowhere.
@@ -35,6 +38,7 @@ pub(crate) struct Settings {
     pub(crate) server_port: u16,
     pub(crate) mode: Option<Mode>,
     pub(crate) known: Known,
+    pub(crate) look_below: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,18 +78,20 @@ impl fmt::Display for ArgumentError {
 
 const LEAVE: &str = "--leave";
 
-const OPTIONS: [&str; 6] = [
+const OPTIONS: [&str; 7] = [
     "--port",
     "--server-port",
     "--protected-adb",
     "--protected-sha256",
     "--mode",
+    "--look-below",
     "--allow",
 ];
 
 pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told, ArgumentError> {
     let (mut port, mut server_port, mut mode) = (None, None, None);
     let (mut adb, mut digest, mut listed) = (None, None, Vec::new());
+    let mut look_below = None;
     let mut first = true;
     while let Some(option) = arguments.next() {
         let option = option.to_string_lossy().into_owned();
@@ -113,6 +119,7 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
             "--protected-adb" => take(&mut adb, full_path(&value)),
             "--protected-sha256" => take(&mut digest, Digest::read(&value)),
             "--mode" => take(&mut mode, Mode::named(&value)),
+            "--look-below" => take(&mut look_below, full_path(&value)),
             _ => listed_program(&value).map(|program| listed.push(program)),
         }
         .map_err(wrong)?;
@@ -140,6 +147,7 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
             },
             listed,
         ),
+        look_below,
     }))
 }
 

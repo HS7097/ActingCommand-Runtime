@@ -1852,9 +1852,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A storage capacity decision did not permit the requested work.",
-      "common_causes": "Admission or a subsequent capacity check refused the requested allocation under the active pressure policy.",
-      "handling": "Inspect the capacity decision and effective storage limits. Do not bypass admission or discard referenced files."
+      "description": "A storage capacity decision did not permit the requested work. With operation evaluate_policy_cycle (since 0.12.198) a due task waits for the disk capacity gate; nothing was dispatched or refused for it.",
+      "common_causes": "Admission or a subsequent capacity check refused the requested allocation under the active pressure policy. The free space is below capacity_thresholds.hard_bytes, or the last sample could not read it.",
+      "handling": "Inspect the capacity decision and effective storage limits. Do not bypass admission or discard referenced files. A waiting task is dispatched by the evaluation that follows the first sample with enough free space."
     },
     "capacity_owner_missing": {
       "category": "error",

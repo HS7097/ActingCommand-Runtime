@@ -289,7 +289,9 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
                 capture_backend: Some(frame.backend_name.as_str().to_string()),
                 freshness: Some(OpaqueJson::from_serializable(&captured.freshness)?),
             },
-            &mut super::record_display::judge_recorded_display,
+            &mut |question: &DisplayQuestion| {
+                super::record_display::judge_recorded_display(question, None)
+            },
         )?;
         data["record"] = serde_json::to_value(attached)
             .map_err(|error| CliError::usage(format!("failed to encode the record: {error}")))?;
@@ -1357,6 +1359,7 @@ fn run_recorded_touch(
     let mut frames = PressFrames {
         endpoint: &endpoint,
         origin: Instant::now(),
+        latest: None,
     };
     let mut sent = None;
     // #463 S1-9: the press's input proxy, none until its first input connects it.
@@ -1741,10 +1744,12 @@ fn encoded<T: serde::Serialize>(value: &T, failures: &mut Vec<String>) -> Option
 /// device configuration); fix round 2: with the reference of the frame the Runtime committed for
 /// its observation, which the press is sent with. #463 S1-2: the clock's readings are the time
 /// since `origin`, the command's start of the recording's work (a monotonic clock, as `wait` sleeps
-/// on it).
+/// on it). Since 0.12.198 `latest` is the frame of the latest capture, the one a judgement of the
+/// display is about.
 struct PressFrames<'a> {
     endpoint: &'a runtime_capture_backend::RuntimeCaptureEndpoint,
     origin: Instant,
+    latest: Option<InputFrameReference>,
 }
 
 impl RecordFramePorts for PressFrames<'_> {
@@ -1757,13 +1762,18 @@ impl RecordFramePorts for PressFrames<'_> {
     }
 
     fn capture(&mut self) -> CliOutcome<CapturedFrame> {
-        runtime_captured_frame(self.endpoint)
+        let captured = runtime_captured_frame(self.endpoint)?;
+        self.latest = captured.input_frame;
+        Ok(captured)
     }
 
     /// The owner's direction of 12-20: the Runtime asked, on a connection of its own, how it maps
     /// the recording's first frame of a display that is a pure scale of its base.
     fn judge_display(&mut self, question: &DisplayQuestion) -> CliOutcome<()> {
-        super::record_display::judge_recorded_display(question)
+        super::record_display::judge_recorded_display(
+            question,
+            self.latest.map(|frame| frame.frame_id),
+        )
     }
 }
 

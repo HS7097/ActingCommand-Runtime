@@ -323,6 +323,167 @@ fn rd2_t8_the_watch_restarts_by_its_backoff_until_the_window_s_limit() {
     );
 }
 
+const OVERDUE: WatchAction = WatchAction::Failed {
+    problem: DeviceWatchProblem::FirstListOverdue,
+};
+
+// Since 0.12.198: an opened watch gives no list. Nothing is told before its time; at its time it is
+// told once as a failed watch and every handset waits `unwatched`. Its first list, whenever it comes,
+// is the watch's recovery, told once: a handset at `device` is prepared after the settle wait, one
+// that is gone waits as gone, and a step to `unwatched` still under way then no longer stands. A first
+// list in time is awaited no more.
+#[test]
+fn rd2_t8_a_first_list_that_does_not_come_is_told_once_until_it_comes() {
+    let config = config(3_000, OfflineAction::Wait);
+    for due_ms in [500, 12_000] {
+        let (a, b) = (instance(), instance());
+        let mut machine = LinkMachine::new([(a, ALIAS_A.to_owned()), (b, ALIAS_B.to_owned())]);
+        machine.watch_opened();
+        machine.await_first_list(due_ms);
+        assert_eq!(
+            machine.on_tick(due_ms - 1, &config),
+            LinkActions::default(),
+            "due {due_ms}: not before its time"
+        );
+        let unwatched = |instance_id| LinkAction::Waiting {
+            instance_id,
+            state: DeviceLinkState::Unwatched,
+        };
+        assert_eq!(
+            machine.on_tick(due_ms, &config),
+            LinkActions {
+                watch: Some(OVERDUE),
+                links: vec![unwatched(a.min(b)), unwatched(a.max(b))],
+            },
+            "due {due_ms}"
+        );
+        for handset in [a, b] {
+            assert_eq!(machine.hold(handset), Some(DeviceLinkState::Unwatched));
+            assert_eq!(
+                machine.alias_for(handset, &unwatched(handset)),
+                machine.alias(handset)
+            );
+        }
+        let later = due_ms + 3_600_000;
+        assert_eq!(
+            machine.on_tick(later, &config),
+            LinkActions::default(),
+            "due {due_ms}: told once"
+        );
+
+        let first = links(&[
+            (ALIAS_A, DeviceLinkState::Device),
+            (ALIAS_B, DeviceLinkState::Absent),
+        ]);
+        let listed = machine.on_links(later, &config, &first, &BTreeSet::from([a, b]));
+        assert_eq!(listed.watch, Some(WatchAction::Recovered), "due {due_ms}");
+        assert_eq!(listed.links.len(), 2, "{listed:?}");
+        for step in [
+            LinkAction::LinkState {
+                instance_id: a,
+                state: DeviceLinkState::Device,
+            },
+            LinkAction::Waiting {
+                instance_id: b,
+                state: DeviceLinkState::Absent,
+            },
+        ] {
+            assert!(listed.links.contains(&step), "{step:?} in {listed:?}");
+        }
+        for handset in [a, b] {
+            assert_eq!(machine.alias_for(handset, &unwatched(handset)), None);
+        }
+        assert_eq!(machine.hold(a), None);
+        assert_eq!(machine.hold(b), Some(DeviceLinkState::Absent));
+        assert_eq!(
+            machine.on_links(later + 1, &config, &first, &BTreeSet::new()),
+            LinkActions::default(),
+            "due {due_ms}: a list as any other"
+        );
+        assert_eq!(
+            machine.on_tick(later + 3_000, &config).links,
+            [LinkAction::Prepare { instance_id: a }]
+        );
+        assert_eq!(
+            machine.on_prepared(later + 3_001, &config, a, true).links,
+            [LinkAction::Restored { instance_id: a }]
+        );
+    }
+
+    let handset = instance();
+    let mut machine = LinkMachine::new([(handset, ALIAS_A.to_owned())]);
+    machine.watch_opened();
+    machine.await_first_list(12_000);
+    let in_time = machine.on_links(
+        11_999,
+        &config,
+        &links(&[(ALIAS_A, DeviceLinkState::Device)]),
+        &BTreeSet::from([handset]),
+    );
+    assert_eq!(in_time.watch, None);
+    assert_eq!(machine.on_tick(3_600_000, &config), LinkActions::default());
+}
+
+// Since 0.12.198: a watch told `first_list_overdue` that then ends is started again by the restarts'
+// budget as any watch, and the new one has its own time. A person's self-check meanwhile starts
+// another at the next tick, as after a failure; when that one's first list is overdue too, the
+// handset, which the self-check's preparation may have made available, waits `unwatched` again.
+#[test]
+fn rd2_t8_an_overdue_watch_is_started_again_by_its_end_or_a_persons_self_check() {
+    let config = config(3_000, OfflineAction::Wait);
+    let handset = instance();
+    let mut machine = LinkMachine::new([(handset, ALIAS_A.to_owned())]);
+    machine.watch_opened();
+    machine.await_first_list(100);
+    assert_eq!(machine.on_tick(100, &config).watch, Some(OVERDUE));
+
+    assert_eq!(
+        machine.on_watch_ended(200, &config, DeviceWatchProblem::Exited),
+        LinkActions::default()
+    );
+    assert_eq!(machine.hold(handset), Some(DeviceLinkState::Unwatched));
+    let restart_ms = 200 + config.restart_backoff_ms(0);
+    assert_eq!(
+        machine.on_tick(restart_ms, &config).watch,
+        Some(WatchAction::Restart {
+            problem: DeviceWatchProblem::Exited
+        })
+    );
+    machine.watch_opened();
+    machine.await_first_list(restart_ms + 100);
+    assert_eq!(
+        machine.on_tick(restart_ms + 100, &config),
+        LinkActions {
+            watch: Some(OVERDUE),
+            links: Vec::new(),
+        },
+        "the handset waits already"
+    );
+
+    let checked_ms = restart_ms + 200;
+    machine.rewatch(checked_ms);
+    assert_eq!(machine.hold(handset), None);
+    assert_eq!(
+        machine.on_tick(checked_ms, &config).watch,
+        Some(WatchAction::Restart {
+            problem: DeviceWatchProblem::RestartBudgetSpent
+        })
+    );
+    machine.watch_opened();
+    machine.await_first_list(checked_ms + 100);
+    assert_eq!(
+        machine.on_tick(checked_ms + 100, &config),
+        LinkActions {
+            watch: Some(OVERDUE),
+            links: vec![LinkAction::Waiting {
+                instance_id: handset,
+                state: DeviceLinkState::Unwatched
+            }],
+        }
+    );
+    assert_eq!(machine.hold(handset), Some(DeviceLinkState::Unwatched));
+}
+
 #[test]
 fn rd2_t10_a_failed_preparation_is_tried_again_after_each_retry_wait_until_they_are_used() {
     for retries in [vec![5_000, 15_000, 60_000], vec![1_000]] {
@@ -593,6 +754,16 @@ fn rd2_t4_a_lost_link_explains_the_devices_failures_and_none_of_the_display() {
         (
             "the run's own account",
             task_geometry_error(HostCode::ContainedTaskGeometryInputPrerequisiteMissing),
+        ),
+        // Since 0.12.198.
+        (
+            "a verdict of the run itself",
+            RuntimeHostError::request(
+                HostCode::CapturePressurePauseStopped,
+                HostLocation::AdmitContainedTaskCapture,
+                RuntimeErrorCode::CaptureFailed,
+            )
+            .into_run_verdict(),
         ),
     ] {
         assert!(!lost_link_explains(&error), "{case}: {error:?}");

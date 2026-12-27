@@ -36,8 +36,8 @@ prepared or business admitted. So a pair set by instruction does not carry a sta
 the free space is below the file's `hard_bytes`, a lower one set by instruction keeps the
 running Runtime working and its next start is refused all the same. Change the file too
 when the new line is to last. A `hard_bytes` set above the free space stops no Runtime and
-refuses its new work, with records at every policy evaluation, until it is lowered or
-cleared ([runtime-config.md](runtime-config.md), "Keys a start read once").
+closes the gate to new work until it is lowered or cleared ("While the gate is closed" below;
+[runtime-config.md](runtime-config.md), "Keys a start read once").
 
 Capacity is sampled every interval, but a sample is recorded only through the
 single `perf.summary` producer. A summary is due when none has been recorded yet
@@ -48,7 +48,8 @@ purpose set) appeared or disappeared, a volume's state changed, its available
 bytes went to or from unknown, or they moved by at least 5 % of the recorded
 value or by at least 1 GiB. A material-change summary is recorded at most every
 10 seconds after the last recorded summary (not configurable) unless a volume's
-state changed, which bypasses that floor. The recorded summary carries the host
+state changed or (since 0.12.198) the sample closes or opens the gate, which bypass
+that floor. The recorded summary carries the host
 performance context of that moment (unavailable only when counters are disabled
 or its window holds no data), the latest capacity sample and the ledger commit
 window.
@@ -84,6 +85,46 @@ Known new Artifact bytes require `free >= hard + bytes`, using checked addition.
 All relevant volumes must pass, including the actual target of a future shard or
 staging file. Capacity refusal is nonfatal for this attempted admission; it says
 nothing about earlier device inputs or already committed effects.
+
+**While the gate is closed** (since 0.12.198): the last capacity sample holds a volume with
+`free < hard` or one whose free space is unknown, or no sample is recorded. The policy
+evaluation reads that as it starts and dispatches nothing. Every candidate waits with
+`capacity_admission_refused` (`operation` `evaluate_policy_cycle`), with no wake of its own
+and no dispatch intent ([scheduling-blackout.md](scheduling-blackout.md), "Order of the
+deferrals", position 2a); the schedule explanation shows it as the task's `why`. So however
+long it lasts, what the evaluations record of it does not grow with their number: before, each
+one dispatched a due task of every application and had it refused, three records at least
+each time. What they still write is bounded. A clock slot whose grace passes meanwhile, or
+which its next slot supersedes, is recorded once as ever (`clock_slot_expired`,
+`clock_slot_superseded`). An instance with no dispatch in an evaluation records its
+reservations for the facts it does not know (`planning_fact_unknown`, of severity info), one
+for a new snapshot of its facts until its activity window's quota is used, as under a pause:
+before, its refused dispatch stood in their place. No task due or coming due sets a wake for
+an instance already asleep. A wake that is planned stays and comes at its time, whether it
+was planned before the closing or when an instance went to rest during it: the emulator
+starts, the startup package is refused once, and the instance stays awake with its due work
+until the gate opens; so does an emulator that memory relief stops meanwhile, asked to start
+again at the next check. Neither is new in 0.12.198.
+The sample that closes the gate and the one that opens it are each one `perf.summary`,
+recorded at once and waking the policy driver, so the next evaluation after the opening
+dispatches as usual; while the gate stays closed the summaries of the interval go on as ever.
+A `perf.summary` is of severity info whatever its volumes hold, and the pressure's start
+(`perf.pressure_started`, once below `soft_bytes`) a warning, so the closing says itself what
+it is: one `runtime.failed` with system links whose outcome is the error
+`capacity_gate_closed` (`capacity_purposes`, what the volume is used for; `free_bytes`;
+`limit_bytes`, the hard line; `count`, how many volumes close it), and before it the line
+`ERROR actingd: capacity_gate_closed …` of the daemon's log. The opening is one of the info
+`capacity_gate_opened` (`elapsed_ms`, how long it was closed; `limit_bytes`), told the same
+way. Each is told once: with changed thresholds before their request is answered, otherwise
+at the performance tick that finds it or the next one. Nothing repeats it while the gate
+stays closed; only a volume that cannot be read has the monitor's own records of its failed
+samples beside it (below). A start begins with an open gate: one whose thresholds in effect
+close it says so once more, and `elapsed_ms` counts from there; one that the file's pair
+refuses does not run and says that instead. The
+evaluation judges neither the sample's age nor its volumes' bindings; the admission does, by
+the rules above, and still refuses a dispatch that the closing met between its evaluation and
+its admission. What a client asks for is answered as before: a run, a lease or a capture is
+refused `capacity_admission_refused` at once, with its records.
 
 The performance owner records first sampling failure, escalation on the third
 consecutive failure, and recovery through existing monitor events. Low-space

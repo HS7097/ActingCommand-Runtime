@@ -90,6 +90,7 @@ fn read(
     let request = client.request(RuntimeOperation::ScheduleExplanation {
         instance: instance.map(str::to_owned),
         candidates,
+        with_paused_tasks: false,
     });
     let receipt = client.send(&request);
     assert_eq!(
@@ -156,6 +157,7 @@ fn empty() -> RuntimeScheduleExplanation {
         evaluated_at_unix_ms: None,
         catalog_hash: None,
         instances: Vec::new(),
+        paused_tasks: None,
     }
 }
 
@@ -376,6 +378,7 @@ fn mcp19a_the_read_is_memory_only_and_refuses_an_unknown_alias() {
     let request = client.request(RuntimeOperation::ScheduleExplanation {
         instance: Some(POLICY_INSTANCE_ALIAS.to_owned()),
         candidates: true,
+        with_paused_tasks: false,
     });
     let receipt = client.send(&request);
     assert_eq!(
@@ -407,6 +410,7 @@ fn mcp19a_the_read_is_memory_only_and_refuses_an_unknown_alias() {
     let unknown = client.send(&client.request(RuntimeOperation::ScheduleExplanation {
         instance: Some("neutral.missing".to_owned()),
         candidates: true,
+        with_paused_tasks: false,
     }));
     assert_eq!(unknown.state(), RuntimeReceiptState::Denied, "{unknown:?}");
     assert!(
@@ -524,6 +528,7 @@ fn mcp19a_a_reply_past_one_frame_is_refused() {
     let refused = client.send(&client.request(RuntimeOperation::ScheduleExplanation {
         instance: None,
         candidates: true,
+        with_paused_tasks: false,
     }));
     assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
     assert!(
@@ -535,6 +540,7 @@ fn mcp19a_a_reply_past_one_frame_is_refused() {
     let without = client.send(&client.request(RuntimeOperation::ScheduleExplanation {
         instance: None,
         candidates: false,
+        with_paused_tasks: false,
     }));
     assert_eq!(
         without.state(),

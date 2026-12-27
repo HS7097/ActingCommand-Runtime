@@ -2852,6 +2852,7 @@ mod tests {
                 candidates: Vec::new(),
                 candidates_total: 0,
             }],
+            paused_tasks: None,
         };
 
         let mut answered = rows();

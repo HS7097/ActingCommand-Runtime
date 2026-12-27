@@ -20,6 +20,7 @@
 // - C-6: a catalog-mode configuration answers as before: check-config reads its configured
 //   catalog, not the game root's `schedule.json`, and `suspended` reads that catalog.
 
+use super::schedule_fixture::{bundle, rule, schedule, write_json};
 use super::*;
 use actingcommand_contract::{
     IdentifierIssuer, IrreversiblePackages, StandardPackRootBytes, read_standard_pack_root,
@@ -35,10 +36,6 @@ use std::fs;
 use std::io::{Cursor, Write};
 use zip::ZipWriter;
 use zip::write::FileOptions;
-
-#[path = "../../../tests/support/standard_pack_schedule.rs"]
-mod schedule_fixture;
-use schedule_fixture::{bundle, rule, schedule, write_json};
 
 const GAME: &str = "fixture-game-a";
 const SERVER: &str = "fixture-server-a";

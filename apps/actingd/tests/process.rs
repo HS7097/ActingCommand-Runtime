@@ -6,7 +6,7 @@ use actingcommand_contract::{
     PolicyExecutionOutcome, PolicyFailureClass, PolicyFailureDisposition, PolicyPayload,
     ProjectInterfaceRequest, ProjectedArtifactReference, ProjectionPayload, ProjectionProfile,
     RUNTIME_INFO_FILE, RuntimeErrorCode, RuntimeEventQueryPageRequest, RuntimeInfo,
-    RuntimeReceiptState, RuntimeResult, TaskPayload,
+    RuntimeReceiptState, RuntimeResult, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_device::{
     CaptureBackend, CaptureBackendName, DeviceError, DeviceResult, Frame, InputBackend, PixelFormat,
@@ -15,9 +15,9 @@ use actingcommand_policy::{
     CatalogDocumentSource, CatalogSources, CohortBudgets, Comparison, EvaluationFacts,
     EvaluationResources, EvaluationTime, FactValue, ForwardProjectionConfig, HostResourceSnapshot,
     InstanceSnapshot, LoadProfile, MaintenanceDisposition, MaintenanceTrendPolicy, MetricRef,
-    OutlierMetric, OutlierPolicy, PoolValueSnapshot, PredicateSpec, ScopeSelector, StrategicBand,
-    StrategicEvidencePointer, StrategicGoal, StrategicInstanceAssessment, StrategicReport,
-    StrategicTemplate,
+    OutlierMetric, OutlierPolicy, PoolValueSnapshot, PredicateSpec, STANDARD_PACK_OPERATION_ID,
+    STANDARD_PACKS_CATALOG_ID, ScopeSelector, StrategicBand, StrategicEvidencePointer,
+    StrategicGoal, StrategicInstanceAssessment, StrategicReport, StrategicTemplate,
 };
 use actingcommand_runtime_client::{
     PredictiveMaintenanceRequest, RuntimeClient, RuntimeClientConfig,
@@ -38,6 +38,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use zip::{ZipArchive, ZipWriter, write::FileOptions};
 
+/// The shared standard-pack game root fixtures: rules, a `schedule.json`, a bundle and a package
+/// that runs.
+#[path = "../../../tests/support/standard_pack_schedule.rs"]
+mod schedule_fixture;
+use schedule_fixture::{
+    bundle, pool, producing, rule, schedule_with_pools, write_json, write_route_package,
+};
+
+/// The game and the server the packages of these tests declare. A composed configuration
+/// (`write_composed_config`) binds the instance to them, and its game root is this game's.
+const GAME: &str = "neutral";
+const SERVER: &str = "test";
+/// The composed rules' packages that are assembled ones, each a file of the game root.
+const OBSERVE_PACKAGE: &str = "fixture.observe.zip";
+const FOLLOWUP_PACKAGE: &str = "fixture.followup.zip";
 const INSTANCE_ALIAS: &str = "node.a";
 const PROCESS_TEST_SALT: &str = "actingd-process-test-salt";
 const POLICY_NOW_UNIX_MS: u64 = 1_699_963_200_000;
@@ -344,11 +359,12 @@ fn an_idle_runtime_accepts_the_first_shutdown_request(installed: bool) {
 /// Workflow #317 sc3: the legacy physical policy instance's startup preparation cannot connect
 /// (its ADB tool does not exist), so its self-check fails and the policy never dispatches to it:
 /// the intent / admission / lease path of a physical instance needs a passing self-check first.
+/// The rule it withholds is composed and active, and due since the start.
 #[test]
 fn actingd_withholds_legacy_physical_policy_dispatch_until_a_self_check_passes() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_legacy_physical_policy_config(&config_path, root.path(), instance_id());
+    write_physical_composed_config(&config_path, root.path(), instance_id());
 
     let child = start_actingd(&config_path);
     let mut child = ChildGuard(child);
@@ -398,6 +414,14 @@ fn actingd_withholds_legacy_physical_policy_dispatch_until_a_self_check_passes()
             .count(),
         1,
         "only the startup preparation lease"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == EventType::CatalogActivated)
+            .count(),
+        1,
+        "the composed rules are active"
     );
     for event_type in [
         EventType::PolicyDispatchIntent,
@@ -498,11 +522,198 @@ fn actingd_accepts_explicit_device_registry_scheduling_without_opening_a_device(
     child.0.wait().expect("wait actingd");
 }
 
+/// What an installed Runtime does with a placed standard pack, from its start to a settled run
+/// (`contracts/standard-pack-schedule.md`): the game root holds a package as the standard packs
+/// place one, a source package directory, and its rule in `schedule.json`; the policy names no
+/// catalog and nothing is approved. check-config composes the rule with nothing to note of it. The
+/// daemon composes and activates it at its first cycle, dispatches it to the package of the game
+/// root and settles the run: each record once, in that order, all of the one run.
+#[test]
+fn actingd_composes_dispatches_and_settles_a_placed_packs_rule_from_its_start() {
+    const PACKAGE: &str = "fixture.observe";
+    let root = TempDir::new().expect("tempdir");
+    let config_path = root.path().join("actingd.json");
+    let game = composed_game_root(root.path());
+    write_route_package(&game.join(PACKAGE), PACKAGE, (GAME, SERVER), (2, 1));
+    write_json(&game.join("bundle.json"), &bundle(GAME, SERVER, &[PACKAGE]));
+    write_json(
+        &game.join("schedule.json"),
+        &composed_schedule(&[observe_rule(PACKAGE)]),
+    );
+    write_composed_config(
+        &config_path,
+        root.path(),
+        fixture_instance(
+            instance_id(),
+            &[vec![255, 0, 0, 0, 255, 0], vec![0, 0, 255, 0, 255, 0]],
+            1,
+        ),
+    );
+
+    let (succeeded, checked) = rd1b_check_config(&config_path);
+    assert!(succeeded, "{checked}");
+    assert_one_composed_rule(&checked);
+    assert_eq!(
+        checked["report"]["standard_pack_schedule"]["problems"],
+        json!([]),
+        "{checked}"
+    );
+
+    let mut child = ChildGuard(start_actingd(&config_path));
+    wait_for_runtime_info(&mut child.0, root.path());
+    let client = wait_for_agent_client(&mut child.0, root.path());
+    let started = Instant::now();
+    let events = loop {
+        let events = client
+            .query_events(EventQuery::default(), ProjectionProfile::Forensic)
+            .expect("query the composed run");
+        if events
+            .iter()
+            .any(|event| event.event_type == EventType::PolicyDispatchCompleted)
+        {
+            break events;
+        }
+        if let Some(status) = child.0.try_wait().expect("process state") {
+            panic!("actingd exited before the composed run settled with {status}");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the composed run did not settle: {events:#?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    let activations = events
+        .iter()
+        .filter(|event| event.event_type == EventType::CatalogActivated)
+        .collect::<Vec<_>>();
+    assert_eq!(activations.len(), 1, "the composition is activated once");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == EventType::ApprovalDecision),
+        "nothing is approved"
+    );
+    let intent = events
+        .iter()
+        .find(|event| event.event_type == EventType::PolicyDispatchIntent)
+        .expect("the rule's dispatch");
+    assert!(
+        matches!(
+            &intent.payload,
+            ProjectionPayload::Full(payload)
+                if matches!(
+                    payload.as_ref(),
+                    EventPayload::Policy(PolicyPayload::DispatchIntent(payload))
+                        if payload.task_id() == "fixture.observe"
+                )
+        ),
+        "{intent:#?}"
+    );
+    let run_id = intent.links.run_id().copied().expect("the dispatch's run");
+    let once = |event_type: EventType| {
+        let of_type = events
+            .iter()
+            .filter(|event| event.event_type == event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(of_type.len(), 1, "one {event_type:?}");
+        assert_eq!(
+            of_type[0].links.run_id(),
+            Some(&run_id),
+            "{event_type:?} is the run's"
+        );
+        of_type[0].sequence
+    };
+    let steps = [
+        EventType::PolicyDispatchIntent,
+        EventType::PolicyDispatchAdmitted,
+        EventType::TaskRequested,
+        EventType::InputCommitted,
+        EventType::TaskCompleted,
+        EventType::PolicyExecutionRecorded,
+    ]
+    .map(once);
+    assert!(
+        activations[0].sequence < steps[0],
+        "active, then dispatched"
+    );
+    assert!(
+        steps.windows(2).all(|pair| pair[0] < pair[1]),
+        "dispatched, admitted, run and settled in that order: {steps:?}"
+    );
+    let (granted, released) = (
+        once(EventType::LeaseGranted),
+        once(EventType::LeaseReleased),
+    );
+    assert!(
+        steps[0] < granted && granted < steps[2] && released < steps[5],
+        "the run holds the dispatch's lease: {granted}, {released} of {steps:?}"
+    );
+    assert!(steps[4] < once(EventType::PolicyDispatchCompleted));
+    let settled = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            ProjectionPayload::Full(payload) => match payload.as_ref() {
+                EventPayload::Policy(PolicyPayload::ExecutionRecorded(payload)) => {
+                    Some(payload.policy_result().clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the run's settlement");
+    assert!(
+        matches!(settled, PolicyExecutionOutcome::Succeeded { .. }),
+        "{settled:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            &event.payload,
+            ProjectionPayload::Full(payload)
+                if matches!(
+                    payload.as_ref(),
+                    EventPayload::Task(TaskPayload::Semantic(payload))
+                        if matches!(
+                            payload.fact(),
+                            TaskSemanticFact::PackageAdmitted { package_label, .. }
+                                if package_label == PACKAGE
+                        )
+                )
+        )),
+        "the run is the placed package's"
+    );
+    let summary = client
+        .summarize_run(run_id)
+        .expect("summarize the composed run");
+    assert_eq!(
+        summary.get("status").and_then(Value::as_str),
+        Some("simulated_completed"),
+        "{summary}"
+    );
+    assert_eq!(
+        summary.get("package_label").and_then(Value::as_str),
+        Some(PACKAGE),
+        "{summary}"
+    );
+    // Beside the running daemon: the generation in force is the composed one.
+    let (succeeded, checked) = rd1b_check_config(&config_path);
+    assert!(succeeded, "{checked}");
+    assert_eq!(
+        checked["report"]["policy_plan"]["active"]["catalog_id"], STANDARD_PACKS_CATALOG_ID,
+        "{checked}"
+    );
+    assert!(child.0.try_wait().expect("process state").is_none());
+
+    drop(client);
+    child.0.kill().expect("kill actingd");
+    child.0.wait().expect("wait actingd");
+}
+
 #[test]
 fn actingd_evaluates_scheduled_policy_when_next_wake_becomes_due() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_policy_execution_config(
+    write_composed_execution_config(
         &config_path,
         root.path(),
         instance_id(),
@@ -510,7 +721,7 @@ fn actingd_evaluates_scheduled_policy_when_next_wake_becomes_due() {
         0,
     );
     let wake_at_unix_ms = unix_ms_now() + 1_500;
-    configure_policy_clock_at(root.path(), wake_at_unix_ms);
+    configure_composed_clock_at(root.path(), wake_at_unix_ms);
 
     let child = start_actingd(&config_path);
     let mut child = ChildGuard(child);
@@ -594,7 +805,7 @@ fn actingd_evaluates_scheduled_policy_when_next_wake_becomes_due() {
 fn actingd_recovery_does_not_repeat_a_settled_scheduled_run() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_policy_execution_config(
+    write_composed_execution_config(
         &config_path,
         root.path(),
         instance_id(),
@@ -776,7 +987,7 @@ fn actingd_mapped_terminal_wakes_the_resident_driver_for_one_evaluator_successor
     // performs its single input. In CI 36660930490 / 36669467761 / 36669965170 a one-run
     // fixture ran out of frames on the successor's first capture
     // (capture_backend_operation_failed) and actingd exited fatally.
-    write_mapped_policy_execution_config(
+    write_mapped_composed_config(
         &config_path,
         root.path(),
         instance_id(),
@@ -1173,7 +1384,7 @@ fn actingd_mapped_terminal_wakes_the_resident_driver_for_one_evaluator_successor
 fn actingd_scheduled_failure_persists_failed_outcome_completion_and_report() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_policy_execution_config(
+    write_composed_execution_config(
         &config_path,
         root.path(),
         instance_id(),
@@ -1376,7 +1587,7 @@ fn actingd_summarizes_a_completed_policy_run_across_more_than_one_event_page() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
     let (package, frames) = sequential_contained_task_package(STEP_COUNT);
-    write_policy_execution_config_with_package(
+    write_composed_execution_config_with_package(
         &config_path,
         root.path(),
         instance_id(),
@@ -2459,26 +2670,16 @@ fn check_config_previews_the_catalog_plan_read_only() {
 /// Workflow #373 NAV-6, test row N6-2 (check-config; the start's records are runtime-host's
 /// `gate_373_nav6`): two standard-pack game roots below `standard_packs.root`, one valid and one
 /// broken. The configuration checks `ok`; both roots are listed, the broken one with its problem
-/// and one warning.
+/// and one warning. The valid one is the instance's game: its `schedule.json` is the rules.
 #[test]
 fn check_config_lists_standard_pack_roots_and_stays_ok_for_a_broken_one() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_policy_execution_config(
+    write_composed_config(
         &config_path,
         root.path(),
-        instance_id(),
-        &[vec![0, 0, 255, 0, 255, 0]],
-        0,
+        fixture_instance(instance_id(), &[vec![0, 0, 255, 0, 255, 0]], 0),
     );
-    let mut config: Value =
-        serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("config JSON");
-    config["standard_packs"] = json!({"root": "packages"});
-    fs::write(
-        &config_path,
-        serde_json::to_vec_pretty(&config).expect("config JSON"),
-    )
-    .expect("write config");
     // Workflow #336 PKG-S5: bundle v4, each pack in `packs/<package_id>`.
     let bundle = |game: &str| {
         json!({
@@ -2515,6 +2716,10 @@ fn check_config_lists_standard_pack_roots_and_stays_ok_for_a_broken_one() {
                 json!({"schema_version": "actingcommand.interrupts.v1", "game": "neutral",
                        "interrupts": [{"page": "notice", "handlers": ["neutral.test.features"],
                                        "then": "resume", "max_per_run": 1}]}),
+            ),
+            (
+                "schedule.json",
+                composed_schedule(&[observe_rule("neutral.test.features")]),
             ),
         ],
     );
@@ -2585,32 +2790,24 @@ fn check_config_lists_standard_pack_roots_and_stays_ok_for_a_broken_one() {
                 && note["values"]["standard_pack_problem"] == "pages_missing"),
         "{checked}"
     );
+    assert_one_composed_rule(&checked);
 }
 
 /// Workflow #357 DB-1 (model M-357a v1.1 §2.2, §2.3, §8 the DB-1 test list; register §1.65
 /// TB3): check-config lists a sound game root's tables (row count, refusal, expired columns),
 /// adds each refused table and each expired column as a note, and the check stays ok. The
-/// table's `secondary_milli` expired in 2001, its `primary_milli` expires in 2096.
+/// table's `secondary_milli` expired in 2001, its `primary_milli` expires in 2096. The root is the
+/// instance's game: its `schedule.json` is the rules.
 #[test]
 fn db1_check_config_lists_tables_expired_columns_and_their_notes_and_stays_ok() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_policy_execution_config(
+    write_composed_config(
         &config_path,
         root.path(),
-        instance_id(),
-        &[vec![0, 0, 255, 0, 255, 0]],
-        0,
+        fixture_instance(instance_id(), &[vec![0, 0, 255, 0, 255, 0]], 0),
     );
-    let mut config: Value =
-        serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("config JSON");
-    config["standard_packs"] = json!({"root": "packages"});
-    fs::write(
-        &config_path,
-        serde_json::to_vec_pretty(&config).expect("config JSON"),
-    )
-    .expect("write config");
-    let game = root.path().join("packages").join("neutral");
+    let game = composed_game_root(root.path());
     let tables = game.join("tables");
     fs::create_dir_all(&tables).expect("tables directory");
     let write = |path: PathBuf, value: Value| {
@@ -2625,6 +2822,10 @@ fn db1_check_config_lists_tables_expired_columns_and_their_notes_and_stays_ok() 
                        "entry_task_id": "task", "path": "packs/neutral.test.task",
                        "file_count": 1, "byte_count": 1}]
         }),
+    );
+    write(
+        game.join("schedule.json"),
+        composed_schedule(&[observe_rule("neutral.test.task")]),
     );
     let table = |table_id: &str, rows: Value| {
         json!({
@@ -2714,6 +2915,7 @@ fn db1_check_config_lists_tables_expired_columns_and_their_notes_and_stays_ok() 
     assert_eq!(expired[0]["category"], "warning");
     assert_eq!(expired[0]["values"]["game"], "neutral");
     assert_eq!(expired[0]["values"]["table_column"], "secondary_milli");
+    assert_one_composed_rule(&checked);
 }
 
 /// Workflow #385 P-c, Tc-2 and Tc-5 at the process (PERF §4.1, §10.4, §11): a `performance`
@@ -3417,47 +3619,215 @@ fn write_policy_execution_config_with_package(
     .expect("write policy execution config");
 }
 
-fn write_mapped_policy_execution_config(
+/// The game root of the composed configurations: the packages' game, below the
+/// `standard_packs.root` [`write_composed_config`] names.
+fn composed_game_root(state_root: &Path) -> PathBuf {
+    state_root.join("packages").join(GAME)
+}
+
+/// The rule `fixture.observe` of `package_id`: catalog-a's task, producing into the pool whose
+/// reading [`configured_policy_resources`] gives.
+fn observe_rule(package_id: &str) -> Value {
+    producing(rule("fixture.observe", package_id, false), "fixture-pool-a")
+}
+
+/// The `schedule.json` of `rules`, with their pool and an activity window open all day (00:00 to
+/// 24:00 UTC): the daemon runs at the wall clock.
+fn composed_schedule(rules: &[Value]) -> Value {
+    let mut schedule = schedule_with_pools(rules, &[pool("fixture-pool-a", SERVER)]);
+    let window = &mut schedule["activity"][0]["windows"][0];
+    window["start_minute_of_day"] = json!(0);
+    window["end_minute_of_day"] = json!(0);
+    schedule
+}
+
+/// Places `schedule` in the game root with the bundle that registers its rules' packages, each of
+/// them the one file `package`.
+fn place_composed_rules(state_root: &Path, schedule: &Value, package: &[u8]) {
+    let game = composed_game_root(state_root);
+    let packages = schedule["rules"]
+        .as_array()
+        .expect("the rules")
+        .iter()
+        .map(|rule| rule["package_id"].as_str().expect("a rule's package"))
+        .collect::<Vec<_>>();
+    write_json(&game.join("bundle.json"), &bundle(GAME, SERVER, &packages));
+    write_json(&game.join("schedule.json"), schedule);
+    for package_id in packages {
+        fs::write(game.join(package_id), package).expect("write the rule's package");
+    }
+}
+
+/// An instance entry on a fixture backend that replays `frames` and takes `max_inputs` inputs.
+fn fixture_instance(instance_id: InstanceId, frames: &[Vec<u8>], max_inputs: u16) -> Value {
+    let frames = frames
+        .iter()
+        .map(|rgb| json!({"width": 2, "height": 1, "rgb": rgb}))
+        .collect::<Vec<_>>();
+    json!({
+        "alias": INSTANCE_ALIAS,
+        "instance_id": instance_id,
+        "fixture_backend": {"frames": frames, "max_inputs": max_inputs},
+        "scheduling": day_boundary_off()
+    })
+}
+
+/// Writes the configuration of `instance` in composer mode, as an installed Runtime has it
+/// (`contracts/standard-pack-schedule.md`): its `policy` holds the inputs alone, and the rules are
+/// the `schedule.json` of the game roots below `standard_packs.root`.
+fn write_composed_config(path: &Path, state_root: &Path, instance: Value) {
+    let now_unix_ms = unix_ms_now();
+    let mut facts = configured_policy_facts(now_unix_ms);
+    for bound in &mut facts.instances {
+        bound.game_id = GAME.to_owned();
+        bound.server_id = SERVER.to_owned();
+        bound.capability_operation_ids = vec![STANDARD_PACK_OPERATION_ID.to_owned()];
+    }
+    write_json(
+        path,
+        &json!({
+            "schema_version": "actingcommand.actingd.config.v1",
+            "state_root": state_root,
+            "bind_host": "127.0.0.1",
+            "bind_port": 0,
+            "secret_fingerprint_salt": PROCESS_TEST_SALT,
+            "standard_packs": {"root": "packages"},
+            "policy": {
+                "facts": facts,
+                "resources": configured_policy_resources(now_unix_ms)
+            },
+            "instances": [instance]
+        }),
+    );
+}
+
+/// The composer-mode configuration of one rule due from the start, `fixture.observe`, on a fixture
+/// backend; its package is the neutral one.
+fn write_composed_execution_config(
+    path: &Path,
+    state_root: &Path,
+    instance_id: InstanceId,
+    frames: &[Vec<u8>],
+    max_inputs: u16,
+) {
+    write_composed_execution_config_with_package(
+        path,
+        state_root,
+        instance_id,
+        &neutral_contained_task_package(),
+        frames,
+        max_inputs,
+    );
+}
+
+fn write_composed_execution_config_with_package(
+    path: &Path,
+    state_root: &Path,
+    instance_id: InstanceId,
+    package: &[u8],
+    frames: &[Vec<u8>],
+    max_inputs: u16,
+) {
+    place_composed_rules(
+        state_root,
+        &composed_schedule(&[observe_rule(OBSERVE_PACKAGE)]),
+        package,
+    );
+    write_composed_config(
+        path,
+        state_root,
+        fixture_instance(instance_id, frames, max_inputs),
+    );
+}
+
+/// [`write_composed_execution_config`]'s rule on a physical instance whose ADB tool does not exist.
+fn write_physical_composed_config(path: &Path, state_root: &Path, instance_id: InstanceId) {
+    place_composed_rules(
+        state_root,
+        &composed_schedule(&[observe_rule(OBSERVE_PACKAGE)]),
+        &neutral_contained_task_package(),
+    );
+    write_composed_config(
+        path,
+        state_root,
+        json!({
+            "alias": INSTANCE_ALIAS,
+            "instance_id": instance_id,
+            "application_id": "neutral.application",
+            "adb_path": "must-not-run-adb",
+            "touch_backend": "maatouch",
+            "capture_backend": "adb",
+            "push_touch_tool": false,
+            "scheduling": day_boundary_off()
+        }),
+    );
+}
+
+/// `fixture.observe` with a package that maps its outcome, and `fixture.followup`, whose trigger is
+/// that outcome: it declares itself maintenance, so it runs for its trigger and is not judged by a
+/// net benefit it has none of.
+fn write_mapped_composed_config(
     path: &Path,
     state_root: &Path,
     instance_id: InstanceId,
     frames: &[Vec<u8>],
 ) {
-    let package = mapped_contained_task_package();
+    let mut observe = observe_rule(OBSERVE_PACKAGE);
+    observe["cooldown_ms"] = json!(60_000);
+    let mut followup = rule("fixture.followup", FOLLOWUP_PACKAGE, false);
+    followup["maintenance"] = json!(true);
+    followup["trigger"] = json!({
+        "kind": "any",
+        "predicates": [
+            {
+                "kind": "outcome",
+                "task_id": "fixture.observe",
+                "outcome_key": "resident-completed",
+                "comparison": "eq",
+                "value": {"type": "boolean", "value": true}
+            },
+            {
+                "kind": "outcome",
+                "task_id": "fixture.observe",
+                "outcome_key": "resident-no-effect",
+                "comparison": "eq",
+                "value": {"type": "boolean", "value": true}
+            }
+        ]
+    });
+    followup["cooldown_ms"] = json!(1_000);
+    // PR346 CI34250240592: this resident scenario admits exactly one successor
+    // within its existing eight-second observation window.
+    followup["loop_budget"]["daily_limit"] = json!(1);
+    followup["loop_budget"]["window_iteration_limit"] = json!(1);
+    let mut schedule = composed_schedule(&[observe, followup]);
+    schedule["activity"][0]["minimum_interval_ms"] = json!(1);
+    schedule["activity"][0]["maximum_interval_ms"] = json!(1);
+    place_composed_rules(state_root, &schedule, &mapped_contained_task_package());
     // One input per run: the source and its successor share the kept session's budget (#191 H).
-    write_policy_execution_config_with_package(path, state_root, instance_id, &package, frames, 2);
-    let policy_root = state_root.join("policy");
-    let sources = actingd_mapped_policy_sources(1);
-    for (name, source) in [
-        ("tasks.json", sources.tasks),
-        ("pools.json", sources.pools),
-        ("activity.json", sources.activity),
-        ("timeline.json", sources.timeline),
-    ] {
-        fs::write(policy_root.join(name), source.bytes).expect("write mapped policy document");
-    }
-    let mut config: Value =
-        serde_json::from_slice(&fs::read(path).expect("read mapped policy config"))
-            .expect("mapped policy config JSON");
-    let mut followup = config["policy"]["procedure_manifest"][0].clone();
-    followup["procedure_ref"] = json!("procedure.followup");
-    config["policy"]["procedure_manifest"]
-        .as_array_mut()
-        .expect("procedure manifest array")
-        .push(followup);
-    fs::write(
-        path,
-        serde_json::to_vec_pretty(&config).expect("mapped policy config bytes"),
-    )
-    .expect("write mapped policy config");
+    write_composed_config(path, state_root, fixture_instance(instance_id, frames, 2));
 }
 
-fn configure_policy_clock_at(state_root: &Path, at_ms: u64) {
-    let tasks_path = state_root.join("policy").join("tasks.json");
-    let mut tasks: Value =
-        serde_json::from_slice(&fs::read(&tasks_path).expect("read policy tasks"))
-            .expect("decode policy tasks");
-    tasks["tasks"][0]["trigger"] = json!({
+/// A passed check-config read the rules from the game root and composed its one rule.
+fn assert_one_composed_rule(checked: &Value) {
+    let composed = &checked["report"]["standard_pack_schedule"];
+    assert_eq!(composed["composer_mode"], true, "{checked}");
+    assert_eq!(composed["rules"], 1, "{checked}");
+}
+
+/// The composed rule due once, at `at_ms`, instead of from the start.
+fn configure_composed_clock_at(state_root: &Path, at_ms: u64) {
+    let schedule_path = composed_game_root(state_root).join("schedule.json");
+    let mut schedule: Value =
+        serde_json::from_slice(&fs::read(&schedule_path).expect("read schedule.json"))
+            .expect("decode schedule.json");
+    schedule["rules"][0]["trigger"] = clock_at(at_ms);
+    write_json(&schedule_path, &schedule);
+}
+
+/// A trigger that is true once, from `at_ms` on.
+fn clock_at(at_ms: u64) -> Value {
+    json!({
         "kind": "clock",
         "schedule": {
             "kind": "at",
@@ -3470,7 +3840,15 @@ fn configure_policy_clock_at(state_root: &Path, at_ms: u64) {
             },
             "at_ms": at_ms
         }
-    });
+    })
+}
+
+fn configure_policy_clock_at(state_root: &Path, at_ms: u64) {
+    let tasks_path = state_root.join("policy").join("tasks.json");
+    let mut tasks: Value =
+        serde_json::from_slice(&fs::read(&tasks_path).expect("read policy tasks"))
+            .expect("decode policy tasks");
+    tasks["tasks"][0]["trigger"] = clock_at(at_ms);
     fs::write(
         &tasks_path,
         serde_json::to_vec_pretty(&tasks).expect("policy clock JSON"),
@@ -3923,54 +4301,6 @@ fn actingd_policy_sources(version: u64) -> CatalogSources {
     sources
 }
 
-fn actingd_mapped_policy_sources(version: u64) -> CatalogSources {
-    let mut sources = actingd_policy_sources(version);
-    let mut tasks: Value =
-        serde_json::from_slice(&sources.tasks.bytes).expect("mapped actingd tasks");
-    tasks["tasks"][0]["cooldown_ms"] = json!(60_000);
-    let mut followup = tasks["tasks"][0].clone();
-    followup["id"] = json!("fixture.followup");
-    followup["procedure_ref"] = json!("procedure.followup");
-    followup["priority"] = json!(200);
-    followup["trigger"] = json!({
-        "kind": "any",
-        "predicates": [
-            {
-                "kind": "outcome",
-                "task_id": "fixture.observe",
-                "outcome_key": "resident-completed",
-                "comparison": "eq",
-                "value": {"type": "boolean", "value": true}
-            },
-            {
-                "kind": "outcome",
-                "task_id": "fixture.observe",
-                "outcome_key": "resident-no-effect",
-                "comparison": "eq",
-                "value": {"type": "boolean", "value": true}
-            }
-        ]
-    });
-    followup["cooldown_ms"] = json!(1_000);
-    // PR346 CI34250240592: this resident scenario admits exactly one successor
-    // within its existing eight-second observation window.
-    followup["loop_budget"]["daily_limit"] = json!(1);
-    followup["loop_budget"]["window_iteration_limit"] = json!(1);
-    followup["produces"] = json!([]);
-    followup["instance_overrides"] = json!([]);
-    tasks["tasks"]
-        .as_array_mut()
-        .expect("mapped task array")
-        .push(followup);
-    sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("mapped actingd task bytes");
-    let mut activity: Value =
-        serde_json::from_slice(&sources.activity.bytes).expect("mapped activity");
-    activity["profiles"][0]["minimum_interval_ms"] = json!(1);
-    activity["profiles"][0]["maximum_interval_ms"] = json!(1);
-    sources.activity.bytes = serde_json::to_vec_pretty(&activity).expect("mapped activity bytes");
-    sources
-}
-
 fn strategy_policy_sources(version: u64) -> CatalogSources {
     let mut sources = policy_sources(version);
     let game_scope = serde_json::json!({"kind": "game", "game_id": "fixture-game-a"});
@@ -4265,38 +4595,33 @@ impl ExecutionBackendProvider for PlanningSeedProvider {
 
 /// Workflow #386 SR-3, test row T12 (frozen scheduling model v1.4.2 §2.4 item 2): with
 /// `scheduling.pack_admission.check_in_check_config` on (its default), `check-config` admits
-/// every package `policy.procedure_manifest` locates with this Runtime's kernel. The package it
+/// every package the composed procedures locate with this Runtime's kernel. The package it
 /// refuses with `recognition_sample_budget_invalid` (a suspend code by default) is a
 /// `pack_admission_suspended` note naming the package, its content hash and the refusal's code,
 /// and the configuration stays valid; the package it admits gives no note.
 #[test]
 fn sr3_t12_check_config_lists_a_package_refused_with_a_suspend_code_and_stays_ok() {
+    const REFUSED_PACKAGE: &str = "fixture.refused.zip";
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
-    write_policy_execution_config(
-        &config_path,
+    let mut refused_rule = observe_rule(REFUSED_PACKAGE);
+    refused_rule["id"] = json!("fixture.observe-b");
+    place_composed_rules(
         root.path(),
-        instance_id(),
-        &[vec![0, 0, 255, 0, 255, 0]],
-        0,
+        &composed_schedule(&[observe_rule(OBSERVE_PACKAGE), refused_rule]),
+        &neutral_contained_task_package(),
     );
     let refused = refused_contained_task_package();
-    fs::write(root.path().join("policy").join("refused.zip"), &refused)
-        .expect("write the refused package");
-    let mut config: Value =
-        serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("config JSON");
-    let mut refused_binding = config["policy"]["procedure_manifest"][0].clone();
-    refused_binding["procedure_ref"] = json!("procedure.observe-b");
-    refused_binding["scheduled_execution"]["package_path"] = json!("policy/refused.zip");
-    config["policy"]["procedure_manifest"]
-        .as_array_mut()
-        .expect("procedure manifest array")
-        .push(refused_binding);
     fs::write(
-        &config_path,
-        serde_json::to_vec_pretty(&config).expect("config JSON"),
+        composed_game_root(root.path()).join(REFUSED_PACKAGE),
+        &refused,
     )
-    .expect("write config");
+    .expect("write the refused package");
+    write_composed_config(
+        &config_path,
+        root.path(),
+        fixture_instance(instance_id(), &[vec![0, 0, 255, 0, 255, 0]], 0),
+    );
 
     let output = Command::new(env!("CARGO_BIN_EXE_actingcommand-actingd"))
         .args([

@@ -681,6 +681,10 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// Workflow #369 W-1: what the instance's one queue shows as the cycle starts, if anything
     /// keeps a dispatch from it.
     pub(crate) instance_occupancy: &'a dyn Fn(&str) -> Option<InstanceOccupancy>,
+    /// Since 0.12.198 (`scheduling-blackout.md`, "Order of the deferrals", position 2a;
+    /// `capacity-admission.md`, "While the gate is closed"): whether the disk capacity gate is
+    /// closed as the cycle starts; it holds every instance, after its control gates and its queue.
+    pub(crate) capacity_closed: bool,
     /// Workflow #336 L6 (§12.7): the configuration a paused pair's suspension is lifted
     /// against, exactly as admission judges it.
     pub(crate) suspension_lift: &'a SuspensionLiftView<'a>,
@@ -4991,6 +4995,7 @@ impl PolicyHost {
             sampled_at_monotonic_ms,
             control_gates,
             instance_occupancy,
+            capacity_closed,
             suspension_lift,
             pack_admission,
             fact_refresh,
@@ -5108,6 +5113,7 @@ impl PolicyHost {
             instance_occupancy,
             switch_cooldowns,
             device_group_holds,
+            capacity_closed,
             blackout_holds,
             time.unix_ms,
         )?;
@@ -5300,6 +5306,15 @@ impl PolicyHost {
                     HostLocation::EvaluatePolicyCycle,
                 ));
             }
+            // Since 0.12.198, position 2a: while the disk capacity gate is closed, an asleep
+            // instance is woken for no task: the wake's startup package would be refused and not
+            // queued again, and the task would then meet an application nobody started. It counts
+            // as held back with no time; the gate's opening brings the evaluation that wakes it.
+            // An awake instance's candidate stays due behind the gate, as behind any hold of
+            // positions 1 and 2, so a gate that closes for a moment puts nothing to sleep.
+            if capacity_closed && asleep.contains(&intent.instance_id) {
+                return Ok(Some(None));
+            }
             // Position 3, without its lift check (which may lift, copy or record).
             if pack_admission.suspends(suspension_lift, &intent.procedure_ref)? {
                 return Ok(Some(None));
@@ -5446,13 +5461,15 @@ impl PolicyHost {
                 // 1a to 1d: Workflow #191 ps1, #403, #429 R-7a2, in the one order of R-7a §2.6),
                 // then a held instance or a takeover cooldown (position 2, #369 W-1). Workflow
                 // #437 MAPP-1b: between them, for a member of a device group of several, a wait
-                // for another member of its device.
+                // for another member of its device. Since 0.12.198: after them, on every instance,
+                // the closed disk capacity gate (position 2a).
                 if let Some(hold) = crate::fact_refresh::member_hold(
                     &intent.instance_id,
                     &control_gates(&intent.instance_id),
                     switch_cooldowns.get(&intent.instance_id).copied(),
                     device_group_holds.get(&intent.instance_id),
                     instance_occupancy(&intent.instance_id),
+                    capacity_closed,
                 ) {
                     // #484 IDLE-W2: what the later positions would answer, for the idle plan
                     // alone; the decision is the hold's, as before. Fix round 1 (review-1845): a
@@ -5985,6 +6002,7 @@ impl PolicyHost {
                     switch_cooldowns.get(alias).copied(),
                     device_group_holds.get(alias),
                     instance_occupancy(alias),
+                    capacity_closed,
                 )
                 .is_some()
             {
@@ -6029,6 +6047,12 @@ impl PolicyHost {
             let Some(task) = active.compiled.dispatch_task(task_id) else {
                 return Ok(false);
             };
+            // Since 0.12.198: nor does an asleep instance take a wake from a task's coming time
+            // while the disk capacity gate is closed (position 2a, as in the look ahead behind a
+            // hold); the evaluation its opening brings plans that wake again.
+            if capacity_closed && asleep.contains(alias) {
+                return Ok(true);
+            }
             if pack_admission.suspends(suspension_lift, &task.procedure_ref)? {
                 return Ok(true);
             }
@@ -6236,6 +6260,7 @@ impl PolicyHost {
         instance_occupancy: &dyn Fn(&str) -> Option<InstanceOccupancy>,
         switch_cooldowns: &BTreeMap<String, u64>,
         device_group_holds: &BTreeMap<String, DeviceGroupHold>,
+        capacity_closed: bool,
         blackout_holds: &BTreeMap<String, actingcommand_policy::Blackout>,
         now_unix_ms: u64,
     ) -> RuntimeHostResult<FactRefreshInputs> {
@@ -6246,12 +6271,14 @@ impl PolicyHost {
         for instance in &facts.instances {
             // Workflow #437 MAPP-1b: a member another member keeps from its device is held too;
             // MAPP-2b: and a member in its switch cooldown (position 2, no fact refresh demand).
+            // Since 0.12.198: and every instance while the disk capacity gate is closed (2a).
             if let Some(hold) = crate::fact_refresh::member_hold(
                 &instance.instance_id,
                 &control_gates(&instance.instance_id),
                 switch_cooldowns.get(&instance.instance_id).copied(),
                 device_group_holds.get(&instance.instance_id),
                 instance_occupancy(&instance.instance_id),
+                capacity_closed,
             ) {
                 instance_holds.insert(instance.instance_id.clone(), hold.policy_hold());
             } else if let Some(covering) = blackout_holds.get(&instance.instance_id) {
@@ -8488,6 +8515,82 @@ impl PolicyHost {
         instance_id: &str,
     ) -> Option<crate::policy_control::PairPause> {
         self.control.pair_pause(task_id, instance_id)
+    }
+
+    /// Since 0.12.198 (`runtime-client` 45; `contracts/policy-suspension.md`, "What a client reads"):
+    /// every pair the decision memory holds paused ([`PolicyControlState::held_pauses`]), of the
+    /// instance alias `instance` or of every one, by alias, then task: what `actingd suspended` reads
+    /// off the same execution records, from the memory admission judges by. A pause's cause and time
+    /// are its dispatch's execution record's, absent when the dispatch journal does not hold it. Read,
+    /// never judged: no package is measured, so a pause a changed package lifts is named too, until a
+    /// run of the pair succeeds or fails again. `instances` are the applications the policy inputs configure, by whose
+    /// identities each row says whether the catalog still has its task ([`Self::holds_a_task`]).
+    pub(crate) fn paused_tasks(
+        &self,
+        instance: Option<&str>,
+        instances: &[InstanceSnapshot],
+    ) -> actingcommand_contract::SchedulePausedTasks {
+        let mut tasks = self
+            .control
+            .held_pauses()
+            .into_iter()
+            .filter(|(_, instance_alias, _)| {
+                instance.is_none_or(|wanted| wanted == instance_alias.as_str())
+            })
+            .filter_map(|(task_id, instance_alias, decision_id)| {
+                let pause = self.control.pair_pause(&task_id, &instance_alias)?;
+                let since_unix_ms = self
+                    .seen_dispatches
+                    .get(&decision_id)
+                    .and_then(|dispatch| dispatch.execution.as_ref())
+                    .map(|execution| execution.observed_at_unix_ms);
+                let in_catalog = instances
+                    .iter()
+                    .find(|instance| instance.instance_id == instance_alias)
+                    .is_some_and(|instance| self.holds_a_task(&task_id, instance));
+                Some(actingcommand_contract::SchedulePausedTask {
+                    instance_alias,
+                    task_id,
+                    in_catalog,
+                    decision_id,
+                    pause_cause: pause.pause_cause.map(|cause| cause.as_str().to_owned()),
+                    failure_code: pause.failure_code.registered().map(Into::into),
+                    since_unix_ms,
+                })
+            })
+            .collect::<Vec<_>>();
+        let tasks_total = u32::try_from(tasks.len()).unwrap_or(u32::MAX);
+        tasks.sort_by(|left, right| {
+            (&left.instance_alias, &left.task_id).cmp(&(&right.instance_alias, &right.task_id))
+        });
+        tasks.truncate(actingcommand_contract::MAX_SCHEDULE_EXPLANATION_PAUSED_TASKS);
+        actingcommand_contract::SchedulePausedTasks { tasks, tasks_total }
+    }
+
+    /// Since 0.12.198: whether the active catalog, the one the evaluation decides by, has the task a
+    /// pause recorded under `task_id` holds on `instance`: a task whose scope covers it
+    /// ([`crate::remedy::covers`], as the goal page reads a catalog), of that id or (Workflow #372 K5)
+    /// one that continues the id and reads its failure state. The scheduler workbench's copies of one
+    /// rule may each continue the same id, one per application, so each is looked at. Without an
+    /// active catalog there is no task.
+    fn holds_a_task(&self, task_id: &str, instance: &InstanceSnapshot) -> bool {
+        let Some(active) = &self.active else {
+            return false;
+        };
+        active.compiled.catalog().tasks.tasks.iter().any(|task| {
+            let continues = || {
+                task.continues_from
+                    .as_ref()
+                    .is_some_and(|ids| ids.iter().any(|id| id == task_id))
+                    && self.control.reads_failure_of(
+                        &active.compiled,
+                        &task.id,
+                        &instance.instance_id,
+                        task_id,
+                    )
+            };
+            crate::remedy::covers(&task.scope, instance) && (task.id == task_id || continues())
+        })
     }
 
     /// External runners E4: each pair the decision memory holds paused

@@ -4931,3 +4931,7 @@ fn asleep5_h6_of_two_instances_the_asleep_one_names_no_time_and_the_working_one_
 // External runners R3: a task whose package needs an external runner that is not attached to the
 // instance, on this module's replay instance.
 mod external_runner;
+
+// Since 0.12.198: a task due, or to come, while the disk capacity gate is closed, on this module's
+// fixture instance.
+mod capacity_closed;

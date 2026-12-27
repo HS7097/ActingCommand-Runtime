@@ -69,6 +69,8 @@ fn meta(width: u32, height: u32, frame: u64) -> FrameMeta {
         scale: ImageScale { num: 2, den: 1 },
         geometry: None,
         session_alias: None,
+        run_id: None,
+        frame_id: None,
     }
 }
 

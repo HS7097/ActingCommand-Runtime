@@ -29,6 +29,10 @@ pub const BYTES_PER_PIXEL: u32 = 4;
 /// The size of a slot's `session_alias` member: the longest instance alias the contract admits
 /// (`MAX_INSTANCE_ALIAS_BYTES`).
 pub const SESSION_ALIAS_BYTES: usize = 256;
+/// The size of a slot's `run_id` member: the text of a run's identifier.
+pub const RUN_ID_BYTES: usize = 36;
+/// The size of a slot's `frame_id` member: the text of a frame's identifier.
+pub const FRAME_ID_BYTES: usize = 38;
 /// The header's `latest_slot` before the first frame.
 pub const NO_SLOT: u32 = u32::MAX;
 
@@ -48,7 +52,13 @@ pub const LAYOUT_NAME_FIELD: [u8; LAYOUT_NAME_BYTES] = {
 const _: () = assert!(SESSION_ALIAS_BYTES == actingcommand_contract::MAX_INSTANCE_ALIAS_BYTES);
 const _: () = assert!(LAYOUT_NAME.len() <= LAYOUT_NAME_BYTES);
 const _: () = assert!(header_offset::END_OF_MEMBERS <= HEADER_BYTES);
-const _: () = assert!(slot_offset::SESSION_ALIAS + SESSION_ALIAS_BYTES <= slot_offset::PIXELS);
+const _: () = assert!(slot_offset::SESSION_ALIAS + SESSION_ALIAS_BYTES <= slot_offset::RUN_ID);
+// The members of 0.12.198 lie in bytes that were zero before it, so a reader of before passes over
+// them and a surface of before reads as one that names no run and no frame: layout v1 as it was.
+const _: () = assert!(RUN_ID_BYTES == actingcommand_contract::RunId::TEXT_BYTES);
+const _: () = assert!(FRAME_ID_BYTES == actingcommand_contract::FrameId::TEXT_BYTES);
+const _: () = assert!(slot_offset::RUN_ID + RUN_ID_BYTES <= slot_offset::FRAME_ID);
+const _: () = assert!(slot_offset::FRAME_ID + FRAME_ID_BYTES <= slot_offset::PIXELS);
 const _: () = assert!(slot_offset::PIXELS == SLOT_HEADER_BYTES);
 
 /// The offset of each header member from the start of the mapping.
@@ -164,8 +174,14 @@ pub mod slot_offset {
     /// `u32`: the bytes of `session_alias` in use; 0 when the session is not known.
     pub const SESSION_ALIAS_LEN: usize = 144;
     /// 256 bytes: the alias of the instance (the console's application) whose session took the
-    /// frame, UTF-8, then zeros (the coordinator's rulings of 12-20, 8). Bytes 404 to 511 are zero.
+    /// frame, UTF-8, then zeros (the coordinator's rulings of 12-20, 8).
     pub const SESSION_ALIAS: usize = 148;
+    /// [`super::RUN_ID_BYTES`] bytes (since 0.12.198): the run that took the frame, its identifier's
+    /// text as the ledger's records spell it, ASCII; all zero when no run took it.
+    pub const RUN_ID: usize = 404;
+    /// [`super::FRAME_ID_BYTES`] bytes (since 0.12.198): the frame's identity in the ledger, the same
+    /// way; all zero when its capture gave none. Bytes 478 to 511 are zero.
+    pub const FRAME_ID: usize = 440;
     /// The picture: RGBA8, top row first, `stride` bytes a row.
     pub const PIXELS: usize = 512;
 }
