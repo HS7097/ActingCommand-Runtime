@@ -1939,8 +1939,9 @@ record, and the guard itself, without its variables, refuses everything and reco
 - **What runs**, each with `-s` naming the lent device: `shell`, `exec-out`, `push`, `pull`,
   `get-state`, `wait-for-device` (one more command of the list may follow it, as adb takes it),
   `reverse`, and `forward` for a local end no other device holds (the guard reads adb's list of
-  forwards first); `forward --list` shows the lent device's alone, and `forward --remove` takes away
-  only a forward this step's program made and the lent device still holds. Without `-s`: `version`;
+  forwards first), the port of each `tcp:` end written in decimal digits alone; `forward --list`
+  shows the lent device's alone, and `forward --remove` takes away only a forward this step's
+  program made and the lent device still holds. Without `-s`: `version`;
   `connect` to the lent device's own address, the value of `{device_address}` letter for letter;
   `devices`, in adb's own form with the heading and the lent device's row alone. What a program
   runs through `shell` or `exec-out` is not looked at. An allowed command keeps its words, its
@@ -1994,8 +1995,9 @@ record, and the guard itself, without its variables, refuses everything and reco
 - **No guard, no external step.** A guard that is not there, or not the file the Tools' manifest
   lists by its SHA-256, refuses every run whose package has an external step where an unknown runner
   is refused, before any layer of it: `external_run_spawn_failed`, `external_run_stage` `adb_guard`,
-  `state` `missing`, `sha256_mismatch` or `unreadable`. A start and `check-config` say it too
-  ([runtime-config.md](runtime-config.md), "External runners").
+  `state` `missing`, `sha256_mismatch` or `unreadable`. The failure is a line of the daemon's log
+  too, and a scheduled run's task is held for a person at it, as above. A start and `check-config`
+  say it too ([runtime-config.md](runtime-config.md), "External runners").
 
 **Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
 step lends the instance only in a run of the package a catalog task's dispatch or a direct run
@@ -2431,7 +2433,7 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #501 S4: an external step's filled argument refused, its stream broken after the handshake, or the wait for its process failed; a file of its runner that does not pass the recheck now, asked before any layer of the run | `external_run_argument_refused` (class `declaration_error`, with `index`), `external_proxy_protocol_invalid` (class `declaration_error`, detail adding `reason=<word>`), `external_run_wait_failed` (class `environment_fault`), detail `operation=<id> runner=<id>`; `external_runner_hash_mismatch` before the first frame; no `EffectCompleted` | none |
 | Workflow #501 S4: an external step's process tree not confirmed empty once ended | `instance_resources_fenced` caused by `external_run_tree_unconfirmed` (class `environment_fault`, values `pack_operation_id`, `external_runner`): the instance alone fenced; no `EffectCompleted` | none |
 | Workflow #501 P2: a `proxy` runner on a handset (fix round 1: before the first frame, as "The runner" asks), or a `proxy` program's input on another frame than the last one handed ("External steps", "The host", 9) | `external_proxy_backend_unsupported`, `external_proxy_input_frame_stale` (each class `declaration_error`, values `pack_operation_id`, `external_runner`), detail `operation=<id> runner=<id>`; no `EffectCompleted` | none |
-| Since 0.12.194: the adb guard is not ready ("External steps", "The adb guard") | `external_run_spawn_failed`, values `external_run_stage` `adb_guard` and `state` beside the step's, before the first frame, as "The runner" asks | none |
+| Since 0.12.194: the adb guard is not ready ("External steps", "The adb guard") | `external_run_spawn_failed`, values `external_run_stage` `adb_guard` and `state` beside the step's, before the first frame, as "The runner" asks; a scheduled run's task is paused at once | none |
 | Since 0.12.194: the machine's adb server is not the same process once an external step ended | `external_adb_server_changed` (class `none`, values `pack_operation_id`, `external_runner`, `replaced_pid`, `pid` where there is one); no `EffectCompleted`, the program's result on the run's terminal; a scheduled run's task is paused at once | none |
 | Since 0.12.194: the machine's adb server is not found right before an external step's program starts, or the system does not name it before or after ("External steps", "The adb guard") | `external_run_spawn_failed` or `external_run_wait_failed`, values `external_run_stage` `adb_server` and `os_error` where there is one; a scheduled run's task is paused at once | none |
 | Workflow #501 S3: after an external step's exit with 0, the next step's page does not pass in its budget | `contained_task_linear_external_unconfirmed` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false` (with `awaited=` as below), values `pack_operation_id` and `external_runner`, and the loading values where its wait ended on its allowance | `postcondition` / `postcondition`, `limit_ms` the spent budget |

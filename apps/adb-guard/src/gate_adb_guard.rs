@@ -109,8 +109,9 @@ fn every_command_of_the_list_runs_on_the_lent_device() {
 
 // No form of `forward` or `reverse` names the adb server's port, on either side and however it is
 // spelled: adb keeps the server's own listener among the forwards, so a removal of it by name would
-// stop the server for everyone. Every other end goes through: another port, the one the system is
-// to choose, a host, and the names that are no TCP port at all.
+// stop the server for everyone. A TCP end whose port is no plain decimal number, behind a host or
+// without one, is refused whatever the number is. Every other end goes through: another port, the
+// one the system is to choose, a port behind a host, and the names that are no TCP port at all.
 #[test]
 fn no_forward_and_no_reverse_names_the_adb_servers_port() {
     for (form, word) in [
@@ -135,6 +136,15 @@ fn no_forward_and_no_reverse_names_the_adb_servers_port() {
             "tcp:localhost:5037",
             "tcp:127.0.0.1:5037",
             "tcp:[::1]:5037",
+            // adb reads the number a port begins with, whatever comes after it.
+            "tcp:localhost:5037x",
+            "tcp:127.0.0.1:5037.0",
+            "tcp:localhost:1718x",
+            "tcp:localhost:+1718",
+            "tcp:localhost:",
+            "tcp:5037x",
+            "tcp:+1718",
+            "tcp:localhost",
             "TCP:5037",
             "norebind:tcp:5037",
             "tcp:1718;tcp:5037",

@@ -211,9 +211,10 @@ fn reverse_form(rest: &[&str], server_port: u16) -> Option<Allowed> {
 /// the name `tcp:<port>`: `forward --remove` of that name takes it away, which stops the server for
 /// everyone, `forward --list` never shows it, and a `reverse` to it hands every device to the lent
 /// one. The port is compared as the number adb reads (`tcp:05037`, `tcp:localhost:5037`), and a TCP
-/// end whose parts are no plain port and no host may be it to adb, so it is refused too. Neither
-/// may an end that begins as an option, or one with white space (adb's list parts its columns by
-/// it) or a `;` (adb parts its own request by it).
+/// end whose last part is no plain decimal number, with a host before it or without one, or whose
+/// parts before it are no host, may be it to adb, so it is refused too. Neither may an end that
+/// begins as an option, or one with white space (adb's list parts its columns by it) or a `;` (adb
+/// parts its own request by it).
 fn end_allowed(end: &str, server_port: u16) -> bool {
     if end.is_empty()
         || end.starts_with('-')
@@ -226,10 +227,14 @@ fn end_allowed(end: &str, server_port: u16) -> bool {
     let Some((_, place)) = spelled.split_once("tcp:") else {
         return true;
     };
-    place.split(':').all(|part| match part.parse::<u16>() {
-        Ok(port) => port != server_port,
-        Err(_) => is_host(part),
-    })
+    // The port is the last part, with a host before it or without one: decimal digits alone, since
+    // adb reads a number and leaves what follows it (`tcp:localhost:5037x`).
+    let port = place.rsplit(':').next().unwrap_or_default();
+    port.bytes().all(|byte| byte.is_ascii_digit())
+        && place.split(':').all(|part| match part.parse::<u16>() {
+            Ok(port) => port != server_port,
+            Err(_) => is_host(part),
+        })
 }
 
 /// Whether `part`, in lowercase, reads as a host's name or address and as no number.

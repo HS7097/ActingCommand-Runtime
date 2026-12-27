@@ -25,8 +25,10 @@
 //!   and each time a step is refused for it or fails by it.
 //! - **Held for a person**: a scheduled run that a step ended by either (the server changed,
 //!   [`super::external_step::holding_failure`]; it could not be told, [`adb_server_untold`]) pauses
-//!   its task at this first failure. Another run could drop every connection again, or meet the same
-//!   server; neither is the task's device's fault, so no rerun and no restart of it helps.
+//!   its task at this first failure, and so does one that no guard was ready for
+//!   ([`adb_guard_unready`]), which is a line of the daemon's log too. Another run could drop every
+//!   connection again, or meet the same server or the same installation; none is the task's
+//!   device's fault, so no rerun and no restart of it helps.
 
 use super::external_step::{ExternalSteps, StepDisposition};
 use super::*;
@@ -244,10 +246,22 @@ pub(crate) fn settled_disposition(own: StepDisposition, server: AdbServerEnd) ->
 /// (`external_run_spawn_failed`) or after it ended (`external_run_wait_failed`), each at the stage
 /// `adb_server`.
 pub(crate) fn adb_server_untold(outcome: &Outcome) -> bool {
+    ended_at(outcome, ExternalRunStage::AdbServer)
+}
+
+/// Whether `outcome`, a run's failure, is one for want of a ready adb guard
+/// (`external_run_spawn_failed` at the stage `adb_guard`), before any layer of the run or at the
+/// step's recheck: the installed Tools are at fault, not the device.
+pub(crate) fn adb_guard_unready(outcome: &Outcome) -> bool {
+    ended_at(outcome, ExternalRunStage::AdbGuard)
+}
+
+/// Whether `outcome` names `stage` as where its external step ended.
+fn ended_at(outcome: &Outcome, stage: ExternalRunStage) -> bool {
     outcome
         .value("external_run_stage")
         .and_then(serde_json::Value::as_str)
-        == Some(ExternalRunStage::AdbServer.as_str())
+        == Some(stage.as_str())
 }
 
 /// The failure of a step during which the adb server changed: `replaced` the process it was before,

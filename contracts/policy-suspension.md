@@ -249,8 +249,8 @@ Only these failures can pause a task by repeating:
   occurrence" below). Workflow #501 S3 (since 0.12.165): `external_run_exit_nonzero`, an
   external step whose process exited with another code than 0, accumulates as these do, its
   identity naming the runner and the code; every other end of an external step is rerun only, but
-  (since 0.12.194) one that failed by the machine's adb server, which pauses at its first occurrence
-  ("An external step that failed by the adb server" below);
+  (since 0.12.194) one that failed by the machine's adb server or for want of the adb guard, which
+  pauses at its first occurrence ("An external step that failed by the adb server" below);
 - the `prepare` scope with a `contained_task_prerequisite_*` refusal: a reproducible
   configuration problem (a package the registry does not list, a package id that does not
   match, an incompatible package);
@@ -1276,7 +1276,10 @@ a server that ended by itself, another external step at the same time) and the r
 person to compare. It lifts as every pause does, by hand for a false alarm ("A lift by hand"). On a
 handset whose link the change took down the run keeps this code; it is not `device_link_lost`. A
 stop or a fence of the run stays its end and pauses nothing by this rule. A direct run pauses
-nothing.
+nothing. A scheduled run that no adb guard is ready for (`external_run_spawn_failed` at the stage
+`adb_guard`) pauses its pair the same way: the installed Tools are at fault, not the device. The
+failure with the guard's `state` is a line of the daemon's log too; a person installs the Tools
+again and lifts the pause.
 
 ## Why a pair is paused (Workflow #469 H2)
 

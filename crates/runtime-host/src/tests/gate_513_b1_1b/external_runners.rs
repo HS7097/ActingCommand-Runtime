@@ -18,9 +18,11 @@
 // evaluated, admitted and settled at once as the test says, with the outcome the kernel gives a run
 // that ended for want of its runner. No program, no device is reached and nothing sleeps.
 // The adb guard (since 0.12.194; `contracts/linear-steps.md`, "The adb guard"): (10) runs the external
-// step itself, on that same instance, over an adb server whose reads the test gives.
+// step itself, on that same instance, over an adb server whose reads the test gives; (11) runs it on
+// that instance as a bound handset whose link is down.
 
 use super::super::gate_372k2::{SlotTask, at, slot_sources};
+use super::super::gate_398_rd1b::{bound, resolved_handset};
 use super::super::gate_external_adb::{
     DaemonLines, ServerRead, Servers, installed_adb_guard, server,
 };
@@ -29,9 +31,12 @@ use super::*;
 use crate::codes::HostCode;
 use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage};
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::{Code, FileState};
-use actingcommand_contract::{InstanceChange, RunnerPausedTask};
-use actingcommand_execution_kernel::{ExecutionKernelCode, ExternalRunnerDevice};
+use actingcommand_contract::external_adb::adb_guard_path;
+use actingcommand_contract::outcome::{CauseRelation, Code, FileState};
+use actingcommand_contract::{DeviceLinkState, InstanceChange, RunnerPausedTask};
+use actingcommand_execution_kernel::{
+    DeviceLinkWatchEvent, ExecutionKernelCode, ExternalRunnerDevice,
+};
 use actingcommand_policy::PolicyEvaluation;
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_scheduler::ClaimKind;
@@ -44,6 +49,8 @@ const PART: &str = "actingd.config.json.new-1.part";
 const ONE: &str = "neutral_one";
 const TWO: &str = "neutral_two";
 const THREE: &str = "neutral_three";
+/// The made-up serial of (11)'s handset, distinct from the other test modules'.
+const HANDSET_SERIAL: &str = "TESTSERIAL0517";
 /// The code a run ends with whose package names a runner the configuration does not.
 const RUNNER_UNKNOWN: &str = SharedCode::ExternalRunnerUnknown.as_str();
 /// How long (4) sees that a run that waits for the change goes no further: a real wait, many times
@@ -972,14 +979,17 @@ fn e1_7_a_run_the_policy_dispatched_uses_its_runner() {
 // `external_adb_server_changed`, naming the process it was and the one there now. Or it is not found
 // right before the program would start: `external_run_spawn_failed` at the stage `adb_server`, with
 // one `external_adb_server_unknown` in the daemon's log at the Runtime's start and one at the step.
+// So is a run that no adb guard is ready for, another file in the guard's place since the start:
+// `external_run_spawn_failed` at the stage `adb_guard`, itself one line of the daemon's log.
 #[test]
 fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
-    /// The reads of the server (the start's, the step's before its program and after it), the
-    /// failure they give the run, and how many lines of the daemon's log say the server changed
-    /// and that it is not known.
+    /// The reads of the server (the start's, the step's before its program and after it), whether
+    /// another file takes the guard's place once the host started, the failure they give the run,
+    /// and how many lines of the daemon's log say the server changed and that it is not known.
     struct Case {
         name: &'static str,
         reads: Vec<ServerRead>,
+        guard_replaced: bool,
         code: Code,
         values: [(&'static str, Value); 2],
         changed: usize,
@@ -990,6 +1000,7 @@ fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
         Case {
             name: "changed",
             reads: vec![was, was, Ok(server(8, 2))],
+            guard_replaced: false,
             code: HostCode::ExternalAdbServerChanged.code(),
             values: [("replaced_pid", json!(7)), ("pid", json!(8))],
             changed: 1,
@@ -998,6 +1009,7 @@ fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
         Case {
             name: "not found",
             reads: vec![Ok(None), Ok(None)],
+            guard_replaced: false,
             code: ExecutionKernelCode::ExternalRunSpawnFailed.code(),
             values: [
                 ("external_run_stage", json!("adb_server")),
@@ -1006,10 +1018,23 @@ fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
             changed: 0,
             unknown: 2,
         },
+        Case {
+            name: "no guard",
+            reads: vec![was],
+            guard_replaced: true,
+            code: ExecutionKernelCode::ExternalRunSpawnFailed.code(),
+            values: [
+                ("external_run_stage", json!("adb_guard")),
+                ("state", json!("sha256_mismatch")),
+            ],
+            changed: 0,
+            unknown: 0,
+        },
     ];
     for Case {
         name: case,
         reads,
+        guard_replaced,
         code,
         values,
         changed,
@@ -1045,9 +1070,13 @@ fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
         let host = &bench.host;
         let request = ContainedTaskRequest::new(package).expect("task request");
         let context = admit_ladder_run(host, &request);
+        if guard_replaced {
+            let guard = adb_guard_path(&installed_adb_guard(root.path()));
+            fs::write(guard, b"another").expect("another file in the guard's place");
+        }
         let error = host
             .run_scheduled_contained_task(&context, &request)
-            .expect_err("the run fails at its external step");
+            .expect_err("the run fails for its external step");
         assert_eq!(error.code(), code.as_str(), "{case}: {error:?}");
         assert!(!error.is_fatal(), "{case}: {error:?}");
 
@@ -1088,6 +1117,118 @@ fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
         assert_eq!(
             log.count(HostCode::ExternalAdbServerUnknown),
             unknown,
+            "{case}"
+        );
+        assert_eq!(
+            log.count(ExecutionKernelCode::ExternalRunSpawnFailed),
+            usize::from(guard_replaced),
+            "{case}"
+        );
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+// (11) A direct run on a bound handset whose link is down, over an adb server the test gives. The
+// server is another process once the external step ended: that is what took the link down, so the
+// run keeps `external_adb_server_changed`. The server stays the same and the handset is gone from
+// the first step's tap on, so the capture after it fails: the run ends with `device_link_lost`
+// caused by that failure, as any run on a handset that left does, and nothing is said of the
+// server. (What the first code does to a scheduled run's task is (10)'s.)
+#[test]
+fn a_changed_adb_server_is_told_on_a_handset_whose_link_is_down_and_a_lost_link_stays_one() {
+    let was = Ok(server(7, 1));
+    for (case, after, leaves, code) in [
+        (
+            "the server changed",
+            Ok(server(8, 2)),
+            false,
+            HostCode::ExternalAdbServerChanged,
+        ),
+        ("the handset left", was, true, HostCode::DeviceLinkLost),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let programs = TempDir::new().expect("tempdir");
+        let id = instance_id();
+        let state = Arc::new(FakeState::default());
+        state.observed_open.store(true, Ordering::Release);
+        let handset = resolved_handset(
+            POLICY_INSTANCE_ALIAS,
+            id,
+            bound(POLICY_INSTANCE_ALIAS, HANDSET_SERIAL),
+        );
+        let package = external_package(&root);
+        let log = Arc::new(DaemonLines::default());
+        let bench = start_file(
+            &root,
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, id, Arc::clone(&state))
+                .with_resolved_for(POLICY_INSTANCE_ALIAS, handset)
+                .with_link_watch(Arc::default()),
+            config(&root)
+                .with_config_selection(selection(IN_USE))
+                .with_daemon_reporter(Arc::clone(&log) as Arc<dyn RuntimeDaemonReporter>)
+                .with_adb_server_for_test(Arc::new(Servers::reads([was, was, after])), 5037),
+            policy_file(id, &json!({ONE: runner(&programs, "one.bin", "lent")})),
+        );
+        let host = &bench.host;
+        for link in [DeviceLinkState::Device, DeviceLinkState::Absent] {
+            host.device_link_event_for_test(DeviceLinkWatchEvent::Links(BTreeMap::from([(
+                POLICY_INSTANCE_ALIAS.to_owned(),
+                link,
+            )])))
+            .expect("the host applies the list");
+        }
+        stays_at_home(&state);
+        // The tap of the package's first step reaches its second page.
+        *state.pixel_script.lock().expect("pixel script") =
+            Some(Arc::new(|_: usize, inputs: usize| match inputs {
+                0 => Vec::<(usize, [u8; 3])>::new(),
+                _ => vec![(0_usize, [255_u8, 255, 255])],
+            }));
+        *state.external_runner_device.lock().expect("the device") = Some(ExternalRunnerDevice {
+            adb_path: programs.path().join("adb.exe").display().to_string(),
+            address: HANDSET_SERIAL.to_owned(),
+        });
+        if leaves {
+            let device = Arc::downgrade(&state);
+            *state.input_hook.lock().expect("input hook") = Some(Box::new(move || {
+                if let Some(device) = device.upgrade() {
+                    device.fail_capture.store(true, Ordering::Release);
+                }
+            }));
+        }
+        let ran = host
+            .process_request_for_test(
+                &run_request(POLICY_INSTANCE_ALIAS, package),
+                ConnectionId::new(5191).expect("connection"),
+            )
+            .expect("the run's receipt");
+
+        assert_eq!(ran.state(), RuntimeReceiptState::Failed, "{case}: {ran:?}");
+        let outcome = ran.outcome();
+        assert_eq!(outcome.code().as_str(), code.as_str(), "{case}: {ran:?}");
+        assert!(
+            !ran.error_projection().expect("the run's failure").fatal,
+            "{case}"
+        );
+        assert_eq!(
+            state.fail_capture.load(Ordering::Acquire),
+            leaves,
+            "{case}: the first step's tap was sent"
+        );
+        if leaves {
+            assert_eq!(outcome_str(outcome, "device_link_state"), Some("absent"));
+            assert!(
+                !outcome_links(outcome, CauseRelation::CausedBy).is_empty(),
+                "{case}: caused by the capture's failure: {outcome:?}"
+            );
+        } else {
+            assert_eq!(outcome.value("replaced_pid"), Some(&json!(7)));
+            assert_eq!(outcome.value("pid"), Some(&json!(8)));
+        }
+        assert_eq!(
+            log.count(HostCode::ExternalAdbServerChanged),
+            usize::from(!leaves),
             "{case}"
         );
         assert!(host.fatal_error().expect("runtime health").is_none());

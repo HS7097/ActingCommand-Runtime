@@ -24,7 +24,7 @@ use actingcommand_contract::external_adb::{
 use actingcommand_contract::external_proxy::{
     self as proxy, DeviceAccess, Hello, ProbeLevel, ServerState,
 };
-use actingcommand_contract::outcome::{FileState, Outcome};
+use actingcommand_contract::outcome::{Code, FileState, Outcome};
 use actingcommand_contract::{ExternalProbeLevel, RuntimePayload};
 use actingcommand_device::{
     AdbServerProcess, AdbServerSystem, ProcessTreeChannelPipes, ProcessTreeStart,
@@ -314,7 +314,8 @@ impl RuntimeDaemonReporter for DaemonLines {
 
 impl DaemonLines {
     /// How many of the lines say `code`.
-    pub(super) fn count(&self, code: HostCode) -> usize {
+    pub(super) fn count(&self, code: impl Into<Code>) -> usize {
+        let code = code.into();
         self.0
             .lock()
             .expect("daemon log")

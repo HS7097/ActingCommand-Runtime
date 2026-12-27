@@ -361,7 +361,7 @@ fn without_an_adb_server_nothing_that_asks_one_runs() {
         (&["-s", LENT, "shell", "id"], "shell"),
         (&["-s", LENT, "wait-for-device"], "wait-for-device"),
         (&["-s", LENT, "forward", "--list"], "forward"),
-        (&["-s", LENT, "forward", "tcp:1718", "tcp:1"], "forward"),
+        (&["-s", LENT, "forward", "tcp:1718", "tcp:8000"], "forward"),
     ];
     for (index, (words, word)) in asking.into_iter().enumerate() {
         let output = without(words);

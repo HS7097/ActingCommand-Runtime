@@ -7643,11 +7643,19 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb guard (since 0.12.194; contracts/policy-suspension.md, "A failure that pauses at its first occurrence"), a run the policy dispatched on a fake device whose adb server's reads the test gives, no program started: a server that is another process once the external step ended fails the run with external_adb_server_changed, replaced_pid and pid the two processes; one that is not found right before the program would start fails it with external_run_spawn_failed at the stage adb_server, one external_adb_server_unknown in the daemon's log at the Runtime's start and one at the step. Each settles class severe and pauses its task at this first failure, no rerun scheduled, the pause told once in the daemon's log
+# The adb guard (since 0.12.194; contracts/policy-suspension.md, "A failure that pauses at its first occurrence"), a run the policy dispatched on a fake device whose adb server's reads the test gives, no program started: a server that is another process once the external step ended fails the run with external_adb_server_changed, replaced_pid and pid the two processes; one that is not found right before the program would start fails it with external_run_spawn_failed at the stage adb_server, one external_adb_server_unknown in the daemon's log at the Runtime's start and one at the step; another file in the adb guard's place since the start fails it with that code at the stage adb_guard, its state sha256_mismatch, itself one line of the daemon's log. Each settles class severe and pauses its task at this first failure, no rerun scheduled, the pause told once in the daemon's log
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::a_run_that_fails_by_the_adb_server_holds_its_task_at_once",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194; contracts/policy-suspension.md, "An external step that failed by the adb server"), a direct run on a bound handset whose link is down, over an adb server whose reads the test gives: a server that is another process once the external step ended leaves the run its own external_adb_server_changed, not device_link_lost; over the same server a handset gone from the first step's tap on ends the run with device_link_lost, its state absent and the capture's failure its cause, and nothing is said of the server
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::a_changed_adb_server_is_told_on_a_handset_whose_link_is_down_and_a_lost_link_stays_one",
 ]
 incident = ["external programs and adb, 12-27"]
 

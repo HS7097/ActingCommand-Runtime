@@ -13245,10 +13245,17 @@ impl HostShared {
                 // outside a restart segment; this is the failure point's verdict, which the policy
                 // class follows (`scheduled_failure_class`), whatever the task's `on_failure`. Since
                 // 0.12.194 so does one whose external step ended for want of the adb server's
-                // process: its device has no fault, and another run would meet the same server.
+                // process: its device has no fault, and another run would meet the same server. And so
+                // does one that no adb guard was ready for: the installation is at fault, which the
+                // daemon's log says with the guard's state.
+                let guard_unready = super::external_adb::adb_guard_unready(&task_outcome);
+                if guard_unready {
+                    self.fatal.report_warning(&task_outcome);
+                }
                 let pauses_task = error.code().as_str()
                     == ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.as_str()
-                    || super::external_adb::adb_server_untold(&task_outcome);
+                    || super::external_adb::adb_server_untold(&task_outcome)
+                    || guard_unready;
                 let event = self.append_contained_task_terminal(
                     request,
                     &token,
