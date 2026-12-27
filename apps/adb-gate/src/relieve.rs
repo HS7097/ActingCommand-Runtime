@@ -64,7 +64,7 @@ impl fmt::Display for Unrelieved {
 
 /// Takes the place of the gate on the port of `own`, the start of this one.
 pub(crate) fn relieve(own: &GateStart) -> Result<Relieved, Unrelieved> {
-    let within = |time| Instant::now() + time;
+    let within = |time: Duration| Instant::now() + time;
     let mut line = Line::open(own.port, within(ANSWER)).map_err(Unrelieved::Unanswered)?;
     // An earlier build may say more or less of itself than this one knows; it leaves all the same.
     match line.ask(Ask::Status, within(ANSWER)) {

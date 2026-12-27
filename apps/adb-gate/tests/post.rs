@@ -428,7 +428,7 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     let soon = || Instant::now() + WAIT;
     let mut line = channel(gate.port).expect("the gate's channel");
     let mut counts = || match line.ask(Ask::Counts, soon()) {
-        Ok(Answer::Counts(counts)) => counts,
+        Ok(Answer::Counts(counts)) => *counts,
         answer => panic!("{answer:?}"),
     };
     let Counts { rows, refused, .. } = counts();

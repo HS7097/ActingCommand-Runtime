@@ -263,6 +263,11 @@ impl Post {
                         .server_started
                         .is_some_and(|started| started.elapsed() < SERVER_START_PAUSE)
                     {
+                        // One that was there is gone again so soon; what else was said still holds.
+                        if let Place::Held { process_id } = now.server {
+                            say(&format!("the adb server, process {process_id}, is gone"));
+                            now.server = Place::Pending;
+                        }
                         return;
                     }
                     now.server_started = Some(Instant::now());

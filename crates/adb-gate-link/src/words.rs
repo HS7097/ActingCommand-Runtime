@@ -66,7 +66,7 @@ pub enum Ask {
 #[serde(tag = "answer", rename_all = "snake_case")]
 pub enum Answer {
     Status(Box<Status>),
-    Counts(Counts),
+    Counts(Box<Counts>),
     /// The port is left; `stood` says whether the gate had it, `mode` is the one it judged by.
     HandedOver {
         mode: Mode,

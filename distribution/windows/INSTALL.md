@@ -83,6 +83,10 @@ and the Lab run as `<install root>\tools\acib.exe`, and its third-party notices
 Since 0.12.194 it also holds `actingcommand-adb-guard.exe`, the program the Runtime
 hands an external runner's program in place of adb, in the manifest too: without it,
 or with another file in its place, no package with an external step runs.
+Since 0.12.195 it also holds `actingcommand-adb-gate.exe`, in the manifest too: once
+the configuration gives the adb server a port of its own (`adb_gate.server_port`),
+the watchdog and the Runtime start it to stand on adb's own port, 5037. While that
+key is 5037, the default, nothing starts it.
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime
 v0.11.6; `platform-tools-v3` Tools artifacts built before that release also hold
 it (ten files). Historical Tools artifacts with `platform-tools-v2` hold

@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+// Since 0.12.195: the adb gate, looked after once the adb server is on a port of its own.
+mod adb_gate;
 mod check_config;
 mod codes;
 mod config;
@@ -44,6 +46,9 @@ mod gate_382_a4_cycle;
 // Test-only: Workflow #378 A2a, registered refusal codes and the env-override warning.
 #[cfg(test)]
 mod gate_a2a;
+// Test-only: since 0.12.195, when the Runtime looks after the adb gate and when it does not.
+#[cfg(test)]
+mod gate_adb_gate_keeper;
 // Test-only: Workflow #383 AO-7, the policy monitor wakes the driver from host notifications.
 #[cfg(test)]
 mod gate_383;
@@ -819,6 +824,10 @@ fn start_daemon(
     };
     // Workflow #485 START-1: `actingd start_stages` counts `daemon_ms` from the process's start.
     let host = host.with_process_started_at(process_started_at);
+    // Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): the start is admitted, and before
+    // the first adb command the gate is looked after, on a thread of its own; nothing at all while the
+    // adb server is on adb's own port.
+    adb_gate::look_after(adb_server_port, adb_requirement.install_root());
     // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
     // the vendor sink in the state root, where a vendor library's load points both standard
     // slots, and writes one line: whether this process's stdout and stderr are valid handles and

@@ -48,6 +48,10 @@ mod gate_503_halt1;
 // and what a run-out budget says.
 #[cfg(test)]
 mod gate_open_start;
+// Test-only: since 0.12.195, the adb gate a tick looks after once the adb server is on a port of its
+// own, and nothing of it before.
+#[cfg(test)]
+mod gate_adb_gate_tick;
 // Test-only: who asked for the shutdown a formal close followed (`status`'s `last_shutdown`).
 #[cfg(test)]
 mod gate_sd_watch;
@@ -75,6 +79,8 @@ pub mod start;
 pub mod state;
 pub mod task;
 
+use actingcommand_adb_gate_link::Kept;
+use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, Code, Detail, IoOp, Outcome, RawSource,
@@ -430,6 +436,9 @@ struct Tick {
     runtime_info: Option<Value>,
     writer: Option<&'static str>,
     processes: Option<Vec<decide::RuntimeProcess>>,
+    /// Since 0.12.195: how the adb gate stands; `None` while the adb server is on adb's own port, where
+    /// there is no gate.
+    adb_gate: Option<Kept>,
 }
 
 impl Tick {
@@ -460,6 +469,7 @@ impl Tick {
             earlier_terminal: observed.earlier_terminal,
             writer: None,
             processes: None,
+            adb_gate: None,
         })
     }
 
@@ -640,6 +650,16 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
         state.formal_start_at_unix_ms = Some(owner.started_at_unix_ms);
     }
     let mut attention = Vec::new();
+    // Since 0.12.195: the adb gate, asked and nothing done, while there is to be one.
+    let adb_server_port = tick.installation.adb_server_port;
+    if adb_server_port != DEFAULT_ADB_SERVER_PORT {
+        let seen = actingcommand_adb_gate_link::look(
+            tick.installation.root_plain.clone(),
+            adb_server_port,
+        );
+        attention.extend(seen.said.iter().cloned());
+        tick.adb_gate = Some(seen);
+    }
     // An owner lock that nothing answering holds for 10 minutes (an error-report dialog, a
     // start that never publishes runtime-info) needs attention like row 7b'; run-once stays 0.
     if matches!(decision, Decision::OwnerLockHeld { .. })
@@ -905,6 +925,48 @@ fn tick_once(
         Ok(tick) => tick,
         Err(failure) => return (Decision::Misconfigured(failure), None, false),
     };
+    let gate_logged = keep_adb_gate(seams, &mut tick, directory);
+    let supervised = supervise(seams, tick, directory, state, now, from_task, wait_until);
+    match gate_logged {
+        Ok(()) => supervised,
+        // The Runtime was looked after all the same; what is said here is the log that took no line.
+        Err(failure) => (Decision::Misconfigured(failure), supervised.1, false),
+    }
+}
+
+/// Since 0.12.195 (`contracts/runtime-watchdog.md`, "The adb gate"): before the Runtime, the adb gate,
+/// while the configuration gives the adb server a port of its own; on adb's own port nothing at all.
+/// A gate that was started and whatever keeps it from standing is a line of the log, the latter at
+/// every tick for as long as it lasts. It changes nothing of the tick's decision and counts against no
+/// budget: the Runtime is started without a gate too.
+fn keep_adb_gate(seams: &dyn TickSeams, tick: &mut Tick, directory: &Path) -> Result<(), Outcome> {
+    let installation = &tick.installation;
+    if installation.adb_server_port == DEFAULT_ADB_SERVER_PORT {
+        return Ok(());
+    }
+    let kept = seams.keep_adb_gate(&installation.root_plain, installation.adb_server_port);
+    let logged = kept.said.iter().try_for_each(|said| {
+        let level = if said.category() > Category::Info {
+            Level::Warn
+        } else {
+            Level::Info
+        };
+        log::append_outcome(directory, seams.now_unix_ms(), level, said)
+    });
+    tick.adb_gate = Some(kept);
+    logged
+}
+
+/// The Runtime's part of one tick ([`tick_once`]): the decision, the start included.
+fn supervise(
+    seams: &dyn TickSeams,
+    mut tick: Tick,
+    directory: &Path,
+    state: &mut WatchdogState,
+    now: u64,
+    from_task: bool,
+    wait_until: Option<Duration>,
+) -> (Decision, Option<Tick>, bool) {
     let decision = match decide::decide_observed(&tick.observed(), state) {
         Stage::Decided(decision) => decision,
         Stage::ConsiderStart => {
@@ -1402,6 +1464,17 @@ fn report(tick: &Tick, decision: &Decision, state: &WatchdogState, directory: &P
     let mut report = Report::new(decision.outcome());
     report.data = cli_line::members(data, "data");
     report.insert("log", watchdog_log(directory));
+    if let Some(gate) = &tick.adb_gate {
+        let said = gate.said.iter().map(envelope).collect::<Vec<_>>();
+        report.insert(
+            "adb_gate",
+            json!({
+                "server_port": installation.adb_server_port,
+                "status": gate.status,
+                "said": said,
+            }),
+        );
+    }
     report
 }
 
@@ -1847,6 +1920,7 @@ mod tests {
             runtime_info: None,
             writer: None,
             processes: None,
+            adb_gate: None,
         };
         let decision = Decision::Alive {
             owner,

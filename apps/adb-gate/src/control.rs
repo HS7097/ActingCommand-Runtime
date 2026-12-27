@@ -57,7 +57,7 @@ fn converse(post: &Post, mut line: Line) {
                 say(&format!("judges by mode {mode} from here on"));
                 Answer::Status(Box::new(post.status()))
             }
-            Ok(Ask::Counts) => Answer::Counts(post.counts()),
+            Ok(Ask::Counts) => Answer::Counts(Box::new(post.counts())),
             Ok(Ask::HandOver) => match post.hand_over() {
                 Some(stood) => {
                     handed_over = true;

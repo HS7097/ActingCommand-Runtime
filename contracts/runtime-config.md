@@ -2490,7 +2490,8 @@ said in one place, and every adb the Runtime starts is started in one way.
 - **A server that does not end on request.** An adb client that finds no server starts one, which
   keeps the client's environment. With `ADB_REJECT_KILL_SERVER` set such a server does not end when
   a client asks it to, so any adb of this workspace may be the one that starts it. The switch is
-  adb's own; whether the pinned adb honours it has not been measured. It takes effect with the next
+  adb's own; the pinned adb honours it (measured on a spare port: the request is answered with a
+  failure and the server goes on). It takes effect with the next
   server that starts, never on one that runs. Such a server ends with its process alone: neither
   `adb kill-server` nor an adb of another version ends it, one the Runtime itself is configured with
   (`adb_path`) included, whose commands then fail and say so.
@@ -2512,13 +2513,42 @@ said in one place, and every adb the Runtime starts is started in one way.
 
 ### The adb gate
 
-Since 0.12.195, `apps/adb-gate`, the program `actingcommand-adb-gate`. **Nothing starts it yet**, no
-archive holds it and no member of this section names it; its start's own options do. It is made to
-stand on the port every adb of the machine looks for its server on, while the real server listens on
-another: it tells which program connects, judges each request, hands an allowed one to the real
+Since 0.12.195, `apps/adb-gate`, the program `<install root>\tools\actingcommand-adb-gate.exe`. **While
+`adb_gate.server_port` is 5037, the default, there is none**: nothing asks for one or starts one, and
+the adb server, the watchdog and the deploy check are as they were. On another port it stands on
+5037, the port every adb of the machine looks for its server on, while the real server listens on the
+configured one: it tells which program connects, judges each request, hands an allowed one to the real
 server byte for byte and its answer back, and answers a refused one in adb's own form of a failure,
 which an adb prints and ends at.
 
+- **Who starts it.** The watchdog's tick, before it looks after the Runtime
+  ([runtime-watchdog.md](runtime-watchdog.md), "The adb gate"), and the Runtime, at its start and the
+  moment the gate it knew ends, on a thread of its own with growing rests (0, 1, 5, 30, 60 s) for one
+  that ends again and again. Either asks the gate over its control channel, two seconds at most, and
+  starts one where none answers, or where the one that does is this installation's with another build,
+  adb or port. The program and the protected adb have to be the files the Tools'
+  `BUILD-MANIFEST.json` lists, else none is started. The gate of another installation is left alone.
+  It runs outside its starter's job, without a window, and writes `watchdog\adb-gate.log`. A gate that
+  cannot be had stops nothing: `adb_gate_not_standing` says why, `adb_gate_trouble` in one word.
+- **The real server.** The gate takes on the protected adb's server where it listens on the configured
+  port, whoever started it, and has the protected adb start one (`start-server`, with the port and
+  the switch above) where nobody listens, at most once a minute; never a second one, and none where
+  another program listens (`adb_gate_server_unready`). The server outlives the gate.
+- **Whose server is ended.** Another program's adb may not push the shared server out (the owner's
+  ruling of 12-27). So where the gate finds its port taken, it ends the process there, and only when all
+  of this is known, twice, the second time while it holds the process: that one process listens where a
+  client of 127.0.0.1:5037 arrives, its file goes by adb's own name, and it is not the protected adb.
+  In every other case nothing is ended: a program that is no adb, the protected adb itself (a server
+  from before the port was changed), and whatever cannot be told are said and tried again every five
+  seconds. No key turns this off, and no mode.
+- **An update** replaces the gate's file while it runs ([install-cli.md](install-cli.md), "the
+  short-lived helpers"). The gate of the new build then takes the earlier one's place: that one stops
+  listening and ends every connection it has, and ends itself once the new one has the port; when the
+  new one does not have it within two seconds, the earlier one goes on. The mode is kept; the adb
+  server and the Runtime's own connections are not touched.
+- **The control channel** is a named pipe only the current user can open. Over it a program asks how the
+  gate stands, sets the mode, reads what was judged and hands the port over
+  (`crates/adb-gate-link`). The gate keeps nothing across its end.
 - **What it goes by: the program that connects, not who started it.** The system's table of
   connections names the process, and the process its file. The one protected adb (its path, with
   every link followed, and its file's SHA-256) passes, whatever program started it. Any other adb, at
@@ -2551,7 +2581,8 @@ which an adb prints and ends at.
   what is new to full rows is counted together in one, a first refusal past them is not said, and
   that a table is full is one line.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
-  device without an adb server, and one that ends processes. It is no sandbox.
+  device without an adb server, a server another adb is told to start on a third port, and one that
+  ends processes. It is no sandbox.
 
 ## The `store_foreground` section (STORE-FG-2)
 
