@@ -183,7 +183,8 @@ fn quiet_manifest() -> RuntimeConfigManifest {
 }
 
 /// The registry's resolution of the handset `alias` bound to `SERIAL`, both its backends `acipb`.
-fn acipb_handset(alias: &str, instance_id: InstanceId) -> ResolvedExecutionInstance {
+/// Workflow #526 rest here: shared with `gate_526_standby_here`, as is `reads_of` (`pub(super)`).
+pub(super) fn acipb_handset(alias: &str, instance_id: InstanceId) -> ResolvedExecutionInstance {
     let target = DeviceTarget {
         serial: Some(DeviceSerial::handset(SERIAL, alias)),
         port: 0,
@@ -211,7 +212,7 @@ fn acipb_handset(alias: &str, instance_id: InstanceId) -> ResolvedExecutionInsta
 }
 
 /// The reads of `handset` that were `reads`.
-fn reads_of(handset: &FakeHandset, reads: &[DeviceStateRead]) -> usize {
+pub(super) fn reads_of(handset: &FakeHandset, reads: &[DeviceStateRead]) -> usize {
     handset
         .commands()
         .into_iter()

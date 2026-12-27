@@ -1728,7 +1728,9 @@ The record changes nothing of whether or when the instance rests. No key is adde
 (Workflow #526 rest here, "The member a device rests on" below) the same code with `operation`
 `run_idle_action` is another case: a device that was to move to the member it is told to rest on was
 left as it was, for `outside_in_front` (an application of none of its members, or its home screen;
-this word comes only here), `other_in_front`, `front_unknown` or `handset_unready`.
+this word comes only here), `other_in_front` (that member itself too, when somebody opened it),
+`front_unknown` or `handset_unready`; or, the member in front stopped already, left to an application
+somebody opened then (`taken_meanwhile`, only here too).
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
@@ -2328,9 +2330,11 @@ applications rests on the one in front; it may be told to rest on a given one in
 another `true` moves it. On an instance alone on its device it has no effect. The device is moved to
 that member once nobody has used it for the member's `idle.return_home_min_gap_ms` and no work of the
 device is closer than its `idle.min_gap_ms`: the application in front is stopped and the member's
-startup package run; then the member rests by its own `idle.action`. The conditions, what is never
-touched and what a failure does are [device-group.md](device-group.md)'s, "The member the device
-rests on". Clear the key before going back to a Runtime before 0.12.193.
+startup package run; then the member rests by its own `idle.action`. Somebody who plays on the device
+itself without a pause is not seen, and the application is stopped under them: pause it, or take it
+over, first. The conditions, what is never touched and what a failure does are
+[device-group.md](device-group.md)'s, "The member the device rests on". Clear the key before going
+back to a Runtime before 0.12.193.
 
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 

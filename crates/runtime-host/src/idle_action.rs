@@ -274,7 +274,9 @@
 //! asked, nor the front member's. Moved, the member is in front and its next check rests it by its own
 //! action. A move that failed is set aside as a standby package is ([`IdlePlanner::here_failed`],
 //! [`doubling_hold_ms`]), one given up or left alone on its key starts the device's quiet time anew
-//! ([`IdlePlanner::here_left`]). Without the key nothing here holds or decides anything.
+//! ([`IdlePlanner::here_left`]). Fix round 1: one that met a dark or locked screen on its key is set
+//! aside by the same holds, and said once until work holds the device
+//! ([`IdlePlanner::here_unready`]). Without the key nothing here holds or decides anything.
 
 use crate::codes::{IdleHold, IdleWakeCause};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -383,8 +385,8 @@ pub(crate) enum HereFront {
     /// The Runtime left the front down: only a move of its own that failed is tried again from there.
     Down,
     /// The device is left as it is: nothing is known in front, the member in front is paused or in a
-    /// blackout, a member is held by a player or fenced, or nothing could be dispatched on the member
-    /// itself.
+    /// blackout, a member is held by a player or fenced, nothing could be dispatched on the member
+    /// itself, or (fix round 1) it waits for its client's update or for a maintenance to end.
     Held,
 }
 
@@ -684,7 +686,8 @@ pub(crate) fn plan_holder<'a>(
         | IdleHold::HandsetUnready
         | IdleHold::FailedStopHold
         | IdleHold::AbandonedOnKey
-        | IdleHold::OutsideInFront => None,
+        | IdleHold::OutsideInFront
+        | IdleHold::TakenMeanwhile => None,
     }
 }
 
@@ -839,12 +842,14 @@ pub(crate) enum IdleStep {
     /// one's claim. `from`, what the check found in front ([`HereFront::Other`] or
     /// [`HereFront::Down`]), which must still hold on the key; the device's next due time (none: no
     /// task wakes); `min_gap_ms`, the gap the latest plan is held to again on the key; since when the
-    /// device has been in no one's use. No wake follows.
+    /// device has been in no one's use, and (fix round 1) how often it had been acted on by then
+    /// ([`RestHere::worked`]), both held to again there. No wake follows.
     RestHere {
         from: HereFront,
         next_due_unix_ms: Option<u64>,
         min_gap_ms: u64,
         since_unix_ms: u64,
+        worked: u64,
     },
 }
 
@@ -1020,6 +1025,9 @@ struct HereWatch {
     worked: Option<u64>,
     /// The hold of the last move that failed, while none succeeded since.
     set_aside: Option<SetAside>,
+    /// Fix round 1: a move that met a dark or locked screen on its key was said since work last held
+    /// the device ([`IdlePlanner::here_unready`]).
+    unready_said: bool,
 }
 
 impl HereWatch {
@@ -1029,6 +1037,7 @@ impl HereWatch {
             quiet_since_unix_ms: None,
             worked: None,
             set_aside: None,
+            unready_said: false,
         }
     }
 }
@@ -1782,8 +1791,8 @@ impl IdlePlanner {
     /// for `here.return_home_min_gap_ms`; the member itself meets what a rest asks ([`settled`], but
     /// for the device's rest being its own) and may rest as a handset; and no work of the device is
     /// due, nor any closer than `here.min_gap_ms`. The member is then being moved to until the host
-    /// reports the end ([`Self::here_in_front`], [`Self::here_left`], [`Self::here_failed`]). The
-    /// member in front ends the row of failures, however it came there.
+    /// reports the end ([`Self::here_in_front`], [`Self::here_left`], [`Self::here_failed`],
+    /// [`Self::here_unready`]). The member in front ends the row of failures, however it came there.
     ///
     /// The device's quiet time begins at the first check that finds it in no one's use: no claim held
     /// but a rest's or a move's own (`here.resting`), none queued, and no act on it since the check
@@ -1811,6 +1820,7 @@ impl IdlePlanner {
         let worked = watch.worked.replace(here.worked);
         if in_work || worked.is_some_and(|worked| worked != here.worked) {
             watch.quiet_since_unix_ms = None;
+            watch.unready_said = false;
         }
         if in_work {
             return None;
@@ -1852,6 +1862,7 @@ impl IdlePlanner {
             next_due_unix_ms: plan.next_wake_unix_ms,
             min_gap_ms: here.min_gap_ms,
             since_unix_ms,
+            worked: here.worked,
         })
     }
 
@@ -1877,8 +1888,8 @@ impl IdlePlanner {
         Some(entry)
     }
 
-    /// Workflow #526 rest here: the device was moved to `alias`, or showed it in front already: an
-    /// idle stretch of its own begins, which its next check rests by its own action.
+    /// Workflow #526 rest here: the device was moved to `alias`: an idle stretch of its own begins,
+    /// which its next check rests by its own action.
     pub(crate) fn here_in_front(&mut self, alias: &str) {
         if let Some(entry) = self.end_move(alias) {
             entry.rest_watch = RestWatch::new();
@@ -1903,6 +1914,18 @@ impl IdlePlanner {
             failures: aside.failures,
             next_eligible_unix_ms: aside.until_unix_ms,
         })
+    }
+
+    /// Workflow #526 rest here, fix round 1 (the review's S5): the move of the device to `alias` found
+    /// its screen dark or locked on its key, as the host reports at `now_unix_ms`: set aside as a move
+    /// that failed is, one more of the same row. Whether it is the first so since work last held the
+    /// device, which the host records; the next ones say nothing.
+    pub(crate) fn here_unready(&mut self, alias: &str, now_unix_ms: u64) -> bool {
+        self.here_failed(alias, now_unix_ms).is_some()
+            && self
+                .instances
+                .get_mut(alias)
+                .is_some_and(|entry| !std::mem::replace(&mut entry.here.unready_said, true))
     }
 
     /// Whether the lease sweep's idle check is due at `now_ms` (monotonic): at most once per

@@ -91,9 +91,10 @@ pub(super) enum HostPackageRun {
     /// (`HostShared::judge_standby_run`).
     IdleStandby,
     /// Workflow #526 rest here (`contracts/device-group.md`, "The member the device rests on"): the
-    /// startup package of the member the idle check moves its device of several to, run on the idle
-    /// action's claim by the rules of any startup package but one: like a rest, it wakes and unlocks
-    /// no handset and holds none.
+    /// startup package of the member the idle check moves its device of several to, or (fix round 1) of
+    /// the one a failed move had stopped, run on the idle action's claim by the rules of any startup
+    /// package but one: like a rest, it wakes and unlocks no handset, and a screen it finds dark or
+    /// locked holds none.
     IdleStartup,
 }
 

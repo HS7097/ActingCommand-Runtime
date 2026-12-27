@@ -133,6 +133,27 @@ impl HostShared {
         }))
     }
 
+    /// Workflow #526 rest here, fix round 1 (`contracts/device-group.md`, "The member the device rests
+    /// on"): whether the deferral a maintenance page gave the instance `alias` has not ended now
+    /// (`crate::maintenance::deferral_end`, by the interval in effect): none of its tasks is dispatched
+    /// before. Read from memory, without the fact write gate, for the idle check.
+    pub(super) fn maintenance_awaited(&self, alias: &str) -> RuntimeHostResult<bool> {
+        let scope = FactScope::Instance {
+            instance_id: alias.to_owned(),
+        };
+        let (count, observed_at_unix_ms) = lock(&self.facts, crate::codes::IdleLocation::Check)?
+            .active_revision(&scope, MAINTENANCE_FACT_KEY)
+            .map_or((0, 0), |(record, _, _)| {
+                (held_count(&record.content), record.observed_at_unix_ms)
+            });
+        if count == 0 {
+            return Ok(false);
+        }
+        let probe = self.unavailable_probe_config()?;
+        let until = crate::maintenance::deferral_end(count, observed_at_unix_ms, &probe);
+        Ok(self.runtime_clock_sample()?.unix_ms < until)
+    }
+
     /// The start's seed: 0 for each configured policy instance that holds no record of the key, so
     /// the fact is never missing. A record already there is kept; a second start appends nothing.
     /// Any refusal fails the start, as a policy instance seed's does.

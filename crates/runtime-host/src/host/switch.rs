@@ -124,6 +124,11 @@
 //! stopped or started, and what is in front is not known any more ([`RestSwitched::LeftAlone`]). And
 //! the startup package runs as a rest does, waking, unlocking and holding no handset
 //! (`HostPackageRun::IdleStartup`). It opens no cooldown and counts in no series of failed switches.
+//! Fix round 1 (the independent review): the member itself in front while the host holds another
+//! there is such an application too; a pause that came since the key's look keeps the member in
+//! front from the stop ([`RestSwitched::Held`]); after the stop the front is read once more, and an
+//! application opened meanwhile is not started over (`taken_meanwhile`); and the same steps start the
+//! member that was stopped again when the start after it failed ([`RestFrom::Failed`]).
 
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::HostPackageRun;
@@ -344,18 +349,33 @@ pub(super) type LeftAlone = (IdleHold, Option<String>);
 /// told to rest on ([`HostShared::switch_to_rest`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RestSwitched {
-    /// The member is in front: its startup package put it there (`started`), or it was there already.
-    InFront { started: bool },
-    /// No application was stopped or started.
+    /// The member's startup package put it in front.
+    Started,
+    /// Somebody may be using the device: no application was started, nor any stopped but with the word
+    /// `taken_meanwhile`.
     LeftAlone(LeftAlone),
+    /// Fix round 1: a hold that came since the key's look kept the switch from sending anything; what
+    /// the host holds in front stays as it was.
+    Held(LeftAlone),
 }
 
-/// Workflow #526 rest here: what the steps of such a switch ask beside a run's: `front`, what the host
-/// holds in front of the device, which the read must confirm; and, once they left the device as it
-/// was, why (`left`).
+/// Workflow #526 rest here: what the read of such a switch must find in front for the switch to go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RestFrom {
+    /// The member the host holds in front, which is then stopped.
+    Front(InstanceId),
+    /// On a front the Runtime left down, the home screen, with nothing to stop.
+    Down,
+    /// Fix round 1: right after the start of this member failed, this member, which is then stopped, or
+    /// nothing of anybody's: the home screen, or a device that tells nothing in front.
+    Failed(InstanceId),
+}
+
+/// Workflow #526 rest here: what the steps of such a switch ask beside a run's (`from`), and how they
+/// ended once they started nothing (`left`).
 struct RestSwitch {
-    front: DeviceFront,
-    left: Option<LeftAlone>,
+    from: RestFrom,
+    left: Option<RestSwitched>,
 }
 
 /// `instance_mismatch` at the switch: a key that is not the device's of the member it names, a
@@ -561,14 +581,22 @@ impl HostShared {
     ///
     /// - before the read, a handset whose screen reads dark or locked now is left as it is
     ///   (`handset_unready`; `HostShared::screen_awake_now`), what is in front staying as held;
-    /// - the read must find what the host holds in front, `front`: the member in front, which is then
-    ///   stopped, or, on a front the Runtime left down, the home screen, with nothing to stop. An iOS
-    ///   handset names no application but the one it is asked of, so its member in front is asked for
-    ///   itself. Any other application is left alone (`outside_in_front`; `other_in_front` naming
-    ///   another member), and so is a device that tells none (`front_unknown`): nothing is stopped or
-    ///   started, nothing of what was read is recorded, and the front is not known from then on. The
-    ///   member's own application in front ends the switch as before a run;
+    /// - the read must find what `from` says ([`RestFrom`]): the member the host holds in front, which is
+    ///   then stopped, or, on a front the Runtime left down, the home screen, with nothing to stop. An
+    ///   iOS handset names no application but the one it is asked of, so its member in front is asked
+    ///   for itself. Any other application is left alone (`outside_in_front`; `other_in_front` naming
+    ///   another member, or, fix round 1, `token`'s own, which the host does not hold there, so that
+    ///   somebody opened it), and so is a device that tells none (`front_unknown`): nothing is stopped
+    ///   or started, nothing of what was read is recorded, and the front is not known from then on;
+    /// - fix round 1: right before the stop a hold is looked for once more (`HostShared::rest_switch_held`):
+    ///   one that came since the key's look ends the switch with nothing sent ([`RestSwitched::Held`]);
+    /// - fix round 1: once the member in front is stopped the front is read again, but on an iOS handset,
+    ///   which cannot name it. Any application but the home screen and the member's own was opened
+    ///   meanwhile: nothing is started over it (`taken_meanwhile`), and the front is not known;
     /// - the startup package runs as `HostPackageRun::IdleStartup`.
+    ///
+    /// Fix round 1: with [`RestFrom::Failed`] it starts again the member such a switch had stopped before
+    /// its own start failed, by the same steps.
     ///
     /// No cooldown, no renewal after it and no series of failed switches: those are the switch before
     /// a run's ([`Self::switch_before_run`]).
@@ -578,7 +606,7 @@ impl HostShared {
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,
         connection_id: ConnectionId,
-        front: DeviceFront,
+        from: RestFrom,
     ) -> RuntimeHostResult<Result<RestSwitched, RuntimeHostError>> {
         let Some(resolved) = self.switch_registration(token.instance_id())? else {
             return Ok(Err(member_mismatch()));
@@ -605,7 +633,7 @@ impl HostShared {
                 )));
             }
         }
-        let mut resting = RestSwitch { front, left: None };
+        let mut resting = RestSwitch { from, left: None };
         let switched = self.switch_front(
             links,
             token,
@@ -613,12 +641,7 @@ impl HostShared {
             Some((request, RunNeed::Renews)),
             Some(&mut resting),
         )?;
-        Ok(switched.map(|switch| match resting.left {
-            Some(left) => RestSwitched::LeftAlone(left),
-            None => RestSwitched::InFront {
-                started: switch.started,
-            },
-        }))
+        Ok(switched.map(|_| resting.left.unwrap_or(RestSwitched::Started)))
     }
 
     /// Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run", "Where the
@@ -1063,9 +1086,10 @@ impl HostShared {
     /// package. A start outside a run stays a group of several's.
     ///
     /// Workflow #526 rest here: `resting`, for the idle check's switch alone
-    /// ([`Self::switch_to_rest`]); steps that left the device as it was note no member in front, and
-    /// what they read makes the front not known, as a switch refused once it had read it. One that
-    /// could not read it changes nothing of what is held: it is tried again after its hold.
+    /// ([`Self::switch_to_rest`]); steps that left the device to whoever uses it note no member in
+    /// front, and what they read makes the front not known, as a switch refused once it had read it
+    /// (fix round 1: also once the member in front was stopped). One that could not read it, and fix
+    /// round 1 one held before its stop, changes nothing of what is held: it is tried again.
     fn switch_front(
         &self,
         links: EventLinksDraft,
@@ -1105,13 +1129,15 @@ impl HostShared {
             }
         };
         if several {
-            let left = resting
-                .as_deref()
-                .is_some_and(|resting| resting.left.is_some());
-            if switched.is_ok() && !left {
-                self.note_front(member)?;
-            } else if resting.is_none() || reach != SwitchReach::Unread {
-                self.forget_front(member, reach.loss())?;
+            let left = resting.as_deref().and_then(|resting| resting.left.as_ref());
+            match left {
+                Some(RestSwitched::Held(_)) => {}
+                Some(_) => self.forget_front(member, FrontLoss::SwitchRefused)?,
+                None if switched.is_ok() => self.note_front(member)?,
+                None if resting.is_none() || reach != SwitchReach::Unread => {
+                    self.forget_front(member, reach.loss())?;
+                }
+                None => {}
             }
         }
         Ok(switched)
@@ -1249,14 +1275,15 @@ impl HostShared {
     /// ([`Self::switch_front`]). Workflow #526 rest quiet: `reach` is moved on as they go: once what
     /// is in front was read, and once every member the switch had to stop is stopped. Workflow #526
     /// rest here: with `resting` only what the host holds in front is stopped, and the steps end once
-    /// the read finds anything else ([`Self::switch_to_rest`]).
+    /// the read finds anything else, a hold came before the stop or an application after it
+    /// ([`Self::switch_to_rest`]).
     fn switch_steps(
         &self,
         links: EventLinksDraft,
         token: &LeaseToken,
         connection_id: ConnectionId,
         startup: Option<(&ValidatedRuntimeRequest<'_>, RunNeed)>,
-        resting: Option<&mut RestSwitch>,
+        mut resting: Option<&mut RestSwitch>,
         reach: &mut SwitchReach,
     ) -> RuntimeHostResult<Result<ApplicationSwitch, RuntimeHostError>> {
         let member = token.instance_id();
@@ -1301,6 +1328,19 @@ impl HostShared {
         // Workflow #515 T3: on an Android handset a member is its package under its Android user,
         // so a clone of the same package under another user is another member (or none).
         if observation.shows(&own, observation.assigned_user) {
+            // Workflow #526 rest here, fix round 1 (the review's M1): the host does not hold the member
+            // in front when such a switch begins, so somebody opened it: left alone as any other
+            // application, and rested on by nobody.
+            if let Some(resting) = resting.as_deref_mut() {
+                resting.left = Some(RestSwitched::LeftAlone((
+                    IdleHold::OtherInFront,
+                    Some(alias.to_owned()),
+                )));
+                return Ok(Ok(ApplicationSwitch {
+                    front: observation.foreground,
+                    ..ApplicationSwitch::default()
+                }));
+            }
             if records_front {
                 self.record_foreground_application(member, &own)?;
             }
@@ -1314,7 +1354,7 @@ impl HostShared {
         // the member the host holds in front is asked for itself.
         let observation = match resting.as_deref() {
             Some(RestSwitch {
-                front: DeviceFront::Member(held),
+                from: RestFrom::Front(held) | RestFrom::Failed(held),
                 ..
             }) if ios => {
                 let Some(held) = self.switch_registration(*held)? else {
@@ -1343,22 +1383,7 @@ impl HostShared {
             .into_iter()
             .filter(|other| *other != member)
             .collect::<Vec<_>>();
-        let mut in_front = None;
-        if observation.foreground.is_some() {
-            for other in &others {
-                let Some(registration) = self.switch_registration(*other)? else {
-                    continue;
-                };
-                let execution = self.execution()?;
-                let alias = &registration.instance_alias;
-                if let Some(application) = execution.assigned_application_id(alias)
-                    && observation.shows(&application, execution.assigned_android_user(alias))
-                {
-                    in_front = Some(*other);
-                    break;
-                }
-            }
-        }
+        let in_front = self.member_shown(&others, &observation)?;
         let front = observation.foreground;
         // Workflow #526 rest here: the idle check's switch stops the member the host holds in front
         // and no other, and only once the read found it there.
@@ -1367,31 +1392,26 @@ impl HostShared {
         } else {
             HostPackageRun::StartupPackage
         };
-        let to_stop = match resting {
-            None => in_front.map_or(others, |other| vec![other]),
+        let to_stop = match resting.as_deref_mut() {
+            None => in_front.map_or_else(|| others.clone(), |other| vec![other]),
             Some(resting) => {
-                let stops = match (resting.front, in_front, front.as_deref()) {
-                    (DeviceFront::Member(held), Some(shown), _) if held == shown => {
+                let stops = match (resting.from, in_front, front.as_deref()) {
+                    (RestFrom::Front(held) | RestFrom::Failed(held), Some(shown), _)
+                        if held == shown =>
+                    {
                         Some(vec![held])
                     }
-                    (DeviceFront::Down, None, Some(package)) if !ios => {
-                        match self.home_screen_in_front(alias, package) {
+                    (RestFrom::Failed(_), None, None) => Some(Vec::new()),
+                    (RestFrom::Down | RestFrom::Failed(_), None, Some(package)) if !ios => {
+                        match self.rest_home_shown(alias, &own, package)? {
                             Ok(home) => home.then(Vec::new),
-                            Err(error) if error.is_fatal() => return Err(error),
-                            Err(error) => {
-                                return Ok(Err(switch_failed(
-                                    alias,
-                                    ApplicationSwitchStep::ForegroundRead,
-                                    &own,
-                                    &error,
-                                )));
-                            }
+                            Err(failure) => return Ok(Err(failure)),
                         }
                     }
                     _ => None,
                 };
                 let Some(stops) = stops else {
-                    resting.left = Some(match in_front {
+                    resting.left = Some(RestSwitched::LeftAlone(match in_front {
                         Some(other) => (
                             IdleHold::OtherInFront,
                             self.switch_registration(other)?
@@ -1399,7 +1419,7 @@ impl HostShared {
                         ),
                         None if front.is_some() => (IdleHold::OutsideInFront, None),
                         None => (IdleHold::FrontUnknown, None),
-                    });
+                    }));
                     return Ok(Ok(ApplicationSwitch {
                         front,
                         ..ApplicationSwitch::default()
@@ -1417,6 +1437,21 @@ impl HostShared {
                 &own,
                 &refusal,
             )));
+        }
+        #[cfg(test)]
+        if resting.is_some() {
+            self.idle_rest_on_key_for_test();
+        }
+        // Workflow #526 rest here, fix round 1 (the review's S1): somebody who paused an application
+        // since the key's look keeps it.
+        if let Some(resting) = resting.as_deref_mut()
+            && let Some(held) = self.rest_switch_held(member, &to_stop)?
+        {
+            resting.left = Some(RestSwitched::Held(held));
+            return Ok(Ok(ApplicationSwitch {
+                front,
+                ..ApplicationSwitch::default()
+            }));
         }
         // SWITCH-LONE fix round 1 (the review's S2): a run's switch about to run the startup
         // package records the package it read in front, so the ledger keeps why the startup run
@@ -1459,6 +1494,25 @@ impl HostShared {
                 )));
             }
         };
+        // Workflow #526 rest here, fix round 1 (the review's S2): somebody who opened an application
+        // since the stop keeps it in front.
+        if let Some(resting) = resting
+            && !stopped.is_empty()
+            && !ios
+        {
+            match self.taken_meanwhile(links.clone(), member, alias, &own, &others)? {
+                Ok(None) => {}
+                Ok(Some(taken)) => {
+                    resting.left = Some(RestSwitched::LeftAlone(taken));
+                    return Ok(Ok(ApplicationSwitch {
+                        front,
+                        stopped,
+                        started: false,
+                    }));
+                }
+                Err(failure) => return Ok(Err(failure)),
+            }
+        }
         match self.run_startup_package_on_borrowed_key(
             &token,
             connection_id,
@@ -1487,6 +1541,97 @@ impl HostShared {
                 &cause,
             ))),
         }
+    }
+
+    /// Which of `members` `observation` shows in front, by its application and (Workflow #515 T3) its
+    /// Android user; none when it shows none of theirs.
+    fn member_shown(
+        &self,
+        members: &[InstanceId],
+        observation: &crate::ForegroundApplicationObservation,
+    ) -> RuntimeHostResult<Option<InstanceId>> {
+        if observation.foreground.is_none() {
+            return Ok(None);
+        }
+        for member in members {
+            let Some(registration) = self.switch_registration(*member)? else {
+                continue;
+            };
+            let execution = self.execution()?;
+            let alias = &registration.instance_alias;
+            if let Some(application) = execution.assigned_application_id(alias)
+                && observation.shows(&application, execution.assigned_android_user(alias))
+            {
+                return Ok(Some(*member));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Workflow #526 rest here: whether `package`, read in front, is the home screen
+    /// (`HostShared::home_screen_in_front`), as a step of the switch to `alias`, whose application is
+    /// `own`: a read that failed short of fatal fails the switch at its foreground read.
+    fn rest_home_shown(
+        &self,
+        alias: &str,
+        own: &str,
+        package: &str,
+    ) -> RuntimeHostResult<Result<bool, RuntimeHostError>> {
+        match self.home_screen_in_front(alias, package) {
+            Ok(home) => Ok(Ok(home)),
+            Err(error) if error.is_fatal() => Err(error),
+            Err(error) => Ok(Err(switch_failed(
+                alias,
+                ApplicationSwitchStep::ForegroundRead,
+                own,
+                &error,
+            ))),
+        }
+    }
+
+    /// Workflow #526 rest here, fix round 1 (the review's S2): the front read once more after the stop
+    /// of the member in front, before `member` (`alias`, its application `own`) is started: the word
+    /// `taken_meanwhile`, naming the one of `others` it shows if any, when it shows an application that
+    /// is neither the home screen nor the member's own; none otherwise, and none when the device tells
+    /// nothing in front, over which nothing is started. A read that failed fails the switch.
+    fn taken_meanwhile(
+        &self,
+        links: EventLinksDraft,
+        member: InstanceId,
+        alias: &str,
+        own: &str,
+        others: &[InstanceId],
+    ) -> RuntimeHostResult<Result<Option<LeftAlone>, RuntimeHostError>> {
+        let observation = match self.execution()?.observe_foreground_application(alias) {
+            Ok(observation) => observation,
+            Err(error) => {
+                let cause = self.switch_read_failed(links, member, alias, &error)?;
+                return Ok(Err(switch_failed(
+                    alias,
+                    ApplicationSwitchStep::ForegroundRead,
+                    own,
+                    &cause,
+                )));
+            }
+        };
+        let Some(package) = observation.foreground.as_deref() else {
+            return Ok(Ok(None));
+        };
+        if observation.shows(own, observation.assigned_user) {
+            return Ok(Ok(None));
+        }
+        match self.rest_home_shown(alias, own, package)? {
+            Ok(true) => return Ok(Ok(None)),
+            Ok(false) => {}
+            Err(failure) => return Ok(Err(failure)),
+        }
+        let named = match self.member_shown(others, &observation)? {
+            Some(other) => self
+                .switch_registration(other)?
+                .map(|instance| instance.instance_alias),
+            None => None,
+        };
+        Ok(Ok(Some((IdleHold::TakenMeanwhile, named))))
     }
 
     /// The switch's foreground read through `member`'s registration failed: the member's

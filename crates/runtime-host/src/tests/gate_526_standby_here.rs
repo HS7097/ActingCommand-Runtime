@@ -12,10 +12,18 @@
 //!
 //! - The planner: neither gap alone moves the device, both do, a rest of its own and a look do not
 //!   begin the quiet time anew and work does (p1); a failed move holds the next back by doubling, a
-//!   front left down is moved from only after one, and the member in front ends the row (p2).
+//!   front left down is moved from only after one, and the member in front ends the row (p2); a move
+//!   that met a dark or locked screen is held back alike and told once until work (p3).
 //! - Through the host: d1 to d7 and d9 of the slice, the key's own check again (k1), an iOS handset's
 //!   front (i1), and a device told nothing (n1). d8 is the configuration's gate
 //!   (`runtime-config`, `gate_526_standby_here`).
+//! - Fix round 1 (the independent review): B opened by somebody is left alone and rested on by nobody
+//!   (d3); an application opened after the stop is not started over (d10); B waiting for its client's
+//!   update or a maintenance is not moved to (d11); a locked screen is tried again by the same holds and
+//!   recorded once (d12); a pause (k2) and work (k3) that came since the check keep the device as it is;
+//!   A, stopped by a move that failed, is started again (d6), and what keeps it from coming back is said
+//!   (d13); a handset taken as unlocked by convention is not asked for its screen (a1). Each asserts what
+//!   reached the device, not the outcome alone.
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -25,6 +33,7 @@ use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
 use super::gate_373_nav6::clock_now;
 use super::gate_398_rd1b::{bound, resolved_handset};
 use super::gate_479_f3a::bound_ios;
+use super::gate_515_acipb_wire::{acipb_handset, reads_of};
 use super::gate_526_a3a::{A, B};
 use super::gate_526_rest::startup_package;
 use super::gate_526_rest_undispatchable as plans;
@@ -39,8 +48,8 @@ use crate::idle_action::{
 };
 use crate::policy_host::DeviceGroupHold;
 use actingcommand_contract::{InstanceStuckRecovery, RuntimeConfigManifest};
-use actingcommand_device::DeviceStateAction;
 use actingcommand_device::codes::DeviceStateCode;
+use actingcommand_device::{DeviceStateAction, DeviceStateRead};
 use actingcommand_policy::{
     DeviceGroupWait, EligibilityState, PolicyCode, SchedulingDecisionState,
 };
@@ -117,8 +126,10 @@ fn moves(planner: &mut IdlePlanner, here: RestHere, view: IdleView, gap: u64, at
             next_due_unix_ms,
             min_gap_ms,
             since_unix_ms,
+            worked,
         }) => {
             assert_eq!(from, here.front);
+            assert_eq!(worked, here.worked);
             assert_eq!(next_due_unix_ms, Some(at + gap));
             assert_eq!(min_gap_ms, CLOSE_MS);
             assert!(at - since_unix_ms >= HOME_MS);
@@ -332,6 +343,44 @@ fn here_p2_a_failed_move_holds_the_next_back_by_doubling() {
     }
 }
 
+// p3 (fix round 1): a move that met a dark or locked screen on its key is held back by the holds of a
+// failed one, one row with it, and is to be told the first time alone; work on the device lets the next
+// one be told again. None under way, nothing is to be told.
+#[test]
+fn here_p3_a_dark_or_locked_screen_is_held_back_alike_and_told_once_until_work() {
+    let other = told_here(HereFront::Other, 0);
+    let mut planner = IdlePlanner::default();
+    let mut at = T0;
+    assert!(!moves(&mut planner, other, free(), DAY_MS, at));
+    assert!(!planner.here_unready(B, at), "no move under way");
+    at += HOME_MS;
+    assert!(moves(&mut planner, other, free(), DAY_MS, at));
+    for (told, hold_minutes) in [(true, 10_u64), (false, 20), (false, 40)] {
+        assert_eq!(planner.here_unready(B, at), told, "{hold_minutes} minutes");
+        let until = at + hold_minutes * MINUTE_MS;
+        for held in [at, until] {
+            assert!(
+                !moves(&mut planner, other, free(), DAY_MS, held),
+                "{hold_minutes} minutes: held back"
+            );
+        }
+        at = until + 1;
+        assert!(moves(&mut planner, other, free(), DAY_MS, at));
+    }
+    assert_eq!(
+        planner.here_failed(B, at).map(|aside| aside.failures),
+        Some(4),
+        "one row with a failed move"
+    );
+
+    let worked = told_here(HereFront::Other, 1);
+    at += 80 * MINUTE_MS + 1;
+    assert!(!moves(&mut planner, worked, free(), DAY_MS, at));
+    at += HOME_MS;
+    assert!(moves(&mut planner, worked, free(), DAY_MS, at));
+    assert!(planner.here_unready(B, at), "told again after work");
+}
+
 // ---- The host.
 
 /// What a host of the fixture is started with.
@@ -345,6 +394,8 @@ struct Setup {
     /// The members the start holds paused.
     paused: Vec<&'static str>,
     ios: bool,
+    /// The handset's touch is ACIPB, so it is taken as awake and unlocked.
+    acipb: bool,
 }
 
 impl Default for Setup {
@@ -357,6 +408,7 @@ impl Default for Setup {
             device_state: json!({}),
             paused: Vec::new(),
             ios: false,
+            acipb: false,
         }
     }
 }
@@ -460,13 +512,15 @@ impl Bench {
         )
         .with_device_endpoints();
         for (alias, _) in MEMBERS {
-            let endpoint = if setup.ios {
-                bound_ios()
+            let resolved = if setup.acipb {
+                acipb_handset(alias, ids[alias])
+            } else if setup.ios {
+                resolved_handset(alias, ids[alias], bound_ios())
             } else {
-                bound(alias, SERIAL)
+                resolved_handset(alias, ids[alias], bound(alias, SERIAL))
             };
             provider = provider
-                .with_resolved_for(alias, resolved_handset(alias, ids[alias], endpoint))
+                .with_resolved_for(alias, resolved)
                 .with_handset(alias, Arc::clone(&handset));
         }
         let startup = startup_package(&root);
@@ -533,10 +587,15 @@ impl Bench {
         &self.states[alias]
     }
 
-    /// The device answers `front` in front from now on, until a member's application is commanded:
-    /// one started then is in front, and the home screen once the member in front was stopped. An iOS
-    /// handset names each member's own application alone.
+    /// [`Self::shows_then`] with the home screen in front once the member in front was stopped.
     fn shows(&self, front: Option<&'static str>) {
+        self.shows_then(front, Some(LAUNCHER));
+    }
+
+    /// The device answers `front` in front from now on, until a member's application is commanded:
+    /// one started then is in front, and `after` once the member in front was stopped. An iOS handset
+    /// names each member's own application alone.
+    fn shows_then(&self, front: Option<&'static str>, after: Option<&'static str>) {
         let commanded = MEMBERS.map(|(alias, application)| {
             let state = self.state(alias);
             let before = state.application_count.load(Ordering::Acquire);
@@ -569,7 +628,7 @@ impl Bench {
                         break;
                     }
                     if shown == Some(*application) {
-                        shown = Some(LAUNCHER);
+                        shown = after;
                     }
                 }
                 shown
@@ -672,7 +731,12 @@ impl Bench {
     /// The words of B's moves that left the device as it was after `after`, with the member each
     /// names.
     fn left(&self, after: u64) -> Vec<(String, Option<String>)> {
-        standby::told(&self.host, self.ids[B], after, IdleCode::RestWithheld)
+        self.left_by(B, after)
+    }
+
+    /// [`Self::left`] of the switches to `alias`.
+    fn left_by(&self, alias: &str, after: u64) -> Vec<(String, Option<String>)> {
+        standby::told(&self.host, self.ids[alias], after, IdleCode::RestWithheld)
             .iter()
             .filter(|outcome| {
                 standby::text(outcome, "operation") == Some(IdleLocation::Action.as_str())
@@ -686,6 +750,31 @@ impl Bench {
                 )
             })
             .collect()
+    }
+
+    /// What kept A, which a failed move had stopped, from being started again after `after`: the
+    /// `idle_hold` of each record that it did not come back, none for a start that failed.
+    fn not_back(&self, after: u64) -> Vec<Option<String>> {
+        standby::told(&self.host, self.ids[A], after, IdleCode::RestHereNotBack)
+            .iter()
+            .map(|outcome| standby::text(outcome, "idle_hold").map(str::to_owned))
+            .collect()
+    }
+
+    /// The device answers `front` in front from the move's step `step` on, whatever is commanded.
+    fn shows_from_step(&self, step: usize, front: &'static str) {
+        let states = MEMBERS.map(|(alias, _)| Arc::clone(self.state(alias)));
+        self.host
+            .run_at_move_step_for_test(
+                step,
+                Box::new(move || {
+                    for state in &states {
+                        *state.foreground_script.lock().expect("foreground script") =
+                            Some(Arc::new(move |_: usize, _: usize| Some(front.to_owned())));
+                    }
+                }),
+            )
+            .expect("the hook on the move's step");
     }
 
     /// The failures of B's moves set aside after `after`: how many in a row, and when the next is
@@ -702,12 +791,17 @@ impl Bench {
 
     /// The `failure_code` of each `application_switch_failed` recorded under B after `after`.
     fn switch_failures(&self, after: u64) -> Vec<String> {
+        self.switch_failures_of(B, after)
+    }
+
+    /// [`Self::switch_failures`] under `alias`.
+    fn switch_failures_of(&self, alias: &str, after: u64) -> Vec<String> {
         all_events(&self.host)
             .iter()
             .filter(|event| {
                 event.sequence() > after
                     && event.event_type() == EventType::RuntimeFailed
-                    && event.links().instance_id() == Some(&self.ids[B])
+                    && event.links().instance_id() == Some(&self.ids[alias])
             })
             .filter_map(|event| event.payload().outcome())
             .filter(|outcome| outcome.is(HostCode::ApplicationSwitchFailed))
@@ -768,6 +862,14 @@ fn here_record() -> String {
         IdleLocation::Action.as_str()
     )
 }
+
+/// `instance_idle_action` of the member a failed move had stopped, started again.
+fn back_record() -> String {
+    format!("{}_back", here_record())
+}
+
+/// A change of the fake handset's state.
+type HandsetChange = fn(&mut FakeHandsetState);
 
 const STOP: ApplicationLifecycleAction = ApplicationLifecycleAction::Stop;
 const LAUNCH: ApplicationLifecycleAction = ApplicationLifecycleAction::Launch;
@@ -911,9 +1013,11 @@ fn here_d2_neither_gap_alone_moves_it_and_work_begins_the_quiet_time_anew() {
     bench.close();
 }
 
-// d3: B is in front although the host holds A there: nothing is stopped or started and nothing is
-// recorded; B is noted in front and rests by its own action at the next check. Held in front from the
-// start, B is never moved to.
+// d3: the host holds A in front and the device shows B. The Runtime moved nothing, so somebody opened B
+// (fix round 1, the review's M1): nothing is stopped or started and nothing pressed, one record says
+// so, and what is in front is not known any more, so B rests by nothing of its own and nothing moves,
+// until the device's next work has switched. Only B held in front by the host and shown there is in
+// front already: it is never moved to, and rests by its own action.
 #[test]
 fn here_d3_the_member_already_in_front_is_neither_stopped_nor_started() {
     let bench = Bench::start(&Setup::default());
@@ -922,22 +1026,44 @@ fn here_d3_the_member_already_in_front_is_neither_stopped_nor_started() {
     bench.check_far(T0);
     bench.check_far(T0 + HOME_MS);
     bench.await_end(1);
-    bench.assert_untouched("B in front already");
-    assert_eq!(bench.front().as_deref(), Some(B));
-    assert!(bench.outcomes(B, before).is_empty(), "nothing to record");
-    assert!(bench.left(before).is_empty());
-
-    for at in [T0 + HOME_MS + MINUTE_MS, T0 + 4 * HOME_MS] {
+    for at in [T0 + HOME_MS + 1, T0 + HOME_MS + MINUTE_MS, T0 + 4 * HOME_MS] {
         bench.check_far(at);
     }
-    bench.await_end(2);
-    assert_eq!(bench.outcomes(B, before), [rest_record()]);
+    bench.assert_untouched("B opened by somebody");
     assert_eq!(
-        bench.claims(B, before),
-        2,
-        "the look at the front and the rest"
+        bench.left(before),
+        [(
+            IdleHold::OtherInFront.as_str().to_owned(),
+            Some(B.to_owned())
+        )]
     );
+    assert_eq!(bench.front(), None, "not known any more");
+    for (alias, claims) in [(A, 0), (B, 1), (C, 0)] {
+        assert_eq!(bench.claims(alias, before), claims, "{alias}");
+        assert!(bench.outcomes(alias, before).is_empty(), "{alias}: no rest");
+    }
+    assert!(bench.set_aside(before).is_empty(), "no failure");
+    let ran = bench.direct_run(C);
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    assert_eq!(bench.front().as_deref(), Some(C), "its next work switches");
+    bench.close();
+
+    let bench = Bench::start(&Setup::default());
+    bench
+        .host
+        .note_device_front_for_test(B)
+        .expect("B in front");
+    bench.shows(Some(APP_B));
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.await_end(1);
+    for at in [T0 + HOME_MS, T0 + 4 * HOME_MS] {
+        bench.check_far(at);
+    }
+    assert_eq!(bench.outcomes(B, before), [rest_record()]);
+    assert_eq!(bench.claims(B, before), 1, "its rest alone");
     assert_eq!(bench.commands(), NO_COMMAND);
+    assert!(bench.left(before).is_empty());
     bench.close();
 }
 
@@ -1087,21 +1213,30 @@ fn here_d5_a_device_somebody_uses_is_left_alone() {
     }
 }
 
-// d6: B's startup package reaches no home: A is stopped, B was started, the front is down. The failed
-// switch is recorded with its cause, one record sets the move aside for 10 minutes, and neither a
-// cooldown nor a failed switch is counted. Up to the hold's end nothing moves, though the home screen
-// shows; after it B is started from there, A not stopped again. The device's next work meanwhile
-// switches as always: a run of C before the hold's end completes with C in front.
+// d6: B's startup package reaches no home: A was stopped and B started. The failed switch is recorded
+// with its cause, one record sets the move aside for 10 minutes, and neither a cooldown nor a failed
+// switch is counted. Fix round 1: the handset is not left with nothing in front: on one claim of A, B,
+// which shows, is stopped and A's startup package run, once: A is in front again, one record says so,
+// on an Android and on an iOS handset, with no wake key and no unlock. Up to the hold's end nothing
+// moves; after it the device is moved to B from A again. Its next work meanwhile switches as always: a
+// run of C before the hold's end completes with C in front.
 #[test]
 fn here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always() {
-    for work_comes in [false, true] {
-        let bench = Bench::start(&Setup::default());
+    for (ios, work_comes) in [(false, false), (false, true), (true, false)] {
+        let bench = Bench::start(&Setup {
+            ios,
+            ..Setup::default()
+        });
         screens(bench.state(B), vec![NO_PAGE]);
         let before = head(&bench.host);
         bench.check_far(T0);
         bench.check_far(T0 + HOME_MS);
-        bench.await_end(1);
-        assert_eq!(bench.commands(), [vec![STOP], vec![RESTART], Vec::new()]);
+        bench.await_end(2);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP, RESTART], vec![RESTART, STOP], Vec::new()],
+            "A stopped, B started, B stopped, A started again"
+        );
         assert_eq!(bench.switch_failures(before).len(), 1);
         let told = bench.set_aside(before);
         assert_eq!(told.len(), 1, "{told:?}");
@@ -1109,16 +1244,15 @@ fn here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always() {
         assert_eq!(failures, 1);
         assert_eq!(until, T0 + 2 * HOME_MS, "ten minutes from the failure");
         assert!(bench.outcomes(B, before).is_empty(), "nothing taken");
-        assert_eq!(
-            bench
-                .host
-                .idle_member_rest_for_test(B)
-                .expect("the device's rest"),
-            Some(MemberRest::Down)
-        );
+        assert_eq!(bench.outcomes(A, before), [back_record()]);
+        assert_eq!(bench.claims(A, before), 1, "tried once");
+        assert_eq!(bench.front().as_deref(), Some(A), "A is in front again");
+        assert!(bench.not_back(before).is_empty());
+        assert!(bench.handset.actions().is_empty(), "no wake, no unlock");
+        assert_eq!(bench.inputs(), 0, "nothing pressed");
         bench.assert_no_switch_kept();
 
-        bench.shows(Some(LAUNCHER));
+        bench.shows(Some(APP_A));
         let held = head(&bench.host);
         if work_comes {
             let ran = bench.direct_run(C);
@@ -1134,11 +1268,15 @@ fn here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always() {
         assert_eq!(bench.claims(B, held), 0, "held back up to the hold's end");
         screens(bench.state(B), vec![AWAY]);
         bench.check_far(until.max(quiet_again + HOME_MS) + 1);
-        bench.await_end(2);
+        bench.await_end(3);
         assert_eq!(
             bench.commands(),
-            [vec![STOP], vec![RESTART, RESTART], Vec::new()],
-            "started from the home screen"
+            [
+                vec![STOP, RESTART, STOP],
+                vec![RESTART, STOP, RESTART],
+                Vec::new()
+            ],
+            "moved from A again"
         );
         assert_eq!(bench.outcomes(B, held), [here_record()]);
         assert_eq!(bench.front().as_deref(), Some(B));
@@ -1151,7 +1289,8 @@ fn here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always() {
 // dark, or its keyguard shows, after the reading the move was decided on: the move sends nothing, no
 // application is stopped, and A stays in front. It goes dark only after the move looked: A is stopped,
 // and B's startup package ends at its start gate `device_asleep` with no wake key, no unlock, no hold
-// and no command. The same package on the same dark handset, run by a person, wakes it.
+// and no command; fix round 1: nor is A started again on the dark handset, which one record says. The
+// same package on the same dark handset, run by a person, wakes it.
 #[test]
 fn here_d7_the_move_wakes_and_unlocks_no_handset() {
     let start = || {
@@ -1160,7 +1299,7 @@ fn here_d7_the_move_wakes_and_unlocks_no_handset() {
             ..Setup::default()
         })
     };
-    let changes: [(&str, fn(&mut FakeHandsetState)); 2] = [
+    let changes: [(&str, HandsetChange); 2] = [
         ("dark", |state| state.screen = "Asleep"),
         ("on its keyguard", |state| state.keyguard_showing = true),
     ];
@@ -1189,11 +1328,16 @@ fn here_d7_the_move_wakes_and_unlocks_no_handset() {
     let before = head(&bench.host);
     bench.check_far(T0);
     bench.check_far(T0 + HOME_MS);
-    bench.await_end(1);
+    bench.await_end(2);
     assert_eq!(
         bench.commands(),
         [vec![STOP], Vec::new(), Vec::new()],
         "B's startup package ended at its start gate"
+    );
+    assert_eq!(
+        bench.not_back(before),
+        [Some(IdleHold::HandsetUnready.as_str().to_owned())],
+        "A is not back"
     );
     assert_eq!(
         bench.switch_failures(before),
@@ -1220,7 +1364,7 @@ fn here_d7_the_move_wakes_and_unlocks_no_handset() {
 }
 
 // d9: while the move holds the device, A's work waits behind B's claim, as behind a rest; once it is
-// over nothing keeps A from its device.
+// over nothing keeps A from its device, and (fix round 1) a run of A switches back to it and completes.
 #[test]
 fn here_d9_work_that_comes_during_the_move_waits_for_it() {
     let bench = Bench::start(&Setup::default());
@@ -1249,6 +1393,440 @@ fn here_d9_work_that_comes_during_the_move_waits_for_it() {
             .device_group_hold_for_test(A)
             .expect("A's hold after the move"),
         None
+    );
+    let ran = bench.direct_run(A);
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    assert_eq!(bench.front().as_deref(), Some(A), "A has its device back");
+    assert_eq!(bench.commands()[1], [RESTART, STOP], "B stopped for it");
+    bench.close();
+}
+
+// d10 (fix round 1, the review's S2): A was stopped, and before B is started the device shows an
+// application of no member, another member's, or A's again: somebody opened it. B is not started over
+// it, nothing is pressed, A is not started again either; one record says which, what is in front is not
+// known, and nothing more until the device's next work. With the home screen, B's own or nothing in
+// front, B is started.
+#[test]
+fn here_d10_an_application_opened_after_the_stop_is_not_started_over() {
+    let taken: [(&'static str, Option<&str>); 3] =
+        [(OUTSIDE, None), (APP_C, Some(C)), (APP_A, Some(A))];
+    for (after, member) in taken {
+        let bench = Bench::start(&Setup::default());
+        bench.shows_then(Some(APP_A), Some(after));
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(1);
+        for at in [T0 + HOME_MS + 1, T0 + 2 * HOME_MS + 1, T0 + 4 * HOME_MS] {
+            bench.check_far(at);
+        }
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP], Vec::new(), Vec::new()],
+            "{after}: nothing started"
+        );
+        assert_eq!(bench.inputs(), 0, "{after}: nothing pressed");
+        assert!(bench.handset.actions().is_empty(), "{after}: nothing sent");
+        assert_eq!(
+            bench.left(before),
+            [(
+                IdleHold::TakenMeanwhile.as_str().to_owned(),
+                member.map(str::to_owned)
+            )],
+            "{after}"
+        );
+        assert_eq!(bench.front(), None, "{after}: not known any more");
+        for (alias, claims) in [(A, 0), (B, 1), (C, 0)] {
+            assert_eq!(bench.claims(alias, before), claims, "{after}: {alias}");
+            assert!(bench.outcomes(alias, before).is_empty(), "{after}: {alias}");
+        }
+        assert!(bench.set_aside(before).is_empty(), "{after}: no failure");
+        assert!(bench.not_back(before).is_empty(), "{after}");
+        assert!(
+            !all_events(&bench.host).iter().any(|event| {
+                event.sequence() > before && format!("{:?}", event.payload()).contains(OUTSIDE)
+            }),
+            "{after}: the application read is not recorded"
+        );
+        bench.close();
+    }
+
+    for after in [Some(LAUNCHER), Some(APP_B), None] {
+        let bench = Bench::start(&Setup::default());
+        bench.shows_then(Some(APP_A), after);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(1);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP], vec![RESTART], Vec::new()],
+            "{after:?}: B started"
+        );
+        assert_eq!(bench.front().as_deref(), Some(B), "{after:?}");
+        bench.close();
+    }
+}
+
+// d11 (fix round 1, the review's S4): B waits for its client's update: nothing is stopped or started,
+// and A rests where it is; the update made, the device is moved. The same while a maintenance page B
+// met defers its tasks, up to that deferral's end (the first interval, a minute).
+#[test]
+fn here_d11_a_member_that_waits_for_its_client_is_not_moved_to() {
+    let bench = Bench::start(&Setup {
+        actions: ["return_home"; 3],
+        ..Setup::default()
+    });
+    let update = |required: bool| {
+        bench
+            .host
+            .record_application_update_for_test(B, required)
+            .expect("B's update fact");
+    };
+    update(true);
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.await_end(1);
+    bench.check_far(T0 + HOME_MS);
+    bench.check_far(T0 + 2 * HOME_MS);
+    assert_eq!(bench.commands(), NO_COMMAND, "B waits for its update");
+    assert_eq!(bench.claims(B, before), 0);
+    assert_eq!(
+        bench.outcomes(A, before),
+        [rest_record()],
+        "A rests where it is"
+    );
+    update(false);
+    bench.check_far(T0 + 2 * HOME_MS + 1);
+    bench.await_end(2);
+    assert_eq!(bench.commands(), [vec![STOP], vec![RESTART], Vec::new()]);
+    bench.close();
+
+    let bench = Bench::start(&Setup::default());
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    let met = T0 + HOME_MS;
+    bench.clock.set_unix_ms(met);
+    bench
+        .host
+        .record_maintenance_for_test(B, "maintenance:test")
+        .expect("B met a maintenance page");
+    bench.check_far(met);
+    bench.check_far(met + MINUTE_MS - 1);
+    assert_eq!(bench.commands(), NO_COMMAND, "a maintenance defers B");
+    assert_eq!(bench.claims(B, before), 0);
+    bench.check_far(met + MINUTE_MS);
+    bench.await_end(1);
+    assert_eq!(bench.commands(), [vec![STOP], vec![RESTART], Vec::new()]);
+    bench.close();
+}
+
+// d12 (fix round 1, the review's S5): the screen is on and shows its keyguard, which the check does not
+// read and the key does: the move is tried again after 10, 20, 40, 80 and 120 minutes and no sooner,
+// each time nothing stopped, started or sent, with A still held in front, and one record is made of it
+// all. Work on the device meanwhile, and the next try says so again.
+#[test]
+fn here_d12_a_locked_screen_is_tried_again_by_the_same_holds_and_recorded_once() {
+    let bench = Bench::start(&Setup::default());
+    bench.handset.script(|state| state.keyguard_showing = true);
+    let before = head(&bench.host);
+    let locked: (String, Option<String>) = (IdleHold::HandsetUnready.as_str().to_owned(), None);
+    bench.check_far(T0);
+    let mut at = T0 + HOME_MS;
+    for (tries, hold_minutes) in (1_u64..).zip([10_u64, 20, 40, 80, 120]) {
+        bench.check_far(at);
+        bench.await_end(tries);
+        let until = at + hold_minutes * MINUTE_MS;
+        bench.check_far(at + 1);
+        bench.check_far(until);
+        assert_eq!(
+            bench.claims(B, before),
+            usize::try_from(tries).expect("a small count"),
+            "held back {hold_minutes} minutes"
+        );
+        at = until + 1;
+    }
+    bench.assert_untouched("on its keyguard");
+    assert_eq!(bench.left(before), std::slice::from_ref(&locked), "once");
+    assert!(bench.set_aside(before).is_empty(), "no failed move");
+    assert!(bench.switch_failures(before).is_empty());
+    assert_eq!(bench.front().as_deref(), Some(A));
+
+    bench.handset.script(|state| state.keyguard_showing = false);
+    bench.clock.set_unix_ms(at);
+    bench.launch(A);
+    bench.handset.script(|state| state.keyguard_showing = true);
+    bench.check_far(at);
+    bench.check_far(at + HOME_MS);
+    bench.await_end(6);
+    assert_eq!(bench.left(before), [locked.clone(), locked]);
+    assert_eq!(bench.commands(), [vec![LAUNCH], Vec::new(), Vec::new()]);
+    bench.close();
+}
+
+/// A way the member a failed move had stopped does not come back (d13).
+struct NotBack {
+    case: &'static str,
+    /// What happens before or during its start.
+    arrange: fn(&Bench),
+    /// The `idle_hold` of the record that it is not back; no record at all when none.
+    told: Option<Option<IdleHold>>,
+    /// The word of the switch to it that left the device to whoever uses it.
+    left: Option<IdleHold>,
+}
+
+// d13 (fix round 1): B's startup package failed, and A is not started again. A is paused right before
+// B, which shows, would be stopped for it, or the screen has gone dark: nothing is stopped or started,
+// and one record says A is not back and why. An application of no member is in front by then: nothing is
+// started over it, told as such. Work came and went on the device meanwhile: its own, nothing sent and
+// nothing told. Each is tried once.
+#[test]
+fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_sent() {
+    let cases = [
+        NotBack {
+            case: "paused",
+            arrange: |bench| {
+                bench
+                    .host
+                    .pause_at_move_step_for_test(3, A)
+                    .expect("a pause of A");
+            },
+            told: Some(Some(IdleHold::Paused)),
+            left: None,
+        },
+        NotBack {
+            case: "dark",
+            arrange: |bench| {
+                let handset = Arc::clone(&bench.handset);
+                bench
+                    .host
+                    .run_at_move_step_for_test(
+                        2,
+                        Box::new(move || handset.script(|state| state.screen = "Asleep")),
+                    )
+                    .expect("a screen gone dark");
+            },
+            told: Some(Some(IdleHold::HandsetUnready)),
+            left: None,
+        },
+        NotBack {
+            case: "somebody's application",
+            arrange: |bench| bench.shows_from_step(2, OUTSIDE),
+            told: None,
+            left: Some(IdleHold::OutsideInFront),
+        },
+        NotBack {
+            case: "work meanwhile",
+            arrange: |bench| {
+                bench
+                    .host
+                    .act_at_move_step_for_test(2, A)
+                    .expect("an act on the device");
+            },
+            told: None,
+            left: None,
+        },
+    ];
+    for NotBack {
+        case,
+        arrange,
+        told,
+        left,
+    } in cases
+    {
+        let bench = Bench::start(&Setup::default());
+        screens(bench.state(B), vec![NO_PAGE]);
+        arrange(&bench);
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(2);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP], vec![RESTART], Vec::new()],
+            "{case}: nothing stopped or started for A"
+        );
+        assert_eq!(bench.inputs(), 0, "{case}");
+        assert!(bench.handset.actions().is_empty(), "{case}: nothing sent");
+        assert_eq!(bench.claims(A, before), 1, "{case}: once");
+        assert_eq!(
+            bench.not_back(before),
+            told.into_iter()
+                .map(|word| word.map(|word| word.as_str().to_owned()))
+                .collect::<Vec<_>>(),
+            "{case}"
+        );
+        assert_eq!(
+            bench.left_by(A, before),
+            left.into_iter()
+                .map(|word| (word.as_str().to_owned(), None))
+                .collect::<Vec<_>>(),
+            "{case}"
+        );
+        assert!(bench.outcomes(A, before).is_empty(), "{case}");
+        assert_eq!(bench.front(), None, "{case}");
+        assert_eq!(bench.set_aside(before).len(), 1, "{case}: one failed move");
+        bench.close();
+    }
+}
+
+// d14 (fix round 1): B's startup package fails and A's own after it: A was stopped and started once, its
+// failed switch is recorded under A, and one record of its own, not the move's, says A is not back. The
+// front is down. Up to the hold's end nothing is tried; after it B is started from the home screen, with
+// nothing more to stop.
+#[test]
+fn here_d14_a_stopped_member_that_fails_to_come_back_is_told_apart_from_the_failed_move() {
+    let bench = Bench::start(&Setup::default());
+    for alias in [A, B] {
+        screens(bench.state(alias), vec![NO_PAGE]);
+    }
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(2);
+    assert_eq!(
+        bench.commands(),
+        [vec![STOP, RESTART], vec![RESTART, STOP], Vec::new()]
+    );
+    assert_eq!(bench.not_back(before), [None]);
+    assert_eq!(bench.switch_failures_of(A, before).len(), 1);
+    assert_eq!(bench.switch_failures(before).len(), 1);
+    assert!(bench.outcomes(A, before).is_empty());
+    let told = bench.set_aside(before);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(
+        bench
+            .host
+            .idle_member_rest_for_test(B)
+            .expect("the device's rest"),
+        Some(MemberRest::Down)
+    );
+
+    bench.shows(Some(LAUNCHER));
+    let held = head(&bench.host);
+    let (_, until) = told[0];
+    let quiet_again = clock_now(&bench.clock);
+    bench.check_far(quiet_again);
+    bench.check_far(until);
+    for alias in [A, B] {
+        assert_eq!(bench.claims(alias, held), 0, "{alias}: not tried again");
+    }
+    screens(bench.state(B), vec![AWAY]);
+    bench.check_far(until.max(quiet_again + HOME_MS) + 1);
+    bench.await_end(3);
+    assert_eq!(
+        bench.commands(),
+        [
+            vec![STOP, RESTART],
+            vec![RESTART, STOP, RESTART],
+            Vec::new()
+        ],
+        "started from the home screen"
+    );
+    assert_eq!(bench.outcomes(B, held), [here_record()]);
+    assert_eq!(bench.front().as_deref(), Some(B));
+    bench.close();
+}
+
+// k2 (fix round 1, the review's S1 and S7): A is paused between the check and the key, or once the key's
+// look is over and right before its stop, or B is paused there: nothing is stopped, started or sent and
+// nothing recorded, and A stays held in front; nothing moves while the pause lasts.
+#[test]
+fn here_k2_a_pause_up_to_the_stop_keeps_the_member_in_front() {
+    for (step, paused) in [(0, A), (1, A), (1, B)] {
+        let case = format!("{paused} paused at step {step}");
+        let bench = Bench::start(&Setup::default());
+        bench
+            .host
+            .pause_at_move_step_for_test(step, paused)
+            .expect("a pause meanwhile");
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(1);
+        for at in [T0 + HOME_MS + 1, T0 + 2 * HOME_MS + 1, T0 + 4 * HOME_MS] {
+            bench.check_far(at);
+        }
+        bench.assert_untouched(&case);
+        assert_eq!(bench.claims(B, before), 1, "{case}");
+        assert!(bench.outcomes(B, before).is_empty(), "{case}");
+        assert!(bench.left(before).is_empty(), "{case}");
+        assert!(bench.set_aside(before).is_empty(), "{case}");
+        assert!(bench.switch_failures(before).is_empty(), "{case}");
+        assert_eq!(bench.front().as_deref(), Some(A), "{case}");
+        bench.close();
+    }
+}
+
+// k3 (fix round 1, the review's S6): work came and went on the device between the check and the key: the
+// quiet time the move was decided on is over, so it is given up there, nothing stopped, started or
+// recorded; the device is moved once it has been quiet for the gap again.
+#[test]
+fn here_k3_work_between_the_check_and_the_key_gives_the_move_up() {
+    let bench = Bench::start(&Setup::default());
+    bench
+        .host
+        .act_at_move_step_for_test(0, C)
+        .expect("work meanwhile");
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(1);
+    let quiet_again = T0 + HOME_MS + 1;
+    bench.check_far(quiet_again);
+    bench.check_far(quiet_again + HOME_MS - 1);
+    bench.assert_untouched("work meanwhile");
+    assert_eq!(bench.claims(B, before), 1);
+    assert!(bench.outcomes(B, before).is_empty());
+    assert!(bench.left(before).is_empty());
+    assert!(bench.set_aside(before).is_empty());
+    assert_eq!(bench.front().as_deref(), Some(A));
+
+    bench.check_far(quiet_again + HOME_MS);
+    bench.await_end(2);
+    assert_eq!(bench.commands(), [vec![STOP], vec![RESTART], Vec::new()]);
+    bench.close();
+}
+
+// a1 (fix round 1, the review's S7): a handset whose touch is ACIPB is taken as awake and unlocked: with
+// a dark screen and a keyguard in the fake, the move reads neither its power nor its keyguard, still
+// reads what is in front, and sends no wake key and no unlock.
+#[test]
+fn here_a1_a_handset_unlocked_by_convention_is_moved_with_no_read_of_its_screen() {
+    let start = || {
+        let bench = Bench::start(&Setup {
+            acipb: true,
+            ..Setup::default()
+        });
+        bench.handset.script(|state| {
+            state.screen = "Asleep";
+            state.keyguard_showing = true;
+            state.keyguard_secure = true;
+        });
+        bench
+    };
+    let screen = [DeviceStateRead::Power, DeviceStateRead::Keyguard];
+    let bench = start();
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(1);
+    assert_eq!(bench.commands(), [vec![STOP], vec![RESTART], Vec::new()]);
+    assert_eq!(bench.outcomes(B, before), [here_record()]);
+    assert_eq!(bench.front().as_deref(), Some(B));
+    assert_eq!(reads_of(&bench.handset, &screen), 0);
+    assert!(bench.handset.actions().is_empty(), "no wake, no unlock");
+    bench.close();
+
+    let bench = start();
+    bench.shows(Some(OUTSIDE));
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(1);
+    bench.assert_untouched("somebody uses it");
+    assert_eq!(
+        bench.left(before),
+        [(IdleHold::OutsideInFront.as_str().to_owned(), None)]
     );
     bench.close();
 }

@@ -932,7 +932,8 @@ mod gate_526_rest_quiet;
 mod gate_526_standby;
 // Workflow #526 rest here (0.12.193): an idle device of several is moved to the member it is told to
 // rest on, the member in front stopped and this one's startup package run without waking the
-// handset; an application of none of its members in front is left alone; a failed move is set aside.
+// handset; an application of none of its members in front, or one somebody opened, is left alone; a
+// failed move is set aside, and the member it had stopped is started again once.
 mod gate_526_standby_here;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.

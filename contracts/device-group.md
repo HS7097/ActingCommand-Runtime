@@ -1154,7 +1154,7 @@ fact, a snapshot or a decision identity, and an instance alone on its device nev
   down stays down until a switch or a start puts a member in front again, also through a switch
   whose foreground read failed, with two ends more. It is not known again once a switch read what is
   in front and was then refused (the key's time, a stop that failed; Workflow #526 rest here: or the
-  idle check's switch then left the device as it was); and once a scheduling pause of
+  idle check's switch then left the device to whoever uses it); and once a scheduling pause of
   a member of the device, or the global one, ends (by a resume, which is also how a person hands an
   instance back, or at the pause's deadline; `front_after_pause`, `host/switch.rs`), since someone
   may have put an application in front by hand meanwhile. Nothing is read from the device for it.
@@ -1242,51 +1242,77 @@ D's, its own or the section's, whatever its `idle.action`), all of it at one che
 - nobody has used the device for `idle.return_home_min_gap_ms`. Use is work: a claim held or queued on
   the device, any run, reconnect, self-check, ladder, input or application command on it, and a
   person's pause and resume. The idle check's own rests are none, and neither is a look (an
-  observation, a monitor's probe). A start knows of no quiet time and begins one;
+  observation, a monitor's probe). A start knows of no quiet time and begins one. **A person's own
+  touches are not seen**: somebody who plays the member in front on the device itself, with no pause,
+  is nobody to the Runtime, and once this gap has passed that application is stopped. To play on the
+  device yourself, pause the application, or take it over, first;
 - no work of the device is due, and its earliest next work, of any member whose plan a rest reads, is
   at least `idle.min_gap_ms` away, or none is planned;
 - another member is known in front.
 
 **What keeps the device where it is**: the member in front paused, or in a blackout; D paused, in a
-blackout, not dispatchable (`IdleNotRun::undispatchable`) or a handset that may not rest; a member
-that waits for a person, is held by a player or is fenced; nothing known in front (after a start,
-until the next switch). Another member's pause does not, and neither does the member in front naming
-`idle.action` `none`: the key is the whole device's.
+blackout, not dispatchable (`IdleNotRun::undispatchable`), waiting for its client's update
+(`health.application.update_required`) or deferred by a maintenance page it met
+(`maintenance_pending`), or a handset that may not rest; a member that waits for a person, is held by
+a player or is fenced; nothing known in front (after a start, until the next switch). Another
+member's pause does not, and neither does the member in front naming `idle.action` `none`: the key is
+the whole device's.
 
 **The move** (`HostShared::switch_to_rest`, `host/switch.rs`) runs on an idle action's claim of D, on
-whose key all of the above is read again. It is the switch before a run ("The switch before a run",
-steps 2 and 3) but for this:
+whose key all of the above is read again, the quiet time too: work that came since the check gives the
+move up. It is the switch before a run ("The switch before a run", steps 2 and 3) but for this:
 
 - *Somebody may be using the device.* The screen is read first: dark or locked, nothing is done
-  (`handset_unready`). Then the foreground read must find the member the Runtime holds in front. That
+  (`handset_unready`). It is not read, and taken as awake and unlocked, on an iOS handset and on one
+  whose touch is ACIPB. Then the foreground read must find the member the Runtime holds in front. That
   member, and no other, is stopped, and D's startup package run. Any other application or the home
   screen (`outside_in_front`), another member (`other_in_front`) or no answer (`front_unknown`): no
   application is stopped or started, nothing of what was read is recorded, one
   `instance_idle_rest_withheld` (`operation` `run_idle_action`) says so, and what is in front is not
-  known any more, so nothing rests or moves until the device's next work has switched. An iOS handset
-  names no application but the one asked of; the member held in front is asked for itself, and the
-  device is moved only when it answers that it is.
-- *It is a rest.* D's startup package runs with the rest's mark: on a handset it wakes nothing,
-  dismisses no keyguard and holds nothing, whatever `device_state` says; a screen it finds dark ends it
-  `device_asleep`.
+  known any more, so nothing rests or moves until the device's next work has switched. D itself is
+  such another member (`other_in_front`, naming D): the Runtime did not put it there, so somebody
+  opened it, and it is neither moved to nor rested on. An iOS handset names no application but the one
+  asked of; the member held in front is asked for itself, and the device is moved only when it answers
+  that it is.
+- *A pause up to the stop counts.* Right before the stop a pause, a blackout, a player's hold and a
+  fence are looked for once more; one that came meanwhile gives the move up, with nothing sent and
+  nothing recorded.
+- *Nothing is started over an application opened meanwhile.* After the stop, and before D is started,
+  what is in front is read again (not on an iOS handset, which cannot name it). With anything there but
+  the home screen or D itself, D is not started: one `instance_idle_rest_withheld` (`taken_meanwhile`),
+  and what is in front is not known.
+- *It is a rest.* D's startup package runs with the rest's mark: on a handset it wakes nothing and
+  dismisses no keyguard, whatever `device_state` says; a screen it finds dark or locked ends it
+  (`device_asleep`, `device_locked`) and enters no hold. The holds for heat, for a low battery and for
+  another application in front (`device_state.in_use_gate`) are entered as by any start.
 - No switch cooldown starts, and it counts in no series of failed switches ("A switch that keeps
   failing").
 
 Done, D is in front: one `instance_idle_action` (`idle_action` `rest_here`), and D's next check rests
-it. D in front already is noted so, with no record. Work of the device that comes meanwhile waits
-behind the claim, as behind any rest, and is dispatched after it; the order within the device then
-prefers D's work, as after any switch.
+it. Work of the device that comes meanwhile waits behind the claim, as behind any rest, and is
+dispatched after it; the order within the device then prefers D's work, as after any switch.
 
 **When it fails**, `application_switch_failed` is recorded under D with its step and cause, and the
 move is set aside: one `instance_idle_rest_here_set_aside`, no other move for 10 minutes, doubled for
-each failure in a row, at most two hours. The device stays as the failure left it, and its next
-dispatch switches as always. After the hold, and a quiet time anew, the move is tried again: from the
-member in front while the host still holds it there (a move that failed before it read what is in
-front leaves it so; one that failed after that and before its stop was done leaves the front not
-known), or, when the failed move had stopped it, from the home screen (or from D itself, which is
-then only noted in front; on an iOS handset, which cannot tell its home screen, from D alone). A
-front the Runtime left down otherwise is not moved from. D in front, the key cleared and a start end
-the row of failures. A move that a person's pause stopped is no failure.
+each failure in a row, at most two hours. The device's next dispatch switches as always. After the
+hold, and a quiet time anew, the move is tried again: from the member in front while the host still
+holds it there (a move that failed before it read what is in front leaves it so; one that failed after
+that and before its stop was done leaves the front not known), or, when the failed move had stopped it
+and it did not come back, from the home screen (an iOS handset cannot tell its home screen, so there
+the try is left at `front_unknown`). A front the Runtime left down otherwise is not moved from. D in
+front, the key cleared and a start end the row of failures. A move that a person's pause stopped is no
+failure. A dark or locked screen is set aside by the same holds and in the same row, and recorded
+(`handset_unready`) once until the device is used again.
+
+**The member the move had stopped comes back** (`HostShared::carry_out_rest_back`, `host/idle.rs`).
+With D not started nothing would be in front, and nothing would keep a handset's screen on. So after a
+move that failed once its stop was done, the member it had stopped is started again, once, on a claim
+of its own, by the same switch with the same mark: from the home screen, or from D, which is then
+stopped; never over an application somebody opened, never against a pause or a person's wait, and not
+at all when work took the device first. In front again: one `instance_idle_action` (`idle_action`
+`rest_here_back`), and the hold of the failed move runs on. Not started again:
+`instance_idle_rest_here_not_back` under it, apart from the move's own failure. A move that a person's
+pause stopped, or that `taken_meanwhile` ended, brings nothing back: somebody is at the device.
 
 ## Identity on the device (MAPP, not built yet)
 
