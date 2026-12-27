@@ -662,10 +662,11 @@ DA-3.
   `execution.smoothed_retry.enabled` ([runtime-config.md](runtime-config.md), "A second comparison
   on a resampled frame") turns it on and off; it is off unless the configuration turns it on (fix
   round 1, item 20), and off, a resampled frame is judged as before, byte for byte. The
-  evaluator's own default is on, which the Lab's offline readings of saved frames keep: the second
-  comparison lifts a similar template that differs only in a detail as well, so the Runtime
-  compares once until saved frames read offline, each match found so marked `smoothed`, show that
-  only the right marks pass.
+  second comparison lifts a similar template that differs only in a detail as well, so the Runtime
+  compares once until saved frames read offline with it, each match found so marked `smoothed`,
+  show that only the right marks pass. The Lab's offline readings of saved frames compare once too
+  unless they are told that the switch is on (`--smoothed-retry`, since 0.12.199; section 11); the
+  evaluator's own default, on, is neither's.
   Each search keeps its own 5 s limit; a smoothed region (14 multiply-adds a pixel) is kept with
   its scene for the next template in the same region, and its transforms apart from the region's
   own.
@@ -1464,11 +1465,13 @@ translation", below).
   --dry-run`, `ensure --capture`, `wait --capture`, `recover --capture`) take the Runtime's switch
   in effect, off unless its configuration turns it on (the client forms read it with the
   instance's allowance, [runtime-config.md](runtime-config.md), "A second comparison on a resampled
-  frame", "Live"); the offline readings compare a second time, the evaluator's own default, to
-  check saved frames before the switch is turned on. An answer's template evaluation found so
-  carries `smoothed`. One offline answer does not (since 0.12.198): `layout probe` with a
-  calibration root says what a run would find, so its page check compares once, as the Runtime
-  ships, unless told that the switch is on (section 14, "A first-frame candidate").
+  frame", "Live"). The offline readings of a saved frame read no Runtime: since 0.12.199 (`layout
+  probe` with a calibration root since 0.12.198, section 14, "A first-frame candidate") they
+  compare once, as the Runtime ships, and a second time only with `--smoothed-retry` (MCP
+  `smoothed_retry`), given to judge as a Runtime whose switch is on, or to check saved frames
+  before it is turned on; their answers say which it was (`smoothed_retry`;
+  [actinglab-capabilities.md](actinglab-capabilities.md) lists the commands). An answer's template
+  evaluation found so carries `smoothed`.
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 
@@ -1895,13 +1898,13 @@ The template allowance, template variants, anchor area and four insets apply as 
 two-step sweep and its partial answer on expiry, are unchanged.
 
 Since 0.12.198 the page check judges as a run's does. A template short of its bar on the resampled
-frame is compared once, as the Runtime ships (`execution.smoothed_retry.enabled` is `false`), and
-not a second time, both sides smoothed, as the other offline readings compare it; until then the
-probe did, and could recognise a page on a frame a run refused `calibration_unverified`. Where the
-Runtime's key is `true`, give `--smoothed-retry` (MCP `smoothed_retry`), which compares the second
-time; without the root it is `validation_failed` (`conflicting`). The answer, and a refusal's
-`details`, say which it was: `smoothed_retry`. The OCR provider is still the Lab's own, on the CPU,
-whatever the Runtime's `vision.execution_provider` is.
+frame is compared once, as the Runtime ships (`execution.smoothed_retry.enabled` is `false`; the
+other offline readings since 0.12.199, section 11), and not a second time, both sides smoothed;
+until then the probe did, and could recognise a page on a frame a run refused
+`calibration_unverified`. Where the Runtime's key is `true`, give `--smoothed-retry` (MCP
+`smoothed_retry`), which compares the second time; without the root it is `validation_failed`
+(`conflicting`). The answer, and a refusal's `details`, say which it was: `smoothed_retry`. The OCR
+provider is still the Lab's own, on the CPU, whatever the Runtime's `vision.execution_provider` is.
 
 The kernel uses the run's first-frame plan: the frame range above, lowering its start to include
 the safe area's ratios when anchored there; steps 100, 10 and 1 in thousandths, with the same

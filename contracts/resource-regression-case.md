@@ -183,6 +183,12 @@ directory that is not there is `package_missing`, any other refusal `package_ref
    the package does not declare) `target_refused`.
 6. **The expectations not evaluated**, each `not_run` with `not_evaluated`.
 
+Since 0.12.199 steps 4 and 5 compare a template short of its bar on a scene reduced in step 3 once,
+as the Runtime ships, and a second time, both sides smoothed, only in a run given
+`--smoothed-retry` ("The operation" below; [runtime-config.md](runtime-config.md), "A second
+comparison on a resampled frame"); until then every run compared the second time. A scene of the
+package's own size is compared once either way. A case declares nothing of it.
+
 Nothing is evaluated a second way: the runner calls these two kernel functions and reads their
 answers. An evaluation the offline commands refuse is `not_run`, with its word:
 `ocr_unavailable` when the page detection, or the target, reaches a text-recognition target and
@@ -220,7 +226,7 @@ A case answers `{id, package_id, template_variants?, verdict, checks, warnings?}
 
 ```text
 actinglab [--json] [--game <game>] resource regression --repo <checkout> [--case <case>]
-    [--package-id <package_id>]
+    [--package-id <package_id>] [--smoothed-retry]
 ```
 
 - **The cases** are the directories `regression/<game>/<case>/` of the checkout, in the order of
@@ -234,12 +240,16 @@ actinglab [--json] [--game <game>] resource regression --repo <checkout> [--case
   (`offline_device_scope_forbidden`), a positional, a flag off its list and a flag given twice.
 - **The package** of a case is `packs/<package_id>/`, admitted once per run however many cases
   name it.
+- **How it compares** (since 0.12.199): `--smoothed-retry`, given once for the whole run, every case
+  alike, judges as a Runtime whose `execution.smoothed_retry.enabled` is `true` does; without it as
+  the Runtime ships. The answer says which, once: `smoothed_retry`.
 - **A row** (fix round 1) is a case, short: `{path, id, package_id, verdict, checks, warnings?}`,
   `path` `regression/<game>/<case>`, `id` and `package_id` as the case gives them (else `null`),
   `checks` only those that did not pass (failed or not run), each with its word and what it names
   (`at`, `page`, `target`, `mismatch`) and without its `detail`; never the case's document.
-- **The answer** (fix round 1: it always fits, and says which cases failed first): `repo`; `counts`
-  `{cases, passed, failed, partial, not_run}`; `warnings`. When no case failed: `cases`, the rows of
+- **The answer** (fix round 1: it always fits, and says which cases failed first): `repo`;
+  `smoothed_retry`, `true` or `false` (since 0.12.199); `counts` `{cases, passed, failed, partial,
+  not_run}`; `warnings`. When no case failed: `cases`, the rows of
   every selected case in the order of their paths, only when `--game`, `--case` or `--package-id`
   asked for them. When a case failed: `failed_total`, how many cases did not pass (`failed` and
   `partial`); `cases`, the rows of the cases that did not pass, the failed ones first, each group in
@@ -254,10 +264,10 @@ actinglab [--json] [--game <game>] resource regression --repo <checkout> [--case
   answer, exit 0 on both lines. A case of another schema, `partial` and `not_run` fail nothing.
 - **It reads only**: nothing is written, no Runtime connection is opened, no device is touched. Its
   dry run is `no_effect` ([actinglab-dry-run.md](actinglab-dry-run.md)).
-- **MCP**: `ac_resource_regression` (`repo`, `game`, `case`, `package_id`), through a `serve`
-  child. A success line over the answer budget (the rows a filter asked for) is written whole to
-  the export directory and keeps `counts` beside it; a failure line is never exported, and its
-  bound makes it fit ([apps/actinglab-mcp/MANUAL.md](../apps/actinglab-mcp/MANUAL.md), section 5).
+- **MCP**: `ac_resource_regression` (`repo`, `game`, `case`, `package_id`, `smoothed_retry`),
+  through a `serve` child. A success line over the answer budget (the rows a filter asked for) is
+  written whole to the export directory and keeps `counts` beside it; a failure line is never
+  exported, and its bound makes it fit ([apps/actinglab-mcp/MANUAL.md](../apps/actinglab-mcp/MANUAL.md), section 5).
 
 ## Codes and words
 

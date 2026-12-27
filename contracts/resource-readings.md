@@ -1863,10 +1863,13 @@ one without:
 The reads of a name are kept by the dry run only: a run's scan keeps none, and what a run does,
 records and publishes is unchanged. The texts are in the answer only. The Lab's operation over
 them is `package list-check` ([lab-operations.json](lab-operations.json); `--package`, `--frames`
-as `replay` takes them, `--step`), offline: it answers each checked step in its JSON, and as text
-for a person on the command line without `--json`; a list not whole is
-`package_list_check_not_whole`, a scan that failed its own code, each with the whole answer in its
-details.
+as `replay` takes them, `--step`, and since 0.12.199 `--smoothed-retry`), offline: it answers each
+checked step in its JSON, and as text for a person on the command line without `--json`; a list not
+whole is `package_list_check_not_whole`, a scan that failed its own code, each with the whole answer
+in its details. A template short of its bar on a frame brought to the package's base is compared
+once, as the Runtime ships, and a second time only with the switch; the answer says which
+(`smoothed_retry`; [runtime-config.md](runtime-config.md), "A second comparison on a resampled
+frame").
 
 ### Derived documents
 
