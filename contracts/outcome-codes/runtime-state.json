@@ -254,12 +254,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact invalidation publication missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A fact.invalidated record had no earlier fact.published record of the same scope, key and source snapshot, so the rebuild of the fact tombstones stopped before writing. No code path of this build emits it: that rebuild was removed in 0.12.13.",
+      "common_causes": "None in this build. Only the former start recovery, which replayed the whole ledger, made this check. A start now loads the latest record of each fact and checks an invalidation against its stored tombstone without looking for its publication. When the Runtime records an invalidation it reads the publication by ledger position, and one not found there is fact_projection_source_missing.",
+      "handling": "Seeing it means an internal invariant broke, or the outcome came from a build before 0.12.13. Keep the ledger, the state database and the daemon log, note the build version, and report a defect. Do not retry, do not publish or invalidate the fact again, and do not conclude from it that the fact is still valid or that the ledger lost a record."
     },
     "fact_invalidation_trigger_missing": {
       "category": "error",
@@ -274,12 +274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact invalidation trigger missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A fact.invalidated record named a triggering event that is not earlier in the ledger, so the rebuild of the fact tombstones stopped before writing. No code path of this build emits it: that rebuild was removed in 0.12.13.",
+      "common_causes": "None in this build. Only the former start recovery, which replayed the whole ledger, looked the trigger up by its event id. The Runtime now records an invalidation from a trigger event it already holds or reads by ledger position: one not found there is fact_projection_source_missing, and an event whose id, type or time does not fit the invalidation is fact_invalidation_source_mismatch.",
+      "handling": "Seeing it means an internal invariant broke, or the outcome came from a build before 0.12.13. Keep the ledger, the state database and the daemon log, note the build version, and report a defect. Do not retry, do not repeat the action that triggered the invalidation, and do not conclude from it that the fact is still valid."
     },
     "fact_projection_encode_failed": {
       "category": "error",
@@ -314,12 +314,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact projection history order invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger events given to the rebuild of the fact tombstones were not in strictly rising sequence order, so it stopped before writing. No code path of this build emits it: that rebuild was removed in 0.12.13.",
+      "common_causes": "None in this build. Only the former start recovery, which replayed the whole ledger, made this check on the list of events it had read. The host's fact replay now guards its own position, and an event at sequence zero or behind the last one is fact_sequence_invalid.",
+      "handling": "Seeing it means an internal invariant broke, or the outcome came from a build before 0.12.13. Keep the ledger, the state database and the daemon log, note the build version, and report a defect. Do not retry, do not reorder or append ledger records, and do not conclude from it that the stored ledger is out of order."
     },
     "fact_projection_origin_invalid": {
       "category": "error",
@@ -394,12 +394,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact projection rollback failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Rebuilding the stored fact tombstones failed, and SQLite then refused the rollback as well; the rebuild never reached its commit. No code path of this build emits it: that rebuild was removed in 0.12.13.",
+      "common_causes": "None in this build. Only the former start recovery, which rewrote the fact tombstones in a transaction of its own, reported this. A tombstone is now written only in the ledger transaction that records its fact.invalidated event, and a failed rollback there is added to the detail of the failure that caused it.",
+      "handling": "Seeing it means an internal invariant broke, or the outcome came from a build before 0.12.13. Keep the state database, the ledger and the daemon log with the full error detail, note the build version, and report a defect. Do not retry, do not edit or delete tombstone rows, and do not conclude from it which tombstones are stored."
     },
     "fact_projection_transaction_failed": {
       "category": "error",
@@ -3582,10 +3582,10 @@
     "begin_fact_recovery": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: begin fact recovery."
+      "description": "Beginning the immediate transaction in which a start reconciled all stored fact tombstones with the replayed ledger, before their source events and rows were checked. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is rechecked singly in a transaction begun at begin_fact_verification."
     },
     "begin_fact_verification": {
       "owner": "runtime-state",
@@ -3614,10 +3614,10 @@
     "commit_fact_recovery": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: commit fact recovery."
+      "description": "Committing a start's reconciliation of the stored fact tombstones, after every stored row was checked and the latest invalidations were written. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is written only in the ledger transaction that appends its invalidation."
     },
     "commit_planning_recovery": {
       "owner": "runtime-state",
@@ -3854,10 +3854,10 @@
     "read_fact_projection_keys": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read fact projection keys."
+      "description": "Listing the keys of all stored fact tombstones inside a start's reconciliation transaction, before each row was compared with its invalidation event. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is looked up by its own key without listing the others."
     },
     "read_projection_entry": {
       "owner": "runtime-state",
@@ -3958,10 +3958,10 @@
     "recover_fact_projections": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: recover fact projections."
+      "description": "Acquiring the state connection for a start's reconciliation of all stored fact tombstones with the replayed ledger, and validating each stored row it reread. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is reread and validated singly at verify_fact_projection."
     },
     "recover_planning_projections": {
       "owner": "runtime-state",

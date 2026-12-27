@@ -11443,52 +11443,52 @@
       }
     },
     "device_group_wait": {
-      "description": "Why a member of a device group waits for its device, the value device_group_wait of device_group_waiting (Workflow #437 MAPP-1, contracts/device-group.md \"One pick per device per round\", since 0.12.56).",
-      "review": "pending",
+      "description": "Why a member of a device group of several waits for its device because of another member, named by alias. The value device_group_wait of device_group_waiting carries it, in a policy decision and in a refused admission; the status member device_held uses close_unconfirmed alone. What holds the member itself (its own pause, fence, switch cooldown or holder) has its own code, not one of these words.",
+      "review": "settled",
       "source": {
         "file": "crates/policy/src/codes.rs",
         "enum": "DeviceGroupWait"
       },
       "tokens": {
         "selected": {
-          "description": "The other member's candidate (task_id) won the device this round."
+          "description": "Another member's candidate, task_id, won the device in this evaluation round, so this candidate waits. The pick alone does not show that task_id was admitted or ran."
         },
         "held": {
-          "description": "A claim or a run of the other member holds the device, or waits for it first (holder_kind the claim kind; task_id with a run)."
+          "description": "Another member already has the device: its unexpired lease, its registered policy run, or else its claim that is the first eligible one waiting for the device. holder_kind is the kind of that claim; task_id is given only while a policy run of that member has the device."
         },
         "player_hold": {
-          "description": "A person holds the device through the other member."
+          "description": "Registered for another member held by a person. Not given in this build: nothing outside tests can set a player hold, and a request to take one is answered not_implemented."
         },
         "fenced": {
-          "description": "The other member is fenced; its fence holds the whole group until it is lifted."
+          "description": "Another member is under a resource fence that does not hold the device as close_unconfirmed does, for example after a fatal failure of its own application command or a close refused before it began. It lasts until that fence is lifted."
         },
         "close_unconfirmed": {
-          "description": "Since 0.12.67 (Workflow #437 G1): the other member is fenced for resources of its own whose state could not be confirmed (a close, an ADB check's clean-up or a contained failure left them so), and the device is held for it: no other member is given the device until its fence is lifted. It comes before fenced."
+          "description": "Another member is fenced, and a close, an ADB clean-up or another failure of its own left its resources unconfirmed, so no other member is given the device until that fence is lifted. It is checked before fenced."
         },
         "person_required": {
-          "description": "Since 0.12.116 (#479 PERSON): the other member (alias) waits for a person, its health.application.person_required naming a page; no run, ladder or startup package of this member runs, so no switch takes that member's application from the front, until a person's resume of that member with person_dealt_with ends its wait. It comes after fenced and before held."
+          "description": "Another member waits for a person: its fact health.application.person_required names a page. The device is left as it is until a person resumes that member with person_dealt_with. It is checked after the fences and before held."
         }
       }
     },
     "application_switch_step": {
-      "description": "Which step of the switch before a run failed, the value application_switch_step of application_switch_failed (Workflow #437 MAPP-2a, contracts/device-group.md \"The switch before a run\", since 0.12.59; lease_renewal since 0.12.60, MAPP-2d).",
-      "review": "pending",
+      "description": "The step at which bringing an instance's application to the front failed. application_switch_step carries it on application_switch_failed and, for the latest failure counted, on instance_switch_failing_awaiting_person. Before a launch or restart outside a run only foreground_read and stop can occur. The word does not say what is in front now; failure_code gives the step's own cause.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "ApplicationSwitchStep"
       },
       "tokens": {
         "foreground_read": {
-          "description": "The read of the package in front through the member's registration failed: its ADB query did not answer (failure_code application_foreground_unknown), or an unconfirmed ADB cleanup fenced the member (instance_resources_fenced)."
+          "description": "The lease on the device was no longer valid as the switch began, or the read of what is in front failed, an unconfirmed ADB clean-up included. This switch had stopped and started nothing. An answer that nothing, or another application, is in front is not a failure."
         },
         "stop": {
-          "description": "The stop of another member's application under the run's key failed or was refused (application_id is that member's package): its own failure records are written, and a key that is not the device's, or a member outside the holder's group, is refused before any device step."
+          "description": "Stopping another member's application, whose package is application_id, was refused or failed, or the session used for it could not be closed afterwards. That application, and those of members stopped before it, may already be stopped; the instance's own was not started."
         },
         "startup_package": {
-          "description": "The member's startup package on the run's key did not reach its home, or was refused before it ran: no startup package, its admission, its ADB readiness, a key with too little time left for the startup run (for a run's switch since 0.12.60, no more than the heartbeat reserve; for a caller that states the time it still needs, less than the startup run's lease time and that time), or the key lost during the startup run."
+          "description": "The instance's startup package could not start or did not succeed: none is configured, the lease is not valid or has too little time left (also checked before any stop), its preparation was refused, or its run failed. The word is also given when the package succeeded but the lease was no longer valid afterwards; the application may then already be running."
         },
         "lease_renewal": {
-          "description": "The run's renewal of its lease after the startup run handed the key back was refused or failed: the lease lost, lapsed or taken over (failure_code the scheduler's refusal). The member's application was started and no task of the run ran (Workflow #437 MAPP-2d, since 0.12.60)."
+          "description": "Renewing the run's lease was refused or failed, either after the stops and before the startup package, which then did not run, or after that package succeeded, with the application already started. No task of the run ran in either case, and the word alone does not tell the two apart."
         }
       }
     },
@@ -12332,40 +12332,40 @@
       }
     },
     "trial_collect_problem": {
-      "description": "Why the run a trial's --collect names is not a run of the trial, the value trial_collect_problem of trial_collect_mismatch (Workflow #463 S3-11, contracts/standard-pack-trial.md \"Reading the end later\", since 0.12.65).",
-      "review": "pending",
+      "description": "Why the run that --collect names is not taken as a run of this trial, given by trial_collect_problem on trial_collect_mismatch. Package, instance and origin are checked in that order; nothing is sent or recorded. A run with no fact at all is not judged by these words but answered trial_end_unread. A run started by hand on the Lab's channel passes, whichever command sent it.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "TrialCollectProblem"
       },
       "tokens": {
         "other_package": {
-          "description": "The run's facts do not name the trial's package as the package it admitted: they name another one, or none."
+          "description": "The run's facts name another admitted package than the trial's, or no admitted package."
         },
         "other_instance": {
-          "description": "The run's facts do not name the instance the trial is for: they name another one, or none."
+          "description": "The package matches, but the run's facts name another instance than the one the trial is for, or none."
         },
         "scheduled": {
-          "description": "Fix round 2: the run is the scheduler's (dispatch scheduled); a trial's run is sent by hand."
+          "description": "Package and instance match, but the scheduler dispatched the run; a trial's run is sent by hand."
         },
         "origin_unknown": {
-          "description": "Fix round 2: the run's facts hold no record of its request's origin (dispatch unknown), so whether it was sent by hand is not known."
+          "description": "Package and instance match, but the run's facts hold no record of its request's origin, so whether it was sent by hand or by the scheduler is not known. More than one origin record fails the read of the run itself and gives none of these words."
         },
         "other_channel": {
-          "description": "Fix round 2: the run was sent by hand on another channel than the Lab's (origin cli or ui); a trial's run is sent on the Lab's channel."
+          "description": "Package and instance match and the run was sent by hand, but its origin is cli or ui, not lab; a trial's run is sent on the Lab's channel."
         }
       }
     },
     "trial_run_unconfirmed": {
-      "description": "What the answer of a trial's run knows of a run the Runtime confirmed nothing of, the member next.unconfirmed, said in the place of the line that reads the end later (next.collect), which such a run may never have (Workflow #463 S3-8, S3-9 fix round 1, contracts/standard-pack-trial.md \"The run\", since 0.12.68).",
-      "review": "pending",
+      "description": "What is known of a trial's run when not even the header of its receipt could be read and the follow-up read of the run failed too. The member next.unconfirmed carries it in place of the next.collect line. When the end stays unread for another reason, such as a wait that ended first or a receipt whose body did not arrive, next.collect is kept.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "TrialRunUnconfirmed"
       },
       "tokens": {
         "no_receipt": {
-          "description": "The run's request was written and the connection that carried it ended before any of its receipt came back: the Runtime confirmed nothing of the run, and whether it was accepted or started is not known. A Runtime below runtime-client revision 11 ends the connection so on a run with values, running nothing; one that stopped while the run was in it ends it too. No record is written."
+          "description": "The run's request was written, the connection failed before the header of its receipt was complete, and reading the run by its request id failed as well. Whether the Runtime accepted or started the run is not known, and no trial record was written. A Runtime below runtime-client revision 11 ends the connection this way on a run with values and runs nothing."
         }
       }
     },
@@ -12784,33 +12784,33 @@
       }
     },
     "shutdown_obstacle": {
-      "description": "What refused a shutdown request of the Runtime's own target as busy, the value shutdown_obstacle of runtime_shutdown_denied with runtime_code runtime_busy, the first that holds in the vocabulary's order; each is refused at once and opens no settling window (Workflow #503 SD-1, contracts/runtime-interface.md \"A shutdown request that finds work in flight\", since 0.12.83).",
-      "review": "pending",
+      "description": "What kept this Runtime too busy to accept a shutdown request aimed at it: the value shutdown_obstacle of runtime_shutdown_denied with runtime_code runtime_busy, naming the first obstacle that holds in the order start_preparing, lease, waiting_entry, client_reset, policy_run, requesting_thread_work, work_outlived_window. A denial for another owner's target or for a Runtime already stopping carries no obstacle; work of other threads that a settling window can still wait for is runtime_shutdown_settling instead.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "ShutdownObstacle"
       },
       "tokens": {
         "start_preparing": {
-          "description": "The Runtime's start still prepares."
+          "description": "The Runtime's start has not finished preparing; nothing further is checked."
         },
         "lease": {
-          "description": "A lease is held: a client's, a run's, a claim's."
+          "description": "The scheduler has an active lease on at least one device, whoever holds it: a client, a run, an operator action or the Runtime's own claim."
         },
         "waiting_entry": {
-          "description": "An entry waits in a queue that no scheduling pause holds (an entry a pause holds does no work until a resume, and a shutdown disconnects it)."
+          "description": "No lease is active, but a scheduler queue has an entry that neither a scheduling pause nor a blackout holds back. An entry held only by a resource fence, a person's wait or a deferred reconnect still counts."
         },
         "client_reset": {
-          "description": "A client whose contained run ended cancelled has not reset its instance yet (SafeReset): an install cleanup pending."
+          "description": "A client's direct run ended cancelled, and that client is still connected and has not finished the safe reset it owes the instance. A run the Runtime reset itself leaves nothing owed."
         },
         "policy_run": {
-          "description": "A policy run an instance worker holds, from its hand-off to its settlement."
+          "description": "An instance worker still has a policy run between its hand-off and its settlement although no lease is active any more; while a run keeps its lease the word is lease."
         },
         "requesting_thread_work": {
-          "description": "Lifecycle work of the requesting thread itself, which cannot end while the request waits."
+          "description": "Reserved for lifecycle work held by the very thread that serves the request, which could not end while the request waits. This build does not report it: a shutdown request is served on its connection's thread, which holds no such work then."
         },
         "work_outlived_window": {
-          "description": "Fix round 1: lifecycle work in flight on other threads alone outlived a settling window: the window reached its bound of 75 s from its first opening, or it ended, and no policy cycle has begun since; no window opens, and new policy cycles run."
+          "description": "Only lifecycle work in flight on other threads remains, and no settling window may open for it: the last window ended, at the latest 75 seconds after it first opened, and no policy cycle has begun since. Once one has begun, a later request can open a window again."
         }
       }
     },
@@ -13110,103 +13110,103 @@
       }
     },
     "realtime_problem": {
-      "description": "Why a game root's realtime.json, or the package its entry of the application's server names, does not serve a realtime declaration, the value realtime_problem of realtime_declaration_invalid, one word per cause; json_pointer names the place in the file, and standard_pack_problem the contract crate's own word where it named one (Realtime S2, the coordinator's rulings of 12-20, item 9; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181).",
-      "review": "pending",
+      "description": "Which check refused a game root's realtime.json, or the package its entry of the application's server names: the value realtime_problem of realtime_declaration_invalid, the first problem found, with json_pointer naming its place in the file. The checks run when a takeover is declared realtime and again when a later after-press, resume or step has to load the package anew. A missing game root, file or server entry is realtime_declaration_absent instead.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
         "enum": "RealtimeProblem"
       },
       "tokens": {
         "file_invalid": {
-          "description": "The contract crate's reader refuses the file; standard_pack_problem and json_pointer are its first problem."
+          "description": "The reader refused realtime.json itself, for any server's entry in it: its size, JSON, version, game, members, ranges, a duplicate or a page in two roles. standard_pack_problem and json_pointer give the first problem."
         },
         "package_not_listed": {
-          "description": "The entry's package is no package of the game root's bundle.json."
+          "description": "The package the server's entry names is not listed in the game root's bundle.json."
         },
         "package_unreadable": {
-          "description": "The entry's package cannot be read as a package: the kernel's metadata reader refused it (the detail says why)."
+          "description": "The listed package could not be read by the kernel's metadata reader, or it passed the checks of its references and then could not be loaded for observation."
         },
         "identity_mismatch": {
-          "description": "bundle.json lists the entry's package under another server, or its control declaration names another game or server."
+          "description": "bundle.json lists the package under another server, or the package's own control declaration names another game or server than realtime.json does."
         },
         "package_ineligible": {
-          "description": "The entry's package is not recognize_only."
+          "description": "The package's execution mode is not recognize_only."
         },
         "page_unknown": {
-          "description": "A page of a set is no page of the entry's package."
+          "description": "A battle page or paused page of a set is no page of the package."
         },
         "target_unknown": {
-          "description": "A target or offset click follows a target that is no recognition target of the entry's package."
+          "description": "A target click or an offset click names a target the package's recognition pack does not have."
         },
         "target_boxless": {
-          "description": "A target or offset click follows a target of the entry's package that gives it no box to press (since 0.12.182, the one judgement the Runtime's judgement reads too: a target click takes a template target or a colour, OCR or NN target that declares its click, an offset click a template target only)."
+          "description": "A click names a target the package has, but one that gives this click no box to press. A target click needs a template target, or a colour, OCR or NN target that declares its click; an offset click needs a template target."
         },
         "click_outside": {
-          "description": "A click's box does not fit the base of the entry's package: a rect box not within it, or an offset box wider or higher than it or moved by its width or height or more."
+          "description": "A rect click does not lie within the package's base, or an offset click's box is wider or higher than the base or is moved by the base's full width or height or more."
         },
         "package_changed": {
-          "description": "The row a realtime takeover counts under names one package, and the package loaded again for it (after a restart) is another: the declaration of the server names another now (package_id), or the package read declares another id. The takeover is declared again (Realtime S3 fix round 1, the coordinator's rulings of 12-20 on S3, item 6; since 0.12.182)."
+          "description": "An existing realtime takeover had to load its package again for an after-press, resume or step, for example after a Runtime restart, and the server's entry now names another package, or the package read declares another id, than the takeover was declared with. Declaring the takeover realtime again never gives this word; it is the way out."
         }
       }
     },
     "live_view_surface_step": {
-      "description": "The step of making a live view's surface or its writer that failed, the value live_view_surface_step of live_view_surface_failed, one word per step; each system call is a call of the surface crate's own SystemCall, and os_error is the system's code when it refused (the console's live view, S2, the coordinator's rulings of 12-20 on S2, item 10; contracts/live-view.md \"Refusals\", since 0.12.182).",
-      "review": "pending",
+      "description": "The step of making a live view's shared-memory surface, or the thread that writes it, that failed when a view was opened: the value live_view_surface_step of live_view_surface_failed. A word named after a Windows call means that call refused, with its error in os_error. The Runtime only makes surfaces, so the words of a surface's reader do not occur in this build; a failure of the Lab's own probe to read a surface is live_view_probe_step.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "LiveViewSurfaceStep"
       },
       "tokens": {
         "open_process_token": {
-          "description": "Opening the Runtime's own process token, to read whose the surface is, failed."
+          "description": "The Runtime could not open its own process token, from which it takes the user the surface is granted to."
         },
         "get_token_information": {
-          "description": "Reading the token's user, to grant the surface to the Runtime's own user, failed."
+          "description": "The process token opened, but its user, or the size of that answer, could not be read."
         },
         "initialize_acl": {
-          "description": "Making the surface's access list failed."
+          "description": "The access list of the surface could not be initialized."
         },
         "add_access_allowed_ace_ex": {
-          "description": "Adding the entries of the surface's access list failed."
+          "description": "The entry that lets the current user map the surface for reading and query it could not be added to the access list."
         },
         "initialize_security_descriptor": {
-          "description": "Making the surface's security descriptor failed."
+          "description": "The security descriptor of the surface could not be initialized."
         },
         "set_security_descriptor_dacl": {
-          "description": "Setting the access list on the surface's security descriptor failed."
+          "description": "The access list could not be set on the security descriptor."
         },
         "set_security_descriptor_control": {
-          "description": "Protecting the surface's access list from inherited entries failed."
+          "description": "The security descriptor could not be marked as protected from inherited access entries."
         },
         "create_file_mapping": {
-          "description": "Making the shared section the paging file backs failed: memory or the paging file exhausted, most often."
+          "description": "The system did not create the shared section, for example because memory or the paging file may be exhausted. A section of that name existing already is name instead."
         },
         "open_file_mapping": {
-          "description": "Opening a section by its name failed (the reader's call; a surface the Runtime makes never opens one)."
+          "description": "Opening an existing section by its name failed, a reader's step. This build does not report it here: the Runtime creates its sections and opens none."
         },
         "map_view_of_file": {
-          "description": "Mapping a view of the section into the Runtime's memory failed."
+          "description": "The section was created, but could not be mapped into the Runtime's memory for writing."
         },
         "virtual_query": {
-          "description": "Reading the size of the mapped view back failed."
+          "description": "Reading back the size of a mapped view failed, a reader's step. This build does not report it here: the Runtime maps a size it already knows."
         },
         "size": {
-          "description": "The surface's size could not be reckoned: an empty picture, an overflow of the arithmetic, or more than its limit."
+          "description": "Defensive check of the surface's size: empty dimensions, an overflow of the arithmetic or more than the caller's limit. This build does not report it, because the host bounds the picture's edges first and passes the largest 64-bit limit."
         },
         "name": {
-          "description": "The surface's name could not be minted: the system's random source failed, or a section of the minted name exists already."
+          "description": "The system's random source failed while the surface's name was made, or a section of the new name exists already."
         },
         "initial_status": {
-          "description": "The surface refused the status it was to start with."
+          "description": "Defensive check that a surface does not start with the status ended. This build does not report it, because the host opens a view as live, paused or following work."
         },
         "layout": {
-          "description": "What the surface's own check read back is no surface of its layout."
+          "description": "An opened section is no surface of the expected layout, a reader's check. This build does not report it here: the Runtime writes the layout of its own new section and does not read it back."
         },
         "writer_thread": {
-          "description": "The view's writer thread did not start (os_error when the system refused it), or the host could give it no handle of itself."
+          "description": "The surface was made, but the system did not start the thread that writes it; os_error is there when the system gave one. The word also covers a host without a handle of itself, which this build sets at its start before it takes requests."
         },
         "platform": {
-          "description": "The platform has no surface: it exists on Windows only."
+          "description": "The Runtime was built for a system other than Windows, where no surface exists. A Windows build does not report it."
         }
       }
     },
@@ -13349,60 +13349,60 @@
       }
     },
     "unknown_screen_stop": {
-      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24, 25, 27, 40, 42, 43, 47, 49, 51 and 52; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
-      "review": "pending",
+      "description": "Why a run on its way to the home page gave up on a screen no page is recognised on, or after a press on a page only the game root's feature package knows: the value unknown_screen_stop of contained_task_unknown_screen_left, whose presses counts what this handling pressed before. The run goes on as if nothing were declared for such screens, except that after a press that brought a frame it cannot use it ends with contained_task_page_unknown. A page that came is contained_task_unknown_screen_cleared, and a screen that asks something ends the run with contained_task_unknown_screen_choice.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "UnknownScreenStop"
       },
       "tokens": {
         "no_gesture_left": {
-          "description": "The button with a close word, if one showed, every declared icon found on the screen, every declared position and, where it may be pressed, the back key were tried on the screen and it did not change; on a page only the game root's feature package knows, reached by a press, its button or its first icon alone. The run does not try the same screen again."
+          "description": "At least one gesture was already tried on this screen without changing it, or passed over because the display's map changed, and none of the others can be made. The gestures are the close word, the declared icons found, the declared positions and the back key; a page only the feature package knows gets its close word or first icon alone. The run does not try this screen again."
         },
         "presses_used": {
-          "description": "The run made the declaration's max_presses, those that changed nothing counted; it handles no such screen any more."
+          "description": "The run had already made the declaration's max_presses, counted over the whole run and including presses that changed nothing. It handles no such screen any more in this run."
         },
         "time_used": {
-          "description": "What is left of the declaration's max_ms is too short for the next step; the run handles no such screen any more."
+          "description": "What was left of the declaration's max_ms, counted over all such screens of the run, was too short for the next step. It handles no such screen any more in this run."
         },
         "run_time_short": {
-          "description": "The run's own time (its host deadline, its admitted runtime budget or the task's timeout) is too short for the next step. A run records it once, whatever screens it leaves so (since 0.12.188)."
+          "description": "max_ms still allowed the next step, but the run's own time did not: the earliest of its host deadline, its runtime budget and the running task's timeout. It is recorded once in a run, however many screens are left for it."
         },
         "text_unread": {
-          "description": "The screen's text could not be read whole (the read's time ran out, its model was not available, its provider failed, its detector found more boxes than are read, or its target does not read the whole frame block by block or reads boxes too far apart as one), so it cannot be told that it shows no second button; the read's outcome is the cause. A read that only ran out of its time is made again on a later frame, while the run has the time."
+          "description": "The screen's whole text was not read: the read failed or ran out of time, may have left boxes out, or the declared text target cannot read the whole frame box by box. A second button can then not be ruled out, so nothing is pressed. After a read that only ran out of time a later frame may be read again while time is left."
         },
         "word_uncertain": {
-          "description": "A text read below the target's minimum_confidence equals a declared word, or is two or more of them in a row, so it may be a button."
+          "description": "The text was read, but a box that equals a declared word, or two or more of them in a row, has a confidence below the text target's minimum_confidence or none at all. It may be a button, so nothing is pressed."
         },
         "other_application": {
-          "description": "Android or iOS says that another application than the instance's is in front, so the screen is not the game's."
+          "description": "The read of what is in front said that the instance's application is not. On an emulator or an Android handset another application is, or the same one under another Android user; on an iOS handset the application is not installed, not running or suspended, and no other one is named. A read without an answer is not this word. After a press that brought an unusable frame the run ends as with frame_unusable."
         },
         "position_unplaced": {
-          "description": "None of the places to press lies on this display: the display's map refused each, or the display has no map; and no back key may be pressed, by the declaration or by the instance's input."
+          "description": "Nothing was tried on this screen and nothing can be: every declared position, and the close word or icon if one was found, has no place on this display because its map refuses it or there is no map, and no back key may be sent. Earlier screens of the handling may have been pressed."
         },
         "pages_unjudged": {
-          "description": "Whether a page of the running package or of the feature package is on the screen could not be judged; the evaluation's outcome is the cause. One that only ran out of its provider's time is made again on a later frame, while the run has the time."
+          "description": "Evaluating the pages of the running package or of the feature package failed on a frame, so whether a page is shown is not known; the evaluation's outcome is the cause. After one that only ran out of its provider's time a later frame may be judged again while time is left."
         },
         "press_refused": {
-          "description": "An iOS handset's read of what is in front before its coordinate input refused the press (the application is not in front, the read could not tell, or an earlier press is not known to have ended): nothing was sent; the refusal is the cause. No other device's input is refused so."
+          "description": "An iOS handset's check right before a tap refused it: the application was not in front or its interface was turned the other way, the check could not tell, or an earlier press is not known to have ended. That tap was not sent; the refusal is the cause. No other device's input is refused so."
         },
         "frame_unusable": {
-          "description": "After a press the device gave a frame the run cannot use (of the other orientation than its package's, or of a display not calibrated yet), with the instance's own application in front or with no answer to what is (that read's outcome is then a related link of the cause); the frame's refusal is the cause. The run ends with contained_task_page_unknown right after (the coordinator's rulings of 12-26 on the unknown screen, item 24). With another application in front the word is other_application, and the run ends the same way."
+          "description": "After a press the device gave a frame the run cannot use, turned the other way than its package's or of a display not calibrated yet, and the instance's application was in front or the read of what is in front gave no answer. The frame's refusal is the cause, and the run ends with contained_task_page_unknown. Before any press such a frame is not recorded here."
         },
         "choice_shown": {
-          "description": "After a press the screen shows a page only the game root's feature package knows, and the page asks something (a choice word, or more than one close word): nothing of it is pressed, and it is no choice of a screen no page is recognised on, which would end the run."
+          "description": "After a press the screen is a page only the feature package knows, and it shows a choice word or more than one close word, a box of several declared words in a row included. Nothing of it is pressed and the run goes on; on a screen without a page the same words end the run, or are lone_choice."
         },
         "screen_moving": {
-          "description": "The screen moves: its text was read a second time because a look before a press showed a frame a little changed since the first read (more than 500 milli and at most the 1500 of a change by the frame-change measure), and a later look showed neither of the screen's looks that were read by the same 500. It is not read again and nothing is pressed on it; a later frame may bring the screen again, to stand still for settle_ms anew, while the run has the time for another handling. It then stands only while each look differs by at most 500 milli from the one before it, from the frame that starts the handling on; since 0.12.188 one that goes on moving for settle_ms is pressed by its close word alone, where two looks a second apart have the same one (item 37). A frame that shows one of them is a screen going to and fro between two looks and is pressed by what was read of the one it shows, or left (buttons_differ). A page only the game root's feature package knows that moves so is handed back to the wait instead (contained_task_unknown_screen_cleared) (the coordinator's rulings of 12-26 on the unknown screen, items 27, 40 and 43, since 0.12.187)."
+          "description": "The text was read once more because the picture had changed a little, and a later look still differed from the frame read last, and from the other look read before it if there is one, by more than 500 thousandths on the frame-change measure, which is a colour difference and no time. Nothing is pressed; a later frame may bring the screen again while time is left."
         },
         "buttons_differ": {
-          "description": "Two looks of the screen, which differ by more than 500 milli and at most the 1500 of a change by the frame-change measure, were each read with exactly one close word: not the same word, or its box's middle more than 8 pixels away. Together they are two buttons, either of which may have been read without the other, so none is pressed, whichever of the two looks the last frame before the press shows. A dialog that took the place of another reads so too: a later frame may bring the screen again, to stand still for settle_ms and be read anew, while the run has the time for another handling. It then stands only while each look differs by at most 500 milli from the one before it, from the frame that starts the handling on, so that a screen that goes on between its two looks is neither read nor pressed again (the coordinator's rulings of 12-26 on the unknown screen, items 40, 42 and 43, since 0.12.187)."
+          "description": "Two looks of one screen that differ by more than 500 thousandths on the frame-change measure were each read with exactly one close word, but not the same word, or with the middles of their boxes more than 8 pixels apart on an axis. Together they may be two buttons, so nothing is pressed; a later frame may bring the screen again while time is left."
         },
         "screen_blank": {
-          "description": "After a press the screen went blank and stayed so for settle_ms: frames of one colour alone (no colour channel spreads by more than 4 of its 256 levels), as a game shows between two of its screens, or no picture at all. The handling ends; nothing is read of such a frame or pressed on it, and it is not kept as a screen that was tried: the wait goes on with its own time, and a screen that follows is a new one. Where a screen shows within that time the handling goes on with it and nothing is recorded; nor is anything before any press (the coordinator's rulings of 12-26 on the unknown screen, items 47 and 51, since 0.12.188)."
+          "description": "After a press the screen went blank and stayed so for settle_ms: frames of one colour, no colour channel spreading by more than 4 of its 256 levels, or no picture at all. The wait looks again, and a screen that follows is a new one. Before any press a blank screen is not recorded."
         },
         "lone_choice": {
-          "description": "The screen stands still and shows one choice word and no other declared word, as a download or a connection shows beside its progress the word that breaks it off. Nothing of it is pressed, no position either; the run does not try the same screen again and goes on, its wait with the time of this handling back, and what the wait does with it in the end follows. With a second declared word the run ends instead (contained_task_unknown_screen_choice); with another application in front the word is other_application; on a screen that does not stand still nothing is recorded (the coordinator's rulings of 12-26 on the unknown screen, items 48, 49 and 53, since 0.12.188)."
+          "description": "The screen stands still and shows one choice word and no other declared word, as a download may show the word that breaks it off, and no other application was found in front. Nothing is pressed, the screen is not tried again in this run, and the wait gets the time of this handling back. With a second declared word the run ends instead with contained_task_unknown_screen_choice."
         }
       }
     },

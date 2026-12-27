@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance's recognition maintenance package (package_id) ran successfully since the Runtime loaded the instance facts, and the key a candidate reads is still unknown because of it (fact_key, unknown_reason): the run gave no reading of the key (it did not reach the page that marks it, or the mark gave no reading), or the reading it gave had too little confidence or another type. The candidate is deferred until the package may run again (next_eligible_unix_ms).",
-      "common_causes": "The package's route did not reach the marked page; the mark's region or OCR target does not match the screen; the recognition confidence is below the mark's floor or the document's.",
-      "handling": "Check the package's reading marks and the task diagnostic's unresolved reading rows for the run; the package runs again after its minimum interval."
+      "description": "The instance's recognition maintenance package has run successfully since the Runtime loaded the instance facts, but the fact a candidate reads is still unknown. The candidate stays deferred; fact_key, unknown_reason and package_id name what is missing.",
+      "common_causes": "A run that was asked for the key left no usable reading: it did not reach the marked page, the mark did not match the screen, or the reading had too little confidence or another type. Or the latest run was asked only for other keys, and this key went missing or expired while the package cannot run again yet.",
+      "handling": "Look through the package's successful dispatches since the Runtime loaded the instance facts, not only the latest one: each carries one fact_refresh_requested per key it was asked for. One that names this fact_key, with no usable reading of it recorded since, missed it: check the marks of package_id and the readings that run left unresolved. While a missed key waits it is left out of the runs made for other keys, so its absence from the latest dispatch proves nothing. Only if no dispatch since its last usable reading names it have the marks not been tried; then wait for its turn. The key is not asked for again before next_eligible_unix_ms when that is given; each further miss lengthens the wait, to at most two hours."
     },
     "fact_refresh_exhausted": {
       "category": "warning",
@@ -180,12 +180,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A gate or term (rule_id) of a scheduling-layer selection document declares a drop_candidate or substitute clause (unknown_clause) that the scheduling layer does not apply: there an unknown input defers the candidate that read it. The document's author meant something else than what runs. An abort_evaluation clause gives no warning.",
-      "common_causes": "A selection document written for an in-task select step, where the clauses apply, is used as the scheduling-layer document.",
-      "handling": "Expect the candidate to be deferred instead of dropped or scored with the substitute; to keep the clause's effect, use the document in a select step instead."
+      "description": "Meant as a warning that a gate or term (rule_id) of the scheduling layer's selection document declares a clause (unknown_clause) which that layer does not apply. No code path of this build produces it.",
+      "common_causes": "None in this build. The scheduling layer applies none of the document's on_unknown clauses, and nothing reports that a document declares a drop_candidate or substitute clause there. A candidate that meets an unknown input is deferred with selection_input_unknown or with one of the fact_refresh codes, whatever the clause says.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with rule_id and unknown_clause, the scheduling catalog in use and the build id, and report a defect. Do not retry, and do not edit the document on account of it. Its absence does not mean that the document's clauses take effect: the scheduling layer ignores every one of them without a warning."
     },
     "policy_evaluation_input_invalid": {
       "category": "error",
@@ -349,12 +349,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task trigger evaluated to false for the instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's trigger is false on this instance, so the scheduler blocked the task there for this round, before any cooldown or placement check. fact_keys, when present, names the fact keys, also those behind a resource pool, that the trigger read at their booked value in the instance's resource book instead of the last reading; when it is absent no booked value decided the trigger.",
+      "common_causes": "A condition the trigger names does not hold now. For example, a clock time is not yet due, was already served or ran past its grace; an event interval is closed; a fact or pool amount is on the other side of its limit; a time held in a fact has not come or was already used; the latest run of a task it names ended otherwise than required or reported another outcome value; or this task already ran successfully since that run or in this activity window. A comparison with another fact that gives no integer also reads as false, with the reason fact_reference_unavailable beside it.",
+      "handling": "Nothing to repair when the task is not meant to run now; a later evaluation judges it again, for example when a fact changes or a time the trigger names arrives. If it should run, compare each condition of the trigger with the current facts, pools and times, and with the latest runs and outcome values of the tasks it names and of this task. Other reasons in the same decision can point to the condition, such as clock_occurrence_expired, fact_time_pending or dependency_already_served. For a key in fact_keys compare the instance's resource book (the fact session.book): the fact itself and the pool view show only the last reading, which can differ."
     },
     "trigger_unknown": {
       "category": "info",
@@ -999,12 +999,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: some tasks the resource target policy names cannot be evaluated.",
-      "common_causes": "Under the instance's active policy some targets cannot be weighed against the active catalog: a named task the catalog does not know, that lies out of the instance's scope or is disabled; a target without tasks whose resource the catalog does not know, cannot observe or scopes elsewhere; or a target whose resource no task of the instance produces (no_producing_task). The reason's detail lists them as target/task:why or target@resource:why.",
-      "handling": "The other targets still apply, and a disabled named task keeps its coverage. Apply a policy that names only what the active catalog resolves (ac_targets_set or actinglab targets set) when the listed targets should count."
+      "description": "Some resource targets in effect for this instance name a task or a resource that cannot be used on it under the active catalog. They come from its active resource target policy or, held in memory only, from what its stored goal records still need. Scheduling goes on with the other targets; the note stands on the instance's candidates and need not concern the task that carries it.",
+      "common_causes": "A named task is unknown to the catalog, outside the instance's scope or disabled there. A target that names no tasks has a resource that is unknown, cannot be observed or belongs to another scope, or a resource that no enabled task of the instance produces. A material without a recipe that the instance's stored goal records still need counts as such a target too, although no policy holds it.",
+      "handling": "Compare the instance's active targets with the active catalog; the target view (ac_targets) lists the pools that cannot be targeted and why. If a stored target is at fault, apply a policy that names only what resolves (ac_targets_set or actinglab targets set), or restore or enable the missing task. If every stored target resolves, or none is stored, the note comes from the goal records: the view does not show such a target, but its pool is normally among those that cannot be targeted. Then add or enable a task that produces the material, or change the goal records; applying another policy does not cure it. The other targets still apply, and a disabled named task keeps its target's coverage."
     },
     "resource_targets_parser_code_unexpected": {
       "category": "error",
@@ -1099,12 +1099,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The forward projection or the predictive maintenance assessment refused its input.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A forward projection or maintenance assessment stopped on input it cannot use. The request was denied with no result; it dispatched nothing and changed no live inventory.",
+      "common_causes": "A projection was given an undeclared or repeated pool, a reading later than its start time or above a constant capacity, or bounds outside the limits; or a simulated task overdrew its pool or used one without a usable reading. An assessment found a run recorded with zero duration.",
+      "handling": "The answer does not name the failed check. For operation project_policy_forward, compare the supplied pools, start time, horizon and step limit with the active catalog and its task effects, then correct the request or shorten the horizon. A pool the catalog reads from a fact or a list cannot be supplied in the request: if a simulated task uses one without a usable reading, first obtain a reading of it, and of its capacity fact if it has one, then project again. For assess_predictive_maintenance, choose an evidence time or look-back that leaves out the zero-duration run; its ledger record cannot be edited. Evidence collection already drops or refuses misdated, duplicate and out-of-range samples, so if neither case fits, keep the request and report a defect."
     },
     "forward_projection_overflow": {
       "category": "error",
@@ -1523,12 +1523,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate is deferred because the active, unexpired session.feature. record fact_key of its instance is false and the task needs that feature; next_eligible_unix_ms is the record's expiry when it has one. A missing or expired record never defers (there is no substitute value).",
-      "common_causes": "A run met the feature's locked page earlier; a person or an agent marked the feature locked.",
-      "handling": "Nothing to repair. Publish true for the key once the feature is unlocked; otherwise the task is tried again when the record expires."
+      "description": "Meant as a scheduling reason: a candidate is deferred because its instance's session.feature. fact (fact_key) says that a feature the task needs is locked. No code path of this build produces it: the feature lock is not built.",
+      "common_causes": "None in this build. Package loading refuses a task that declares feature_locks as an unknown field, so no task can name a feature it needs, and no scheduling gate gives a session.feature. fact this meaning: it is stored like any other instance fact. A task whose trigger is false for the instance is reported as trigger_false.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with fact_key and any next_eligible_unix_ms, the scheduling decision and the build id, and report a defect. Do not publish or change a session.feature. fact because of it, do not plan on the task running at next_eligible_unix_ms, and do not conclude that the feature is locked."
     },
     "decision_reason_missing": {
       "category": "error",
@@ -1756,12 +1756,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An override resource target (resource_target_id) supersedes the candidate's selection score and, unless it keeps it, its manual offset.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An override resource target (resource_target_id) with an open gap replaced this candidate's selection score. The utility term stayed, and score thresholds neither deferred nor promoted it.",
+      "common_causes": "The instance's active target policy names this task in an override target whose amount is above the known inventory. Under version 2 or 3 the amount judged also includes the need that the instance's stored goal records put on the pool; goal_records_need then stands beside this code. Under a version 1 policy the manual offset is always dropped too; under version 2 or 3 it stays unless the target sets manual_offset to supersede.",
+      "handling": "No repair is needed. Before comparing effective scores, check which policy version holds resource_target_id: only version 2 and 3 targets have a manual_offset setting. The override ends when the inventory reaches the amount judged, that need included, when the inventory is no longer known, when the target expires or when a new policy drops it. Follow the final decision, since an override does not by itself dispatch the task."
     },
     "resource_target_pending": {
       "category": "info",
@@ -2020,12 +2020,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a blocked task stopped and waits for a person: its remedies ran as often as the round allows (remedy_problem round_limit: count reached limit_count, scheduling.remedy.max_per_round, in one layer) or the chain reached three layers (depth_limit: a provider at remedy_depth 3 ended blocked again), and the block remained. Written once per round as a goal_missed planning signal (signal:remedy:stopped:) and, since 0.12.145, told where that record is new: the daemon's log and one runtime.failed record of the same outcome under the instance's links; the task stays deferred at position 8a until remedy_inputs_digest changes or a person lifts it. Never the recovery ladder.",
-      "common_causes": "The remedy does not free enough; a provider is itself blocked by another need at the third layer.",
-      "handling": "Look at the instance; change the choice or the packages, or fix it by hand and lift (actinglab remedy lift)."
+      "description": "A remedy round reached its request limit or its depth limit with the need still blocked. The round stopped, and the task named by task_id stays held with no timed wake.",
+      "common_causes": "With remedy_problem round_limit, count reached limit_count because the requested providers failed or the task was blocked again after its retry. With depth_limit, a provider requested at remedy_depth 3 ended blocked on a need of its own.",
+      "handling": "Review what the provider runs did; their results stand. Resolve the remaining need in the application, or allow another capability or provider. Fixing the application alone does not release the task: run actinglab remedy lift for the instance, or change the stored choice, the remedy choices in the configuration (scheduling.remedy.choices) or the catalog. Raising scheduling.remedy.max_per_round does not release it. The task then follows its own trigger; do not dispatch the providers again by hand to use up the round."
     },
     "policy_remedy_lifted": {
       "category": "info",
@@ -2377,12 +2377,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.32",
-      "description": "Scheduling decision reason (SS-2b, Alice's rulings 104 point 3 and 116; contracts/scheduling/README.md \"Net benefit within a tier\"): a judged candidate's net benefit is unknown, so it is not dispatched; unknown is never 0 and the known part is never added up. benefit_gap says why: the task declares no produces or consumes entry, an entry's amount or a pool valuation it touches is the pending marker or missing (pool_id), or a regenerating pool it consumes has a reading that is unknown or expired (pool_id, and fact_key with unknown_reason when the pool reads a fact; the fact refresh is asked for that reading); #455 SL3 (since 0.12.104): so does a pool it consumes whose spending a line in effect on the instance governs, when its amount is not known (reading_unknown).",
-      "common_causes": "The resource side has not written the task's produces and consumes, or the pools' valuation, yet (Alice's ruling 116: business dispatch waits until values exist); or a pool reading has expired.",
-      "handling": "Write the task's produces and consumes and each touched pool's valuation in the game's schedule.json; actinglab standard-pack check reports how many judged rules are complete, pending and undeclared. A reading is refreshed by the fact refresh."
+      "description": "The net benefit of a judged rule cannot be established, so the scheduler does not dispatch it. The missing part is not counted as zero.",
+      "common_causes": "benefit_gap says which: the rule has no fixed value and no produces or consumes entry (no_effects), an entry's amount is pending (entry_pending), the valuation of pool_id is pending or absent (valuation_pending, valuation_missing), or the amount of a pool it consumes is not known (reading_unknown). Standard pack adoption reports the first four before any evaluation, for a rule that has no value yet; it also reports valuation_missing for a consumed pool that writes spend_line, for which the scheduler does not hold the rule.",
+      "handling": "For no_effects, give the rule a fixed value or its produces and consumes. For entry_pending, write the entry's amount. For valuation_pending or valuation_missing, write the pool's valuation in the schedule and check that the pool covers the instance. A pool that writes spend_line or target_defaults cannot have a valuation as well: a rule that produces it needs a fixed value instead, a rule that consumes a pool with target_defaults needs that member replaced by a valuation, and adoption's report about consuming a pool with spend_line needs no change. For reading_unknown, obtain a usable reading of fact_key as unknown_reason indicates; when unknown_reason is absent, also check the fact that gives the pool's capacity."
     },
     "benefit_within_tolerance": {
       "category": "info",
@@ -2491,12 +2491,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.46",
-      "description": "Scheduling decision reason (SS-2h, Alice's ruling 138 and her answers of 11-09 17:37, 17:42 and 17:48; contracts/scheduling/README.md \"Pool lines\", \"Capped spending order\"): a pool's lines hold a judged candidate (or, capped_not_dispatchable, a consumer of a capped pool that is no candidate) back this round. pool_line_hold says why: below the cap its run would leave the pool below its hard line (would_cross_hard_line, amount_after); in a capped episode (capped_episode, capped_round) it is no candidate now or was none when the round's order was frozen (capped_not_dispatchable, gate_code its own reason when registered), it is limited and the round is not the first (capped_limited_spent), its run would leave the pool below the hard line in the round's order (capped_would_cross_hard_line, amount_after), the round lists no task and the episode ends (capped_round_empty), or another consumer is the head (capped_not_head, task_id); or the pool's capacity, reading or a line's fact gives no value (capped_cap_unknown, fact_key and unknown_reason) or the lines read break their rules (lines_invalid; with trigger_line when the pool writes one, #428 SCHED-C1c). Each hold that carries the lines (stop_line, hard_line) carries lines_source too (#428 SCHED-C1e): the instance's own scheduling.pool_lines (instance), the catalog (catalog) or the defaults (default). A hold of a task whose consumption of the pool is read from a fact carries consumption, that consumption in whole units at the evaluation, and consumption_source, the fact's usable value (fact) or the entry's fallback (fallback) (#428 SCHED-C1f1). The lines constrain the scheduler only: a manual request, a chain successor that rides with its chain and the Runtime's own tasks are not held.",
-      "common_causes": "A pool's reading is near its hard line or at its cap, or a line's fact has not been read.",
-      "handling": "None: the candidate is judged again at every evaluation. Revise the pool's stop_line and hard_line in schedule.json if they are wrong; a line read from a fact needs a reading of that fact."
+      "description": "The policy evaluator says why a pool's lines, or the spending order of a full pool, keep a task from running now. pool_line_hold names the case and pool_id the pool; the reason itself dispatches and spends nothing. would_cross_hard_line: the run would leave the pool below its hard line. capped_cap_unknown: a value the lines need cannot be read. lines_invalid: the lines read break their order. In a capped episode, another task leads (capped_not_head), the run would end below the hard line at its turn (capped_would_cross_hard_line), the task is limited and only the episode's first round takes limited tasks (capped_limited_spent), or a gate of the task's own keeps it out (capped_not_dispatchable). capped_round_empty holds nothing by itself: it ends the episode, and the consumers are judged as usual in the same evaluation. goal_pool_book_stopped is about no line: a goal on pool_id limits how many turns the task may be told, and that pool's amount is unknown because its row in the instance's resource book stopped.",
+      "common_causes": "The pool is near its hard line, or it reached its trigger line (its capacity when it writes none) and another consumer goes first. With capped_cap_unknown the pool's capacity, its own reading or a fact that a line refers to gives no usable value: it is missing, expired, stale, below the confidence the pool asks for, or a type_mismatch (for example not a whole number, a reading above a capacity written as a number, or a capacity below 1); a stopped resource book row makes the pool unknown too, with unknown_reason fact_stale. With lines_invalid a capacity or line read from a fact, or an instance's own lines, no longer satisfy 0 <= hard line < stop line <= trigger line <= capacity.",
+      "handling": "Usually nothing: the task is judged again at every evaluation. Read pool_line_hold first. With amount_after, compare it with hard_line. pool_reading already has the consumption taken off that the last reading does not show; pool_amount_source book means it is the lower amount from the instance's resource book (the instance fact session.book), so it can be below the recorded reading, and without pool_amount_source an amount comes from the recorded reading. With fact_key and unknown_reason, get that fact read again (the pool's reading, its capacity or a line's fact); do not change the lines for it. With unknown_reason type_mismatch another reading of the same value changes nothing: check what the fact holds and, for the pool's reading or capacity, the capacity that the catalog source (schedule.json) writes for the pool. With task_id, look at the task that goes first; with gate_code, at the gate that keeps this one out. consumption_source fallback means consumption is the declared fallback, not the fact's value. If the lines are wrong, change them where lines_source says: instance is the instance's own scheduling.pool_lines, catalog the pool's entry in the catalog source (schedule.json), default means none are written."
     },
     "pool_lines_invalid": {
       "category": "error",
