@@ -413,12 +413,12 @@ fn what_the_guard_refused_is_told_with_its_count_and_fails_nothing() {
 
     let servers = Servers::reads([Ok(server(7, 1)), Ok(server(7, 1))]);
     let watch = AdbServerWatch::begin(&servers, 5037).expect("the server");
-    let records = all_events(&host).len();
     let settled = host
         .settle_step_adb_for_test(RUNNER, own, &watch, &refusals)
         .expect("settle the step");
     assert_eq!(settled, (own, None));
-    assert_eq!(all_events(&host).len(), records, "nothing more is recorded");
+    assert_eq!(told(&host, HostCode::ExternalAdbCommandRefused).len(), 2);
+    assert!(told(&host, HostCode::ExternalAdbServerChanged).is_empty());
     assert_eq!(log.count(HostCode::ExternalAdbCommandRefused), 2);
     assert_eq!(log.count(HostCode::ExternalAdbServerChanged), 0);
     assert!(host.fatal_error().expect("runtime health").is_none());
