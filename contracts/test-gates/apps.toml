@@ -32,17 +32,6 @@ tests = [
 ]
 incident = []
 
-# Policy monitor: waits through an install drain, otherwise fails loud (its retry of a transient
-# receipt-header timeout of its own request, and the two gate_397 tests, retired with
-# policy.monitor in Workflow #513 A2, 0.12.130; ci/retired-gates.toml)
-[[gate]]
-key = "4"
-coverage = "Y"
-tests = [
-    "actingcommand-actingd::bin:actingcommand-actingd::tests::policy_monitor_waits_through_an_install_drain_and_otherwise_fails_loud",
-]
-incident = ["#397"]
-
 # Resident driver wakes
 [[gate]]
 key = "5"
