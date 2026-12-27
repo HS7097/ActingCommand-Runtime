@@ -882,8 +882,12 @@ fn lab_request(operation: RuntimeOperation) -> RuntimeRequest {
 
 /// `actinglab do --tap 1,0 --package <package>` on `alias`, as the Lab client verified it
 /// (`verify_lab_operation_evidence`, the shared verifier, over the request's native events and
-/// artifacts).
-fn lab_tap_verified(root: &TempDir, alias: &str, package: &Path) -> VerifiedLabOperation {
+/// artifacts). Shared with `gate_479_ios_run`.
+pub(super) fn lab_tap_verified(
+    root: &TempDir,
+    alias: &str,
+    package: &Path,
+) -> VerifiedLabOperation {
     let lab = RuntimeClient::connect(RuntimeClientConfig::new(
         root.path(),
         RuntimeChannel::Lab,

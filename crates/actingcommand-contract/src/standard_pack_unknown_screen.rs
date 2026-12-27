@@ -60,9 +60,9 @@ pub const MAX_UNKNOWN_SCREEN_TEXT_TIMEOUT_MS: u64 = 10_000;
 /// and a screen that asks something would read as one without a word.
 pub const MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR: u32 = 2;
 /// The time a run on an iOS handset keeps for one press beside `after_press_ms`, in milliseconds: two
-/// reads of what is in front of the device, the run's own and its input's (up to 10 s each there),
-/// and [`UNKNOWN_SCREEN_LOOKS_RESERVE_MS`]. The tools hold a game root to it, since a root does not
-/// know its device.
+/// reads of the device, the run's own of what is in front and its input's of the interface's
+/// orientation (up to 10 s each there), and [`UNKNOWN_SCREEN_LOOKS_RESERVE_MS`]. The tools hold a
+/// game root to it, since a root does not know its device.
 pub const UNKNOWN_SCREEN_PRESS_RESERVE_MS: u32 = 23_000;
 /// The time a run on every other device keeps for one press beside `after_press_ms`, in milliseconds
 /// (the coordinator's rulings of 12-26 on the unknown screen, item 30): three looks at the screen,

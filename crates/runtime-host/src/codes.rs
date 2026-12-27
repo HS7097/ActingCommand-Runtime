@@ -2069,12 +2069,14 @@ actingcommand_contract::outcome_codes! {
         ApplicationIosFailed => "application_ios_failed": error / environment_fault,
         // ---- Workflow #479 IOS-APP: end
         // ---- Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
-        // input" and "The foreground gate"): begin
+        // input" and "The orientation before an input"): begin
         /// Error. An input of an iOS handset through `acib` (one child per input) failed, or was
         /// refused by its backend before anything was sent. The `caused_by` of
         /// `input_backend_operation_failed` (or `input_backend_open_failed` when its open's probe
-        /// failed), with the existing failure records; its one cause is the required
-        /// `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
+        /// failed), with the existing failure records; since 0.12.196 also the failure itself of a
+        /// coordinate input denied before its intent because the interface's orientation could not
+        /// be read (`ios_front_unread`, with why in `ios_front_problem`); its one cause is the
+        /// required `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
         /// (`acib_problem`) where it answered one; Workflow #437 GROUP-PROBE: of an open whose
         /// `acib hid-probe` named no problem, the first of its parts not answered, in `acib`'s
         /// words (`acib_probe_part`). An input whose child ended without an answer
@@ -2086,10 +2088,10 @@ actingcommand_contract::outcome_codes! {
         InputIosFailed => "input_ios_failed": error / environment_fault,
         /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named
         /// no frame: its touch presses only on the frame it was decided on, whose size and
-        /// orientation it sends. Denied before its foreground gate and its intent; nothing is
-        /// sent.
+        /// orientation it sends. Denied before the orientation is read and before its intent;
+        /// nothing is sent.
         InputIosFrameRequired => "input_ios_frame_required": error / none,
-        /// Error. A coordinate input of an iOS handset was refused at its foreground gate: an
+        /// Error. A coordinate input of an iOS handset was refused before its intent: an
         /// earlier gesture's child ended without an answer saying its press was lifted, so the
         /// phone may still hold it. Denied, nothing asked or sent, until the application was
         /// stopped and launched again (a restart, or a stop then a launch); a release does not
@@ -5186,8 +5188,9 @@ actingcommand_contract::outcome_vocabulary! {
         PositionUnplaced => "position_unplaced",
         /// Whether a page is on it could not be judged.
         PagesUnjudged => "pages_unjudged",
-        /// An iOS handset's read of what is in front before its coordinate input refused the press:
-        /// nothing was sent.
+        /// On an iOS handset, nothing was sent: what is in front could not be read before the press,
+        /// so it was not asked for (since 0.12.196), or the check before its coordinate input
+        /// refused it.
         PressRefused => "press_refused",
         /// A press brought a frame the run cannot use, with the instance's own application in front
         /// or with no answer to what is.

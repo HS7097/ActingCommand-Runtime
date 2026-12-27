@@ -3427,7 +3427,7 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_an_input_is_refused_before_anything_opens"
 ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
 reason = "Its requirement changed on purpose: it pinned that the registry refuses an iOS handset's input before anything opens (device_system_backend_missing). Its coordinate inputs and reset now run through acib; only a key and a text stay refused, at the host's front."
-covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused (the key and the text) and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame (the input through acib), host.toml row #479 IOS-RUN."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused (the key and the text) and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame (renamed in 0.12.196, its own entry below) (the input through acib), host.toml row #479 IOS-RUN."
 
 [[retired]]
 fragment = "host"
@@ -3455,14 +3455,14 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_stand_pause_of_an_ios_handset_is_quiet_at_once_and_its_resume_reconnects_nothing"
 ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
 reason = "Its requirement changed on purpose: it pinned that an inert iOS handset's pause is quiet at once and its resume reconnects nothing (scheduling_resume_without_backend). The handset is no longer inert: its pause and its resume are an ordinary instance's, which the scheduling pause's own gates pin."
-covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (host.toml row #479 IOS-RUN): the predicate that made it inert no longer holds for it; an ordinary instance's pause and resume in the rows of #480 PG-2a to PG-2e."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (renamed in 0.12.196, its own entry below) (host.toml row #479 IOS-RUN): the predicate that made it inert no longer holds for it; an ordinary instance's pause and resume in the rows of #480 PG-2a to PG-2e."
 
 [[retired]]
 fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_479_f2::f2_fix2_a_tools_hold_over_an_emulator_and_an_ios_handset_is_quiet_and_both_resume"
 ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; the coordinator's ruling 5)"
 reason = "Its requirement changed on purpose: it pinned that a tool's hold over an emulator and an inert iOS handset is quiet and both resume without a reconnect of the handset. The handset is no longer inert, so the hold treats it as any instance."
-covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (host.toml row #479 IOS-RUN); a tool's hold over instances in the rows of #480 PG-2a to PG-2e."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs (renamed in 0.12.196, its own entry below) (host.toml row #479 IOS-RUN); a tool's hold over instances in the rows of #480 PG-2a to PG-2e."
 
 [[retired]]
 fragment = "host"
@@ -3485,7 +3485,7 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_479_f3a::f3a_h2_an_input_a_self_check_and_a_drill_stay_refused"
 ruling = "Workflow #479 IOS-RUN (Runtime 0.12.116; contracts/device-binding.md, An iOS handset, The input)"
 reason = "Its requirement changed on purpose: it pinned that a bound iOS handset's tap and self-check are denied with device_system_backend_missing. Both have their backends now; its drill stays refused."
-covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame, host.toml row #479 IOS-RUN."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h4_a_frameless_press_a_key_a_text_and_a_drill_are_refused and ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame (renamed in 0.12.196, its own entry below), host.toml row #479 IOS-RUN."
 
 [[retired]]
 fragment = "host"
@@ -4813,3 +4813,47 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_
 ruling = "The coordinator's ruling of 12-27 on Workflow #513, in place of his ruling 40 of 12-05 for a handset's change (contracts/runtime-interface.md, \"A change of an entry\")"
 reason = "Renamed: a bound handset's entry is changed while the Runtime runs since 0.12.195, so the half of the test that pinned its refusal is gone; the half that pins the removal's refusal stays."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_removal_stays_unsupported, in the same row: the removal; what of a handset's entry still takes the restart is hot3_b and hot3_c of the same module, in the apps.toml row of Workflow #513, a bound handset's entry."
+
+# The foreground gate of an iOS handset, slice 3 (0.12.196): exec.toml and host.toml, the rows of
+# Workflow #479 IOS-RUN and IOS-INPUT.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_run_t6_the_gate_answers_each_word_of_acib_front"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
+reason = "Renamed: acib front is no gate's read any more, and in_front leaves no reading for an input; the words it answers are asserted as before."
+covered_by = "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_run_t6_each_word_of_acib_front_is_answered_and_leaves_no_reading, in the same exec.toml row; the read before an input is actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_front_gate_t1_the_orientation_is_the_frames_or_the_frame_is_stale_or_it_is_unread, in the row after it."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_front"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
+reason = "Renamed: the read before an ask again is of the interface's orientation, not of the application in front."
+covered_by = "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_same_orientation, in the same exec.toml row."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t7_a_read_again_not_in_front_or_turned_asks_no_more"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
+reason = "Renamed: the read again no longer tells that the application left the front, only that the interface is of the other shape or turned to the other side; its first case is a phone back on its upright home screen."
+covered_by = "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_input_t7_a_read_again_of_another_orientation_asks_no_more, in the same exec.toml row."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h2_a_persons_tap_asks_acib_front_and_presses_on_its_frame"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
+reason = "Renamed: a person's press asks acib orientation once, not acib front; a swipe with its own read is added."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h2_a_persons_press_reads_the_orientation_once_and_goes_on_its_frame, in the same host.toml row."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h3_the_gate_answers_the_words_of_acib_front"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
+reason = "The behaviour is gone: no input of an iOS handset is refused by the application in front (application_not_foreground, application_foreground_unknown). What refuses one now is a frame the interface is not turned as, and an orientation not read."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_run_h3_a_frame_of_the_other_shape_is_stale_and_sends_nothing, in the same host.toml row, and actingcommand-runtime-host::lib::tests::gate_479_ios_run::ios_front_gate_h1_an_orientation_not_read_sends_nothing_and_says_why, in the row after it."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
+reason = "Renamed: a foreground gate is no longer one of the things scheduling needs, so they are three; that lacking any one of the three keeps a handset inert is asserted as before."
+covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_three_needs, in the same host.toml row."

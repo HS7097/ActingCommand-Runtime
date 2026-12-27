@@ -63,7 +63,8 @@ use std::time::{Duration, Instant};
 // Workflow #479 IOS-APP: an iOS handset's application commands, one `acib` child per command,
 // started and read by the same runner as a frame's ([`run_child`]).
 mod application;
-// Workflow #479 IOS-RUN: an iOS handset's foreground gate (`acib front`) and its input (`acib
+// Workflow #479 IOS-RUN: what is read of an iOS handset's screen (since 0.12.196 `acib orientation`
+// before an input, and `acib front` where the Runtime asks what is in front) and its input (`acib
 // hid-probe` at the open, then one touching child per input).
 mod front;
 mod input;
@@ -74,8 +75,8 @@ pub use application::{
     control_acib_application,
 };
 pub use front::{
-    ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, IosFront, IosFrontUnknown, IosOrientation,
-    observe_acib_application_front, observe_acib_front,
+    ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, IosFrameOrientation, IosFront, IosFrontUnknown,
+    IosOrientation, observe_acib_application_front, observe_acib_front, observe_acib_orientation,
 };
 pub use input::{
     ACIB_GESTURE_LIMIT_MS, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS, ACIB_TOUCH_RESERVE_MS,

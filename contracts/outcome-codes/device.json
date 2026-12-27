@@ -733,6 +733,7 @@
       "uncertain": true,
       "values": {
         "acipb_problem": "optional",
+        "ios_front_mismatch": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -742,9 +743,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An input met a screen that is no longer the frame it was decided on, so the input fails and a run ends there. With acipb_problem frame_stale nothing was pressed; with layout_changed the phone refused a touch, and the gesture may already have pressed. In an outcome only the ACIPB touch of an Android handset gives this code. A scrcpy or ACIPB capture that gets no new enough frame uses the same name inside the device layer, but its failure is reported as capture_backend_operation_failed.",
-      "common_causes": "The width, height or rotation the phone's touch module reports is not the frame's (frame_stale), or the module answered that the screen layout or touch device changed, at the press or during the moves and the lift after it (layout_changed).",
-      "handling": "Do not send the gesture again. Read acipb_problem, take a new frame and decide from what it shows. After layout_changed see first whether the gesture already took effect: neither the value nor the input.failed record, whose effect is indeterminate for both causes, tells a refused press from one refused after it. The Runtime closes the touch session after the failure, so that the phone lets go of a contact still down. If it comes back, find what turns or resizes the screen during the run."
+      "description": "An input met a screen that is no longer the frame it was decided on, so the input fails and a run ends there. With acipb_problem frame_stale nothing was pressed; with layout_changed the phone refused a touch, and the gesture may already have pressed. With ios_front_mismatch ios_orientation_differs (since 0.12.196) an iOS handset's interface is upright and the frame lies on its side, or the other way round: the input was denied and nothing was sent. In an outcome only the ACIPB touch of an Android handset and the touch of an iOS handset give this code. A scrcpy or ACIPB capture that gets no new enough frame uses the same name inside the device layer, but its failure is reported as capture_backend_operation_failed.",
+      "common_causes": "The width, height or rotation the phone's touch module reports is not the frame's (frame_stale), or the module answered that the screen layout or touch device changed, at the press or during the moves and the lift after it (layout_changed). On an iOS handset the game closed or went to the background after the frame, so that the upright home screen or another application shows, or the interface was still turning.",
+      "handling": "Do not send the gesture again. Read acipb_problem or ios_front_mismatch, take a new frame and decide from what it shows. After layout_changed see first whether the gesture already took effect: neither the value nor the input.failed record, whose effect is indeterminate for both causes, tells a refused press from one refused after it. The Runtime closes the touch session after the failure, so that the phone lets go of a contact still down. On an iOS handset see whether the game is still in front and start it again if it is not. If it comes back, find what turns or resizes the screen during the run."
     },
     "device_state_unreadable": {
       "category": "error",
@@ -915,7 +916,7 @@
       "status": "active",
       "since": "0.12.136",
       "description": "The iOS input backend selected another read-only HID probe or another gesture attempt after confirming the previous attempt made no press.",
-      "common_causes": "A probe reported service failure without an acib_problem, or a gesture helper failed to start or failed before pressing and the foreground and orientation were rechecked.",
+      "common_causes": "A probe reported service failure without an acib_problem, or a gesture helper failed to start or failed before pressing and the interface's orientation, read again, had not changed.",
       "handling": "Use attempts and ios_input_problem to identify the next attempt and prior cause. Wait for the final result. Do not issue another gesture yourself or retry an unsettled press."
     },
     "vendor_output_cut_refused": {

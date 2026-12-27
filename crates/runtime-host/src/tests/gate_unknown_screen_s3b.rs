@@ -1133,6 +1133,43 @@ fn us3b_a_page_or_another_application_keeps_a_screen_that_moves_from_a_press() {
     }
 }
 
+/// Item 37 on an iOS handset, since 0.12.196 (the coordinator's ruling of 12-27): the cards of a dialog
+/// are read twice with their word at one place. Where the handset does not say what is in front the
+/// screen is left and the word not asked for, the step's own tap the only one; with the application in
+/// front the word is pressed.
+#[test]
+fn us3b_an_ios_handset_that_does_not_say_what_is_in_front_keeps_cards_from_a_press() {
+    let in_front = IosFront::InFront(IosOrientation::LandscapeRight);
+    for (front, notes, inputs) in [
+        (None, vec!["left press_refused after 0"], vec![STEP]),
+        (
+            Some(in_front),
+            vec!["pressed 1/8 close_word close-a", "cleared home after 1"],
+            vec![STEP, CLOSE_A],
+        ),
+    ] {
+        let mut game = Game::declaring(member());
+        game.packs = vec![startup().patient()];
+        let bench = turned_handset_bench(&game, front);
+        *bench.reader.own.lock().expect("own texts") = Some(Box::new(card_texts));
+        film(&bench, |inputs, frame| match inputs {
+            1 if frame < 18 => card(frame),
+            _ => Picture::Of(HOME),
+        });
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{front:?}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{front:?}");
+        assert_eq!(bench.inputs(), inputs, "{front:?}");
+        assert_eq!(
+            bench.state.ios_orientation_reads.load(Ordering::Acquire),
+            inputs.len(),
+            "{front:?}: one read for each tap asked for"
+        );
+        assert_eq!(bench.reader.reads(), 2, "{front:?}");
+        bench.close();
+    }
+}
+
 /// Item 50: while the second look's text is read the application goes on: to `home`, to a page only the
 /// page list holds, or by a blank frame to `home`. Both reads have the word at one place, and the look
 /// right before the press shows that the screen is gone: nothing is pressed or recorded.
@@ -1581,7 +1618,7 @@ fn us3b_a_frame_of_one_colour_is_no_screen() {
 /// wait never offers: a dialog shows for one frame, twenty such captures follow, 4000 ms of them, and
 /// the dialog is back, or another one is there. It is first seen when it shows after them: it is read
 /// 3000 ms later, once, not at once as a screen that stood all the while or as one that moves. The
-/// handset's own gate then refuses the press.
+/// handset does not say what is in front, so it is left then with nothing pressed.
 #[test]
 fn us3b_captures_without_a_picture_break_the_time_a_screen_stands() {
     for after in [POPUP, SECOND] {

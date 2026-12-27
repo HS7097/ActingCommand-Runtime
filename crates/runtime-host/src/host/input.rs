@@ -221,7 +221,7 @@ impl HostShared {
         }
         // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
         // instance whose device system has no backend in this build is refused here, before the
-        // Nemu input's check, the key table, the frame, its foreground gate or any backend of its
+        // Nemu input's check, the key table, the frame, the read of its screen or any backend of its
         // stand-in registration is looked at: `input_backend_open_failed`
         // caused by `device_system_backend_missing`, denied; nothing is recorded or changed.
         // Workflow #479 IOS-RUN: an iOS handset's coordinate inputs and reset pass, its key and
@@ -239,8 +239,8 @@ impl HostShared {
         }
         // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
         // iOS handset's touch presses only on the frame the input was decided on, whose size and
-        // orientation it sends: a coordinate input that names none is denied here, before its
-        // foreground gate and its intent (`input_ios_frame_required`); nothing is sent.
+        // orientation it sends: a coordinate input that names none is denied here, before the
+        // orientation is read and before its intent (`input_ios_frame_required`); nothing is sent.
         if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios)
             && super::foreground::coordinate_input(action)
             && input_frame.is_none()
@@ -348,16 +348,16 @@ impl HostShared {
         }
         // Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
         // foreground gate) no input of an emulator or an Android handset asks which application is
-        // in front. Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
-        // foreground gate"): an iOS handset's coordinate input still asks `acib front` for the
-        // frame it was decided on (above: one that names none was denied), after the frame is
-        // resolved and before the input is prepared.
+        // in front, and since 0.12.196 none of an iOS handset does. Its coordinate input reads the
+        // interface's orientation for the frame it was decided on (above: one that names none was
+        // denied), after the frame is resolved and before the input is prepared
+        // (`contracts/device-binding.md`, "An iOS handset", "The orientation before an input").
         if resolved.provenance() == ExecutionBackendProvenance::PhysicalDevice
             && resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios)
             && super::foreground::coordinate_input(action)
             && let Some(frame) = input_frame
         {
-            self.require_ios_front(request, token, &resolved, action, run_links, frame)?;
+            self.require_ios_orientation(request, token, &resolved, action, run_links, frame)?;
         }
         let before_frame_id = input_frame.map(|frame| frame.frame_id).or(before_frame_id);
         // Workflow #387 D1c-F: every producer refused an invalid action before this point (a

@@ -7,13 +7,14 @@
 //! Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
 //! foreground gate; `contracts/application-lifecycle.md`, "The foreground gate") no input of an
 //! emulator or an Android handset is refused by the application in front or by the window that
-//! holds the focus, and none reads either: the ledger records every input. What stays here:
+//! holds the focus, and none reads either: the ledger records every input. Since 0.12.196 (ruling 2
+//! there) neither is an iOS handset's. What stays here:
 //!
-//! - an iOS handset's coordinate input still asks `acib front` before it is sent, whose reading of
-//!   the interface's orientation is the input's (`HostShared::require_ios_front`), and is refused
-//!   as an input is (`HostShared::reject_input`: `command.rejected`, diagnostic
-//!   `runtime.diagnostic`, effect `not_performed`, plus the `runtime.failed` record, receipt state
-//!   `denied`);
+//! - an iOS handset's coordinate input reads the interface's orientation before it is sent (`acib
+//!   orientation`), which its touch is sent in (`HostShared::require_ios_orientation`); one the
+//!   frame does not fit, or that cannot be read, is refused as an input is
+//!   (`HostShared::reject_input`: `command.rejected`, diagnostic `runtime.diagnostic`, effect
+//!   `not_performed`, plus the `runtime.failed` record, receipt state `denied`);
 //! - STORE-FG-2 (design `rd-1029/design-store-fg.md` §2; `contracts/application-lifecycle.md`,
 //!   "Store foreground allowance"): a store update package's own run starts only while
 //!   `store_foreground.allowed_application_ids` lists its store (`HostShared::admit_store_foreground`);
@@ -42,17 +43,19 @@ use actingcommand_device::DeviceResourceQuiescence;
 const GATE_OPERATION: HostLocation = HostLocation::RequireForegroundApplication;
 
 impl HostShared {
-    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
-    /// gate"): before a coordinate input of an iOS handset, one read-only `acib front` for the
-    /// frame `frame` the input was decided on, its words answered as they are: `in_front` passes
-    /// (its reading of the interface's orientation is the input's); `not_in_front` is
-    /// `application_not_foreground` with what disagreed (`ios_front_mismatch`); a read that could
-    /// not tell is `application_foreground_unknown` with why (`ios_front_problem`, and `acib`'s
-    /// own word beside it); a handset whose earlier gesture's press is not known to have ended is
-    /// `input_ios_press_unsettled`, nothing asked. Each refusal is the gate's (`command.rejected`,
-    /// denied, nothing recorded as an intent and nothing sent). A child whose end cannot be
-    /// confirmed fences the instance, and the input fails with the fence.
-    pub(super) fn require_ios_front(
+    /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
+    /// input"; until then Workflow #479 IOS-RUN's foreground gate asked `acib front` here): before a
+    /// coordinate input of an iOS handset, one read-only `acib orientation` for the frame `frame`
+    /// the input was decided on; what is in front is not asked. An orientation of the frame's shape
+    /// passes and is the input's; one of the other shape is `capture_frame_stale`
+    /// (`ios_front_mismatch` `ios_orientation_differs`): the frame is no longer the phone's screen;
+    /// one not read, or that `acib`'s touch does not take, is `input_ios_failed` with
+    /// `ios_input_problem` `ios_front_unread` and why (`ios_front_problem`, and `acib`'s own word
+    /// beside it); a handset whose earlier gesture's press is not known to have ended is
+    /// `input_ios_press_unsettled`, nothing asked. Each refusal comes before the input's intent
+    /// (`command.rejected`, denied, nothing sent). A child whose end cannot be confirmed fences the
+    /// instance, and the input fails with the fence.
+    pub(super) fn require_ios_orientation(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,
@@ -61,48 +64,51 @@ impl HostShared {
         run_links: Option<RuntimeRunLinks>,
         frame: actingcommand_contract::InputFrameReference,
     ) -> Result<(), RequestFailure> {
-        use actingcommand_device::IosFront;
+        use actingcommand_device::{IosFrameOrientation, IosFrontMismatch, StreamCaptureCode};
         let instance_id = resolved.instance_id();
         let alias = resolved.instance_alias.as_str();
         let detail = format!(
             "instance_alias={alias}; frame_width={}; frame_height={}",
             frame.width, frame.height
         );
-        let observed = self.execution()?.observe_ios_front(
+        let observed = self.execution()?.observe_ios_orientation(
             &resolved.instance_alias,
             frame.width,
             frame.height,
         );
         let refusal = match observed {
-            Ok(IosFront::InFront(_)) => return Ok(()),
-            Ok(IosFront::NotInFront(mismatch)) => {
-                gate_error(HostCode::ApplicationNotForeground, instance_id, detail)
-                    .with_outcome_values(|outcome| outcome.ios_front_mismatch(mismatch))
-            }
-            Ok(IosFront::Unknown(unknown)) => {
-                gate_error(HostCode::ApplicationForegroundUnknown, instance_id, detail)
+            Ok(IosFrameOrientation::Fits(_)) => return Ok(()),
+            Ok(IosFrameOrientation::Differs) => {
+                gate_error(StreamCaptureCode::CaptureFrameStale, instance_id, detail)
                     .with_outcome_values(|outcome| {
-                        let outcome = outcome.ios_front_problem(unknown.problem);
-                        match unknown.acib_problem {
+                        outcome.ios_front_mismatch(IosFrontMismatch::IosOrientationDiffers)
+                    })
+            }
+            Ok(IosFrameOrientation::Unread(unread)) => {
+                orientation_unread(gate_error(HostCode::InputIosFailed, instance_id, detail))
+                    .with_more_outcome_values(|outcome| {
+                        let outcome = outcome.ios_front_problem(unread.problem);
+                        match unread.acib_problem {
                             Some(word) => outcome.acib_problem(word),
                             None => outcome,
                         }
                     })
             }
-            Ok(IosFront::PressUnsettled) => {
+            Ok(IosFrameOrientation::PressUnsettled) => {
                 gate_error(HostCode::InputIosPressUnsettled, instance_id, detail)
             }
             Err(error)
                 if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) =>
             {
-                // The `acib front` child (or a stream of it) may still run: the instance is
-                // fenced, and the input, refused as an unknown foreground, fails with the fence.
-                let mut unconfirmed = RuntimeHostError::fatal(
-                    HostCode::ApplicationForegroundUnknown,
+                // The `acib orientation` child (or a stream of it) may still run: the instance is
+                // fenced, and the input, refused as one whose orientation was not read, fails with
+                // the fence.
+                let mut unconfirmed = orientation_unread(RuntimeHostError::fatal(
+                    HostCode::InputIosFailed,
                     GATE_OPERATION,
                     RuntimeErrorCode::RuntimeHalted,
-                )
-                .with_native_detail(format!("{detail}; acib_front_failed={error}"));
+                ))
+                .with_native_detail(format!("{detail}; acib_orientation_failed={error}"));
                 unconfirmed.lifecycle.instance_id = Some(instance_id);
                 unconfirmed.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
                 let mut links = self.events.request_links(
@@ -118,16 +124,16 @@ impl HostShared {
                     .settle_unconfirmed_adb(unconfirmed, instance_id, links)
                     .map_err(RequestFailure::poison_without_terminal)?;
                 let refusal =
-                    gate_error(HostCode::ApplicationForegroundUnknown, instance_id, detail);
+                    orientation_unread(gate_error(HostCode::InputIosFailed, instance_id, detail));
                 return Err(self
                     .reject_input(request, token, action, run_links, refusal)?
                     .fenced(fence));
             }
-            Err(error) => gate_error(
-                HostCode::ApplicationForegroundUnknown,
+            Err(error) => orientation_unread(gate_error(
+                HostCode::InputIosFailed,
                 instance_id,
-                format!("{detail}; acib_front_failed={error}"),
-            ),
+                format!("{detail}; acib_orientation_failed={error}"),
+            )),
         };
         Err(self.reject_input(request, token, action, run_links, refusal)?)
     }
@@ -348,14 +354,22 @@ fn users_detail(observation: &crate::ForegroundApplicationObservation) -> String
     }
 }
 
+/// `error`, an `input_ios_failed` of an input whose orientation was not read (`ios_front_unread`).
+fn orientation_unread(error: RuntimeHostError) -> RuntimeHostError {
+    error.with_outcome_values(|outcome| {
+        outcome.ios_input_problem(actingcommand_device::IosInputProblem::IosFrontUnread)
+    })
+}
+
 /// Since 0.12.186 (the coordinator's rulings of 12-26 on the review of the unknown screen's loop,
 /// item 2 of those that do not block): whether `failure` is the refusal of an iOS handset's
-/// coordinate input by its read of what is in front (`HostShared::require_ios_front`, the only gate
-/// that refuses an input for it): the application is not in front, the read could not tell, or an
-/// earlier press is not known to have ended. Nothing was sent and nothing of the instance is left
-/// unconfirmed (a refusal whose read left a child unconfirmed fails with the instance's fence,
-/// another code). A touch backend's own answer that another application is in front is no refusal:
-/// its input failed after its intent.
+/// coordinate input before its intent (`HostShared::require_ios_orientation`, the only check that
+/// refuses an input so): since 0.12.196 the interface is of the other shape than the frame, its
+/// orientation could not be read, or an earlier press is not known to have ended. Nothing was sent
+/// and nothing of the instance is left unconfirmed (a refusal whose read left a child unconfirmed
+/// fails with the instance's fence, another code). The same codes of an input that failed after its
+/// intent, a touch backend's own, are no refusal: that input failed and was not denied. A Lab
+/// operation tells an input that never reached its device by it too (`lab_operation.rs`).
 pub(super) fn refused_by_gate(failure: &RequestFailure) -> bool {
     matches!(failure.state, RuntimeReceiptState::Denied)
         && !failure.poison_runtime
@@ -363,8 +377,8 @@ pub(super) fn refused_by_gate(failure: &RequestFailure) -> bool {
         && crate::error::spelled(
             failure.error.code(),
             &[
-                HostCode::ApplicationNotForeground.code(),
-                HostCode::ApplicationForegroundUnknown.code(),
+                actingcommand_device::StreamCaptureCode::CaptureFrameStale.code(),
+                HostCode::InputIosFailed.code(),
                 HostCode::InputIosPressUnsettled.code(),
             ],
         )

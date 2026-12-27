@@ -56,7 +56,7 @@ hand. The [summary](README.md) says what each column means. 1316 codes.
 | `application_lifecycle_result_invalid` | error | none | 0.12.0 | active | settled | written | A defensive guard rejects an unexpected successful application-control result. |
 | `application_named_tap_not_allowed` | error | none | 0.12.175 | retired | settled | written | The former named tap gate refused the selected application before checking which window was in front. |
 | `application_named_tap_not_android_handset` | error | none | 0.12.175 | retired | settled | written | The former named tap request was rejected because its target was not a physical Android handset. |
-| `application_not_foreground` | error | environment_fault | 0.12.0 | active | settled | written | The foreground check found a mismatch with the application or display context required for the operation. |
+| `application_not_foreground` | error | environment_fault | 0.12.0 | active | settled | written | The check before an external step's program starts found another application or Android user in front than the instance's assigned one. |
 | `application_store_not_allowed` | error | declaration_error | 0.12.29 | active | settled | written | The host refused a store update package's own run before any capture or input, because store_foreground.allowed_application_ids does not list the store… |
 | `application_switch_failed` | error | none | 0.12.59 | active | settled | written | An application switch failed at a reported step. |
 | `application_update_key_reserved` | error | none | 0.12.30 | active | settled | written | The host rejected an attempt to publish the application update requirement outside its designated recorder. |
@@ -509,7 +509,7 @@ hand. The [summary](README.md) says what each column means. 1316 codes.
 | `input_frame_unavailable` | error | none | 0.12.0 | active | settled | written | The host denied input because it could not resolve the supplied frame reference in the target's execution session. |
 | `input_ios_failed` | error | environment_fault | 0.12.116 | active | settled | written | An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. |
 | `input_ios_frame_required` | error | none | 0.12.116 | active | settled | written | The host denied an iOS coordinate action because the request supplied no frame. |
-| `input_ios_press_unsettled` | error | environment_fault | 0.12.116 | active | settled | written | The iOS foreground gate refused new input because an earlier press had not been confirmed released. |
+| `input_ios_press_unsettled` | error | environment_fault | 0.12.116 | active | settled | written | The host refused a new coordinate input of an iOS handset before anything was read or sent, because an earlier press had not been confirmed released. |
 | `input_key_unsupported` | error | none | 0.12.69 | active | settled | written | The host refused a key because the instance's input, adb_shell_input, sends the back key alone. |
 | `install_abort_state_invalid` | error | none | 0.12.0 | retired | settled | written | The former installer refused an abort outside the draining or drained phases. |
 | `install_fact_clock_overflow` | error | none | 0.12.0 | retired | settled | written | The former installer could not choose a strictly increasing observation time for a transition or pause fact. |

@@ -2095,7 +2095,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The host could not establish the foreground application required by a check. This does not show that a different application was in front.",
-      "common_causes": "The read of the application in front failed or, where a check needs a name, named none: an adb query, or acib front on an iOS handset. The backend may also lack the required read, or fail while checking window focus or the current frame.",
+      "common_causes": "The read of the application in front failed or, where a check needs a name, named none: an adb query, or acib front on an iOS handset. The backend may also lack the required read, or fail while reading window focus. No input is refused with it since 0.12.196; on an iOS handset a run then leaves an unknown screen without pressing, with this as the cause of contained_task_unknown_screen_left.",
       "handling": "Use operation to tell which check failed. On an iOS handset read ios_front_problem and acib_problem when present; if the device could not be reached, restore its connection first. Check the foreground diagnostics and any resource fence. If host_halted is true, reconcile retained ownership before restart and verify the current foreground afterward. Check earlier input effects; do not repeat blindly."
     },
     "application_lifecycle_action_id_missing": {
@@ -2216,9 +2216,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The foreground check found a mismatch with the application or display context required for the operation. The refused input was not sent, or the external step's program was not started.",
-      "common_causes": "On an iOS handset, the check before a coordinate input found the application not installed, not running or suspended, or the interface in another orientation than the frame. Before an external step's program starts, the application or Android user in front differed from the assigned one.",
-      "handling": "For an iOS input, ios_front_mismatch names which mismatch it was. Check the expected application, user and frame orientation against a fresh observation. Verify any previous input separately before continuing. Only older records show refused emulator or Android inputs (before 0.12.185) or acipb_problem (before 0.12.175)."
+      "description": "The check before an external step's program starts found another application or Android user in front than the instance's assigned one. The program was not started and the device was not lent to it. In older records it is also a refused input, which was not sent.",
+      "common_causes": "The game closed or was sent to the background before the step, or another application, a store or a system dialog came to the front. In records from before 0.12.196 an iOS handset's application was not installed, not running or suspended, or its interface was in another orientation than the frame of the input.",
+      "handling": "See with a fresh observation what is in front, bring the assigned application to the front and start the task again. If it comes back, let the package return to its own application before the external step. Only older records show a refused input: of an iOS handset before 0.12.196, where ios_front_mismatch names the mismatch, of an emulator or an Android handset before 0.12.185, and with acipb_problem before 0.12.175."
     },
     "application_store_not_allowed": {
       "category": "error",
@@ -26162,6 +26162,7 @@
       "uncertain": true,
       "values": {
         "ios_input_problem": "required",
+        "ios_front_problem": "optional",
         "acib_problem": "optional",
         "acib_probe_part": "optional",
         "operation": "optional",
@@ -26173,9 +26174,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.116",
-      "description": "An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. A gesture can fail after it touched the screen, so the press may have landed and may even still be held. The same code covers the read-only probe that opens the input and the release sent by a reset, which press nothing. It is the linked cause of input_backend_operation_failed or input_backend_open_failed; as a cleanup link it is the release that followed an unconfirmed gesture and failed too.",
-      "common_causes": "The phone is unplugged, not trusted by this host, or its tunnel, touch service or screen stream did not answer. acib.exe is missing from the install root's tools folder. acib was ended, crashed or gave no readable answer during a gesture.",
-      "handling": "Read ios_input_problem on the link that is not the cleanup link. For a gesture, ios_release_failed, acib_no_answer_in_time, acib_answer_incomplete, acib_answer_unreadable, acib_answer_too_long, acib_errors_unreadable, acib_state_unreadable, acib_readers_not_started and acib_not_ended leave the result unknown; ios_gesture_cut may have touched the screen, and ios_stream_stop_failed follows a complete gesture. In all these cases do not send the gesture again before a fresh frame shows what happened. While a press may still be held, the Runtime refuses further gestures (input_ios_press_unsettled) until the handset's application is stopped and launched again, for example with actinglab app restart; restarting the Runtime forgets that guard but lifts no finger. acib_not_ended also fences the instance. The other problems pressed nothing, and the Runtime already repeated what it could: fix the step they name, with acib_problem or acib_probe_part as detail, then ask again."
+      "description": "An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. A gesture can fail after it touched the screen, so the press may have landed and may even still be held. The same code covers the read-only probe that opens the input and the release sent by a reset, which press nothing. It is the linked cause of input_backend_operation_failed or input_backend_open_failed; as a cleanup link it is the release that followed an unconfirmed gesture and failed too. As a result of its own (since 0.12.196), with ios_input_problem ios_front_unread, it is a coordinate input denied before anything was sent, because the Runtime could not read which way the phone's interface is turned.",
+      "common_causes": "The phone is unplugged, not trusted by this host, or its tunnel, touch service or screen stream did not answer. acib.exe is missing from the install root's tools folder. acib was ended, crashed or gave no readable answer during a gesture. With ios_front_unread, acib orientation failed or gave no readable answer, or the interface is upside down, which the touch does not take.",
+      "handling": "Read ios_input_problem on the link that is not the cleanup link. For a gesture, ios_release_failed, acib_no_answer_in_time, acib_answer_incomplete, acib_answer_unreadable, acib_answer_too_long, acib_errors_unreadable, acib_state_unreadable, acib_readers_not_started and acib_not_ended leave the result unknown; ios_gesture_cut may have touched the screen, and ios_stream_stop_failed follows a complete gesture. In all these cases do not send the gesture again before a fresh frame shows what happened. While a press may still be held, the Runtime refuses further gestures (input_ios_press_unsettled) until the handset's application is stopped and launched again, for example with actinglab app restart; restarting the Runtime forgets that guard but lifts no finger. acib_not_ended also fences the instance. The other problems pressed nothing, and the Runtime already repeated what it could: fix the step they name, with acib_problem or acib_probe_part as detail, then ask again. For ios_front_unread, ios_front_problem names the step: with ios_orientation_unsupported turn the phone the right way up, otherwise restore its connection; then take a new frame and ask again."
     },
     "input_ios_frame_required": {
       "category": "error",
@@ -26213,8 +26214,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.116",
-      "description": "The iOS foreground gate refused new input because an earlier press had not been confirmed released.",
-      "common_causes": "The touch backend still tracks an unsettled press after the previous gesture or cleanup.",
+      "description": "The host refused a new coordinate input of an iOS handset before anything was read or sent, because an earlier press had not been confirmed released.",
+      "common_causes": "The touch backend still tracks an unsettled press after the previous gesture or cleanup. As the cause of contained_task_unknown_screen_left it says that a run did not ask what is in front for the same reason, and asked for no press.",
       "handling": "Reconcile the prior gesture and current application state. The Runtime must observe a successful application stop followed by launch to clear this gate; an input reset does not clear it. Verify a fresh frame before new input and do not replay the old gesture."
     },
     "input_acipb_frame_required": {
@@ -32651,7 +32652,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking which application is in front before allowing guarded input or an external step."
+      "description": "Checking what must hold before an iOS handset's coordinate input is sent (no earlier press unsettled, the interface turned as the frame) or an external step's program starts (the assigned application in front)."
     },
     "require_physical_execution_backend": {
       "owner": "runtime-host",

@@ -14,8 +14,8 @@
 // - g3_h1: with A's application in front, the switch before A's run asks `acib front` of A's
 //   bundle once, stops nothing and runs no startup package, though A has none; with it behind, the
 //   switch fails at `startup_package` (`startup_package_missing`) before any stop.
-// - g3_h2: B's launch with B behind stops A and D, then launches B; a tap on B after it asks `acib
-//   front` again before it presses.
+// - g3_h2: B's launch with B behind stops A and D, then launches B; a tap on B after it reads the
+//   interface's orientation before it presses, and (since 0.12.196) not what is in front.
 // - g3_h3: B's launch when `acib front` cannot tell stops every other member, as the switch does
 //   when an Android device reports no member's package in front; with B in front of the other
 //   shape, a second read of the portrait shape tells it, and nothing is stopped.
@@ -58,6 +58,7 @@ const UNHEARD: &str =
     "{\"command\":\"front\",\"device\":3,\"front\":\"unknown\",\"problem\":\"state_not_heard\"}";
 const STOPPED: &str = "{\"command\":\"stop\",\"device\":3,\"via\":\"appservice\",\"signal\":\"kill\",\"installed\":true,\"was_running\":true,\"running\":false}";
 const LAUNCHED: &str = "{\"command\":\"launch\",\"device\":3,\"via\":\"appservice\",\"relaunch\":false,\"installed\":true,\"pid\":2358}";
+const TURNED: &str = "{\"command\":\"orientation\",\"device\":3,\"candidates\":[{\"via\":\"springboard\",\"orientation\":\"landscape_right\"}]}";
 const TAPPED: &str = "{\"command\":\"tap\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":1,\"ended\":\"completed\",\"released\":true}}";
 const RELEASED: &str = "{\"command\":\"release\",\"device\":3,\"cleared\":true,\"stream\":{\"start_sent\":true,\"stopped\":true}}";
 
@@ -145,6 +146,7 @@ impl AcibLauncher for Phone {
             "hid-probe" => (probed().output, true),
             "stop" => (line(STOPPED), true),
             "launch" => (line(LAUNCHED), true),
+            "orientation" => (line(TURNED), true),
             "tap" => (line(TAPPED), true),
             "release" => (line(RELEASED), true),
             other => panic!("no acib {other} is expected"),
@@ -384,12 +386,12 @@ fn g3_h1_a_member_in_front_switches_nothing_and_needs_no_startup_package() {
 
 /// B behind A (`suspended`): B's launch reads `acib front` of B's bundle, stops A's and D's
 /// applications (no member's package is known in front), then launches B's. A tap on B after it
-/// asks `acib front` of B's bundle again for its frame before it presses: the switch's reading is
-/// not the input's.
+/// reads the interface's orientation for its frame before it presses, and asks nothing of B's bundle
+/// again (since 0.12.196): the switch's reading is not the input's.
 #[test]
 fn g3_h2_a_member_behind_stops_the_others_then_starts_and_only_then_takes_input() {
     let root = TempDir::new().expect("tempdir");
-    let (host, phone) = group(&root, vec![(SUSPENDED, true), (IN_FRONT, true)]);
+    let (host, phone) = group(&root, vec![(SUSPENDED, true)]);
     launch(&host, B, 4920);
     assert_others_stopped(
         &phone.steps(),
@@ -441,7 +443,7 @@ fn g3_h2_a_member_behind_stops_the_others_then_starts_and_only_then_takes_input(
         &[format!("front {APP_B} landscape")],
         &[
             format!("launch {APP_B}"),
-            format!("front {APP_B} landscape"),
+            "orientation".to_owned(),
             "tap".to_owned(),
         ],
     );

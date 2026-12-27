@@ -8228,9 +8228,9 @@ impl RegisteredInstance {
     /// F-3a: the predicate is split into the input's (this one) and the capture's
     /// (`lease::DeviceOperation::has_backend_on`): an iOS handset has a read-only capture.
     /// Workflow #479 IOS-RUN (the coordinator's ruling 5): such a handset is inert while its system
-    /// lacks any one of the four things scheduling needs (`lease::SchedulingNeeds`: an input, a
-    /// run's capture, a preparation and a foreground gate); an iOS handset has all four since
-    /// IOS-RUN, so it is scheduled like any instance.
+    /// lacks any one of the things scheduling needs (`lease::SchedulingNeeds`: an input, a run's
+    /// capture and a preparation; until 0.12.196 a foreground gate too); an iOS handset has them all
+    /// since IOS-RUN, so it is scheduled like any instance.
     fn device_system_not_schedulable(&self) -> Option<actingcommand_contract::DeviceSystem> {
         self.handset_system()
             .filter(|system| !lease::SchedulingNeeds::of(*system).all_met())
