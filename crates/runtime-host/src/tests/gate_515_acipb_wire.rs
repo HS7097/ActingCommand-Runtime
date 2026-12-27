@@ -23,8 +23,8 @@
 //   code, denied, its record saying its effect not performed. A busy seat or a sleeping phone at a
 //   self-check's open makes the instance unavailable with `device_in_use` or `device_asleep`.
 // - Workflow #515 S2d (contracts/backend-open-observation.md, "ACIPB"): the record of a stream of
-//   frames started again inside a capture is a warning only when the one before it did not end as
-//   planned.
+//   frames started again inside a capture is an info one whatever ended the stream before it, and
+//   its `warnings` say what did.
 //
 // The serial is a neutral fake, distinct from the other test modules', and no record names it.
 
@@ -585,21 +585,22 @@ fn acipb_wire_fix1_a_busy_or_sleeping_open_makes_its_instance_unavailable_with_i
     }
 }
 
-/// Workflow #515 S2d: a capture whose stream was started again records that open. When the stream
-/// before it ended as planned (nobody asked for a frame for a while, or it gave all its frames) the
-/// record is an info one, as a handset writes many a day; after a stream that broke or got stuck,
-/// and when the touch's times were dropped beside a planned end, it is a warning.
+/// Workflow #515 S2d: a capture whose stream was started again records that open, as an info record
+/// in every case: the record carries no outcome, so its severity is its event type's category
+/// (`runtime.lifecycle_observed`: info). Why the stream was started again is in its `warnings`, word
+/// for word: `idle` (nobody asked for a frame for a while), `expired` (it gave all its frames),
+/// `broken`, `stuck`, and beside the first of them that the touch's times were dropped.
 #[test]
-fn acipb_s2d_a_stream_started_again_is_a_warning_only_when_the_last_did_not_end_as_planned() {
+fn acipb_s2d_a_stream_started_again_is_an_info_record_whose_warnings_say_why() {
     const ALIAS: &str = "node.acipb.stream";
     let cases: [(&[&str], EventSeverity); 5] = [
         (&["stream_reopened idle"], EventSeverity::Info),
         (&["stream_reopened expired"], EventSeverity::Info),
-        (&["stream_reopened broken"], EventSeverity::Warning),
-        (&["stream_reopened stuck"], EventSeverity::Warning),
+        (&["stream_reopened broken"], EventSeverity::Info),
+        (&["stream_reopened stuck"], EventSeverity::Info),
         (
             &["stream_reopened idle", "phone_clock touch_dropped"],
-            EventSeverity::Warning,
+            EventSeverity::Info,
         ),
     ];
     let root = TempDir::new().expect("tempdir");

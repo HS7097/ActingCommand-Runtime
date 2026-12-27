@@ -202,15 +202,6 @@ impl InputBridgeStreamEnd {
     }
 }
 
-/// Workflow #515 S2d: whether `warning`, of the report of a stream started again, only says that the
-/// one before it ended as planned: nobody asked for a frame for a while, or it gave all its frames.
-/// Nothing went wrong then, and a handset does it many times a day.
-pub fn acipb_stream_ended_as_planned(warning: &LifecycleNativeDetail) -> bool {
-    [InputBridgeStreamEnd::Idle, InputBridgeStreamEnd::Expired]
-        .iter()
-        .any(|end| warning.text() == end.reopened_words())
-}
-
 /// The newest frame of a stream, as it came.
 struct HeldFrame {
     sequence: u64,

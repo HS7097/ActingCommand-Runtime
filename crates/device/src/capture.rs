@@ -77,8 +77,6 @@ pub use inputbridge::clock::InputBridgePhoneClock;
 // Workflow #515 ACIPB-WIRE fix round 1: the gesture the host's admission judges with
 // `acipb_gesture_refusal`.
 pub use inputbridge::gesture::InputBridgeGesture;
-// Workflow #515 S2d: which word of a stream started again is no warning, for the record's severity.
-pub use inputbridge::stream::acipb_stream_ended_as_planned;
 pub use live_stream::{
     LiveStream, LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture, LiveStreamSource,
     LiveStreamWait,

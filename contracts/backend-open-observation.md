@@ -79,7 +79,10 @@ The original `runtime.lifecycle_observed` event has phase
 reuses the triggering request/correlation/frame/run/instance links and the Host
 owner epoch. Source/module follow the triggering capture or input operation,
 including its fixture/Lab provenance; a paired open retains that caller's origin.
-An open failure is Error severity. The primary operation outcome,
+Its severity is info whatever the open did, a failed open's too: the record
+carries no outcome, so it has its event type's category. Whether the open failed
+is read from the report (`status`, `connection`, the checks) and what it noted
+from its `warnings`. The primary operation outcome,
 its diagnostics, cleanup and vendor stdio keep their original paths.
 
 Readonly observations, capture sequences and Lab capture share the observation
@@ -244,7 +247,7 @@ These scalars travel in the original ConnectedTouchBackend/DeviceError and open
 report. They retain no Frame, charge, SDK handle, FencedWrite or persistent owner.
 Kernel generation assignment and all Host success/failure consumers use the
 original request/correlation/frame/run/instance and occurrence receipt. Host
-records actual Failed checks at Error severity; original Ledger write failure
+records actual Failed checks in the report, at info severity; original Ledger write failure
 remains fatal. The existing raw diagnostics stay Sensitive, while public attempt
 summaries retain only these typed parameters. Strict serde and sanitization
 enforce source/role, positive successful handshake/geometry/dimensions, legal
@@ -295,8 +298,8 @@ restates the check and dimensions the open already recorded.
 The check runs before frame memory admission so a later budget refusal retains
 the capture/layout result that actually occurred. Layout failure still reaches
 the original consumer's request/material failure handling; it is not reclassified
-by this observation. Host records a Failed capture check at Error severity in
-the original lifecycle event, with the original operation failure and cleanup
+by this observation. Host records a Failed capture check in the report of
+the original lifecycle event, at info severity, with the original operation failure and cleanup
 facts unchanged. No extra acquisition or separate performance sample is emitted.
 
 Automatic and explicit prime admission failures retain the actual check and valid dimensions
@@ -367,10 +370,10 @@ An Android handset's touch and capture `acipb`
   first warning says why the stream before it ended: `stream_reopened idle`
   (nobody asked for a frame for 10 s), `stream_reopened expired` (it gave the
   3,000 frames its command asks for), `stream_reopened stuck` (no first frame
-  within 10 s, or none for 3 s after one) or `stream_reopened broken`. A passed
-  one whose only warnings are `idle` or `expired` is an info record: the stream
-  ended as planned, which happens many times a day. Any other warning makes it a
-  warning record.
+  within 10 s, or none for 3 s after one) or `stream_reopened broken`. The record
+  is an info one whichever it says, and beside a second warning too: look for a
+  stream that broke or got stuck in `warnings`, not by severity. Two breaks in one
+  capture, or a third within a minute, are that capture's failure (below).
 - **A run's geometry record of an ACIPB frame** names the capture backend
   `acipb`, the source `acipb_frame_header` and the rotation source
   `frame_header` (the frame header's width, height and rotation, the picture

@@ -7894,11 +7894,11 @@ tests = [
 ]
 incident = ["#515 ACIPB-WIRE"]
 
-# Workflow #515 S2d (0.12.195; no interface revision; contracts/backend-open-observation.md, "ACIPB"): through the host, with a fake capture whose frame carries the open of a stream started again inside it. The record of that open is an info one when its only warning says that the stream before it was idle or gave all its frames, and a warning when it broke, got stuck, or the touch's times were dropped beside a planned end.
+# Workflow #515 S2d (0.12.195; no interface revision; contracts/backend-open-observation.md, "ACIPB"): through the host, with a fake capture whose frame carries the open of a stream started again inside it. The record of that open is an info one whatever ended the stream before it, and its `warnings` say why, word for word: idle, expired (it gave all its frames), broken, stuck, and idle with the touch's times dropped.
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_s2d_a_stream_started_again_is_a_warning_only_when_the_last_did_not_end_as_planned",
+    "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_s2d_a_stream_started_again_is_an_info_record_whose_warnings_say_why",
 ]
 incident = ["#515 S2d"]
 
