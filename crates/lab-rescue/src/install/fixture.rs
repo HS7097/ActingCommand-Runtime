@@ -1389,6 +1389,14 @@ pub(super) struct FakeRuntime {
     /// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS` on the fake clock), as the Runtime refuses it.
     pub(super) leased_at_resume: RefCell<BTreeMap<String, u64>>,
     pub(super) leased_until: RefCell<BTreeMap<String, u64>>,
+    /// PLACE-OWN-PAUSE: by alias, how long (fake ms) a run holds the instance's lease from right
+    /// after the next status read (a person's request that read shows queued, granted then; none by
+    /// default).
+    pub(super) leased_after_read: RefCell<BTreeMap<String, u64>>,
+    /// PLACE-OWN-PAUSE fix round 1: the persons' requests that wait in an instance's queue beside
+    /// what `instances` shows there, each its alias and the fake times from which and until which it
+    /// waits (none by default): the status counts each while it waits.
+    pub(super) queued_beside: RefCell<Vec<(String, u64, u64)>>,
     /// C3 fix round 1 (the review's S1, the shape of 12-08): by alias, how long (fake ms) from the
     /// first resume asked of it the device the instance shares is held by another instance's run
     /// (none by default), and by alias the fake time until which it is. Every resume of it is
@@ -1610,6 +1618,8 @@ impl FakeRuntime {
             kept_pause_rows: RefCell::new(Vec::new()),
             leased_at_resume: RefCell::new(BTreeMap::new()),
             leased_until: RefCell::new(BTreeMap::new()),
+            leased_after_read: RefCell::new(BTreeMap::new()),
+            queued_beside: RefCell::new(Vec::new()),
             device_held_at_resume: RefCell::new(BTreeMap::new()),
             device_held_until: RefCell::new(BTreeMap::new()),
             gone_after_refused: Cell::new(None),
@@ -1650,6 +1660,7 @@ impl FakeRuntime {
                 pause: None,
                 lease_active: false,
                 queued_requests: 0,
+                device_withheld: false,
                 game: None,
             })
             .collect();
@@ -1690,6 +1701,7 @@ impl FakeRuntime {
                 reason: SchedulingPauseReason::new(reason).expect("a pause reason"),
                 revision,
                 expires_at_unix_ms,
+                released: true,
             });
         }
     }
@@ -1702,6 +1714,7 @@ impl FakeRuntime {
             reason: SchedulingPauseReason::new(reason).expect("a pause reason"),
             revision,
             expires_at_unix_ms: None,
+            released: false,
         });
     }
 
@@ -1713,6 +1726,7 @@ impl FakeRuntime {
             pause: None,
             lease_active: false,
             queued_requests: 0,
+            device_withheld: false,
             game: None,
         });
     }
@@ -2078,10 +2092,22 @@ impl RuntimeLink for FakeRuntime {
             if self.queued(&instance.alias) {
                 instance.queued_requests = 1;
             }
+            // PLACE-OWN-PAUSE fix round 1: each person's request that waits now.
+            for (alias, from, until) in self.queued_beside.borrow().iter() {
+                if *alias == instance.alias && (*from..*until).contains(&self.clock.get()) {
+                    instance.queued_requests += 1;
+                }
+            }
             // INSTALL-BUSY (HR4): a device another instance's run holds shows its lease too.
             if self.leased(&instance.alias) || self.device_held(&instance.alias) {
                 instance.lease_active = true;
             }
+        }
+        // PLACE-OWN-PAUSE: what this read showed queued is granted right after it.
+        for (alias, lease_ms) in self.leased_after_read.take() {
+            self.leased_until
+                .borrow_mut()
+                .insert(alias, self.clock.get() + lease_ms);
         }
         let global = self
             .global_pause
@@ -2345,6 +2371,7 @@ impl RuntimeLink for FakeRuntime {
                 .expect("a pause reason"),
                 revision,
                 expires_at_unix_ms: None,
+                released: true,
             });
             return Ok(Resumed::HeldAgain { revision });
         }

@@ -40,17 +40,42 @@
 // - `pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start`: the watchdog's tick and the
 //   Lab's start pass a placement that owes only its release, and still stand aside for one whose
 //   items are not all placed and for a journal they cannot read or do not recognise.
+// PLACE-OWN-PAUSE (`contracts/install-cli.md`, "What waits behind the placement's own pause"): a
+// routine request the pause holds back (a startup package, a ladder) leaves the queue only once the
+// pause is released, so neither wait of the placement waits for it once the queue has been quiet for
+// as long as a person's run, which read its package before it queued, may wait in it (fix round 1):
+// - `po_a_request_behind_the_placements_own_pause_does_not_hold_it_up`: queued throughout, with no
+//   lease: the items are placed and the pause is handed back (before: refused `instances_not_idle`);
+// - `po_the_release_asks_an_instance_whose_queue_waits_for_it`: queued only once the items are placed
+//   and checked, on the same Runtime or on one started again since: handed back after that time
+//   (before: owed past the wait);
+// - `po_a_request_not_known_to_wait_behind_the_own_pause_keeps_the_instance_busy`: the same queue
+//   under another party's pause, under none, under the own pause before it is `released` and on a
+//   device withheld from every request, and (fix round 1) under the own pause while persons' runs
+//   keep coming to it: refused after the whole wait, nothing placed, only the own pause handed back;
+// - `po_a_pause_the_module_did_not_set_is_not_its_own`: the hold's reason alone does not make it so;
+// - `po_a_run_that_holds_the_lease_is_waited_for`: a run holds the lease, from before the wait or
+//   from right after its first read (a request the pause does not hold back): no item is placed
+//   before it let go and the queue was quiet for that time again;
+// - `po_a_request_that_joins_the_queue_starts_the_quiet_time_again` (fix round 1): a person's run
+//   comes to the queue during either wait: nothing is placed, and the pause is not handed back,
+//   while it may still wait there.
 // Every id is neutral; no game is named.
 
 use super::fixture::{
     BuildSpec, C1, FakeHost, code, live_root, run, speaks, tree, word, write_json,
 };
+use super::hold::{OwnedHold, waits_behind_own};
+use super::host::Host;
+use super::runtime::{InstanceSeen, PauseSeen};
 use crate::agent_channel::Answer as Answered;
 use crate::codes::ActingctlCode;
 use crate::rescue::{self, Context};
+use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1176,5 +1201,360 @@ fn pu_m1_only_a_placement_owing_its_release_lets_the_runtime_start() {
             write_json(&path, &journal);
         }
         stands_aside(&root, &base.join(format!("{name}-state")), &operation_id);
+    }
+}
+
+/// PLACE-OWN-PAUSE: the steps of the placement of the bundle: its pause, the first of its three
+/// items and its checks, before the release.
+const PAUSE_STEP: usize = 1;
+const FIRST_ITEM_STEP: usize = 2;
+const CHECK_STEP: usize = 5;
+/// Another party's pause.
+const OTHER_PAUSE: &str = "operator.hold";
+/// Fix round 1: the longest a person's run waits in the queue (the Runtime host's
+/// `DIRECT_TASK_RUN_CLAIM_WAIT_MS`), and when one comes to it after a wait of the placement began.
+const PERSON_WAIT_MS: u64 = 60_000;
+const JOINS_AFTER_MS: u64 = 30_000;
+/// Fix round 1: how often a person's run comes to the queue in the row where they keep coming, how
+/// long each waits there, and how many come: past the hot idle wait (600 s).
+const COMES_EVERY_MS: u64 = 45_000;
+const STAYS_MS: u64 = 40_000;
+const COMING: u64 = 20;
+
+/// PLACE-OWN-PAUSE: changes what the next status reads show of A.
+fn change_a(host: &FakeHost, change: impl FnOnce(&mut InstanceSeen)) {
+    let mut instances = host.runtime.instances.borrow_mut();
+    let a = instances
+        .iter_mut()
+        .find(|instance| instance.alias == "neutral.a")
+        .expect("A is registered");
+    change(a);
+}
+
+/// PLACE-OWN-PAUSE: a routine request waits in A's queue from now on. It refuses no pause, as in
+/// the Runtime (`FakeRuntime::queued_until` is a person's, which does).
+fn queue_routine(host: &FakeHost) {
+    change_a(host, |a| a.queued_requests = 1);
+}
+
+/// PLACE-OWN-PAUSE fix round 1: a person's run waits in A's queue from `from` until `until` (fake
+/// ms), beside the routine request.
+fn queue_person(host: &FakeHost, from: u64, until: u64) {
+    host.runtime
+        .queued_beside
+        .borrow_mut()
+        .push(("neutral.a".to_owned(), from, until));
+}
+
+/// PLACE-OWN-PAUSE: a placement of the bundle, A bound to the game, that stopped (a crash) after one
+/// of its steps, unfinished.
+struct Stopped {
+    host: FakeHost,
+    root: PathBuf,
+    game_root: PathBuf,
+    operation_id: String,
+}
+
+impl Stopped {
+    /// On the root `<base>\<name>`, after its step `step`.
+    fn after(base: &Path, name: &str, step: usize) -> Self {
+        let host = FakeHost::new(&base.join(format!("{name}-work")));
+        let (root, game_root) = prepared(base, name, &host);
+        boot(&host, &["neutral.a"]);
+        let zip = base.join(format!("neutral-{name}.zip"));
+        write_bundle(&zip);
+        host.crash_after.set(Some(step));
+        let (stopped, _) = place(&host, &root, &zip);
+        assert_eq!(
+            top_code(&stopped),
+            "install_operation_interrupted",
+            "{name}: {stopped}"
+        );
+        let operation_id = current(&root).expect("the placement unfinished");
+        Self {
+            host,
+            root,
+            game_root,
+            operation_id,
+        }
+    }
+
+    /// `op resume` of it.
+    fn resume(&self) -> (Value, u8) {
+        rescue_line(
+            &self.host,
+            &self.root,
+            "op resume",
+            json!({"op": self.operation_id}),
+        )
+    }
+
+    fn journal(&self) -> Value {
+        journal_of(&self.root, &self.operation_id)
+    }
+}
+
+// The dead end of 12-27: a routine request waits in A's queue when the placement pauses A, and no
+// run holds A's lease. The request goes only once the pause is released: the placement places its
+// items, checks them and hands A back.
+#[test]
+fn po_a_request_behind_the_placements_own_pause_does_not_hold_it_up() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, game_root) = prepared(temp.path(), "own", &host);
+    boot(&host, &["neutral.a"]);
+    queue_routine(&host);
+    let zip = temp.path().join("neutral-own.zip");
+    write_bundle(&zip);
+
+    let before = journals(&root);
+    let (placed, exit) = place(&host, &root, &zip);
+    assert_eq!(exit, 0, "{placed}");
+    assert_eq!(top_code(&placed), "install_command_done", "{placed}");
+    assert!(game_root.join("bundle.json").is_file(), "{placed}");
+    assert_eq!(calls_of(&host, "resume "), ["resume neutral.a"]);
+    assert_eq!(host.runtime.pause_of("neutral.a"), None);
+    let (_, journal) = new_journal(&root, &before);
+    assert_eq!(current(&root), None, "nothing is unfinished");
+    let release = step_of(&journal, "release_hold");
+    assert_eq!(release["state"], "done", "{journal}");
+    assert_eq!(release["evidence"]["resumed"], json!(["neutral.a"]));
+}
+
+// The release's own wait: the placement stopped after its checks, then a routine request came to wait
+// behind its pause; in the second round the Runtime was started again meanwhile (its pause restored
+// at revision 1 in a new owner epoch). `op resume` asks A once the queue has been quiet for as long
+// as a person's run may wait in it (fix round 1) and ends the operation.
+#[test]
+fn po_the_release_asks_an_instance_whose_queue_waits_for_it() {
+    let temp = TempDir::new().expect("tempdir");
+    for name in ["release", "restarted"] {
+        let stopped = Stopped::after(temp.path(), name, CHECK_STEP);
+        if name == "restarted" {
+            stopped.host.runtime.restart_restored();
+        }
+        queue_routine(&stopped.host);
+        let from = stopped.host.now_unix_ms();
+        let (resumed, exit) = stopped.resume();
+        assert_eq!(exit, 0, "{name}: {resumed}");
+        assert_eq!(
+            top_code(&resumed),
+            "install_command_done",
+            "{name}: {resumed}"
+        );
+        assert!(
+            stopped.host.now_unix_ms() >= from + PERSON_WAIT_MS,
+            "{name}: asked only after the quiet time"
+        );
+        assert_eq!(calls_of(&stopped.host, "resume "), ["resume neutral.a"]);
+        assert_eq!(stopped.host.runtime.pause_of("neutral.a"), None, "{name}");
+        assert_eq!(current(&stopped.root), None, "{name}: nothing unfinished");
+        let journal = stopped.journal();
+        assert_eq!(
+            step_of(&journal, "release_hold")["evidence"]["resumed"],
+            json!(["neutral.a"]),
+            "{name}: {journal}"
+        );
+    }
+}
+
+// The same queue, no lease, but not known to wait behind the placement's own pause: another party's
+// pause took its place, someone lifted it, it is not `released`, or the device is withheld from
+// every request, so that a person's waits there too; or (fix round 1), the own pause `released`,
+// persons' runs keep coming to the queue, one every `COMES_EVERY_MS`, so that it is never quiet for as
+// long as one may wait. The placement waits as before and ends refused `instances_not_idle` naming
+// A: no file of the game root touched, no item begun, its own pause handed back, another party's
+// left.
+#[test]
+fn po_a_request_not_known_to_wait_behind_the_own_pause_keeps_the_instance_busy() {
+    let temp = TempDir::new().expect("tempdir");
+    for name in [
+        "another-pause",
+        "no-pause",
+        "not-released",
+        "withheld",
+        "keep-coming",
+    ] {
+        let stopped = Stopped::after(temp.path(), name, PAUSE_STEP);
+        let host = &stopped.host;
+        let unchanged = tree(&stopped.game_root);
+        queue_routine(host);
+        match name {
+            "another-pause" => host.runtime.pause_as("neutral.a", OTHER_PAUSE),
+            "no-pause" => change_a(host, |a| a.pause = None),
+            "not-released" => change_a(host, |a| {
+                a.pause.as_mut().expect("A is paused").released = false;
+            }),
+            "keep-coming" => {
+                let from = host.now_unix_ms();
+                for run in 0..COMING {
+                    let comes = from + run * COMES_EVERY_MS;
+                    queue_person(host, comes, comes + STAYS_MS);
+                }
+            }
+            _ => change_a(host, |a| a.device_withheld = true),
+        }
+
+        let (refused, exit) = stopped.resume();
+        assert_eq!(exit, 1, "{name}: {refused}");
+        assert_eq!(
+            top_code(&refused),
+            "install_command_refused",
+            "{name}: {refused}"
+        );
+        assert_eq!(
+            top_value(&refused, "install_refusal"),
+            "instances_not_idle",
+            "{name}: {refused}"
+        );
+        assert_eq!(
+            top_value(&refused, "aliases"),
+            &json!(["neutral.a"]),
+            "{name}: {refused}"
+        );
+        assert_eq!(
+            tree(&stopped.game_root),
+            unchanged,
+            "{name}: nothing placed"
+        );
+        assert_eq!(current(&stopped.root), None, "{name}: nothing unfinished");
+        let journal = stopped.journal();
+        assert!(
+            steps_of(&journal, "pack_item")
+                .iter()
+                .all(|step| step["state"] == "planned"),
+            "{name}: {journal}"
+        );
+        let left = (name == "another-pause").then_some(OTHER_PAUSE);
+        assert_eq!(
+            host.runtime.pause_of("neutral.a").as_deref(),
+            left,
+            "{name}"
+        );
+    }
+}
+
+// The hold's reason on an instance its pause steps did not pause (another hand set it) is not the
+// placement's own pause, as its release judges too.
+#[test]
+fn po_a_pause_the_module_did_not_set_is_not_its_own() {
+    let reason = SchedulingPauseReason::new("lab-place-1").expect("a pause reason");
+    let a = BTreeSet::from(["neutral.a".to_owned()]);
+    let instance = InstanceSeen {
+        alias: "neutral.a".to_owned(),
+        pause: Some(PauseSeen {
+            reason: reason.clone(),
+            revision: 1,
+            expires_at_unix_ms: None,
+            released: true,
+        }),
+        lease_active: false,
+        queued_requests: 1,
+        device_withheld: false,
+        game: None,
+    };
+    let set = OwnedHold {
+        paused: a.clone(),
+        intended: a.clone(),
+        global: None,
+    };
+    assert!(waits_behind_own(&instance, &reason, &set));
+    let not_set = OwnedHold {
+        paused: BTreeSet::new(),
+        intended: a,
+        global: None,
+    };
+    assert!(!waits_behind_own(&instance, &reason, &not_set));
+}
+
+// A run holds A's lease for `LEASE_WITHIN_MS` while A shows the own pause and a queued request: from
+// before the wait, or from right after the wait's first read, which showed the request alone (a
+// request the pause does not hold back, granted then). The first item is placed only once the run
+// let A go and, fix round 1, the queue has been quiet since for as long as a person's run may wait
+// in it (the operation is stopped right after it to see when); then the placement ends done.
+#[test]
+fn po_a_run_that_holds_the_lease_is_waited_for() {
+    let temp = TempDir::new().expect("tempdir");
+    for name in ["held", "granted"] {
+        let stopped = Stopped::after(temp.path(), name, PAUSE_STEP);
+        let host = &stopped.host;
+        queue_routine(host);
+        let from = host.now_unix_ms();
+        let (leases, ms) = if name == "held" {
+            (&host.runtime.leased_until, from + LEASE_WITHIN_MS)
+        } else {
+            (&host.runtime.leased_after_read, LEASE_WITHIN_MS)
+        };
+        leases.borrow_mut().insert("neutral.a".to_owned(), ms);
+
+        host.crash_after.set(Some(FIRST_ITEM_STEP));
+        let (waited, _) = stopped.resume();
+        assert_eq!(
+            top_code(&waited),
+            "install_operation_interrupted",
+            "{name}: {waited}"
+        );
+        let journal = stopped.journal();
+        assert_eq!(
+            steps_of(&journal, "pack_item")[0]["state"],
+            "done",
+            "{name}: {journal}"
+        );
+        assert!(
+            host.now_unix_ms() >= from + LEASE_WITHIN_MS + PERSON_WAIT_MS,
+            "{name}: the first item waited for the run and the quiet time after it"
+        );
+
+        let (resumed, exit) = stopped.resume();
+        assert_eq!(exit, 0, "{name}: {resumed}");
+        assert_eq!(
+            top_code(&resumed),
+            "install_command_done",
+            "{name}: {resumed}"
+        );
+        assert_eq!(host.runtime.pause_of("neutral.a"), None, "{name}");
+    }
+}
+
+// Fix round 1 (the independent review's M1): a routine request waits behind the own pause all along,
+// and `JOINS_AFTER_MS` into the wait a person's run, which read its package before it queued, comes to
+// the queue and waits there as long as it may, no lease shown. The wait before the first item (the
+// operation is stopped right after that item to see when it was placed) and the release's own each
+// start the quiet time again at that read: the item is placed, and A is handed back, only once that
+// run no longer waits, not when the time counted from the wait's start would have passed.
+#[test]
+fn po_a_request_that_joins_the_queue_starts_the_quiet_time_again() {
+    let temp = TempDir::new().expect("tempdir");
+    for (name, step) in [("joins-items", PAUSE_STEP), ("joins-release", CHECK_STEP)] {
+        let stopped = Stopped::after(temp.path(), name, step);
+        let host = &stopped.host;
+        queue_routine(host);
+        let joins = host.now_unix_ms() + JOINS_AFTER_MS;
+        queue_person(host, joins, joins + PERSON_WAIT_MS);
+
+        if step == PAUSE_STEP {
+            host.crash_after.set(Some(FIRST_ITEM_STEP));
+        }
+        let (answer, _) = stopped.resume();
+        assert!(
+            host.now_unix_ms() >= joins + PERSON_WAIT_MS,
+            "{name}: waited for the run that joined: {answer}"
+        );
+        let journal = stopped.journal();
+        if step == PAUSE_STEP {
+            assert_eq!(
+                steps_of(&journal, "pack_item")[0]["state"],
+                "done",
+                "{name}: {journal}"
+            );
+        } else {
+            assert_eq!(
+                top_code(&answer),
+                "install_command_done",
+                "{name}: {answer}"
+            );
+            assert_eq!(calls_of(host, "resume "), ["resume neutral.a"], "{name}");
+            assert_eq!(host.runtime.pause_of("neutral.a"), None, "{name}");
+        }
     }
 }

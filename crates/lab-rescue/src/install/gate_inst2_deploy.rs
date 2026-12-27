@@ -375,6 +375,7 @@ fn inst2_d_2_foreign_pauses_refuse_unnamed_and_are_kept_when_named() {
         reason: SchedulingPauseReason::new("operator").expect("a pause reason"),
         revision: 9,
         expires_at_unix_ms: None,
+        released: false,
     });
     let refused = run(
         &host,
