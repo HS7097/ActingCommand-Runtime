@@ -1066,6 +1066,25 @@ pub(crate) fn run(
             n += 1;
             continue;
         }
+        // Workflow #513 hot slice 1: a `config_replace` whose candidate was composed from the live
+        // configuration goes on only while that file is still there, looked at again before its close
+        // and each file step until the configuration is swapped in, so that neither `op resume` nor a
+        // long drain puts the candidate over another hand's change.
+        if matches!(
+            step.kind,
+            StepKind::Close | StepKind::StageFile | StepKind::SwapFile
+        ) && let Some(refusal) = super::config_swap::base_changed(&operation)
+            .map_err(|cause| operation.interrupted(cause))?
+        {
+            let (refusal, members) = super::config_swap::end_on_changed_base(
+                &mut operation,
+                &loaded.state_root,
+                refusal,
+                &mut notes,
+            )
+            .map_err(|cause| operation.interrupted(cause))?;
+            return super::deploy::end(operation, refusal, members, notes, loaded);
+        }
         if matches!(
             step.kind,
             StepKind::Pause

@@ -300,6 +300,10 @@ mod gate_513_b1_3b;
 // resume` and `undo`.
 #[cfg(test)]
 mod gate_513_b1_4;
+// Test-only: Workflow #513 hot slice 1, what the three changes applied without a restart left open: a
+// file put back by hand, an instruction dropped, and the live file looked at again before a swap.
+#[cfg(test)]
+mod gate_513_hot1;
 // Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
 // Android handset in a device group: the first member without a restart, every other on the
 // restart path, `op resume` and `undo` between its two swaps.
