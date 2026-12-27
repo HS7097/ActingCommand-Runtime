@@ -2456,8 +2456,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The free-space thresholds do not define a valid pressure policy.",
-      "common_causes": "The hard threshold is zero or at least as large as the soft threshold. A host configuration check can report this as a fatal error.",
-      "handling": "Verify the positive hard threshold and the strictly larger soft threshold in bytes. Inspect the host error before relying on monitoring."
+      "common_causes": "The hard threshold is zero or at least as large as the soft threshold, in the pair a host or its capacity monitor is handed, or in a capacity sample or a disk pressure record about to be recorded. A configuration file or an instruction with such a pair is refused before that, as config_value_invalid, so nothing in this build is known to cause it.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the configuration in effect and report a defect. For a configuration that is refused, read the config_value_invalid that names its key."
     },
     "invalid_capture_policy": {
       "category": "error",

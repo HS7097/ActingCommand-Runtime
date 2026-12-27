@@ -4058,6 +4058,24 @@ mod tests {
                 )
             );
             assert_eq!(sample_interval.source, ConfigParameterSource::Default);
+            // Workflow #513 (since 0.12.197): an instruction may change it while the Runtime runs,
+            // as the dedup switches below and the capacity thresholds, whose rows are the pair the
+            // host's first capacity check reads.
+            assert!(sample_interval.settable);
+            let thresholds = assembly.host.capacity_thresholds();
+            for (key, bytes) in [
+                ("capacity_thresholds.hard_bytes", thresholds.hard_bytes),
+                ("capacity_thresholds.soft_bytes", thresholds.soft_bytes),
+            ] {
+                let parameter = parameter(key).expect("capacity threshold parameter");
+                assert_eq!(
+                    parameter.value,
+                    FactScalar::Integer(i64::try_from(bytes).expect("bytes")),
+                    "{key}"
+                );
+                assert_eq!(parameter.source, ConfigParameterSource::Default, "{key}");
+                assert!(parameter.settable, "{key}");
+            }
             // Workflow #375 R5c: a file without the dedup switches (the v0.11.4 form) keeps the
             // defaults, error windows on and Lab output off; each named key is applied.
             for (key, expected, effective) in [
@@ -4076,6 +4094,7 @@ mod tests {
                 assert_eq!(parameter.value, FactScalar::Boolean(expected));
                 assert_eq!(effective, expected);
                 assert_eq!(parameter.source, source);
+                assert!(parameter.settable, "{key}");
             }
             let scheduler = assembly.host.scheduler();
             assert_eq!(

@@ -353,6 +353,10 @@ mod gate_513_b1_1a;
 // #513 B1-1b (0.12.132): the apply of `ApplyInstanceChange` adds one instance without a restart,
 // paused by its first-start rule, and a restart of the applied file leaves the same state.
 mod gate_513_b1_1b;
+// #513 hot 2 (0.12.197): the capacity thresholds, the sampling period and the frame classes' dedup
+// switches change without a restart: every admission after the answer is decided by the new
+// thresholds, and no sample is stale or fresh by a period it was not taken in.
+mod gate_513_hot2;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;

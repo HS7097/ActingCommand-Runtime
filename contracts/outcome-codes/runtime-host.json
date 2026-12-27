@@ -11880,8 +11880,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The host could not represent a performance control duration in milliseconds. A failed control tick can halt the Runtime.",
-      "common_causes": "The cooldown or clock jump conversion would have to overflow, which nothing in this build can cause: the cooldown is fixed at 4,000 ms and the clock jump threshold is configured in unsigned 64-bit milliseconds. The freshness product also has a guard, but monitor setup normally rejects that overflow first.",
-      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. Preserve any contradictory freshness result and verify current control levels after restart before resuming work."
+      "common_causes": "The cooldown or clock jump conversion would have to overflow, which nothing in this build can cause: the cooldown is fixed at 4,000 ms and the clock jump threshold is configured in unsigned 64-bit milliseconds.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. Verify current control levels after restart before resuming work."
     },
     "performance_control_instance_invalid": {
       "category": "error",

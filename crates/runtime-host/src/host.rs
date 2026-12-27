@@ -649,6 +649,8 @@ pub struct RuntimeHostConfig {
     maximum_frame_bytes: usize,
     io_timeout: Duration,
     performance_monitor: Option<PerformanceMonitorConfig>,
+    /// The configuration file's thresholds, which a start's first capacity check reads. Workflow
+    /// #513: with actingd's manifest the pair in effect afterwards is the configuration's.
     capacity_thresholds: actingcommand_contract::CapacityThresholds,
     /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
     #[cfg(any(test, feature = "test-hooks"))]
@@ -660,7 +662,9 @@ pub struct RuntimeHostConfig {
     #[cfg(test)]
     performance_ticks_held_for_test: bool,
     /// Workflow #375 R5c: whether the error windows and the Lab output lose their interior
-    /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`).
+    /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`), as the
+    /// configuration file says. Workflow #513: each pass of the cleaner reads the configuration in
+    /// effect when it carries them, so these hold only where it does not.
     frame_retention_dedup_error: bool,
     frame_retention_dedup_lab: bool,
     /// Workflow #385 P-c: the controller's clock jump and heavy-dispatch limits; actingd sets
@@ -3293,6 +3297,10 @@ impl RuntimeHost {
             // before any instance is prepared.
             if let Some(config_manifest) = &config.config_manifest {
                 shared.start_runtime_config(config_manifest, config.config_selection.as_ref())?;
+                // Workflow #513: the capacity thresholds in effect, an instruction value included,
+                // as soon as they are restored; the start's first capacity check
+                // (`preflight_capacity`) read the file's.
+                shared.refresh_capacity_thresholds(None)?;
                 // Workflow #454 (register §1.348): `config.start`, what this start found, with the
                 // configuration facts: the installer reads it before a stop, so that the next
                 // start's designed seeding (LN-4) passes its check `no_seeding`.

@@ -3347,7 +3347,8 @@ looks at the state disk first.
   soft_bytes`. A member actingd would refuse (its start refuses the file too) is `config_unreadable`
   (`path` the file, `config_key` `capacity_thresholds`; a member that does not parse, its parse as
   the cause), and no disk is read. The live file is read: a `config replace` or `config restore`
-  whose file moves the line is judged by the line in effect.
+  whose file moves the line is judged by the live file's line. A line set by instruction (Workflow
+  #513, since 0.12.197) is not read here: the start that follows checks its capacity by the file's.
 - **Refusals.** Free space below the line: `state_disk_low` (`path` the state root, `free_bytes`
   the bytes read, `limit_bytes` the line). A read that fails: `state_disk_unreadable` (`path`,
   `limit_bytes`; the cause `foreign_os_error` with the sampler's step as `operation` and the OS

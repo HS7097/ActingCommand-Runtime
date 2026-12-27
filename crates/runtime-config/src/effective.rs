@@ -40,15 +40,16 @@ use crate::table::{
 use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
-    adb_gate, agent_wake, device_link, device_state, display_safe_area, emulator_control,
-    emulator_host, execution, host, host_claims, idle, instance, ledger_observer, live_view,
-    performance, recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
+    adb_gate, agent_wake, capacity_thresholds, device_link, device_state, display_safe_area,
+    emulator_control, emulator_host, execution, host, host_claims, idle, instance, ledger_observer,
+    live_view, performance, recovery_ladder, scheduling, startup_discovery, store_foreground,
+    touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
-    CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
-    ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung,
-    RuntimeConfigManifest, config_parameter_fact_section, config_parameter_section,
+    CONFIG_TOP_LEVEL_SECTION, CapacityThresholds, ConfigParameter, ConfigParameterSource,
+    ConfigSettingChange, ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind,
+    RecoveryRung, RuntimeConfigManifest, config_parameter_fact_section, config_parameter_section,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -622,6 +623,33 @@ impl EffectiveConfig {
     /// start.
     pub fn frame_retention_diagnostic_max_age_days(&self) -> Result<Option<u64>, ConfigFailure> {
         crate::frame_retention::diagnostic_max_age_days(&|key: &str| self.value(key).cloned())
+    }
+
+    /// Workflow #513: the frame classes' two dedup switches in effect, `frame_retention_dedup_error`
+    /// and `frame_retention_dedup_lab`, each `None` when the configuration does not carry it (a host
+    /// started without actingd's manifest); the frame cleaner takes them at each pass start.
+    pub fn frame_retention_dedup(&self) -> Result<(Option<bool>, Option<bool>), ConfigFailure> {
+        let switch =
+            |name: &str| crate::frame_retention::dedup(name, &|key: &str| self.value(key).cloned());
+        Ok((
+            switch(crate::frame_retention::DEDUP_ERROR)?,
+            switch(crate::frame_retention::DEDUP_LAB)?,
+        ))
+    }
+
+    /// Workflow #513: the `capacity_thresholds` pair in effect, checked whole; `None` when the
+    /// configuration does not carry it (a host started without actingd's manifest). The host's
+    /// capacity monitor takes it at start, once the instruction values are restored, and before a
+    /// change of it is answered.
+    pub fn capacity_thresholds(&self) -> Result<Option<CapacityThresholds>, ConfigFailure> {
+        capacity_thresholds::in_effect(&|key: &str| self.value(key).cloned())
+    }
+
+    /// Workflow #513: `performance.monitor.sample_interval_ms` in effect, in milliseconds; `None`
+    /// when the configuration does not carry the key (a host started without actingd's manifest).
+    /// The performance tick takes it for the sleep that follows it.
+    pub fn performance_sample_interval_ms(&self) -> Result<Option<u64>, ConfigFailure> {
+        performance::monitor::sample_interval_ms(&|key: &str| self.value(key).cloned())
     }
 
     /// Workflow #387 D1c: `host_claims.renewal_slack_ms` in effect, in milliseconds.
@@ -1427,6 +1455,10 @@ impl EffectiveConfig {
         }
         if sections.contains(performance::SECTION) {
             self.check_performance()?;
+        }
+        // Workflow #513: the hard threshold stays below the soft one, whichever was set.
+        if sections.contains(capacity_thresholds::SECTION) {
+            self.capacity_thresholds()?;
         }
         if sections.contains(scheduling::SECTION) {
             self.scheduling()?;

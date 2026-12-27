@@ -893,6 +893,24 @@ impl PerformanceMonitor {
             .or_else(|| self.config.as_ref().map(|config| config.sample_interval))
     }
 
+    /// Workflow #513 (`contracts/performance-control.md`, "The sampling period"): the period the
+    /// sleep after this tick lasts, taken before the tick's capacity sample, which stays fresh for
+    /// two of it: until the next tick samples, never for a period that is over.
+    pub(crate) fn take_capacity_interval(&mut self, interval: Duration) {
+        if let Some(capacity) = self.capacity.as_mut() {
+            capacity.interval = interval;
+        }
+    }
+
+    /// Workflow #513: the same period, taken once this tick's samples were judged: the controller's
+    /// freshness window looks back over the period that ended at the tick, so it follows the
+    /// period in effect from the next tick on.
+    pub(crate) fn take_sample_interval(&mut self, interval: Duration) {
+        if let Some(config) = self.config.as_mut() {
+            config.sample_interval = interval;
+        }
+    }
+
     /// Called before the tick's events are appended; its summary belongs to the next window.
     pub(crate) fn attach_ledger_sample(
         &mut self,
@@ -1531,18 +1549,19 @@ impl PerformanceMonitor {
         })
     }
 
-    /// The control freshness window: `control_freshness_multiplier` sample intervals.
+    /// The control freshness window: `control_freshness_multiplier` sample intervals. Workflow #513:
+    /// a multiplier that fitted the period of the start may not fit a longer one an instruction
+    /// sets; such a window has no end, as its value says, and stops nothing.
     fn control_freshness_ms(&self, operation: impl Into<Location>) -> RuntimeHostResult<u64> {
         let operation: Location = operation.into();
         let config = self
             .config
             .as_ref()
             .ok_or_else(|| performance_fatal(HostCode::PerformanceMonitorDisabled, operation))?;
-        duration_ms(config.sample_interval)?
-            .checked_mul(config.control_freshness_multiplier)
-            .ok_or_else(|| {
-                performance_fatal(HostCode::PerformanceControlDurationOverflow, operation)
-            })
+        Ok(
+            duration_ms(config.sample_interval)?
+                .saturating_mul(config.control_freshness_multiplier),
+        )
     }
 
     pub(crate) fn record_event_reference(

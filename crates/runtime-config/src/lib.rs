@@ -79,6 +79,8 @@ pub mod action_gap;
 pub mod adb_gate;
 // Workflow #432 AGT-1a: `agent_wake.*`, whole or absent; no section, no keys and no rows.
 pub mod agent_wake;
+// Workflow #513: `capacity_thresholds.*` in effect, which an instruction may change.
+pub mod capacity_thresholds;
 mod codes;
 mod defaults;
 // Workflow #437 MAPP-1: an instance entry's `device_group` and the device-level actions a member
@@ -345,6 +347,10 @@ mod gate_ln7c_q;
 // The frame cleaner's age for the diagnostic JSON objects of ended runs, none by default.
 #[cfg(test)]
 mod gate_diag_evict;
+
+// Workflow #513: the dedup switches, the capacity thresholds and the sampling period, settable.
+#[cfg(test)]
+mod gate_513_hot2;
 
 // STORE-FG-2 (T10): the `store_foreground` section's key.
 #[cfg(test)]

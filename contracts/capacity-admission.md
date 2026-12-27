@@ -20,6 +20,25 @@ or a reservation. The existing performance interval defaults to two seconds;
 capacity freshness is twice that interval. Optional counter shutdown does not
 stop capacity sampling.
 
+**Changing the thresholds** (Workflow #513, since 0.12.197). Both keys may change while
+the Runtime runs ([runtime-config.md](runtime-config.md), "Keys a start read once").
+Before the request that changed them is answered, the Runtime takes one fresh sample,
+judges it by the new pair and records it at once through the same `perf.summary`
+producer, whatever the summary-due rules say; every admission after it decides by that
+fact, so none is decided by the pair before, whichever way the pair moved, and the rules
+below are unchanged. A stream already open keeps the allowance its last decision gave it
+(at most one chunk, below). A change that leaves the pair as it was, one of another key
+among them, samples nothing and does not wait for a sample under way.
+A start's first capacity check, its preflight, runs before any instruction value is
+restored, so it reads the pair of the configuration file, and so does what the start
+writes until the restore; the restored pair is taken as above before any instance is
+prepared or business admitted. So a pair set by instruction does not carry a start: while
+the free space is below the file's `hard_bytes`, a lower one set by instruction keeps the
+running Runtime working and its next start is refused all the same. Change the file too
+when the new line is to last. A `hard_bytes` set above the free space stops no Runtime and
+refuses its new work, with records at every policy evaluation, until it is lowered or
+cleared ([runtime-config.md](runtime-config.md), "Keys a start read once").
+
 Capacity is sampled every interval, but a sample is recorded only through the
 single `perf.summary` producer. A summary is due when none has been recorded yet
 in this owner epoch, when the summary interval (60 seconds by default) has
