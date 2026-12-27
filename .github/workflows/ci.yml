@@ -611,7 +611,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     env:
-      CI_PACKAGES: -p actingcommand-actingd -p actingcommand-vision-provider-check -p actingcommand-mcp-entry-g2 -p actingcommand-actingwatch -p actingcommand-actinglab-mcp -p actingcommand-ios-bridge -p actingcommand-adb-guard
+      CI_PACKAGES: -p actingcommand-actingd -p actingcommand-vision-provider-check -p actingcommand-mcp-entry-g2 -p actingcommand-actingwatch -p actingcommand-actinglab-mcp -p actingcommand-ios-bridge -p actingcommand-adb-guard -p actingcommand-adb-gate
       CI_SKIP: ''
     steps:
       - uses: actions/checkout@v4

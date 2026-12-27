@@ -17,7 +17,8 @@ pub mod process_priority;
 // actingd's start; #398 DB-3: with its stdin, at the start of the workspace's other programs
 // that start a child.
 pub mod standard_handles;
-// Since 0.12.195 (moved from the device crate): which process listens on a TCP port.
+// Since 0.12.195 (moved from the device crate): which process listens on a TCP port, and which
+// holds the client's end of a connection within this machine.
 mod tcp_listener;
 // Workflow #382 H-5 (test plan v2.2 §3.6 G20): capacity sampling with an injected volume
 // resolver and free-space query.
@@ -25,7 +26,7 @@ mod tcp_listener;
 mod gate_382_h5;
 pub use capacity::{CapacitySample, CapacityTarget, CapacityUnavailable, sample_capacity};
 pub use codes::{ConnectivityReason, HostMetricsCode, HostMetricsLocation};
-pub use tcp_listener::listening_process;
+pub use tcp_listener::{connection_owner, listening_process};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalMemorySample {
@@ -116,6 +117,31 @@ pub fn probe_process(pid: u32) -> ProcessProbe {
     {
         let _ = pid;
         ProcessProbe::Unknown(HostMetricsCode::ProcessProbeUnsupported.code())
+    }
+}
+
+/// Since 0.12.195 (the adb gate): the program one running process runs and when the process was
+/// created, both read through one open of it, so that they are of the same process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessImage {
+    /// The full path of its executable file, as the operating system says it.
+    pub path: String,
+    /// Its creation time in the system's 100 ns units since 1601.
+    pub created_at_windows_100ns: u64,
+}
+
+/// Reads [`ProcessImage`] of the process `pid` with a limited query; `None` when no running process
+/// has the id, when it cannot be opened or one of the two cannot be read (another user's or a
+/// protected process), and on an operating system other than Windows.
+pub fn process_image(pid: u32) -> Option<ProcessImage> {
+    #[cfg(windows)]
+    {
+        windows::process_image(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
     }
 }
 
