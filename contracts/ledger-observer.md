@@ -1729,8 +1729,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   - **A round** is a pass over every record and the whole-file check at its end that finds the file
     sound. What the checks read, in which order, and when the whole-file check gives way are as
     before.
-  - **What is kept lies in the ledger**, in records `ledger.health_observed` (no new record type or
-    member, so `ledger` does not move): `ledger_check_progress` (info) while a pass goes on, at most
+  - **What is kept lies in the ledger**, in records `ledger.health_observed` (open: the payload takes
+    a warning or an error only, as it is written and as it is read, so the info records below need a
+    `ledger` revision that takes them, or another place): `ledger_check_progress` (info) while a pass goes on, at most
     one in `scrub_progress_interval_ms`, and when its last record is read and the whole-file check
     starts; `ledger_check_round_ended` (info); `ledger_whole_file_check_stopped`, which is now a
     record too; `ledger_check_overdue` (warning). Each carries all of it: `check_position`, the last

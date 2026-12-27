@@ -1189,6 +1189,9 @@ mod gate_ln7c_o;
 // The production stop of 2026-12-27 (register §1.574): the host's ledger copies its write-ahead log
 // in the background by `ledger_observer.wal_*`, and what the copy says is a daemon line.
 mod gate_wal_1227;
+// Since 0.12.195: the host's scrub goes on over a restart by `ledger_observer.scrub_progress_*`, says
+// where it stands in the daemon's log, and `PerformanceStatus` shows it to a request that asks.
+mod gate_scrub_1227;
 // #422 LN-VERIFY: `ledger-maintenance verify` without flags is the start's bounded check; the
 // complete read moved behind `--full`.
 mod gate_ln_verify;

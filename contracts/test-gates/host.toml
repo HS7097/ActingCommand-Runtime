@@ -2681,6 +2681,15 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# How far the background scrub is, the configuration and the host (since 0.12.195; actingd-config 73, runtime-client 42; the coordinator's brief of 12-27 on the record of the ledger's background check; contracts/ledger-observer.md §15): `ledger_observer.scrub_progress_interval_ms` (600 000, 60000..=86400000) and `scrub_overdue_days` (7, 1..=365) are read from the defaults file and from explicit values, an instruction of one is refused, and so is a value outside its range (c1). A host whose record interval is explicitly a minute, on a stepping scrub clock: each start says one line in the daemon's log and latches nothing, the second start counts from the first one's time, and PerformanceStatus carries ledger_check to a request that asks and to no other (h1). Adapted: gate_wal_1227's daemon log leaves that line of each open out
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::ledger_observer_tests::scrub_c1_the_progress_keys_default_take_explicit_values_and_refuse_out_of_range_values",
+    "actingcommand-runtime-host::lib::tests::gate_scrub_1227::scrub_h1_a_restart_goes_on_counting_and_the_status_shows_it_to_a_request_that_asks",
+]
+incident = ["12-27 stop"]
+
 # LN-VERIFY (#422; brief rd-1031/brief-ln-verify.md tests 2 to 5; register §1.241; since 0.12.36): on a real closed root whose tail (ledger_observer.open_verify_tail_records from the manifest) is shorter than its history, through RuntimeHost::maintain_ledger: ledger-maintenance verify without flags refuses a damaged keyed meta row, head record, head row and tail record with the code, operation and category --full gives, and a gap in the sequences older than the tail as sequence_discontinuity, a failure of the read with its ledger_open_measured note link; it passes a damaged old record, which --full and --frame-query refuse (ledger_record_mismatch), and a damaged page no statement of it reads, which --full refuses (state_database_corrupt); on a sound root it answers verified-sqlite-bounded, changes no file but the owner journal and reports the ledger --full reports (verified-sqlite); --full with another operation is maintenance_arguments_invalid before the root is touched
 [[gate]]
 coverage = "Y"

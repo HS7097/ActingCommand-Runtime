@@ -716,6 +716,19 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# How far the background scrub is lies in the ledger (since 0.12.195; the coordinator's brief of 12-27 on the record of the ledger's background check; contracts/ledger-observer.md §15). On real formal roots, a restart a close and an open, the scrub on a stepping clock whose Unix time the test chooses for each start: a stretch of a pass is one ledger_check_progress with its position, and the next open says its one line and its pass reads from the last record of that stretch, counted by its chunks, not from the first (p1); that record's own damage is the scrub's fatal finding with the code of any damaged row, by the first chunk, and nothing starts over (p2); the whole-file check is due a day after the first open and a day after the latest round, whatever starts lie between, and each round is one record and one line (p3); a check the close cut off is interrupted_by runtime_ended at the next open, recorded, and runs again once the records written since are read (p4); a first open says nothing for seven days, though the log's limit cuts every check off, then ledger_check_overdue is said once a day, a warning, a record and a line, not twice in a day over a restart, and not again once a round ends (p5); progress that names no earlier record starts the pass at the first record, recorded with the sequence of the record it could not use (p6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_scrub_1227::scrub_p1_a_stretch_of_a_pass_is_recorded_and_the_next_open_goes_on_there",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_1227::scrub_p2_the_record_it_goes_on_from_is_authenticated_again_and_damage_there_is_the_finding",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_1227::scrub_p3_the_interval_of_the_whole_file_check_counts_over_restarts",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_1227::scrub_p4_a_check_the_runtimes_end_cut_off_is_said_and_runs_again_at_the_next_open",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_1227::scrub_p5_a_round_missing_for_seven_days_is_said_once_a_day_until_one_ends",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_1227::scrub_p6_progress_that_does_not_hold_together_starts_the_pass_again_and_says_so",
+]
+incident = ["12-27 stop"]
+
 # LN-8d (#422; brief rd-1026/brief-open-stall.md; the v0.12.14 start on the production ledger, 10-26): a history page of a link set with no other row condition picks its sequences in each dimension's own index, ordered and limited there, so its plan sorts nothing at its top and its SQLite work does not follow the linked records after the page (v0.12.14 sorted every linked record after the page, n²/(2·rows) visits); the writer open reads a link set's dimensions in one read, so its SQLite work per record read does not grow with a history whose live frames span it; the open's deadline (`ledger_observer.open_timeout_ms`) stops its retention read with `ledger_read_budget_exceeded`
 [[gate]]
 coverage = "Y"

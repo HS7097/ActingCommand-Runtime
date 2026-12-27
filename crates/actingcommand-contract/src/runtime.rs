@@ -8042,6 +8042,11 @@ mod gate_goal_page_book;
 #[cfg(test)]
 mod gate_fact_prefix;
 
+// Since 0.12.195: the request member `PerformanceStatus.with_ledger_check` and the answer member
+// `ledger_check` (`runtime-client` 42).
+#[cfg(test)]
+mod gate_ledger_check;
+
 // PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).
 #[cfg(test)]

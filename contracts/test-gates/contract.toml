@@ -1264,6 +1264,15 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
+# How far the ledger's background check is, the contract's half (since 0.12.195; runtime-client 42; contracts/performance-control.md, "Status read"), no sleep and no device. A PerformanceStatus that does not ask is the text of revision 41, and a reader of 41 passes over with_ledger_check of one that does (k1). An answer without ledger_check is the one of 41; one with it reads back as it was, and is refused with both of its times, with neither, and with more records read than there are (k2). Adapted, the requirement raising actingd-config's max to 73 and runtime-client's to 42: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([5, 73], [18, 42])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_ledger_check::ledger_check_k1_a_request_that_does_not_ask_is_revision_41s_and_one_that_does_is_read_as_it",
+    "actingcommand-contract::lib::runtime::gate_ledger_check::ledger_check_k2_the_answer_carries_it_only_when_it_is_there_and_it_holds_together",
+]
+incident = ["12-27 stop"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"
