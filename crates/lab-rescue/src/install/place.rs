@@ -2652,28 +2652,22 @@ fn held_of(
         })
 }
 
+/// PLACE-OWN-PAUSE: what [`QUIET_MS`] adds to the longest a person's run waits in the queue: the
+/// Runtime counts that wait from once the two records of the run's queueing are written, so on a
+/// slow ledger the run is in the queue somewhat longer.
+const QUIET_MARGIN_MS: u64 = 15_000;
 /// PLACE-OWN-PAUSE fix round 1: how long, in milliseconds, the queue of an instance must be quiet
 /// under the placement's own pause before a wait of the placement no longer minds it
-/// ([`super::hold::QuietQueues`]): no shorter than a person's run waits in the queue, at most 60 s
-/// (`DIRECT_TASK_RUN_CLAIM_WAIT_MS`, private to the Runtime's host, a crate this module does not
-/// link). The configured wait equal to it is `install.lock_wait_ms`, how long a command of the
-/// module waits for its own turn (60 s as shipped); never less than its shipped value, so that a
-/// root whose commands give up sooner does not shorten this.
-fn quiet_ms(loaded: &Loaded) -> Result<u64, Outcome> {
-    let shipped =
-        actingcommand_runtime_config::install::settings(&json!({})).map_err(|failure| {
-            super::refusal(PLACE, InstallRefusal::InstallSectionInvalid)
-                .caused_by(failure.outcome())
-        })?;
-    Ok(loaded.settings.lock_wait_ms.max(shipped.lock_wait_ms))
-}
+/// ([`super::hold::QuietQueues`]): the longest a person's run waits in the queue, the contract's
+/// `DIRECT_TASK_RUN_CLAIM_WAIT_MS`, and [`QUIET_MARGIN_MS`]. No configuration key moves it.
+const QUIET_MS: u64 = actingcommand_contract::DIRECT_TASK_RUN_CLAIM_WAIT_MS + QUIET_MARGIN_MS;
 
 /// Waits until the held instances hold no lease and nothing is queued, within
 /// `install.hot.idle_wait_ms`; `Some` with the refusal `instances_not_idle` when they are not.
 /// Workflow #434 LAB-3 fix 1: nothing changed on disk yet, so the operation hands its own pauses
 /// back at once and says so (`super::deploy::hand_back_own`). PLACE-OWN-PAUSE: an instance whose
 /// queue waits behind the placement's own pause is idle too, once it has been quiet for
-/// [`quiet_ms`] ([`super::hold::QuietQueues`]): a request the pause does not hold back (a person's
+/// [`QUIET_MS`] ([`super::hold::QuietQueues`]): a request the pause does not hold back (a person's
 /// run, which read its package before it queued) has been granted or refused by then.
 fn wait_idle(
     operation: &Operation<'_>,
@@ -2689,7 +2683,7 @@ fn wait_idle(
         }
         None => super::hold::OwnedHold::default(),
     };
-    let mut quiet = super::hold::QuietQueues::new(quiet_ms(loaded)?);
+    let mut quiet = super::hold::QuietQueues::new(QUIET_MS);
     let since = host.now_unix_ms();
     loop {
         let seen = host
@@ -2789,7 +2783,7 @@ fn earlier_release(evidence: Option<&Value>) -> super::hold::OwnRelease {
 /// the hold's pause steps paused (`owned`) is handed back one at a time
 /// ([`super::hold::release_own_pass`]), the status read again every [`POLL_MS`] while one is owed:
 /// an instance whose status shows a lease or a queued request is not asked until it shows neither
-/// (PLACE-OWN-PAUSE: or its queue has been quiet under that very hold for [`quiet_ms`], as before
+/// (PLACE-OWN-PAUSE: or its queue has been quiet under that very hold for [`QUIET_MS`], as before
 /// the first item, [`wait_idle`]), and one whose resume the Runtime
 /// refuses (a run holds the instance and the reconnect's turn in its queue did not come within the
 /// Runtime's own wait, `lease_queue_expired`) is asked again, all within
@@ -2827,7 +2821,7 @@ pub(crate) fn release_waiting(
         .cloned()
         .collect::<Vec<_>>();
     let mut last = None;
-    let mut quiet = super::hold::QuietQueues::new(quiet_ms(loaded)?);
+    let mut quiet = super::hold::QuietQueues::new(QUIET_MS);
     let since = host.now_unix_ms();
     let waited = loop {
         let read = match runtime.status(&loaded.state_root) {
