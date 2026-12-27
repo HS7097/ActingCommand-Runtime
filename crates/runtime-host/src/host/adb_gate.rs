@@ -13,8 +13,9 @@
 //!   it goes by at every look, one every [`LOOK_MS`], and at once after an instruction changed one of
 //!   them; the gate is told them where they differ. So a gate that was started anew, which begins with
 //!   the configuration file's, has them within a look, and nothing has to be remembered of it.
-//! - **What it did.** Each first refusal of a program for a reason, each adb server it ended, the real
-//!   server it started or took on and the earlier gate whose place it took is one
+//! - **What it did.** Each first refusal of a program for a reason, each adb server it ended, each one of
+//!   another program's it left on another port than adb's own (since 0.12.198; once a day at most for each
+//!   program and reason), the real server it started or took on and the earlier gate whose place it took is one
 //!   `runtime.lifecycle_observed` record of the phase `device_state_observed`, severity by its code: none
 //!   of it is a failure of the Runtime's. The gate says each until it is told that it is recorded, so a
 //!   Runtime that was not there loses none of a gate that was. The first refusal is a warning, for
@@ -42,8 +43,8 @@
 use super::*;
 use crate::codes::ConfigHostLocation;
 use actingcommand_adb_gate_link::{
-    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, Counts, KeptGate, News, Place, Rules,
-    Status, Trouble,
+    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, Counts, KeptGate, LeftServer, News,
+    Place, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_contract::outcome::Category;
@@ -703,6 +704,10 @@ fn standing_row(status: &Status, totals: &Totals, incomplete: bool) -> Row {
             FactScalar::Boolean(incomplete),
         ),
         ("closed_servers".to_owned(), integer(status.closed.count)),
+        (
+            "left_servers".to_owned(),
+            integer(status.left_servers.len() as u64),
+        ),
     ]);
     put_place(&mut row, "stand", &status.stand);
     put_place(&mut row, "server", &status.server);
@@ -715,7 +720,30 @@ fn standing_row(status: &Status, totals: &Totals, incomplete: bool) -> Row {
             FactScalar::TimestampMs(last.at_ms),
         );
     }
+    if let Some(left) = named_of(&status.left_servers) {
+        let text = |text: &str| FactScalar::String(text.to_owned());
+        let trouble = &left.trouble;
+        row.insert(
+            "left_server_trouble".to_owned(),
+            text(trouble.kind.as_str()),
+        );
+        if let Some(program) = &trouble.program {
+            let program = text(&program.to_string_lossy());
+            row.insert("left_server_program".to_owned(), program);
+        }
+        if let Some(port) = left.port {
+            row.insert("left_server_port".to_owned(), integer(u64::from(port)));
+        }
+    }
     row
+}
+
+/// The one of the servers the gate left that the row names: one that is another program's for sure before
+/// one nobody can tell, else the first.
+fn named_of(left: &[LeftServer]) -> Option<&LeftServer> {
+    left.iter()
+        .find(|server| server.trouble.kind != AdbGateTrouble::ElsewhereUntold)
+        .or(left.first())
 }
 
 #[cfg(test)]

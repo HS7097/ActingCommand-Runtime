@@ -29,7 +29,9 @@ mod tcp_listener;
 mod gate_382_h5;
 pub use capacity::{CapacitySample, CapacityTarget, CapacityUnavailable, sample_capacity};
 pub use codes::{ConnectivityReason, HostMetricsCode, HostMetricsLocation};
-pub use tcp_listener::{LoopbackListener, connection_owner, listening_process, loopback_listener};
+pub use tcp_listener::{
+    LoopbackListener, connection_owner, listening_ports, listening_process, loopback_listener,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalMemorySample {
@@ -140,6 +142,22 @@ pub fn process_image(pid: u32) -> Option<ProcessImage> {
     #[cfg(windows)]
     {
         windows::process_image(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Since 0.12.198 (the adb gate): the command line the process `pid` was started with, read with the
+/// limited query of [`process_image`]; `None` when no running process has the id, when it cannot be
+/// opened or its command line cannot be read (another user's or a protected process), and on an
+/// operating system other than Windows.
+pub fn process_command_line(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows::process_command_line(pid)
     }
     #[cfg(not(windows))]
     {

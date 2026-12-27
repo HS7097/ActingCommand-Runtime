@@ -10,7 +10,8 @@
 use crate::judge::{Gate, Judgment, Mode, Refusal};
 use crate::occupant::{Cleared, Closes, clear};
 use crate::peer::{
-    Connection, Digest, Known, Machine, NamedProgram, NotEnded, RunningProcess, Untold, Unusable,
+    Connection, Digest, Known, Machine, NamedProgram, NotEnded, Ports, RunningProcess, Untold,
+    Unusable,
 };
 use crate::record::{KEPT, Said, Times};
 use actingcommand_adb_gate_link::{
@@ -18,6 +19,7 @@ use actingcommand_adb_gate_link::{
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_host_metrics::LoopbackListener;
+use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -135,6 +137,19 @@ impl Machine for FakeMachine {
             SERVER_PORT => then.map_or(self.listener, |(_, server)| server),
             other => panic!("the port {other} was asked for"),
         }
+    }
+
+    // The other ports are `gate_adb_gate_elsewhere.rs`'s.
+    fn listening(&self) -> Result<Ports, u32> {
+        panic!("every process that listens was asked for");
+    }
+
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>> {
+        panic!("the processes named as adb were asked for");
+    }
+
+    fn command_line(&self, _id: u32) -> Option<String> {
+        panic!("a command line was asked for");
     }
 
     fn resolved(&self, path: &Path) -> Option<PathBuf> {
@@ -996,6 +1011,18 @@ impl Machine for Crowd {
 
     fn listener(&self, _port: u16) -> Result<LoopbackListener, u32> {
         Ok(LoopbackListener::Process(0))
+    }
+
+    fn listening(&self) -> Result<Ports, u32> {
+        panic!("every process that listens was asked for");
+    }
+
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>> {
+        panic!("the processes named as adb were asked for");
+    }
+
+    fn command_line(&self, _id: u32) -> Option<String> {
+        panic!("a command line was asked for");
     }
 
     fn resolved(&self, path: &Path) -> Option<PathBuf> {

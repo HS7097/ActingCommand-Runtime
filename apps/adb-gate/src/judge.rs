@@ -7,7 +7,8 @@
 //! request among them; so is what is no request of adb's protocol. Of the rest, a program that
 //! passes may ask everything, and any other nothing: refused under `enforce`, let through and
 //! counted as one that would be refused under `observe`, let through without a look under `off`. The
-//! mode says too whether an adb server on the gate's port is ended (`occupant.rs`).
+//! mode says too whether an adb server on the gate's port is ended (`occupant.rs`), and another program's
+//! on any other port (`elsewhere.rs`).
 
 use crate::peer::{
     Connection, Known, Machine, NamedProgram, Peer, Standing, Untold, Unusable, tell, unusable,

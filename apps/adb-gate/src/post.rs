@@ -7,17 +7,20 @@
 //!
 //! Its own port comes first: an adb server there that is not the real one is ended, unless the mode is
 //! `off`, the port taken, and only then a server started. While one stands there that is not ended, none
-//! is started: two would take the phones on USB from each other.
+//! is started: two would take the phones on USB from each other. Last, while the gate stands, come the adb
+//! servers other programs have on other ports (`elsewhere.rs`).
 
 use crate::connection;
 use crate::connections::Connections;
+use crate::elsewhere::{Elsewhere, Found, Sight};
 use crate::judge::{Gate, Judgment, Refusal};
 use crate::occupant::{Cleared, Closes, Occupant, clear, occupant, untold, withholds_a_server};
 use crate::peer::{self, Program, RunningProcess};
 use crate::record::Times;
 use crate::{listen, note, say, server};
 use actingcommand_adb_gate_link::{
-    AdbGateTrouble, Closed, ClosedServer, Counted, Counts, GateStart, News, Place, Status, Trouble,
+    AdbGateTrouble, Closed, ClosedServer, Counted, Counts, GateStart, LeftServer, News, Place,
+    Status, Trouble,
 };
 use std::io;
 use std::net::TcpListener;
@@ -26,7 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// How long passes between two looks at the two ports.
+/// How long passes between two looks at the two ports, and at the machine's others.
 const UPKEEP: Duration = Duration::from_secs(5);
 /// How long passes at least between two starts of the adb server.
 const SERVER_START_PAUSE: Duration = Duration::from_secs(60);
@@ -51,6 +54,8 @@ pub(crate) struct Post {
     turn: Mutex<Closes>,
     /// Whether an adb server is started where none is, held while one is started.
     starts: Mutex<bool>,
+    /// Held for one look at the other ports.
+    elsewhere: Mutex<Elsewhere>,
     /// Held for a moment alone, so that how the gate stands can always be asked.
     now: Mutex<Now>,
 }
@@ -62,6 +67,8 @@ struct Now {
     stand: Place,
     server: Place,
     closed: Closed,
+    /// What the last look at the other ports left.
+    left: Vec<LeftServer>,
     server_started: Option<Instant>,
     /// The process that had the server's port last as it should, and whether this gate started it.
     held: Option<(u32, bool)>,
@@ -101,7 +108,7 @@ fn os_number(error: &io::Error) -> Option<u32> {
 }
 
 impl Post {
-    pub(crate) fn new(gate: Arc<Gate>, start: GateStart) -> Self {
+    pub(crate) fn new(gate: Arc<Gate>, start: GateStart, elsewhere: Elsewhere) -> Self {
         Self {
             began_ms: gate.now(),
             gate,
@@ -110,12 +117,14 @@ impl Post {
             began: Instant::now(),
             turn: Mutex::default(),
             starts: Mutex::new(true),
+            elsewhere: Mutex::new(elsewhere),
             now: Mutex::new(Now {
                 listening: None,
                 handed_over: false,
                 stand: Place::Pending,
                 server: Place::Pending,
                 closed: Closed::default(),
+                left: Vec::new(),
                 server_started: None,
                 held: None,
             }),
@@ -126,11 +135,12 @@ impl Post {
         &self.gate
     }
 
-    /// Looks after both ports for as long as the process runs.
+    /// Looks after both ports, and at the others, for as long as the process runs.
     pub(crate) fn keep(&self) -> ! {
         loop {
             self.take_port();
             self.look_after_server();
+            self.look_elsewhere();
             thread::sleep(UPKEEP);
         }
     }
@@ -172,7 +182,7 @@ impl Post {
         match clear(machine, known, ports, &mode, closes, self.began.elapsed()) {
             Cleared::Free => return Err(refused(&error)),
             Cleared::Left(trouble) => return Err(trouble),
-            Cleared::Ended(process_id, process) => self.closed(process_id, &process),
+            Cleared::Ended(process_id, process) => self.closed(port, process_id, &process),
         }
         for _ in 0..TRIES {
             // Taken only from nobody: a program that came in between is judged at the next look.
@@ -187,15 +197,15 @@ impl Post {
         Err(refused(&error))
     }
 
-    fn closed(&self, process_id: u32, process: &RunningProcess) {
+    fn closed(&self, port: u16, process_id: u32, process: &RunningProcess) {
         say(&format!(
-            "ended an adb server that is not the real one on port {}: process {process_id}, {}",
-            self.gate.port(),
+            "ended an adb server that is not the real one on port {port}: process {process_id}, {}",
             process.image.display()
         ));
         let server = ClosedServer {
             process_id,
             program: process.image.clone(),
+            port,
             at_ms: self.gate.now(),
         };
         let count = {
@@ -419,6 +429,53 @@ impl Post {
         })
     }
 
+    // --- the other ports ---
+
+    /// Ends other programs' adb servers on other ports, while the gate has its own and unless the mode is
+    /// `off`; what is left is kept for whoever asks and said once a day at most.
+    fn look_elsewhere(&self) {
+        let mut left = Vec::new();
+        if lock(&self.now).listens() {
+            let mode = || self.gate.mode();
+            let sight = Sight {
+                machine: self.gate.machine(),
+                known: self.gate.known(),
+                server_port: self.gate.server_port(),
+                mode: &mode,
+            };
+            let mut found = |found: Found| match found {
+                Found::Ended {
+                    process_id,
+                    process,
+                    port,
+                } => self.closed(port, process_id, &process),
+                Found::Left { server, new } => {
+                    if new {
+                        self.tell_left(&server);
+                    }
+                    left.push(server);
+                }
+            };
+            lock(&self.elsewhere).look(&sight, self.began.elapsed(), &mut found);
+        }
+        lock(&self.now).left = left;
+    }
+
+    fn tell_left(&self, server: &LeftServer) {
+        let place = match server.port {
+            Some(port) => format!("on port {port}"),
+            None => "on whatever port".to_owned(),
+        };
+        say(&format!(
+            "left what is or may be another program's adb server {place}: {}",
+            server.trouble
+        ));
+        self.gate.note(News::Left {
+            server: server.clone(),
+            at_ms: self.gate.now(),
+        });
+    }
+
     // --- what is asked over the control channel ---
 
     /// Starts no adb server from here on and waits for a start that is under way, so that none comes
@@ -456,6 +513,7 @@ impl Post {
                 (Place::Held { process_id }, Some((held, true))) if *process_id == held
             ),
             closed: now.closed.clone(),
+            left_servers: now.left.clone(),
         }
     }
 

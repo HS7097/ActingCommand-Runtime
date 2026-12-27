@@ -18,7 +18,7 @@ use actingcommand_adb_gate_link::AllowedProgram;
 pub(crate) use actingcommand_adb_gate_link::is_adb;
 use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io;
@@ -135,6 +135,9 @@ pub(crate) struct RunningProcess {
     pub(crate) created_at: u64,
 }
 
+/// The processes that listen, by their ids, each with the ports it listens on.
+pub(crate) type Ports = BTreeMap<u32, BTreeSet<u16>>;
+
 /// What the gate asks the system; the program's is [`SystemMachine`] and a test passes its own.
 /// None of it says who started a process.
 pub(crate) trait Machine: Send + Sync {
@@ -146,6 +149,15 @@ pub(crate) trait Machine: Send + Sync {
     /// Who listens where a connection to `port` of 127.0.0.1 arrives now. The error is the system's
     /// number.
     fn listener(&self, port: u16) -> Result<LoopbackListener, u32>;
+    /// Every process that listens on a TCP port now, at whatever address. The error is the system's
+    /// number.
+    fn listening(&self) -> Result<Ports, u32>;
+    /// The processes whose program goes by adb's own name, those that cannot be opened too; `None` when
+    /// the system does not say.
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>>;
+    /// The command line the process `id` was started with; `None` when it does not run, cannot be opened
+    /// or its command line cannot be read.
+    fn command_line(&self, id: u32) -> Option<String>;
     /// The one spelling of the file at `path`, with every link followed; `None` when it is not there
     /// or cannot be reached.
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
@@ -478,6 +490,20 @@ impl Machine for SystemMachine {
 
     fn listener(&self, port: u16) -> Result<LoopbackListener, u32> {
         actingcommand_host_metrics::loopback_listener(port)
+    }
+
+    fn listening(&self) -> Result<Ports, u32> {
+        actingcommand_host_metrics::listening_ports()
+    }
+
+    // A list that cannot be taken is the caller's to tell.
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>> {
+        let named = actingcommand_host_metrics::processes_named("adb.exe").ok()?;
+        Some(named.into_iter().map(|process| process.pid).collect())
+    }
+
+    fn command_line(&self, id: u32) -> Option<String> {
+        actingcommand_host_metrics::process_command_line(id)
     }
 
     // Both failures are the caller's to tell: the program is then one that could not be told.

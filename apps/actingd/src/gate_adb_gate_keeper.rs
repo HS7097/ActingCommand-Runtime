@@ -129,6 +129,7 @@ fn status() -> Status {
         server: Place::Pending,
         server_started: false,
         closed: Closed::default(),
+        left_servers: Vec::new(),
     }
 }
 
