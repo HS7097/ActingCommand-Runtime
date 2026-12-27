@@ -163,21 +163,24 @@ impl Records {
     /// Keeps `refused` when it is its program's first for its reason, and says it.
     pub(crate) fn first(&mut self, refused: FirstRefusal) -> Option<Said> {
         let has_place = self.refused.len() < KEPT;
-        match self
+        let said = match self
             .refused
             .entry((refused.program.clone(), refused.refusal))
         {
             Entry::Occupied(_) => None,
             Entry::Vacant(place) if has_place => {
                 place.insert(refused.clone());
-                self.note(refused.news());
                 Some(Said::Refused(refused))
             }
             Entry::Vacant(_) => {
                 let known = std::mem::replace(&mut self.refusals_full, true);
                 (!known).then_some(Said::RefusalsFull)
             }
+        };
+        if let Some(Said::Refused(refused)) = &said {
+            self.note(refused.news());
         }
+        said
     }
 
     /// Keeps `news` until it is recorded. What is new to a full row of them is counted alone: the ones
