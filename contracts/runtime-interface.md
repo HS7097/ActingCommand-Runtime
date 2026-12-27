@@ -1636,8 +1636,8 @@ is asked for the book.
     amount, and a goal's gap and a `fact` trigger are judged by it, but a `resource_projection`
     trigger, the reserves and every line take the pool as without a value, as they do of such a
     reading without a book. Of a pool that regenerates the booked amount is an estimate on the low
-    side: it regenerates from `as_of_unix_ms`, so what the pool gained between the reading and then is
-    not in it.
+    side: what the pool regenerated between the reading and `as_of_unix_ms` is in it by whole periods
+    only, each entry leaving out the part of one before it (Workflow #522 BOOK-B4b-2, since 0.12.193).
   - Asking changes nothing: no evaluation reads, decides, records or counts anything else because a
     view was asked for the book before it.
 - **Bounded.** The rows are cut, in their order, once their JSON passes 256 KiB

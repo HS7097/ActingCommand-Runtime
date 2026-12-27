@@ -1264,6 +1264,9 @@ mod gate_522_book_b4a3;
 // Workflow #522 BOOK-B4b-1: turns a booking does not count are never booked as one, a catalog changed
 // under a run hides none of its task's keys, and which packages a real reading has proved.
 mod gate_522_book_b4b1;
+// Workflow #522 BOOK-B4b-2: a key that regenerates is booked with what came back, never above what it
+// holds, and a match in a range wider than a change does not prove it.
+mod gate_522_book_b4b2;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

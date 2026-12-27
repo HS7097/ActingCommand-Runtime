@@ -132,7 +132,11 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
     let [(_, first)] = booked.proof.booked.as_slice() else {
         panic!("one key booked: {:?}", booked.proof);
     };
-    assert!(first.opened && first.changed, "the first on it: {first:?}");
+    assert_eq!(
+        (first.opened, first.least),
+        (true, Some(30)),
+        "the first on it: {first:?}"
+    );
     assert_eq!(
         end(&mut ResourceBook::default(), &step, &record),
         RunPlan::default(),

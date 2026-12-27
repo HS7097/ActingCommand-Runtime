@@ -767,7 +767,33 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   reading of the run: a package that reads the key after the effect it books (a page that shows the
   balance once the claim is made) opens its row on a reading that already holds that change and
   books it twice; such a key is booked per confirmation of the operation before the reading, or
-  not at all.
+  not at all. **A consumption is counted on the operation that is confirmed once the amount is gone
+  from the key**, never on an earlier one (a start confirmed, its cost taken at the settlement): it is
+  taken off at that confirmation, and a key that regenerates and is full until the real deduction would
+  be booked with what comes back from the one to the other, above what it holds.
+
+  What regenerated (Workflow #522 BOOK-B4b-2, since 0.12.193; the coordinator's rulings of 12-26 on B4b,
+  question 6). Of a key whose regenerating pools all have one rule and one capacity `C`, all of exactly
+  the run's instance's scope ("Reconciliation" below, "A regenerating key"), what came back since the row
+  was last set is booked as well, before each change of the run and up to its end, whether the run
+  changes the key or only counts; on a row no run booked on yet, the run's own new one or one the head
+  of its chain opened ("In a chain" below), since its reading was observed. Each stretch
+  between two changes counts its whole periods and drops the rest, so each entry may leave out up to
+  one period and never adds one; a value below `C` comes back up to `C` and no further, one at or above
+  it does not. A gain of the run counts here as if it had come when the run began, since it may have, and
+  a loss at its confirmation; a confirmation is never later than the run's end. The rule and the
+  capacity are those of the catalog in force at the run's end. A capacity read from its fact counts
+  only from when the fact has held it, the observation of the first of its records that read it without
+  another between: a smaller one before may have held the key back (a level gained raises the capacity
+  and refills nothing), so nothing is booked of the time before, and a record that reads the same
+  again changes nothing. So the row holds no more than the key does while its bookings are right and
+  the catalog's rule, with a capacity the catalog itself writes, is what it was when the row was last
+  set: a catalog that changed them since counts by the new ones over the whole of that stretch, and a
+  faster rule or a larger capacity may then book more than came back, until the key's next reading. On
+  the same terms `spendable`, which leaves out the gains no reading showed, holds no more even where a
+  gain never came. The row's `regenerated` says how much was booked so. Of a key that pools of
+  different rules or of a wider scope regenerate, of one whose capacity cannot be read, and while no
+  catalog is in force, nothing is booked so: the row holds the changes alone, below what the key holds.
 - **Adjustments** (the coordinator's rulings of 12-20, rulings 1 and 5). An adjustment writes its
   key exactly as without a book. When the key's row in force rests on the record it adjusted, its
   change (the amount the screen showed) is booked on the row too, whichever package adjusts and
@@ -843,7 +869,8 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   Its end neither books nor stops the key's row, and its own reading of the key is not blocked. With no
   row on the key's record it opens one on which nothing is booked (`runs` 0), where "Opening a row" lets
   a run that books the key open one, for the step after it: the head began after that reading, so that
-  step could not open it itself. The step's own end then books, or stops the row, by the rules above.
+  step could not open it itself. The step's own end then books, or stops the row, by the rules above,
+  what the key regenerated since that reading with it, as on a row the step had opened itself.
 
   Which task is the head: one that no chain link leads up from, or a business task none of whose links
   lead up to a business task. What a step's package books is read from the packages bound to the
@@ -876,10 +903,10 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   in it, the reading it rests on, when it was last set and how many runs were booked, or that the key
   waits for a reading and why ([runtime-interface.md](runtime-interface.md), "The pools of an
   application"; the Lab's `pools`). `current` there stays the reading. The booked amount of a pool that
-  regenerates is an estimate on the low side: it regenerates from when the row was last set, so what
-  the pool gained between the reading and then is not in it, and the next reading may be above it
-  though every booking was right. The forward projection and the strategy report go on reading the
-  real readings alone, whatever the switch.
+  regenerates is an estimate on the low side: every entry leaves out the part of a period before it
+  ("What regenerated" above), and the next reading may be above it though every booking was right. The
+  forward projection and the strategy report go on reading the real readings alone, whatever the
+  switch.
 - **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
   the book holds only what was booked, never an amount or a bound the package declared. Nothing of
   the book's path changes a run's terminal, its records or its readings: a write it cannot make
@@ -962,14 +989,17 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   each walked forward from the row's `as_of` through each change at its frame's instant to the
   reading's frame. On each stretch a value below `C` regenerates, up to `C` and no further, and a
   value at or above `C` does not; then the change is added, which `C` never holds back. The lower
-  bound starts at `V` (nothing regenerated before `as_of`) and counts each stretch's whole periods.
-  The upper bound starts at `V` with the most that could have regenerated between the row's base
-  and `as_of` (its periods rounded up) and one period more, not held to `C` (the row holds only
-  sums, and a gain may have taken the value past `C` after it regenerated), and counts each
-  stretch's periods rounded up. The rule and the capacity are read from the catalog in force at
-  the run's end, the capacity as an evaluation reads it (the number the catalog writes, or its
-  capacity fact with its offset). When pools that regenerate and pools that do not both read the
-  key, the regenerating pools' rule is the key's.
+  bound starts at `V` and counts each stretch's whole periods, none before the capacity's fact has held
+  `C` ("What regenerated" above). The upper bound starts at `V` less the
+  row's `regenerated` (Workflow #522 BOOK-B4b-2: what was booked of regeneration is not counted twice),
+  with the most that could have regenerated between the row's base and `as_of` (its periods rounded up)
+  and one period more, not held to `C` (the row holds only sums, and a gain may have taken the value
+  past `C` after it regenerated), and counts each stretch's periods rounded up. When in its run a change
+  happened is known only as after the run began and by its confirmation, so the lower bound regenerates
+  as if the run's gains had come, and the upper as if its losses had, when it began. The rule and the
+  capacity are read from the catalog in force at the run's end, the capacity as an evaluation reads it
+  (the number the catalog writes, or its capacity fact with its offset). When pools that regenerate and
+  pools that do not both read the key, the regenerating pools' rule is the key's.
 - **Not compared.** A key that pools of different rules regenerate; one that a pool of a server's
   or a game's scope regenerates, which counts as wider than the instance whichever instances it
   covers; and, silently (no warning: none of them is a failure), every key while no catalog is in
@@ -1002,11 +1032,19 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   on the row and from the reading's own (from every content of the key when who booked on the row is
   not known). It is kept in memory alone: a start knows none, a package whose content changed is
   another content, and a write of the book the store refused proves nothing and still takes back.
-  Nothing reads it: no evaluation, admission or view differs by it. A regenerating key matches
-  anywhere in its range, so a match of it shows less the wider the range is. The content of a chain's
+  Nothing reads it: no evaluation, admission or view differs by it. The content of a chain's
   head that only handed the key on ("In a chain" above) books nothing and is not among those proved:
   before a Runtime marks a row as covering the runs before it ([scheduling/README.md](scheduling/README.md),
   "Pool lines", *A run its row covers*), that content must be proved with the others.
+
+  A regenerating key (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12, G)
+  matches anywhere in its range, so a match proves a content only where the range is narrower than the
+  smallest change that content booked on the row, the reading's own run's changes included: there one
+  change booked too few or too many would have been a drift. Where it is not, the match counts as no
+  comparison: it proves nothing and takes nothing back. Where the capacity held a regeneration back, the
+  bounds lie close only because the key is full, whatever was spent before, so the width then counted
+  is all that may have regenerated since on top of the row's value. A reading outside its range is a
+  drift however wide the range is.
 - **Nothing of the run changes.** The readings are published, and the run's terminal, receipt and
   other records written, exactly as without a book: the comparison is planned in the book's write
   before the terminal, its warning written after it. What goes wrong on its path (a lock, a catalog
@@ -1019,7 +1057,8 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   force. The catalog is read only for a run whose first record of such a key is a reading, and the
   clock only for such a key's capacity read from its fact or for a key a reset of the catalog
   names. Workflow #522 BOOK-B4a-3: a run that books or adjusts a key reads the catalog's resets for it
-  once too ("Stopping" above), the clock only for a key one of them names.
+  once too ("Stopping" above), the clock only for a key one of them names. BOOK-B4b-2: and the rule its
+  pools regenerate by ("What regenerated" above), the clock only for a capacity read from its fact.
 
 ## Scheduling connection
 

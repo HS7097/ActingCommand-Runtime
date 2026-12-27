@@ -224,7 +224,8 @@ pub struct ResourceBookRow {
     /// When that reading was observed.
     pub base_observed_at_unix_ms: u64,
     /// Workflow #522 BOOK-B4b-1: what the key regenerated since that reading, as far as it was
-    /// booked, 0 or more. No writer books any yet.
+    /// booked, 0 or more: the whole periods between two bookings (BOOK-B4b-2), 0 for a key that does
+    /// not regenerate by one rule of the instance's own.
     pub regenerated: i64,
     /// The sum of the gains booked on the base, 0 or more.
     pub gains: i64,

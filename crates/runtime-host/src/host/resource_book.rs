@@ -111,6 +111,12 @@
 //! hands on is read at its end, before the gate ([`HostShared::handed_on_keys`]), from memory alone:
 //! the catalog in force and what each step's package books, as the policy host's table of the bound
 //! packages read it. What cannot be told that way is as before: the run stops the key's row.
+//!
+//! Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, question 6): a run that books or
+//! adjusts a key books what the key regenerated since its row was last set too. The rule is the one its
+//! readings are compared by, read with it before the gate ([`HostShared::book_rules`]), and the run's
+//! begin is its activity's; `crate::resource_booking` counts by them. A key of no such rule books its
+//! changes alone.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
@@ -575,8 +581,9 @@ pub(super) struct RunBookNotes {
 }
 
 /// How the readings of one run's end are compared ([`HostShared::book_rules`]), read in one hold of
-/// the policy lock: each key's rule (Workflow #522 BOOK-B3), and (BOOK-B4a-1) when a timeline reset
-/// last cleared it by its reading's frame, for a key one did.
+/// the policy lock: each key's rule (Workflow #522 BOOK-B3; BOOK-B4b-2: and that of each key the run
+/// books or adjusts which regenerates), and (BOOK-B4a-1) when a timeline reset last cleared it by its
+/// reading's frame, for a key one did.
 #[derive(Debug, Default)]
 struct ReadingRules {
     rules: BTreeMap<String, BookRule>,
@@ -935,6 +942,9 @@ impl HostShared {
     /// cannot be read compares none of them. Workflow #522 BOOK-B4b, the chain's head: with the keys the
     /// run only hands on to the steps after it ([`Self::handed_on_keys`]); a run that hands one on goes
     /// on as one that books does, on an instance that holds no book too, since it may open a row.
+    /// Workflow #522 BOOK-B4b-2: and how each key the run books or adjusts regenerates, with when the
+    /// run began; what cannot be read books no regeneration. A key it only hands on needs no such rule:
+    /// nothing is booked on its row.
     /// Nothing fails here: what could not be read is told once and books nothing.
     pub(super) fn run_book_before_gate(
         &self,
@@ -995,8 +1005,10 @@ impl HostShared {
                 }
             }
         }
-        if !trails.readings.is_empty() {
-            match self.book_rules(&alias, &trails.readings) {
+        // Workflow #522 BOOK-B4b-2: a run that books or adjusts a key books what it regenerated too.
+        let changes_keys = !notes.booking.bookings.is_empty() || !notes.booking.adjusts.is_empty();
+        if !trails.readings.is_empty() || changes_keys {
+            match self.book_rules(&alias, &trails.readings, &notes.booking) {
                 Ok(read) => {
                     notes.booking.rules = read.rules;
                     notes.booking.resets = read.resets;
@@ -1021,9 +1033,13 @@ impl HostShared {
                 }
             }
         }
-        if !notes.booking.bookings.is_empty() || !notes.booking.hands_on.is_empty() {
+        // A run that hands a key on may open its row, so it needs the instants a reading opens one after.
+        if changes_keys || !notes.booking.hands_on.is_empty() {
             let start_unix_ms = self.instance_facts_loaded_at_unix_ms.max(since_unix_ms);
             let quiet = self.instance_activities.quiet_of(instance_id, request_id);
+            if let Ok(Some(quiet)) = &quiet {
+                notes.booking.began_unix_ms = quiet.began_unix_ms;
+            }
             let taken_over = lock(&self.scheduling_pause, ResourceBookLocation::BookRun)
                 .map(|table| table.holds_instance(&alias));
             let (quiet_since_unix_ms, own_quiet_since_unix_ms) = match (quiet, taken_over) {
@@ -1199,12 +1215,15 @@ impl HostShared {
     /// of 12-26, ruling 6): with each key's rule, when a timeline reset of that catalog last cleared
     /// the key on the instance, at or before the reading's frame, as an evaluation judges a reset
     /// (`actingcommand_policy::latest_fact_reset`, the instance's server and game those the policy
-    /// names it by); the clock is read only for a key a reset of the catalog names. A catalog or a
-    /// clock that cannot be read fails the whole, and nothing is compared.
+    /// names it by); the clock is read only for a key a reset of the catalog names. Workflow #522
+    /// BOOK-B4b-2: with the same rule of each other key the run `booking` books or adjusts, where one
+    /// regenerates it, for what its row books of that. A catalog or a clock that cannot be read fails
+    /// the whole: nothing is compared, and the run books its changes alone.
     fn book_rules(
         &self,
         alias: &str,
         readings: &BTreeMap<String, BookReading>,
+        booking: &RunBooking,
     ) -> RuntimeHostResult<ReadingRules> {
         #[cfg(test)]
         self.book_use.refused_rules_for_test()?;
@@ -1242,6 +1261,21 @@ impl HostShared {
                 }
             }
             read.rules.insert(fact_key.clone(), rule);
+        }
+        let changed = booking
+            .bookings
+            .iter()
+            .map(|booking| booking.fact_key.as_str())
+            .chain(booking.adjusts.iter().map(String::as_str))
+            .filter(|fact_key| !readings.contains_key(*fact_key))
+            .collect::<BTreeSet<_>>();
+        for fact_key in changed {
+            if let KeyRegeneration::By { pool, projection } =
+                key_regeneration(pools, alias, fact_key)
+                && let Some(rule) = self.regeneration_rule(alias, pool, projection, &mut now)?
+            {
+                read.rules.insert(fact_key.to_owned(), rule);
+            }
         }
         Ok(read)
     }
@@ -1321,8 +1355,9 @@ impl HostShared {
 
     /// Workflow #522 BOOK-B3 (ruling 22): the range rule of a key the pool `pool` of the instance
     /// `alias` regenerates by `projection`, with the capacity an evaluation holds the pool to at
-    /// `now` (the Runtime clock, sampled once when a capacity is read from its fact). `None` for a
-    /// projection of no period, and for a capacity fact that gives no capacity.
+    /// `now` (the Runtime clock, sampled once when a capacity is read from its fact) and, BOOK-B4b-2,
+    /// since when that fact has held it. `None` for a projection of no period, and for a capacity fact
+    /// that gives no capacity.
     fn regeneration_rule(
         &self,
         alias: &str,
@@ -1333,28 +1368,32 @@ impl HostShared {
         let Some(per_ms) = std::num::NonZeroU64::new(projection.per_ms) else {
             return Ok(None);
         };
-        let capacity = match &pool.capacity {
-            actingcommand_policy::PoolCapacity::Constant(capacity) => Some(*capacity),
+        let (capacity, capacity_since_unix_ms) = match &pool.capacity {
+            actingcommand_policy::PoolCapacity::Constant(capacity) => (Some(*capacity), 0),
             actingcommand_policy::PoolCapacity::Fact(reference) => {
                 let time = self.book_time(now)?;
                 self.book_use.note_reconciliation_read();
-                let record = lock(&self.facts, ResourceBookLocation::BookRun)?
-                    .active_record(
+                let held = lock(&self.facts, ResourceBookLocation::BookRun)?
+                    .active_record_since(
                         &FactScope::Instance {
                             instance_id: alias.to_owned(),
                         },
                         &reference.fact_key,
                     )
-                    .cloned();
+                    .map(|(record, since_unix_ms)| (record.clone(), since_unix_ms));
                 // The coordinator's rulings of 12-20 on B3, ruling 29: as an evaluation reads it,
                 // through `actingcommand_policy::pool_capacity_with`.
-                fact_capacity(pool, record.as_ref(), time)
+                (
+                    fact_capacity(pool, held.as_ref().map(|(record, _)| record), time),
+                    held.as_ref().map_or(0, |(_, since_unix_ms)| *since_unix_ms),
+                )
             }
         };
         Ok(capacity.map(|capacity| BookRule::Regenerating {
             amount: projection.amount,
             per_ms,
             capacity,
+            capacity_since_unix_ms,
         }))
     }
 

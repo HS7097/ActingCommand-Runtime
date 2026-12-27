@@ -3325,6 +3325,94 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b"]
 
+# Workflow #522 BOOK-B4b-2 (0.12.193; the coordinator's rulings of 12-26 on B4b, question 6; contracts/resource-readings.md, "Bookings", What regenerated), the plan of a run's end on a key one rule regenerates: the whole periods since the row was last set, or since its reading on a row the run opens, are booked before each change and up to the run's end, the rest of each dropped; up to the capacity, nothing at or above it; before a spending, which stays in range; a frame stamped after the run's end counts to it; a gain past the capacity leaves what came back before the run began; an adjustment's row alike, and it is in the spendable value where an unread gain is not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p1_what_regenerated_is_booked_whole_steps_up_to_the_capacity",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, the property it merges by: in 96 worlds (12 phases of a period of 12, its periods on one beat or from each spending of a full key, one or seven a period, the key full or not at first), over a day that spends each hour what comes back in it and one of 60 uneven runs with gains past the capacity, that came or never did: at every instant between two runs what the book lets a run spend is never above what the key really holds, nor its booked value where the gains came; no row ends, underflow among the ends; each entry of the hourly day leaves out one period at most
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p2_no_day_of_runs_reads_above_the_truth",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (contracts/resource-readings.md, "Reconciliation"), in the same worlds and days: every true reading, at a run's end, up to sixty periods later and on the frame of each confirmation of a run that reads the key itself, lies in its range; with one spend of the run not counted the reading drifts below it wherever the range is narrower than that spend, which happens in every world where one is regenerated a period
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p3_the_range_holds_every_true_reading_and_not_one_turn_less",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2: a key no one rule of the instance's own regenerates, and one that does not regenerate, books its changes alone as before: nothing regenerated, and the hourly day's row ends underflow at its seventh run from 60 and its fourteenth from 130
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p4_a_key_of_no_one_rule_books_as_before",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G; contracts/resource-readings.md, "Reconciliation", Proved): a match proves a package content only where the range is narrower than the smallest change it booked on the row, the reading's own run's too; in a wider one it proves nothing and takes nothing back, and so where the capacity held the key at full since; a spending booked at a third of what it was drifts in a narrow range and takes its content's proof back, no other's
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p5_a_match_in_a_range_wider_than_a_change_does_not_prove_it",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (contracts/resource-readings.md, "Bookings", What regenerated): a capacity raised since the row was last set, nothing refilled with it, books nothing of the time before its fact held it: one period where the whole gap up to the raised capacity would be twenty; and in the 96 worlds, the capacity raised right after a run, between two or within one, read before its spending is confirmed or after: the booked value is never above what the key really holds at a run's end or in the three periods after it, and a true reading as a run begins lies in its range
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p6_a_raised_capacity_lets_nothing_back_that_the_smaller_one_held",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (contracts/resource-readings.md, "Reconciliation", A regenerating key): the range of a reading of a row that booked 8 of regeneration counts them once, 51 to 55 and 4 wide; a reading that holds one gain of 10 more than was booked, or one spending of 10, drifts by how far, and the gain would lie in a range that counted the 8 again
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p7_what_the_row_booked_of_regeneration_is_counted_once_in_the_range",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: direct runs of a package that gains a key without reading it book what its pool regenerated by the catalog in force (two periods, one, the four up to the capacity with the gain on top of them, as they ended before the run began, and none above it); with a second pool of another rule on the key the gains alone; no underflow, no unwritten book; and what the evaluator then reads of the row, through the view of the pools asked for the book: what it holds right after a run, and as the next begins the whole periods since it was last set on top, what the row booked before not counted again; no amount past the constant capacity
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_e1_a_run_books_what_its_pool_regenerated",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: a package's bookings of a regenerating key are proved by a reading that matches in a narrow range; four runs that each leave out most of a period widen it past what they gain, and the reading that matches then drifts nothing and proves nothing; the next, booked and read at once, proves theirs
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_e2_a_reading_proves_a_package_only_in_a_narrow_range",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock, the pool's capacity read from a fact: a run after the fact read a larger capacity books the one period since that reading and not the three since the run before; read again at the same value, the capacity holds nothing back, and the next run books the period since the last run
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_e3_a_read_capacity_counts_since_its_fact_has_held_it",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b and BOOK-B4b-2 together (contracts/resource-readings.md, "Bookings", What regenerated and In a chain), the plan of a run's end: on a row the head of a chain opened, on which nothing is booked, the step after it books what the key regenerated since the reading, once: the very row the step would have opened itself, a spending the reading alone could not pay for no underflow; and in the 96 worlds, the head ending a moment, three periods or ninety after the reading, the capacity raised then or not: a true reading before the step and at its end lies in its range, what the book holds is never above what the key really holds from the step's end on, and at most two periods are left out where the capacity stood
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p8_a_row_a_chain_s_head_opened_regenerates_since_its_reading",
+]
+incident = ["#522 BOOK-B4b-2"]
+
 # Workflow #522 BOOK-B5-1 (runtime-client 39; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The pools of an application"): PoolView without with_book, ResourceTargetView and GoalView answer the same, member for member, with the switch on and a row in force as with it off, the pools' view with the members of before and the record's amount, and read no book; with with_book the same view is answered with book_in_use and the row's book beside
 [[gate]]
 coverage = "Y"

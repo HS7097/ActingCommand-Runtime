@@ -9,6 +9,11 @@
 //!   expected of it held a change of its run. A run that counted and booked no change proves nothing,
 //!   and a reading that was not compared proves nothing either: only a match is told here
 //!   ([`RunProof`]).
+//! - **Too wide to prove** (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12,
+//!   G). A key that regenerates matches anywhere in a range. A match proves a content only where the
+//!   range is narrower than the smallest change that content booked on the row, so that one booked too
+//!   few or too many would have shown; otherwise it is as if nothing had been compared: it proves
+//!   nothing and takes nothing back. A key that does not regenerate has a range of one value.
 //! - **Taken back.** A reading drifted from the row: every content that booked on it, and the
 //!   reading's own, is proved no more; every content of the key when which ones booked on the row is
 //!   not known.
@@ -49,9 +54,20 @@ struct KeyProofs {
 struct RowContents {
     /// The first run that booked on it, which names it.
     first_run: Option<String>,
-    /// Each content, and whether it booked a change; `None` stands for one that is not known (its
-    /// preparation measured none, or it booked before this memory began), which is never proved.
-    contents: BTreeMap<Option<String>, bool>,
+    /// Each content, and the smallest change it booked, `None` for one that booked none; no content
+    /// (`None`) stands for one that is not known (its preparation measured none, or it booked before
+    /// this memory began), which is never proved.
+    contents: BTreeMap<Option<String>, Option<u64>>,
+}
+
+/// Notes that `content` booked a change of `least` at its smallest, if any, among `contents`.
+fn note_least(
+    contents: &mut BTreeMap<Option<String>, Option<u64>>,
+    content: Option<String>,
+    least: Option<u64>,
+) {
+    let noted = contents.entry(content).or_default();
+    *noted = noted.iter().copied().chain(least).min();
 }
 
 impl BookProofs {
@@ -113,16 +129,17 @@ impl KeyProofs {
             .as_ref()
             .filter(|row| row.first_run == compared.first_run);
         match compared.found {
-            Compared::Matched { own } => {
-                self.proved.extend(
-                    row.into_iter()
-                        .flat_map(|row| &row.contents)
-                        .filter(|(_, changed)| **changed)
-                        .filter_map(|(content, _)| content.clone()),
-                );
-                if own {
-                    self.proved.extend(content.map(str::to_owned));
+            Compared::Matched { width, own } => {
+                let mut contents = row.map(|row| row.contents.clone()).unwrap_or_default();
+                if own.is_some() {
+                    note_least(&mut contents, content.map(str::to_owned), own);
                 }
+                self.proved.extend(
+                    contents
+                        .into_iter()
+                        .filter(|(_, least)| least.is_some_and(|least| width < least))
+                        .filter_map(|(content, _)| content),
+                );
             }
             Compared::Drifted => {
                 match row {
@@ -148,13 +165,13 @@ impl KeyProofs {
             .as_mut()
             .filter(|row| !booked.opened && row.first_run == booked.first_run)
         {
-            *row.contents.entry(content).or_default() |= booked.changed;
+            note_least(&mut row.contents, content, booked.least);
             return;
         }
-        let mut contents = BTreeMap::from([(content, booked.changed)]);
+        let mut contents = BTreeMap::from([(content, booked.least)]);
         if !booked.opened {
             // Runs this memory did not see booked on the row before.
-            contents.insert(None, true);
+            contents.insert(None, None);
         }
         self.row = Some(RowContents {
             first_run: booked.first_run.clone(),
