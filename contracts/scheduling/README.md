@@ -2804,7 +2804,7 @@ that hold ended.
     with `pool_line_hold` `capped_not_head`, `capped_cap_unknown` or (Workflow #522 BOOK-B4a-3)
     `goal_pool_book_stopped`, and with `capped_not_dispatchable` when its `gate_code` is itself held.
   - Never held: the closed disk capacity gate (`capacity_admission_refused`, since 0.12.198: one
-    cause for every pair, which the capacity samples record once); what a person, the
+    cause for every pair, told once as the error `capacity_gate_closed`); what a person, the
     configuration or the values said (the control gates, a
     suspension, a blackout and its quiet, the day boundary, a closed package, a remedy stopped for
     a person, a spent budget, a closed activity window, a paused pair (told once instead,

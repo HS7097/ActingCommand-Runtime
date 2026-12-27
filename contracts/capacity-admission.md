@@ -108,13 +108,23 @@ again at the next check. Neither is new in 0.12.198.
 The sample that closes the gate and the one that opens it are each one `perf.summary`,
 recorded at once and waking the policy driver, so the next evaluation after the opening
 dispatches as usual; while the gate stays closed the summaries of the interval go on as ever.
-None of them is an error: a `perf.summary` is of severity info whatever its volumes hold, and
-the pressure's start (`perf.pressure_started`, once below `soft_bytes`) a warning. The
+A `perf.summary` is of severity info whatever its volumes hold, and the pressure's start
+(`perf.pressure_started`, once below `soft_bytes`) a warning, so the closing says itself what
+it is: one `runtime.failed` with system links whose outcome is the error
+`capacity_gate_closed` (`capacity_purposes`, what the volume is used for; `free_bytes`;
+`limit_bytes`, the hard line; `count`, how many volumes close it), and before it the line
+`ERROR actingd: capacity_gate_closed …` of the daemon's log. The opening is one of the info
+`capacity_gate_opened` (`elapsed_ms`, how long it was closed; `limit_bytes`), told the same
+way. Each is told once: with changed thresholds before their request is answered, otherwise
+at the performance tick that finds it or the next one. Nothing repeats it while the gate
+stays closed; only a volume that cannot be read has the monitor's own records of its failed
+samples beside it (below). A start begins with an open gate: one whose thresholds in effect
+close it says so once more, and `elapsed_ms` counts from there; one that the file's pair
+refuses does not run and says that instead. The
 evaluation judges neither the sample's age nor its volumes' bindings; the admission does, by
 the rules above, and still refuses a dispatch that the closing met between its evaluation and
-its admission. What a client asks for is
-answered as before: a run, a lease or a capture is refused `capacity_admission_refused` at
-once, with its records.
+its admission. What a client asks for is answered as before: a run, a lease or a capture is
+refused `capacity_admission_refused` at once, with its records.
 
 The performance owner records first sampling failure, escalation on the third
 consecutive failure, and recovery through existing monitor events. Low-space

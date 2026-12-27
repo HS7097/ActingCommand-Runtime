@@ -145,6 +145,7 @@ impl HostShared {
             stop_sampling,
         } = tick;
         self.record_performance_events(&events)?;
+        self.record_capacity_gate()?;
         self.record_slow_signals(slow_records)?;
         self.reconcile_tick_control(observed_at_unix_ms, control_observation, pipeline)?;
         Ok(stop_sampling)
@@ -257,6 +258,41 @@ impl HostShared {
     /// recorded.
     pub(super) fn capacity_gate_closed(&self) -> RuntimeHostResult<bool> {
         lock(&self.performance, HostLocation::AdmitCapacity)?.capacity_gate_closed()
+    }
+
+    /// Since 0.12.198 (`contracts/capacity-admission.md`, "While the gate is closed"): records each
+    /// closing and opening of the disk capacity gate the samples found since the last call, in order:
+    /// first to the daemon's log, then as one `runtime.failed` with system links whose outcome is
+    /// `capacity_gate_closed` (error) or `capacity_gate_opened` (info), which gives the record its
+    /// severity. Nothing while the gate stays as it is. Called without the performance lock: at the
+    /// start's last sample, with changed thresholds before their request is answered, and at every
+    /// performance tick, so a change an admission's own sample found is recorded within a period.
+    pub(super) fn record_capacity_gate(&self) -> RuntimeHostResult<()> {
+        let at = HostLocation::SamplePerformance;
+        let changes = lock(&self.performance, at)?.take_capacity_gate_changes();
+        for outcome in changes {
+            self.fatal.report_warning(&outcome);
+            self.append_event_raw(
+                EventSeverity::from_category(outcome.category()),
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+                self.events.system_links()?,
+                RuntimePayloadDraft::failed(
+                    DiagnosticCode::RuntimeDiagnostic,
+                    EffectDisposition::NotPerformed,
+                    outcome,
+                    DiagnosticDetailDraft::new(
+                        "performance_monitor",
+                        at,
+                        "runtime_host",
+                        at.as_str(),
+                    ),
+                    AuditInput::new(),
+                ),
+            )?;
+        }
+        Ok(())
     }
 
     /// #411 A34: the Artifact admission's re-sample of a stale fact. It holds the host weakly

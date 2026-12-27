@@ -304,6 +304,13 @@ pub(super) struct CapacityMonitor {
     pub(super) recorded: Option<PerformanceCapacitySample>,
     /// Workflow #383 AO-7: each record this monitor commits raises its policy driver wake here.
     policy_wakes: Arc<PolicyWakeSignal>,
+    /// Since 0.12.198 (`contracts/capacity-admission.md`, "While the gate is closed"): when, on the
+    /// Runtime's monotonic clock, the gate closed; `None` while it is open. A start begins with an
+    /// open gate, so one that finds it closed says so again.
+    closed_since_monotonic_ms: Option<u64>,
+    /// Since 0.12.198: the closings and openings of the gate the host has not recorded yet, in
+    /// order ([`PerformanceMonitor::take_capacity_gate_changes`]).
+    gate_changes: Vec<Outcome>,
 }
 
 impl PerformanceMonitor {
@@ -353,6 +360,8 @@ impl PerformanceMonitor {
             pressure: None,
             recorded: None,
             policy_wakes: config.policy_wakes,
+            closed_since_monotonic_ms: None,
+            gate_changes: Vec::new(),
         });
         monitor.sample_and_record_capacity(ledger, events)?;
         artifacts
@@ -432,6 +441,17 @@ impl PerformanceMonitor {
         self.capacity
             .as_ref()
             .map_or(Ok(false), |capacity| capacity.projection.closed())
+    }
+
+    /// Since 0.12.198: the closings (`capacity_gate_closed`) and openings (`capacity_gate_opened`)
+    /// of the gate the samples found since the last call, in order, for the host to record
+    /// (`HostShared::record_capacity_gate`): one for each change, none while the gate stays as it
+    /// is.
+    pub(crate) fn take_capacity_gate_changes(&mut self) -> Vec<Outcome> {
+        self.capacity
+            .as_mut()
+            .map(|capacity| std::mem::take(&mut capacity.gate_changes))
+            .unwrap_or_default()
     }
 
     pub(crate) fn admit_capacity(
@@ -627,6 +647,7 @@ impl PerformanceMonitor {
                     return Err(error);
                 }
                 let rejected = rejected_event_outcome(&error, EventType::PerformanceSummary);
+                capacity.note_gate(Err(&rejected), now);
                 return self.degrade_for_rejected_summary(
                     now.unix_ms,
                     rejected,
@@ -643,6 +664,7 @@ impl PerformanceMonitor {
         capacity.recorded = Some(sample.clone());
         self.last_summary_unix_ms = Some(now.unix_ms);
         capacity.record_transitions(&sample, now, ledger, events)?;
+        capacity.note_gate(Ok(&sample), now);
         if self.config.is_some() {
             for summary in &tick.events {
                 self.record_event_reference(summary, *event.event_id())?;
@@ -702,12 +724,52 @@ pub(super) fn disk_gate_changed(
 /// for by the sample itself, its age and its volumes' bindings aside. Two samples that differ in it
 /// differ in a volume or its state, so [`disk_gate_changed`] tells them apart too.
 pub(super) fn gate_closed(sample: &PerformanceCapacitySample) -> bool {
-    sample.volumes.iter().any(|volume| {
-        matches!(
-            volume.state,
-            CapacityState::HardPressure | CapacityState::Unknown
-        )
-    })
+    sample.volumes.iter().any(closes_gate)
+}
+
+/// Whether `volume` alone closes the gate.
+fn closes_gate(volume: &CapacityVolumeSample) -> bool {
+    matches!(
+        volume.state,
+        CapacityState::HardPressure | CapacityState::Unknown
+    )
+}
+
+/// Since 0.12.198: `capacity_gate_closed` for the sample `seen` that closes the gate: the hard line
+/// `hard_bytes` (`limit_bytes`), what the volume that closes it is used for (`capacity_purposes`: of
+/// several, the one with the least free space, before one whose free space is unknown), its free
+/// bytes and how many volumes close it. One whose free space is unknown is caused by
+/// `capacity_sample_unavailable`, and a sample the ledger's contract refused, which leaves no volume
+/// to name, by that refusal.
+fn gate_closed_outcome(
+    hard_bytes: u64,
+    seen: Result<&PerformanceCapacitySample, &Outcome>,
+) -> Outcome {
+    let outcome = Outcome::new(HostCode::CapacityGateClosed)
+        .operation(HostLocation::SamplePerformance)
+        .limit_bytes(hard_bytes);
+    let sample = match seen {
+        Ok(sample) => sample,
+        Err(refused) => return outcome.caused_by(refused.clone()),
+    };
+    let closing = sample
+        .volumes
+        .iter()
+        .filter(|volume| closes_gate(volume))
+        .collect::<Vec<_>>();
+    let Some(volume) = closing
+        .iter()
+        .min_by_key(|volume| (volume.available_bytes.is_none(), volume.available_bytes))
+    else {
+        return outcome;
+    };
+    let outcome = outcome
+        .capacity_purposes(volume.purposes.iter().copied())
+        .count(closing.len());
+    match volume.available_bytes {
+        Some(free) => outcome.free_bytes(free),
+        None => outcome.caused_by(Outcome::new(HostCode::CapacitySampleUnavailable)),
+    }
 }
 
 /// A volume (identity plus purposes) whose state (sufficient, soft or hard pressure, unknown)
@@ -756,6 +818,38 @@ pub(super) fn material_change(
 }
 
 impl CapacityMonitor {
+    /// Since 0.12.198: keeps the change of the gate that the sample `seen` at `now` makes, if it
+    /// makes one, for the host to record: its closing, or its opening with how long it was closed
+    /// (`elapsed_ms`). `Err` is a sample the ledger's contract refused, which leaves no committed
+    /// sample and so a closed gate.
+    fn note_gate(
+        &mut self,
+        seen: Result<&PerformanceCapacitySample, &Outcome>,
+        now: RuntimeClockSample,
+    ) {
+        let closed = match seen {
+            Ok(sample) => gate_closed(sample),
+            Err(_) => true,
+        };
+        match (self.closed_since_monotonic_ms, closed) {
+            (None, true) => {
+                self.closed_since_monotonic_ms = Some(now.monotonic_ms);
+                self.gate_changes
+                    .push(gate_closed_outcome(self.thresholds.hard_bytes, seen));
+            }
+            (Some(since), false) => {
+                self.closed_since_monotonic_ms = None;
+                self.gate_changes.push(
+                    Outcome::new(HostCode::CapacityGateOpened)
+                        .operation(HostLocation::SamplePerformance)
+                        .elapsed_ms(now.monotonic_ms.saturating_sub(since))
+                        .limit_bytes(self.thresholds.hard_bytes),
+                );
+            }
+            (None, false) | (Some(_), true) => {}
+        }
+    }
+
     fn record_transitions(
         &mut self,
         sample: &PerformanceCapacitySample,

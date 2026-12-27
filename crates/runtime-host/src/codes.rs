@@ -685,6 +685,15 @@ actingcommand_contract::outcome_codes! {
         BackupProjectionMismatch => "backup_projection_mismatch": error / none,
         C4ClientSourceUnsupported => "c4_client_source_unsupported": error / none,
         CandidateRequiresExplicitDisposition => "candidate_requires_explicit_disposition": error / none,
+        /// Error (since 0.12.198; `contracts/capacity-admission.md`, "While the gate is closed").
+        /// The disk capacity gate closed: a volume's free space is below the hard line or cannot be
+        /// read, and no new work is let in until it opens (keys `limit_bytes`, the hard line,
+        /// `capacity_purposes`, `free_bytes`, `count`). Once for each closing, and once by a start
+        /// that finds it closed.
+        CapacityGateClosed => "capacity_gate_closed": error / none,
+        /// Info (since 0.12.198). The gate opened again (keys `elapsed_ms`, how long it was closed,
+        /// and `limit_bytes`, the hard line). Once for each opening.
+        CapacityGateOpened => "capacity_gate_opened": info / none,
         CapacityInstallationPathFailed => "capacity_installation_path_failed": error / none,
         CapacityProjectionPoisoned => "capacity_projection_poisoned": error / none,
         CapacityRecordedFactMissing => "capacity_recorded_fact_missing": error / none,
