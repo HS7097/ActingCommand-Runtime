@@ -4156,12 +4156,13 @@ tests = [
 ]
 incident = ["External runners L1"]
 
-# External runners E3 (since 0.12.191; contracts/install-cli.md, "Changing one external runner"), which file --config may name, as the real actinglab finds it out where it and the MCP server enter the rescue module. Placed as tools\actinglab.exe of a made-up root it changes a candidate while the root has no configuration yet; the root's own is refused unusable by its path, in another case, by a relative path and through a junction; once that file holds what the root cannot be located by, it and any other file are refused with that failure as the cause, each file as it was. Run outside any root it refuses a root's configuration owner_lock_held while the owner lock of the state root it names is held, takes the same content outside the root meanwhile, and that file once the lock is free
+# External runners E3 (since 0.12.191; contracts/install-cli.md, "Changing one external runner"), which file --config may name, as the real actinglab finds it out where it and the MCP server enter the rescue module. Placed as tools\actinglab.exe of a made-up root it changes a candidate while the root has no configuration yet; the root's own is refused unusable by its path, in another case, by a relative path and through a junction; once that file holds what the root cannot be located by, it and any other file are refused with that failure as the cause, each file as it was. Run outside any root it refuses a root's configuration owner_lock_held while the owner lock of the state root it names is held, takes the same content outside the root meanwhile, and that file once the lock is free. Since 0.12.195, with the lock held and from the root's own program as from one outside any, a copy in the root's folder is planned with nothing written and then changed, the root's own file as it was; the root's own file under another name, no file of its own name there, is refused owner_lock_held, planned or not
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-actinglab::external_runner_candidate::a_roots_own_configuration_is_no_candidate_nor_is_any_file_while_it_cannot_be_told",
     "actingcommand-actinglab::external_runner_candidate::a_file_beside_a_runtime_that_runs_is_no_candidate_from_outside_its_root_either",
+    "actingcommand-actinglab::external_runner_candidate::a_copy_beside_the_file_a_runtime_runs_on_is_a_candidate_and_one_that_may_be_that_file_is_none",
 ]
 incident = ["External runners E3"]
 

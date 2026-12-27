@@ -2843,9 +2843,13 @@ The rescue face:
     candidate (`--config`, `unusable`), and while which file that is cannot be told (the root's
     selection or configuration does not read) no file is one, that failure the cause; a root that has
     no configuration yet has none of its own. Another root's configuration the program knows only by
-    what is beside it: a file below the folder of an install root is refused `owner_lock_held` while
+    where it is: the `actingd.config.json` of an install root is refused `owner_lock_held` while
     the owner lock of the state root it names is held (`processes_unreadable` when that cannot be
-    read). The configuration of a root whose Runtime is stopped is not told from a candidate there:
+    read), `--plan` too. Since 0.12.195 that is the one file refused so, and any other file in that
+    folder, the program's own root's too, is a copy and a candidate while the Runtime runs, for a plan
+    and a change alike. Only where the root does not say which file its Runtime uses is every file
+    below it refused as before: a root without that file, and one with an install selection. The
+    configuration of a root whose Runtime is stopped is not told from a candidate there:
     use that root's own program without the option.
 - **`state-root claim [--new-identity]`** (Workflow #453 S12, since 0.12.60; register §1.368;
   [state-root-installation.md](state-root-installation.md), "Handing a state root over"; the
