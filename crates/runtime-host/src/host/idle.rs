@@ -3816,7 +3816,7 @@ impl HostShared {
             let always_on = view.may_stop_always_on(config.action);
             let cause = if always_on {
                 ReliefCause::AlwaysOn
-            } else if blocked.contains_key(&alias) {
+            } else if blocked.get(&alias).is_some() {
                 ReliefCause::EntryBlocked
             } else {
                 ReliefCause::Idle
