@@ -250,6 +250,13 @@ pub use task_pause_lift::*;
 // `RealtimeControl` with the answer member `RealtimeControlAnswer.run_out` (`realtime.rs`), which no
 // client of 43 sends or gets (every other action and its answer are byte for byte those of 43); `min`
 // stays 18, declared [18, 44].
+// Revision 45 (four reads of a client, since 0.12.198): the request member `DisplayRuleView.frame_id`
+// with the answer member `frame_rotation` (`display_rule.rs`), and the request member
+// `ScheduleExplanation.with_paused_tasks` with the answer member `paused_tasks`
+// (`schedule_explanation.rs`), which only a request that asks sends and gets (one without them is byte
+// for byte that of 44, its answer too); the member `until_unix_ms` of a live view's status, there since
+// 34, has a value under `following_work` too; and a live view's slot names its run and its frame in
+// bytes that were zero (`contracts/live-view-surface.md`); `min` stays 18, declared [18, 45].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -8111,6 +8118,11 @@ mod gate_fact_prefix;
 // `ledger_check` (`runtime-client` 43).
 #[cfg(test)]
 mod gate_ledger_check;
+
+// Since 0.12.198: the request members `DisplayRuleView.frame_id` and
+// `ScheduleExplanation.with_paused_tasks` and their answers' members (`runtime-client` 45).
+#[cfg(test)]
+mod gate_client_reads_45;
 
 // PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).

@@ -1292,6 +1292,16 @@ tests = [
 ]
 incident = ["Realtime hand-over"]
 
+# Four reads of a client, the contract's half (since 0.12.198; runtime-client 45; contracts/component-interfaces.md, the row of revision 45), no Runtime and no clock: a ScheduleExplanation without with_paused_tasks and a DisplayRuleView without frame_id are the text of revision 44, each with its member reads back, and a rotation stated beside a frame_id is refused (k1); a reader of 44, which refuses unknown members, reads the answers to requests that did not ask and not the ones with paused_tasks or frame_rotation, and an entry of a live view under following_work with until_unix_ms holds together (k2); the paused tasks are in order by application and task, each pair once, at most 256, tasks_total greater than the rows only where the bound cut them (k3). Adapted: the ScheduleExplanation requests and answers of schedule_explanation.rs say no paused tasks
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_client_reads_45::client_reads_k1_a_request_that_does_not_ask_is_revision_44s_and_one_that_does_reads_back",
+    "actingcommand-contract::lib::runtime::gate_client_reads_45::client_reads_k2_a_reader_of_44_takes_every_answer_it_did_not_ask_more_of",
+    "actingcommand-contract::lib::runtime::gate_client_reads_45::client_reads_k3_the_paused_tasks_are_in_order_and_cut_by_their_bound_alone",
+]
+incident = ["client reads 45"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"
