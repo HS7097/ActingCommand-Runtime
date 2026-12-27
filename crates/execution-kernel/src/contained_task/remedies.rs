@@ -220,6 +220,12 @@ pub struct RemedyDeclarations {
     /// it books it (`direction`), each pair once, in declaration order; empty for a package that books
     /// nothing. The host reads them of the steps after a chain's head at the end of the head's run.
     pub booked_fact_keys: Vec<(String, ResourceAdjustmentDirection)>,
+    /// External runners R3 (`contracts/scheduling-blackout.md`, "Order of the deferrals", position
+    /// 5b): the kinds of external runner its external steps name (`operations[].external.runner`),
+    /// each once, in operation order, as [`PreparedContainedTask::external_steps`] gives them of a
+    /// prepared package; empty for a package without an external step. The host dispatches no task
+    /// of the package on an application none of whose runners is of such a kind.
+    pub external_runners: Vec<String>,
 }
 
 impl RemedyDeclarations {
@@ -331,6 +337,41 @@ fn booked_fact_keys(
     Ok(keys)
 }
 
+/// External runners R3: the kinds of external runner the task document `task` of a package of
+/// `control` names in its external steps, read with the kernel's own type of the member
+/// ([`super::external_step::TaskExternalEffect`]), each once, in operation order; none for a package
+/// that is no `linear_steps` package, which admits no such step. A member that does not read refuses
+/// the package, as the task's own reader refuses it at admission (`contained_task_program_invalid`);
+/// a kind outside an identifier's form is left out, since admission refuses such a package over it.
+fn external_runner_kinds(
+    control: &TaskControl,
+    task: &serde_json::Value,
+) -> Result<Vec<String>, ContainedTaskError> {
+    let mut kinds = Vec::<String>::new();
+    if control.execution_mode != super::linear::LINEAR_STEPS {
+        return Ok(kinds);
+    }
+    let operations = task
+        .get("operations")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten();
+    for declared in operations
+        .filter_map(|operation| operation.get(super::external_step::EXTERNAL_MEMBER))
+        .filter(|declared| !declared.is_null())
+    {
+        let external: super::external_step::TaskExternalEffect =
+            serde_json::from_value(declared.clone()).map_err(|_| {
+                ContainedTaskError::new(ExecutionKernelCode::ContainedTaskProgramInvalid.code())
+            })?;
+        let kind = external.runner();
+        if super::external_step::runner_valid(kind) && !kinds.iter().any(|known| known == kind) {
+            kinds.push(kind.to_owned());
+        }
+    }
+    Ok(kinds)
+}
+
 /// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
 /// done"): the keys of `declaration`'s mappings, of the entry task document `task` of a package of
 /// `control`, of a normal end (`SchedulingOutcomeMapping::normal_end`, the one reading
@@ -437,6 +478,8 @@ impl PreparedContainedTask {
             .collect();
         // Workflow #522 BOOK-B4b, the chain's head: and the keys it books, each way it books them.
         let booked_fact_keys = booked_fact_keys(bundle.operation())?;
+        // External runners R3: and the kinds of external runner its steps need.
+        let external_runners = external_runner_kinds(&control, bundle.operation())?;
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),
             package_id: control.package_id,
@@ -458,6 +501,7 @@ impl PreparedContainedTask {
             maximum_press,
             prerequisite_package_id: control.prerequisite_package_id,
             booked_fact_keys,
+            external_runners,
         })
     }
 

@@ -59,7 +59,9 @@ actingcommand_contract::outcome_codes! {
         ExternalRunnerUnavailable => "external_runner_unavailable": warning / none,
         /// Info (External runners R1, since 0.12.194). A start or check-config read an external
         /// runner whose entry names no application (key `external_runner`): it is attached to none.
-        /// Nothing is refused.
+        /// Nothing is refused. External runners R3: with `instance_id`, `task_id` and `package_id`
+        /// too, `external_runner` the kind the package names, the host's reason of a task it does
+        /// not dispatch because none of that kind is attached to the application.
         ExternalRunnerNotAttached => "external_runner_not_attached": info / none,
         /// Warning (the console's live view, S6, since 0.12.190). An entry (`alias`) of the list
         /// `config_key` (`live_view.display_stream.instances`) does nothing: no application has

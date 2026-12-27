@@ -3280,7 +3280,7 @@
     },
     "external_runner": {
       "type": "token",
-      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _), never a path or a project's name: the runner a refusal or a warning of the configuration names (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165) and the runner a linear_steps external step names (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _), never a path or a project's name: the runner a refusal or a warning of the configuration names (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165) and the runner a linear_steps external step names (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165), which since 0.12.194 is a runner's kind; on external_runner_not_attached with a task_id it is that kind too (External runners R3)."
     },
     "external_runner_file": {
       "type": "integer",

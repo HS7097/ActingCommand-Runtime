@@ -2091,8 +2091,9 @@ and its fix round 1; the production case above). On an instance whose idle actio
 sleep, awake or asleep, and under no hold of positions 1 or 2, a candidate that a later position
 of the order of the deferrals defers with no time of its own (a suspended package, a closed pack
 schedule's row with no end, Workflow #500 SV-2's value set on the application that excludes the
-task's rule (position 5a, since 0.12.81), an owed rerun's pacing, a remedy round, an availability
-denial with no
+task's rule (position 5a, since 0.12.81), an external runner its package needs that is not attached
+to the application (position 5b, since 0.12.194), an owed rerun's pacing, a remedy round, an
+availability denial with no
 release; the quiet before a blackout always names its time) counts for the idle plan as held back by a later position that
 names no time, as #484's look ahead counts it behind a hold: not due, no wake of its own
 (`PolicyHost::evaluate`, `hold_back_untimed`). "An eligible decision with no wake of its own is
@@ -2119,7 +2120,8 @@ decision whose own wake is a time that has not come (its trigger's next time, a 
 time-bound position's release) gives the idle plan no wake when a position of the list above would
 hold the candidate back once that time has come: the plan asks each of them (the package's
 suspension without its lift check, the pack schedule's row, the value set on the application or the
-rule's value the package refuses, an owed rerun's pacing, a remedy round) for the candidate as if
+rule's value the package refuses, since 0.12.194 the external runner not attached, an owed rerun's
+pacing, a remedy round) for the candidate as if
 its earlier position had let it through, through the reader the evaluation asks for an eligible
 candidate, and judges the answers as above (`PolicyHost::evaluate`, `names_no_time`,
 `hold_back_with_no_time`). It reads only what the time that has not come does not decide: not the
@@ -3299,7 +3301,11 @@ hand all the same.
     none, as every entry written before this revision is; nothing is refused over it, and a start
     (one line of its log) and check-config (a `note`) name each such runner,
     `external_runner_not_attached`. An application's side of it is read from here and kept nowhere
-    else: what an application may use is every runner that names it, none by default.
+    else: what an application may use is every runner that names it, none by default. A task whose
+    package needs a kind that none attached to its application is of is not dispatched there
+    (External runners R3, since 0.12.194): it waits with the same code, naming the application, the
+    task, the package and that kind, until one is attached
+    ([scheduling-blackout.md](scheduling-blackout.md), "Order of the deferrals", position 5b).
   - `{home}` in an argument of `args` is given to the program as `home`, as it is written there
     (without a `home` an argument stays as written). A runner with an `instance` has a `home`, and
     either its `program` lies in it or an argument holds `{home}`: the folder compared is then the
@@ -3723,7 +3729,8 @@ so the code moved here; SR-1 emits it at start and in `check-config`), `perf_con
 `agent_`), and (fix round 2, a warning) `external_runner_unavailable` (Workflow #501 S2, since
 0.12.165; domain `external_runner_`, shared with the contract; values `external_runner`,
 `external_runner_file`, `state` and, External runners R1, `keys`) and (External runners R1, info,
-since 0.12.194) `external_runner_not_attached` (value `external_runner`). The recheck's `external_runner_unknown` and
+since 0.12.194) `external_runner_not_attached` (value `external_runner`; External runners R3: with
+`instance_id`, `task_id` and `package_id` the host's reason of a task that waits for one). The recheck's `external_runner_unknown` and
 `external_runner_hash_mismatch` (same values) are the contract's shared codes, which a run's
 external step also emits ([linear-steps.md](linear-steps.md), "External steps"). Owner
 `runtime-host`:

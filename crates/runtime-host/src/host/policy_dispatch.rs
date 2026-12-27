@@ -2604,6 +2604,10 @@ impl HostShared {
         // MAINT-HOLD: `scheduling.unavailable_probe` in effect as this cycle starts, whose
         // intervals the maintenance deferral reads.
         let maintenance_probe = self.unavailable_probe_config()?;
+        // External runners R3: the external runners in effect as this cycle starts, which position
+        // 5b asks for each task whose package needs one. A change of them applied while the Runtime
+        // runs is in effect before it wakes the evaluation (`runner_change.rs`).
+        let external_runners = self.external_runners_in_effect()?;
         let rerun_stages = remedy_aliases
             .iter()
             .map(|alias| Ok(((*alias).to_owned(), self.effective_pacing_stage(alias)?)))
@@ -2702,6 +2706,7 @@ impl HostShared {
                     entry_blocked: &entry_blocked,
                     failure_paced: &failure_paced,
                     maintenance_probe,
+                    external_runners: &external_runners,
                 },
             )?;
             let returned = crate::policy_host::lap_instant();

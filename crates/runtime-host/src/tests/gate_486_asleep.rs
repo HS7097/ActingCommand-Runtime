@@ -3328,33 +3328,7 @@ fn open_incident_host_held(
     keeps_idle_state: bool,
     hold: Option<Arc<PackAdmissionHold>>,
 ) -> RuntimeHost {
-    // `gate_ord1c`'s fix round 3, as `open_host` above.
-    let moved = Arc::clone(clock);
-    *state.capture_hook.lock().expect("capture hook") = Some(Box::new(move || moved.advance(1)));
-    let startup_package = root.path().join("asleep3-startup-package.zip");
-    fs::write(&startup_package, neutral_contained_task_package(true))
-        .expect("write the startup package");
-    let startup = ContainedTaskRequest::new(startup_package.to_string_lossy().into_owned())
-        .and_then(|request| request.with_response_deadline_ms(60_000))
-        .expect("the startup package request");
-    let (read, _reads) = connectivity(Vec::new(), NetworkConnectivity::Internet);
-    let mut facts = policy_facts();
-    facts.outcomes.clear();
-    let config = config(root)
-        .with_policy_inputs(PolicyInputSnapshot::new(facts, policy_resources()))
-        .with_procedure_manifest(bound_procedures(package))
-        .with_runtime_clock(clock.clone())
-        .with_config_manifest(stop_emulator_manifest(registered))
-        .with_stuck_recovery(BTreeMap::from([(
-            ALIAS.to_owned(),
-            InstanceStuckRecovery {
-                enabled: false,
-                cooldown_secs: 600,
-            },
-        )]))
-        .with_emulator_autostart(vec![ALIAS.to_owned()])
-        .with_network_connectivity_for_test(read)
-        .with_startup_packages(BTreeMap::from([(ALIAS.to_owned(), startup)]));
+    let config = incident_config(root, registered, clock, state, package);
     let config = if keeps_idle_state {
         config
     } else {
@@ -3369,6 +3343,43 @@ fn open_incident_host_held(
         Arc::new(FakeProvider::one(ALIAS, registered, Arc::clone(state))),
     )
     .expect("start the incident's host")
+}
+
+/// The settings [`open_incident_host`]'s start has on `root`, with every idle state kept.
+fn incident_config(
+    root: &TempDir,
+    registered: InstanceId,
+    clock: &Arc<ManualRuntimeClock>,
+    state: &Arc<FakeState>,
+    package: &Path,
+) -> RuntimeHostConfig {
+    // `gate_ord1c`'s fix round 3, as `open_host` above.
+    let moved = Arc::clone(clock);
+    *state.capture_hook.lock().expect("capture hook") = Some(Box::new(move || moved.advance(1)));
+    let startup_package = root.path().join("asleep3-startup-package.zip");
+    fs::write(&startup_package, neutral_contained_task_package(true))
+        .expect("write the startup package");
+    let startup = ContainedTaskRequest::new(startup_package.to_string_lossy().into_owned())
+        .and_then(|request| request.with_response_deadline_ms(60_000))
+        .expect("the startup package request");
+    let (read, _reads) = connectivity(Vec::new(), NetworkConnectivity::Internet);
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    config(root)
+        .with_policy_inputs(PolicyInputSnapshot::new(facts, policy_resources()))
+        .with_procedure_manifest(bound_procedures(package))
+        .with_runtime_clock(clock.clone())
+        .with_config_manifest(stop_emulator_manifest(registered))
+        .with_stuck_recovery(BTreeMap::from([(
+            ALIAS.to_owned(),
+            InstanceStuckRecovery {
+                enabled: false,
+                cooldown_secs: 600,
+            },
+        )]))
+        .with_emulator_autostart(vec![ALIAS.to_owned()])
+        .with_network_connectivity_for_test(read)
+        .with_startup_packages(BTreeMap::from([(ALIAS.to_owned(), startup)]))
 }
 
 /// The replay instance's row of `host.idle_state` stopped by `stop_emulator` with no wake planned.
@@ -4912,3 +4923,7 @@ fn asleep5_h6_of_two_instances_the_asleep_one_names_no_time_and_the_working_one_
         "the working one is not one the host asks"
     );
 }
+
+// External runners R3: a task whose package needs an external runner that is not attached to the
+// instance, on this module's replay instance.
+mod external_runner;

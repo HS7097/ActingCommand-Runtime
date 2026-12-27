@@ -4254,8 +4254,9 @@ then held back; the idle check stopped it again, with no end.
   it to sleep, asleep or awake, that no hold of positions 1 or 2 holds, a candidate a later
   position of the order of the deferrals defers with no time of its own (a suspended package, a
   closed pack schedule's row with no end, since 0.12.81 a value set on the application that
-  excludes the task's rule, Workflow #500 SV-2's position 5a, an owed rerun's pacing, a remedy
-  round, an availability denial with no release) counts for the idle plan as held back with
+  excludes the task's rule, Workflow #500 SV-2's position 5a, since 0.12.194 an external runner its
+  package needs that is not attached to the application, External runners R3's position 5b, an owed
+  rerun's pacing, a remedy round, an availability denial with no release) counts for the idle plan as held back with
   no time, as behind a hold: not due, no wake of its own; "eligible with no wake is due" stays for
   a hold of the instance itself. Its decision, its reason and the not-run explanation are as
   before. Before 0.12.79 the plan counted such an eligible decision with no wake due: it woke an
@@ -4277,7 +4278,8 @@ then held back; the idle check stopped it again, with no end.
     every such position, not only the first, since one that names no time holds the candidate
     whatever a time-bound one does before it: the package's suspension (without its lift check, as
     #484's look ahead), the pack schedule's row, the value set on the application or the rule's
-    value the package refuses, an owed rerun's pacing and a remedy round. It reads nothing the time
+    value the package refuses, the external runner not attached (since 0.12.194), an owed rerun's
+    pacing and a remedy round. It reads nothing the time
     that has not come decides: no availability (the budgets, the activity window and interval, a
     backoff and a task's pause are judged on the dispatch the evaluation builds for an eligible
     candidate, and there is none), no benefit gate, no pool line, no no-progress guard. Where it

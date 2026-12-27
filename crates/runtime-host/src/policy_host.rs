@@ -785,6 +785,10 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// instance's `health.application.maintenance` count tells how long it waits from that fact's
     /// observation.
     pub(crate) maintenance_probe: actingcommand_runtime_config::UnavailableProbeConfig,
+    /// External runners R3 (`scheduling-blackout.md`, "Order of the deferrals", position 5b): the
+    /// external runners in effect as the cycle starts, each with the application it is attached to;
+    /// a task whose package needs a kind none of its application's is of waits.
+    pub(crate) external_runners: &'a actingcommand_runtime_config::ExternalRunners,
 }
 
 /// Workflow #469 H1 (register §1.397; the design's place 3): who withdrew an application's
@@ -2047,7 +2051,7 @@ pub(crate) fn latest_task_admission<'a>(
 /// defers with no time of its own while no hold of its instance defers it (`eligibility`: a
 /// suspended package, a closed pack schedule's row with no end, Workflow #500 SV-2's value set on
 /// the application that excludes the task's rule or, fix round 1, a rule's value its package
-/// refuses, an owed rerun's pacing, a remedy
+/// refuses, External runners R3's runner not attached, an owed rerun's pacing, a remedy
 /// round, a denial with no release) counts as held back by a later
 /// position that names no time (`held_ahead`, `None`), as #484's look ahead counts such a candidate
 /// behind a hold: not due, no wake of its own. Before, the plan counted an eligible decision with no
@@ -2186,6 +2190,45 @@ pub(crate) fn rule_value_deferral(
             detail: format!(
                 "the value set on the application for {variable_name} is not the one this task's \
                  rule carries"
+            ),
+        },
+        next_wake_unix_ms: None,
+    })
+}
+
+/// External runners R3 (the owner's direction of 12-27: an external program is only ever attached to
+/// a configured application; `scheduling-blackout.md`, "Order of the deferrals", position 5b): the
+/// deferral of a candidate whose task's package has an external step of a kind none of the external
+/// runners attached to the application is of, with no wake of its own. What the package's steps name
+/// is the remedy table's (`table`, [`crate::remedy::BuiltTable::external_runners`]), what the
+/// application may use the configuration's in effect (`runners`): a runner attached to another
+/// application, or to none, is not there for this one. The info `external_runner_not_attached` names
+/// the application, the task, the package and the first such kind in the order of the package's
+/// steps. Attaching one is an applied change of the configuration, which wakes the evaluation.
+/// `None` for every other candidate, the fact refresh's included, and for a package the table could
+/// not read: the run's own question about its runners is behind it. Read for the pair (`task_id` on
+/// `instance_id`), so both looks ahead of the idle plan ask it as the closure does.
+pub(crate) fn external_runner_deferral(
+    runners: &actingcommand_runtime_config::ExternalRunners,
+    table: Option<&crate::remedy::BuiltTable>,
+    task_id: &str,
+    instance_id: &str,
+) -> Option<CandidateEligibility> {
+    let (package_id, kinds) = table?.external_runners(task_id)?;
+    let kind = kinds
+        .iter()
+        .find(|kind| runners.attached(kind, instance_id).is_none())?;
+    let outcome = Outcome::new(actingcommand_runtime_config::ConfigCode::ExternalRunnerNotAttached)
+        .instance_id(instance_id)
+        .task_id(task_id)
+        .package_id(package_id)
+        .external_runner(kind.as_str());
+    Some(CandidateEligibility::Deferred {
+        reason: DecisionReason {
+            outcome,
+            detail: format!(
+                "the package {package_id} has a step for an external runner of the kind {kind}, \
+                 and none of that kind is attached to this application"
             ),
         },
         next_wake_unix_ms: None,
@@ -4974,6 +5017,7 @@ impl PolicyHost {
             entry_blocked,
             failure_paced,
             maintenance_probe,
+            external_runners,
         } = context;
         let directive = self.cadence.observe(trigger, time.unix_ms)?;
         if directive.kind == PolicyRecomputeKind::Deferred {
@@ -5184,6 +5228,15 @@ impl PolicyHost {
                 .map(crate::remedy::BuiltTable::task_packages),
             time.unix_ms,
         );
+        // External runners R3 (`scheduling-blackout.md`, "Order of the deferrals", position 5b): the
+        // deferral of a pair whose package needs an external runner of a kind none of its
+        // application's is of, by the table's reading of the package and the runners in effect. Its
+        // three readers below ask this one: the closure, the look ahead behind a hold and the look
+        // ahead before a candidate's time.
+        let runner_table = self.remedies.table();
+        let runner_missing = |task_id: &str, instance_id: &str| {
+            external_runner_deferral(external_runners, runner_table, task_id, instance_id)
+        };
         setup.lap(SetupCall::PackSchedule, self.store.cost_totals());
         // SS-4 (register §1.231; `scheduling/README.md`, "No-progress guard"): an instance with
         // the guard off keeps none, and every guard a basis reading of another value released is
@@ -5299,13 +5352,18 @@ impl PolicyHost {
             }
             // Positions 5 and 6, and between them (Workflow #500 SV-2) position 5a: the package's
             // declaration in force refuses a value the task's rule carries (fix round 1), or a
-            // value set on the application excludes the rule, with no time of its own.
+            // value set on the application excludes the rule, with no time of its own; then (External
+            // runners R3) position 5b: no external runner of a kind the package needs is attached to
+            // the application, with no time of its own either.
             if let Some(deferral) =
                 pack_schedule.deferral(&intent.task_id, &intent.instance_id, false)
             {
                 return Ok(Some(deferred_wake(&deferral)));
             }
             if rule_value_deferral(&variable_plan, &intent.task_id, &intent.instance_id).is_some() {
+                return Ok(Some(None));
+            }
+            if runner_missing(&intent.task_id, &intent.instance_id).is_some() {
                 return Ok(Some(None));
             }
             if let Some(deferral) = rerun_plan.deferral(&intent.task_id, &intent.instance_id) {
@@ -5555,6 +5613,15 @@ impl PolicyHost {
                 {
                     hold_back_untimed(&mut held_ahead, sleepers, intent, &excluded);
                     return Ok(excluded);
+                }
+                // External runners R3 (`scheduling-blackout.md`, "Order of the deferrals", position
+                // 5b): the task's package has a step for an external runner of a kind none attached
+                // to the application is of: its run would only end there. Every candidate of the
+                // pair waits with no wake of its own, attaching one wakes the evaluation, and for
+                // the idle plan it is held back with no time as at position 5a.
+                if let Some(waiting) = runner_missing(&intent.task_id, &intent.instance_id) {
+                    hold_back_untimed(&mut held_ahead, sleepers, intent, &waiting);
+                    return Ok(waiting);
                 }
                 // Workflow #386 SR-2b-2 (`scheduling-blackout.md`, "Order of the deferrals",
                 // position 6): an owed rerun waits for the instance's pacing stage.
@@ -5939,7 +6006,7 @@ impl PolicyHost {
         // ASLEEP-3's positions for the candidate as if its earlier position had let it through,
         // each through the reader the closure above asks and judged as `hold_back_untimed` judges
         // an eligible candidate (`names_no_time`, `hold_back_with_no_time`): position 3 without its
-        // lift check (as #484's look ahead), 5, 5a, 6 and 8a, all of them, since such a position
+        // lift check (as #484's look ahead), 5, 5a, 5b, 6 and 8a, all of them, since such a position
         // holds the candidate whatever a time-bound one does before it. It reads nothing the time
         // that has not come decides: not position 8 (the admission preview judges budgets, the
         // activity window and interval, a backoff and a pause on the dispatch the evaluation
@@ -5974,6 +6041,7 @@ impl PolicyHost {
             Ok([
                 pack_schedule.deferral(task_id, alias, false),
                 rule_value_deferral(&variable_plan, task_id, alias),
+                runner_missing(task_id, alias),
                 rerun_plan.deferral(task_id, alias),
                 remedy_round,
             ]
