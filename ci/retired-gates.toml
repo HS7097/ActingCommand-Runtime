@@ -4694,6 +4694,36 @@ ruling = "The repair of the production stop of 2026-12-27, its second half (cont
 reason = "The behaviour it asserted was the stop's cause: a settlement's completion read that a busy writer answered later than writer_reply_timeout_ms stopped the whole Runtime. The read now waits until the writer answers or the probe judged it stuck. That it may not be skipped, which the old test was written for, still holds: the settlement completes."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_live_settlement_behind_a_held_writer_waits_and_settles_its_run, in the same host.toml row: the same held completion read past the same limit, and the settlement's first read, each settle the run once and nothing stops. That a writer stuck in such a read still stops the Runtime, the failure naming the ledger's code as its cause, is actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h9_a_fact_store_read_of_a_stuck_writer_stops_the_runtime, in the host.toml row of the 12-27 production stop's reads."
 
+# Workflow #515 S2d (0.12.195): exec.toml, the rows of Workflow #437 IB-S0 and Workflow #515 ACIPB-T4
+# and ACIPB-WIRE.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_2_the_closed_set_is_seven_commands_and_holds_no_forbidden_word"
+ruling = "Workflow #515 S2d (the coordinator's ruling of 12-26 on the stream of frames, 7: the single-frame command goes when the stream is wired in, no second way is kept)"
+reason = "Renamed: the name said seven commands, while the closed set is six again without the single-frame command; the new name gives no count."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_2_the_closed_set_holds_no_other_command_and_no_forbidden_word, in the same exec.toml row (Workflow #437 IB-S0, test 2): the commands matched without a wildcard, none holding a word of what is never sent."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_515_acipb_t4::acipb_t4_5_the_one_frame_is_one_exec_out_string_whose_errors_the_phone_drops"
+ruling = "Workflow #515 S2d (the coordinator's ruling of 12-26 on the stream of frames, 7: the single-frame command goes when the stream is wired in, no second way is kept)"
+reason = "It pinned the single-frame command, which the Runtime no longer sends."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_515_acipb_t4::acipb_t4_5_the_frames_command_is_one_exec_out_string_whose_errors_the_phone_drops, in the same exec.toml row (Workflow #515 ACIPB-T4, test 5): the stream's command pinned word for word, its standard error dropped on the phone, and a line before or after a frame refused; that adb is started with exactly that line is actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2c::gate_515_s2d::s2d_1_the_capture_opens_takes_and_closes_on_one_stream_its_geometry_each_frames_header, in the exec.toml row of Workflow #515 S2d."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_8_a_frame_is_one_command_its_geometry_the_headers"
+ruling = "Workflow #515 S2d (the coordinator's ruling of 12-26 on the stream of frames, 7: the single-frame command goes when the stream is wired in, no second way is kept)"
+reason = "It asserted one single-frame command per capture; a capture is now a frame of one stream."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2c::gate_515_s2d::s2d_1_the_capture_opens_takes_and_closes_on_one_stream_its_geometry_each_frames_header, in the exec.toml row of Workflow #515 S2d: the frame's geometry its header's, the display's that of the frame given last, one adb by the one command line and nothing else asked of the phone."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_9_a_picture_of_another_size_than_its_header_carries_both_sizes"
+ruling = "Workflow #515 S2d (the coordinator's ruling of 12-26 on the stream of frames, 7: the single-frame command goes when the stream is wired in, no second way is kept)"
+reason = "It asserted that one picture of another size than its header names is the capture's failure; in a stream that picture is passed over, and only three in a row, in two streams of a capture, are its failure."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2c::s2c_6_a_bad_header_ends_the_stream_and_a_bad_picture_is_passed_over_until_the_third, in the exec.toml row of Workflow #515 S2c: the same cause and both sizes on that failure."
+
 # The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
 # (runtime-client [18, 42]).
 [[retired]]

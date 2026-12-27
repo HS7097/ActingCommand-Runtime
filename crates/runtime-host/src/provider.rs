@@ -503,8 +503,9 @@ struct ExecutionBackendEntry {
     /// ever read.
     ios_touch: Arc<actingcommand_device::AcibTouchState>,
     /// Workflow #515 S2b: what the ACIPB touch's answers tell of an Android handset's clock, in
-    /// memory only; nothing reads it yet. Every entry has one, and a handset's entry keeps the
-    /// binding it was registered with, so it is always of one phone.
+    /// memory only; nothing reads it yet: the capture tells its frames' times by its own stream
+    /// alone until both clocks are measured (S2d, `acipb_capture_backend`). Every entry has one, and
+    /// a handset's entry keeps the binding it was registered with, so it is always of one phone.
     acipb_clock: Arc<actingcommand_device::InputBridgePhoneClock>,
     /// Workflow #515 T3: an Android handset's application (its Android user and launch
     /// component), the registration's; read only while the endpoint is an Android handset's.

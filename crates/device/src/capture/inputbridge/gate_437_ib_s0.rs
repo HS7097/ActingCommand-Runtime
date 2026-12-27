@@ -24,12 +24,12 @@ use super::class::{InputBridgeExit, InputBridgeTouchClass, InputBridgeTouchWord}
 use super::command::{InputBridgeCommand, InputBridgeWay};
 use super::frame::{
     INPUTBRIDGE_FRAME_MAGIC, InputBridgeFrameFormat, InputBridgeFrameHeader,
-    InputBridgeFrameProblem, read_inputbridge_frame,
+    InputBridgeFrameProblem, InputBridgeFrameReader,
 };
 use super::run::{InputBridgeChildProblem, InputBridgeProblem, InputBridgeSessionEnd};
 use super::{
-    INPUTBRIDGE_PICTURE_LIMIT_BYTES, InputBridgeBounds, InputBridgeInvocation, InputBridgeLauncher,
-    InputBridgeLine, InputBridgeProcess, InputBridgeSource,
+    InputBridgeBounds, InputBridgeInvocation, InputBridgeLauncher, InputBridgeLine,
+    InputBridgeProcess, InputBridgeSource,
 };
 use crate::{
     DeviceError, DeviceResourceCloseOutcome, DeviceResourceClosePhase, DeviceResourceKind,
@@ -395,7 +395,6 @@ fn serial() -> DeviceSerial {
 fn bounds() -> InputBridgeBounds {
     InputBridgeBounds {
         status_wait: WAIT,
-        frame_wait: WAIT,
         hello_wait: WAIT,
         answer_wait: WAIT,
         close_wait: WAIT,
@@ -476,11 +475,11 @@ impl Header {
 
 /// The coordinator's rulings of 12-06, 2: each command of the set is one adb command line, the
 /// serial after `-s` and nowhere else; a shell command runs without a terminal and ends with its
-/// exit marker; the frame goes through `exec-out` with its arguments fixed, Workflow #515 ACIPB-T4:
-/// in one string that ends with the redirection of its standard error; Workflow #515 S2c: a stream
-/// of frames goes the same way, its count and its frames a second fixed too. The runner starts adb
-/// with exactly those arguments, a pipe for the input of the session alone, and the invocation's
-/// `Debug` shows the serial's label, never the serial.
+/// exit marker; the stream of frames (Workflow #515 S2c; since S2d in the place of the one frame)
+/// goes through `exec-out` with its arguments fixed, its count and its frames a second among them,
+/// Workflow #515 ACIPB-T4: in one string that ends with the redirection of its standard error. The
+/// runner starts adb with exactly those arguments, a pipe for the input of the session alone, and
+/// the invocation's `Debug` shows the serial's label, never the serial.
 #[test]
 fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on_the_phone() {
     let serial = serial();
@@ -513,17 +512,6 @@ fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on
         (
             InputBridgeCommand::DisplayStatus,
             shell("/system/bin/inputbridge-ctl display-stream --status"),
-        ),
-        (
-            InputBridgeCommand::OneFrame,
-            [
-                "-s",
-                SERIAL,
-                "exec-out",
-                "/system/bin/inputbridge-ctl display-stream --stream --frames 1 --format png 2>/dev/null",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
         ),
         (
             STREAM,
@@ -565,13 +553,14 @@ fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on
     }
 }
 
-/// The coordinator's rulings of 12-06, 2: the set is the ruling's six commands and, by his rulings of
-/// 12-20 on the kept session, 4 (Workflow #515 S2c), the stream of frames, and no other. The list
-/// below matches every command without a wildcard, so an eighth fails to build here until it is
-/// listed; the session is the one command that takes requests, and the frame and the stream the two
-/// through `exec-out`; and no command line holds a word of what is never sent.
+/// The coordinator's rulings of 12-06, 2: the set is the ruling's commands and no other, but that by
+/// the rulings of 12-20 on the kept session, 4, and of 12-26, 7, the stream of frames (Workflow #515
+/// S2c) took the place of the one frame (S2d). The list below matches every command without a
+/// wildcard, so another fails to build here until it is listed; the session is the one command that
+/// takes requests, and the stream the one through `exec-out`; and no command line holds a word of
+/// what is never sent.
 #[test]
-fn ib_s0_2_the_closed_set_is_seven_commands_and_holds_no_forbidden_word() {
+fn ib_s0_2_the_closed_set_holds_no_other_command_and_no_forbidden_word() {
     fn listed(command: InputBridgeCommand) -> usize {
         match command {
             InputBridgeCommand::Session => 0,
@@ -579,22 +568,18 @@ fn ib_s0_2_the_closed_set_is_seven_commands_and_holds_no_forbidden_word() {
             InputBridgeCommand::AdbRootStatus => 2,
             InputBridgeCommand::TouchStatus => 3,
             InputBridgeCommand::DisplayStatus => 4,
-            InputBridgeCommand::OneFrame => 5,
             InputBridgeCommand::Stream {
                 format: InputBridgeFrameFormat::Png,
-            } => 6,
+            } => 5,
         }
     }
-    assert_eq!(InputBridgeCommand::ALL.map(listed), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(InputBridgeCommand::ALL.map(listed), [0, 1, 2, 3, 4, 5]);
     for command in InputBridgeCommand::ALL {
         assert_eq!(
             command.takes_requests(),
             command == InputBridgeCommand::Session
         );
-        assert_eq!(
-            command.way() == InputBridgeWay::ExecOut,
-            [InputBridgeCommand::OneFrame, STREAM].contains(&command)
-        );
+        assert_eq!(command.way() == InputBridgeWay::ExecOut, command == STREAM);
     }
     const FORBIDDEN: &[&str] = &[
         "enable",
@@ -727,7 +712,7 @@ fn ib_s0_4_a_child_past_its_wait_is_ended_and_one_that_cannot_be_ended_says_so()
     assert_eq!(launcher.ends(), 1);
 
     let refused = source
-        .run_once(InputBridgeCommand::OneFrame)
+        .run_once(InputBridgeCommand::DisplayStatus)
         .expect_err("not ended");
     assert_eq!(
         refused.problem,
@@ -761,17 +746,14 @@ fn ib_s0_4_a_child_past_its_wait_is_ended_and_one_that_cannot_be_ended_says_so()
 
 /// A one-shot command's standard output is kept whole and its standard error apart, over its cap
 /// its first bytes kept and the rest read and dropped; the four status answers the guide prints
-/// read as the self-checks need them, and the frame's bytes are the frame.
+/// read as the self-checks need them. (Workflow #515 S2d: no frame is a one-shot command's output.)
 #[test]
 fn ib_s0_5_a_one_shot_commands_output_and_errors_are_kept_apart_and_read() {
-    let png = png_head(4, 3);
-    let frame = Header::of(&png, 4, 3).with(&png);
     let launcher = ScriptedLauncher::with(vec![
         Ok(Script::once(status_output(POLICY_ACTIVE))),
         Ok(Script::once(status_output(ADB_ROOT_OFF))),
         Ok(Script::once(status_output(TOUCH_OK))),
         Ok(Script::once(status_output(DISPLAY_READY))),
-        Ok(Script::once(frame.clone())),
         Ok(Script {
             errors: b"0123456789".to_vec(),
             ..Script::once(status_output(POLICY_ACTIVE))
@@ -826,15 +808,6 @@ fn ib_s0_5_a_one_shot_commands_output_and_errors_are_kept_apart_and_read() {
             status: InputBridgeDisplayState::DisplayZeroReady
         })
     );
-
-    let taken = source
-        .run_once(InputBridgeCommand::OneFrame)
-        .expect("the frame");
-    assert_eq!(taken.output, frame);
-    assert_eq!(taken.errors, STDERR);
-    let read =
-        read_inputbridge_frame(&taken.output, INPUTBRIDGE_PICTURE_LIMIT_BYTES).expect("a frame");
-    assert_eq!((read.header.width, read.header.height), (4, 3));
 
     let cut = narrow
         .run_once(InputBridgeCommand::PolicyStatus)
@@ -1043,13 +1016,18 @@ fn ib_s0_7_an_answer_whose_id_is_not_its_requests_is_unreadable() {
 }
 
 /// The coordinator's rulings of 12-06, 11: a frame's 40-byte big-endian header is read and checked
-/// against its PNG picture, and each way bytes are no frame is its own cause.
+/// against its PNG picture, and each way bytes are no frame is its own cause. Workflow #515 S2d: read
+/// as the stream's frames are, a header that is none refused at once, a picture that is none said of
+/// its whole frame; one cut short is no frame yet, and what follows a frame is the next one's header.
 #[test]
 fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
     let png = png_head(4, 3);
     let good = Header::of(&png, 4, 3);
     let bytes = good.with(&png);
-    let frame = read_inputbridge_frame(&bytes, LIMIT).expect("a frame");
+    let read = |mut bytes: &[u8]| {
+        InputBridgeFrameReader::new(InputBridgeFrameFormat::Png, LIMIT).take(&mut bytes)
+    };
+    let frame = read(&bytes).expect("a header").expect("a whole frame");
     assert_eq!(
         frame.header,
         InputBridgeFrameHeader {
@@ -1061,18 +1039,24 @@ fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
             payload_len: 33,
         }
     );
-    assert_eq!(frame.png, &png[..]);
+    assert_eq!(frame.payload, png);
+    assert_eq!(frame.picture, Ok(()));
 
-    let mut trailing = good.with(&png);
-    trailing.extend_from_slice(br#"{"frames":1}"#);
+    for cut in [Vec::new(), bytes[..39].to_vec(), good.with(&png[..20])] {
+        assert!(matches!(read(&cut), Ok(None)), "{} bytes", cut.len());
+    }
+    let mut followed = bytes.clone();
+    followed.extend_from_slice(&[b'{'; 40]);
+    let mut frames = InputBridgeFrameReader::new(InputBridgeFrameFormat::Png, LIMIT);
+    let mut rest = followed.as_slice();
+    assert!(matches!(frames.take(&mut rest), Ok(Some(_))));
+    assert_eq!(
+        frames.take(&mut rest).err(),
+        Some(InputBridgeFrameProblem::MagicWrong)
+    );
+
     let over = i32::try_from(LIMIT + 1).expect("a small cap");
-    let blank = [0_u8; 33];
-    let cases = [
-        (Vec::new(), InputBridgeFrameProblem::HeaderTruncated),
-        (
-            bytes[..39].to_vec(),
-            InputBridgeFrameProblem::HeaderTruncated,
-        ),
+    let headers = [
         (
             Header {
                 magic: 0x4942_4447,
@@ -1137,11 +1121,13 @@ fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
             .with(&png),
             InputBridgeFrameProblem::PayloadLengthInvalid,
         ),
-        (
-            good.with(&png[..20]),
-            InputBridgeFrameProblem::PayloadTruncated,
-        ),
-        (trailing, InputBridgeFrameProblem::TrailingBytes),
+    ];
+    for (bytes, problem) in headers {
+        assert_eq!(read(&bytes).err(), Some(problem), "{problem:?}");
+    }
+
+    let blank = [0_u8; 33];
+    let pictures = [
         (
             Header::of(&blank, 4, 3).with(&blank),
             InputBridgeFrameProblem::PictureUnreadable,
@@ -1155,12 +1141,9 @@ fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
             },
         ),
     ];
-    for (bytes, problem) in cases {
-        assert_eq!(
-            read_inputbridge_frame(&bytes, LIMIT),
-            Err(problem),
-            "{problem:?}"
-        );
+    for (bytes, problem) in pictures {
+        let frame = read(&bytes).expect("a header").expect("a whole frame");
+        assert_eq!(frame.picture, Err(problem), "{problem:?}");
     }
 }
 
