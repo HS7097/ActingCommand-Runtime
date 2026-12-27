@@ -2510,6 +2510,49 @@ said in one place, and every adb the Runtime starts is started in one way.
   ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not name it
   keeps its revision.
 
+### The adb gate
+
+Since 0.12.195, `apps/adb-gate`, the program `actingcommand-adb-gate`. **Nothing starts it yet**, no
+archive holds it and no member of this section names it; its start's own options do. It is made to
+stand on the port every adb of the machine looks for its server on, while the real server listens on
+another: it tells which program connects, judges each request, hands an allowed one to the real
+server byte for byte and its answer back, and answers a refused one in adb's own form of a failure,
+which an adb prints and ends at.
+
+- **What it goes by: the program that connects, not who started it.** The system's table of
+  connections names the process, and the process its file. The one protected adb (its path, with
+  every link followed, and its file's SHA-256) passes, whatever program started it. Any other adb, at
+  another path or of another version, is refused when it asks the server's version, so it neither
+  ends a server nor starts one. A program that is no adb and speaks to the port itself is refused
+  too, unless the start's list names it by path and SHA-256; an adb cannot be on that list. A
+  program that cannot be told (its process ended or cannot be opened, or is younger than the
+  connection) counts as a stranger. It is told when its connection is taken. While the file at the
+  protected adb's place is gone, or has another SHA-256 than the gate expects, no adb passes, and
+  the refusal says which of the two it is. The adb server itself is refused too, though it runs the
+  protected adb: it is the process that listens on the server's port, and it connects to the gate
+  only for a device with a way back to it. While nobody can say which process that is, nobody
+  passes.
+- **What nobody may**, the protected adb included, in every mode: what touches the whole server.
+  That is ending it (`host:kill`), clearing every forward or connection (`host:killforward-all`,
+  `host:disconnect:` without an address, `host:reconnect-offline`), and a forward, a removal of one
+  or a `reverse` that names the server's port, or the gate's, however adb would read it. Every
+  request of a connection is judged, the one behind a choice of a device as the first. No device's
+  name hides one of these: what adb could not part into a device and a request counts as one. What a
+  request is, the adb guard ([linear-steps.md](linear-steps.md), "The adb guard") judges by the same
+  classification, `actingcommand_contract::adb_request`.
+- **It does not look after devices.** Whoever passes may do anything on any device, one the Runtime
+  is using among them, exactly as without the gate: a shell, an install, `root`, a restart, taking a
+  device's connection away. Which device a request is for is neither judged nor recorded.
+- **Modes**: `enforce`; `observe`, which lets everyone through and counts who would be refused; `off`,
+  which lets everyone through. What nobody may stays refused in all three.
+- **What it keeps**: in memory alone, how often and when first and last which program asked which
+  class of request, for a device or none, and what became of it. The first refusal of each program
+  for each reason is one line on its standard error. It keeps 1000 rows and as many first refusals:
+  what is new to full rows is counted together in one, a first refusal past them is not said, and
+  that a table is full is one line.
+- **What it does not stop**: a program that looks for the real server's port, one that reaches a
+  device without an adb server, and one that ends processes. It is no sandbox.
+
 ## The `store_foreground` section (STORE-FG-2)
 
 STORE-FG-2 (Alice's ruling of 2026-10-29 10:1x: a client update comes only from the official app

@@ -16474,6 +16474,7 @@
     "actinglab": "apps/actinglab",
     "actinglab-mcp": "apps/actinglab-mcp",
     "adb-guard": "apps/adb-guard",
+    "adb-gate": "apps/adb-gate",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",
