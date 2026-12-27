@@ -2692,6 +2692,18 @@ tests = [
 ]
 incident = ["#422 LN-VERIFY"]
 
+# `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_ledger_structure::structure_s1_a_sound_file_is_sound_and_only_the_owner_journal_changes",
+    "actingcommand-runtime-host::lib::tests::gate_ledger_structure::structure_s2_a_damaged_index_is_named",
+    "actingcommand-runtime-host::lib::tests::gate_ledger_structure::structure_s3_a_running_runtime_refuses_the_check",
+    "actingcommand-runtime-host::lib::tests::gate_ledger_structure::structure_s4_an_interrupted_check_says_so_and_gives_the_root_back",
+    "actingcommand-host-metrics::lib::console_interrupt::os::tests::the_first_interrupt_asks_to_stop_and_the_next_one_ends_the_process",
+]
+incident = ["12-27 stop"]
+
 # Workflow #386 SR-4a3 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a3; frozen scheduling model v1.4.2 §5.2a, §5.3 rule 3, C-3, rows T17, T17b, T17c, T46; contracts/scheduling-blackout.md, "Complete silence"; register §1.189): inside a blackout the ladders of a task failure, a daemon-start preparation and a person's self-check are dropped, never queued (recovery_ladder_suppressed blackout until the end), and so is a ladder claim waiting for the key when it starts; the self-check itself runs; a climbing ladder starts no rung whose time limit plus quiet_margin_ms reaches the next blackout and ends with the same suppression, its key released; the startup package waits queued inside a blackout or when its deadline would reach the next one, and runs at the end; the monitor probe takes no frame and records nothing; an autostart claim inside a blackout gets no key and no Start, the same configuration outside one starts at once, and the first round after the end starts it once; a direct run and a Lab operation pass
 [[gate]]
 coverage = "Y"

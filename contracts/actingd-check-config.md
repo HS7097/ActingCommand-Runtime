@@ -844,7 +844,7 @@ the same database, opened the same way, and the catalog generations from their
 immutable directories; the configured catalog is compiled in memory, nothing is
 staged. Page-level damage in parts of the file the preview does not read is
 found by the Runtime's background re-check and `actingd ledger-maintenance verify
---full`, which run `PRAGMA quick_check(1)`. The ledger read is bounded to
+--full` and `verify --structure`, which run SQLite's `quick_check`. The ledger read is bounded to
 60 seconds, well under the 90 seconds `acsetup` gives this command, so a slow
 read fails with the reader's own `ledger_read_budget_exceeded` at stage
 `policy_state`. A missing state root is previewed as a fresh one; an existing root

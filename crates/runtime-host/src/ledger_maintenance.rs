@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(crate) mod structure;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LedgerMaintenanceOperation {
@@ -97,17 +99,28 @@ pub struct LedgerMaintenanceFailure {
     /// The English rendering of the failure and of each cleanup failure, for the developer line
     /// only; never an interface member.
     cause: String,
+    /// What `verify --structure` found wrong.
+    structure: Option<Box<actingcommand_runtime_database::StructureDamage>>,
 }
 
 impl LedgerMaintenanceFailure {
     fn new(outcome: Outcome, cause: String) -> Self {
-        Self { outcome, cause }
+        Self {
+            outcome,
+            cause,
+            structure: None,
+        }
     }
 
     /// The failure's outcome (Workflow #378 A6a): what actingd's ledger-maintenance report
     /// carries.
     pub const fn outcome(&self) -> &Outcome {
         &self.outcome
+    }
+
+    /// What `verify --structure` found wrong with the file; `None` for every other failure.
+    pub fn structure_damage(&self) -> Option<&actingcommand_runtime_database::StructureDamage> {
+        self.structure.as_deref()
     }
 
     /// The failure with a link of `relation` (Workflow #378 A6a): a link whose outcome is fatal
@@ -193,10 +206,7 @@ struct BackupBinding {
 /// `bounded_tail`: #422 LN-VERIFY, the newest records `verify` of a formal root authenticates
 /// (`ledger_observer.open_verify_tail_records`; `RuntimeHost::maintain_ledger` gives it for `verify`
 /// without `full` and without `frame_query` only).
-/// `installation_root`: Workflow #453 S11, the installation root the pass runs from, if any.
-/// Every pass takes the owner and so writes to the state root (the owner journal's open and close
-/// records, `verify` without flags included): each checks the state root's installation record
-/// before the owner is taken and never mints or claims.
+/// `installation_root`: see [`hold`].
 pub(crate) fn run(
     root: &Path,
     installation_root: Option<&Path>,
@@ -213,6 +223,40 @@ pub(crate) fn run(
     {
         *path = actingcommand_runtime_database::resolve_maintenance_destination(path)?;
     }
+    hold(
+        root,
+        installation_root,
+        salt,
+        clock,
+        request.limits,
+        |events, maintenance, deadline| match verify_bounded(
+            root,
+            maintenance,
+            &request,
+            bounded_tail,
+        ) {
+            Ok(Some(receipt)) => Ok(receipt),
+            Ok(None) => run_locked(root, events, maintenance, &request, deadline, frame_query),
+            Err(error) => Err(error),
+        },
+    )
+}
+
+/// The state root of a stopped Runtime, held for the whole of `work`: the owner, which a running
+/// Runtime holds (`owner_conflict`), then the ledger's locks; both are given back whatever `work`
+/// answers. `work` gets the pass's deadline, which `limits` counts from here.
+/// `installation_root`: Workflow #453 S11, the installation root the pass runs from, if any.
+/// Every pass takes the owner and so writes to the state root (the owner journal's open and close
+/// records, `verify` without flags included): each checks the state root's installation record
+/// before the owner is taken and never mints or claims.
+fn hold<T>(
+    root: &Path,
+    installation_root: Option<&Path>,
+    salt: &[u8],
+    clock: Arc<dyn RuntimeClock>,
+    limits: MaintenanceLimits,
+    work: impl FnOnce(&RuntimeEvents, &LedgerMaintenance, Instant) -> Result<T>,
+) -> Result<T> {
     crate::state_root_installation::check_state_root_installation(installation_root, root)
         .map_err(|error| {
             // The refusal's text (which case of a mismatch it was) on the developer line.
@@ -222,18 +266,14 @@ pub(crate) fn run(
             };
             LedgerMaintenanceFailure::new(error.daemon_outcome(), text)
         })?;
-    let deadline = request.limits.deadline()?;
+    let deadline = limits.deadline()?;
     let events = RuntimeEvents::new(salt, Arc::clone(&clock))?;
     let OwnerStartup {
         guard: mut owner, ..
     } = OwnerGuard::acquire(root, events.issuer(), clock.sample()?.unix_ms)?;
     let result = (|| {
-        let maintenance = LedgerMaintenance::acquire(root, false, request.limits, deadline)?;
-        let result = match verify_bounded(root, &maintenance, &request, bounded_tail) {
-            Ok(Some(receipt)) => Ok(receipt),
-            Ok(None) => run_locked(root, &events, &maintenance, &request, deadline, frame_query),
-            Err(error) => Err(error),
-        };
+        let maintenance = LedgerMaintenance::acquire(root, false, limits, deadline)?;
+        let result = work(&events, &maintenance, deadline);
         finish(result, maintenance.close().map_err(Into::into))
     })();
     let closed = clock

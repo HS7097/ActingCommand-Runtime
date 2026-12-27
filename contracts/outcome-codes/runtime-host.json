@@ -9948,6 +9948,26 @@
       "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, or the root did not support frame queries.",
       "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root; verify the intended root before resubmission."
     },
+    "maintenance_check_interrupted": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "ledger-maintenance verify --structure was stopped before it reached the end of the database file. It says nothing about the file: neither that it is sound nor that it is damaged. Damage SQLite had listed before the interrupt is state_database_corrupt instead, but what its walk of the pages finds it lists only at the end of that walk.",
+      "common_causes": "Ctrl+C or Ctrl+Break in the console the check ran in.",
+      "handling": "Nothing was changed and the state root is given back. Run the check again when it can run to its end: it starts from the beginning, and its lines on stderr say how far it is."
+    },
     "maintenance_evidence_capacity_exceeded": {
       "category": "error",
       "ladder_class": "none",

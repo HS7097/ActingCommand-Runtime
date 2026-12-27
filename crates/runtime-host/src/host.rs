@@ -1874,6 +1874,24 @@ impl RuntimeHost {
         )
     }
 
+    /// Offline `actingd ledger-maintenance verify --structure`: `request` is `verify` without another
+    /// flag. `look` is asked before the check begins and while it runs, and stops it with `true`;
+    /// see `contracts/ledger-maintenance.md`, "The structure of the whole file".
+    pub fn verify_ledger_structure(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerMaintenanceRequest,
+        look: impl FnMut(crate::LedgerStructureProgress) -> bool + Send + 'static,
+    ) -> Result<crate::LedgerStructureReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::structure::run(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            look,
+        )
+    }
+
     /// Offline `actingd unlock-owner`; see `contracts/actingd-unlock-owner.md`.
     pub fn unlock_owner(
         config: RuntimeHostConfig,

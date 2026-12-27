@@ -378,8 +378,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A maintenance or startup checkpoint ran over its byte or file allowance or reached its deadline. Work already completed can remain on disk.",
-      "common_causes": "The inventory or copy may be too large, or the deadline may have elapsed. Offline maintenance uses a single 120-second deadline, including backup waits and restore copies.",
-      "handling": "Check the affected operation, sizes, item counts and elapsed time. Preserve partial output. For another backup or restore use an unused destination after addressing the cause; the command uses built-in limits."
+      "common_causes": "The inventory or copy may be too large, or the deadline may have elapsed. Offline maintenance uses a single 120-second deadline, including backup waits and restore copies. ledger-maintenance verify --full counts its whole-file check in it, so on a large ledger it always ends here, after that check found nothing and before it read a record.",
+      "handling": "Check the affected operation, sizes, item counts and elapsed time. Preserve partial output. For another backup or restore use an unused destination after addressing the cause; the command uses built-in limits. When verify --full ends here, running it again does not help: verify --structure checks the structure of the file without a time limit, and the Runtime's background scrub reads the records."
     },
     "maintenance_deadline_overflow": {
       "category": "error",
@@ -688,6 +688,7 @@
       "layer": "store",
       "uncertain": false,
       "values": {
+        "count": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -697,9 +698,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "SQLite's integrity check returned a result other than ok. A finding from an active background scrub halts the Runtime; a checked database open fails before handoff.",
+      "description": "SQLite's integrity check returned a result other than ok. A finding from an active background scrub halts the Runtime; a checked database open fails before handoff. From ledger-maintenance verify --structure, count is how many findings its report lists.",
       "common_causes": "The database may contain structural damage detected by the quick check.",
-      "handling": "Preserve the database and matching key. If host_halted=true is reported, resolve the storage issue before restarting. Require full verification before relying on the root; existing-root startup alone skips the whole-file check."
+      "handling": "Preserve the database and matching key. If host_halted=true is reported, resolve the storage issue before restarting. With the Runtime stopped, ledger-maintenance verify --structure checks the whole file without a time limit and lists what is wrong and where. Do not rely on the root before that check passes; existing-root startup alone skips it."
     },
     "state_database_inspect_failed": {
       "category": "error",
@@ -1437,7 +1438,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Run SQLite's quick integrity check during a checked existing-database open before handing out the connection."
+      "description": "Run SQLite's quick integrity check during a checked existing-database open before handing out the connection, or as ledger-maintenance verify --structure."
     },
     "verify_locked_backup_material": {
       "owner": "runtime-database",

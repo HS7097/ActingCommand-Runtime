@@ -71,5 +71,7 @@ actingcommand_contract::outcome_locations! {
         /// #398 DB-3: making this process's own standard input handle not inheritable
         /// (`SetHandleInformation`).
         ProcessStdinInheritanceClear => "process_stdin_inheritance_clear",
+        /// Taking this process's own Ctrl+C as a request to stop (`SetConsoleCtrlHandler`).
+        ProcessConsoleInterruptCatch => "process_console_interrupt_catch",
     }
 }

@@ -46,6 +46,7 @@ actingd ledger-maintenance backup --config runtime.json --backup frozen-backup
 actingd ledger-maintenance dry-run --config runtime.json --backup frozen-backup
 actingd ledger-maintenance import --config runtime.json --backup frozen-backup
 actingd ledger-maintenance verify --config runtime.json [--full] [--frame-query]
+actingd ledger-maintenance verify --config runtime.json --structure
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
 
@@ -61,6 +62,11 @@ query check described under the limits below. It is never ignored: any operation
 where the check cannot run. Without it `verify --full` is exactly the complete read it was
 before the check existed. The installer (the Lab's rescue module) and `acsetup` pass neither flag.
 
+`--structure` (since 0.12.195, a flag without a value) makes `verify` the structure check of the
+whole file alone, without a time limit ("The structure of the whole file" below). Any operation
+other than `verify` refuses it, and so does `verify` with `--full` or `--frame-query` beside it,
+with `maintenance_arguments_invalid` before the root is touched.
+
 Relative destinations resolve against the process working directory before
 validation, creation and sync. Backup paths must be disjoint from the source and
 must not already exist.
@@ -74,9 +80,10 @@ outcome, …}`, where `outcome` is the full `actingcommand.outcome.v1` envelope
 (only its registered names with `ACTINGCOMMAND_DETAIL=codes`). A completed pass
 is `ledger_maintenance_completed` (success) with the receipt's members: `status`,
 its precise operation result (`verified-sqlite-bounded`, `verified-sqlite`,
-`verified-segment`, `backed-up`, `dry-run`, `imported`, `already-imported` or
+`verified-segment`, `verified-structure`, `backed-up`, `dry-run`, `imported`, `already-imported` or
 `restored`), `ledger`,
-`backup_id`, `warnings` and `activated: false`. A failed pass is
+`backup_id`, `warnings` and `activated: false`; `verify --structure` has `status` and `activated`
+alone. A failed pass is
 `{schema_version, outcome, activated: false}`: the outcome keeps the failure's
 original code with its `operation` when that is a registered location, an OS error of a
 maintenance step as a
@@ -138,12 +145,56 @@ S2b: it also compares the run index rows inside their extent with the verified r
 on a difference (`ledger_index_mismatch` of `verify_ledger_run_facts`, with the sequence); it
 resets nothing, and a root without the run index is not compared
 ([ledger-observer.md §11.9](ledger-observer.md)). `--frame-query`
-is `--full` with its check. The installer and `acsetup` never pass them: on a production
-ledger the complete read keeps every event in memory and may not finish in the pass's deadline.
+is `--full` with its check. The installer and `acsetup` never pass them.
+
+**On a large ledger `--full` cannot finish.** The pass's 120 s begin before it opens the file. The
+whole-file `quick_check(1)` of that open does not look at them and runs to its end (about 41 minutes
+on the production ledger of 2026-12-27), so the State digest after it finds the time over and the
+pass fails with `maintenance_budget_exceeded`, every time and before it read a record; the command
+takes no limit options. So `--full` is no check to fall back on there: `--structure` below checks the
+structure of the file, and the records are read by the Runtime's background re-check alone. Where
+`--full` does finish, it also keeps every event in memory.
 
 A Missing (Segment) or candidate root behaves as before, with or without `--full`: the checked
 open, the State validation and digest, and the full status read under the limits (a Segment root
 reports `verified-segment`; a candidate root is `candidate_requires_explicit_disposition`).
+
+## The structure of the whole file (since 0.12.195)
+
+`verify --config <config> --structure` runs SQLite's `quick_check` over the whole state database, the
+State store's tables included, and nothing else: that every page is well formed and used once, that
+the rows of every table are in order, that every index has as many entries as its table has rows (a
+partial index is not counted), and `NOT NULL` and the columns' types
+([runtime-database.md](runtime-database.md) says what a read-only connection leaves out). It does not
+say whether the entries of an index are in order or are those of its rows, and it authenticates no
+record: one altered within a sound page is not found.
+
+- **A stopped Runtime only.** It takes the state root as every maintenance pass does. A Runtime that
+  runs on it refuses the check with `owner_conflict`, and a Runtime started while the check runs is
+  refused the same way until it ends, so keep the watchdog from starting one meanwhile. It writes
+  nothing but the owner journal's records.
+- **No time limit.** The pass's 120 s bound how it takes the ledger's locks, not the check.
+- **It says how far it is**: one line on stderr when it begins and then about every 30 s, `INFO
+  actingd: ledger-maintenance verify --structure is running, no answer yet: elapsed_ms=<ms> steps=<n>
+  file_pages=<n>`. SQLite walks the pages of the tables and indexes first, one step for each (an
+  overflow page and a free one take none), then reads the rows, several steps for each: `steps` past
+  `file_pages` means that it reads rows. SQLite gives no total for those.
+- **Sound**: `ledger_maintenance_completed`, `status` `verified-structure`, exit 0.
+- **Damaged**: `state_database_corrupt` of `verify_existing_database`, exit 1. The report has
+  `findings`, SQLite's own texts, with the name of the table or index behind the root page's number
+  of a tree, and `findings_complete`; `count` is how many there are, and the developer line lists
+  them too. `findings_complete` `false`: the check did not reach its end, because it was interrupted,
+  because an error ended it, or because SQLite ends it at its hundredth finding, so there may be more.
+- **Interrupted**: the first Ctrl+C (or Ctrl+Break) stops the check, which answers
+  `maintenance_check_interrupted`, exit 1, and gives the state root back; it says nothing about the
+  file. Damage SQLite had listed before is `state_database_corrupt` instead, not complete; what its
+  walk of the pages finds it lists only at the end of that walk. The second Ctrl+C ends the process
+  at once.
+- **No report line, no answer.** A process that was ended (killed, its console closed) prints none.
+  Its lines on stderr are no answer either: run the check again; it starts from the beginning.
+
+An error that is no damage of the file is the failure's own code
+(`database_maintenance_sql_failed`), as for every pass.
 
 ## Frozen source and one transaction
 

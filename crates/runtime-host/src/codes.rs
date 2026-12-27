@@ -1088,6 +1088,7 @@ actingcommand_contract::outcome_codes! {
         LeaseTransferTokenMismatchAfterDurableFact => "lease_transfer_token_mismatch_after_durable_fact": error / none,
         LiftCheckHashUnmeasured => "lift_check_hash_unmeasured": warning / none,
         MaintenanceArgumentsInvalid => "maintenance_arguments_invalid": error / none,
+        MaintenanceCheckInterrupted => "maintenance_check_interrupted": error / none,
         MaintenanceEvidenceCapacityExceeded => "maintenance_evidence_capacity_exceeded": error / none,
         MaintenanceEvidenceTimestampMissing => "maintenance_evidence_timestamp_missing": error / none,
         MaintenanceIoFailed => "maintenance_io_failed": error / none,
