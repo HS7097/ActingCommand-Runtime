@@ -1388,7 +1388,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     added without a restart, and since Runtime 0.12.197 so is a later one, while nobody has the phone
     (`instance_not_quiet` naming the application that has it, else) and under an id larger than the
     others' ([runtime-interface.md](runtime-interface.md), "The applications of one phone"). A Runtime
-    before that refuses the dry run of a member added to a group that has
+    before that ("The applications of one phone", below, says what the Lab does of each) refuses the
+    dry run of a member added to a group that has
     one `unsupported_change` (by the groups the candidate declares, before its assembly,
     [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs";
     an apply so refused takes the same way), and the restart path follows with the same pair of
@@ -1418,8 +1419,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     of that candidate (`config_replace`, the restart path): no Runtime answering
     (`runtime_not_running`); a root whose Runtime manifest declares `runtime-client` below 21
     (`interface_edge`, the edge in `edges`, nothing asked); a dry run refused `not_single_instance`,
-    `subsystems_changed` or `unsupported_change` (a handset, a device group's member, an installed
-    Runtime, an instance the Runtime does not hold) or one the Runtime does not know
+    `subsystems_changed` or `unsupported_change` (before Runtime 0.12.197 any handset, since then the
+    one whose id keys the others of its phone; an installed Runtime, an instance the Runtime does not
+    hold) or one the Runtime does not know
     (`config_refused_by_target`, its answer the cause). The candidate holds only for the live file
     it was composed from and is to be used at once: a live file changed since is
     `config_base_changed` (the other refusal its related link) and no way out is named. Otherwise, under
@@ -1450,6 +1452,32 @@ restore` ([lab-operations.json](lab-operations.json)).
     (its `config.selection`); `next` names `op resume` of an unfinished operation, and `instance
     add` of the alias again of an ended one: a new instance, what the fact store keeps by the
     alias still there.
+  - **The applications of one phone** (Workflow #513, since 0.12.198; the coordinator's rulings of
+    12-27, not the owner's words), with a Runtime 0.12.197 or later
+    ([runtime-interface.md](runtime-interface.md), "The applications of one phone").
+    **One that joins** (`--device-group`) gets an id larger than every other one of the group, whose
+    smallest keys the phone. An application that ran there alone and names no group is given it in the
+    same candidate (`device_group`, and `idle.action` `none` where the action in effect is one no member
+    may have), if it names a `startup_package` as every member must; else, and when it names another
+    group, the phone is refused `duplicate_serial` as before. `added` names what was written (`grouped`
+    `[{alias, written}]`). Two entries change then, which the Runtime takes only with a restart
+    (`not_single_instance`; the step `dry_run` has the keys in `restart_keys`): one, and none for the
+    next application of that phone. An iOS handset's add takes the restart as before.
+    **One that leaves** (`instance remove`, of an iOS handset too) takes its row of the private binding
+    file with it: check-config judges both parts (`--device-bindings`), one journal swaps the
+    configuration, then the binding file, then sends the apply. A swap that fails puts the other back; a
+    refused apply puts both back, the binding file first, unless another hand replaced one of them since:
+    then both stay, `files` naming them. A stop between the two leaves a row of no handset ("An Android
+    handset without a restart", above, says what that means at a start). The application whose id keys the
+    others is refused (`restart_keys` its `device_group`), `next` naming `config replace` of the
+    candidate; `config replace` and `config restore` take out, in the same operation, the row of a
+    handset the file no longer has where it stands beside another handset's of the same phone (before,
+    check-config refused such a file).
+    **Not free now** (`instance_not_quiet`) is never answered with a restart: `waiting_for` `{aliases,
+    hold_reason?, due_at_unix_ms?, note}` names the applications that have the phone and, of a takeover,
+    its hold and deadline (so does a removal of an application that is itself held until a deadline);
+    `next` names the command again and `handback` of the takeover, or `selfcheck` for a close that is not
+    confirmed. Under `takeover.running_out` nobody holds it any more and no hand-back is named.
   - **Replacing the configuration without a restart** (Workflow #513 B1-4, since 0.12.192).
     `config replace <file>` and `config restore <backup>` have two paths. Once check-config passed
     the file, with a Runtime running whose manifest declares `runtime-client` 21 or later, the file
@@ -1631,8 +1659,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     `device`; its binding as for `instance add`. Workflow #437 AG-2 (since 0.12.135; the
     coordinator's rulings of 12-05): `[--device-group <name>]` beside it as for an iOS handset,
     `device_group` and `idle: {action: "none"}` put after `device`; this command asks no dry run,
-    so it always takes the restart path, and it is the one way an Android handset that runs alone
-    joins a group. Back to an emulator, by `--restore` or by the explicit form, `device`,
+    so it always takes the restart path; since 0.12.198 an application added beside an Android handset
+    that runs alone puts that one in the group too ("The applications of one phone"). Back to an emulator, by `--restore` or by the explicit form, `device`,
     `device_group` and the group's `idle` are taken out as above. **A known gap**
     (not closed in this slice): the operation is recorded finished before the instance's own
     pause is set; a process that ends between the two leaves the instance with the hold's pause

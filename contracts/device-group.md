@@ -1440,9 +1440,10 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
   applications of one phone*); from then on the members take turns as after a start. The member whose id is the device key
   of others leaves by a restart. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
   --handset android --device-group` follows the Runtime's answer, and `instance device --handset android
-  --device-group`, the one way a phone's instance that runs alone joins a group, always restarts
-  ([install-cli.md](install-cli.md), "An Android handset", "An Android handset without a
-  restart" and "What device drives an instance"). A stop between the swaps of the two files, on either
+  --device-group` always restarts; since 0.12.198 the addition gives the group to an application that
+  ran alone on the phone too, which takes one restart, and `instance remove` takes a member out with its
+  binding row ([install-cli.md](install-cli.md), "The applications of one phone", "An Android handset",
+  "An Android handset without a restart" and "What device drives an instance"). A stop between the swaps of the two files, on either
   path, keeps every start from succeeding until `op resume` or `undo`, as for an iOS
   device ([device-binding.md](device-binding.md), "The private binding file").
 - Unchanged: a member still names `idle.action` `none`, or since Workflow #526 A3a `return_home`
