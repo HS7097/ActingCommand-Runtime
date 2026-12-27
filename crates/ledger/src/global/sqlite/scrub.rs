@@ -29,8 +29,8 @@
 //!   ([`LedgerScrubPolicy::with_progress`], the Runtime's) records in the ledger how far it is. The
 //!   next open goes on after the last row the pass had authenticated, once that row is read and
 //!   authenticated again, and counts the whole-file check's interval from the end of the latest
-//!   one that found the file sound. A scrub without it starts each open at the first row and
-//!   counts from the open.
+//!   one that found the file sound; no check begins in the first ten minutes of an open. A scrub
+//!   without it starts each open at the first row and counts from the open.
 //! - **The pace.** A chunk starts no earlier than the previous chunk's start plus that chunk's rows
 //!   at `ledger_observer.scrub_rows_per_second`. The rate in effect is read after each chunk (the
 //!   key is settable), so the rows read since a pass began never exceed the rate by more than one
@@ -42,9 +42,10 @@
 //!   table is derived, so what the scrub finds there never stops the Runtime: a difference, or an
 //!   extent it cannot read, is a non-fatal finding (`ledger_index_mismatch` of
 //!   `verify_ledger_frame_refs`, [`ScrubThread::frame_refs_finding`]). The scrub marks the extent
-//!   untrusted (`frame_refs::mark_untrusted`, one statement on the shared connection, the scrub's
-//!   only write), stops checking the index for the rest of the pass and goes on with the chain;
-//!   the next writer open rebuilds the index by its backfill.
+//!   untrusted (`frame_refs::mark_untrusted`, one statement on the shared connection, the only one
+//!   the scrub writes with itself: the records of its progress go through the capture queue), stops
+//!   checking the index for the rest of the pass and goes on with the chain; the next writer open
+//!   rebuilds the index by its backfill.
 //! - **The run index** (Workflow #468 S2b, `contracts/ledger-observer.md` §11.9). In the same read
 //!   transaction, after a chunk authenticated its records, the chunk reads the head and the extent
 //!   of `ledger_run_facts` (the batches and the run index's fill move it all the time, so it is
@@ -340,6 +341,14 @@ struct ScrubShared {
     clock: Arc<dyn LedgerScrubClock>,
 }
 
+impl ScrubShared {
+    /// When what follows `rows` rows read from `started_ms` on may be read, at the rate in effect.
+    fn next_rows_due(&self, started_ms: u64, rows: u64) -> u64 {
+        let rows_per_second = self.rows_per_second.load(Ordering::Relaxed).max(1);
+        started_ms.saturating_add(rows.saturating_mul(1_000).div_ceil(rows_per_second))
+    }
+}
+
 /// LN-9: the scrub's thread, which starts and stops with the Runtime's writer (`global.rs`).
 pub(in crate::global) struct ScrubThread {
     shared: Arc<ScrubShared>,
@@ -486,7 +495,8 @@ fn passes(
     interval_ms: u64,
 ) -> GlobalLedgerResult<()> {
     let clock = &*shared.clock;
-    let mut due = clock.now_ms();
+    let opened = clock.now_ms();
+    let mut due = opened;
     let mut progress = match shared.progress {
         Some(policy) => Progress::open(shared, database, policy)?,
         None => None,
@@ -516,7 +526,7 @@ fn passes(
             if let Some(progress) = &mut progress
                 && !shared.stop.is_raised()
             {
-                progress.pass_ended(shared, clock.now_ms() >= whole_file_due);
+                progress.pass_ended(shared, opened, clock.now_ms() >= whole_file_due);
             }
             whole_file_check(shared, &connection, &mut whole_file_due, progress.as_mut())
         });
@@ -592,8 +602,7 @@ fn walk(
             Ok(rows)
         })
         .map_err(in_scrub)?;
-        let rows_per_second = shared.rows_per_second.load(Ordering::Relaxed).max(1);
-        due = started.saturating_add(rows.saturating_mul(1_000).div_ceil(rows_per_second));
+        due = shared.next_rows_due(started, rows);
         // The pass's last chunk is its end's to say, once the head is compared.
         if let Some(progress) = &mut progress
             && cursor.read < cursor.head

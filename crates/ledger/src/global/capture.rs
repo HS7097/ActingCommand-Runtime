@@ -840,7 +840,8 @@ impl CaptureQueue {
         )
     }
 
-    /// A finding of the flush thread (§8.3), written in capture order.
+    /// A finding of the flush thread (§8.3), or since 0.12.196 a record the background scrub writes
+    /// of itself (§15), written in capture order.
     pub(super) fn capture_finding(&self, outcome: Outcome) {
         let mut state = self.lock();
         self.push_finding(&mut state, outcome, None);

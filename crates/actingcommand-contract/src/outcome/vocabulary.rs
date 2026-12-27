@@ -270,6 +270,19 @@ crate::outcome_vocabulary! {
     }
 }
 
+crate::outcome_vocabulary! {
+    /// Which part of a round of the ledger's background check has been missing for too long, on
+    /// `ledger_check_overdue` (vocabulary `ledger_check_part`; `contracts/ledger-observer.md` §15,
+    /// since 0.12.196).
+    pub enum LedgerCheckPart: "ledger_check_part" {
+        /// No pass has read every record within the limit, so the check of the whole database file
+        /// after it had no chance either.
+        Rows => "rows",
+        /// A pass has; the check of the whole database file after it has not run to its end.
+        WholeFile => "whole_file",
+    }
+}
+
 impl IoKind {
     /// The token of a Rust error kind; a kind this vocabulary does not list is `uncategorized`.
     pub fn from_error_kind(kind: std::io::ErrorKind) -> Self {

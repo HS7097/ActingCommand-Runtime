@@ -19,7 +19,11 @@
 //!   not hold together starts the pass at the first record, and that is recorded at once
 //!   (`ledger_check_progress` naming the record it could not use).
 //! - **The first open** that finds no such record counts from itself: nothing is overdue yet. It
-//!   writes its first record once it has been open for the record interval, not at the open.
+//!   writes its first record once it has been open for the record interval, not at the open. To know
+//!   that there is none it reads every health record the ledger has, at the pace of a pass.
+//! - **The whole-file check stays away from an open**: a pass that ends within
+//!   [`WHOLE_FILE_CHECK_AFTER_OPEN_MS`] of it keeps its place and waits for the rest of that time
+//!   before a check that is due.
 
 use super::{ScrubShared, in_read, in_scrub, lock};
 use crate::codes::{LedgerCode, LedgerLocation};
@@ -27,10 +31,10 @@ use crate::fact::LedgerEventRead;
 use crate::global::GlobalLedgerResult;
 use crate::global::sqlite::wal_checkpoint::LedgerStorageReport;
 use crate::global::sqlite::{
-    RowReader, authenticated_head, check_row_relations, encode, newest_statement, read_rows_bound,
-    views,
+    NEWEST_CHUNK_ROWS, RowReader, authenticated_head, check_row_relations, encode,
+    newest_statement, read_rows_bound, views,
 };
-use actingcommand_contract::outcome::{Outcome, VocabularyToken};
+use actingcommand_contract::outcome::{LedgerCheckPart, Outcome, VocabularyToken};
 use actingcommand_contract::{
     EventType, LedgerCheckInterrupted, LedgerCheckInterruption, LedgerCheckPhase, LedgerCheckStatus,
 };
@@ -40,6 +44,12 @@ use rusqlite::{Connection, types::Value as SqlValue};
 /// A day: how often a missing round is said, and the unit of
 /// `ledger_observer.scrub_overdue_days`.
 const DAY_MS: u64 = 86_400_000;
+
+/// How long the ledger is open before a whole-file check begins: ten minutes, the default of
+/// `ledger_observer.scrub_progress_interval_ms`. The check reads the whole file at the disk's own
+/// speed, and after a restart that cut one off nothing but the newest records stands before it, so
+/// without this it would run beside the Runtime's start.
+const WHOLE_FILE_CHECK_AFTER_OPEN_MS: u64 = 600_000;
 
 /// That the scrub records its progress (`ledger_observer.scrub_progress_interval_ms`) and says that
 /// no round has ended for too long (`ledger_observer.scrub_overdue_days`). A scrub without it keeps
@@ -87,6 +97,9 @@ struct Kept {
     position: u64,
     phase: LedgerCheckPhase,
     round: LastRound,
+    /// When a pass last ended: every record was read and authenticated, whatever became of the
+    /// whole-file check after it.
+    rows_checked_at: Option<u64>,
     /// When the round that is missing was last said.
     overdue_said_at: Option<u64>,
     interrupted: Option<LedgerCheckInterrupted>,
@@ -99,6 +112,7 @@ impl Kept {
             position: 0,
             phase: LedgerCheckPhase::Rows,
             round: LastRound::NoneSince(now),
+            rows_checked_at: None,
             overdue_said_at: None,
             interrupted: None,
         }
@@ -111,6 +125,7 @@ impl Kept {
             LastRound::EndedAt(at) => LastRound::EndedAt(at.min(now)),
             LastRound::NoneSince(at) => LastRound::NoneSince(at.min(now)),
         };
+        self.rows_checked_at = self.rows_checked_at.map(|at| at.min(now));
         self.overdue_said_at = self.overdue_said_at.map(|at| at.min(now));
         self
     }
@@ -124,6 +139,9 @@ impl Kept {
             LastRound::EndedAt(at) => outcome.checked_at_unix_ms(at),
             LastRound::NoneSince(at) => outcome.unchecked_since_unix_ms(at),
         };
+        if let Some(at) = self.rows_checked_at {
+            outcome = outcome.rows_checked_at_unix_ms(at);
+        }
         if let Some(at) = self.overdue_said_at {
             outcome = outcome.overdue_said_unix_ms(at);
         }
@@ -162,6 +180,7 @@ impl Kept {
             position,
             phase: serde_json::from_value(outcome.value("check_phase")?.clone()).ok()?,
             round,
+            rows_checked_at: time(outcome, "rows_checked_at_unix_ms")?,
             overdue_said_at: time(outcome, "overdue_said_unix_ms")?,
             interrupted,
         })
@@ -181,40 +200,56 @@ fn time(outcome: &Outcome, key: &str) -> Option<Option<u64>> {
 type NewestRecord = Option<(u64, Option<Kept>)>;
 
 /// Reads the scrub's newest record of itself at or below `head`, newest first by the type index,
-/// each record read authenticated on its own. It passes over the ledger's other health records, of
-/// which few lie after the newest of the scrub's; the first open that has none reads them all.
+/// each record read authenticated on its own. It passes over the ledger's other health records, what
+/// its own watches found. Few lie after the newest of the scrub's, so its first statement has it;
+/// an open that finds none reads them all, and nothing bounds how many a ledger has. So each
+/// statement has a read transaction of its own, as a pass's chunks have, and starts no earlier than
+/// the one before plus its rows at the scrub's rate. `None` too once the stop is raised.
 fn newest_record(
     shared: &ScrubShared,
     database: &RuntimeDatabase,
-    connection: &Connection,
+    connection: &mut Connection,
     head: u64,
 ) -> GlobalLedgerResult<NewestRecord> {
+    let clock = &*shared.clock;
     let sql = newest_statement();
     let event_type = SqlValue::Text(views::key(EventType::LedgerHealthObserved)?);
-    let mut reader = RowReader::new(database, connection, None);
     let mut through = head;
-    while through > 0 && !shared.stop.is_raised() {
-        let rows = read_rows_bound(
-            connection,
-            &sql,
-            &[event_type.clone(), SqlValue::Integer(encode(through))],
-            None,
-            &mut reader.bytes,
-            false,
-        )?;
-        if rows.is_empty() {
-            break;
-        }
-        for row in rows {
-            let (event, links, artifacts) = reader.authenticate(row, 1)?;
-            let sequence = event.sequence();
-            if let Some(outcome) = event.payload().outcome()
-                && carries_progress(outcome)
-            {
-                check_row_relations(&mut reader, sequence, links, artifacts)?;
-                return Ok(Some((sequence, Kept::read(outcome, sequence))));
+    while through > 0 {
+        let started = clock.now_ms();
+        let mut read = 0_usize;
+        let found = in_read(connection, |connection| {
+            let mut reader = RowReader::new(database, connection, None);
+            let rows = read_rows_bound(
+                connection,
+                &sql,
+                &[event_type.clone(), SqlValue::Integer(encode(through))],
+                None,
+                &mut reader.bytes,
+                false,
+            )?;
+            read = rows.len();
+            for row in rows {
+                let (event, links, artifacts) = reader.authenticate(row, 1)?;
+                let sequence = event.sequence();
+                if let Some(outcome) = event.payload().outcome()
+                    && carries_progress(outcome)
+                {
+                    check_row_relations(&mut reader, sequence, links, artifacts)?;
+                    return Ok(Some((sequence, Kept::read(outcome, sequence))));
+                }
+                through = sequence.saturating_sub(1);
             }
-            through = sequence.saturating_sub(1);
+            Ok(None)
+        })?;
+        // A statement that is not full was the last one.
+        if found.is_some() || read < NEWEST_CHUNK_ROWS {
+            return Ok(found);
+        }
+        let due = shared.next_rows_due(started, u64::try_from(read).unwrap_or(u64::MAX));
+        clock.wait_until(due, &shared.stop);
+        if shared.stop.is_raised() {
+            return Ok(None);
         }
     }
     Ok(None)
@@ -251,20 +286,22 @@ impl Progress {
         database: &RuntimeDatabase,
         policy: LedgerScrubProgressPolicy,
     ) -> GlobalLedgerResult<Option<Self>> {
+        let now = shared.clock.now_unix_ms();
         let mut connection = database
             .read_snapshot_connection(LedgerLocation::LedgerScrub.location())
             .map_err(|error| in_scrub(error.into()))?;
         *lock(&shared.interrupt) = Some(connection.get_interrupt_handle());
-        let found = in_read(&mut connection, |read| {
-            let (head, _) = authenticated_head(database, read)?;
-            Ok((head, newest_record(shared, database, read, head)?))
-        });
+        let found = in_read(&mut connection, |read| authenticated_head(database, read)).and_then(
+            |(head, _)| {
+                let newest = newest_record(shared, database, &mut connection, head)?;
+                Ok((head, newest))
+            },
+        );
         *lock(&shared.interrupt) = None;
         let (rows, newest) = found.map_err(in_scrub)?;
         if shared.stop.is_raised() {
             return Ok(None);
         }
-        let now = shared.clock.now_unix_ms();
         let (recorded, unusable) = match newest {
             None => (None, None),
             Some((_, Some(kept))) => (Some(kept), None),
@@ -337,12 +374,30 @@ impl Progress {
 
     /// The pass has authenticated every record. Before a whole-file check that is recorded, so that
     /// an open finds the check cut off; otherwise the pass's end is recorded when the ledger says
-    /// that one is under way, or when a record is due.
-    pub(super) fn pass_ended(&mut self, shared: &ScrubShared, whole_file_check_next: bool) {
+    /// that one is under way, or when a record is due. A whole-file check waits here until the
+    /// ledger, open since `opened_ms`, has been so for [`WHOLE_FILE_CHECK_AFTER_OPEN_MS`].
+    /// Meanwhile the pass keeps its place at its last record, in its phase `rows`: an open after a
+    /// restart finds no check cut off, for none had begun, and does not start over.
+    pub(super) fn pass_ended(
+        &mut self,
+        shared: &ScrubShared,
+        opened_ms: u64,
+        whole_file_check_next: bool,
+    ) {
         self.rows_read = self.rows;
+        self.kept.position = self.rows;
+        self.kept.rows_checked_at = Some(shared.clock.now_unix_ms());
         if whole_file_check_next {
+            let from = opened_ms.saturating_add(WHOLE_FILE_CHECK_AFTER_OPEN_MS);
+            if shared.clock.now_ms() < from {
+                self.publish(shared);
+                self.on_the_way(shared);
+                shared.clock.wait_until(from, &shared.stop);
+                if shared.stop.is_raised() {
+                    return;
+                }
+            }
             self.kept.phase = LedgerCheckPhase::WholeFile;
-            self.kept.position = self.rows;
         } else {
             self.wait_for_next_pass();
         }
@@ -421,11 +476,12 @@ impl Progress {
         }
     }
 
-    /// How long a round may be missing. A whole-file check that is not even due yet is not missing.
+    /// How long a round may be missing. A whole-file check that is not even due yet is not missing,
+    /// nor is one that has just become due: it has a day to find the end of a pass.
     fn overdue_after_ms(&self, shared: &ScrubShared) -> u64 {
         self.policy
             .overdue_ms
-            .max(shared.whole_file_check_interval_ms)
+            .max(shared.whole_file_check_interval_ms.saturating_add(DAY_MS))
     }
 
     /// When the missing round is said next: once it is missing for too long, then once a day.
@@ -447,16 +503,26 @@ impl Progress {
         }
         let missing_ms = now.saturating_sub(self.kept.round.since());
         let limit_ms = self.overdue_after_ms(shared);
+        // A pass that ended within the limit read every record, so only the check after it is.
+        let missing = match self.kept.rows_checked_at {
+            Some(at) if now.saturating_sub(at) < limit_ms => LedgerCheckPart::WholeFile,
+            _ => LedgerCheckPart::Rows,
+        };
+        let rows_checked_at = self
+            .kept
+            .rows_checked_at
+            .map_or_else(|| "never".to_owned(), |at| at.to_string());
         self.kept.overdue_said_at = Some(now);
         let outcome = Outcome::new(LedgerCode::LedgerCheckOverdue)
             .elapsed_ms(missing_ms)
-            .limit_ms(limit_ms);
+            .limit_ms(limit_ms)
+            .check_missing(missing);
         let outcome = self.record(shared, outcome);
         say(
             shared,
             outcome,
             format!(
-                "{} elapsed_ms={missing_ms} limit_ms={limit_ms}",
+                "missing={missing} {} rows_checked_at_unix_ms={rows_checked_at} elapsed_ms={missing_ms} limit_ms={limit_ms}",
                 self.describe()
             ),
         );
