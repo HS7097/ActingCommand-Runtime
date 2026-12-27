@@ -1211,10 +1211,12 @@ const FIRST_ITEM_STEP: usize = 2;
 const CHECK_STEP: usize = 5;
 /// Another party's pause.
 const OTHER_PAUSE: &str = "operator.hold";
-/// Fix round 1: the longest a person's run waits in the queue (the Runtime host's
-/// `DIRECT_TASK_RUN_CLAIM_WAIT_MS`), and when one comes to it after a wait of the placement began.
-const PERSON_WAIT_MS: u64 = 60_000;
+/// Fix round 1: the longest a person's run waits in the queue, and when one comes to it after a
+/// wait of the placement began.
+const PERSON_WAIT_MS: u64 = actingcommand_contract::DIRECT_TASK_RUN_CLAIM_WAIT_MS;
 const JOINS_AFTER_MS: u64 = 30_000;
+/// How long the queue must be quiet: as long as a person's run may wait in it, and 15 s more.
+const QUIET_MS: u64 = PERSON_WAIT_MS + 15_000;
 /// Fix round 1: how often a person's run comes to the queue in the row where they keep coming, how
 /// long each waits there, and how many come: past the hot idle wait (600 s).
 const COMES_EVERY_MS: u64 = 45_000;
@@ -1343,7 +1345,7 @@ fn po_the_release_asks_an_instance_whose_queue_waits_for_it() {
             "{name}: {resumed}"
         );
         assert!(
-            stopped.host.now_unix_ms() >= from + PERSON_WAIT_MS,
+            stopped.host.now_unix_ms() >= from + QUIET_MS,
             "{name}: asked only after the quiet time"
         );
         assert_eq!(calls_of(&stopped.host, "resume "), ["resume neutral.a"]);
@@ -1501,7 +1503,7 @@ fn po_a_run_that_holds_the_lease_is_waited_for() {
             "{name}: {journal}"
         );
         assert!(
-            host.now_unix_ms() >= from + LEASE_WITHIN_MS + PERSON_WAIT_MS,
+            host.now_unix_ms() >= from + LEASE_WITHIN_MS + QUIET_MS,
             "{name}: the first item waited for the run and the quiet time after it"
         );
 
@@ -1521,7 +1523,8 @@ fn po_a_run_that_holds_the_lease_is_waited_for() {
 // the queue and waits there as long as it may, no lease shown. The wait before the first item (the
 // operation is stopped right after that item to see when it was placed) and the release's own each
 // start the quiet time again at that read: the item is placed, and A is handed back, only once that
-// run no longer waits, not when the time counted from the wait's start would have passed.
+// time has passed since the run came, when it no longer waits, not when the time counted from the
+// wait's start would have passed.
 #[test]
 fn po_a_request_that_joins_the_queue_starts_the_quiet_time_again() {
     let temp = TempDir::new().expect("tempdir");
@@ -1537,7 +1540,7 @@ fn po_a_request_that_joins_the_queue_starts_the_quiet_time_again() {
         }
         let (answer, _) = stopped.resume();
         assert!(
-            host.now_unix_ms() >= joins + PERSON_WAIT_MS,
+            host.now_unix_ms() >= joins + QUIET_MS,
             "{name}: waited for the run that joined: {answer}"
         );
         let journal = stopped.journal();
