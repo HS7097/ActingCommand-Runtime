@@ -15655,11 +15655,18 @@ impl HostShared {
                 .as_ref()
                 .filter(|_| draft.outcome == TaskOutcome::Success)
                 .map(|disposition| disposition.outcome_key().to_owned());
+            // BOOK-B4b, the chain's head: a run that completed a designated effect did what its
+            // package is for, so it did more than go to the page.
+            let only_went = draft.outcome == TaskOutcome::Success
+                && scheduling_disposition.as_ref().is_none_or(|disposition| {
+                    disposition.effect().condition()
+                        == actingcommand_contract::SchedulingEffectCondition::NoDesignatedEffect
+                });
             let book_notes = self
                 .book_run_under_gate(
                     run_book,
                     draft.run_id.transport(),
-                    draft.outcome == TaskOutcome::Success,
+                    only_went,
                     succeeded_on.as_deref(),
                 )
                 .map(|notes| notes.on_run(&links));

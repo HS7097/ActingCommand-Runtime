@@ -23,7 +23,8 @@
 use super::*;
 use actingcommand_contract::{
     DeclaredCapabilities, PackageVariable, ProvidedCapability, ProvidesProblem, RemedyDeclaration,
-    SchedulingEffectCondition, parse_package_variables, validate_provides,
+    ResourceAdjustmentDirection, SchedulingEffectCondition, parse_package_variables,
+    validate_provides,
 };
 // Workflow #411 B15 R5: a run's read-only parameters.
 use actingcommand_contract::{FactContent, FactRecord, FactScope, FactValue, InstanceFactSnapshot};
@@ -215,10 +216,10 @@ pub struct RemedyDeclarations {
     /// standard-pack composer's classification reads it ([`DeclaredCapabilities::prerequisite`]).
     pub prerequisite_package_id: Option<String>,
     /// Workflow #522 BOOK-B4b, the chain's head (`contracts/resource-readings.md`, "Bookings", *In a
-    /// chain*): the fact keys its entry task books (`resource_bookings[].fact_key`), each once, in
-    /// declaration order; empty for a package that books nothing. The host reads them of the steps
-    /// after a chain's head at the end of the head's run.
-    pub booked_fact_keys: Vec<String>,
+    /// chain*): the fact keys its entry task books (`resource_bookings[].fact_key`), each with the way
+    /// it books it (`direction`), each pair once, in declaration order; empty for a package that books
+    /// nothing. The host reads them of the steps after a chain's head at the end of the head's run.
+    pub booked_fact_keys: Vec<(String, ResourceAdjustmentDirection)>,
 }
 
 impl RemedyDeclarations {
@@ -304,10 +305,12 @@ fn press_fact_keys(
     Ok((keys, maximum))
 }
 
-/// Workflow #522 BOOK-B4b, the chain's head: the fact keys the task document `task` books, each once, in
-/// declaration order. A member that does not read refuses the package, as the task's own reader
-/// refuses it at admission (`contained_task_program_invalid`).
-fn booked_fact_keys(task: &serde_json::Value) -> Result<Vec<String>, ContainedTaskError> {
+/// Workflow #522 BOOK-B4b, the chain's head: the fact keys the task document `task` books, each with the
+/// way it books it, each pair once, in declaration order. A member that does not read refuses the
+/// package, as the task's own reader refuses it at admission (`contained_task_program_invalid`).
+fn booked_fact_keys(
+    task: &serde_json::Value,
+) -> Result<Vec<(String, ResourceAdjustmentDirection)>, ContainedTaskError> {
     let Some(declared) = task
         .get("resource_bookings")
         .filter(|value| !value.is_null())
@@ -320,8 +323,9 @@ fn booked_fact_keys(task: &serde_json::Value) -> Result<Vec<String>, ContainedTa
         })?;
     let mut keys = Vec::new();
     for booking in bookings {
-        if !keys.contains(&booking.fact_key) {
-            keys.push(booking.fact_key);
+        let booked = (booking.fact_key, booking.direction);
+        if !keys.contains(&booked) {
+            keys.push(booked);
         }
     }
     Ok(keys)
@@ -431,7 +435,7 @@ impl PreparedContainedTask {
             .iter()
             .flat_map(|declaration| no_effect_end_keys(&control, bundle.operation(), declaration))
             .collect();
-        // Workflow #522 BOOK-B4b, the chain's head: and the keys it books.
+        // Workflow #522 BOOK-B4b, the chain's head: and the keys it books, each way it books them.
         let booked_fact_keys = booked_fact_keys(bundle.operation())?;
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),

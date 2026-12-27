@@ -50,7 +50,11 @@
 //!   nothing yet: its row is neither booked on nor stopped, and the run's own reading of it is not
 //!   blocked. With no row on the key's record the run opens one, of no run yet, on the reading a run
 //!   that books the key could open one on, since the step after it no longer can: the head's own begin
-//!   came after that reading. A run that did not succeed hands nothing on.
+//!   came after that reading. That its package books nothing does not say that it took nothing, so a
+//!   run hands nothing on that did not succeed or completed a designated effect, nor one whose package
+//!   is not of one turn ([`always_one_turn`]), nor where a step after it does not book what the
+//!   catalog says it changes ([`chain_step`]). What the proofs of a row do not hold of such a head yet
+//!   is in `crate::book_proof`.
 //!
 //! - **A stopped row and its record** (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26,
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
@@ -177,15 +181,38 @@ pub(crate) fn catalog_book_keys(
     task_id: &str,
     alias: &str,
 ) -> BTreeSet<String> {
+    catalog_book_changes(catalog, task_id, alias)
+        .into_iter()
+        .map(|(fact_key, _)| fact_key)
+        .collect()
+}
+
+/// Workflow #522 BOOK-B4b, the chain's head: a fact key and a way it changes.
+pub(crate) type KeyChange = (String, ResourceAdjustmentDirection);
+
+/// Workflow #522 BOOK-B4b, the chain's head: the keys [`catalog_book_keys`] names, each with the way the
+/// task changes it by the catalog: `Consume` for a pool it consumes, `Gain` for one it produces.
+pub(crate) fn catalog_book_changes(
+    catalog: &CompiledCatalog,
+    task_id: &str,
+    alias: &str,
+) -> Vec<KeyChange> {
     let Some(task) = catalog.dispatch_task(task_id) else {
-        return BTreeSet::new();
+        return Vec::new();
     };
     let pools = &catalog.catalog().pools.pools;
-    task.consumes
+    let consumed = task
+        .consumes
         .iter()
-        .chain(&task.produces)
-        .filter_map(|effect| pools.iter().find(|pool| pool.id == effect.pool_id))
-        .filter_map(|pool| {
+        .map(|effect| (effect, ResourceAdjustmentDirection::Consume));
+    let produced = task
+        .produces
+        .iter()
+        .map(|effect| (effect, ResourceAdjustmentDirection::Gain));
+    consumed
+        .chain(produced)
+        .filter_map(|(effect, direction)| {
+            let pool = pools.iter().find(|pool| pool.id == effect.pool_id)?;
             let ScopeSelector::Instance { instance_id } = &pool.scope else {
                 return None;
             };
@@ -194,29 +221,52 @@ pub(crate) fn catalog_book_keys(
             };
             (instance_id == alias
                 && matches!(pool.value_source, PoolValueSource::LedgerFact { .. }))
-            .then(|| fact_key.clone())
+            .then(|| (fact_key.clone(), direction))
         })
         .collect()
 }
 
+/// Workflow #522 BOOK-B4b, the chain's head: whether every run of a package that makes its turns as
+/// `package` says is one turn, whatever its dispatch or a fact says, with no operation it may do
+/// again (row 1 of the table under *Counting*). Only such a package may be a head that hands a key on.
+/// Of any other, that it books nothing does not say that it takes nothing: a package that chooses how
+/// many at once may declare no booking at all.
+pub(crate) fn always_one_turn(package: &PackageTurns) -> bool {
+    package.turns == TurnUse::OneRun && !package.told_elsewhere && !package.repeats
+}
+
 /// Workflow #522 BOOK-B4b, the chain's head: what the task `task_id` of `catalog`, a step after the head
-/// of a chain, does to the key `fact_key` of the instance `alias`, `booked` the keys its package books
-/// (`None` when it could not be read): it books it, or may change it without booking it, by its
-/// catalog entry ([`catalog_book_keys`]) or because nothing is known of it; else nothing says that it
-/// changes the key.
+/// of a chain, does to the key `fact_key` of the instance `alias`, which the head's catalog entry
+/// changes the way `direction`; `booked` is what its package books (`None` when it could not be
+/// read). A step whose own catalog entry changes the key must book it each way the entry says, or it
+/// may change it unbooked, as a step nothing is known of may. Any other books it when it books it the
+/// head's way; one that books it the other way alone, a claim after a head that consumes, does not
+/// stand for what the head declares, and one that says nothing of the key changes nothing by all that
+/// is known of it.
 pub(crate) fn chain_step(
     catalog: &CompiledCatalog,
     task_id: &str,
     alias: &str,
-    fact_key: &str,
-    booked: Option<&BTreeSet<String>>,
+    (fact_key, direction): (&str, ResourceAdjustmentDirection),
+    booked: Option<&[KeyChange]>,
 ) -> ChainStep {
-    match booked {
-        Some(booked) if booked.contains(fact_key) => ChainStep::Books,
-        Some(_) if !catalog_book_keys(catalog, task_id, alias).contains(fact_key) => {
-            ChainStep::Untouched
-        }
-        _ => ChainStep::Unbooked,
+    let Some(booked) = booked else {
+        return ChainStep::Unbooked;
+    };
+    let books = |way: ResourceAdjustmentDirection| {
+        booked
+            .iter()
+            .any(|(booked_key, booked_way)| booked_key == fact_key && *booked_way == way)
+    };
+    let unbooked = catalog_book_changes(catalog, task_id, alias)
+        .iter()
+        .any(|(changed, way)| changed == fact_key && !books(*way));
+    if unbooked {
+        ChainStep::Unbooked
+    } else if books(direction) {
+        ChainStep::Books
+    } else {
+        ChainStep::Untouched
     }
 }
 
@@ -556,7 +606,8 @@ pub(crate) struct RunBooking {
     pub(crate) catalog: BTreeSet<String>,
     /// Workflow #522 BOOK-B4b, the chain's head: the keys of `catalog` the run neither books nor
     /// adjusts and only hands on to the steps after it, which book them
-    /// (`actingcommand_policy::chain_head_hands_on`); none for a run that did not succeed.
+    /// (`actingcommand_policy::chain_head_hands_on`); none for a run that did not succeed, for one that
+    /// completed a designated effect and for a package not of one turn ([`always_one_turn`]).
     pub(crate) hands_on: BTreeSet<String>,
     /// Ruling 3: the run is no dispatch of a catalog task (a client's or the Lab's run submitted
     /// from outside; the second fix round's ruling 12: never the host's own, which books nothing),

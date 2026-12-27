@@ -2404,6 +2404,25 @@ pub(super) fn policy_package_booking(
     reads: bool,
     booking: Option<Value>,
 ) -> Vec<u8> {
+    written_policy_package(policy_package_parts(package_id, reads, booking))
+}
+
+/// What a package of the policy instance's game is written from, which a test may change first: its
+/// control and task documents, its pack's targets and the names of its pages, each page's own target
+/// `page/<name>`.
+pub(super) struct PolicyPackageParts {
+    pub(super) control: Value,
+    pub(super) task: Value,
+    pub(super) targets: Vec<Value>,
+    pub(super) pages: Vec<&'static str>,
+}
+
+// The parts of [`policy_package_booking`].
+pub(super) fn policy_package_parts(
+    package_id: &str,
+    reads: bool,
+    booking: Option<Value>,
+) -> PolicyPackageParts {
     let space = json!({"width": 2, "height": 1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -2463,19 +2482,38 @@ pub(super) fn policy_package_booking(
     if let Some(booking) = booking {
         task["resource_bookings"] = json!([booking]);
     }
+    PolicyPackageParts {
+        control,
+        task,
+        targets,
+        pages: vec!["home", "done"],
+    }
+}
+
+// The package of `parts`.
+pub(super) fn written_policy_package(parts: PolicyPackageParts) -> Vec<u8> {
+    let PolicyPackageParts {
+        control,
+        task,
+        targets,
+        pages,
+    } = parts;
     let pack = json!({
         "schema_version": "0.7",
         "game": SCHEDULED_GAME,
         "server": SCHEDULED_SERVER,
-        "coordinate_space": space,
+        "coordinate_space": {"width": 2, "height": 1},
         "defaults": {"color_max_distance": 0.0},
         "targets": targets
     });
-    let page = |id: &str| {
-        json!({"id": format!("{SCHEDULED_GAME}/{id}"), "required": [format!("page/{id}")],
-               "optional": [], "forbidden": []})
-    };
-    let pages = json!({"schema_version": "0.3", "pages": [page("home"), page("done")]});
+    let pages = pages
+        .into_iter()
+        .map(|id| {
+            json!({"id": format!("{SCHEDULED_GAME}/{id}"), "required": [format!("page/{id}")],
+                   "optional": [], "forbidden": []})
+        })
+        .collect::<Vec<_>>();
+    let pages = json!({"schema_version": "0.3", "pages": pages});
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, value) in [

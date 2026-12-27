@@ -33,6 +33,7 @@
 //! Nothing here pairs a need with a capability or orders capabilities.
 
 use crate::codes::{HostCode, HostLocation, RemedyHostCode, SchedulingRuleHostCode};
+use crate::resource_booking::KeyChange;
 use crate::{ProcedureBinding, ProcedureManifest, RuntimeHostError};
 use actingcommand_contract::outcome::{Code, Outcome, RemedyProblem};
 use actingcommand_contract::{
@@ -242,9 +243,10 @@ pub(crate) struct BuiltTable {
     /// task id, read by the same scan; a task whose package the scan could not read has none.
     task_packages: BTreeMap<String, String>,
     /// Workflow #522 BOOK-B4b, the chain's head: the fact keys the bound package of each catalog
-    /// task books, by task id, read by the same scan, none for one that books nothing; a task whose
-    /// package the scan could not read, or whose procedure locates none, has no entry.
-    booked_keys: BTreeMap<String, BTreeSet<String>>,
+    /// task books, each with the way it books it, by task id, read by the same scan, none for one that
+    /// books nothing; a task whose package the scan could not read, or whose procedure locates none,
+    /// has no entry.
+    booked_keys: BTreeMap<String, Vec<KeyChange>>,
     /// Workflow #442 REM-1: the digest of the procedure manifest the table was built from
     /// ([`ProcedureManifest::digest`]); `None` when it was built without one.
     manifest_digest: Option<String>,
@@ -378,9 +380,9 @@ impl BuiltTable {
     }
 
     /// Workflow #522 BOOK-B4b, the chain's head: the fact keys the package of each catalog task books,
-    /// by task id: what a chain's head hands on to the steps after it is read here at the end of its
-    /// run.
-    pub(crate) fn booked_keys(&self) -> &BTreeMap<String, BTreeSet<String>> {
+    /// each with the way it books it, by task id: what a chain's head hands on to the steps after it is
+    /// read here at the end of its run.
+    pub(crate) fn booked_keys(&self) -> &BTreeMap<String, Vec<KeyChange>> {
         &self.booked_keys
     }
 
@@ -509,10 +511,7 @@ pub(crate) fn build_table(
             continue;
         };
         packages.insert(task.id.as_str(), declarations.package_id.as_str());
-        booked_keys.insert(
-            task.id.clone(),
-            declarations.booked_fact_keys.iter().cloned().collect(),
-        );
+        booked_keys.insert(task.id.clone(), declarations.booked_fact_keys.clone());
         if declarations.store_update {
             store_tasks.insert(task.id.clone());
         }

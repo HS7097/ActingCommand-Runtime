@@ -18,6 +18,12 @@
 //! Nothing reads it yet: no evaluation, no admission and no view differs by it. A write of the book
 //! the store refused leaves what it would have booked and matched out of here, and a drift takes back
 //! all the same.
+//!
+//! For its first reader, the slice that marks a row as covering the runs before it (the chain's head,
+//! `crate::resource_booking`, "Handed on"): a head that only hands the key on books nothing, so its
+//! package's content is not noted here. Before a row it ran by is marked, that content must be proved
+//! with the others, or a head whose package changed and takes some of the key would pass on its step's
+//! proof.
 
 use crate::resource_booking::{BookedRun, Compared, ComparedRow, RunProof};
 use std::collections::{BTreeMap, BTreeSet};

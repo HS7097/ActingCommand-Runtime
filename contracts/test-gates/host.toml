@@ -3270,11 +3270,35 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b"]
 
-# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force, a head whose step declares the key again and books it, by its catalog entry and its bound package, leaves the row as it is; with a step that books none, one of two that books none, or a later step that declares the key again and books none, the row ends run_unbooked by the head, its sums kept
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force, a head whose step declares the key again and books it, by its catalog entry and its bound package, leaves the row as it is, and so it does where a later step books what it gives; with a step that books none, or only a gain of the key the head declares a consumption of, one of two that books none, or a step before or after the one that books that declares the key again and books none or books it the other way alone, the row ends run_unbooked by the head, its sums kept
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e4_a_head_stops_the_row_unless_every_step_it_may_come_to_books",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head (contracts/resource-readings.md, "Bookings", In a chain): only a package each of whose runs is one turn, with no operation it may do again (row 1 of the table under Counting), may be a head that hands a key on; one that repeats an operation up to a constant cap, makes its turns one after another, sets them on one page or goes by another value may not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_p2_only_a_package_of_one_turn_may_hand_a_key_on",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force and a step that books what the head declares, a head that completed its package's designated effect, one that failed (its guard refused its tap) and one whose package declares a loop, though the run made no round, each end the row run_unbooked by the head, its sums kept
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e5_a_head_that_did_more_than_go_to_the_page_stops_the_row",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: on an instance that holds no book, a head that reads the key on its way and then completes its designated effect leaves an ended row (run_unbooked, by the head, no run booked) on its own reading, and the step after it opens none there
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e6_what_a_head_read_before_it_did_more_opens_no_row",
 ]
 incident = ["#522 BOOK-B4b"]
 

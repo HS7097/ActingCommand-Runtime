@@ -6,21 +6,25 @@
 // to the page, and a step after it takes and books it.
 //
 // - p1, the plan of the head's end: it neither books nor stops the key's row, and opens one for the
-//   step after it where a run that books the key could.
+//   step after it where a run that books the key could; p2, which packages may be such a head.
 // - End to end, through the host's own path of a scheduled run on a manual Runtime clock: one reading,
 //   and the chain's step is booked on it round after round (e1); the evaluator takes the head as
 //   covered by the row the step left (e2); a head that took some of the key unsaid is found by the
-//   next reading, which takes back what was proved (e3); and which chains leave the row as it is, and
-//   which stop it as before (e4).
+//   next reading, which takes back what was proved (e3); which chains leave the row as it is, and
+//   which stop it as before (e4); and a head that did more than go to the page, or may have, stops it
+//   whatever its step books (e5), and its own reading opens none (e6).
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock but the
 // manual one, which the fake device's frames carry too.
 
 use super::super::gate_384_d2s4::intent_of;
-use super::super::gate_522_book_b2::policy_package_booking;
+use super::super::gate_522_book_b2::{
+    policy_package_booking, policy_package_parts, written_policy_package,
+};
 use super::*;
-use crate::resource_booking::{BookBase, RunPlan, RunProof, book_run, row_state};
+use crate::resource_booking::{BookBase, RunPlan, RunProof, always_one_turn, book_run, row_state};
 use actingcommand_contract::outcome::Record;
+use actingcommand_execution_kernel::{PackageTurns, TurnUse};
 use actingcommand_policy::{
     GivenBook, GivenBooks, GivenPoolReadings, HandedRuns, NeedHolding, NeedsProjection, PolicyCode,
     PolicyEvaluation, SCHEDULING_SCHEMA_VERSION_V2, TaskRuntimeSnapshot, TaskTerminalState,
@@ -198,19 +202,51 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
     }
 }
 
+// Only a package each of whose runs is one turn, with nothing it may do again, may be a head that hands
+// a key on: of one that repeats an operation up to a cap, goes round, sets its turns on one page or
+// goes by another value, that it books nothing does not say that it takes nothing.
+#[test]
+fn book_chain_p2_only_a_package_of_one_turn_may_hand_a_key_on() {
+    let rounds = TurnUse::OneByOne {
+        operations: BTreeSet::from(["buy".to_owned()]),
+    };
+    for (case, turns, told_elsewhere, repeats, may) in [
+        ("one turn", TurnUse::OneRun, false, false, true),
+        ("again up to a cap", TurnUse::OneRun, false, true, false),
+        ("round after round", rounds, false, false, false),
+        ("on one page", TurnUse::OnOnePage, false, false, false),
+        ("by another value", TurnUse::OnOnePage, true, false, false),
+    ] {
+        let package = PackageTurns {
+            turns,
+            told_elsewhere,
+            repeats,
+        };
+        assert_eq!(always_one_turn(&package), may, "{case}");
+    }
+}
+
 // ---- End to end. ----
 
 /// A step of a test's chain: the task it follows, whether its catalog entry declares what the chain
-/// takes again, and whether its package books it.
+/// takes again, and which way its package books the key, if it does ([`TAKES`], [`GIVES`]).
 #[derive(Clone, Copy)]
 struct Step {
     id: &'static str,
     follows: &'static str,
     declares: bool,
-    books: bool,
+    books: Option<&'static str>,
 }
 
-const fn step(id: &'static str, follows: &'static str, declares: bool, books: bool) -> Step {
+const TAKES: Option<&str> = Some("consume");
+const GIVES: Option<&str> = Some("gain");
+
+const fn step(
+    id: &'static str,
+    follows: &'static str,
+    declares: bool,
+    books: Option<&'static str>,
+) -> Step {
     Step {
         id,
         follows,
@@ -317,14 +353,83 @@ fn navigates(package_id: &str) -> Vec<u8> {
 
 // The same package, which takes 30 of `resource.neutral_a` a run and books it.
 fn spends(package_id: &str) -> Vec<u8> {
+    moves(package_id, "consume")
+}
+
+// The same package, which books 30 of `resource.neutral_a` a run, the way `direction`.
+fn moves(package_id: &str, direction: &str) -> Vec<u8> {
     policy_package_booking(
         package_id,
         false,
         Some(json!({
-            "id": "spent", "fact_key": KEY_A, "direction": "consume", "amount": 30, "per": "run",
+            "id": "moved", "fact_key": KEY_A, "direction": direction, "amount": 30, "per": "run",
             "on_outcomes": ["done"], "max_runs": 8
         })),
     )
+}
+
+// A page graph from `home` to `done` that books nothing and whose one tap, which its guard allows, is
+// its designated operation: a run that completed it did what the package is for. With `reads`, it
+// reads the key on `home`.
+fn acts(package_id: &str, reads: bool) -> Vec<u8> {
+    let mut parts = policy_package_parts(package_id, reads, None);
+    parts.control["execution_mode"] = json!("navigable_route");
+    parts.control["max_steps"] = json!(2);
+    let task = parts.task.as_object_mut().expect("a task");
+    task.remove("max_steps");
+    parts.task["operations"] = json!([{
+        "id": "leave", "from": "home", "to": "done",
+        "click": {"kind": "point", "x": 1, "y": 0},
+        "guard": {"page_id": "home", "target_id": "guard/ready",
+                  "expected_rect": {"x": 1, "y": 0, "width": 1, "height": 1},
+                  "color_probe": "guard/ready"},
+        "retryable": false
+    }]);
+    parts.task["scheduling_outcome"] = json!({
+        "designated_operation": "leave",
+        "mappings": [
+            {"outcome_key": "done", "effect": "designated_effect_completed",
+             "terminal_pages": ["done"]},
+            {"outcome_key": "skipped", "effect": "no_designated_effect",
+             "terminal_pages": ["done"]}
+        ]
+    });
+    parts.targets.push(colour("guard/ready", 1, [0, 255, 0]));
+    written_policy_package(parts)
+}
+
+// A package that books nothing and may go round by `list` while a mark shows, up to four times, before
+// it leaves `home` for `done`. The device never shows the mark, so its runs only leave.
+fn goes_round(package_id: &str) -> Vec<u8> {
+    let tap = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to,
+               "click": {"kind": "point", "x": 1, "y": 0},
+               "unguarded_trusted_coordinate": true,
+               "expect_after": {"page_id": to, "timeout_ms": 1_000}})
+    };
+    let mut parts = policy_package_parts(package_id, false, None);
+    parts.control["max_steps"] = json!(3);
+    parts.task["max_steps"] = json!(3);
+    parts.task["operations"] = json!([
+        tap("open", "home", "list"),
+        tap("back", "list", "home"),
+        tap("leave", "home", "done")
+    ]);
+    parts.task["loop"] = json!({"first": "open", "last": "back", "rounds": {"at_most": 4},
+                                "round_ms": 1_000, "continue": {"present": "mark/again"}});
+    parts.task["scheduling_outcome"] = json!({"mappings": [
+        {"outcome_key": "done", "effect": "no_designated_effect", "terminal_pages": ["done"]}
+    ]});
+    parts.targets.push(colour("page/list", 0, [0, 0, 255]));
+    parts.targets.push(colour("mark/again", 1, [0, 0, 255]));
+    parts.pages.push("list");
+    written_policy_package(parts)
+}
+
+// A target `id` of the pixel at `x`, which shows `expected`.
+fn colour(id: &str, x: u32, expected: [u8; 3]) -> Value {
+    json!({"type": "color", "id": id,
+           "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
 }
 
 /// The policy instance on a fake device, its host on a manual Runtime clock that the device's frames
@@ -461,9 +566,9 @@ impl ChainBench {
             .expect("an evaluated cycle")
     }
 
-    // Five minutes on, evaluates, then admits, runs and settles the dispatch of `task_id` with its
-    // package, as the scheduler does; it succeeds. The device's counts show `shows`.
-    fn run(&self, task_id: &str, shows: u64) -> Ran {
+    // Five minutes on, evaluates and admits the dispatch of `task_id` with its package, as the
+    // scheduler does. The device's counts show `shows`.
+    fn admit(&self, task_id: &str, shows: u64) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
         self.clock.advance(5 * MINUTE_MS);
         let (intent, reasons) = intent_of(&self.evaluate(), task_id);
         self.shown.store(shows, Ordering::Release);
@@ -493,6 +598,12 @@ impl ChainBench {
         else {
             panic!("expected one policy run context")
         };
+        (context, request)
+    }
+
+    // Admits, runs and settles the dispatch of `task_id` ([`Self::admit`]); it succeeds.
+    fn run(&self, task_id: &str, shows: u64) -> Ran {
+        let (context, request) = self.admit(task_id, shows);
         let receipt = self
             .host
             .run_scheduled_contained_task(&context, &request)
@@ -501,12 +612,46 @@ impl ChainBench {
         self.host
             .complete_scheduled_policy_run(&context, &receipt)
             .expect("the run settles");
-        let run = serde_json::to_value(context.run_id()).expect("a run's text");
         Ran {
-            run: run.as_str().expect("a run's text").to_owned(),
+            run: Self::text(&context),
             dispatched: context.admission().activity.admitted_at_unix_ms,
             ended: self.now(),
         }
+    }
+
+    // Admits and runs the dispatch of `task_id`, a page graph's ([`acts`]), whose guard refuses its
+    // tap: it fails. The run's text.
+    fn fail(&self, task_id: &str) -> String {
+        let (context, request) = self.admit(task_id, 0);
+        self.state
+            .refuse_guard_capture
+            .store(true, Ordering::Release);
+        let failed = self
+            .host
+            .run_scheduled_contained_task(&context, &request)
+            .expect_err("the run fails");
+        assert_eq!(failed.code(), "contained_task_guard_refused");
+        assert!(!failed.is_fatal());
+        Self::text(&context)
+    }
+
+    // The text of the run `context` is of.
+    fn text(context: &PolicyRunContext) -> String {
+        let run = serde_json::to_value(context.run_id()).expect("a run's text");
+        run.as_str().expect("a run's text").to_owned()
+    }
+
+    // Reads the key at 100, on which a run `run-1` booked a loss of 30: that row, in force.
+    fn live(&self) -> ResourceBookRow {
+        let (event, at) = self.read(100);
+        let live = in_force(&event, 100, at, 0, 30, 1, ("run-1", "run-1"), at);
+        write_rows(
+            &self.host,
+            POLICY_INSTANCE_ALIAS,
+            "run-1",
+            &[(KEY_A, live.clone())],
+        );
+        live
     }
 
     fn row(&self) -> ResourceBookRow {
@@ -564,7 +709,7 @@ impl ChainBench {
 #[test]
 fn book_chain_e1_one_reading_serves_a_chain_whose_step_spends() {
     let bench = ChainBench::new(
-        &chain(false, &[step(STEP, HEAD, false, true)]),
+        &chain(false, &[step(STEP, HEAD, false, TAKES)]),
         vec![
             (HEAD, navigates("neutral.chain.head")),
             (STEP, spends("neutral.chain.step")),
@@ -623,7 +768,7 @@ fn book_chain_e1_one_reading_serves_a_chain_whose_step_spends() {
 // head had ended, and has succeeded since. The pool holds 105.
 #[test]
 fn book_chain_e2_the_row_a_step_leaves_covers_its_head() {
-    let sources = chain(true, &[step(STEP, HEAD, false, true)]);
+    let sources = chain(true, &[step(STEP, HEAD, false, GIVES)]);
     let bench = ChainBench::new(
         &sources,
         vec![
@@ -720,7 +865,7 @@ fn book_chain_e2_the_row_a_step_leaves_covers_its_head() {
 #[test]
 fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
     let bench = ChainBench::new(
-        &chain(false, &[step(STEP, HEAD, false, true)]),
+        &chain(false, &[step(STEP, HEAD, false, TAKES)]),
         vec![
             (HEAD, policy_package("neutral.chain.head", true, false)),
             (STEP, spends("neutral.chain.step")),
@@ -772,38 +917,79 @@ fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
     bench.close();
 }
 
+// The row `row` as the run `by`, which may have changed the key and books none, ends it, its sums kept.
+fn unbooked(row: &ResourceBookRow, by: &str) -> ResourceBookRow {
+    stopped(
+        row,
+        ResourceBookState::Ended,
+        ResourceBookEndReason::RunUnbooked,
+        Some(by),
+    )
+}
+
 // 70 of the 100 read is booked in force when a head that declares 30 and books nothing ends. The row is
-// as it was where its step declares the key again and books it. Else it ends (`run_unbooked`, by the
-// head), its sums kept, as for any run that may have changed the key: a step that books none, one of
-// two that books none, and a step after the one that books which declares the key again and does not
-// book it. What each step does is read from the packages bound to the catalog's tasks and from the
-// catalog; the shapes of a chain are `chain_head_hands_on`'s own gate.
+// as it was where its step declares the key again and books it, and where a step after that one books
+// what it gives. Else it ends (`run_unbooked`, by the head), its sums kept, as for any run that may
+// have changed the key: a step that books none, or only a gain of the key the head declares a
+// consumption of (a claim), one of two that books none, and a step before or after the one that books
+// which declares the key again and does not book it, or books it the other way alone. What each step
+// does is read from the packages bound to the catalog's tasks and from the catalog; the shapes of a
+// chain are `chain_head_hands_on`'s own gate.
 #[test]
 fn book_chain_e4_a_head_stops_the_row_unless_every_step_it_may_come_to_books() {
     for (case, steps, kept) in [
         (
             "the step declares it again and books",
-            vec![step(STEP, HEAD, true, true)],
+            vec![step(STEP, HEAD, true, TAKES)],
+            true,
+        ),
+        (
+            "a later one books what it gives",
+            vec![
+                step(STEP, HEAD, false, TAKES),
+                step(OTHER, STEP, false, GIVES),
+            ],
             true,
         ),
         (
             "the step books none",
-            vec![step(STEP, HEAD, false, false)],
+            vec![step(STEP, HEAD, false, None)],
+            false,
+        ),
+        (
+            "the step only gives",
+            vec![step(STEP, HEAD, false, GIVES)],
             false,
         ),
         (
             "one of two books none",
             vec![
-                step(STEP, HEAD, false, true),
-                step(OTHER, HEAD, false, false),
+                step(STEP, HEAD, false, TAKES),
+                step(OTHER, HEAD, false, None),
+            ],
+            false,
+        ),
+        (
+            "one on the way declares it and books none",
+            vec![
+                step(OTHER, HEAD, true, None),
+                step(STEP, OTHER, false, TAKES),
+            ],
+            false,
+        ),
+        (
+            "one on the way declares that it takes and books only a gain",
+            vec![
+                step(OTHER, HEAD, true, GIVES),
+                step(STEP, OTHER, false, TAKES),
             ],
             false,
         ),
         (
             "a later one declares it and books none",
             vec![
-                step(STEP, HEAD, false, true),
-                step(OTHER, STEP, true, false),
+                step(STEP, HEAD, false, TAKES),
+                step(OTHER, STEP, true, None),
             ],
             false,
         ),
@@ -811,34 +997,73 @@ fn book_chain_e4_a_head_stops_the_row_unless_every_step_it_may_come_to_books() {
         let mut packages = vec![(HEAD, navigates("neutral.chain.head"))];
         packages.extend(steps.iter().map(|step| {
             let package_id = step.id.replace("fixture.", "neutral.chain.");
-            let bytes = if step.books {
-                spends(&package_id)
-            } else {
-                navigates(&package_id)
-            };
+            let bytes = step.books.map_or_else(
+                || navigates(&package_id),
+                |direction| moves(&package_id, direction),
+            );
             (step.id, bytes)
         }));
         let bench = ChainBench::new(&chain(false, &steps), packages);
-        let (event, at) = bench.read(100);
-        let live = in_force(&event, 100, at, 0, 30, 1, ("run-1", "run-1"), at);
-        write_rows(
-            &bench.host,
-            POLICY_INSTANCE_ALIAS,
-            "run-1",
-            &[(KEY_A, live.clone())],
-        );
+        let live = bench.live();
         let head = bench.run(HEAD, 0);
         let expected = if kept {
             live
         } else {
-            stopped(
-                &live,
-                ResourceBookState::Ended,
-                ResourceBookEndReason::RunUnbooked,
-                Some(head.run.as_str()),
-            )
+            unbooked(&live, &head.run)
         };
         assert_eq!(bench.row(), expected, "{case}");
         bench.close();
     }
+}
+
+// The same row, before a step that books what the head declares. That the head's package books nothing
+// does not say that the head took nothing: one that completed its package's designated effect, one that
+// failed, and one whose package may go round, though this run did not, each end the row as a run that
+// changed the key and did not book it.
+#[test]
+fn book_chain_e5_a_head_that_did_more_than_go_to_the_page_stops_the_row() {
+    let package_id = "neutral.chain.head";
+    for (case, head, fails) in [
+        ("it did what it is for", acts(package_id, false), false),
+        ("it failed", acts(package_id, false), true),
+        ("it may go round", goes_round(package_id), false),
+    ] {
+        let bench = ChainBench::new(
+            &chain(false, &[step(STEP, HEAD, false, TAKES)]),
+            vec![(HEAD, head), (STEP, spends("neutral.chain.step"))],
+        );
+        let live = bench.live();
+        let by = if fails {
+            bench.fail(HEAD)
+        } else {
+            bench.run(HEAD, 0).run
+        };
+        assert_eq!(bench.row(), unbooked(&live, &by), "{case}");
+        bench.close();
+    }
+}
+
+// On an instance that holds no book, a head reads the key (110) on its way and then completes its
+// designated effect. It may have taken some after it read: an ended row on its reading, by the head,
+// keeps the step after it from opening one there, as after a run that books the key and did not.
+#[test]
+fn book_chain_e6_what_a_head_read_before_it_did_more_opens_no_row() {
+    let bench = ChainBench::new(
+        &chain(false, &[step(STEP, HEAD, false, TAKES)]),
+        vec![
+            (HEAD, acts("neutral.chain.head", true)),
+            (STEP, spends("neutral.chain.step")),
+        ],
+    );
+    bench.read(120);
+    let head = bench.run(HEAD, 110);
+    let kept = bench.row();
+    assert_eq!(
+        (kept.base_value, kept.runs, &kept),
+        (110, 0, &unbooked(&kept, &head.run)),
+        "on the head's own reading"
+    );
+    bench.run(STEP, 0);
+    assert_eq!(bench.row(), kept, "the step books nothing on that reading");
+    bench.close();
 }

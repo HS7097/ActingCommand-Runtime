@@ -14,7 +14,9 @@
 //! The answer errs toward "it may have spent the key itself", which costs a reading: every step that
 //! may change the key books it, and wherever the chain goes from the head it meets a step that books
 //! it. So a chain with an end that books nothing, though no step of it says it changes the key, is
-//! not one: the head declares that the chain takes the key, and nothing says who does there.
+//! not one: the head declares that the chain takes the key, and nothing says who does there. A step on
+//! the way that says nothing of a key it does change is not seen here: the contract asks its package
+//! to book the key or its catalog entry to name it ("A chain's bookings" there).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,19 +24,21 @@ use super::tie_break::required_predecessors;
 use super::{InstanceSnapshot, instance_override, scope_matches_instance};
 use crate::{CompiledCatalog, TaskSpec};
 
-/// What one step of a chain does to a key, by its package and its catalog entry.
+/// What one step of a chain does to a key the chain's head declares, one way (it consumes it, or
+/// produces it), by the step's package and its catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChainStep {
-    /// Its package books the key.
+    /// Its package books the key that way.
     Books,
-    /// Nothing says that it changes the key.
+    /// Nothing says that it changes the key that way; what it says it changes, it books.
     Untouched,
     /// It may change the key and does not book it, or its package is not known.
     Unbooked,
 }
 
 /// Whether the task `task_id` of `catalog` is the head of a chain on `instance` that hands a key on to
-/// the steps after it (module doc), `step` what each of them does to the key, asked once a step.
+/// the steps after it (module doc), `step` what each of them does to the key the way the head declares
+/// it, asked once a step. The caller asks once for each way the head declares.
 pub fn chain_head_hands_on(
     catalog: &CompiledCatalog,
     instance: &InstanceSnapshot,

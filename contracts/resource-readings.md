@@ -828,14 +828,17 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   12-26 on B4b). The head of a chain declares in the catalog what the whole chain takes, though it may
   only go to the page and a later step takes and books it
   ([standard-pack-schedule.md](standard-pack-schedule.md), "A chain is judged once, at its head"). A
-  scheduled run that succeeded, whose package neither books nor adjusts a key its catalog task changes,
-  *hands the key on* when its task is the head of a chain and the steps after it, by the chain links of
-  their triggers ([scheduling/README.md](scheduling/README.md), "Ties and chain heads"), directly or
-  further down, among those that run on the instance, are such that
+  scheduled run that succeeded and completed no designated effect, whose package makes one turn a run
+  with nothing it may do again (row 1 of "Counting") and neither books nor adjusts a key its catalog
+  task changes, *hands the key on* when its task is the head of a chain and the steps after it, by the
+  chain links of their triggers ([scheduling/README.md](scheduling/README.md), "Ties and chain heads"),
+  directly or further down, among those that run on the instance, are such that
 
-  - no step whose own catalog entry changes the key leaves it unbooked, and
-  - every way on from the head comes to a step whose package books the key: of several steps each may
-    be the one that runs, so each must.
+  - each step whose own catalog entry changes the key books it the way the entry says (`consume` for a
+    pool it consumes, `gain` for one it produces), and
+  - every way on from the head comes to a step whose package books the key the way the head's own entry
+    changes it: a claim that only gives does not stand for what the head consumes. Of several steps
+    each may be the one that runs, so each must.
 
   Its end neither books nor stops the key's row, and its own reading of the key is not blocked. With no
   row on the key's record it opens one on which nothing is booked (`runs` 0), where "Opening a row" lets
@@ -846,10 +849,17 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   lead up to a business task. What a step's package books is read from the packages bound to the
   catalog's tasks, as the Runtime last read their declarations. Where any of it cannot be told (a
   package that could not be read, one whose files changed since, another catalog in force than the one
-  the dispatch was judged by), and for a head that did not succeed, the row stops as above. **A head
-  that takes some of the key itself declares its own booking of it**: one that does not and still hands
-  the key on leaves the row too high until the next real reading, which drifts from it
-  ("Reconciliation" below).
+  the dispatch was judged by), and for a head that did not succeed or did more than the above, the row
+  stops as above, and its own reading of the key opens none, on an instance that holds no book too.
+
+  That a package books nothing does not say that it takes nothing, and in two cases the Runtime cannot
+  tell, so a package keeps out of them. **A head that takes some of the key itself declares its own
+  booking of it, and one that may not declare it ("Counting": how many at once chosen by a reading or
+  by its page) heads no chain whose later step books the key the same way**: one that hands the key on
+  all the same leaves the row too high until the next real reading, which drifts from it
+  ("Reconciliation" below). **A step after the head that changes the key books it, or names its pool in
+  its own catalog entry**, which stops the row; one that does neither stands in no chain that books the
+  key.
 - **Read by the scheduler** (Workflow #522 BOOK-B4a-3, since 0.12.190; the coordinator's rulings of
   12-26). Where `scheduling.resource_book.enabled` is on, an evaluation and the admission of its
   intents read a key at its row's booked value, the spending gates at what they may count on, and a
@@ -993,7 +1003,10 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   not known). It is kept in memory alone: a start knows none, a package whose content changed is
   another content, and a write of the book the store refused proves nothing and still takes back.
   Nothing reads it: no evaluation, admission or view differs by it. A regenerating key matches
-  anywhere in its range, so a match of it shows less the wider the range is.
+  anywhere in its range, so a match of it shows less the wider the range is. The content of a chain's
+  head that only handed the key on ("In a chain" above) books nothing and is not among those proved:
+  before a Runtime marks a row as covering the runs before it ([scheduling/README.md](scheduling/README.md),
+  "Pool lines", *A run its row covers*), that content must be proved with the others.
 - **Nothing of the run changes.** The readings are published, and the run's terminal, receipt and
   other records written, exactly as without a book: the comparison is planned in the book's write
   before the terminal, its warning written after it. What goes wrong on its path (a lock, a catalog
