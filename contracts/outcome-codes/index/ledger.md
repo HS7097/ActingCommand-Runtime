@@ -151,7 +151,7 @@ means. 294 codes.
 | `ledger_tail_unconfirmed` | warning | none | 0.12.0 | active | settled | written | Startup marked an unconfirmed interval after a stale writer owner because dump recovery did not establish a complete ending. |
 | `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger refused to check an event or a release source because the transaction it was given belongs to another open database. |
 | `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
-| `ledger_write_failed` | fatal | none | 0.12.0 | active | settled | written | The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. |
+| `ledger_write_failed` | fatal | none | 0.12.0 | active | pending | written | The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | settled | written | The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write. |
 | `malformed_owner_metadata` | error | none | 0.12.0 | active | settled | written | The ledger was not opened because its writer file does not read as owner records. |
 | `migration_binding_mismatch` | error | none | 0.12.0 | active | settled | written | The migration record given to a segment import differs from the one recomputed from the same frozen source. |

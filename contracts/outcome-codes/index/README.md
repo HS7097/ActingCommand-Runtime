@@ -42,8 +42,8 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | `common_causes` and `handling` both written | 4022 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 90 |
-| `settled` | 3950 |
-| `pending` | 162 |
+| `settled` | 3949 |
+| `pending` | 163 |
 | all active codes | 4112 |
 
 ## By owner
@@ -62,7 +62,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 220 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 36 |
-| [ledger](ledger.md) | 294 | 293 | 290 | 283 |
+| [ledger](ledger.md) | 294 | 293 | 290 | 282 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 40 | 40 |
@@ -79,4 +79,4 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4280 | 4112 | 4022 | 3950 |
+| all | 4280 | 4112 | 4022 | 3949 |

@@ -12,18 +12,26 @@
 //! - H2: one start settles all three dispatches, and no read of its settlement walks an event type's
 //!   history from before the first of them;
 //! - H3: with the ledger's writer held past the reply limit when the start's settlement begins, in a
-//!   commit or in a read, the start waits, completes and settles all three;
+//!   commit or in a read, or in a read once the start configures itself, the start waits, completes
+//!   and settles all three;
 //! - H4: a settlement whose write the ledger refuses for another reason than the run's own records
-//!   fails the start, and the failure names the ledger's code as its cause.
+//!   fails the start, and the failure names the ledger's code as its cause;
+//! - H5: a stop whose writer is stuck in a read ends: its first record is refused once the probe
+//!   judged the writer, and the ledger's close ends at its bound;
+//! - H6: an append of the running Runtime whose write the ledger gave up on fails naming the ledger's
+//!   code as its cause, and the Runtime is stopped;
+//! - H7: so does an append behind a writer stuck in a read, once the probe judged the writer.
 //!
-//! The writer is held by the ledger's stall and read-hold gates, which the test releases. The only
-//! real waits are the reply limit (H1) and one a little longer (H3).
+//! The writer is held by the ledger's stall, read-hold and write fault gates, which the test
+//! releases. No test waits for time to pass: where a wait must outlast the reply limit, another
+//! read's, which ends at that limit, is what passes it.
 
 use super::*;
-use crate::host::AROUND_START_SETTLEMENT;
+use crate::host::{AROUND_START_CONFIGURE, AROUND_START_SETTLEMENT};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_ledger::{
-    LedgerCode, LedgerStatementRun, LedgerWriteFaultGate, WriterReadHoldGate, WriterStallGate,
-    WriterStatementRecorder,
+    LedgerCode, LedgerFailureSink, LedgerLocation, LedgerStatementRun, LedgerWriteFaultGate,
+    WriterReadHoldGate, WriterStallGate, WriterStatementRecorder,
 };
 use std::sync::Mutex;
 
@@ -40,13 +48,16 @@ const PROCEDURES: [&str; 3] = [
 const SEED: u64 = 7;
 /// The reply limit a read waits (`ledger_observer.writer_reply_timeout_ms`).
 const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
-/// H3: how long the start is watched while the writer is held: past the reply limit.
-const PAST_THE_LIMIT: Duration = Duration::from_secs(4);
 /// The bound of the test's positive waits; it only ends a broken run.
 const GATE_WAIT: Duration = Duration::from_secs(60);
 /// H1: how long the commit is held by the writer's clock, and the read budget on it.
 const HELD_MS: u64 = 30_000;
 const READ_BUDGET: Duration = Duration::from_millis(1_000);
+/// H5, H7: the shipped `ledger_observer.flush_attempt_stall_ms`.
+const STALL_MS: u64 = 120_000;
+/// H5: how far each look at the ledger's clock moves it once the writer is judged; the close's bound
+/// is the shipped 60 s.
+const LOOK_MS: u64 = 1_000;
 /// H2: how a history statement selects by event type.
 const BY_TYPE: [&str; 2] = ["e.event_type=?", "e.event_type IN ("];
 /// H2: how one selects by the links of one run, or by a set of links, whose index drives it.
@@ -262,18 +273,63 @@ fn around_the_start_settlement(around: impl FnOnce() -> Box<dyn std::any::Any> +
     AROUND_START_SETTLEMENT.with(|hook| *hook.borrow_mut() = Some(Box::new(around)));
 }
 
-#[test]
-fn i1227_h1_a_commit_held_30_s_holds_its_append_and_the_runtime_keeps_running() {
+/// What the ledger tells the daemon: its verdict on a stuck writer, and the Runtime's stop.
+struct Reports {
+    stalls: Mutex<mpsc::Sender<Outcome>>,
+    stops: Mutex<mpsc::Sender<Outcome>>,
+}
+
+impl LedgerFailureSink for Reports {
+    fn write_retried(&self, _outcome: &Outcome) {}
+
+    fn stalled(&self, outcome: &Outcome) {
+        let _ = self
+            .stalls
+            .lock()
+            .expect("stall reports")
+            .send(outcome.clone());
+    }
+
+    fn stop(&self, outcome: &Outcome) {
+        let _ = self
+            .stops
+            .lock()
+            .expect("stop reports")
+            .send(outcome.clone());
+    }
+}
+
+/// A Runtime of one instance whose ledger's clock the test drives: each look at it moves it by
+/// `step`, 0 until the test sets one.
+struct Driven {
+    host: RuntimeHost,
+    clock: Arc<AtomicU64>,
+    step: Arc<AtomicU64>,
+    stalls: mpsc::Receiver<Outcome>,
+    stops: mpsc::Receiver<Outcome>,
+    root: TempDir,
+}
+
+fn driven() -> Driven {
     let root = TempDir::new().expect("tempdir");
     let clock = Arc::new(AtomicU64::new(0));
-    let reading = Arc::clone(&clock);
+    let step = Arc::new(AtomicU64::new(0));
+    let (reading, moving) = (Arc::clone(&clock), Arc::clone(&step));
+    let (stalled, stalls) = mpsc::channel();
+    let (stopped, stops) = mpsc::channel();
     let host = RuntimeHost::start(
         config(&root)
             .with_frame_cleaner_held_for_test()
             .with_ledger_reply_timeout(REPLY_TIMEOUT)
+            .with_ledger_failure_sink(Arc::new(Reports {
+                stalls: Mutex::new(stalled),
+                stops: Mutex::new(stopped),
+            }))
             .with_ledger_read_budget_for_test(
                 READ_BUDGET,
-                Arc::new(move || reading.load(Ordering::SeqCst)),
+                Arc::new(move || {
+                    reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst)
+                }),
             ),
         Arc::new(FakeProvider::one(
             "node.a",
@@ -282,26 +338,87 @@ fn i1227_h1_a_commit_held_30_s_holds_its_append_and_the_runtime_keeps_running() 
         )),
     )
     .expect("runtime host");
+    Driven {
+        host,
+        clock,
+        step,
+        stalls,
+        stops,
+        root,
+    }
+}
+
+/// An append of the running Runtime.
+fn append_approval(host: &RuntimeHost) -> RuntimeHostResult<()> {
+    host.append_approval_event_for_test(
+        EventSource::Adapter,
+        EventActor::Agent,
+        ApprovalDecisionRecord::new(
+            "approval:incident-1227-fixture",
+            ApprovalDisposition::Approved,
+            ApprovalTarget::Catalog {
+                catalog_hash: format!("sha256:{}", "c".repeat(64)),
+                catalog_version: 1,
+            },
+            actingcommand_contract::ApprovalReasonCode::new("agent_claimed_approval")
+                .expect("approval reason"),
+        )
+        .expect("approval decision"),
+    )
+}
+
+/// The append's failure is the host's fatal `ledger_failure` with the ledger's `code` as its cause.
+fn assert_append_failed(error: &RuntimeHostError, code: LedgerCode) {
+    assert!(error.is_fatal(), "{error:?}");
+    assert_eq!(error.code(), "ledger_failure", "{error:?}");
+    assert_eq!(error.operation(), "append_runtime_event", "{error:?}");
+    let outcome = error.outcome();
+    assert!(
+        outcome
+            .causes()
+            .iter()
+            .any(|link| link.outcome().code().as_str() == code.as_str()),
+        "the failure names the ledger's code: {outcome:?}"
+    );
+}
+
+/// `told` is `ledger_write_failed` of a writer stuck in what `stage` names, no write: the ledger's
+/// own gate (`i1227_l8`) names the read, which here may be any of the Runtime's.
+fn assert_stuck_in_a_read(told: &Outcome) {
+    assert!(told.is(LedgerCode::LedgerWriteFailed), "{told:?}");
+    let stage = told
+        .value("stage")
+        .unwrap_or_else(|| panic!("the verdict names what the writer is in: {told:?}"));
+    assert_ne!(
+        stage,
+        &serde_json::json!(LedgerLocation::CommitSqliteEvent.as_str()),
+        "{told:?}"
+    );
+    assert_eq!(
+        told.value("attempts"),
+        Some(&serde_json::json!(0)),
+        "{told:?}"
+    );
+    assert_eq!(
+        told.value("timeout_ms"),
+        Some(&serde_json::json!(STALL_MS)),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn i1227_h1_a_commit_held_30_s_holds_its_append_and_the_runtime_keeps_running() {
+    let Driven {
+        host,
+        clock,
+        stops,
+        root,
+        ..
+    } = driven();
     let stall = WriterStallGate::arm(root.path()).expect("writer stall gate");
     let (reached, read, waiting, appended) = thread::scope(|scope| {
         let host = &host;
-        let appending = scope.spawn(move || {
-            host.append_approval_event_for_test(
-                EventSource::Adapter,
-                EventActor::Agent,
-                ApprovalDecisionRecord::new(
-                    "approval:incident-1227-fixture",
-                    ApprovalDisposition::Approved,
-                    ApprovalTarget::Catalog {
-                        catalog_hash: format!("sha256:{}", "c".repeat(64)),
-                        catalog_version: 1,
-                    },
-                    actingcommand_contract::ApprovalReasonCode::new("agent_claimed_approval")
-                        .expect("approval reason"),
-                )
-                .expect("approval decision"),
-            )
-        });
+        let appending = scope.spawn(move || append_approval(host));
         let reached = stall.wait_held_commit(GATE_WAIT);
         clock.store(HELD_MS, Ordering::SeqCst);
         // This read waits out the whole reply limit behind the held commit.
@@ -330,6 +447,7 @@ fn i1227_h1_a_commit_held_30_s_holds_its_append_and_the_runtime_keeps_running() 
         .expect("the approvals");
     assert_eq!(approvals.len(), 1, "written once: {approvals:?}");
     assert_running(&host, "after the held commit");
+    assert!(stops.try_recv().is_err(), "the ledger stops nothing");
     host.close().expect("close host");
 }
 
@@ -411,7 +529,14 @@ fn i1227_h2_one_start_settles_three_open_dispatches_and_reads_no_history_before_
     );
 }
 
-/// H3: what holds the ledger's writer when the start's settlement begins.
+/// H3: the step of the start that begins with the ledger's writer held.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Settlement,
+    Configure,
+}
+
+/// H3: what holds the writer then.
 #[derive(Clone, Copy, Debug)]
 enum HeldIn {
     Commit,
@@ -445,7 +570,14 @@ impl Hold {
 
 #[test]
 fn i1227_h3_a_start_whose_settlement_meets_a_held_writer_waits_and_settles_every_run() {
-    for held_in in [HeldIn::Commit, HeldIn::Read] {
+    // Another Runtime, whose reads have the same reply limit.
+    let other = driven();
+    for (step, held_in) in [
+        (Step::Settlement, HeldIn::Commit),
+        (Step::Settlement, HeldIn::Read),
+        (Step::Configure, HeldIn::Read),
+    ] {
+        let case = format!("{step:?}, {held_in:?}");
         let (fixture, runs) = Fixture::with_three_open_runs();
         let (armed, holds) = mpsc::channel();
         let (ended, starts) = mpsc::channel();
@@ -453,34 +585,48 @@ fn i1227_h3_a_start_whose_settlement_meets_a_held_writer_waits_and_settles_every
             let fixture = &fixture;
             scope.spawn(move || {
                 let state_root = fixture.root.path().to_path_buf();
-                around_the_start_settlement(move || {
-                    let _ = armed.send(held_in.arm(&state_root));
-                    Box::new(())
+                let hook = match step {
+                    Step::Settlement => &AROUND_START_SETTLEMENT,
+                    Step::Configure => &AROUND_START_CONFIGURE,
+                };
+                hook.with(|hook| {
+                    *hook.borrow_mut() = Some(Box::new(move || -> Box<dyn std::any::Any> {
+                        let _ = armed.send(held_in.arm(&state_root));
+                        Box::new(())
+                    }));
                 });
                 let _ = ended.send(fixture.try_start(POLICY_RESTART_UNIX_MS));
             });
             let hold = holds
                 .recv_timeout(GATE_WAIT)
-                .expect("the start's settlement begins");
+                .expect("the start's step begins");
             let reached = hold.reached();
-            // The reply limit passes and the start neither fails nor ends.
-            let early = starts.recv_timeout(PAST_THE_LIMIT);
+            // The start's wait began. A read of the other Runtime, sent now behind its own held
+            // writer, ends at the reply limit; the start neither failed nor ended by then.
+            let others = WriterReadHoldGate::arm(other.root.path()).expect("read hold");
+            other
+                .host
+                .query_persisted_events_for_test(EventQuery::default())
+                .expect_err("a read of a running Runtime keeps the reply limit");
+            others.release();
+            let early = starts.try_recv();
             drop(hold);
             (reached, early, starts.recv_timeout(GATE_WAIT))
         });
-        assert!(reached, "{held_in:?}: the writer is held");
+        assert!(reached, "{case}: the writer is held");
         match early {
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(error) => panic!("{held_in:?}: the start's thread ended: {error}"),
-            Ok(Err(error)) => panic!("{held_in:?}: the start failed for the wait: {error:?}"),
-            Ok(Ok(_)) => panic!("{held_in:?}: the start ended while the writer was held"),
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(error) => panic!("{case}: the start's thread ended: {error}"),
+            Ok(Err(error)) => panic!("{case}: the start failed for the wait: {error:?}"),
+            Ok(Ok(_)) => panic!("{case}: the start ended while the writer was held"),
         }
         let host = host
             .expect("the start ends once the writer goes on")
-            .unwrap_or_else(|error| panic!("{held_in:?}: the start completes: {error:?}"));
-        assert_all_settled(&host, &runs, &format!("{held_in:?}"));
+            .unwrap_or_else(|error| panic!("{case}: the start completes: {error:?}"));
+        assert_all_settled(&host, &runs, &case);
         host.close().expect("close host");
     }
+    other.host.close().expect("close the other host");
 }
 
 #[test]
@@ -506,4 +652,97 @@ fn i1227_h4_a_failed_settlement_write_fails_the_start_naming_the_ledgers_code() 
             .any(|link| link.outcome().code().as_str() == LedgerCode::LedgerMetaMismatch.as_str()),
         "the failure names the ledger's code: {outcome:?}"
     );
+}
+
+#[test]
+fn i1227_h5_a_stop_whose_writer_is_stuck_in_a_read_ends() {
+    let Driven {
+        host,
+        clock,
+        step,
+        stalls,
+        root,
+        ..
+    } = driven();
+    let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
+    // The writer is held in this read, whose caller stops waiting at the reply limit.
+    host.query_persisted_events_for_test(EventQuery::default())
+        .expect_err("the held read ends at its limit");
+    let held = hold.wait_held(Duration::ZERO);
+    let (closed_sender, closed) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = closed_sender.send(host.close());
+    });
+    // The stop's first record waits behind the read until the probe judges the writer; then each
+    // look at the clock moves it, and the ledger's close waits its bound on it.
+    clock.store(STALL_MS + 1, Ordering::SeqCst);
+    let stall = stalls.recv_timeout(GATE_WAIT);
+    step.store(LOOK_MS, Ordering::SeqCst);
+    let closed = closed.recv_timeout(GATE_WAIT);
+    hold.release();
+    assert!(held, "the writer is held in the read");
+    assert_stuck_in_a_read(&stall.expect("the probe judges the writer"));
+    let error = closed
+        .expect("the stop ends while the writer is still held")
+        .expect_err("the Runtime ended with its ledger failure");
+    assert!(error.is_fatal(), "{error:?}");
+}
+
+#[test]
+fn i1227_h6_an_append_the_ledger_gave_up_on_fails_naming_the_ledgers_code() {
+    let Driven {
+        host, stops, root, ..
+    } = driven();
+    let faults = LedgerWriteFaultGate::arm(root.path()).expect("write fault gate");
+    faults.integrity_failure(1);
+    let error = append_approval(&host).expect_err("the append's write is refused");
+    assert_append_failed(&error, LedgerCode::LedgerMetaMismatch);
+    let stop = stops
+        .recv_timeout(GATE_WAIT)
+        .expect("the Runtime is stopped through its sink");
+    assert!(stop.is(LedgerCode::LedgerWriteFailed), "{stop:?}");
+    drop(faults);
+    host.close()
+        .expect_err("the Runtime ended with its ledger failure");
+}
+
+#[test]
+fn i1227_h7_an_append_behind_a_writer_stuck_in_a_read_stops_the_runtime() {
+    let Driven {
+        host,
+        clock,
+        stalls,
+        stops,
+        root,
+        ..
+    } = driven();
+    let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
+    let (ended, ends) = mpsc::channel();
+    let (held, end) = thread::scope(|scope| {
+        let host = &host;
+        scope.spawn(move || host.query_persisted_events_for_test(EventQuery::default()));
+        let held = hold.wait_held(GATE_WAIT);
+        scope.spawn(move || {
+            let _ = ended.send(append_approval(host));
+        });
+        clock.store(STALL_MS + 1, Ordering::SeqCst);
+        // The append ends while the writer is still held in its read.
+        let end = ends.recv_timeout(GATE_WAIT);
+        hold.release();
+        (held, end)
+    });
+    assert!(held, "the writer is held in the read");
+    let error = end
+        .expect("the append ends once the probe judged the writer")
+        .expect_err("the append is not written");
+    assert_append_failed(&error, LedgerCode::LedgerWriteFailed);
+    for told in [&stalls, &stops] {
+        assert_stuck_in_a_read(
+            &told
+                .recv_timeout(GATE_WAIT)
+                .expect("the verdict, and the stop of the Runtime"),
+        );
+    }
+    host.close()
+        .expect_err("the Runtime ended with its ledger failure");
 }

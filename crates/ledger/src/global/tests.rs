@@ -2955,6 +2955,8 @@ fn shutdown_waits_for_a_full_ingress_queue_to_drain() {
         commit_statistics: Arc::new(CommitStatistics::new(0).expect("statistics")),
         deferred: Mutex::new(Vec::new()),
         reply_timeout: GlobalLedger::REPLY_TIMEOUT,
+        // Incident 12-27: no read of it waives the reply limit.
+        reply_limit_waivers: Arc::default(),
         probe: None,
         queue,
         spill: None,

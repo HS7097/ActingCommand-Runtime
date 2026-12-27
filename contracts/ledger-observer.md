@@ -433,6 +433,14 @@ ticket but is never written, and its barrier answers `writer_unavailable`; G16 (
 business before the close. Until G16, the close record is the shutdown request
 (`runtime.lifecycle_observed`, `shutdown_requested`).
 
+A stop does not hang on a stuck writer (0.12.193): its records wait for the writer as every write
+does, and T8 judges the writer (§9.1), so the first of them ends within `flush_attempt_stall_ms` and
+one probe period of the writer getting stuck, and the later ones are refused at once. actingd ends
+right there, by T8's stop (§9.2). Where that stop does not come, because what holds the writer
+holds the dump too, the Runtime's own stop goes on to the ledger's close. The close waits at most
+`close_timeout_ms` for the probe and at most that again for the writer, leaves behind what has not
+ended, the spill thread included, and ends with `ledger_close_timeout`.
+
 ### 8.3 Revisioned sources and continuity
 
 - Registered sources: the instance store (`instance_facts`), the workbench (`runtime_facts`), the
@@ -488,17 +496,28 @@ its own.
   of the current attempt; beyond `flush_attempt_stall_ms` it treats the attempt as exhausted and
   runs §9.2 itself; the batch in flight is still in memory and goes into the dump (if it was
   committed after all, the import skips it by event id).
+- **A writer stuck elsewhere** (0.12.193): a writer that hangs in a read, in the wait for the shared
+  connection or in the wait for the spill thread writes nothing either, and no attempt is there to
+  watch. With no attempt in progress T8 judges, by the same limit and with the same end, what the
+  writer has in hand. The writer says itself what that is and when it began: a command, a flush's
+  wait for its next batch, a batch; and it says when that moved: an attempt ended, a read of its
+  history begins, a retry's wait is over. How long a caller has waited counts for nothing. So a long
+  drain, or a settlement of many reads, is stuck only when one step of it is; a commit is one step,
+  judged from its own start: one of 21 s is slow, one past the limit is stuck.
 - **Waits for a read** keep the writer reply limit and end in the registered error
-  `writer_response_timeout` (no longer fatal). The start's recovery waives the limit for its reads
-  (0.12.193): every failed read there fails the start, so a busy writer makes it late, not failed.
+  `writer_response_timeout` (no longer fatal). A start waives the limit for its reads from the
+  ledger's open until it returns (0.12.193): nearly every failed read there fails the start, so a
+  busy writer makes it late, not failed. One read keeps it, whose failure the start takes for an
+  answer: whether an unsettled dispatch was recorded before (`policy_settlement_dispatch_unsettled`).
 - **Waits for a write** (0.12.193: `append`, `append_transaction`, the scheduled settlement) have
   no limit of their own with the Runtime's writer: the caller waits until the record is written,
-  or until the writer is sealed (§9.2; T8 judges a stalled attempt), which is `ledger_write_failed`,
+  or until the writer is sealed (§9.2; T8 judges a stuck writer), which is `ledger_write_failed`,
   or its thread ended, `writer_unavailable`; both fatal. Nothing is sent again for a slow writer. A
   writer without a failure plan has no T8; its callers keep the reply limit.
 - Reports: `ledger_write_retried` (warning, merged per segment, `attempts`);
-  `ledger_write_failed` (fatal, `attempts`, `io_kind` of the last failure; `timeout_ms` when the
-  attempt stalled).
+  `ledger_write_failed` (fatal, `attempts`, `io_kind` of the last failure; when T8 judged the
+  writer, `timeout_ms` the limit, `stage` what it was in and `elapsed_ms` how long that had not
+  moved, `attempts` 0 outside an attempt).
 - **As built by AO-1** (before AO-2's capture queue):
   - The rules hold for the running Runtime's writer, opened with a *failure plan*: the write
     policy of §15, the two dump places and the sink that reports and stops
@@ -537,6 +556,12 @@ sink writes `FATAL actingd: <code>` and the `OUTCOME actingd:` line in one write
 exits with code 2 (A6a brings the start-refusal writer's fallback log and the watchdog's
 reading of the exit). A dump that would pass `dump_max_bytes` keeps the records that fit and no
 trailer, so its import writes a `dump_incomplete` gap for the rest.
+
+Since 0.12.193 T8's verdict is in the daemon's log before the dump: the sink receives
+`ledger_write_failed` at once, without a `path` (`FATAL actingd: ledger_write_failed ...` and its
+`OUTCOME actingd:` line, `stage` naming what the writer is stuck in), and again with the stop. A
+dump waits for a spill in progress, so a spill that does not end keeps both the dump and the stop
+from coming; the first line and §8.2 are what is left then.
 
 The v1.1 degraded mode, `ledger_write_unconfirmed` and the 10-minute halt do not exist.
 
@@ -1342,12 +1367,14 @@ gate and probe counters.
 | T4 | flush lag | age of the oldest unflushed record | with T3 |
 | T5 | retries | flush thread counters | with T3 |
 | T7 | silent gate | store revisions against captured revisions | with T1 |
-| T8 | writer alive, attempt stalled | writer health; current attempt's start time; beyond `flush_attempt_stall_ms` → §9.1 | with T3 |
+| T8 | writer alive, attempt stalled, writer stuck | writer health; current attempt's start time, or what the writer has in hand and when it last moved; beyond `flush_attempt_stall_ms` → §9.1 | with T3 |
 
 T8 as built by AO-1: a probe thread starts with every writer that has a failure plan and looks
 at the attempt in progress every `health_probe_interval_ms`; the attempt's start is read from
 the plan's monotonic clock. It holds the writer's queue weakly, so once the writer has ended
-every later command fails at once as `writer_unavailable`.
+every later command fails at once as `writer_unavailable`. Since 0.12.193 it also looks at what
+the writer has in hand when no attempt is in progress (§9.1); it runs until the ledger's close
+begins, which has a bound of its own (`close_timeout_ms`).
 
 - A finding is the record `ledger.health_observed` (the ledger's own record) with the finding's
   code: `ledger_store_mismatch` (error, needs a person; key, both revisions, both value hashes;
@@ -1401,7 +1428,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `flush_batch_records_busy` | 2 048 | integer | records per batch at tier 1 and above | AO-2, v0.12.0 |
 | `write_attempts` | 5 | integer | attempts including the first | AO-1, v0.12.0 |
 | `write_retry_backoff_ms` | [0, 100, 250, 500, 1000] | list of ms | wait before each attempt | AO-1, v0.12.0 |
-| `flush_attempt_stall_ms` | 120 000 | ms | one attempt's stall limit (§9.1) | AO-1, v0.12.0 |
+| `flush_attempt_stall_ms` | 120 000 | ms | one attempt's stall limit, and since 0.12.193 that of anything else the writer has in hand and does not move (§9.1) | AO-1, v0.12.0 |
 | `flush_lag_warn_ms` | 5 000 | ms | T4 threshold; validated below #375's settle age at load | AO-8, 0.12.x |
 | `health_probe_interval_ms` | 1 000 | ms | T3, T4, T5, T8 period | AO-1 (T8), v0.12.0 |
 | `probe_interval_ms` | 60 000 | ms | T1, T2, T7 period | AO-8, 0.12.x |
@@ -1496,7 +1523,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 - #422 LN-TUNE (the release after v0.12.12, `actingd-config` revision 12):
   `writer_reply_timeout_ms` is the wait of every caller of the writer, its replay pages and the
   confirmations of deferred appends included; it was the ledger's fixed 10 s. Since 0.12.193 it is
-  not the wait for a write, nor for a read of the start's recovery (§9.1). It is read when the
+  not the wait for a write, nor for a read of a start (§9.1). It is read when the
   ledger opens (`false`); the section's check refuses a `read_budget_ms` not below it, as A51's
   check did against the fixed 10 s. A paged history read with a limit asks the store for no more
   rows than it can still return (at most `history_page_rows`), so each row is read and
@@ -1738,7 +1765,7 @@ unchanged). Nothing emits them before the slice named.
 | Code | Category | Needs a person | Values (required; optional) | Slice |
 |---|---|---|---|---|
 | `ledger_write_retried` | warning | no | `attempts`; `io_kind`, `elapsed_ms` | AO-1 |
-| `ledger_write_failed` | fatal | yes | `attempts`; `io_kind`, `io_op`, `timeout_ms`, `path` (the dump file) | AO-1 |
+| `ledger_write_failed` | fatal | yes | `attempts`; `io_kind`, `io_op`, `timeout_ms`, `stage`, `elapsed_ms`, `path` (the dump file) | AO-1 |
 | `ledger_dump_imported` | info | no | `count`, `duplicate_count`, `dump_sealed`; `dump_sha256` | AO-1 |
 | `ledger_dump_incomplete` | warning | no | `gap_start_unix_ms`, `gap_end_unix_ms`; `count` | AO-1 |
 | `ledger_dump_invalid` | error | yes | `gap_start_unix_ms`, `gap_end_unix_ms`, `kept_path`; `count` | AO-1 |
@@ -1762,8 +1789,9 @@ unchanged). Nothing emits them before the slice named.
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the
   other (§14.1).
-- `ledger_write_failed` sets `timeout_ms` (the configured `flush_attempt_stall_ms`) when an
-  attempt stalled; `io_kind` is the last I/O failure's kind when there was one.
+- `ledger_write_failed` sets `timeout_ms` (the configured `flush_attempt_stall_ms`), `stage` and
+  `elapsed_ms` when T8 found the writer stuck (the last two since 0.12.193); `io_kind` is the last
+  I/O failure's kind when there was one.
 - New keys (catalog `keys`, mirrored in `outcome/keys.rs`): `duplicate_count`, `dump_sealed`,
   `dump_sha256`, `dump_version`, `gap_start_unix_ms`, `gap_end_unix_ms`, `ledger_source`
   (vocabulary `ledger_source`), `source_lineage`, `source_revision`, `expected_revision`,

@@ -524,8 +524,13 @@ impl<B: DurableStorage> EventStore<B> {
 
     /// LN-8d (#422): the writer's history read before `deadline`: a read that has a page left to
     /// read when the deadline is reached fails `ledger_read_budget_exceeded`, as the open's other
-    /// phases do (`ledger_observer.open_timeout_ms`).
+    /// phases do (`ledger_observer.open_timeout_ms`). Incident 12-27: each read of it is a step of
+    /// the command or flush the writer has in hand, for the probe that looks for a stuck writer
+    /// (`WriteFailureState::moved`).
     pub(super) fn history_until(&self, deadline: Option<Instant>) -> WriterHistory<'_, B> {
+        if let Some(failure) = &self.write_failure {
+            failure.moved();
+        }
         WriterHistory {
             backend: &self.backend,
             staged: &self.staged,

@@ -69,6 +69,8 @@ struct Reports {
 impl LedgerFailureSink for Reports {
     fn write_retried(&self, _outcome: &Outcome) {}
 
+    fn stalled(&self, _outcome: &Outcome) {}
+
     fn stop(&self, outcome: &Outcome) {
         let _ = self
             .stops

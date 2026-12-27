@@ -472,13 +472,13 @@ impl HostShared {
         if unsettled.is_empty() {
             return Ok(());
         }
-        let through = {
-            // Incident 12-27: as the start's settlement itself, the start waits for a busy writer.
-            let _waiver = self.ledger.waive_reply_limit();
-            self.ledger
-                .latest_sequence()
-                .map_err(|error| ledger_error_caused_by(OPERATION, &error))?
-        };
+        // Incident 12-27: as in the whole start, these reads wait for a busy writer, except the read
+        // of the run's earlier records below, whose failure is an answer of its own.
+        let mut waiver = Some(self.ledger.waive_reply_limit());
+        let through = self
+            .ledger
+            .latest_sequence()
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?;
         let reason = HostCode::PolicySettlementDispatchUnsettled.code();
         for dispatch in unsettled {
             // The refusal's code is the outcome's `failure_code`; a spelling the catalog does
@@ -493,22 +493,28 @@ impl HostShared {
                 dispatch.intent_sequence,
                 through,
                 OPERATION,
-                |links| match self.unsettled_dispatch_recorded_before(links, through) {
-                    Ok(true) => {
-                        hold = false;
-                        Ok((
-                            EventSeverity::Warning,
-                            refusal(Outcome::new(HostCode::PolicySettlementDispatchLeftOpen)),
-                        ))
+                |links| {
+                    drop(waiver.take());
+                    let recorded = self.unsettled_dispatch_recorded_before(links, through);
+                    waiver = Some(self.ledger.waive_reply_limit());
+                    match recorded {
+                        Ok(true) => {
+                            hold = false;
+                            Ok((
+                                EventSeverity::Warning,
+                                refusal(Outcome::new(HostCode::PolicySettlementDispatchLeftOpen)),
+                            ))
+                        }
+                        Ok(false) => Ok((EventSeverity::Error, refusal(Outcome::new(reason)))),
+                        // #419 LN-WS-F (R1): a read the writer did not answer in time, or stopped
+                        // at its budget, is a request error with the ledger's code; it holds as
+                        // before.
+                        Err(read) if !read.is_fatal() => Ok((
+                            EventSeverity::Error,
+                            refusal(Outcome::new(reason)).link(CauseRelation::Note, read.outcome()),
+                        )),
+                        Err(read) => Err(read),
                     }
-                    Ok(false) => Ok((EventSeverity::Error, refusal(Outcome::new(reason)))),
-                    // #419 LN-WS-F (R1): a read the writer did not answer in time, or stopped at
-                    // its budget, is a request error with the ledger's code; it holds as before.
-                    Err(read) if !read.is_fatal() => Ok((
-                        EventSeverity::Error,
-                        refusal(Outcome::new(reason)).link(CauseRelation::Note, read.outcome()),
-                    )),
-                    Err(read) => Err(read),
                 },
             )?;
             if !hold {
@@ -584,8 +590,7 @@ impl HostShared {
     /// `decide` receives the links of the dispatch's intent (UNSET-1: the unsettled dispatch's
     /// record depends on the run's earlier records). Incident 12-27: the intent is read from
     /// `intent_sequence`, the sequence the dispatch journal held for it when the start met the
-    /// dispatch, and this record's own reads wait for a busy writer as the settlement's do;
-    /// `decide`'s keep the reply limit.
+    /// dispatch.
     fn record_scheduled_dispatch_diagnostic(
         &self,
         decision_id: &str,
@@ -599,7 +604,6 @@ impl HostShared {
         let operation: Location = operation.into();
         const OPERATION: HostLocation = HostLocation::RecordScheduledDispatchDiagnostic;
         // #419 LN-WS-F (fix round 1): a start's reads, after its settlements, stay fatal.
-        let waiver = self.ledger.waive_reply_limit();
         let intent = policy_dispatch_intent(
             &self.ledger,
             SettlementRead::Fatal,
@@ -653,7 +657,6 @@ impl HostShared {
                     && event.links().run_id() == Some(run_id)
             },
         )?;
-        drop(waiver);
         let lease_id = match grants.as_slice() {
             [grant] => grant.links().lease_id().copied(),
             _ => None,
@@ -2932,8 +2935,8 @@ fn reconcile_scheduled_policy_outcomes(
 /// returned. Online the reads are tolerant (`SettlementRead::Tolerant`); at start they are fatal
 /// (`SettlementRead::Fatal`), as before #419 LN-WS-F, and every such failure fails the start.
 /// Incident 12-27: a busy writer is no such failure at start: the start waives the reply limit
-/// around its recovery (`RuntimeHost::start_with_provider`), so its reads wait for the writer as
-/// the settlement's write does, and every open dispatch is settled in the one start.
+/// (`RuntimeHost::start_with_provider`), so its reads wait for the writer as the settlement's write
+/// does, and every open dispatch is settled in the one start.
 /// `rule`: the `scheduling.rerun` values a run settled from its terminal decides its
 /// `condition` by (Workflow #386 SR-2b-1).
 fn reconcile_scheduled_policy_outcomes_for(

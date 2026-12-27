@@ -2980,6 +2980,8 @@
         "io_kind": "optional",
         "io_op": "optional",
         "timeout_ms": "optional",
+        "stage": "optional",
+        "elapsed_ms": "optional",
         "path": "optional",
         "operation": "optional",
         "runtime_code": "optional",
@@ -2987,12 +2989,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. Write attempts ran out, an attempt stalled, an integrity check failed on the write path, or the queue in memory hit its limit or could not spill. A start that meets this while opening the ledger is refused instead and writes no dump.",
-      "common_causes": "A full or read-only disk, a file system error, a database file another program holds, or storage that stalled past timeout_ms (ledger_observer.flush_attempt_stall_ms). attempts is 0 when no write was running: the queue in memory reached its limit or a spill to the dump file failed. The linked cause names the last failure, an integrity failure included.",
-      "handling": "Read the daemon's last OUTCOME line for attempts, io_kind, timeout_ms, path and the linked cause; an earlier receipt or a refusal while opening the ledger carries none of these values, though the refusal's raw text names the last failure. Fix the disk or the file before another start. If the linked cause is an integrity code rather than a write failure, run ledger-maintenance verify --full first and report it. Leave the dump where it is: the next start imports it before any new record and skips records that had been committed after all. If ledger_dump_failed heads the line, the dump could not be completed and path is absent. After the start, check ledger.dump_imported and any ledger.gap_recorded, and settle unfinished actions from the ledger before repeating one; a record written together with a state change is never in the dump."
+      "description": "The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. Write attempts ran out, an attempt stalled, the writer was stuck in something else (since 0.12.193), an integrity check failed on the write path, or the queue in memory hit its limit or could not spill. A start that meets this while opening the ledger is refused instead and writes no dump.",
+      "common_causes": "A full or read-only disk, a file system error, a database file another program holds, or storage that stalled past timeout_ms (ledger_observer.flush_attempt_stall_ms). With timeout_ms the writer was found stuck: stage names what it was in and elapsed_ms how long that had not moved. commit_sqlite_event is a write; ledger_flush_captured is the checks around one, which wait for the shared database connection; ledger_spill_records is the wait for the dump file's thread; any other stage is that command, mostly a read. attempts is 0 when no write was running: the writer was stuck outside one, the queue in memory reached its limit or a spill to the dump file failed. The linked cause names the last failure, an integrity failure included.",
+      "handling": "Read the daemon's last OUTCOME line for attempts, io_kind, timeout_ms, stage, path and the linked cause; since 0.12.193 a stuck writer is also said by an earlier line without a path, before the dump is written, and that line may be the only one when the dump cannot be written; an earlier receipt or a refusal while opening the ledger carries none of these values, though the refusal's raw text names the last failure. Fix the disk or the file before another start. If the linked cause is an integrity code rather than a write failure, run ledger-maintenance verify --full first and report it. Leave the dump where it is: the next start imports it before any new record and skips records that had been committed after all. If ledger_dump_failed heads the line, the dump could not be completed and path is absent. After the start, check ledger.dump_imported and any ledger.gap_recorded, and settle unfinished actions from the ledger before repeating one; a record written together with a state change is never in the dump."
     },
     "ledger_write_retried": {
       "category": "warning",

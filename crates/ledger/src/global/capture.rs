@@ -686,7 +686,7 @@ impl CaptureQueue {
         self.failure.is_some()
     }
 
-    /// Incident 12-27: the period of the probe that judges a stalled write
+    /// Incident 12-27: the period of the probe that judges a stuck writer
     /// (`health_probe_interval_ms`); `None` for a writer without a failure plan, which has none.
     pub(super) fn probe_interval(&self) -> Option<Duration> {
         self.failure.as_deref().map(|failure| {
@@ -1641,6 +1641,14 @@ impl SpillThread {
 
     pub(super) fn finish(mut self) -> GlobalLedgerResult<()> {
         self.join()
+    }
+
+    /// Incident 12-27: tells the thread to stop and does not wait for it: a close that leaves a
+    /// stuck writer behind (`contracts/ledger-observer.md` §8.2) cannot wait for a spill that may
+    /// be what holds it.
+    pub(super) fn leave(mut self) {
+        self.queue.stop_spill();
+        drop(self.thread.take());
     }
 
     fn join(&mut self) -> GlobalLedgerResult<()> {

@@ -1665,7 +1665,7 @@ pub struct GlobalLedger {
     reply_timeout: Duration,
     /// Incident 12-27: the live [`ReplyLimitWaiver`]s; while there is one, a read waits as a
     /// write does.
-    reply_limit_waivers: std::sync::atomic::AtomicUsize,
+    reply_limit_waivers: Arc<std::sync::atomic::AtomicUsize>,
     /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §14 T8): the probe that stops a
     /// stalled write attempt; only a writer with a failure plan has one.
     probe: Option<WriteProbe>,
@@ -1702,13 +1702,14 @@ pub struct GlobalLedger {
 }
 
 /// Incident 12-27 (`contracts/ledger-observer.md` §9.1): while it lives, the reads of its ledger
-/// have no reply limit ([`GlobalLedger::waive_reply_limit`]).
+/// have no reply limit ([`GlobalLedger::waive_reply_limit`]). It holds no borrow of the ledger, so
+/// one waiver covers a start, which hands the ledger on.
 #[must_use = "the reply limit is back once the waiver is dropped"]
-pub struct ReplyLimitWaiver<'a> {
-    waivers: &'a std::sync::atomic::AtomicUsize,
+pub struct ReplyLimitWaiver {
+    waivers: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl Drop for ReplyLimitWaiver<'_> {
+impl Drop for ReplyLimitWaiver {
     fn drop(&mut self) {
         self.waivers
             .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -1716,7 +1717,9 @@ impl Drop for ReplyLimitWaiver<'_> {
 }
 
 /// #411 A51 (R4): the operation of the writer's command in progress (or of its flush) and when
-/// it began on the writer's clock; empty between commands.
+/// it began on the writer's clock; empty between commands. Incident 12-27
+/// (`contracts/ledger-observer.md` §9.1): the writer keeps it itself, so the probe reads from it
+/// what the writer has in hand, whoever waits and however long.
 #[derive(Default)]
 struct WriterWork {
     current: Mutex<Option<(Location, u64)>>,
@@ -1737,6 +1740,14 @@ impl WriterWork {
         let current = *self.current.lock().unwrap_or_else(PoisonError::into_inner);
         current.map(|(operation, started_ms)| (operation, now_ms.saturating_sub(started_ms)))
     }
+
+    /// Incident 12-27: `judge`'s answer on what the writer has in hand, its operation and when it
+    /// began. The writer enters and leaves nothing until `judge` answered, so the judged thing is
+    /// still in its hand.
+    fn judged<T>(&self, judge: impl FnOnce(Option<(Location, u64)>) -> T) -> T {
+        let current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        judge(*current)
+    }
 }
 
 /// #411 A51: what the writer thread works with besides its store and queues: its clock, the
@@ -1754,6 +1765,11 @@ struct WriterContext {
 }
 
 impl WriterContext {
+    /// Incident 12-27: the writer begins `operation` now.
+    fn enter(&self, operation: LedgerLocation) {
+        self.work.enter(operation.location(), (self.clock)());
+    }
+
     /// #422 QR-1: publishes `store`'s committed point for the reader pool.
     fn publish<S: LedgerStore>(&self, store: &S) {
         if let Some(points) = &self.points {
@@ -1775,12 +1791,13 @@ impl WriteProbe {
         state: Arc<write_failure::WriteFailureState>,
         receiver: Weak<Mutex<Receiver<WriterCommand>>>,
         queue: Arc<capture::CaptureQueue>,
+        work: Arc<WriterWork>,
     ) -> GlobalLedgerResult<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let probe_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("actingcommand-ledger-probe".to_string())
-            .spawn(move || probe_loop(&state, &receiver, &queue, &probe_stop))
+            .spawn(move || probe_loop(&state, &receiver, &queue, &work, &probe_stop))
             .map_err(|error| {
                 GlobalLedgerError::io(
                     LedgerCode::WriterSpawnFailed.code(),
@@ -1791,10 +1808,15 @@ impl WriteProbe {
         Ok(Self { stop, thread })
     }
 
-    fn finish(self) -> GlobalLedgerResult<()> {
+    /// Tells the probe to look no more.
+    fn stop(&self) {
         let (stopped, changed) = &*self.stop;
         *stopped.lock().unwrap_or_else(PoisonError::into_inner) = true;
         changed.notify_all();
+    }
+
+    fn finish(self) -> GlobalLedgerResult<()> {
+        self.stop();
         self.thread.join().map_err(|_| {
             GlobalLedgerError::fatal(
                 LedgerCode::WriterPanicked.code(),
@@ -1808,10 +1830,18 @@ impl WriteProbe {
 /// write attempt in progress; one that started more than `flush_attempt_stall_ms` ago is treated
 /// as exhausted: the probe seals the writer and runs §9.2 itself, the records in flight included
 /// (AO-2: through the capture queue, which holds the batch in flight).
+///
+/// Incident 12-27: with no attempt in progress it judges what else the writer has in hand (`work`:
+/// a read, a wait for the shared connection or for the spill thread) by the same limit, from when
+/// it began or last moved ([`write_failure::WriteFailureState::moved`]). A writer stuck there
+/// writes nothing either, and every append waits behind it. The verdict is said at once
+/// (`LedgerFailureSink::stalled`), since the dump after it can wait for what holds the writer. A
+/// writer that ended has nothing in hand, whatever it was doing.
 fn probe_loop(
     state: &write_failure::WriteFailureState,
     receiver: &Weak<Mutex<Receiver<WriterCommand>>>,
     queue: &capture::CaptureQueue,
+    work: &WriterWork,
     stop: &(Mutex<bool>, Condvar),
 ) {
     let interval = Duration::from_millis(state.plan().policy().health_probe_interval_ms());
@@ -1825,8 +1855,12 @@ fn probe_loop(
         if *guard {
             return;
         }
-        if let Some((held, stalled)) = state.seal_if_stalled() {
+        let judged = work.judged(|in_hand| {
+            state.seal_if_stalled(in_hand.filter(|_| receiver.strong_count() > 0))
+        });
+        if let Some((held, stalled)) = judged {
             drop(guard);
+            state.report_stalled(&stalled);
             // The stalled writer still holds the queue, so it is there to answer.
             if let Some(receiver) = receiver.upgrade() {
                 refuse_queued(&receiver, &write_failure::sealed_error());
@@ -2282,18 +2316,20 @@ impl GlobalLedger {
 
     /// Incident 12-27 (`contracts/ledger-observer.md` §9.1): until the returned waiver is dropped,
     /// this ledger's reads through the writer have no reply limit: each waits for its answer as an
-    /// append does, until the writer answers, is sealed (§9.2) or ended. For the start's recovery,
-    /// whose every failed read fails the start: a writer busy in one long commit makes the start
-    /// late, not failed. A ledger opened without a failure plan keeps its limit.
-    pub fn waive_reply_limit(&self) -> ReplyLimitWaiver<'_> {
+    /// append does, until the writer answers, is sealed (§9.2) or ended. For a start, whose nearly
+    /// every failed read fails it: a writer busy in one long commit makes the start late, not
+    /// failed. The reads no start makes (a client's: a subscription, a projection, an evidence
+    /// target) keep their limit. A ledger opened without a failure plan keeps its limit.
+    pub fn waive_reply_limit(&self) -> ReplyLimitWaiver {
         self.reply_limit_waivers
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         ReplyLimitWaiver {
-            waivers: &self.reply_limit_waivers,
+            waivers: Arc::clone(&self.reply_limit_waivers),
         }
     }
 
-    /// The writer's reply to a read of `operation`: waited for at most the reply limit
+    /// The writer's reply to a read of `operation` (or to a retention command, which only a start
+    /// must not lose to a slow writer): waited for at most the reply limit
     /// (`writer_response_timeout` past it), or as a write's while the limit is waived.
     fn receive_reply<T>(
         &self,
@@ -2314,12 +2350,12 @@ impl GlobalLedger {
     /// `operation`, waited for until the write ended, however long the writer is busy: a write
     /// whose caller stopped waiting is written all the same, so its caller must neither fail for
     /// the wait nor send it again. What ends the wait early is the writer's own end: the probe
-    /// found its attempt stalled for `flush_attempt_stall_ms` (or the writer sealed itself for
-    /// another reason, §9.2), which is `ledger_write_failed` as every sealed writer answers, or
-    /// its thread ended, `writer_unavailable`; both fatal. The caller looks for either every
-    /// `health_probe_interval_ms`, the probe's own period: a writer stuck in its attempt answers
-    /// nobody. A writer without a failure plan has no probe to judge it; its callers keep the
-    /// reply limit.
+    /// found what the writer has in hand, an attempt or anything else (`probe_loop`), stuck for
+    /// `flush_attempt_stall_ms` (or the writer sealed itself for another reason, §9.2), which is
+    /// `ledger_write_failed` as every sealed writer answers, or its thread ended,
+    /// `writer_unavailable`; both fatal. The caller looks for either every
+    /// `health_probe_interval_ms`, the probe's own period: a stuck writer answers nobody. A writer
+    /// without a failure plan has no probe to judge it; its callers keep the reply limit.
     fn receive_written<T>(
         &self,
         receiver: Receiver<T>,
@@ -2723,7 +2759,14 @@ impl GlobalLedger {
                 drop(receiver);
                 let started = failure
                     .clone()
-                    .map(|state| WriteProbe::start(state, weak_queue, Arc::clone(&queue)))
+                    .map(|state| {
+                        WriteProbe::start(
+                            state,
+                            weak_queue,
+                            Arc::clone(&queue),
+                            Arc::clone(&writer_work),
+                        )
+                    })
                     .transpose()
                     .and_then(|probe| {
                         // Workflow #383 AO-2: only a writer with a failure plan spills.
@@ -2791,7 +2834,7 @@ impl GlobalLedger {
                     commit_statistics,
                     deferred: Mutex::new(Vec::new()),
                     reply_timeout,
-                    reply_limit_waivers: std::sync::atomic::AtomicUsize::new(0),
+                    reply_limit_waivers: Arc::default(),
                     probe,
                     queue,
                     spill,
@@ -2865,9 +2908,8 @@ impl GlobalLedger {
 
     /// Appends one fact and waits until it is written. Incident 12-27
     /// (`contracts/ledger-observer.md` §9.5): with the Runtime's writer the wait has no limit of its
-    /// own; it ends early only when the probe found the writer's attempt stalled or the writer
-    /// ended, both fatal. No caller sends a record again for a slow writer: the first one is
-    /// written.
+    /// own; it ends early only when the probe found the writer stuck or the writer ended, both
+    /// fatal. No caller sends a record again for a slow writer: the first one is written.
     pub fn append(&self, draft: SanitizedEventDraft) -> GlobalLedgerResult<PersistedEvent> {
         self.append_request(draft, false).0
     }
@@ -3476,10 +3518,9 @@ impl GlobalLedger {
             },
             LedgerLocation::ProjectSchedulingOutcomes.location(),
         )?;
-        receive_response(
+        self.receive_reply(
             receiver,
             LedgerLocation::ProjectSchedulingOutcomes.location(),
-            self.reply_timeout,
         )?
     }
 
@@ -3633,7 +3674,10 @@ impl GlobalLedger {
         // Workflow #383 AO-2 (§8.2): from here the close record is the epoch's last record; the
         // segment edges the close drain crosses are not reported after it.
         self.queue.begin_close();
-        let probe = self.probe.take().map_or(Ok(()), WriteProbe::finish);
+        let probe = self
+            .probe
+            .take()
+            .map_or(Ok(()), |probe| self.finish_probe(probe));
         let writer = self.shutdown_writer();
         // Workflow #468 S2a: a fill still waiting for the writer's shared connection once the
         // bound is spent (a writer whose commit did not end) is left behind; once it has the
@@ -3642,14 +3686,41 @@ impl GlobalLedger {
             run_facts.join(self.close_left(started_ms));
         }
         // Workflow #383 AO-2: the spill thread stops after the writer drained the queue; then
-        // the queue lets go of the writer's queue and wakes any waiter of the barrier.
-        let spill = self
-            .spill
-            .take()
-            .map_or(Ok(()), capture::SpillThread::finish);
+        // the queue lets go of the writer's queue and wakes any waiter of the barrier. Incident
+        // 12-27: a close that left the probe or the writer behind leaves the spill thread too: a
+        // spill that does not end can be what holds them.
+        let left_behind = [&probe, &writer].into_iter().any(|ended| {
+            ended
+                .as_ref()
+                .is_err_and(|error| error.code == LedgerCode::LedgerCloseTimeout.as_str())
+        });
+        let spill = match self.spill.take() {
+            Some(spill) if left_behind => {
+                spill.leave();
+                Ok(())
+            }
+            Some(spill) => spill.finish(),
+            None => Ok(()),
+        };
         self.queue.disconnect();
         self.queue.close();
         writer.and(probe).and(spill).and(scrub)
+    }
+
+    /// Incident 12-27 (`contracts/ledger-observer.md` §8.2): the probe is told to look no more and
+    /// its end is awaited at most the close bound: one that found the writer stuck writes the dump,
+    /// and what holds the writer (a spill, the disk) can hold the dump too. It is then left behind,
+    /// as a writer is, and the close ends with `ledger_close_timeout`.
+    fn finish_probe(&self, probe: WriteProbe) -> GlobalLedgerResult<()> {
+        probe.stop();
+        self.await_writer((self.clock)(), |wait| {
+            if probe.thread.is_finished() {
+                return Some(());
+            }
+            thread::sleep(wait);
+            None
+        })?;
+        probe.finish()
     }
 
     fn shutdown_writer(&mut self) -> GlobalLedgerResult<()> {
@@ -3856,6 +3927,9 @@ fn writer_loop<S: LedgerStore>(
 /// committed, batch by batch in capture order: the replies of the direct appends are sent, the
 /// committed records reach the live subscribers and the flush's findings are captured in turn.
 /// Returns the work's observation when there was work; a write that gave up ends the writer.
+/// Incident 12-27 (§9.1): each batch, and the wait for it before, is a thing of its own in the
+/// writer's hand, so a long drain that moves is not a stuck one; what the wait for a batch can
+/// stick in is the spill thread and its file.
 fn flush_captured<S: LedgerStore>(
     store: &mut S,
     queue: &capture::CaptureQueue,
@@ -3866,7 +3940,12 @@ fn flush_captured<S: LedgerStore>(
     let through = queue.begin_drain();
     let started = Instant::now();
     let mut flushed = false;
-    while let Some(mut batch) = queue.take_batch(through)? {
+    loop {
+        context.enter(LedgerLocation::LedgerSpillRecords);
+        let Some(mut batch) = queue.take_batch(through)? else {
+            break;
+        };
+        context.enter(LedgerLocation::LedgerFlushCaptured);
         flushed = true;
         for captured in &mut batch {
             if let Some(reply) = &mut captured.reply {
@@ -4038,10 +4117,6 @@ fn writer_commands<S: LedgerStore>(
         };
         // Workflow #383 AO-2 (§8.1): everything captured before this command commits first, so
         // a read sees it and a later write follows it.
-        context.work.enter(
-            LedgerLocation::LedgerFlushCaptured.location(),
-            (context.clock)(),
-        );
         if let Some(work) = flush_captured(
             &mut store,
             queue,

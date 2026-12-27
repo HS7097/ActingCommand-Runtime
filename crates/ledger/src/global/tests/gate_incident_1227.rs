@@ -13,27 +13,39 @@
 //   commit, which the writer never answers, too;
 // - L3: a write whose writer ended without answering it ends with `writer_unavailable`, not never;
 //   an answer sent before that end is the answer;
-// - L4: while the reply limit is waived, a read waits out a held commit as an append does; once the
-//   waiver is dropped, the limit is back;
+// - L4: while the reply limit is waived, each read a start makes on the writer waits out a held
+//   commit as an append does; once the waiver is dropped, the limit is back;
 // - L5: a settlement read from its dispatch intent takes at most 1.5 times the SQLite work after a
 //   policy history four times as long;
 // - L6: the records it reads from the intent on are, one for one, those of the read of the whole
 //   history, at every stage of the decision and with a second record of the decision under other
 //   links; the settlement from the intent on is the one the whole read gives;
-// - L7: so is the end of a lease that has no release of its run's, read from the lease's grant on.
+// - L7: so is the end of a lease that has no release of its run's, read from the lease's grant on;
+// - L8: a writer held in a read past `flush_attempt_stall_ms` is judged as one held in a commit is:
+//   the append behind it ends with `ledger_write_failed` while the writer is still held, the verdict
+//   and the stop name the read, and the dump holds the append. At the limit nothing is judged;
+// - L9: a flush of three commits, each shorter than that limit and together longer, is no stuck
+//   writer;
+// - L10: so is a writer that waits for a spill that does not end: the verdict is said though the
+//   dump cannot be written yet, and the close ends at its bound, naming that wait, with the probe,
+//   the writer and the spill thread left behind; once the spill ends, the dump is written.
 //
-// The commit is held by the writer stall gate, which the test releases; the probe reads a clock the
-// test drives. The only real waits are the reply limit, `REPLY_TIMEOUT`, and four of them in L4.
+// The writer is held by the ledger's stall, read hold and write fault gates, which the test
+// releases; the probe reads a clock the test drives. No test waits for time to pass: where a wait
+// must outlast the reply limit, another caller's wait, which ends at that limit, is what passes it.
 
 use super::*;
 use crate::global::sqlite::SqliteLedgerStore;
 use crate::global::storage::unique_lease_end;
 use crate::global::{
-    GlobalLedger, GlobalLedgerConfig, LedgerFailurePlan, LedgerFailureSink, LedgerTransactionWork,
-    LedgerWritePolicy, LedgerWriterCommandKind, Sha256SecretFingerprinter,
+    GlobalLedger, GlobalLedgerConfig, LedgerCapturePolicy, LedgerFailurePlan, LedgerFailureSink,
+    LedgerTransactionWork, LedgerWritePolicy, LedgerWriterCommandKind, Sha256SecretFingerprinter,
     TransactionStateObservation, TransactionWorkError,
 };
-use crate::{LedgerCode, LedgerLocation, PersistedEvent, WriterStallGate, WriterStatementRecorder};
+use crate::{
+    LedgerCode, LedgerLocation, LedgerWriteFaultGate, PersistedEvent, WriterReadHoldGate,
+    WriterStallGate, WriterStatementRecorder,
+};
 use actingcommand_contract::{
     ApprovalDecisionRecord, ApprovalDisposition, ApprovalPayloadDraft, ApprovalReasonCode,
     ApprovalTarget, LeasePriority, OwnerEpoch, SanitizedEventDraft, VerifiedArtifactReference,
@@ -54,37 +66,82 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(200);
 const STALL_MS: u64 = 120_000;
 const PROBE_MS: u64 = 1;
 const DUMP_MAX_BYTES: u64 = 1_073_741_824;
+// The bound of a wait for something the test expects; it only ends a broken run.
+const GATE_WAIT: Duration = Duration::from_secs(30);
 // L1: how long the commit is held by the writer's clock.
 const HELD_MS: u64 = 30_000;
+// L4: the reads a start makes on the writer (`start_read`).
+const START_READS: [&str; 3] = [
+    "the head",
+    "a scheduling outcome",
+    "the retention candidates",
+];
+// L9: how long each of the flush's commits takes: one is below the stall limit, two are past it.
+const COMMIT_MS: u64 = 80_000;
+// L10: a capture queue of 100 records spills at the 75th in memory: 74 records and the finding that
+// it is busy, taken at the 60th.
+const BUFFER_RECORDS: u64 = 100;
+const RECORDS_TO_A_SPILL: usize = 74;
+// L10: the close's bound, and how far each look at the writer's clock moves it once the spill holds
+// the writer.
+const CLOSE_BOUND: Duration = Duration::from_secs(5);
+const LOOK_MS: u64 = 500;
 // L5: two policy histories, one four times the other, in dispatch intents.
 const SMALL_HISTORY: u64 = 300;
 const LARGE_HISTORY: u64 = 1_200;
 // The decision of `scheduled_recovery_drafts`.
 const DECISION: &str = "decision:recovery-fixture";
 
-/// The Runtime's stop, as the failure plan's sink is told it.
-struct Stops(Mutex<mpsc::Sender<Outcome>>);
+/// What the failure plan's sink is told: the verdict on a stuck writer, and the Runtime's stop.
+struct Reports {
+    stalls: Mutex<mpsc::Sender<Outcome>>,
+    stops: Mutex<mpsc::Sender<Outcome>>,
+}
 
-impl LedgerFailureSink for Stops {
+impl LedgerFailureSink for Reports {
     fn write_retried(&self, _outcome: &Outcome) {}
 
+    fn stalled(&self, outcome: &Outcome) {
+        let _ = self
+            .stalls
+            .lock()
+            .expect("stall reports")
+            .send(outcome.clone());
+    }
+
     fn stop(&self, outcome: &Outcome) {
-        let _ = self.0.lock().expect("stop reports").send(outcome.clone());
+        let _ = self
+            .stops
+            .lock()
+            .expect("stop reports")
+            .send(outcome.clone());
     }
 }
 
-/// A writer with a failure plan, as the running Runtime's, on a clock the test drives.
+/// A writer with a failure plan, as the running Runtime's, on a clock the test drives: each look at
+/// it moves it by `step`, 0 until the test sets one.
 struct RuntimeWriter {
     ledger: GlobalLedger,
     clock: Arc<AtomicU64>,
+    step: Arc<AtomicU64>,
+    stalls: mpsc::Receiver<Outcome>,
     stops: mpsc::Receiver<Outcome>,
     root: TempDir,
 }
 
 fn runtime_writer() -> RuntimeWriter {
+    runtime_writer_with(std::convert::identity)
+}
+
+/// [`runtime_writer`] with its plan as `configure` changes it.
+fn runtime_writer_with(
+    configure: impl FnOnce(LedgerFailurePlan) -> LedgerFailurePlan,
+) -> RuntimeWriter {
     let root = TempDir::new().expect("candidate root");
     let clock = Arc::new(AtomicU64::new(0));
-    let reading = Arc::clone(&clock);
+    let step = Arc::new(AtomicU64::new(0));
+    let (reading, moving) = (Arc::clone(&clock), Arc::clone(&step));
+    let (stalled, stalls) = mpsc::channel();
     let (stopped, stops) = mpsc::channel();
     let epoch: OwnerEpoch = *identifiers()
         .mint_owner_epoch()
@@ -98,11 +155,16 @@ fn runtime_writer() -> RuntimeWriter {
         epoch,
         AT_MS,
     )
-    .with_sink(Arc::new(Stops(Mutex::new(stopped))) as Arc<dyn LedgerFailureSink>)
-    .with_clock(Arc::new(move || reading.load(Ordering::SeqCst)));
+    .with_sink(Arc::new(Reports {
+        stalls: Mutex::new(stalled),
+        stops: Mutex::new(stopped),
+    }) as Arc<dyn LedgerFailureSink>)
+    .with_clock(Arc::new(move || {
+        reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst)
+    }));
     let ledger = GlobalLedger::open_sqlite_candidate(
         GlobalLedgerConfig::new(root.path(), OWNER)
-            .with_failure_plan(plan)
+            .with_failure_plan(configure(plan))
             .with_reply_timeout(REPLY_TIMEOUT),
         sqlite_contract::database(root.path()),
     )
@@ -110,9 +172,62 @@ fn runtime_writer() -> RuntimeWriter {
     RuntimeWriter {
         ledger,
         clock,
+        step,
+        stalls,
         stops,
         root,
     }
+}
+
+/// `told` is `ledger_write_failed` of a writer stuck in `stage`, after `attempts` attempts.
+fn assert_stuck_in(told: &Outcome, stage: LedgerLocation, attempts: u32) {
+    assert!(told.is(LedgerCode::LedgerWriteFailed), "{told:?}");
+    assert_eq!(
+        told.value("stage"),
+        Some(&serde_json::json!(stage.as_str())),
+        "{told:?}"
+    );
+    assert_eq!(
+        told.value("attempts"),
+        Some(&serde_json::json!(attempts)),
+        "{told:?}"
+    );
+    assert_eq!(
+        told.value("timeout_ms"),
+        Some(&serde_json::json!(STALL_MS)),
+        "{told:?}"
+    );
+}
+
+/// The identity of an outcome the ledger does not hold.
+fn no_outcome() -> SchedulingOutcomeIdentity {
+    SchedulingOutcomeIdentity::new(
+        *event_id().transport(),
+        1,
+        *instance_id().transport(),
+        *task_id().transport(),
+        *run_id().transport(),
+        *request_id().transport(),
+        *correlation_id().transport(),
+        *lease_id().transport(),
+        DECISION,
+        "task:incident-1227",
+        "instance:incident-1227",
+    )
+    .expect("an outcome identity")
+}
+
+/// The code the read `read` of `START_READS` ends with, if it fails.
+fn start_read(ledger: &GlobalLedger, read: &str) -> Option<&'static str> {
+    let ended = match read {
+        "the head" => ledger.latest_sequence().map(|_| ()),
+        "a scheduling outcome" => ledger
+            .project_scheduling_outcomes(no_outcome(), 1)
+            .map(|_| ()),
+        "the retention candidates" => ledger.retention_candidates(None).map(|_| ()),
+        other => panic!("no read of a start: {other}"),
+    };
+    ended.err().map(|error| error.code())
 }
 
 fn salt() -> Sha256SecretFingerprinter {
@@ -235,7 +350,7 @@ fn i1227_l1_appends_behind_a_commit_held_30_s_wait_for_it_and_are_written_once()
     let stall = WriterStallGate::arm(writer.root.path()).expect("writer stall gate");
     let (read, waiting, appended) = thread::scope(|scope| {
         let held = scope.spawn(move || ledger.append(held));
-        let reached = stall.wait_held_commit(BARRIER_WAIT);
+        let reached = stall.wait_held_commit(GATE_WAIT);
         let behind = scope.spawn(move || ledger.append(behind));
         let with_work = scope.spawn(move || ledger.append_transaction(with_work, Box::new(NoWork)));
         writer.clock.store(HELD_MS, Ordering::SeqCst);
@@ -273,7 +388,7 @@ fn i1227_l1_appends_behind_a_commit_held_30_s_wait_for_it_and_are_written_once()
     written.sort();
     assert_eq!(records, written, "each record is written once");
     assert!(
-        writer.stops.try_recv().is_err(),
+        writer.stalls.try_recv().is_err() && writer.stops.try_recv().is_err(),
         "a commit held below the probe's limit stops nothing"
     );
     writer.ledger.close().expect("close");
@@ -291,17 +406,14 @@ fn i1227_l2_a_commit_stalled_past_the_probes_limit_ends_every_append_that_waits(
         scope.spawn(move || {
             let _ = end.send(ledger.append(held));
         });
-        let reached = stall.wait_held_commit(BARRIER_WAIT);
+        let reached = stall.wait_held_commit(GATE_WAIT);
         scope.spawn(move || {
             let _ = ended.send(ledger.append(behind));
         });
         let early = writer.stops.try_recv().is_ok();
         writer.clock.store(STALL_MS + 1, Ordering::SeqCst);
         // Both end while the writer is still held in its commit.
-        let ends = [
-            ends.recv_timeout(BARRIER_WAIT),
-            ends.recv_timeout(BARRIER_WAIT),
-        ];
+        let ends = [ends.recv_timeout(GATE_WAIT), ends.recv_timeout(GATE_WAIT)];
         stall.release();
         (reached, early, ends)
     });
@@ -314,16 +426,12 @@ fn i1227_l2_a_commit_stalled_past_the_probes_limit_ends_every_append_that_waits(
         assert_eq!(error.code(), LedgerCode::LedgerWriteFailed.as_str());
         assert!(error.is_fatal(), "{error:?}");
     }
-    let stop = writer
-        .stops
-        .recv_timeout(BARRIER_WAIT)
-        .expect("the probe stops the writer");
-    assert!(stop.is(LedgerCode::LedgerWriteFailed), "{stop:?}");
-    assert_eq!(
-        stop.value("timeout_ms"),
-        Some(&serde_json::json!(STALL_MS)),
-        "{stop:?}"
-    );
+    for told in [&writer.stalls, &writer.stops] {
+        let told = told
+            .recv_timeout(GATE_WAIT)
+            .expect("the probe says its verdict and stops the writer");
+        assert_stuck_in(&told, LedgerLocation::CommitSqliteEvent, 1);
+    }
     writer
         .ledger
         .close()
@@ -332,7 +440,9 @@ fn i1227_l2_a_commit_stalled_past_the_probes_limit_ends_every_append_that_waits(
 
 #[test]
 fn i1227_l3_a_write_whose_writer_ended_without_an_answer_is_refused() {
-    let RuntimeWriter { ledger, root, .. } = runtime_writer();
+    let RuntimeWriter {
+        mut ledger, root, ..
+    } = runtime_writer();
     ledger
         .sender
         .as_ref()
@@ -341,16 +451,18 @@ fn i1227_l3_a_write_whose_writer_ended_without_an_answer_is_refused() {
             error: GlobalLedgerError::fatal_untyped("test_terminal", "test_writer_failure"),
         })
         .expect("inject a terminal failure");
-    // std has no blocking wait on a thread's end short of `join`, which takes the handle the wait
-    // under test reads (as in `idle_writer_health_reports_exit_without_business_commands`).
-    let deadline = Instant::now() + BARRIER_WAIT;
-    while ledger.check_writer_health().is_ok() {
-        assert!(
-            Instant::now() < deadline,
-            "the ended writer's thread returns"
-        );
-        thread::yield_now();
-    }
+    // The writer's thread is joined, so it has ended for certain. std has no other wait on a
+    // thread's end; a ledger without the handle is one whose writer ended, by the check under test
+    // (as in `w1_8_l2_a_the_published_head_of_a_writer_that_ended_is_writer_unavailable`).
+    let writer = ledger.writer.take().expect("the writer's thread");
+    let (joined_sender, joined) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = joined_sender.send(writer.join().is_ok());
+    });
+    let without_a_panic = joined
+        .recv_timeout(GATE_WAIT)
+        .expect("the writer's thread ends");
+    assert!(without_a_panic, "the writer ended with the failure");
 
     // The queue of a writer that ended keeps the reply channels of the records it still holds:
     // nobody answers them and nobody drops them.
@@ -371,9 +483,7 @@ fn i1227_l3_a_write_whose_writer_ended_without_an_answer_is_refused() {
             .expect("the answer"),
         7
     );
-    ledger
-        .close()
-        .expect_err("the writer ended with the injected failure");
+    ledger.close().expect("the ledger's other threads close");
     drop(root);
 }
 
@@ -384,43 +494,55 @@ fn i1227_l4_a_waived_reply_limit_lets_a_read_wait_out_a_held_commit() {
     let head = ledger.latest_sequence().expect("head");
     let stall = WriterStallGate::arm(writer.root.path()).expect("writer stall gate");
     let draft = event("held");
-    let (reached, early, answer) = thread::scope(|scope| {
+    let timed_out = Some(LedgerCode::WriterResponseTimeout.as_str());
+    let (reached, waited, early, answers) = thread::scope(|scope| {
         scope.spawn(move || ledger.append(draft));
-        let reached = stall.wait_held_commit(BARRIER_WAIT);
+        let reached = stall.wait_held_commit(GATE_WAIT);
         let waiver = ledger.waive_reply_limit();
         let (answered, answers) = mpsc::channel();
-        scope.spawn(move || {
-            let _ = answered.send(ledger.latest_sequence());
+        for read in START_READS {
+            let answered = answered.clone();
+            scope.spawn(move || {
+                let _ = answered.send((read, start_read(ledger, read)));
+            });
+        }
+        // A subscription is no read of a start and keeps its limit: two of them, one after the
+        // other, end at theirs, and none of the reads sent before has.
+        let waited = [(); 2].map(|()| {
+            ledger
+                .subscribe(SubscriptionCursor { after_sequence: 0 })
+                .err()
+                .map(|error| error.code())
         });
-        // Four reply limits pass and the read has not ended.
-        let early = answers.recv_timeout(4 * REPLY_TIMEOUT);
+        let early = answers.try_recv();
         stall.release();
-        let answer = answers.recv_timeout(BARRIER_WAIT);
+        let answers = START_READS.map(|_| answers.recv_timeout(GATE_WAIT));
         drop(waiver);
-        (reached, early, answer)
+        (reached, waited, early, answers)
     });
     assert!(reached, "the append is held in its commit");
-    assert!(early.is_err(), "the read ended at its limit: {early:?}");
+    assert_eq!(waited, [timed_out; 2], "two reply limits passed");
+    assert!(early.is_err(), "a read ended at its limit: {early:?}");
+    for answer in answers {
+        let (read, code) = answer.expect("each read ends once the commit does");
+        assert_ne!(code, timed_out, "{read}");
+    }
     assert_eq!(
-        answer
-            .expect("the read ends once the commit does")
-            .expect("the head"),
-        head + 1
+        ledger.latest_sequence().expect("the head"),
+        head + 1,
+        "the append is written"
     );
 
     let stall = WriterStallGate::arm(writer.root.path()).expect("writer stall gate");
     ledger
         .append_deferred(event("held again"))
         .expect("accepted");
-    let reached = stall.wait_held_commit(BARRIER_WAIT);
-    let read = ledger.latest_sequence();
+    let reached = stall.wait_held_commit(GATE_WAIT);
+    let codes = START_READS.map(|read| start_read(ledger, read));
     stall.release();
     assert!(reached, "the second append is held in its commit");
-    assert_eq!(
-        read.expect_err("the limit is back").code(),
-        LedgerCode::WriterResponseTimeout.as_str()
-    );
-    let confirmed = ledger.confirm_deferred(BARRIER_WAIT).expect("the reply");
+    assert_eq!(codes, [timed_out; 3], "the limit is back");
+    let confirmed = ledger.confirm_deferred(GATE_WAIT).expect("the reply");
     assert_eq!(confirmed.committed.len(), 1, "{confirmed:?}");
     writer.ledger.close().expect("close");
 }
@@ -676,4 +798,196 @@ fn i1227_l7_the_end_of_a_lease_read_from_its_grant_on_is_that_of_the_whole_histo
     assert_eq!(from_grant, (2, Some((handed_on, false))));
     assert_eq!(whole, (5, Some((handed_on, false))));
     store.close().expect("close the store");
+}
+
+#[test]
+fn i1227_l8_a_writer_stuck_in_a_read_is_judged_as_one_stuck_in_a_commit() {
+    let writer = runtime_writer();
+    let ledger = &writer.ledger;
+    let behind = event("behind");
+    let behind_id = serde_json::to_string(behind.event_id()).expect("the append's id");
+    let hold = WriterReadHoldGate::arm(writer.root.path()).expect("read hold");
+    let (ended, ends) = mpsc::channel();
+    let (held, waited, early, end, told) = thread::scope(|scope| {
+        scope.spawn(move || ledger.query(EventQuery::default()));
+        let held = hold.wait_held(GATE_WAIT);
+        scope.spawn(move || {
+            let _ = ended.send(ledger.append(behind));
+        });
+        // At the limit nothing is judged: a second read waits out its own reply limit, and the
+        // probe looks every millisecond of it.
+        writer.clock.store(STALL_MS, Ordering::SeqCst);
+        let waited = ledger.latest_sequence().err().map(|error| error.code());
+        let early = ends.try_recv().is_ok() || writer.stalls.try_recv().is_ok();
+        // Past it the append ends while the writer is still held in its read.
+        writer.clock.store(STALL_MS + 1, Ordering::SeqCst);
+        let end = ends.recv_timeout(GATE_WAIT);
+        let told = [&writer.stalls, &writer.stops].map(|told| told.recv_timeout(GATE_WAIT));
+        hold.release();
+        (held, waited, early, end, told)
+    });
+    assert!(held, "the writer is held in the read");
+    assert_eq!(waited, Some(LedgerCode::WriterResponseTimeout.as_str()));
+    assert!(!early, "nothing is judged at the limit");
+    let error = end
+        .expect("the append ends once the probe judged the read stuck")
+        .expect_err("the append is not written");
+    assert_eq!(error.code(), LedgerCode::LedgerWriteFailed.as_str());
+    assert!(error.is_fatal(), "{error:?}");
+    let told = told.map(|told| told.expect("the verdict and the stop"));
+    for told in &told {
+        assert_stuck_in(told, LedgerLocation::QueryEvents, 0);
+        assert_eq!(
+            told.value("elapsed_ms"),
+            Some(&serde_json::json!(STALL_MS + 1)),
+            "{told:?}"
+        );
+    }
+    let [_, stop] = told;
+    let dump = stop
+        .value("path")
+        .and_then(Value::as_str)
+        .map(|path| fs::read_to_string(path).expect("the dump"))
+        .expect("the stop names the dump");
+    assert!(dump.contains(&behind_id), "the dump holds the append");
+    writer
+        .ledger
+        .close()
+        .expect_err("the stuck writer ended with its failure");
+}
+
+#[test]
+fn i1227_l9_a_flush_longer_than_the_limit_whose_commits_are_not_is_no_stuck_writer() {
+    let writer = runtime_writer_with(|plan| {
+        plan.with_capture_policy(LedgerCapturePolicy {
+            flush_batch_records: 1,
+            ..LedgerCapturePolicy::default()
+        })
+    });
+    let ledger = &writer.ledger;
+    // Three records captured while the writer is in a read: the next flush takes all three, each
+    // in a commit of its own.
+    let hold = WriterReadHoldGate::arm(writer.root.path()).expect("read hold");
+    let read = ledger
+        .query_unawaited_for_test(EventQuery::default())
+        .expect("a read queued");
+    assert!(hold.wait_held(GATE_WAIT), "the writer is in the read");
+    for label in ["first", "second", "third"] {
+        ledger.append_deferred(event(label)).expect("accepted");
+    }
+    let commits = [(); 3]
+        .map(|()| WriterStallGate::arm(writer.root.path()).expect("the stall gate of one commit"));
+    hold.release();
+    for commit in commits {
+        assert!(commit.wait_held_commit(GATE_WAIT), "a commit is held");
+        writer.clock.fetch_add(COMMIT_MS, Ordering::SeqCst);
+        // The probe looks every millisecond of this read's reply limit.
+        ledger
+            .latest_sequence()
+            .expect_err("a read behind the flush ends at its limit");
+        commit.release();
+    }
+    let confirmed = ledger.confirm_deferred(GATE_WAIT).expect("the replies");
+    assert_eq!(confirmed.committed.len(), 3, "{confirmed:?}");
+    assert!(
+        writer.stalls.try_recv().is_err() && writer.stops.try_recv().is_err(),
+        "the flush moved with each commit"
+    );
+    drop(read);
+    writer.ledger.close().expect("close");
+}
+
+#[test]
+fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_bound() {
+    let RuntimeWriter {
+        ledger,
+        step,
+        stalls,
+        stops,
+        root,
+        ..
+    } = runtime_writer_with(|plan| {
+        plan.with_capture_policy(LedgerCapturePolicy {
+            buffer_records: BUFFER_RECORDS,
+            ..LedgerCapturePolicy::default()
+        })
+        .with_close_timeout(CLOSE_BOUND)
+    });
+    let faults = LedgerWriteFaultGate::arm(root.path()).expect("write fault gate");
+    faults.hold_spills();
+    let commit = WriterStallGate::arm(root.path()).expect("writer stall gate");
+    let (committing, spilling, written, waited, end) = thread::scope(|scope| {
+        let ledger = &ledger;
+        let first = scope.spawn(move || ledger.append(event("in the held commit")));
+        let committing = commit.wait_held_commit(GATE_WAIT);
+        for _ in 0..RECORDS_TO_A_SPILL {
+            ledger.append_deferred(event("queued")).expect("accepted");
+        }
+        let spilling = faults.wait_spill_reached(GATE_WAIT);
+        let (ended, ends) = mpsc::channel();
+        scope.spawn(move || {
+            let _ = ended.send(ledger.append(event("behind")));
+        });
+        commit.release();
+        let written = first.join().expect("the first append's thread").is_ok();
+        // The writer goes on to the wait for the spill, and a read behind it waits out its reply
+        // limit. From then on only the probe looks at the clock, and each look moves it.
+        let waited = ledger.latest_sequence().err().map(|error| error.code());
+        step.store(LOOK_MS, Ordering::SeqCst);
+        let end = ends.recv_timeout(GATE_WAIT);
+        if end.is_err() {
+            // A broken run: the append's thread ends with the spill.
+            faults.release_spills();
+        }
+        (committing, spilling, written, waited, end)
+    });
+    let stall = stalls.recv_timeout(GATE_WAIT);
+    let stopped_before_the_spill = stops.try_recv().is_ok();
+    let (closed_sender, closed) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = closed_sender.send(ledger.close());
+    });
+    let closed = closed.recv_timeout(GATE_WAIT);
+    faults.release_spills();
+    let stop = stops.recv_timeout(GATE_WAIT);
+
+    assert!(committing, "the first append is held in its commit");
+    assert!(spilling, "the spill thread is held before its write");
+    assert!(written, "the held commit commits once it is released");
+    assert_eq!(waited, Some(LedgerCode::WriterResponseTimeout.as_str()));
+    let error = end
+        .expect("the append ends once the probe judged the wait stuck")
+        .expect_err("the append is not written");
+    assert_eq!(error.code(), LedgerCode::LedgerWriteFailed.as_str());
+    assert_stuck_in(
+        &stall.expect("the verdict is said before the dump"),
+        LedgerLocation::LedgerSpillRecords,
+        0,
+    );
+    assert!(
+        !stopped_before_the_spill,
+        "the dump waits for the spill, and the stop for the dump"
+    );
+    let error = closed
+        .expect("the close ends while the spill is still held")
+        .expect_err("the writer is left behind");
+    assert_eq!(
+        error.code(),
+        LedgerCode::LedgerCloseTimeout.as_str(),
+        "{error:?}"
+    );
+    assert_eq!(
+        error
+            .outcome_values()
+            .and_then(|outcome| outcome.value("stage")),
+        Some(&serde_json::json!(
+            LedgerLocation::LedgerSpillRecords.as_str()
+        )),
+        "{error:?}"
+    );
+    assert_stuck_in(
+        &stop.expect("the dump is written once the spill ends"),
+        LedgerLocation::LedgerSpillRecords,
+        0,
+    );
 }

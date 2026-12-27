@@ -2130,6 +2130,13 @@ impl RuntimeHost {
             ))
         })?;
         stages.end(StartStage::LedgerOpen);
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): from the open until this start
+        // returns, every read of the ledger's writer waits for a busy writer, however long, as the
+        // start's writes do: nearly every read that fails here fails the start, and the start after
+        // it reads more. The probe still ends a writer that is stuck, and with it the start. One
+        // read keeps the limit, whose failure the start takes for an answer
+        // (`hold_unsettled_dispatches`).
+        let start_waiver = ledger.waive_reply_limit();
         // #422 LN-7c O: the open read every owner record of the history, not those of the two
         // latest owner epochs: it could not place a retained owner in a start's epoch
         // (`owner_in_no_start_epoch`), or a dump an earlier run left was present
@@ -2962,11 +2969,6 @@ impl RuntimeHost {
             // marker decides whether the monitor registry and the policy host's decision memory
             // load from their tagged records or are seeded once (Workflow #513 A3 retired the
             // agent dispatcher, the third).
-            // Incident 12-27 (`contracts/ledger-observer.md` §9.1): from here through the recovery
-            // every read that fails fails the start, and the start after it then reads the whole
-            // owner history; so these reads wait for a busy ledger writer, however long, as the
-            // recovery's writes do. The probe still ends a writer whose write is stuck.
-            let recovery_waiver = shared.ledger.waive_reply_limit();
             let tagged_start = TaggedStart::read(&shared.ledger)?;
             // Workflow #421 INST-2: whether this start loads or seeds, for `StartReport`.
             shared.note_start_tagged_state(tagged_start == TaggedStart::Seed)?;
@@ -3155,7 +3157,6 @@ impl RuntimeHost {
                 policy_dispatch_clocks,
                 unsettled_dispatches,
             ) = recovered?;
-            drop(recovery_waiver);
             shared.note_start_recovery(startup_recovery.recovery_ms)?;
             stages.end(StartStage::Recovery);
 
@@ -3169,6 +3170,8 @@ impl RuntimeHost {
             )?;
             append_instance_binding_events(&shared.ledger, &shared.events, &registered_instances)?;
             stages.end(StartStage::StartEvent);
+            #[cfg(test)]
+            let _around = around_read_for_test(&AROUND_START_CONFIGURE);
             if tagged_start == TaggedStart::Seed {
                 seed_tagged_state(&shared, &mut policy, &mut monitor_registry, earlier_start)?;
             }
@@ -3288,12 +3291,8 @@ impl RuntimeHost {
             stages.end(StartStage::Configure);
             // The scheduler reconciliation above precedes direct-run settlement; both
             // complete before background execution or root admission (#351 / #352).
-            // #405 N-2: the start anchors the idle record is bound to. Incident 12-27: its reads
-            // wait for a busy ledger writer, as the recovery's above.
-            let start_anchors = {
-                let _waiver = shared.ledger.waive_reply_limit();
-                shared.settle_previous_epoch_contained_runs()?
-            };
+            // #405 N-2: the start anchors the idle record is bound to.
+            let start_anchors = shared.settle_previous_epoch_contained_runs()?;
             stages.end(StartStage::Settlement);
             shared.check_install_preparation()?;
             host.scheduling_pause_restore =
@@ -3316,8 +3315,12 @@ impl RuntimeHost {
             shared.restore_agent_wake()?;
             // Workflow #369 E3 (coordinator ruling on #670, safety net): each dispatch the start
             // could not settle is recorded and its instance paused, after the persisted pauses
-            // are restored and before any instance is prepared.
+            // are restored and before any instance is prepared. Incident 12-27: it waives the reply
+            // limit itself, but for one read: a run's earlier record not read in time holds the
+            // instance and says why (UNSET-1), which is no failed start.
+            drop(start_waiver);
             shared.hold_unsettled_dispatches(&unsettled_dispatches)?;
+            let _start_waiver = shared.ledger.waive_reply_limit();
             // ISO-START-1 (#419; register §1.301): each instance whose pair's settlement facts the
             // start refused for another reason than a stale record is held as those are.
             shared.hold_skipped_settlement_fact_instances(&skipped_settlement_facts)?;
@@ -9941,6 +9944,14 @@ pub(crate) fn around_read_for_test(
 ) -> Option<Box<dyn std::any::Any>> {
     hook.with(|around| around.borrow_mut().take())
         .map(|around| around())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook in the next start on this thread right after its recovery and
+    /// its start records, before it configures itself (`RuntimeHost::start_with_provider`).
+    pub(crate) static AROUND_START_CONFIGURE: AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Workflow #378 A6a (model section 7.4, N1): `code` (`ledger_opened` or, as a note link of a
