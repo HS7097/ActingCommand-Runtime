@@ -1564,11 +1564,12 @@ impl HostShared {
     /// Workflow #522 BOOK-B4a-3: `scheduling.resource_book.enabled` in effect for each instance
     /// `aliases` name (`EffectiveConfig::resource_book_enabled` by its registry id; an alias the
     /// registry does not hold takes the section's key), by alias, read at every authoritative policy
-    /// cycle and every policy admission.
+    /// cycle and every policy admission. Workflow #522 BOOK-RB: and as a run is dispatched whose package
+    /// leaves a key to its own later reading (`HostShared::note_read_back_keys`).
     pub(super) fn resource_book_context(
         &self,
         aliases: &[&str],
-        operation: HostLocation,
+        operation: impl Into<Location>,
     ) -> RuntimeHostResult<BTreeMap<String, bool>> {
         let ids = self.registry_ids(operation)?;
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;

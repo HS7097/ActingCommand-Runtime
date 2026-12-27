@@ -1115,7 +1115,8 @@ handed"). A rule writes `reserves` only for a floor of its own above the pool's 
 a run that was told its turns, every pool the rule consumes is unknown to the Runtime until it
 is read after that run's end ([scheduling/README.md](scheduling/README.md), "Pool lines", "At
 each evaluation"), so nothing that needs its value is dispatched from a reading the turns made
-stale. A reading the run wrote itself does not count; where the fact refresh can serve the
+stale. A reading the run wrote itself does not count, but where a marked resource book row covers the
+run (the same section, *A run its row covers*); where the fact refresh can serve the
 pool's key one more reading run reads it, and a pool whose reading only a package's own rule
 brings waits for that rule.
 

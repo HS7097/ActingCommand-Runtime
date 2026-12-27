@@ -3308,7 +3308,8 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   has a latest scheduled dispatch that was handed a `run_cap` (`policy_dispatch_parameters`,
   [../remedies.md](../remedies.md), section 4) and that has not ended, or ended after the pool's
   reading was observed. Only a reading observed at or after that end makes the pool known again;
-  one the run wrote while it ran does not. The evaluation's pool values say so, so every reader
+  one the run wrote while it ran does not, but where a marked resource book row covers the run (*A run
+  its row covers* below). The evaluation's pool values say so, so every reader
   of them sees the pool unknown: the triggers (`resource_projection` Unknown, the pool's key
   suggested with `fact_stale`), the net benefit, the lines (`capped_cap_unknown`; an episode under
   way waits), the reserve gate (its step 1) and the spend values (no `spend_allowance`, no
@@ -3399,7 +3400,9 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   kept.
 - **A run its row covers** (Workflow #522 BOOK-B4b-3; the coordinator's rulings of 12-26 on B4b). The
   host may mark a row in force as covering the runs before it: every run of the instance that ended was
-  booked on it as what it really took and gave, or stopped it, or does not touch the key. No Runtime
+  booked on it as what it really took and gave, or stopped it, or does not touch the key, or opened it on
+  its own reading taken after its last press of the key ([../resource-readings.md](../resource-readings.md),
+  "Bookings", *Read back*). No Runtime
   marks one yet, and without the mark every evaluation is the one before. A run told its turns, or a
   goal's gap, that a marked row covers leaves the pool unread by neither rule above, for none of their
   readers: what it took and gave is in the row, once. Covered is a run of the key's own instance that

@@ -904,7 +904,8 @@ fn book_b3_p9_a_capacity_read_from_its_fact() {
 
 // ---- End to end: direct runs on the policy instance, on a manual Runtime clock. ----
 
-// Every OCR read shows the count it holds.
+// Every OCR read shows the count it holds. Workflow #522 BOOK-RB: one of a frame's second pixel shows as
+// many more as that pixel is red, which it is not unless a test's frames make it so.
 #[derive(Debug)]
 struct ShownCount(Arc<AtomicU64>);
 
@@ -946,7 +947,16 @@ impl VisionProvider for ShownCount {
             OcrExecutionProviderKind, OcrProviderExecutionEvidence, OcrProviderObservation,
             OcrProviderTextBlock,
         };
-        let text = self.0.load(Ordering::Acquire).to_string();
+        let more = match request.region.x {
+            1 => request
+                .frame
+                .rgb8_pixels
+                .get(3)
+                .copied()
+                .unwrap_or_default(),
+            _ => 0,
+        };
+        let text = (self.0.load(Ordering::Acquire) + u64::from(more)).to_string();
         Ok(OcrProviderObservation {
             result: OcrProviderResult {
                 ppocr_diagnostics: Vec::new(),
@@ -1154,21 +1164,7 @@ impl ReadBench {
 
     // The `fact.published` event of the latest record of `resource.neutral_a`, its text.
     fn latest_of_a(&self) -> String {
-        let events = self
-            .host
-            .query_persisted_events_for_test(EventQuery::default())
-            .expect("the ledger's records");
-        let event = events
-            .iter()
-            .rev()
-            .find(|event| match event.payload() {
-                EventPayload::Fact(actingcommand_contract::FactPayload::Published(payload)) => {
-                    payload.records().any(|record| record.key == KEY_A)
-                }
-                _ => false,
-            })
-            .expect("a record of a");
-        event_text(event.event_id())
+        latest_of_a(&self.host)
     }
 
     // The outcomes of the ledger's Warnings `resource_book_drift`, those under the run of
@@ -1203,6 +1199,24 @@ impl ReadBench {
             .book_reconciliation_reads_for_test()
             .expect("the reads of the comparison")
     }
+}
+
+// The `fact.published` event of the latest record of `resource.neutral_a` in the ledger, its text.
+fn latest_of_a(host: &RuntimeHost) -> String {
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger's records");
+    let event = events
+        .iter()
+        .rev()
+        .find(|event| match event.payload() {
+            EventPayload::Fact(actingcommand_contract::FactPayload::Published(payload)) => {
+                payload.records().any(|record| record.key == KEY_A)
+            }
+            _ => false,
+        })
+        .expect("a record of a");
+    event_text(event.event_id())
 }
 
 // A row in force on the reading `event` of 100, after two runs that each spent 30: 40 booked.

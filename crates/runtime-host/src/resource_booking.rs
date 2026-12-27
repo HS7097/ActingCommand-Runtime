@@ -63,6 +63,18 @@
 //!   is not of one turn ([`always_one_turn`]), nor where a step after it does not book what the
 //!   catalog says it changes ([`chain_step`]). What the proofs of a row do not hold of such a head yet
 //!   is in `crate::book_proof`.
+//! - **Read back** (Workflow #522 BOOK-RB; the coordinator's rulings of 12-27 on B4b, supplement I). A
+//!   package that takes an unknown amount of a key and shows the balance after books nothing: it leaves
+//!   the key to its own later reading ([`read_back_keys`]). The end of a scheduled run of it that
+//!   succeeded opens a new row on the run's last reading of the key, one run counted and no change booked,
+//!   whatever its catalog task changes and however many turns it made. **Only when that reading was taken
+//!   after the last press of every operation that changes the key** ([`ReadBack`]), confirmed or not: a
+//!   press that took effect and was never confirmed would leave an earlier reading too high. Which came
+//!   first is told by places in the order the run handed its frames to recognition, never by a clock. A
+//!   run that pressed none of them opens it too: the balance never moved. **Nor on an outcome its package
+//!   marks `busy`**, however few it pressed ([`RunBooking::busy`]): the activity still went on where the
+//!   run ended, and takes more after the reading. Where any of it does not hold, the run's end is as
+//!   without this rule, and so it is while the instance's switch is off.
 //!
 //! - **A stopped row and its record** (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26,
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
@@ -96,7 +108,9 @@
 //!   other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading. Nor
 //!   is a key a timeline reset cleared between the row's base and the reading (Workflow #522
 //!   BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 6; [`RunBooking::resets`]): the row's
-//!   value is of before the reset, so the reading neither drifts from it nor matches it.
+//!   value is of before the reset, so the reading neither drifts from it nor matches it. Nor is a key
+//!   the run leaves to its own reading, once an operation that changes it was pressed before that reading
+//!   (Workflow #522 BOOK-RB, "Read back" above): by how much it changed is what nobody knows.
 //! - **Drifted.** A reading outside its expectation ends the row (`drift`), resting on the reading,
 //!   so no row opens on it; the run's end tells how far outside it lay ([`BookDrift`]), never the
 //!   reading or the expectation. A later reading of the key in the same run is the next real
@@ -104,8 +118,8 @@
 //!   unchanged.
 
 use actingcommand_contract::{
-    FactContent, FactRecord, FactValue, ResourceAdjustmentDirection, ResourceBook,
-    ResourceBookEndReason, ResourceBookRow, ResourceBookRowEnd, ResourceBookState,
+    FactContent, FactRecord, FactValue, ResourceAdjustmentDeclaration, ResourceAdjustmentDirection,
+    ResourceBook, ResourceBookEndReason, ResourceBookRow, ResourceBookRowEnd, ResourceBookState,
     ResourceBookWrite, ResourceBookingDeclaration,
 };
 use actingcommand_execution_kernel::{PackageTurns, TurnUse};
@@ -647,6 +661,88 @@ impl TrailNote {
     }
 }
 
+/// Workflow #522 BOOK-RB (the coordinator's rulings of 12-27 on B4b, supplement I): the keys a package
+/// leaves to its own later reading, by each operation that changes them: every adjustment of such a key
+/// names no amount and no booking counts it. None for a package with an external step (`external`): what
+/// its runner took is not in the package.
+pub(crate) fn read_back_keys(
+    adjustments: &[ResourceAdjustmentDeclaration],
+    bookings: &[ResourceBookingDeclaration],
+    external: bool,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut left = BTreeMap::<String, BTreeSet<String>>::new();
+    if external {
+        return left;
+    }
+    for adjustment in adjustments {
+        let fact_key = &adjustment.fact_key;
+        let unread = adjustments
+            .iter()
+            .filter(|other| other.fact_key == *fact_key)
+            .all(|other| other.amount.is_none());
+        let unbooked = bookings.iter().all(|booking| booking.fact_key != *fact_key);
+        if unread && unbooked {
+            left.entry(adjustment.operation_id.clone())
+                .or_default()
+                .insert(fact_key.clone());
+        }
+    }
+    left
+}
+
+/// Workflow #522 BOOK-RB: what a run noted of one key it leaves to its own later reading
+/// ([`read_back_keys`]). A place is a frame's in the order the run handed its frames to recognition; a
+/// press stands at how many frames had been handed over when it was made. The host is told of both, one
+/// at a time, by the one thread that makes them, and a frame is handed over right after it was taken:
+/// a frame at a press's place or a later one was taken after that press. No clock is read for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ReadBack {
+    /// Where an operation that changes the key was first pressed and where one last was, confirmed or
+    /// not; `None` while none was.
+    presses: Option<(usize, usize)>,
+    /// Each frame that gave a reading of the key: its place, and its capture instant in Unix ms, which
+    /// the reading's record carries.
+    readings: Vec<(usize, u64)>,
+}
+
+impl ReadBack {
+    /// An operation that changes the key was pressed, `handed_over` frames handed over before.
+    pub(crate) fn press(&mut self, handed_over: usize) {
+        let first = self.presses.map_or(handed_over, |(first, _)| first);
+        self.presses = Some((first, handed_over));
+    }
+
+    /// The frame at `place`, captured at `observed_at_unix_ms`, gave a reading of the key.
+    pub(crate) fn read(&mut self, place: usize, observed_at_unix_ms: u64) {
+        self.readings.push((place, observed_at_unix_ms));
+    }
+
+    /// Whether `holds` of the place of the reading observed at `observed_at_unix_ms`: of each, should
+    /// several frames carry that instant. Of a reading the run did not note, nothing holds.
+    fn placed(&self, observed_at_unix_ms: u64, holds: impl Fn(usize) -> bool) -> bool {
+        let mut places = self
+            .readings
+            .iter()
+            .filter(|(_, at)| *at == observed_at_unix_ms)
+            .map(|(place, _)| *place)
+            .peekable();
+        places.peek().is_some() && places.all(holds)
+    }
+
+    /// Whether the reading observed at `observed_at_unix_ms` was taken after every press, or none was
+    /// made.
+    fn after_every_press(&self, observed_at_unix_ms: u64) -> bool {
+        let last = self.presses.map_or(0, |(_, last)| last);
+        self.placed(observed_at_unix_ms, |place| place >= last)
+    }
+
+    /// Whether it was taken before any press, or none was made.
+    fn before_any_press(&self, observed_at_unix_ms: u64) -> bool {
+        self.presses
+            .is_none_or(|(first, _)| self.placed(observed_at_unix_ms, |place| place < first))
+    }
+}
+
 /// What one run's end gives its instance's book.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunBooking {
@@ -709,9 +805,47 @@ pub(crate) struct RunBooking {
     /// observed at or before that instant holds nothing the run can book on, as an evaluation takes
     /// it as gone.
     pub(crate) cleared: BTreeMap<String, u64>,
+    /// Workflow #522 BOOK-RB: what the run noted of each key its package leaves to its own later reading
+    /// ([`read_back_keys`]) that it pressed for or read; empty while the instance's switch is off.
+    pub(crate) read_back: BTreeMap<String, ReadBack>,
+    /// Workflow #522 BOOK-RB: the run succeeded on an outcome its package marks `busy`: an activity still
+    /// went on where it ended, one of an earlier run's too, and may take more of any key after the run
+    /// read it. Known once its terminal selected its outcome; false until then.
+    pub(crate) busy: bool,
 }
 
 impl RunBooking {
+    /// Workflow #522 BOOK-RB: whether the run's last record of `fact_key`, by the records its end
+    /// published (`trails`), is its own reading taken after everything it did to the key, so that a row
+    /// may open on it with no change booked: a dispatch of a catalog task, a trail that starts on a
+    /// reading of an amount and holds no write after it (a key dropped because its change was not read
+    /// has no trail), and no press of an operation that changes the key after that reading's frame. Never
+    /// of a run that ended `busy`.
+    pub(crate) fn reads_back(&self, fact_key: &str, trails: &BTreeMap<String, KeyTrail>) -> bool {
+        let (Some(noted), Some(trail)) = (self.read_back.get(fact_key), trails.get(fact_key))
+        else {
+            return false;
+        };
+        let TrailRoot::Reading {
+            value: Some(_),
+            observed_at_unix_ms,
+        } = trail.root
+        else {
+            return false;
+        };
+        !self.any_key
+            && !self.busy
+            && trail.changes.is_empty()
+            && noted.after_every_press(observed_at_unix_ms)
+    }
+
+    /// Workflow #522 BOOK-RB: whether it does so of any key ([`Self::reads_back`]).
+    pub(crate) fn reads_any_back(&self, trails: &BTreeMap<String, KeyTrail>) -> bool {
+        self.read_back
+            .keys()
+            .any(|fact_key| self.reads_back(fact_key, trails))
+    }
+
     /// Every key the run's end reads and may write on `book`.
     pub(crate) fn keys(&self, book: &ResourceBook) -> BTreeSet<String> {
         let mut keys = self
@@ -1033,7 +1167,8 @@ struct DriftedRow {
 /// BOOK-B4b-1): no such reading or row, a timeline reset of the key between the row's base and the
 /// reading (Workflow #522 BOOK-B4a-1; as an evaluation judges it, a base observed at the reset's very
 /// millisecond is before it), no rule of the key, a reading that is no integer, or what the run
-/// changed before it not known ([`expected_changes`]).
+/// changed before it not known ([`expected_changes`]; Workflow #522 BOOK-RB: or, of a key it leaves to
+/// its own reading, any press of an operation that changes it before that reading, [`ReadBack`]).
 fn reconciled(
     run: &RunBooking,
     fact_key: &str,
@@ -1048,6 +1183,13 @@ fn reconciled(
         .resets
         .get(fact_key)
         .is_some_and(|reset| row.base_observed_at_unix_ms <= *reset)
+    {
+        return None;
+    }
+    if run
+        .read_back
+        .get(fact_key)
+        .is_some_and(|noted| !noted.before_any_press(reading.observed_at_unix_ms))
     {
         return None;
     }
@@ -1516,13 +1658,16 @@ fn book_key(
             .is_some_and(|reset| observed_at_unix_ms <= *reset)
     };
     let adjusted = trail.is_some_and(|trail| !trail.changes.is_empty());
+    // Workflow #522 BOOK-RB: the run's own reading after its last press of the key is the balance,
+    // whatever it spent: no booking names such a key.
+    let read_back = declared.is_empty() && run.reads_back(fact_key, &run.trails);
     let succeeded = current
         && run.outcome_key.as_deref().is_some_and(|outcome_key| {
             if declared.is_empty() {
                 // Rulings 1 and 5: an adjustment's change goes into the row in force too; ruling
                 // 12 (a key its catalog task changes) and ruling 3 (a run of no catalog task) stop
                 // the row instead.
-                adjusted && !run.any_key && !run.catalog.contains(fact_key)
+                read_back || (adjusted && !run.any_key && !run.catalog.contains(fact_key))
             } else {
                 !run.uncounted && declared.iter().all(|booking| booking.books_on(outcome_key))
             }
@@ -1539,7 +1684,8 @@ fn book_key(
     if books && !unreadable {
         // The row the run books on, and whether it is new; the confirmations it books after.
         let on = match (trail.map(|trail| &trail.root), row) {
-            // The run's own reading always wins (ruling 2): a new row on it, of a key it books.
+            // The run's own reading always wins (ruling 2): a new row on it, of a key it books or
+            // (BOOK-RB) read back.
             (
                 Some(TrailRoot::Reading {
                     value,
@@ -1548,7 +1694,7 @@ fn book_key(
                 _,
             ) => value
                 .filter(|_| {
-                    !declared.is_empty()
+                    (!declared.is_empty() || read_back)
                         && !cleared(*observed_at_unix_ms)
                         && opens(
                             base,
