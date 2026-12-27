@@ -6,7 +6,8 @@
 //! and checks, within a bound, that the job holds none. Workflow #501 S4: the host's external step
 //! runs its program through it (`Channel`).
 //!
-//! - The job is new for each run. It ends every process in it when its last handle closes
+//! - The job is new for each run; it has no name but where the caller has it known to the adb gate by one
+//!   ([`NamedProcessTree`], since 0.12.198). It ends every process in it when its last handle closes
 //!   (`KILL_ON_JOB_CLOSE`), so a Runtime that ends leaves no process of a tree behind, and a process
 //!   of the tree that fails with an unhandled exception dies at once instead of waiting on an error
 //!   dialog. The program starts with no window (`CREATE_NO_WINDOW`), with the user's default
@@ -1054,7 +1055,7 @@ impl ProcessTreeSystem for SystemProcessTree {
         &self,
         start: &ProcessTreeStart<'_>,
     ) -> Result<StartedProcessTree, ProcessTreeStartError> {
-        os::start(start)
+        os::start(start, None)
     }
 
     #[cfg(not(windows))]
@@ -1085,6 +1086,76 @@ impl ProcessTreeSystem for SystemProcessTree {
     }
 }
 
+/// Since 0.12.198 (`contracts/linear-steps.md`, "External steps", "The adb gate"): the calls of
+/// [`SystemProcessTree`], but the job a tree is started in has one of the names the adb gate knows
+/// external steps by (`actingcommand_contract::adb_lent::step_job_name`), so that the gate can ask the
+/// system whether a process is of that tree. The job is this value's too: it closes, which ends whatever
+/// it still holds, once both the tree and this value are gone. For one run.
+pub struct NamedProcessTree {
+    number: u32,
+    #[cfg(windows)]
+    job: os::OwnedHandle,
+}
+
+impl NamedProcessTree {
+    /// Makes the job by a name no other job has now; the names are taken in turn, so that one that was
+    /// just given back is not the next one's.
+    pub fn new() -> Result<Self, ProcessTreeSystemError> {
+        #[cfg(windows)]
+        {
+            let (number, job) = os::named_job().map_err(ProcessTreeSystemError::Os)?;
+            Ok(Self { number, job })
+        }
+        #[cfg(not(windows))]
+        {
+            Err(ProcessTreeSystemError::Unsupported)
+        }
+    }
+
+    /// The number of its name.
+    pub const fn number(&self) -> u32 {
+        self.number
+    }
+}
+
+impl ProcessTreeSystem for NamedProcessTree {
+    fn may_leave_own_job(&self) -> bool {
+        SystemProcessTree.may_leave_own_job()
+    }
+
+    #[cfg(windows)]
+    fn start(
+        &self,
+        start: &ProcessTreeStart<'_>,
+    ) -> Result<StartedProcessTree, ProcessTreeStartError> {
+        os::start(start, Some(&self.job))
+    }
+
+    #[cfg(not(windows))]
+    fn start(
+        &self,
+        start: &ProcessTreeStart<'_>,
+    ) -> Result<StartedProcessTree, ProcessTreeStartError> {
+        SystemProcessTree.start(start)
+    }
+
+    fn channel(
+        &self,
+        input: Box<dyn Write + Send>,
+        output: Box<dyn Read + Send>,
+    ) -> Box<dyn ProcessTreeChannelPipes> {
+        SystemProcessTree.channel(input, output)
+    }
+
+    fn now(&self) -> Duration {
+        SystemProcessTree.now()
+    }
+
+    fn pause(&self, duration: Duration) {
+        SystemProcessTree.pause(duration);
+    }
+}
+
 /// The Windows calls: the job, the pipes, the start, and the reads and the termination of a
 /// started tree.
 #[cfg(windows)]
@@ -1094,16 +1165,19 @@ mod os {
         ProcessTreeStartStep, ProcessTreeSystemError, StartedProcessTree, command_line,
         environment_block,
     };
+    use actingcommand_contract::adb_lent::{STEP_JOBS, step_job_name};
     use std::ffi::{OsStr, c_void};
     use std::mem::{size_of, size_of_val, zeroed};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
     use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_MORE_DATA, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
-        SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
+        ERROR_ALREADY_EXISTS, ERROR_INVALID_HANDLE, ERROR_MORE_DATA, GetLastError, HANDLE,
+        HANDLE_FLAG_INHERIT, SetHandleInformation, SetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
     use windows_sys::Win32::System::Environment::{
@@ -1144,7 +1218,7 @@ mod os {
     /// The longest program path read, in UTF-16 units (the extended path limit).
     const IMAGE_PATH_UNITS: usize = 32_768;
 
-    struct OwnedHandle(HANDLE);
+    pub(super) struct OwnedHandle(HANDLE);
 
     impl Drop for OwnedHandle {
         fn drop(&mut self) {
@@ -1328,6 +1402,66 @@ mod os {
             return Err(last_error());
         }
         let job = OwnedHandle(job);
+        set_limits(&job)?;
+        Ok(job)
+    }
+
+    /// Since 0.12.198: [`new_job`] by the first name of an external step's job that nothing has, from the
+    /// one after the last this process gave on, and the number of that name.
+    pub(super) fn named_job() -> Result<(u32, OwnedHandle), u32> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        for _ in 0..STEP_JOBS {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed) % STEP_JOBS;
+            let name = wide(OsStr::new(&step_job_name(number)));
+            // SAFETY: sets the calling thread's last error, which the next call leaves where it makes a
+            // new job.
+            unsafe { SetLastError(0) };
+            // SAFETY: no security attributes, so that no child inherits it, and a NUL-terminated name.
+            let job = unsafe { CreateJobObjectW(null(), name.as_ptr()) };
+            let error = last_error();
+            if job.is_null() {
+                match error {
+                    // Another user's job or something else than a job goes by it.
+                    ERROR_ACCESS_DENIED | ERROR_INVALID_HANDLE => continue,
+                    _ => return Err(error),
+                }
+            }
+            let job = OwnedHandle(job);
+            // A handle to somebody else's job, which this is not.
+            if error == ERROR_ALREADY_EXISTS {
+                continue;
+            }
+            set_limits(&job)?;
+            return Ok((number, job));
+        }
+        Err(ERROR_ALREADY_EXISTS)
+    }
+
+    /// One more handle to `job`, of this process.
+    fn same_job(job: &OwnedHandle) -> Result<OwnedHandle, u32> {
+        let mut same: HANDLE = null_mut();
+        // SAFETY: a live job handle of this process, this process's pseudo handle and a writable handle;
+        // no child inherits it.
+        let duplicated = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                job.0,
+                GetCurrentProcess(),
+                &mut same,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if duplicated == 0 {
+            return Err(last_error());
+        }
+        Ok(OwnedHandle(same))
+    }
+
+    /// Has `job` end its processes when its last handle closes, and a process of it that fails with an
+    /// unhandled exception die at once.
+    fn set_limits(job: &OwnedHandle) -> Result<(), u32> {
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags =
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
@@ -1343,7 +1477,7 @@ mod os {
         if set == 0 {
             return Err(last_error());
         }
-        Ok(job)
+        Ok(())
     }
 
     /// Sets or clears the inheritance of `handle`.
@@ -1362,14 +1496,18 @@ mod os {
         unsafe { WaitForSingleObject(process.0, millis) == WAIT_OBJECT_0 }
     }
 
+    /// Starts `start` in `named`, or in a new job without a name.
     pub(super) fn start(
         start: &ProcessTreeStart<'_>,
+        named: Option<&OwnedHandle>,
     ) -> Result<StartedProcessTree, ProcessTreeStartError> {
         use ProcessTreeStartStep as Step;
         let environment = user_environment().map_err(|error| failed(Step::Environment, error))?;
         // Since 0.12.194: the start's own variables; since 0.12.195 the user's without adb's.
         let own_block = environment_block(&environment.entries(), start.environment);
-        let job = new_job().map_err(|error| failed(Step::Job, error))?;
+        let job = named
+            .map_or_else(new_job, same_job)
+            .map_err(|error| failed(Step::Job, error))?;
         let pipe_failed = |error: std::io::Error| failed(Step::Pipes, io_error_code(&error));
         let (input_reader, input_writer) = std::io::pipe().map_err(pipe_failed)?;
         let (output_reader, output_writer) = std::io::pipe().map_err(pipe_failed)?;

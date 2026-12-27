@@ -137,12 +137,12 @@ pub use mumu_manager::{
 };
 pub use nemu_diagnostic::*;
 pub use process_tree::{
-    PROCESS_TREE_CONFIRM_BOUND, ProcessTree, ProcessTreeChannel, ProcessTreeChannelIo,
-    ProcessTreeChannelPipes, ProcessTreeChannelRead, ProcessTreeChannelWrite, ProcessTreeCleanup,
-    ProcessTreeEnd, ProcessTreeOutput, ProcessTreeReceived, ProcessTreeRequest, ProcessTreeRun,
-    ProcessTreeStart, ProcessTreeStartError, ProcessTreeStartFailure, ProcessTreeStartStep,
-    ProcessTreeStdio, ProcessTreeSystem, ProcessTreeSystemError, StartedProcessTree,
-    SystemProcessTree, run_process_tree,
+    NamedProcessTree, PROCESS_TREE_CONFIRM_BOUND, ProcessTree, ProcessTreeChannel,
+    ProcessTreeChannelIo, ProcessTreeChannelPipes, ProcessTreeChannelRead, ProcessTreeChannelWrite,
+    ProcessTreeCleanup, ProcessTreeEnd, ProcessTreeOutput, ProcessTreeReceived, ProcessTreeRequest,
+    ProcessTreeRun, ProcessTreeStart, ProcessTreeStartError, ProcessTreeStartFailure,
+    ProcessTreeStartStep, ProcessTreeStdio, ProcessTreeSystem, ProcessTreeSystemError,
+    StartedProcessTree, SystemProcessTree, run_process_tree,
 };
 pub use replay::*;
 pub use touch::*;

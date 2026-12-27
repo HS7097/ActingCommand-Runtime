@@ -8,7 +8,7 @@ use crate::codes::{AdbGateCode, AdbGateTrouble};
 use crate::keep::{Gates, Kept, RulesFor, ask_own, keep_with, look};
 use crate::pipe::Unanswered;
 use crate::start::GateStart;
-use crate::words::{Answer, Ask, Closed, Place, Status, Trouble};
+use crate::words::{Answer, Ask, Closed, Loan, Place, Status, Trouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::outcome::{FileState, Outcome};
 use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
@@ -394,6 +394,12 @@ fn what_the_host_says_reaches_no_other_installations_gate() {
         Ask::JudgeBy { rules: rules() },
         Ask::Counts,
         Ask::Recorded { news: 1, lost: 0 },
+        Ask::Lend {
+            loan: Loan {
+                job: 3,
+                device: Some("SERIAL01".to_owned()),
+            },
+        },
     ];
     for ask in asks {
         let there = Ok(Answer::Status(Box::new(another.clone())));

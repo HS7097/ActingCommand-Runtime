@@ -39,7 +39,9 @@ actingcommand-device = { workspace = true }
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
-# tests/external_step.rs: a Runtime host runs a package with an external step whose adb is the guard.
+# tests/external_step.rs: a Runtime host, which keeps an adb gate that does not answer, runs a package
+# with an external step whose adb is the guard.
+actingcommand-adb-gate-link = { workspace = true }
 actingcommand-runtime-client = { workspace = true }
 actingcommand-runtime-host = { workspace = true, features = ["test-hooks"] }
 serde_json = { workspace = true }

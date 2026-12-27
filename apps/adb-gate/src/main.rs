@@ -9,7 +9,8 @@
 //!
 //! It judges which program asks, never what the program does on a device: whoever uses the one
 //! protected adb passes, whatever started it, and only what touches the server every device is
-//! reached through is refused to everyone.
+//! reached through is refused to everyone. The one exception is the program of an external step of the
+//! Runtime's, which reaches the device that step lends it and no other (`loans.rs`).
 //!
 //! The watchdog's tick and the Runtime start it and look whether it runs, over its control channel
 //! (`control.rs`); one gate at a time stands on a port, and a later build takes an earlier one's place
@@ -33,6 +34,7 @@ mod connections;
 mod control;
 mod judge;
 mod listen;
+mod loans;
 mod occupant;
 mod peer;
 mod post;

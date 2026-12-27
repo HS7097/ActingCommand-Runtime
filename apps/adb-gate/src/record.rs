@@ -68,6 +68,7 @@ impl FirstRefusal {
             sha256: self.program.digest.map(|digest| digest.to_string()),
             class: self.class,
             refusal: self.refusal.word(),
+            adb_refusal: self.refusal.not_lent(),
             at_ms: self.at_ms,
         })
     }
