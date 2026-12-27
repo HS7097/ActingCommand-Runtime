@@ -232,6 +232,7 @@ fn rr3c_p1_an_unread_holding_adds_nothing_below_its_item() {
     let known = needs_with(NeedHolding::Known {
         held: 4,
         fresh_until_unix_ms: None,
+        booked: false,
     });
     assert_eq!(
         known.pools(),

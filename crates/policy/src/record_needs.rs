@@ -15,7 +15,9 @@
 //! - **What the host gives** ([`InstanceRecordNeeds`]): for one instance, each pool's need with how
 //!   it was reached ([`PoolNeedKind`]), every part that is not applied, not known, or names what is
 //!   not counted ([`RecordNeedsNote`]), the tables' sha256, when the records were set and when the
-//!   set's freshness ends; its identity covers all of them.
+//!   set's freshness ends; its identity covers all of them. Workflow #522 BOOK-B5-3: and, outside
+//!   its identity, the pools whose holding it took from the instance's resource book
+//!   ([`InstanceRecordNeeds::booked_pools`]).
 //! - **What the evaluator does with it**: it stacks it on the stored goals
 //!   (`crate::resource_targets::stack_record_needs`), says it in the candidates' reasons
 //!   ([`InstanceRecordNeeds::note_reasons`], [`need_reason`]), and hashes its identity into each
@@ -408,6 +410,9 @@ pub struct InstanceRecordNeeds {
     /// of its recipe's `from` items as the root's files write them; not hashed (a function of the
     /// tables, whose sha256 the identity holds).
     making_from: BTreeMap<String, Vec<String>>,
+    /// Workflow #522 BOOK-B5-3: the pools ([`Self::booked_pools`]); not hashed: a set that holds the
+    /// same numbers is the same set, wherever a holding was read.
+    booked_pools: BTreeSet<String>,
 }
 
 impl InstanceRecordNeeds {
@@ -457,6 +462,7 @@ impl InstanceRecordNeeds {
             fresh_until_unix_ms,
             identity,
             making_from: BTreeMap::new(),
+            booked_pools: BTreeSet::new(),
         }
     }
 
@@ -466,6 +472,13 @@ impl InstanceRecordNeeds {
     /// the pool and consumes one of them. Its identity is unchanged: they follow from the tables.
     pub fn with_making_from(mut self, making_from: BTreeMap<String, Vec<String>>) -> Self {
         self.making_from = making_from;
+        self
+    }
+
+    /// Workflow #522 BOOK-B5-3: the same set with `booked_pools` ([`Self::booked_pools`]). Its
+    /// identity is unchanged: it hashes what the needs are, not where a holding was read.
+    pub fn with_booked_pools(mut self, booked_pools: BTreeSet<String>) -> Self {
+        self.booked_pools = booked_pools;
         self
     }
 
@@ -481,6 +494,14 @@ impl InstanceRecordNeeds {
             .get(pool_id)
             .map(Vec::as_slice)
             .unwrap_or_default()
+    }
+
+    /// Workflow #522 BOOK-B5-3: the pools whose holding the taking apart of the needs took from the
+    /// instance's resource book, by the id the root's files write them: those of the items with a
+    /// recipe whose holding covers part of their need, and those of the items a making takes. The
+    /// holdings the goals read are said by the goals ([`GoalNeedTaken::held_by_book`]).
+    pub fn booked_pools(&self) -> &BTreeSet<String> {
+        &self.booked_pools
     }
 
     /// Every part that adds nothing or names what is not counted, in the order computed.
@@ -767,10 +788,13 @@ impl NeedNumbers {
 /// #455 RR4b-2 (register §1.562): one goal's `goal_records_need` as an evaluation gave it: the
 /// goal's pool, by the id the root's files write it, the reason's numbers, and the catalogue tasks
 /// of the instance whose resource term carried it, in catalogue order (the tasks the goal covers).
+/// Workflow #522 BOOK-B5-3: and whether the holding of its numbers, where they have one, came from
+/// the instance's resource book (`held_by_book`, the reason's `held_source=book`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalNeedTaken {
     pub pool_id: String,
     pub numbers: NeedNumbers,
+    pub held_by_book: bool,
     pub lifted: Vec<String>,
 }
 
@@ -968,10 +992,12 @@ pub struct NeedsProjection<'a> {
 /// The holding of a pool as the evaluator reads a target's inventory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeedHolding {
-    /// Known: the amount held, fresh until the observation's end.
+    /// Known: the amount held, fresh until the observation's end. Workflow #522 BOOK-B5-3: `booked`
+    /// whether the amount is the booked value of the pool's key in the instance's resource book.
     Known {
         held: u64,
         fresh_until_unix_ms: Option<u64>,
+        booked: bool,
     },
     /// Not known: the observation's reason, none when the id names no pool of the instance (or
     /// one that is not observable or out of its scope).
@@ -1046,10 +1072,12 @@ impl<'a> NeedsProjection<'a> {
             TargetObservation::Known {
                 current,
                 fresh_until_unix_ms,
+                booked,
                 ..
             } => NeedHolding::Known {
                 held: current.unsigned_abs(),
                 fresh_until_unix_ms,
+                booked,
             },
             TargetObservation::Pending { reason } => NeedHolding::Unknown(Some(reason)),
         }
