@@ -1443,7 +1443,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     instance quiet (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
-    held), `apply`; the answer's `changed` is the journal's input. **The instructions** compared
+    held), `apply`; the answer's `changed` is the journal's input. A handset's entry takes this path too
+    (since 0.12.195) while its `device`, its two backends and its row of the private binding file are as
+    they were: every member taken so may change but its `application_id`, which takes the restart; the
+    handset alone is held, no other member of its device. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that
     S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
     instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is

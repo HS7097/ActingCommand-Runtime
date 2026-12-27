@@ -15,14 +15,17 @@
 // host's own checks. Workflow #513 B1-H1 (the coordinator's rulings of 12-05): an Android handset
 // added, against the private binding rows of the state root (written through the binding reader's
 // own module) as the start read them and as the candidate's assembly reads them; fix round 1: and
-// read and taken in use as an apply does, then judged against. The ids, names, serials and paths
+// read and taken in use as an apply does, then judged against. Since 0.12.195 (the coordinator's ruling
+// of 12-27): a bound handset's entry changed, on a phone of two applications beside an emulator, as
+// production has one. The ids, names, serials and paths
 // are made up; no device is touched.
 
+use crate::codes::ActingdCode;
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
 use actingcommand_contract::{
     EventActor, EventSource, IdentifierIssuer, InstallConfigPurpose, InstanceChangeKind,
-    InstanceId, RuntimeFactRecord,
+    InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -683,11 +686,11 @@ fn b1_h1_actingd_the_binding_rows_of_the_other_aliases_must_be_those_in_use() {
     }
 }
 
-// (9) Workflow #513 B1-H1 (the coordinator's ruling 40): a handset's change and its removal are
-// still changes the Runtime does not make. A and the Android handset D in use, bound: D removed,
-// and D changed (`start_paused`), are each `unsupported_change` naming D.
+// (9) Workflow #513 B1-H1 (the coordinator's ruling 40): a handset's removal is still a change the
+// Runtime does not make. A and the Android handset D in use, bound: D removed is `unsupported_change`
+// naming D. (D's entry changed: `hot3_a` to `hot3_d`.)
 #[test]
-fn b1_h1_actingd_a_handsets_change_and_removal_stay_unsupported() {
+fn b1_h1_actingd_a_handsets_removal_stays_unsupported() {
     let ids = vec![instance_id(), instance_id()];
     let entries = vec![entry(A, ids[0]), handset(D, ids[1])];
     let in_use = in_use_bound(ids, entries, Some(vec![row(D, BOUND_AT_UNIX_MS)]));
@@ -696,17 +699,9 @@ fn b1_h1_actingd_a_handsets_change_and_removal_stay_unsupported() {
         .as_array_mut()
         .expect("the entries")
         .pop();
-    let mut changed = in_use.json();
-    changed["instances"][1]["start_paused"] = json!(true);
-    for (ms, candidate) in [(37, without_d), (38, changed)] {
-        let refusal = refused(in_use.judge(ms, &candidate));
-        assert_eq!(
-            refusal.problem(),
-            InstanceChangeProblem::UnsupportedChange,
-            "{ms}"
-        );
-        assert_eq!(refusal.alias(), Some(D), "{ms}");
-    }
+    let refusal = refused(in_use.judge(37, &without_d));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+    assert_eq!(refusal.alias(), Some(D));
 }
 
 // (10) Workflow #513 B1-H1 fix round 1 (the coordinator's ruling 57): an apply's way on real files.
@@ -1200,4 +1195,248 @@ fn b1_4_b_a_changed_application_is_handed_over_and_no_other_change_hands_one() {
             "{ms}: no instance is registered"
         );
     }
+}
+
+// ---- Since 0.12.195 (a bound handset's entry changed; the coordinator's ruling of 12-27) ----
+
+/// The Android handset `alias` of `id` as an entry of a phone of several applications is: a member of
+/// the phone's group with an application, a startup package and no idle action of its own.
+fn phone_member(alias: &str, id: InstanceId) -> Value {
+    let mut member = in_group(handset(alias, id));
+    member["application_id"] = json!(format!("com.example.{alias}"));
+    member["startup_package"] = json!({"package": format!("{alias}-startup.zip")});
+    member["idle"] = json!({"action": "none"});
+    member
+}
+
+/// The emulator A, bound by discovery, and the members D and E of one phone in use, both bound to it.
+fn phone_in_use() -> InUse {
+    let ids = vec![instance_id(), instance_id(), instance_id()];
+    let entries = vec![
+        discovered(A, ids[0], 2),
+        phone_member(D, ids[1]),
+        phone_member(E, ids[2]),
+    ];
+    in_use_bound(ids, entries, Some(vec![member_row(D), member_row(E)]))
+}
+
+/// `candidate` read as an apply reads the configuration file it replaces.
+fn read_as_applied(
+    in_use: &InUse,
+    candidate: &Value,
+) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
+    let sha256 = write(&in_use.root.path().join(LIVE), candidate);
+    in_use
+        .reader
+        .reassemble_configuration(&sha256, &[])
+        .map(|configuration| {
+            assert!(configuration.added.is_none(), "no instance is registered");
+            assert_eq!(configuration.application_id, None);
+            configuration.candidate
+        })
+}
+
+/// `candidate`, whose only difference is in the entry of `in_use`'s D (at 1), is `unsupported_change`
+/// naming D and `members` of its entry, in the dry run `ms` and in an apply's read alike.
+#[track_caller]
+fn assert_takes_the_restart(in_use: &InUse, ms: u64, candidate: &Value, members: &[&str]) {
+    let keys = members
+        .iter()
+        .map(|member| format!("instances[{D}].{member}"))
+        .collect::<Vec<_>>();
+    for judged in [
+        in_use.judge(ms, candidate),
+        read_as_applied(in_use, candidate),
+    ] {
+        let refusal = refused(judged);
+        assert_eq!(
+            refusal.problem(),
+            InstanceChangeProblem::UnsupportedChange,
+            "{members:?}"
+        );
+        assert_eq!(refusal.alias(), Some(D), "{members:?}");
+        assert_eq!(refusal.keys(), keys, "{members:?}");
+    }
+}
+
+// hot3_a: on the phone of D and E beside the emulator A, each of the thirteen members a running Runtime
+// takes of a handset's entry, changed alone on D: D's change in that member alone, in a dry run and in
+// an apply's read alike, the two packages the ones it takes on a quiet instance. `start_emulator` named
+// `true`, which no handset may name, is refused as a start refuses it. Goes red when a member takes the
+// restart, and when a handset may name what it could not.
+#[test]
+fn hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so() {
+    let in_use = phone_in_use();
+    let resources = crate::gate_382_a4::package_directory(in_use.root.path(), "hot3-resources");
+    let taken = [
+        (
+            "display_layout",
+            json!({"scale": {"by": "height", "area": "screen"}, "anchor_area": "screen"}),
+        ),
+        ("display_safe_area", json!({"model": "neutral.model"})),
+        ("execution", json!({"template_allowance_milli": 10})),
+        ("idle", json!({"action": "none", "min_gap_ms": 3_600_000})),
+        ("recovery_ladder_profile", json!("handset")),
+        ("resource_package", json!(resources)),
+        ("scheduling", json!({"no_progress": {"enabled": false}})),
+        ("start_emulator", json!(false)),
+        ("start_paused", json!(false)),
+        ("stuck_recovery", json!(false)),
+        ("stuck_recovery_cooldown_secs", json!(300)),
+        (
+            "recognition_package",
+            json!({"package": "hot3-recognition"}),
+        ),
+        ("startup_package", json!({"package": "hot3-startup.zip"})),
+    ];
+    for (ms, (member, value)) in (101_u64..).zip(taken) {
+        let candidate = with_members(&in_use, 1, &[(member, value)]);
+        for judged in [
+            in_use.judge(ms, &candidate),
+            read_as_applied(&in_use, &candidate),
+        ] {
+            let judged = judged.unwrap_or_else(|refusal| {
+                panic!(
+                    "{member}: {} {:?}",
+                    refusal.problem().as_str(),
+                    refusal.cause()
+                )
+            });
+            assert_eq!(judged.kind, InstanceChangeKind::Change, "{member}");
+            assert_eq!(
+                judged.instance,
+                Some((D.to_owned(), in_use.ids[1])),
+                "{member}"
+            );
+            assert_eq!(judged.changed_members, [member], "{member}");
+        }
+        let quiet = ["recognition_package", "startup_package"].contains(&member);
+        assert_eq!(
+            handset_member_change(member) == Some(InstanceMemberChange::Quiet),
+            quiet,
+            "{member}"
+        );
+    }
+
+    let started = with_members(&in_use, 1, &[("start_emulator", json!(true))]);
+    let refusal = refused(in_use.judge(120, &started));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::CandidateInvalid);
+    assert_eq!(
+        refusal.cause().map(|behind| behind.code().as_str()),
+        Some(ActingdCode::StartEmulatorRequiresDiscoveryBinding.as_str())
+    );
+}
+
+// hot3_b: on the same phone, what of D's entry only a restart takes, named by path: its application,
+// alone and beside a member taken in place and a backend; its `device`, spelt otherwise; each of its
+// two backends; its Android user. Goes red when a change of the device behind the entry, or of its
+// application, is taken in place.
+#[test]
+fn hot3_b_a_handsets_application_device_and_backends_take_the_restart() {
+    let in_use = phone_in_use();
+    let application = ("application_id", json!("com.example.changed"));
+    let touch = ("touch_backend", json!("maatouch"));
+    for (ms, members, named) in [
+        (121, vec![application.clone()], vec!["application_id"]),
+        (
+            122,
+            vec![("stuck_recovery", json!(false)), application, touch.clone()],
+            vec!["application_id", "touch_backend"],
+        ),
+        (
+            123,
+            vec![("device", json!({"kind": "handset"}))],
+            vec!["device"],
+        ),
+        (124, vec![touch], vec!["touch_backend"]),
+        (
+            125,
+            vec![("capture_backend", json!("scrcpy"))],
+            vec!["capture_backend"],
+        ),
+        (
+            126,
+            vec![("android_user_id", json!(10))],
+            vec!["android_user_id"],
+        ),
+    ] {
+        assert_takes_the_restart(&in_use, ms, &with_members(&in_use, 1, &members), &named);
+    }
+}
+
+// hot3_c: the private binding rows. A, and the Android handsets D and E each on a phone of its own, in
+// use, D's `stuck_recovery` changed: its change while both rows are those of the start. D's row bound
+// again, bound to another phone, or gone is `unsupported_change` naming D among the aliases whose rows
+// differ, and E's row bound again so naming E, in a dry run and in an apply's read alike. A D the start
+// found no row of, or a row of the other device system, takes the restart whether a row was bound since
+// or not. Goes red when an entry is changed in place over another device than the Runtime holds.
+#[test]
+fn hot3_c_a_handsets_entry_is_changed_only_over_the_binding_rows_of_the_start() {
+    let start = |rows: Vec<Value>| {
+        let ids = vec![instance_id(), instance_id(), instance_id()];
+        let entries = vec![entry(A, ids[0]), handset(D, ids[1]), handset(E, ids[2])];
+        in_use_bound(ids, entries, Some(rows))
+    };
+    let changed = |in_use: &InUse| with_members(in_use, 1, &[("stuck_recovery", json!(false))]);
+    let (d, e) = (row(D, BOUND_AT_UNIX_MS), row(E, BOUND_AT_UNIX_MS));
+
+    let in_use = start(vec![d.clone(), e.clone()]);
+    let candidate = changed(&in_use);
+    let judged = in_use
+        .judge(131, &candidate)
+        .unwrap_or_else(|refusal| panic!("the rows as they were: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Change);
+    for (ms, rows, named) in [
+        (132, vec![row(D, BOUND_AGAIN_UNIX_MS), e.clone()], D),
+        (133, vec![member_row(D), e.clone()], D),
+        (134, vec![e.clone()], D),
+        (135, vec![d.clone(), row(E, BOUND_AGAIN_UNIX_MS)], E),
+    ] {
+        bind(in_use.root.path(), rows);
+        for judged in [
+            in_use.judge(ms, &candidate),
+            read_as_applied(&in_use, &candidate),
+        ] {
+            let refusal = refused(judged);
+            assert_eq!(
+                refusal.problem(),
+                InstanceChangeProblem::UnsupportedChange,
+                "{ms}"
+            );
+            assert_eq!(refusal.aliases(), [named.to_owned()], "{ms}");
+        }
+    }
+
+    for (ms, at_start) in [
+        (136, vec![e.clone()]),
+        (138, vec![ios_member_row(D), e.clone()]),
+    ] {
+        let in_use = start(at_start);
+        let candidate = changed(&in_use);
+        assert_takes_the_restart(&in_use, ms, &candidate, &["stuck_recovery"]);
+        bind(in_use.root.path(), vec![d.clone(), e.clone()]);
+        assert_takes_the_restart(&in_use, ms + 1, &candidate, &["stuck_recovery"]);
+    }
+}
+
+// hot3_d: an iOS handset, bound by its phone's key, likewise: A and D in use, D's `stuck_recovery`
+// changed is D's change, its application takes the restart.
+#[test]
+fn hot3_d_a_bound_ios_handsets_entry_is_changed_as_an_android_ones() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), ios_handset(D, ids[1])];
+    let in_use = in_use_bound(ids, entries, Some(vec![ios_member_row(D)]));
+    let candidate = with_members(&in_use, 1, &[("stuck_recovery", json!(false))]);
+    let judged = in_use
+        .judge(141, &candidate)
+        .unwrap_or_else(|refusal| panic!("D changed: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Change);
+    assert_eq!(judged.changed_members, ["stuck_recovery"]);
+    let application = [("application_id", json!("com.example.changed"))];
+    assert_takes_the_restart(
+        &in_use,
+        142,
+        &with_members(&in_use, 1, &application),
+        &["application_id"],
+    );
 }

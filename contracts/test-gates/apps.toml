@@ -3301,7 +3301,7 @@ coverage = "Y"
 tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_an_android_handset_added_is_its_add_with_or_without_its_row",
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_the_binding_rows_of_the_other_aliases_must_be_those_in_use",
-    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_change_and_removal_stay_unsupported",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_removal_stays_unsupported",
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_an_applied_handset_and_its_row_are_in_use_for_the_next_dry_runs",
 ]
 incident = ["#513 B1-H1"]
@@ -3372,6 +3372,17 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_4_b_a_changed_application_is_handed_over_and_no_other_change_hands_one",
 ]
 incident = ["#513 B1-4"]
+
+# Workflow #513, a bound handset's entry changed without a restart (since 0.12.195; the coordinator's ruling of 12-27; contracts/runtime-interface.md, "A change of an entry"), the daemon's reader on real files, a dry run and an apply's read alike. On a phone of two applications (two Android handsets bound to one device in one group, each with its own application and startup package) beside an emulator, each of the thirteen members a running Runtime takes, changed alone on one of them, is that handset's change in that member, the recognition package and the startup package the two taken on a quiet instance; start_emulator named true is refused as a start refuses it (a). Its application_id alone and beside others, its device, its two backends and its Android user are unsupported_change naming the handset and exactly those members by path (b). With each of two phones bound by a row of its own, the change is taken while both rows are those of the start; the handset's row bound again, to another phone or gone, and the other's bound again, are unsupported_change naming whose row differs; a handset the start found no row of, or one of the other device system, takes the restart whether a row was bound since or not (c). An iOS handset bound by its phone's key is changed likewise (d). Red without the slice: every change of a handset's entry is unsupported_change naming every member. No device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_device_and_backends_take_the_restart",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_c_a_handsets_entry_is_changed_only_over_the_binding_rows_of_the_start",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_d_a_bound_ios_handsets_entry_is_changed_as_an_android_ones",
+]
+incident = ["#513 handset entry"]
 
 # Workflow #513 B1-4 (contracts/runtime-interface.md, "A change of an entry"), through the daemon's own reader, assembly and backend table, on real files, two fixture instances: start_paused false, stuck_recovery, its cool-down, recovery_ladder_profile, start_emulator, idle, scheduling, execution, display_safe_area and display_layout, each added to one entry in turn: the dry run answers that one member and records nothing, the apply answers it and records the file's rows, and the host closed and started from the file holds the same configuration facts, pauses and first-start pauses. Two entries changed at once and an entry beside a top-level key are not_single_instance, start_paused true on a running instance unsupported_change, in a dry run and an apply alike, nothing changed. Red without the slice: every apply of a changed entry is unsupported_change. No device.
 [[gate]]

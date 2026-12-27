@@ -4804,3 +4804,12 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "A realtime takeover handed over (the owner's direction of 12-27 that an application handed back while its battle still runs is resumed and marked as being operated, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 44: the action hand_over of RealtimeControl and the answer member run_out, declared [18, 44])"
 reason = "Renamed: the name gave the range [18, 43] and the row of revision 43, while the test asserts the declaration [18, 44] and the rows of revision 25 (its floor 18) and 44 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_44_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 44], the row of revision 25 says min is 18 and the row of revision 44 declares [18, 44]."
+
+# Workflow #513, a bound handset's entry changed without a restart (0.12.195): apps.toml, the row of
+# Workflow #513 B1-H1 on the daemon's reader.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_change_and_removal_stay_unsupported"
+ruling = "The coordinator's ruling of 12-27 on Workflow #513, in place of his ruling 40 of 12-05 for a handset's change (contracts/runtime-interface.md, \"A change of an entry\")"
+reason = "Renamed: a bound handset's entry is changed while the Runtime runs since 0.12.195, so the half of the test that pinned its refusal is gone; the half that pins the removal's refusal stays."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_removal_stays_unsupported, in the same row: the removal; what of a handset's entry still takes the restart is hot3_b and hot3_c of the same module, in the apps.toml row of Workflow #513, a bound handset's entry."
