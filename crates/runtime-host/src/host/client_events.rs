@@ -300,10 +300,11 @@ impl HostShared {
     /// confirmation, a `client.action` whose control is `evidence_read_frame` or
     /// `evidence_read_run`; any other action passes unchecked. The confirmation is a `Command`
     /// whose path-safe value is an artifact id or a run id, it comes from an agent through an
-    /// adapter, the command line or a person through the UI (the origins the ledger's frame index
-    /// takes), and it names a capture frame the ledger holds (its `artifact.verified` record) or
-    /// a run with at least one. Anything else is refused with `client_action_invalid` before
-    /// anything is recorded; a ledger read that fails is the request's failure.
+    /// adapter, (Cli, Cli) as the Lab's MCP server sends it, (Lab, Lab) as `actinglab`'s command
+    /// line sends it, or a person through the UI (the origins the ledger's frame index takes), and
+    /// it names a capture frame the ledger holds (its `artifact.verified` record) or a run with at
+    /// least one. Anything else is refused with `client_action_invalid` before anything is
+    /// recorded; a ledger read that fails is the request's failure.
     fn check_evidence_read(
         &self,
         request: &RuntimeRequest,
@@ -328,6 +329,7 @@ impl HostShared {
             (request.actor(), request.source()),
             (EventActor::Agent, EventSource::Adapter)
                 | (EventActor::Cli, EventSource::Cli)
+                | (EventActor::Lab, EventSource::Lab)
                 | (EventActor::User, EventSource::Ui)
         );
         let (true, ClientActionKind::Command, Some(ClientActionValue::PathSafeString(value))) =

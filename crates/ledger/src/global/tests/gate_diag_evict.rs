@@ -16,14 +16,24 @@
 // start after its first record); a Lab use in the run's request scope alone keeps its object as
 // one in its correlation does; and a capture summary pins capture frames only, so no `summary_pin`
 // row names a diagnostic.
+//
+// Viewed diagnostics ("what was read may go now, what was not stays its days"): a read confirmation
+// of the run (`client.action`, control `evidence_read_run`) recorded after the object's own
+// `artifact.verified` ends its age and its Lab keep, from `actinglab`'s command line (Lab, Lab) as
+// from the Lab's MCP server (Cli, Cli): `remove` once the run ended, `running` before. By the
+// ledger's order, never by time: one recorded while the run still wrote its diagnostic, whose
+// ingestion time is the run's start, does not count for it. A confirmation of another run, or of one
+// frame of the run, changes nothing, nor does any confirmation of an object an index row names.
 
 use super::gate_ln7::{Corpus, DAY_MS, Frame, RunLinks, at};
 use super::missing_material::{formal_root, material_store};
 use crate::global::{DiagnosticQueryAction, FrameQueryOutcome, GlobalLedger};
 use actingcommand_contract::{
-    ArtifactId, AuditInput, CapturePinnedEvidence, EffectDisposition, EventAction, EventActor,
-    EventLinksDraft, EventOrigin, EventSeverity, EventSource, IdentifierIssuer, IssuedRequestId,
-    OriginModule, PinnedFrameReason, TaskPayloadDraft,
+    ArtifactId, AuditInput, CapturePinnedEvidence, ClientActionKind, ClientActionRecord,
+    ClientActionValue, ClientPayloadDraft, EVIDENCE_READ_FRAME_CONTROL, EVIDENCE_READ_RUN_CONTROL,
+    EffectDisposition, EventAction, EventActor, EventLinksDraft, EventOrigin, EventSeverity,
+    EventSource, IdentifierIssuer, IssuedRequestId, OriginModule, PinnedFrameReason,
+    TaskPayloadDraft,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -312,5 +322,259 @@ fn diag_evict_statement_d_ends_runs_by_statement_ls_terminals_and_keeps_a_lab_re
         .is_err(),
         "a summary pin of a diagnostic is refused"
     );
+    ledger.close().expect("close the writer");
+}
+
+/// The envelopes of the two entries a read confirmation comes through: `actinglab`'s command line
+/// and the Lab's MCP server.
+const COMMAND_LINE: (EventSource, EventActor) = (EventSource::Lab, EventActor::Lab);
+const MCP: (EventSource, EventActor) = (EventSource::Cli, EventActor::Cli);
+
+/// A read confirmation of `target` (`client.action`, control `control`) from one entry, recorded at
+/// `at` in a request and a correlation of its own.
+fn confirm(
+    corpus: &Corpus<'_>,
+    (source, actor): (EventSource, EventActor),
+    control: &str,
+    target: &impl serde::Serialize,
+    at: u64,
+) {
+    let target = match serde_json::to_value(target) {
+        Ok(serde_json::Value::String(text)) => text,
+        other => panic!("identifier text: {other:?}"),
+    };
+    let record = ClientActionRecord::new(
+        "cli",
+        control,
+        ClientActionKind::Command,
+        None,
+        Some(ClientActionValue::PathSafeString(target)),
+    )
+    .expect("a read confirmation");
+    corpus.append(
+        at,
+        EventSeverity::Info,
+        EventOrigin::new(source, OriginModule::Governance, actor),
+        corpus.scoped(),
+        ClientPayloadDraft::action(record, AuditInput::new()).into(),
+    );
+}
+
+/// A run of `corpus` that starts at `seconds` and ends two seconds later, with one frame and its
+/// diagnostic.
+fn ended_run(corpus: &Corpus<'_>, seconds: u64) -> (RunLinks, Frame, Frame) {
+    let run = corpus.run(at(seconds));
+    let diagnostic = corpus.diagnostic(
+        run.links.clone(),
+        run.correlation,
+        Some(run.id),
+        at(seconds),
+    );
+    let frame = corpus.run_frame(&run, at(seconds + 1));
+    corpus.close(&run.links, &[&frame], at(seconds + 2));
+    (run, diagnostic, frame)
+}
+
+#[test]
+fn viewed_diag_statement_d_removes_a_young_diagnostic_once_its_run_is_confirmed_after_it() {
+    let root = tempfile::tempdir().expect("root");
+    let (_database, ledger) = formal_root(root.path());
+    let artifacts = material_store(root.path());
+    let corpus = Corpus::new(&ledger, &artifacts);
+    corpus.start(at(0));
+    corpus.owner_recorded(at(1));
+    use DiagnosticQueryAction::{Keep, Remove, Running};
+
+    // Four ended runs, all younger than the age: one confirmed from each entry, one of which only a
+    // frame is confirmed, and one nobody confirmed.
+    let (by_command_line, viewed_a, _) = ended_run(&corpus, 10);
+    let (by_mcp, viewed_b, _) = ended_run(&corpus, 20);
+    let (_, frame_only, one_frame) = ended_run(&corpus, 30);
+    let (_, unviewed, _) = ended_run(&corpus, 40);
+    let objects = [viewed_a.id(), viewed_b.id(), frame_only.id(), unviewed.id()];
+    let now = at(200);
+    assert_eq!(
+        actions(&ledger, &objects, now, AGE_MS),
+        BTreeMap::from(objects.map(|id| (id, Keep))),
+        "no confirmation yet"
+    );
+    confirm(
+        &corpus,
+        COMMAND_LINE,
+        EVIDENCE_READ_RUN_CONTROL,
+        by_command_line.id.transport(),
+        at(50),
+    );
+    confirm(
+        &corpus,
+        MCP,
+        EVIDENCE_READ_RUN_CONTROL,
+        by_mcp.id.transport(),
+        at(51),
+    );
+    confirm(
+        &corpus,
+        COMMAND_LINE,
+        EVIDENCE_READ_FRAME_CONTROL,
+        &one_frame.id(),
+        at(52),
+    );
+    assert_eq!(
+        actions(&ledger, &objects, now, AGE_MS),
+        BTreeMap::from([
+            (viewed_a.id(), Remove),
+            (viewed_b.id(), Remove),
+            (frame_only.id(), Keep),
+            (unviewed.id(), Keep),
+        ]),
+        "only the diagnostics of the confirmed runs go before their age"
+    );
+
+    // Confirmed while the run still wrote its diagnostic: the confirmation is later than the
+    // object's ingestion time, the run's start, and earlier in the ledger than its verified record.
+    let midway_run = corpus.run(at(60));
+    let midway_frame = corpus.run_frame(&midway_run, at(61));
+    confirm(
+        &corpus,
+        COMMAND_LINE,
+        EVIDENCE_READ_RUN_CONTROL,
+        midway_run.id.transport(),
+        at(65),
+    );
+    let midway = corpus.diagnostic(
+        midway_run.links.clone(),
+        midway_run.correlation,
+        Some(midway_run.id),
+        at(60),
+    );
+    corpus.close(&midway_run.links, &[&midway_frame], at(70));
+    assert!(midway.reference.created_at_unix_ms < at(65));
+    assert_eq!(
+        actions(&ledger, &[midway.id()], now, AGE_MS),
+        BTreeMap::from([(midway.id(), Keep)]),
+        "nobody can have read it whole"
+    );
+    // It keeps its age, and a confirmation after it ends that.
+    assert_eq!(
+        actions(&ledger, &[midway.id()], at(60) + AGE_MS, AGE_MS),
+        BTreeMap::from([(midway.id(), Remove)])
+    );
+    confirm(
+        &corpus,
+        COMMAND_LINE,
+        EVIDENCE_READ_RUN_CONTROL,
+        midway_run.id.transport(),
+        at(71),
+    );
+    assert_eq!(
+        actions(&ledger, &[midway.id()], now, AGE_MS),
+        BTreeMap::from([(midway.id(), Remove)])
+    );
+
+    // A diagnostic whole before its run ended, confirmed then: it waits for the end of the run.
+    let open_run = corpus.run(at(80));
+    let open = corpus.diagnostic(
+        open_run.links.clone(),
+        open_run.correlation,
+        Some(open_run.id),
+        at(81),
+    );
+    let open_frame = corpus.run_frame(&open_run, at(82));
+    confirm(
+        &corpus,
+        MCP,
+        EVIDENCE_READ_RUN_CONTROL,
+        open_run.id.transport(),
+        at(83),
+    );
+    assert_eq!(
+        actions(&ledger, &[open.id()], now, AGE_MS),
+        BTreeMap::from([(open.id(), Running)])
+    );
+    corpus.close(&open_run.links, &[&open_frame], at(84));
+    assert_eq!(
+        actions(&ledger, &[open.id(), unviewed.id()], now, AGE_MS),
+        BTreeMap::from([(open.id(), Remove), (unviewed.id(), Keep)])
+    );
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn viewed_diag_statement_d_removes_a_lab_runs_diagnostic_only_once_confirmed() {
+    let root = tempfile::tempdir().expect("root");
+    let (_database, ledger) = formal_root(root.path());
+    let artifacts = material_store(root.path());
+    let corpus = Corpus::new(&ledger, &artifacts);
+    corpus.start(at(0));
+    corpus.owner_recorded(at(1));
+    let in_lab_scope = |run: &RunLinks, seconds: u64| {
+        corpus.lab_anchor(
+            EventLinksDraft::default()
+                .with_request_id(corpus.request())
+                .with_correlation_id(run.correlation),
+            at(seconds),
+        );
+    };
+    use DiagnosticQueryAction::{KeepLab, KeepReferenced, Remove, Running};
+
+    let (viewed_run, viewed, _) = ended_run(&corpus, 10);
+    in_lab_scope(&viewed_run, 13);
+    let (unviewed_run, unviewed, _) = ended_run(&corpus, 20);
+    in_lab_scope(&unviewed_run, 23);
+    // A Lab run still open.
+    let open_run = corpus.run(at(30));
+    in_lab_scope(&open_run, 30);
+    let open = corpus.diagnostic(
+        open_run.links.clone(),
+        open_run.correlation,
+        Some(open_run.id),
+        at(31),
+    );
+    // A Lab run's and another run's, each held by a fact as its content.
+    let (lab_published_run, lab_published, _) = ended_run(&corpus, 40);
+    in_lab_scope(&lab_published_run, 43);
+    corpus.publish_artifact(&lab_published, corpus.correlation(), at(44));
+    let (published_run, published, _) = ended_run(&corpus, 50);
+    corpus.publish_artifact(&published, corpus.correlation(), at(53));
+    let objects = [
+        viewed.id(),
+        unviewed.id(),
+        open.id(),
+        lab_published.id(),
+        published.id(),
+    ];
+    // Far past the age: a Lab run's diagnostic has none.
+    let old = at(60) + 100 * AGE_MS;
+    assert_eq!(
+        actions(&ledger, &objects, old, AGE_MS),
+        BTreeMap::from([
+            (viewed.id(), KeepLab),
+            (unviewed.id(), KeepLab),
+            (open.id(), KeepLab),
+            (lab_published.id(), KeepLab),
+            (published.id(), KeepReferenced),
+        ]),
+        "no confirmation yet"
+    );
+    for run in [&viewed_run, &open_run, &lab_published_run, &published_run] {
+        confirm(
+            &corpus,
+            COMMAND_LINE,
+            EVIDENCE_READ_RUN_CONTROL,
+            run.id.transport(),
+            at(60),
+        );
+    }
+    let confirmed = BTreeMap::from([
+        (viewed.id(), Remove),
+        (unviewed.id(), KeepLab),
+        (open.id(), Running),
+        (lab_published.id(), KeepReferenced),
+        (published.id(), KeepReferenced),
+    ]);
+    // Young or old: a confirmation ends the Lab keep, never a reference's.
+    for now in [at(61), old] {
+        assert_eq!(actions(&ledger, &objects, now, AGE_MS), confirmed);
+    }
     ledger.close().expect("close the writer");
 }

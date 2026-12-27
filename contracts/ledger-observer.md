@@ -1095,7 +1095,7 @@ CREATE TABLE ledger_frame_refs_extent (
 | same | a record whose content is an artifact | `('artifact', id, 'published_artifact')` |
 | `input.intent` | `provenance.before_frame_id` | `('frame', frame, 'before_frame')` |
 | `capture.dedup_window` | `preserved_frame_id` | `('frame', frame, 'preserved_frame')` |
-| `client.action` from (agent, adapter), (cli, cli) or (user, ui) | control `evidence_read_frame` / `evidence_read_run`, a path-safe value | `('artifact', id, 'read_confirmed')` / `('run', id, 'read_confirmed')` |
+| `client.action` from (agent, adapter), (cli, cli), (lab, lab) or (user, ui) | control `evidence_read_frame` / `evidence_read_run`, a path-safe value | `('artifact', id, 'read_confirmed')` / `('run', id, 'read_confirmed')` |
 
 - **The rule: the derived table never fails an open or an append.** It is derived from the
   records and can be rebuilt, and nothing reads it yet, so no state of it fails the writer open or

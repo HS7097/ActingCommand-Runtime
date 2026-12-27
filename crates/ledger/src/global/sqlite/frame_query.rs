@@ -309,16 +309,19 @@ pub struct KeptFrameAnswer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticQueryAction {
-    /// Its run is in a Lab scope: kept, and no later record changes that.
+    /// Its run is in a Lab scope and no read confirmation names the run after the object's own
+    /// `artifact.verified`: kept at any age until one does.
     KeepLab,
     /// An index row `published_artifact` or `summary_pin` names it: kept, and no later record
     /// changes that.
     KeepReferenced,
-    /// Younger than the age by its ingestion time.
+    /// Younger than the age by its ingestion time, and no read confirmation names its run after the
+    /// object's own `artifact.verified`.
     Keep,
     /// Its run has not ended: no terminal, and its owner epoch has not ended.
     Running,
-    /// Every condition holds: removed.
+    /// Its run ended, and it reached the age outside every Lab scope or a read confirmation names
+    /// its run after the object's own `artifact.verified`: removed.
     Remove,
 }
 

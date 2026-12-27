@@ -125,7 +125,8 @@ fn read_failure() -> RuntimeHostError {
 
 /// A diagnostic JSON object as the fake's statement D answers for it: its reference; its run (none:
 /// no row, as for any object that is no diagnostic of a run); whether its run ended, whether its
-/// run is in a Lab scope and whether an index row names it, each of which a test may change.
+/// run is in a Lab scope, whether an index row names it and whether a read confirmation names its
+/// run after the object's own verified record, each of which a test may change.
 #[derive(Clone)]
 struct FakeDiagnostic {
     reference: ProjectedArtifactReference,
@@ -133,6 +134,7 @@ struct FakeDiagnostic {
     ended: bool,
     lab: bool,
     referenced: bool,
+    confirmed: bool,
 }
 
 impl Fake {
@@ -285,9 +287,9 @@ impl FrameAnswers for Fake {
             .expect("a moved fake frame has its folder"))
     }
 
-    /// Statement D's rules: no row without a run; a Lab run's object and a referenced one kept;
-    /// one younger than the age kept; one whose run has not ended running; else removed. A
-    /// failure a test queued ends the statement instead.
+    /// Statement D's rules: no row without a run; a Lab run's object kept until it is confirmed; a
+    /// referenced one kept; one younger than the age kept until it is confirmed; one whose run has
+    /// not ended running; else removed. A failure a test queued ends the statement instead.
     fn answer_diagnostics(
         &mut self,
         objects: &[ArtifactId],
@@ -307,11 +309,11 @@ impl FrameAnswers for Fake {
             .filter_map(|object| {
                 let run_id = object.run?;
                 let at = object.reference.created_at_unix_ms;
-                let action = if object.lab {
+                let action = if object.lab && !object.confirmed {
                     DiagnosticQueryAction::KeepLab
                 } else if object.referenced {
                     DiagnosticQueryAction::KeepReferenced
-                } else if at.saturating_add(max_age_ms) > now_unix_ms {
+                } else if at.saturating_add(max_age_ms) > now_unix_ms && !object.confirmed {
                     DiagnosticQueryAction::Keep
                 } else if !object.ended {
                     DiagnosticQueryAction::Running

@@ -1242,28 +1242,38 @@ writer keeps no frame facts and answers no frame view.
 - **Diagnostic JSON objects of ended runs** (`actingd-config` revision 50). The top-level key
   `frame_retention_diagnostic_max_age_days` (`1..=3650`, settable) has **no default
   anywhere**: while neither the configuration file names it nor an instruction sets it, the
-  cleaner lists no JSON object, runs no statement about one and removes none, as before. Each
-  pass start takes the key before it lists anything, so a listing that fails leaves no earlier
-  age in effect. Set, the pass start's one walk of the live store lists its JSON objects
-  (`artifacts\<shard>\artifact_<hex>.json`, no content read) with its frames, whose listing
-  stays as it is without the key; once W answered, the objects due join the objects to
+  cleaner lists no JSON object, runs no statement about one and removes none, one whose run was
+  read (below) included, as before. Each pass start takes the key before it lists anything, so a
+  listing that fails leaves no earlier age in effect. Set, the pass start's one walk of the live
+  store lists its JSON objects (`artifacts\<shard>\artifact_<hex>.json`, no content read) with its
+  frames, whose listing stays as it is without the key; once W answered, the objects due join the objects to
   examine, and statement D (`frame_query/diagnostics.sql`, pinned and held to the plan rule
   and its golden text as W, L and K are) answers, per chunk, whether each may go. It answers
   `remove` only for an object
   that is a `diagnostic.json` with its own `artifact.verified` row and a run link, whose run
   has ended (a terminal: any for a debug package's run, else a semantic one; or a
   `runtime.started` or `runtime.takeover` after the run's first record, by L's `rw`/`ry`
-  rule), whose run has no Lab use in its request or correlation scopes (L's `lab_runs`), that
-  no `published_artifact` or `summary_pin` index row names, and whose ingestion time is at
-  least the key's days old; otherwise `keep_lab`, `keep_referenced`, `keep` (younger) or
-  `running`, and no row for every other object (a manifest, a report, a diagnostic without a
-  run, an object this ledger does not know), which is never touched. Unlike L, D does not
-  look for an `artifact.eviction_intent`: a retention fact's identity names a capture frame
-  only (its kind and frame are checked when it is written), so no intent names a JSON
-  object. An object D answers `remove` is re-checked by D at the round's time, its own
+  rule), that no `published_artifact` or `summary_pin` index row names, and either whose run was
+  read, or whose run has no Lab use in its request or correlation scopes (L's `lab_runs`) and
+  whose ingestion time is at least the key's days old; otherwise `keep_lab`, `keep_referenced`,
+  `keep` (younger) or `running`, and no row for every other object (a manifest, a report, a
+  diagnostic without a run, an object this ledger does not know), which is never touched.
+  Unlike L, D does not look for an `artifact.eviction_intent`: a retention fact's identity names
+  a capture frame only (its kind and frame are checked when it is written), so no intent names a
+  JSON object. An object D answers `remove` is re-checked by D at the round's time, its own
   `artifact.verified` record is read and authenticated, and it is removed at its object key
   only, with its use lock, by the file handling below: a file that cannot be removed keeps
   its lock.
+  - **A run that was read** (the owner's rule: what was looked at may go, what was not stays its
+    days). `evidence read --run` ([runtime-interface.md](runtime-interface.md), `evidence
+    confirm-read`) also says that nobody needs the run's diagnostics any more: at the next pass
+    they go, younger than the key's days or a Lab run's, and a Lab run's go no other way. The
+    confirmation counts for an object only when it is recorded after the object's own
+    `artifact.verified`, by the ledger's order and not by time: a diagnostic's ingestion time is
+    its run's start, and a confirmation recorded while the run still wrote it says nothing about
+    it. Reading a run (`run show`, `run evidence`, an export) and confirming one frame of it are no
+    confirmation of the run. There is no way to take one back, so the last one who needs the run
+    confirms it.
   - **When.** D examines only between passes, at the pass start's time: each round of the
     performance-monitor loop (every 2 s) between two passes is the objects' own round, which
     either removes at most 16 queued objects within 1 s (each re-checked first) or runs D once
@@ -1274,12 +1284,13 @@ writer keeps no frame facts and answers no frame view.
     a round's frames leave of its 16 objects and 1 s (frames first; a backlog never holds a
     pass open).
   - **The schedule** is this process's memory: a `keep` object is examined again at its age
-    (the age at that pass start); a `running` one at every pass start until a pass of this
-    process completed, then when C names its run, a start or a takeover; an object with no row
-    once more at a pass start at least 10 minutes later; a busy one, and one the re-check no
-    longer answers or whose record is not found, at the next pass start; a `keep_lab` or
-    `keep_referenced` object, a removed or absent one, and one whose removal failed (the key
-    cleared and set again included) never again by this process.
+    (the age at that pass start) or when C names a read confirmation of its run; a `keep_lab`
+    one when C names that; a `running` one when C names its run, a start or a takeover; each of
+    the three at every pass start until a pass of this process completed; an object with no row
+    once more at a pass start at least 10 minutes later; a busy one, one a failed D did not
+    answer, and one the re-check no longer answers or whose record is not found, at the next pass
+    start; a `keep_referenced` object, a removed or absent one, and one whose removal failed (the
+    key cleared and set again included) never again by this process.
   - **Failures.** A failed statement D or record read that is not fatal is the round's error,
     as the frames' are (`query_frame_retention`), and drops the objects' work until the next
     pass start lists again; a D that is not answered because the frame index does not cover the
