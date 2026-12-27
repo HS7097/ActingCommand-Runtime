@@ -912,7 +912,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
-| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below) | yes |
+| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below); (since 0.12.197) without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone` (the same place) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
 | `no_dispatch` | no dispatch admitted on a held instance since the start (report; else no lease on one) | yes |
 | `new_keys` | each key the update adds `default`, or `explicit` where the file names it (`config.parameters.*` sources) | yes |
@@ -940,6 +940,16 @@ its reason is a takeover id and its deadline exactly that id's.
   was expected: neither S0 nor the operation's hold expects a pause of that instance, or the one
   expected is a takeover's pause of S0's that is gone. A takeover's pause in the place of a person's,
   a recording's or the operation's own is that pause missing.
+
+**A battle that runs out** (since 0.12.197). The Runtime's own pause `takeover.running_out`
+([scheduling-pause.md](scheduling-pause.md), "A battle that runs out") ends by itself: once the
+battle is seen over, at its deadline, or, that deadline come while no Runtime ran, by not being
+restored. When a registered instance no longer shows such a pause S0 holds with its deadline, the
+row `pauses` does not expect it and nothing is rolled back for it; the row names it:
+`run_outs_gone: [{alias, expires_at_unix_ms, expired}]`, `expired` as above, absent when none. One
+still there is expected as every pause S0 holds. What the instance shows in its place is judged as
+on an instance S0 holds no pause of: a new takeover's is named in `takeovers_new`, any other fails
+the row.
 
 Any other pause that is missing (a person's, a tool's, one with a takeover's reason and another
 deadline or none), any other pause more than expected and a missing hold of the operation's own fail
