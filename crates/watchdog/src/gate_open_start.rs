@@ -12,25 +12,28 @@
 // last record is active while nothing holds the owner lock, so a tick considers a start), on a
 // scripted machine whose clock moves only when the test moves it or a readiness poll pauses. The
 // owner lock is the root's own file, held by the test where a starting Runtime holds it; a Runtime
-// that answers a whole tick's observation is a Runtime host in this process. Nothing sleeps.
+// that answers a whole tick's observation is a Runtime host in this process, whose Runtime clock
+// stands at a constant (`HostClock`). No test here reads the real clock, and nothing sleeps.
 
 use super::decide::{LiveOwner, RuntimeProcess};
 use super::gate_382_a4::install_root;
-use super::observe::{self, HostProbe};
+use super::observe::HostProbe;
 use super::start::{Attempt, StartedProcess, StartedState, Target, TickSeams};
 use super::state::{self, Recorded, StartRecord, WatchdogState};
 use super::{Report, run_once_with, task};
 use crate::codes::ActingctlCode;
 use crate::no_instance_runtime::{NoInstances, TEST_SALT};
 use actingcommand_contract::outcome::{Detail, Outcome};
-use actingcommand_runtime_host::{RuntimeHost, RuntimeHostConfig};
+use actingcommand_runtime_host::{
+    RuntimeClock, RuntimeClockSample, RuntimeHost, RuntimeHostConfig, RuntimeHostResult,
+};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tempfile::TempDir;
 
 // The first tick's wall clock.
@@ -41,6 +44,8 @@ const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
 const START_WINDOW_MS: u64 = 900_000;
 const STARTED_PID: u32 = 4242;
 const STARTED_EPOCH: &str = "epoch_started";
+// When the Runtime of a start made at `T0` records its own start: a few seconds after the spawn.
+const HOST_STARTED_AT: u64 = T0 + 5_000;
 const PENDING_LINE: &str = " INFO watchdog_start_pending ";
 const FAILED_LINE: &str = " ERROR watchdog_start_failed ";
 const STARTED_LINE: &str = " WARN watchdog_started_runtime ";
@@ -163,10 +168,8 @@ fn open_start_a_start_longer_than_a_tick_may_run_that_fails_is_recorded_and_made
 fn open_start_a_start_longer_than_a_tick_may_run_is_recorded_by_the_tick_that_sees_it_answer() {
     let base = TempDir::new().expect("tempdir");
     let root = install_root(base.path());
-    // The Runtime below records its own start by the real clock, so the machine begins there.
-    let began = observe::unix_ms(SystemTime::now());
-    ticked_before(&root, began, Vec::new());
-    let machine = Machine::new(began, [Start::RunsOn]);
+    ticked_before(&root, T0, Vec::new());
+    let machine = Machine::new(T0, [Start::RunsOn]);
     assert_code(
         &run_once_with(&machine, &root, true),
         "watchdog_start_pending",
@@ -174,12 +177,12 @@ fn open_start_a_start_longer_than_a_tick_may_run_is_recorded_by_the_tick_that_se
     let state_root = root.join("state");
     fs::remove_file(state_root.join("owner.lock")).expect("clear the fixture's owner journal");
     let host = RuntimeHost::start(
-        RuntimeHostConfig::new(state_root, TEST_SALT),
+        RuntimeHostConfig::new(state_root, TEST_SALT).with_runtime_clock(Arc::new(HostClock)),
         Arc::new(NoInstances),
     )
     .expect("the started Runtime comes up on the root's state root");
 
-    machine.at(began + 6 * MINUTE_MS);
+    machine.at(T0 + 6 * MINUTE_MS);
     let seen = run_once_with(&machine, &root, true);
     host.close().expect("the Runtime closes");
 
@@ -194,7 +197,7 @@ fn open_start_a_start_longer_than_a_tick_may_run_is_recorded_by_the_tick_that_se
     let started = lines(&root, STARTED_LINE);
     assert_eq!(started.len(), 1, "{started:?}");
     assert!(
-        started[0].contains(&format!("start_at_unix_ms={began} ")),
+        started[0].contains(&format!("start_at_unix_ms={T0} ")),
         "{started:?}"
     );
     assert_eq!(lines(&root, FAILED_LINE), Vec::<String>::new());
@@ -349,6 +352,19 @@ fn refused_start_log() -> String {
         "values": { "operation": "reconcile_policy_outcomes" },
     });
     format!("ERROR actingd: ledger_failure\nOUTCOME actingd: {envelope}\n")
+}
+
+// The Runtime clock of the host in this process: it stands at the time that host records as its own
+// start, in its owner record and its runtime-info, which the watchdog compares with its start's.
+struct HostClock;
+
+impl RuntimeClock for HostClock {
+    fn sample(&self) -> RuntimeHostResult<RuntimeClockSample> {
+        Ok(RuntimeClockSample {
+            unix_ms: HOST_STARTED_AT,
+            monotonic_ms: 0,
+        })
+    }
 }
 
 // --- the scripted machine ---
