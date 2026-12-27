@@ -61,11 +61,11 @@ const SERVER_PORT_RANGE: KeyRange = KeyRange::Integer {
 // Interface anchor `actingd-config` revision 72 (contracts/component-interfaces.md): a Runtime
 // before it refuses a file that names the section, because the file denies unknown members; a file
 // that does not name it keeps its revision.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 // Interface anchor `actingd-config` revision 76 (contracts/component-interfaces.md): a Runtime
 // before it refuses a section that names `mode` or `allow`, because the section denies unknown
 // members; a file that names neither keeps its revision.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AdbGateFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     server_port: Option<Value>,
@@ -243,7 +243,7 @@ fn allowed_program(entry: &Map<String, Value>) -> Result<AllowedProgram, ConfigV
     if entry.keys().any(|name| name != PROGRAM && name != SHA256) {
         return Err(ConfigValueProblem::MemberUnknown);
     }
-    let text = |name| {
+    let text = |name: &str| {
         entry
             .get(name)
             .ok_or(ConfigValueProblem::RequiredMissing)?

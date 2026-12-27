@@ -212,7 +212,7 @@ fn watch_loop(shared: &HostShared) -> RuntimeHostResult<()> {
 
 /// What the gate says of itself and of what it judged, once it goes by `rules`.
 fn asked(gate: &dyn KeptGate, rules: &Rules) -> Result<(Status, Counts), Trouble> {
-    let status = |answer| match answer {
+    let status = |answer: Answer| match answer {
         Answer::Status(status) => Ok(*status),
         _ => Err(Trouble::of(AdbGateTrouble::Silent)),
     };
