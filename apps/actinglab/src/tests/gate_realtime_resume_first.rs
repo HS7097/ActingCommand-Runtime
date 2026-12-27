@@ -565,7 +565,7 @@ fn resume_first_f_each_shortfall_says_what_became_of_the_press_and_the_battle() 
     let refusal = Outcome::relayed("invalid_input_coordinate");
     // The answer, its outcome, what the row says of the press, of sending it again and of the
     // battle, and the width of the frame its look is made from.
-    let cases = vec![
+    let cases = [
         (
             press_answer(of_the_resume(not_pressed()), not_sent, None),
             Outcome::relayed("realtime_not_pressed"),
