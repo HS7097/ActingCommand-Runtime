@@ -608,10 +608,15 @@ fn installer_line(handed: &'static Handed, params: &Map<String, Value>, root: &s
             }
             Part::Param(name, Written::Flag(flag)) => {
                 placed.push(name);
-                if let Some(value) = text(read, name) {
-                    words.push(flag.to_owned());
-                    words.push(value.to_owned());
-                }
+                // MCP-OPTIONAL: a boolean option is its flag and `true` or `false`, as it is on the
+                // command line: a `false` is never left out.
+                let value = match read.get(name) {
+                    Some(Value::String(value)) => value.clone(),
+                    Some(Value::Bool(value)) => value.to_string(),
+                    _ => continue,
+                };
+                words.push(flag.to_owned());
+                words.push(value);
             }
             // Workflow #453 S12 fix round 1: a parameter the module reads itself (`op status`'s
             // `state_root_installation`) is placed and never handed on.

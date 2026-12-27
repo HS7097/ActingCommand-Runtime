@@ -1348,8 +1348,9 @@ the installed build is another than `--current-build`), `build {commit, manifest
 (the server program it would start), `tunables` (its waits, the `install.mcp_entry` keys of the
 configuration) and `entry_protocol` 2. The person may run it to see what the entry will do: it
 reads and changes nothing. A build whose manifests list no `actinglab-mcp.exe`, every build before
-0.12.57, is refused `mcp_server_not_in_build`; a root with an unfinished operation, a held writer
-lock or a live build that does not verify is refused too, each with its own reason. After a
+0.12.57, is refused `mcp_server_not_in_build`, and a root built or adopted without the MCP programs
+(`--mcp false`, since 0.12.195) `mcp_not_installed`; a root with an unfinished operation, a held
+writer lock or a live build that does not verify is refused too, each with its own reason. After a
 refusal the entry waits and asks again.
 
 ### 11.7 Going back

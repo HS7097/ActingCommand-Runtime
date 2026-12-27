@@ -31,7 +31,7 @@ use std::path::Path;
 
 /// The second generation's folder under `<root>\mcp-entry\`, and its program.
 const ENTRY_GENERATION: u32 = 2;
-const ENTRY_PROGRAM: &str = "actingcommand-mcp-entry-g2.exe";
+pub(super) const ENTRY_PROGRAM: &str = "actingcommand-mcp-entry-g2.exe";
 /// Antigravity's `timeoutSeconds`, as `actingctl mcp-config` writes it: a call's 25 s budget with
 /// the margin Codex's `tool_timeout_sec` (60) gives it.
 const ANTIGRAVITY_TIMEOUT_SECONDS: u64 = 60;

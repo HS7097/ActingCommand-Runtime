@@ -3835,7 +3835,7 @@
         {"name": "state_root_installation", "form": "switch", "type": "boolean", "required": false, "note": "#453 S12: also answer state_root {path, installation}, the configured state root and its installation state as the live build's check-config reports it, which starts that program; off by default (no process is started); left out while an installer operation is unfinished"}
       ],
       "help": "Reads the installation's state of this root, or one installer operation's progress.",
-      "output": "the installation's state, or one operation's progress",
+      "output": "the installation's state, or one operation's progress; without, the parts of a build this root does without ([mcp]), only when there is one",
       "writes": false,
       "irreversible": false,
       "runtime": "offline",
@@ -3920,6 +3920,7 @@
         {"name": "new_state_root", "form": "option", "type": "dir", "required": false, "note": "--new-state-root, never --state-root: the module refuses a parameter named state_root on every row; the state root, absent or empty; absent: the new root's folder state"},
         {"name": "mumu_root", "form": "option", "type": "dir", "required": false, "note": "written as the first configuration's mumu_root"},
         {"name": "lab_authoring", "form": "option", "type": "boolean", "required": false, "note": "the first configuration's lab_module_authoring; absent: true"},
+        {"name": "mcp", "form": "option", "type": "boolean", "required": false, "note": "whether tools gets the two MCP programs, actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe; false is recorded in install\\state.json and every later update, rollback and start goes by it; absent: true"},
         {"name": "watchdog", "form": "switch", "type": "boolean", "required": false, "note": "registers the watchdog's task for the new root last; nothing is started"}
       ],
       "help": "Builds a fresh installation root from a verified release or kept build, with its first configuration and an empty state root; starts nothing.",
@@ -3978,7 +3979,9 @@
     {
       "name": "adopt",
       "module": "rescue",
-      "params": [],
+      "params": [
+        {"name": "mcp", "form": "option", "type": "boolean", "required": false, "note": "false takes the root over without the two MCP programs in tools, actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe: there or not, they are not checked and not kept, and install\\state.json records it; true takes them over; absent: as the root has recorded, a root not adopted yet as true; the other choice than the recorded one is refused for the build recorded as live"}
+      ],
       "help": "Takes a root that scripts installed under the installer: verifies the live build, keeps a copy of it and writes the state.",
       "output": "the adopted root's state",
       "writes": true,
@@ -4721,7 +4724,7 @@
       "new": "#434 LAB-5G5b (the MCP entry's second generation, entry_protocol 2)",
       "slice": "LAB-5",
       "status": "planned",
-      "notes": "LAB-5G5b: the plan actingcommand-mcp-entry-g2 asks as actinglab.exe --json mcp plan --entry-protocol 2; the rules of the first generation's plan hold (contracts/install-cli.md, The MCP entry); a build whose manifests list no actinglab-mcp.exe refuses mcp_server_not_in_build; crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json is the sample both programs test against"
+      "notes": "LAB-5G5b: the plan actingcommand-mcp-entry-g2 asks as actinglab.exe --json mcp plan --entry-protocol 2; the rules of the first generation's plan hold (contracts/install-cli.md, The MCP entry); a build whose manifests list no actinglab-mcp.exe refuses mcp_server_not_in_build; a root built or adopted with --mcp false refuses mcp_not_installed (since 0.12.195); crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json is the sample both programs test against"
     }
   ]
 }

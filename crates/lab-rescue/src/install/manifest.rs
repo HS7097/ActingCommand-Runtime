@@ -6,7 +6,7 @@
 
 use super::files::{self, is_plain_relative, join_relative};
 use actingcommand_contract::outcome::{FileState, Outcome, Record};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -62,6 +62,33 @@ impl Half {
             Self::Runtime => manifest.runtime_payload_layout.as_deref(),
             Self::Tools => manifest.tools_payload_layout.as_deref(),
         }
+    }
+}
+
+/// MCP-OPTIONAL (since 0.12.195; `contracts/install-cli.md`, "Without the MCP programs"): a part of
+/// a build an installation may do without, by the choice `new` or `adopt` was given (`--mcp
+/// false`), as `install\state.json` names it (`without`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OptionalPart {
+    /// The two programs an agent's MCP client uses.
+    Mcp,
+}
+
+impl OptionalPart {
+    /// The part's files, by their paths in the Tools member: the one statement of them.
+    pub(crate) const fn tools_files(self) -> &'static [&'static str] {
+        match self {
+            Self::Mcp => &[
+                super::mcp_entry::SERVER_PROGRAM,
+                super::mcp_config::ENTRY_PROGRAM,
+            ],
+        }
+    }
+
+    /// What `--mcp <placed>` leaves out.
+    pub(crate) fn without_mcp(placed: bool) -> Vec<Self> {
+        if placed { Vec::new() } else { vec![Self::Mcp] }
     }
 }
 
@@ -350,6 +377,9 @@ pub(crate) struct Build {
     pub(crate) commit: String,
     pub(crate) runtime: BuildManifest,
     pub(crate) tools: BuildManifest,
+    /// MCP-OPTIONAL: the files the manifests on disk list that [`Self::leave_out`] took out of the
+    /// ones above, relative to the root (`tools/<file>`); empty for a build taken whole.
+    pub(crate) left_out: Vec<String>,
 }
 
 impl Build {
@@ -371,6 +401,23 @@ impl Build {
             (Some(runtime), Some(tools)) => runtime == tools,
             _ => false,
         }
+    }
+
+    /// MCP-OPTIONAL: this build without the files of `parts`: they leave its Tools manifest as it
+    /// is held here (never the one on disk) for [`Self::left_out`], so that nothing that goes by
+    /// this build checks, places, counts or finds them.
+    pub(crate) fn leave_out(&mut self, parts: &[OptionalPart]) {
+        let left_out = &mut self.left_out;
+        self.tools.files.retain(|file| {
+            let kept = !parts
+                .iter()
+                .flat_map(|part| part.tools_files())
+                .any(|name| file.path.eq_ignore_ascii_case(name));
+            if !kept {
+                left_out.push(format!("{}/{}", Half::Tools.dir(), file.path));
+            }
+            kept
+        });
     }
 
     /// DEPLOY-READ (the coordinator's ruling of 12-20): how many files the two manifests list,
@@ -414,33 +461,28 @@ pub(crate) fn read_build(base: &Path) -> Result<Build, BuildProblem> {
         commit: runtime.commit_sha.clone(),
         runtime,
         tools,
+        left_out: Vec::new(),
     })
 }
 
 /// Reads both manifests of the build below `base` and checks every listed file.
 pub(crate) fn verify_build(base: &Path) -> Result<Build, BuildProblem> {
-    let read = |half: Half| -> Result<BuildManifest, BuildProblem> {
-        let manifest = read_manifest(&base.join(half.dir()))
-            .map_err(|cause| BuildProblem::Manifest(half, Some(cause)))?;
-        if manifest.paths_valid() {
-            Ok(manifest)
-        } else {
-            Err(BuildProblem::Manifest(half, None))
-        }
-    };
-    let runtime = read(Half::Runtime)?;
-    let tools = read(Half::Tools)?;
-    if runtime.commit_sha != tools.commit_sha || !files::is_commit(&runtime.commit_sha) {
-        return Err(BuildProblem::Commits);
-    }
-    let mut problems = file_problems(&base.join(Half::Runtime.dir()), &runtime);
-    problems.extend(file_problems(&base.join(Half::Tools.dir()), &tools));
+    verify_build_without(base, &[])
+}
+
+/// MCP-OPTIONAL: [`verify_build`] of the build below `base` on a root that does without the parts
+/// `without`: their files are not looked at, there or not, and the build answered leaves them out
+/// ([`Build::leave_out`]). Everything else is checked as ever.
+pub(crate) fn verify_build_without(
+    base: &Path,
+    without: &[OptionalPart],
+) -> Result<Build, BuildProblem> {
+    let mut build = read_build(base)?;
+    build.leave_out(without);
+    let mut problems = file_problems(&base.join(Half::Runtime.dir()), &build.runtime);
+    problems.extend(file_problems(&base.join(Half::Tools.dir()), &build.tools));
     if !problems.is_empty() {
         return Err(BuildProblem::Files(problems));
     }
-    Ok(Build {
-        commit: runtime.commit_sha.clone(),
-        runtime,
-        tools,
-    })
+    Ok(build)
 }

@@ -246,6 +246,10 @@ mod gate_454_postcheck;
 // Test-only: Workflow #453 S4, the rescue row `new` on the release fixture and temporary roots.
 #[cfg(test)]
 mod gate_453_s4;
+// Test-only: MCP-OPTIONAL, a root built or adopted without the two MCP programs, and every later
+// check, update, rollback and undo of it.
+#[cfg(test)]
+mod gate_mcp_optional;
 // Test-only: Workflow #453 S9, the rescue row `vision place` on the fake host's actingd.
 #[cfg(test)]
 mod gate_453_s9;
@@ -413,7 +417,7 @@ impl Face {
 
 /// The usage of the commands, as the rescue module's rows that run them name them (Workflow #434
 /// LAB-7: each run by the root's own `tools\actinglab.exe`, where `actingctl install` ran them).
-const USAGE: &str = "usage: actinglab release verify <dir> [--facts <release-facts.json>] [--expect-tag <tag>] [--expect-commit <hex8+>]\nusage: actinglab release stage <dir> [--facts <release-facts.json>] [--expect-tag <tag>] [--expect-commit <hex8+>] [--local-build]\nusage: actinglab adopt\nusage: actinglab deploy <tag-or-commit> [--dir <dir>] [--plan] [--detach]\nusage: actinglab rollback [--to <tag-or-commit>] [--plan] [--detach]\nusage: actinglab op resume <op>\nusage: actinglab undo <op>\nusage: actinglab op status [<op>] [--check-rollback]\nusage: actinglab leftovers\nusage: actinglab down [--reason <reason>]\nusage: actinglab up\nusage: actinglab release-hold <reason>\nusage: actinglab guards --for stop|start";
+const USAGE: &str = "usage: actinglab release verify <dir> [--facts <release-facts.json>] [--expect-tag <tag>] [--expect-commit <hex8+>]\nusage: actinglab release stage <dir> [--facts <release-facts.json>] [--expect-tag <tag>] [--expect-commit <hex8+>] [--local-build]\nusage: actinglab adopt [--mcp true|false]\nusage: actinglab deploy <tag-or-commit> [--dir <dir>] [--plan] [--detach]\nusage: actinglab rollback [--to <tag-or-commit>] [--plan] [--detach]\nusage: actinglab op resume <op>\nusage: actinglab undo <op>\nusage: actinglab op status [<op>] [--check-rollback]\nusage: actinglab leftovers\nusage: actinglab down [--reason <reason>]\nusage: actinglab up\nusage: actinglab release-hold <reason>\nusage: actinglab guards --for stop|start";
 
 // Workflow #434 LAB-7: `actingctl install` (its `dispatch`) and `mcp-entry plan|list`, the first
 // generation's commands, left with actingctl; `mcp_entry` serves the rescue module's `mcp plan`

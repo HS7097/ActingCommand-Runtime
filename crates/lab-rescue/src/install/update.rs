@@ -1207,23 +1207,11 @@ pub(crate) fn run(
                 operation
                     .start(n)
                     .map_err(|cause| operation.interrupted(cause))?;
-                match manifest::verify_build(&paths.root) {
-                    // DEPLOY-READ (the coordinator's ruling of 12-20): the files verified,
-                    // journalled for the operation's answer (`verified`), which hashes the tree
-                    // no more.
-                    Ok(build) if build.commit == target => {
-                        evidence = Some(super::deploy::files_verified(build.listed_files()));
-                    }
-                    _ => {
-                        let cause = super::adopt::verify_live(command, &paths)
-                            .err()
-                            .unwrap_or_else(|| {
-                                super::refusal(command, InstallRefusal::LiveBuildInvalid)
-                                    .path(&paths.root)
-                            });
-                        return Err(operation.interrupted(cause));
-                    }
-                }
+                // DEPLOY-READ (the coordinator's ruling of 12-20): the files verified, journalled
+                // for the operation's answer (`verified`), which hashes the tree no more.
+                let live = super::adopt::verify_live_as(command, &paths, &target)
+                    .map_err(|cause| operation.interrupted(cause))?;
+                evidence = Some(super::deploy::files_verified(live.listed_files()));
             }
             StepKind::RecordState => {
                 operation
