@@ -23,20 +23,31 @@
 // - L7: so is the end of a lease that has no release of its run's, read from the lease's grant on;
 // - L8: a writer held in a read past `flush_attempt_stall_ms` is judged as one held in a commit is:
 //   the append behind it ends with `ledger_write_failed` while the writer is still held, the verdict
-//   and the stop name the read, and the dump holds the append. At the limit nothing is judged;
+//   and the stop name the read, and the dump holds the append. At the limit nothing is judged. The
+//   stop is `ledger_writer_stuck`, an error, by which the process exits with 1 and the watchdog
+//   considers a start; that of a stuck commit (L2) is `ledger_write_failed`, fatal, 2;
 // - L9: a flush of three commits, each shorter than that limit and together longer, is no stuck
-//   writer;
-// - L10: so is a writer that waits for a spill that does not end: the verdict is said though the
-//   dump cannot be written yet, and the close ends at its bound, naming that wait, with the probe,
-//   the writer and the spill thread left behind; once the spill ends, the dump is written.
+//   writer, nor is one that then waits, in the same flush, for a spill that takes as long as one of
+//   them;
+// - L10: a writer that waits for a spill that does not end is judged too: the verdict is said though
+//   the dump cannot be written yet. The seal ends the writer's wait, so the writer ends; the close
+//   ends at its bound with the probe and the spill thread left behind: `ledger_close_timeout` naming
+//   the dump, before the deferred appends whose replies come only with it, which its detail names.
+//   Once the spill ends, the dump is written;
+// - L11: a command of many steps, each shorter than the limit and together longer, is no stuck
+//   writer: the read it begins, each page of that read and each write attempt that ends move it;
+// - L12: a close whose probe is still at the dump once the probe's own bound has run out waits on for
+//   it, for what a writer that ended has left of its bound: the dump is whole when the close ends.
 //
 // The writer is held by the ledger's stall, read hold and write fault gates, which the test
 // releases; the probe reads a clock the test drives. No test waits for time to pass: where a wait
 // must outlast the reply limit, another caller's wait, which ends at that limit, is what passes it.
 
 use super::*;
+use crate::global::history::HistorySelection;
 use crate::global::sqlite::SqliteLedgerStore;
 use crate::global::storage::unique_lease_end;
+use crate::global::write_failure::WriteFailureState;
 use crate::global::{
     GlobalLedger, GlobalLedgerConfig, LedgerCapturePolicy, LedgerFailurePlan, LedgerFailureSink,
     LedgerTransactionWork, LedgerWritePolicy, LedgerWriterCommandKind, Sha256SecretFingerprinter,
@@ -76,16 +87,22 @@ const START_READS: [&str; 3] = [
     "a scheduling outcome",
     "the retention candidates",
 ];
-// L9: how long each of the flush's commits takes: one is below the stall limit, two are past it.
-const COMMIT_MS: u64 = 80_000;
-// L10: a capture queue of 100 records spills at the 75th in memory: 74 records and the finding that
-// it is busy, taken at the 60th.
+// L9, L11: how long each step takes, a commit, a wait or a page: one is below the stall limit, two
+// are past it.
+const STEP_MS: u64 = 80_000;
+// L9, L10, L12: a capture queue of 100 records spills at the 75th in memory: 74 records and the
+// finding that it is busy, taken at the 60th.
 const BUFFER_RECORDS: u64 = 100;
 const RECORDS_TO_A_SPILL: usize = 74;
-// L10: the close's bound, and how far each look at the writer's clock moves it once the spill holds
-// the writer.
+// L10, L12: the close's bound, and how far each look at the writer's clock moves it once the spill
+// holds the writer (L10) or the dump (L12).
 const CLOSE_BOUND: Duration = Duration::from_secs(5);
 const LOOK_MS: u64 = 500;
+// L11: the records of the history the read walks, one a page.
+const PAGES: usize = 3;
+// L12: the clock's time at which the spill ends: the close begins just past the stall limit, and its
+// first wait, the probe's own bound, is over by then.
+const SPILL_ENDS_MS: u64 = STALL_MS + 5_000 + 4 * LOOK_MS;
 // L5: two policy histories, one four times the other, in dispatch intents.
 const SMALL_HISTORY: u64 = 300;
 const LARGE_HISTORY: u64 = 1_200;
@@ -133,6 +150,22 @@ fn runtime_writer() -> RuntimeWriter {
     runtime_writer_with(std::convert::identity)
 }
 
+/// The failure plan of a writer of `root`, on the process's clock and without a sink.
+fn failure_plan(root: &TempDir) -> LedgerFailurePlan {
+    let epoch: OwnerEpoch = *identifiers()
+        .mint_owner_epoch()
+        .expect("owner epoch")
+        .transport();
+    LedgerFailurePlan::new(
+        LedgerWritePolicy::new(1, vec![0], STALL_MS, PROBE_MS, DUMP_MAX_BYTES)
+            .expect("write policy"),
+        &root.path().canonicalize().expect("state root"),
+        None,
+        epoch,
+        AT_MS,
+    )
+}
+
 /// [`runtime_writer`] with its plan as `configure` changes it.
 fn runtime_writer_with(
     configure: impl FnOnce(LedgerFailurePlan) -> LedgerFailurePlan,
@@ -143,25 +176,14 @@ fn runtime_writer_with(
     let (reading, moving) = (Arc::clone(&clock), Arc::clone(&step));
     let (stalled, stalls) = mpsc::channel();
     let (stopped, stops) = mpsc::channel();
-    let epoch: OwnerEpoch = *identifiers()
-        .mint_owner_epoch()
-        .expect("owner epoch")
-        .transport();
-    let plan = LedgerFailurePlan::new(
-        LedgerWritePolicy::new(1, vec![0], STALL_MS, PROBE_MS, DUMP_MAX_BYTES)
-            .expect("write policy"),
-        &root.path().canonicalize().expect("state root"),
-        None,
-        epoch,
-        AT_MS,
-    )
-    .with_sink(Arc::new(Reports {
-        stalls: Mutex::new(stalled),
-        stops: Mutex::new(stopped),
-    }) as Arc<dyn LedgerFailureSink>)
-    .with_clock(Arc::new(move || {
-        reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst)
-    }));
+    let plan = failure_plan(&root)
+        .with_sink(Arc::new(Reports {
+            stalls: Mutex::new(stalled),
+            stops: Mutex::new(stopped),
+        }) as Arc<dyn LedgerFailureSink>)
+        .with_clock(Arc::new(move || {
+            reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst)
+        }));
     let ledger = GlobalLedger::open_sqlite_candidate(
         GlobalLedgerConfig::new(root.path(), OWNER)
             .with_failure_plan(configure(plan))
@@ -179,17 +201,24 @@ fn runtime_writer_with(
     }
 }
 
-/// `told` is `ledger_write_failed` of a writer stuck in `stage`, after `attempts` attempts.
-fn assert_stuck_in(told: &Outcome, stage: LedgerLocation, attempts: u32) {
-    assert!(told.is(LedgerCode::LedgerWriteFailed), "{told:?}");
+/// `told` is what a writer stuck in `stage` is called: in a commit `ledger_write_failed` with its one
+/// attempt, whose category exits the process with 2; in anything else `ledger_writer_stuck`, with 1.
+fn assert_stuck_in(told: &Outcome, stage: LedgerLocation) {
+    let (code, attempts, exit_code) = if stage == LedgerLocation::CommitSqliteEvent {
+        (LedgerCode::LedgerWriteFailed, Some(1), 2)
+    } else {
+        (LedgerCode::LedgerWriterStuck, None, 1)
+    };
+    assert!(told.is(code), "{told:?}");
+    assert_eq!(told.category().exit_code(), exit_code, "{told:?}");
     assert_eq!(
-        told.value("stage"),
-        Some(&serde_json::json!(stage.as_str())),
+        told.value("attempts").and_then(Value::as_u64),
+        attempts,
         "{told:?}"
     );
     assert_eq!(
-        told.value("attempts"),
-        Some(&serde_json::json!(attempts)),
+        told.value("stage"),
+        Some(&serde_json::json!(stage.as_str())),
         "{told:?}"
     );
     assert_eq!(
@@ -430,7 +459,7 @@ fn i1227_l2_a_commit_stalled_past_the_probes_limit_ends_every_append_that_waits(
         let told = told
             .recv_timeout(GATE_WAIT)
             .expect("the probe says its verdict and stops the writer");
-        assert_stuck_in(&told, LedgerLocation::CommitSqliteEvent, 1);
+        assert_stuck_in(&told, LedgerLocation::CommitSqliteEvent);
     }
     writer
         .ledger
@@ -836,7 +865,7 @@ fn i1227_l8_a_writer_stuck_in_a_read_is_judged_as_one_stuck_in_a_commit() {
     assert!(error.is_fatal(), "{error:?}");
     let told = told.map(|told| told.expect("the verdict and the stop"));
     for told in &told {
-        assert_stuck_in(told, LedgerLocation::QueryEvents, 0);
+        assert_stuck_in(told, LedgerLocation::QueryEvents);
         assert_eq!(
             told.value("elapsed_ms"),
             Some(&serde_json::json!(STALL_MS + 1)),
@@ -850,6 +879,14 @@ fn i1227_l8_a_writer_stuck_in_a_read_is_judged_as_one_stuck_in_a_commit() {
         .map(|path| fs::read_to_string(path).expect("the dump"))
         .expect("the stop names the dump");
     assert!(dump.contains(&behind_id), "the dump holds the append");
+    let trailer = dump.lines().next_back().expect("the dump's last line");
+    assert!(
+        trailer.contains(&format!(
+            "\"reason_code\":\"{}\"",
+            LedgerCode::LedgerWriterStuck
+        )),
+        "the trailer names what sealed the dump: {trailer}"
+    );
     writer
         .ledger
         .close()
@@ -861,37 +898,76 @@ fn i1227_l9_a_flush_longer_than_the_limit_whose_commits_are_not_is_no_stuck_writ
     let writer = runtime_writer_with(|plan| {
         plan.with_capture_policy(LedgerCapturePolicy {
             flush_batch_records: 1,
+            buffer_records: BUFFER_RECORDS,
             ..LedgerCapturePolicy::default()
         })
     });
     let ledger = &writer.ledger;
-    // Three records captured while the writer is in a read: the next flush takes all three, each
-    // in a commit of its own.
+    let faults = LedgerWriteFaultGate::arm(writer.root.path()).expect("write fault gate");
+    faults.hold_spills();
+    // Four records captured while the writer is in a read: the next flush is to write all four, the
+    // first three each in a commit of its own.
     let hold = WriterReadHoldGate::arm(writer.root.path()).expect("read hold");
     let read = ledger
         .query_unawaited_for_test(EventQuery::default())
         .expect("a read queued");
     assert!(hold.wait_held(GATE_WAIT), "the writer is in the read");
-    for label in ["first", "second", "third"] {
+    for label in ["first", "second", "third", "fourth"] {
         ledger.append_deferred(event(label)).expect("accepted");
     }
-    let commits = [(); 3]
+    let fourth = ledger.queue.status().captured;
+    let [first, second, third] = [(); 3]
         .map(|()| WriterStallGate::arm(writer.root.path()).expect("the stall gate of one commit"));
     hold.release();
-    for commit in commits {
+    // The commit takes `STEP_MS`, and the probe looks at it every millisecond of a read's reply
+    // limit.
+    let held = |commit: &WriterStallGate| {
         assert!(commit.wait_held_commit(GATE_WAIT), "a commit is held");
-        writer.clock.fetch_add(COMMIT_MS, Ordering::SeqCst);
-        // The probe looks every millisecond of this read's reply limit.
+        writer.clock.fetch_add(STEP_MS, Ordering::SeqCst);
         ledger
             .latest_sequence()
             .expect_err("a read behind the flush ends at its limit");
-        commit.release();
+    };
+    held(&first);
+    first.release();
+    held(&second);
+    second.release();
+    held(&third);
+    // The fourth record goes to the spill, which is held: the flush will wait for it.
+    for _ in 0..RECORDS_TO_A_SPILL {
+        ledger.append_deferred(event("queued")).expect("accepted");
     }
+    assert!(
+        faults.wait_spill_reached(GATE_WAIT),
+        "the spill thread is held before its write"
+    );
+    third.release();
+    // Once the third record is finished its commit is over, and the same flush, begun three steps
+    // ago, is outside every write attempt: there the probe judges what the writer said of itself,
+    // for the whole of a read's reply limit.
+    ledger
+        .queue
+        .wait_done(fourth - 1)
+        .expect("the third record is written");
+    writer.clock.fetch_add(STEP_MS, Ordering::SeqCst);
+    ledger
+        .latest_sequence()
+        .expect_err("a read behind the flush ends at its limit");
+    let judged = writer.stalls.try_recv();
+    faults.release_spills();
+    assert!(
+        judged.is_err(),
+        "the flush moved with each commit: {judged:?}"
+    );
     let confirmed = ledger.confirm_deferred(GATE_WAIT).expect("the replies");
-    assert_eq!(confirmed.committed.len(), 3, "{confirmed:?}");
+    assert_eq!(
+        confirmed.committed.len(),
+        4 + RECORDS_TO_A_SPILL,
+        "{confirmed:?}"
+    );
     assert!(
         writer.stalls.try_recv().is_err() && writer.stops.try_recv().is_err(),
-        "the flush moved with each commit"
+        "nothing was judged"
     );
     drop(read);
     writer.ledger.close().expect("close");
@@ -916,7 +992,7 @@ fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_b
     let faults = LedgerWriteFaultGate::arm(root.path()).expect("write fault gate");
     faults.hold_spills();
     let commit = WriterStallGate::arm(root.path()).expect("writer stall gate");
-    let (committing, spilling, written, waited, end) = thread::scope(|scope| {
+    let (committing, spilling, written, waiting, end) = thread::scope(|scope| {
         let ledger = &ledger;
         let first = scope.spawn(move || ledger.append(event("in the held commit")));
         let committing = commit.wait_held_commit(GATE_WAIT);
@@ -930,19 +1006,33 @@ fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_b
         });
         commit.release();
         let written = first.join().expect("the first append's thread").is_ok();
-        // The writer goes on to the wait for the spill, and a read behind it waits out its reply
-        // limit. From then on only the probe looks at the clock, and each look moves it.
-        let waited = ledger.latest_sequence().err().map(|error| error.code());
+        // The writer goes on to the wait for the spill, and says so. From then on only the probe
+        // looks at the clock, and each look moves it.
+        let waiting = wait_until(|| {
+            ledger
+                .writer_work
+                .at(0)
+                .is_some_and(|(stage, _)| stage == LedgerLocation::LedgerSpillRecords.location())
+        });
         step.store(LOOK_MS, Ordering::SeqCst);
         let end = ends.recv_timeout(GATE_WAIT);
         if end.is_err() {
             // A broken run: the append's thread ends with the spill.
             faults.release_spills();
         }
-        (committing, spilling, written, waited, end)
+        (committing, spilling, written, waiting, end)
     });
     let stall = stalls.recv_timeout(GATE_WAIT);
     let stopped_before_the_spill = stops.try_recv().is_ok();
+    // The seal ends the writer's wait, and the sealed writer ends by itself: the close finds only
+    // the probe, whose dump waits for the spill, and the deferred appends without the replies that
+    // come with that dump.
+    let ended = wait_until(|| {
+        ledger
+            .writer
+            .as_ref()
+            .is_some_and(|writer| writer.is_finished())
+    });
     let (closed_sender, closed) = mpsc::channel();
     thread::spawn(move || {
         let _ = closed_sender.send(ledger.close());
@@ -954,7 +1044,8 @@ fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_b
     assert!(committing, "the first append is held in its commit");
     assert!(spilling, "the spill thread is held before its write");
     assert!(written, "the held commit commits once it is released");
-    assert_eq!(waited, Some(LedgerCode::WriterResponseTimeout.as_str()));
+    assert!(waiting, "the writer waits for the spill");
+    assert!(ended, "the sealed writer ends");
     let error = end
         .expect("the append ends once the probe judged the wait stuck")
         .expect_err("the append is not written");
@@ -962,7 +1053,6 @@ fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_b
     assert_stuck_in(
         &stall.expect("the verdict is said before the dump"),
         LedgerLocation::LedgerSpillRecords,
-        0,
     );
     assert!(
         !stopped_before_the_spill,
@@ -970,7 +1060,8 @@ fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_b
     );
     let error = closed
         .expect("the close ends while the spill is still held")
-        .expect_err("the writer is left behind");
+        .expect_err("the probe is left behind");
+    // Both are true, and what was left behind comes first; the missing replies are its detail.
     assert_eq!(
         error.code(),
         LedgerCode::LedgerCloseTimeout.as_str(),
@@ -980,14 +1071,165 @@ fn i1227_l10_a_writer_stuck_behind_a_spill_is_judged_and_the_close_ends_at_its_b
         error
             .outcome_values()
             .and_then(|outcome| outcome.value("stage")),
-        Some(&serde_json::json!(
-            LedgerLocation::LedgerSpillRecords.as_str()
-        )),
+        Some(&serde_json::json!(LedgerLocation::WriteLedgerDump.as_str())),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .detail()
+            .is_some_and(|detail| detail.contains(LedgerCode::DeferredAppendUnconfirmed.as_str())),
         "{error:?}"
     );
     assert_stuck_in(
         &stop.expect("the dump is written once the spill ends"),
         LedgerLocation::LedgerSpillRecords,
-        0,
+    );
+}
+
+#[test]
+fn i1227_l11_a_command_of_many_steps_is_stuck_only_when_one_of_them_is() {
+    let root = TempDir::new().expect("candidate root");
+    let mut store = store(&root);
+    let ids = identifiers();
+    for index in 0..PAGES {
+        store
+            .append(other_intent(&ids, &format!("decision:page-{index}")))
+            .expect("a record of the history");
+    }
+    // The writer's store as the running Runtime's: it says what moved, and a page is one record.
+    // No probe runs; the test asks what it would find.
+    let clock = Arc::new(AtomicU64::new(0));
+    let reading = Arc::clone(&clock);
+    let state = WriteFailureState::new(
+        failure_plan(&root).with_clock(Arc::new(move || reading.load(Ordering::SeqCst))),
+    );
+    store.write_failure = Some(Arc::clone(&state));
+    store.history_page_rows = 1;
+    // The command in the writer's hand began at 0.
+    let stuck = || {
+        state
+            .seal_if_stalled(Some((LedgerLocation::QueryEvents.location(), 0)))
+            .is_some()
+    };
+
+    clock.store(STALL_MS + 1, Ordering::SeqCst);
+    let query = EventQuery::default();
+    let read = store
+        .history()
+        .select_where(&HistorySelection::of(&query), |_| {
+            assert!(!stuck(), "the read, or its next page, began just now");
+            clock.fetch_add(STEP_MS, Ordering::SeqCst);
+            true
+        })
+        .expect("the whole history");
+    assert!(read.len() >= PAGES, "the read has {PAGES} pages at least");
+
+    for attempt in 1..=3 {
+        state
+            .begin_attempt(attempt)
+            .expect("the writer is not sealed");
+        clock.fetch_add(STEP_MS, Ordering::SeqCst);
+        assert!(!state.end_attempt(), "nothing sealed the writer");
+        assert!(!stuck(), "a write attempt ended just now");
+    }
+
+    clock.fetch_add(STALL_MS, Ordering::SeqCst);
+    assert!(!stuck(), "nothing is judged at the limit");
+    clock.fetch_add(1, Ordering::SeqCst);
+    assert!(stuck(), "past it, the step after the last attempt is");
+    store.write_failure = None;
+    store.close().expect("close the store");
+}
+
+#[test]
+fn i1227_l12_a_close_gives_a_slow_dump_what_the_writer_left_of_its_bound() {
+    // The spill, which the dump waits for, ends at `SPILL_ENDS_MS` of the writer's clock; each look
+    // at the clock moves it until then, and none after.
+    let clock = Arc::new(AtomicU64::new(0));
+    let step = Arc::new(AtomicU64::new(0));
+    let (reading, moving) = (Arc::clone(&clock), Arc::clone(&step));
+    let mut armed = None;
+    let RuntimeWriter {
+        ledger,
+        stalls,
+        stops,
+        root,
+        ..
+    } = runtime_writer_with(|plan| {
+        let state_root = plan.dump_path().parent().expect("the state root");
+        let faults = Arc::new(LedgerWriteFaultGate::arm(state_root).expect("write fault gate"));
+        faults.hold_spills();
+        armed = Some(Arc::clone(&faults));
+        plan.with_capture_policy(LedgerCapturePolicy {
+            buffer_records: BUFFER_RECORDS,
+            ..LedgerCapturePolicy::default()
+        })
+        .with_close_timeout(CLOSE_BOUND)
+        .with_clock(Arc::new(move || {
+            let now = reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst);
+            if now >= SPILL_ENDS_MS {
+                moving.store(0, Ordering::SeqCst);
+                faults.release_spills();
+            }
+            now
+        }))
+    });
+    let faults = armed.expect("the write fault gate");
+    // The writer is stuck in a read while the spill is held, and the probe judges it.
+    let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
+    let read = ledger
+        .query_unawaited_for_test(EventQuery::default())
+        .expect("a read queued");
+    let held = hold.wait_held(GATE_WAIT);
+    for _ in 0..RECORDS_TO_A_SPILL {
+        ledger.append_deferred(event("queued")).expect("accepted");
+    }
+    let spilling = faults.wait_spill_reached(GATE_WAIT);
+    clock.store(STALL_MS + 1, Ordering::SeqCst);
+    let stall = stalls.recv_timeout(GATE_WAIT);
+    // The read ends after all, and the sealed writer with it: from then on only the close looks at
+    // the clock.
+    hold.release();
+    let ended = wait_until(|| {
+        ledger
+            .writer
+            .as_ref()
+            .is_some_and(|writer| writer.is_finished())
+    });
+    drop(read);
+    let stopped_before_the_close = stops.try_recv().is_ok();
+    step.store(LOOK_MS, Ordering::SeqCst);
+    let (closed_sender, closed) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = closed_sender.send(ledger.close());
+    });
+    let closed = closed.recv_timeout(GATE_WAIT);
+    let stop = stops.try_recv();
+    // A broken run: the threads left behind end with the spill.
+    faults.release_spills();
+
+    assert!(held, "the writer is held in the read");
+    assert!(spilling, "the spill thread is held before its write");
+    assert!(ended, "the sealed writer ends once its read does");
+    assert_stuck_in(
+        &stall.expect("the probe judges the writer"),
+        LedgerLocation::QueryEvents,
+    );
+    assert!(!stopped_before_the_close, "the dump waits for the spill");
+    closed
+        .expect("the close ends")
+        .expect_err("the stuck writer ended with its failure");
+    let stop = stop.expect("the dump was written before the close ended");
+    assert_stuck_in(&stop, LedgerLocation::QueryEvents);
+    let dump = stop
+        .value("path")
+        .and_then(Value::as_str)
+        .map(|path| fs::read_to_string(path).expect("the dump"))
+        .expect("the stop names the dump");
+    assert!(
+        dump.lines()
+            .next_back()
+            .is_some_and(|line| line.contains("\"trailer\"")),
+        "the dump is whole"
     );
 }

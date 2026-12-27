@@ -852,7 +852,8 @@ impl GlobalLedgerError {
     /// #411 A51 (R4): `ledger_close_timeout`. The close waited `timeout` on the writer's clock
     /// for the writer to answer its `Shutdown` and end; the writer was still in `work` (the
     /// operation of the command in progress and how long it had run). Terminal: the writer is
-    /// left behind, and the Runtime's close ends with it.
+    /// left behind, and the Runtime's close ends with it. Incident 12-27: or for the probe at its
+    /// dump, `work` then.
     fn close_timed_out(timeout: Duration, work: Option<(Location, u64)>) -> Self {
         let mut outcome =
             actingcommand_contract::outcome::Outcome::new(LedgerCode::LedgerCloseTimeout)
@@ -3674,11 +3675,23 @@ impl GlobalLedger {
         // Workflow #383 AO-2 (§8.2): from here the close record is the epoch's last record; the
         // segment edges the close drain crosses are not reported after it.
         self.queue.begin_close();
-        let probe = self
-            .probe
-            .take()
-            .map_or(Ok(()), |probe| self.finish_probe(probe));
+        // Incident 12-27: a probe that found the writer stuck is writing the dump. One not done
+        // within the close bound is left, and looked at again once the writer was waited for.
+        let probe = self.probe.take().map(|probe| {
+            probe.stop();
+            let late_from_ms = self
+                .await_probe(&probe, (self.clock)())
+                .is_err()
+                .then(|| (self.clock)());
+            (probe, late_from_ms)
+        });
         let writer = self.shutdown_writer();
+        let probe = probe.map_or(Ok(()), |(probe, late_from_ms)| {
+            if let Some(late_from_ms) = late_from_ms {
+                self.await_probe(&probe, late_from_ms)?;
+            }
+            probe.finish()
+        });
         // Workflow #468 S2a: a fill still waiting for the writer's shared connection once the
         // bound is spent (a writer whose commit did not end) is left behind; once it has the
         // connection it sees the stop and writes nothing.
@@ -3689,13 +3702,14 @@ impl GlobalLedger {
         // the queue lets go of the writer's queue and wakes any waiter of the barrier. Incident
         // 12-27: a close that left the probe or the writer behind leaves the spill thread too: a
         // spill that does not end can be what holds them.
-        let left_behind = [&probe, &writer].into_iter().any(|ended| {
+        let left_behind = |ended: &GlobalLedgerResult<()>| {
             ended
                 .as_ref()
                 .is_err_and(|error| error.code == LedgerCode::LedgerCloseTimeout.as_str())
-        });
+        };
+        let (writer_left, probe_left) = (left_behind(&writer), left_behind(&probe));
         let spill = match self.spill.take() {
-            Some(spill) if left_behind => {
+            Some(spill) if writer_left || probe_left => {
                 spill.leave();
                 Ok(())
             }
@@ -3704,23 +3718,38 @@ impl GlobalLedger {
         };
         self.queue.disconnect();
         self.queue.close();
-        writer.and(probe).and(spill).and(scrub)
+        // What was left behind comes first, as in `shutdown_writer`: the rest follows from it. The
+        // replies of the deferred appends, say, come only once the dump is done, so a writer that
+        // ended before it ends the close as unconfirmed; the timeout names that in its detail.
+        let ended = if probe_left && !writer_left {
+            probe.map_err(|left| left.with_close_result(writer))
+        } else {
+            writer.and(probe)
+        };
+        ended.and(spill).and(scrub)
     }
 
-    /// Incident 12-27 (`contracts/ledger-observer.md` §8.2): the probe is told to look no more and
-    /// its end is awaited at most the close bound: one that found the writer stuck writes the dump,
-    /// and what holds the writer (a spill, the disk) can hold the dump too. It is then left behind,
-    /// as a writer is, and the close ends with `ledger_close_timeout`.
-    fn finish_probe(&self, probe: WriteProbe) -> GlobalLedgerResult<()> {
-        probe.stop();
-        self.await_writer((self.clock)(), |wait| {
-            if probe.thread.is_finished() {
-                return Some(());
-            }
-            thread::sleep(wait);
-            None
-        })?;
-        probe.finish()
+    /// Incident 12-27 (`contracts/ledger-observer.md` §8.2): the end of a probe told to look no more
+    /// is awaited at most the close bound from `started_ms`: one that found the writer stuck writes
+    /// the dump, and what holds the writer (a spill, the disk) can hold the dump too. The close
+    /// waits for it before the writer, and again for what the writer left of the same bound: a
+    /// writer that went on after all ends at once, and the process must not end over a slow dump
+    /// while there is time left. A probe still not done is left behind, as a writer is, and the
+    /// close ends with `ledger_close_timeout` naming the dump: a probe told to look no more is at
+    /// nothing else.
+    fn await_probe(&self, probe: &WriteProbe, started_ms: u64) -> GlobalLedgerResult<()> {
+        let dump = LedgerLocation::WriteLedgerDump.location();
+        self.await_close(
+            started_ms,
+            |now_ms| Some((dump, now_ms.saturating_sub(started_ms))),
+            |wait| {
+                if probe.thread.is_finished() {
+                    return Some(());
+                }
+                thread::sleep(wait);
+                None
+            },
+        )
     }
 
     fn shutdown_writer(&mut self) -> GlobalLedgerResult<()> {
@@ -3823,13 +3852,23 @@ impl GlobalLedger {
         Some(bound.saturating_sub(Duration::from_millis(spent)))
     }
 
-    /// #411 A51 (R4): polls `ready` every `CLOSE_POLL` until it answers, without a bound when
-    /// the ledger has no close bound; with one, at most the bound on the writer's clock from
-    /// `started_ms`, after which the close is `ledger_close_timeout` naming what the writer is
-    /// doing.
+    /// #411 A51 (R4): [`Self::await_close`] on the writer, naming what it is doing.
     fn await_writer<T>(
         &self,
         started_ms: u64,
+        ready: impl FnMut(Duration) -> Option<T>,
+    ) -> GlobalLedgerResult<T> {
+        self.await_close(started_ms, |now_ms| self.writer_work.at(now_ms), ready)
+    }
+
+    /// #411 A51 (R4): polls `ready` every `CLOSE_POLL` until it answers, without a bound when
+    /// the ledger has no close bound; with one, at most the bound on the writer's clock from
+    /// `started_ms`, after which the close is `ledger_close_timeout` naming what holds it
+    /// (`held_in`, asked with the clock's time: the operation and how long it has taken).
+    fn await_close<T>(
+        &self,
+        started_ms: u64,
+        held_in: impl Fn(u64) -> Option<(Location, u64)>,
         mut ready: impl FnMut(Duration) -> Option<T>,
     ) -> GlobalLedgerResult<T> {
         loop {
@@ -3840,10 +3879,7 @@ impl GlobalLedger {
                 let now_ms = (self.clock)();
                 let bound_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
                 if now_ms.saturating_sub(started_ms) >= bound_ms {
-                    return Err(GlobalLedgerError::close_timed_out(
-                        timeout,
-                        self.writer_work.at(now_ms),
-                    ));
+                    return Err(GlobalLedgerError::close_timed_out(timeout, held_in(now_ms)));
                 }
             }
         }

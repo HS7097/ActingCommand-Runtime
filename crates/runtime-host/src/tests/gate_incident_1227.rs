@@ -382,21 +382,18 @@ fn assert_append_failed(error: &RuntimeHostError, code: LedgerCode) {
     );
 }
 
-/// `told` is `ledger_write_failed` of a writer stuck in what `stage` names, no write: the ledger's
-/// own gate (`i1227_l8`) names the read, which here may be any of the Runtime's.
+/// `told` is `ledger_writer_stuck` of a writer stuck in what `stage` names, no write: the ledger's
+/// own gate (`i1227_l8`) names the read, which here may be any of the Runtime's. actingd exits by its
+/// category, with 1.
 fn assert_stuck_in_a_read(told: &Outcome) {
-    assert!(told.is(LedgerCode::LedgerWriteFailed), "{told:?}");
+    assert!(told.is(LedgerCode::LedgerWriterStuck), "{told:?}");
+    assert_eq!(told.category().exit_code(), 1, "{told:?}");
     let stage = told
         .value("stage")
         .unwrap_or_else(|| panic!("the verdict names what the writer is in: {told:?}"));
     assert_ne!(
         stage,
         &serde_json::json!(LedgerLocation::CommitSqliteEvent.as_str()),
-        "{told:?}"
-    );
-    assert_eq!(
-        told.value("attempts"),
-        Some(&serde_json::json!(0)),
         "{told:?}"
     );
     assert_eq!(

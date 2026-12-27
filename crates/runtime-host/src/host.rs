@@ -1474,8 +1474,8 @@ impl RuntimeHostConfig {
     }
 
     /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1, §9.2 step 4): where the ledger
-    /// reports a retried write (`ledger_write_retried`) and the fatal stop after its dump
-    /// (`ledger_write_failed`, `ledger_dump_failed`).
+    /// reports a retried write (`ledger_write_retried`) and the stop after its dump
+    /// (`ledger_write_failed`, `ledger_dump_failed`; `ledger_writer_stuck`, no fatal one, §8.2).
     pub fn with_ledger_failure_sink(
         mut self,
         sink: Arc<dyn actingcommand_ledger::LedgerFailureSink>,

@@ -114,12 +114,15 @@ pub trait LedgerFailureSink: Send + Sync {
     /// `ledger_write_retried`: a write failed, was read back and tried again, and committed.
     fn write_retried(&self, outcome: &Outcome);
     /// Incident 12-27 (§9.1): the probe found the writer stuck and seals it: `outcome` is
-    /// `ledger_write_failed` with what the writer was in (`stage`), for how long (`elapsed_ms`) and
-    /// the limit (`timeout_ms`). Said before the dump is written, which can wait for what holds the
-    /// writer; `stop` follows once the dump is there, or could not be.
+    /// `ledger_write_failed` (stuck in a write attempt) or `ledger_writer_stuck` (in anything else)
+    /// with what the writer was in (`stage`), for how long (`elapsed_ms`) and the limit
+    /// (`timeout_ms`). Said before the dump is written, which can wait for what holds the writer;
+    /// `stop` follows once the dump is there, or could not be.
     fn stalled(&self, outcome: &Outcome);
     /// The writer wrote its dump, or could not, and the Runtime must stop now: `outcome` is
-    /// `ledger_write_failed` (with the dump's `path`) or `ledger_dump_failed`.
+    /// `ledger_write_failed` or `ledger_writer_stuck` (with the dump's `path`), or
+    /// `ledger_dump_failed`. The process exits by its category, which the watchdog reads too: only
+    /// `ledger_writer_stuck` is no fatal one, so only after it is a restart considered (§8.2).
     fn stop(&self, outcome: &Outcome);
 }
 
@@ -471,9 +474,16 @@ impl WriteStop {
         }
     }
 
-    /// `ledger_write_failed` with this stop's values, and the dump's `path` once it is written.
-    fn write_failed(&self, path: Option<&Path>) -> Outcome {
-        let mut outcome = Outcome::new(LedgerCode::LedgerWriteFailed).attempts(self.attempts);
+    /// This stop as its outcome, with the dump's `path` once it is written. Incident 12-27 (§8.2):
+    /// a writer stuck while no attempt was in progress is `ledger_writer_stuck`, an error: no write
+    /// failed, and a restart most often clears it. Every other stop is `ledger_write_failed`, fatal:
+    /// the ledger could not be written, and a person sees to the disk or the file first.
+    fn outcome(&self, path: Option<&Path>) -> Outcome {
+        let mut outcome = if self.stuck.is_some() && self.attempts == 0 {
+            Outcome::new(LedgerCode::LedgerWriterStuck)
+        } else {
+            Outcome::new(LedgerCode::LedgerWriteFailed).attempts(self.attempts)
+        };
         if let Some(kind) = self.io_kind {
             outcome = outcome.io_kind(kind);
         }
@@ -610,8 +620,8 @@ impl WriteFailureState {
 
     /// Incident 12-27 (§9.1): the writer's work in hand moved. The writer says so itself at each
     /// step of a command or a flush: an attempt that ended (`end_attempt`), a read of its history
-    /// it begins (`EventStore::history`). A command of many steps is stuck only when one of them
-    /// is.
+    /// it begins (`EventStore::history`), each page of that read before the next
+    /// (`WriterHistory::select_where`). A command of many steps is stuck only when one of them is.
     pub(crate) fn moved(&self) {
         let now = (self.plan.clock)();
         self.watch().moved_ms = now;
@@ -681,8 +691,8 @@ impl WriteFailureState {
     /// `flush_attempt_stall_ms` ago, with the record in flight and the stop to report. Incident
     /// 12-27: with no attempt in progress, `in_hand`, what the writer has in hand and when it
     /// began, is judged by the same limit from then or from when it last moved, the later; its
-    /// stop has 0 attempts. An attempt is judged by its own start alone, as before: a commit is
-    /// one thing, slow or stuck.
+    /// stop has 0 attempts, which is what makes it `ledger_writer_stuck` (`WriteStop::outcome`). An
+    /// attempt is judged by its own start alone, as before: a commit is one thing, slow or stuck.
     pub(crate) fn seal_if_stalled(
         &self,
         in_hand: Option<(Location, u64)>,
@@ -724,7 +734,7 @@ impl WriteFailureState {
     /// Incident 12-27: the probe's verdict, before the dump (`LedgerFailureSink::stalled`).
     pub(crate) fn report_stalled(&self, stop: &WriteStop) {
         if let Some(sink) = &self.plan.sink {
-            sink.stalled(&stop.write_failed(None));
+            sink.stalled(&stop.outcome(None));
         }
     }
 
@@ -755,7 +765,9 @@ impl WriteFailureState {
         stop: &WriteStop,
     ) {
         records.sort_by_key(|record| record.capture_seq.unwrap_or(fatal_seq));
-        let fatal = fatal_record(stop.write_failed(None));
+        let sealed_by = stop.outcome(None);
+        let reason_code = sealed_by.code().clone();
+        let fatal = fatal_record(sealed_by);
         if let Ok(draft) = &fatal {
             records.push(HeldRecord::captured(
                 fatal_seq,
@@ -768,15 +780,12 @@ impl WriteFailureState {
         }
         .and_then(|mut file| {
             if file.append_fitting(&records, self.plan.policy.dump_max_bytes)? {
-                file.seal(
-                    CodeStr::from(LedgerCode::LedgerWriteFailed.code()),
-                    self.plan.policy.dump_max_bytes,
-                )?;
+                file.seal(reason_code, self.plan.policy.dump_max_bytes)?;
             }
             Ok(file.path)
         });
         let mut outcome = match written {
-            Ok(path) => stop.write_failed(Some(&path)),
+            Ok(path) => stop.outcome(Some(&path)),
             Err(failure) => {
                 let mut outcome = Outcome::new(LedgerCode::LedgerDumpFailed).paths(
                     [
@@ -789,7 +798,7 @@ impl WriteFailureState {
                 if let DumpFailure::Io(operation, kind) = failure {
                     outcome = outcome.io_kind(kind).io_op(operation);
                 }
-                outcome.caused_by(stop.write_failed(None))
+                outcome.caused_by(stop.outcome(None))
             }
         };
         // The ledger's own record could not be drafted (it has a fixed, neutral shape): the

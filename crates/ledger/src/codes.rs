@@ -168,6 +168,11 @@ actingcommand_contract::outcome_codes! {
         LedgerViewSchemaMismatch => "ledger_view_schema_mismatch": error / none,
         LedgerWriteFailed => "ledger_write_failed": fatal / none,
         LedgerWriteRetried => "ledger_write_retried": warning / none,
+        /// Error (incident 12-27, `contracts/ledger-observer.md` §8.2). The writer was stuck in
+        /// something that is no write attempt (`stage`, a read or a wait, not moved for
+        /// `elapsed_ms`, past `timeout_ms`): it is sealed and dumped as a stuck write is, but no
+        /// write failed, and a restart most often clears it, so the watchdog considers one.
+        LedgerWriterStuck => "ledger_writer_stuck": error / none,
         MalformedOwnerMetadata => "malformed_owner_metadata": error / none,
         MigrationBindingMismatch => "migration_binding_mismatch": error / none,
         MigrationCanonicalMismatch => "migration_canonical_mismatch": error / none,

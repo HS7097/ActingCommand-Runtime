@@ -21,12 +21,13 @@ semantic core, query, projection and subscription behavior.
 - **Append failure** (replaces "The writer terminates on a fatal append/settlement error"; AO-1):
   a write failure is retried at once with the same batch and event ids, after reading the
   database head and the batch's event ids back (an id already present counts as written); the
-  store stays usable after a failed write; exhausted retries, a stalled attempt or (since
-  0.12.193) a writer stuck in anything else (`flush_attempt_stall_ms`) write every unflushed
-  record to the dump file and stop the process as `ledger_write_failed` (fatal); the next start
-  imports the dump before any new record and deletes it. A refused record (sanitizing, validation) is `ledger_record_rejected` with a gap
-  record and no retry. An integrity or format failure stays fatal without retry. See
-  [ledger-observer.md §9](ledger-observer.md#9-write-failure-retry-dump-fatal-ao-1). Built by
+  store stays usable after a failed write; exhausted retries or a stalled attempt
+  (`flush_attempt_stall_ms`) write every unflushed record to the dump file and stop the process as
+  `ledger_write_failed` (fatal), and so does, since 0.12.193, a writer stuck in anything else, as
+  `ledger_writer_stuck` (an error, after which the watchdog considers a start); the next start
+  imports the dump before any new record and deletes it. A refused record (sanitizing, validation)
+  is `ledger_record_rejected` with a gap record and no retry. An integrity or format failure stays
+  fatal without retry. See [ledger-observer.md §9](ledger-observer.md#9-write-failure-retry-dump-fatal-ao-1). Built by
   AO-1 for the running Runtime's writer (opened with a failure plan), except the refused
   record's gap (AO-2).
 - **One queue, categories, batch sync** (replaces "Durability classes"; AO-2): one capture queue
@@ -371,9 +372,11 @@ refuses the later appends (Workflow #383 AO-1).
 
 Writer shutdown confirms deferred appends first, with the writer reply wait as its
 budget. A failed reply fails the close with that error; a reply still pending is the
-fatal `deferred_append_unconfirmed`, never a silent drop. The event id returned at
-acceptance exists before commit: nothing may link to it, or treat the fact as
-persisted, until a confirmation reports it committed. The device diagnostic close
+fatal `deferred_append_unconfirmed`, never a silent drop. A close that also leaves the
+writer or the dump behind ends with `ledger_close_timeout` first and names the other in
+its developer text ([ledger-observer.md §8.2](ledger-observer.md#82-shutdown)). The event
+id returned at acceptance exists before commit: nothing may link to it, or treat the fact
+as persisted, until a confirmation reports it committed. The device diagnostic close
 summary is the first deferred producer and is durable; a deferred append takes the
 same durability class as `append`. `append` and `append_transaction`,
 subscriptions, the critical path and the writer exit rules are unchanged.

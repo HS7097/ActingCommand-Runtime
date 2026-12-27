@@ -130,6 +130,19 @@ fn idle_writer_health_reports_exit_without_business_commands() {
     );
 }
 
+/// Waits for `ready`, for what has no barrier of its own (a thread's return, what the writer says it
+/// is in); whether it came. `BARRIER_WAIT` only ends a broken run.
+fn wait_until(ready: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + BARRIER_WAIT;
+    while !ready() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::yield_now();
+    }
+    true
+}
+
 fn identifiers() -> IdentifierIssuer {
     IdentifierIssuer::new().expect("identifier issuer")
 }

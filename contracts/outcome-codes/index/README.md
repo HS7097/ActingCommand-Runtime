@@ -21,9 +21,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4112 |
+| active | 4113 |
 | retired | 168 |
-| all | 4280 |
+| all | 4281 |
 
 ## Active codes by category
 
@@ -32,19 +32,19 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | success | 127 |
 | info | 276 |
 | warning | 260 |
-| error | 3378 |
+| error | 3379 |
 | fatal | 71 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4062 |
+| `common_causes` and `handling` both written | 4063 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 50 |
-| `settled` | 3993 |
-| `pending` | 119 |
-| all active codes | 4112 |
+| `settled` | 3992 |
+| `pending` | 121 |
+| all active codes | 4113 |
 
 ## By owner
 
@@ -62,7 +62,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 220 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 36 |
-| [ledger](ledger.md) | 294 | 293 | 290 | 282 |
+| [ledger](ledger.md) | 295 | 294 | 291 | 281 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 40 | 40 |
@@ -79,4 +79,4 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4280 | 4112 | 4062 | 3993 |
+| all | 4281 | 4113 | 4063 | 3992 |
