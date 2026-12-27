@@ -17,7 +17,8 @@
 //   files are in place before the apply, the other application is not touched; then the last one;
 // - `hot5_t4_a_swap_that_fails_leaves_both_files_as_before`: the binding file's swap, the second, fails
 //   halfway, and is refused for another hand's change: the configuration is the one from before again,
-//   the binding file too, or that hand's; `undo`, and `op resume`, end it with nothing held;
+//   the binding file too, or that hand's; `undo`, and `op resume`, end it with nothing held; stopped
+//   between the two swaps, `undo` puts both back and `op resume` goes on to the end;
 // - `hot5_t5_a_refused_removal_puts_the_binding_row_back_first`: stopped between the two put-backs, the
 //   row is back and the entry not yet; `op resume` puts it back too; a binding file another hand
 //   replaced meanwhile leaves both files, named;
@@ -744,6 +745,47 @@ fn hot5_t4_a_swap_that_fails_leaves_both_files_as_before() {
         }
         assert_eq!(both_files(&root), files, "{label}");
         assert_eq!(host.runtime.pause_of(SECOND), None, "{label}");
+        assert!(!unfinished(&root), "{label}");
+        assert_eq!(restarts(&host), 0, "{label}");
+    }
+
+    // Stopped between the two swaps, as if the process had died: only the configuration is new. `undo`
+    // puts it back; `op resume` swaps the binding file in too and applies both.
+    for undo in [true, false] {
+        let label = if undo {
+            "stopped-undo"
+        } else {
+            "stopped-resume"
+        };
+        let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
+        let root = phone_root(temp.path(), label, &host);
+        judge(&host, &root);
+        joined(&host, &root, FIRST);
+        joined(&host, &root, SECOND);
+        let old = both_files(&root);
+        let before = journals(&root);
+        host.crash_after.set(Some(CONFIG_SWAP));
+        let (line, exit) = remove(&host, &root, SECOND);
+        assert_ne!(exit, 0, "{label}: {line}");
+        assert!(
+            !entries_of(&config_of(&root)).contains_key(SECOND),
+            "{label}"
+        );
+        assert_eq!(bound(&root), [FIRST, SECOND], "{label}");
+        let (id, _) = the_operation(&root, &before);
+        let word = if undo { "undo" } else { "op resume" };
+        let (ended, exit) = rescue_line(&host, &root, word, json!({"op": id}));
+        assert_eq!(exit, 0, "{label}: {ended}");
+        if undo {
+            assert_eq!(both_files(&root), old, "{label}");
+            assert_eq!(host.runtime.pause_of(SECOND), None, "{label}");
+        } else {
+            assert!(
+                !entries_of(&config_of(&root)).contains_key(SECOND),
+                "{label}"
+            );
+            assert_eq!(bound(&root), [FIRST], "{label}");
+        }
         assert!(!unfinished(&root), "{label}");
         assert_eq!(restarts(&host), 0, "{label}");
     }
