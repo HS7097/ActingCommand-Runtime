@@ -209,8 +209,9 @@ the owner of a start that stopped before its start record is told: its first rec
 capacity sample. Such an owner is retained by the opens after it until neither of the two
 latest owners is it or wrote its closes, as any owner is, and costs them nothing more; until
 0.12.192 each of those opens read every owner record. When neither shows it (records of an
-owner a later start imported from a dump after another start's), the open reads every owner
-record, and actingd prints
+owner a later start imported from a dump after another start's, or a first record without a
+capture number), or no owner record follows the start before the latest one, the open reads
+every owner record, and actingd prints
 `actingd ledger_open owner_read=full reason=owner_in_no_start_epoch`
 (`LedgerOpenTiming::owner_read_full`). When a ledger dump an earlier run left is at the
 dump path or the fallback path, the open imports it after this read and its owner may
@@ -220,7 +221,13 @@ write, so this costs one full read on those starts. The read of every owner reco
 held to `ledger_observer.open_timeout_ms` (since 0.12.193): its work grows with the history,
 so a fixed deadline would in time refuse every start that needs it. It ends with the
 history, and the open's later reads have the time that was left before it; the open's phases
-and `ledger_open_slow` still report how long it took. An open with fewer than two starts
+and `ledger_open_slow` still report how long it took. The two lines above come once the
+ledger is open; the read itself says how it goes, so that a long one is told from a start
+that stands still. As it starts, and then when 30 s passed since the last line, looked at
+after each page, actingd prints
+`actingd ledger_open owner_read=full reason=<reason> state=started head_sequence=<head>` and
+`actingd ledger_open owner_read=full reason=<reason> state=reading through_sequence=<…> head_sequence=<head>`.
+An open with fewer than two starts
 reads every owner record, within the deadline. Nothing is written: an older build opens the
 same root unchanged.
 

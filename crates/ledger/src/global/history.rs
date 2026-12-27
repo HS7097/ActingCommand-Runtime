@@ -411,15 +411,17 @@ impl<B: DurableStorage> WriterHistory<'_, B> {
         &self,
         selection: &HistorySelection<'_>,
     ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
-        self.select_where(selection, |_| true)
+        self.select_where(selection, |_| true, |_| {})
     }
 
     /// LN-7 (#422): the records `selection` selects that `keep` keeps, committed or staged, in
-    /// ledger order; the others are held only while their page is read.
+    /// ledger order; the others are held only while their page is read. `going_on` hears the last
+    /// sequence of each full page once it is read (#422 LN-7c O).
     pub(super) fn select_where(
         &self,
         selection: &HistorySelection<'_>,
         keep: impl Fn(&PersistedEvent) -> bool,
+        mut going_on: impl FnMut(u64),
     ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
         let head = self.backend.head();
         let through = selection.query.to_sequence.map_or(head, |to| to.min(head));
@@ -448,6 +450,7 @@ impl<B: DurableStorage> WriterHistory<'_, B> {
             if !full {
                 break;
             }
+            going_on(after);
         }
         events.extend(
             self.staged

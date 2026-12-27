@@ -174,6 +174,39 @@ impl OwnerReadFull {
     }
 }
 
+/// What the writer open says while it reads every owner record of the history, which no deadline
+/// holds (`contracts/ledger-store.md`, "Open, ownership and append durability"): once as the read
+/// starts and again as it goes on. actingd prints each at once as one line, `actingd ledger_open `
+/// and [`Self::line`]; its line of the reason alone ([`OwnerReadFull`]) follows once the ledger is
+/// open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerOwnerReadLine {
+    pub reason: OwnerReadFull,
+    /// The sequence the read has come to; `None` as it starts.
+    pub through: Option<u64>,
+    /// The head it reads to.
+    pub head: u64,
+}
+
+impl LedgerOwnerReadLine {
+    /// The line's `key=value` tokens: `owner_read=full reason=<reason> state=started
+    /// head_sequence=<head>`, then `owner_read=full reason=<reason> state=reading
+    /// through_sequence=<…> head_sequence=<head>`.
+    pub fn line(&self) -> String {
+        let reason = self.reason.as_str();
+        match self.through {
+            None => format!(
+                "owner_read=full reason={reason} state=started head_sequence={}",
+                self.head
+            ),
+            Some(through) => format!(
+                "owner_read=full reason={reason} state=reading through_sequence={through} head_sequence={}",
+                self.head
+            ),
+        }
+    }
+}
+
 impl std::fmt::Display for LedgerOpenTiming {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

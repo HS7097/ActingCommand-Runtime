@@ -11,8 +11,8 @@
 
 use super::storage::{DurableStorage, EventStore};
 use super::{
-    GlobalLedgerError, GlobalLedgerResult, LedgerCapturePolicy, LedgerScrubPolicy,
-    Sha256SecretFingerprinter,
+    GlobalLedgerError, GlobalLedgerResult, LedgerCapturePolicy, LedgerOwnerReadLine,
+    LedgerScrubPolicy, Sha256SecretFingerprinter,
 };
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
@@ -120,6 +120,10 @@ pub trait LedgerFailureSink: Send + Sync {
 /// Milliseconds of a monotonic clock. The stall watch compares two of its readings (§9.1, T8).
 pub type LedgerMonotonicClock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
+/// Where the writer open says, as it happens, that it reads every owner record of the history and
+/// how far it is ([`LedgerOwnerReadLine`]).
+pub type LedgerOwnerReadReport = Arc<dyn Fn(&LedgerOwnerReadLine) + Send + Sync>;
+
 /// The process's monotonic clock in milliseconds since the plan was made.
 pub(super) fn process_clock() -> LedgerMonotonicClock {
     let origin = Instant::now();
@@ -169,6 +173,8 @@ pub struct LedgerFailurePlan {
     /// LN-9 (#422, LEAN-L §6): the paced background scrub of the writer's chain
     /// (`ledger_observer.scrub_*`); without one the writer has no scrub.
     scrub: Option<LedgerScrubPolicy>,
+    /// #422 LN-7c O: where the open says that it reads every owner record.
+    owner_read_report: Option<LedgerOwnerReadReport>,
     /// #422 QR-1 fix 1, tests: the reader pool's threads, when a test needs another number.
     #[cfg(test)]
     reader_threads: Option<usize>,
@@ -195,6 +201,7 @@ impl fmt::Debug for LedgerFailurePlan {
             .field("history_scan_rows", &self.history_scan_rows)
             .field("open_verify_tail_records", &self.open_verify_tail_records)
             .field("scrub", &self.scrub)
+            .field("owner_read_report", &self.owner_read_report.is_some())
             .finish()
     }
 }
@@ -233,6 +240,7 @@ impl LedgerFailurePlan {
             history_scan_rows: None,
             open_verify_tail_records: None,
             scrub: None,
+            owner_read_report: None,
             #[cfg(test)]
             reader_threads: None,
             #[cfg(test)]
@@ -323,6 +331,17 @@ impl LedgerFailurePlan {
 
     pub(super) fn scrub(&self) -> Option<&LedgerScrubPolicy> {
         self.scrub.as_ref()
+    }
+
+    /// #422 LN-7c O: the open says to `report` that it reads every owner record of the history,
+    /// as that read starts and again as it goes on (actingd's daemon lines).
+    pub fn with_owner_read_report(mut self, report: LedgerOwnerReadReport) -> Self {
+        self.owner_read_report = Some(report);
+        self
+    }
+
+    pub(super) fn owner_read_report(&self) -> Option<&LedgerOwnerReadReport> {
+        self.owner_read_report.as_ref()
     }
 
     pub(super) fn read_budget(&self) -> Option<Duration> {
