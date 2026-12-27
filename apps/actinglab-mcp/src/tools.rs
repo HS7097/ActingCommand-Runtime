@@ -135,7 +135,10 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// (`after_child::NEVER_EXPORTED`).
 /// The colors of a rectangle (`COLOR-PROBE`): its row `color probe` (`ac_color_probe`), through a
 /// `serve` child.
-pub(crate) const ACTINGLAB_SLICES: [&str; 32] = [
+/// Workflow #526 standby (`526-STANDBY`): its rows `standby set` and `standby clear`
+/// (`ac_standby_set`, `ac_standby_clear`), served in this process (`lab_ops::core_ops`), and
+/// `standby` (`ac_standby`), which reads packages, through a `serve` child.
+pub(crate) const ACTINGLAB_SLICES: [&str; 33] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -151,6 +154,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 32] = [
     "517-LOOK2",
     "517-TAKEOVER",
     "522-C",
+    "526-STANDBY",
     "COLOR-PROBE",
     "LAB-1",
     "LAB-1b",
@@ -427,10 +431,17 @@ pub(crate) enum Serving {
 /// child ([`Serving::Child`]): the three `app` rows, `standard-pack check`, (Workflow #464 P3)
 /// `standard-pack ready` and (Workflow #463 V3) `package variables`, the debugging and
 /// authoring rows actinglab's own commands serve, `record draft` among them since LAB-5G4c gave
-/// it its command (a row no command serves is refused by the child; none is left).
+/// it its command (a row no command serves is refused by the child; none is left). Workflow #526
+/// standby: and a row of `lab_ops::core_ops` that only a program with a package reader serves
+/// (`core_ops::reads_packages`: `standby`), since this process has none and actinglab has.
 pub(crate) fn serving(operation: &Operation) -> Serving {
-    if actingcommand_lab_ops::core_ops::serves(operation) {
-        return Serving::Core;
+    use actingcommand_lab_ops::core_ops;
+    if core_ops::serves(operation) {
+        return if core_ops::reads_packages(operation) {
+            Serving::Child
+        } else {
+            Serving::Core
+        };
     }
     if operation.module == OperationModule::Rescue {
         if rescue_serves(&operation.name) {

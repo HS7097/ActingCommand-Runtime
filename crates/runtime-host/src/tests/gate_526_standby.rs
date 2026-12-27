@@ -29,7 +29,8 @@ use super::*;
 use crate::codes::{IdleCode, IdleLocation};
 use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView, StandbySetAside};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{ConfigSettingChange, RuntimeLifecyclePhase};
+use actingcommand_contract::{ConfigSettingChange, RuntimeLifecyclePhase, StandardPackRegistry};
+use actingcommand_execution_kernel::StandbyRoot;
 use actingcommand_runtime_config::{IdleAction, IdleConfig, instance_key};
 use serde_json::{Value, json};
 
@@ -987,6 +988,74 @@ fn sb_c2_an_instruction_names_only_a_package_that_may_be_one_and_a_restart_keeps
         "a start keeps the value"
     );
     host.close().expect("close the host");
+}
+
+/// What the Lab's list says of `package_id` of the game root below `base` (the row `standby`, since
+/// 0.12.193): the word it is refused by, read from the disk without the host.
+fn listed_offline(base: &Path, package_id: &str) -> Option<String> {
+    let game = base.join("packages/neutral");
+    let bundle = fs::read(game.join("bundle.json")).expect("the bundle");
+    let registry = StandardPackRegistry::from_bundle_bytes(&bundle, "neutral").expect("it reads");
+    let root = StandbyRoot {
+        server: "test",
+        registry: &registry,
+        pages: None,
+        navigation: None,
+        schedule: None,
+        catalog: None,
+        return_home: None,
+    };
+    PreparedContainedTask::judge_standby_offline(
+        "neutral.lab",
+        &game,
+        package_id,
+        &root,
+        admission_deadline(),
+    )
+    .refusal
+    .map(|refusal| refusal.problem.as_str().to_owned())
+}
+
+// l5: the Lab's list and the refusal of an instruction are one judgement. Of one game root on the disk
+// each package an instruction names is taken by the host exactly where the list has it as one a person
+// may name, and refused with the word the list gives: two that qualify, one the root lists nowhere, one
+// it does not register, one that came to do something and one that no longer reads.
+#[test]
+fn sb_l5_the_labs_list_and_the_refusal_of_an_instruction_are_one_judgement() {
+    let bench = Bench::new(None);
+    let base = bench.root.path().to_owned();
+    let agree = |package_id: &str, expected: Option<&str>| {
+        let receipt = name_standby(&bench.host, bench.x, Some(package_id));
+        let state = if expected.is_none() {
+            RuntimeReceiptState::Completed
+        } else {
+            RuntimeReceiptState::Denied
+        };
+        assert_eq!(receipt.state(), state, "{package_id}: {receipt:?}");
+        assert_eq!(
+            text(receipt.outcome(), "standby_problem"),
+            expected,
+            "the host: {package_id}"
+        );
+        assert_eq!(
+            listed_offline(&base, package_id).as_deref(),
+            expected,
+            "the list: {package_id}"
+        );
+    };
+    agree(STANDBY, None);
+    agree(SECOND, None);
+    agree("neutral.test.absent", Some("not_installed"));
+    agree(WALKING, Some("not_registered"));
+    make_it_spend(&base);
+    agree(STANDBY, Some("designated_operation"));
+    let control = base
+        .join("packages/neutral")
+        .join(SECOND)
+        .join("control.json");
+    fs::write(control, b"{").expect("a control that does not read");
+    agree(SECOND, Some("package_unreadable"));
+    bench.close();
 }
 
 // h7: a handset whose screen went dark after the reading its rest was decided on, under

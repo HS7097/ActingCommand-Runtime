@@ -8157,3 +8157,11 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_waiting_alone",
 ]
 incident = ["External runners E4"]
+
+# gate_526_standby, the Lab's list (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"): of one game root on the disk the host takes a package an instruction names exactly where the judgement the Lab's row standby lists by, asked offline, has it as one a person may name, and refuses it with the word that judgement gives: two that qualify, one not installed, one not registered, one that came to do something and one that no longer reads (l5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_l5_the_labs_list_and_the_refusal_of_an_instruction_are_one_judgement",
+]
+incident = ["#526 standby"]

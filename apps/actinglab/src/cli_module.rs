@@ -116,10 +116,13 @@ use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_lab_ops::cli_line::{self, Exit};
 use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem};
 use actingcommand_lab_ops::initiator::{self, Initiator};
+use actingcommand_lab_ops::standby::Listed;
 use actingcommand_lab_ops::table::{OperationModule, OperationTable};
+use actingcommand_policy::StandardPackBinding;
 use actingcommand_runtime_client::ChannelVia;
 use serde_json::Value;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::OnceLock;
 use words::Call;
@@ -355,12 +358,30 @@ pub(crate) fn set_front(front: Option<serve::Front>) {
     }
 }
 
+/// Workflow #526 standby (since 0.12.193): the package reader the core row `standby` lists with
+/// (`lab_ops::standby::PackageReader`): the resource tooling's, whose judgement of a package is the
+/// execution kernel's, the one the Runtime refuses it by. `lab-ops` depends on neither.
+pub(crate) fn standby_packages(
+    packs: Option<&Path>,
+    binding: Option<&StandardPackBinding>,
+) -> Listed {
+    let read = actingcommand_resource_tooling::standby_packages(packs, binding);
+    Listed {
+        problem: read.problem.map(|problem| problem.as_str()),
+        fit: read.fit,
+        unfit: read.unfit,
+        warnings: read.warnings,
+    }
+}
+
 /// The CLI module: one command line (`serve --stdio` included), printed, and its exit code.
 pub(crate) fn main(arguments: Vec<String>) -> ExitCode {
     // The register's LAB-2 row: `status` reads the overview's `watchdog` block through
     // `crates/watchdog` (LAB-4), as actingctl does; on Windows only, where the watchdog runs.
     #[cfg(windows)]
     actingcommand_lab_ops::overview::set_watchdog_block(actingcommand_watchdog::overview_block);
+    // Workflow #526 standby: the row `standby` lists a game's packages with this program's reader.
+    actingcommand_lab_ops::standby::set_package_reader(standby_packages);
     let (json, words) = front_end(arguments);
     if words.first().map(String::as_str) == Some(SERVE) {
         return serve::main(&words[1..]);

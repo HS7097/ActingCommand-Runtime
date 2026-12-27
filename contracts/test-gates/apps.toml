@@ -4068,3 +4068,15 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby::sb_r1_a_registered_standby_package_needs_package_59",
 ]
 incident = ["#526 standby"]
+
+# gate_526_standby_lab (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby, standby set and standby clear on the runtime client's scripted Runtime, with this program's package reader over a made-up game root on the disk. standby lists only the packages the root registers for the application's server and that qualify, with title and time, counts the registered ones that do not and with --all gives each its word; one that only walks and is not registered is in neither; an application bound to no game says so, and one on a handset under auto never rests (l1). standby set sends one ConfigureSettings with every key it takes, idle.action return_home over none, close_app and stop_emulator alone, at the version the settings were read at or the one given, and answers each key from and to; a refused package fails the row with the Runtime's reason (l2). standby clear sends the package's key alone, without a value, and says so when the file names a package (l3). Table, command line and MCP tools have the same names and parameters, standby served by a serve child of the MCP server (l4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l1_standby_lists_the_registered_packages_that_qualify_and_counts_the_others",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l2_standby_set_sends_every_key_in_one_request_at_its_version",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l3_standby_clear_sends_the_packages_key_alone",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l4_the_command_line_reads_the_parameters_the_table_declares",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_526_standby_lab::sb_l4_the_tools_have_the_rows_names_and_parameters",
+]
+incident = ["#526 standby"]

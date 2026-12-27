@@ -164,8 +164,11 @@ fn mcp_served_and_refused_partition() {
         // The rule, stated from the table and the rescue module's list (work order points 1 and 2
         // of the second part; Workflow #434 LAB-5G4b, point 1: a row of no module this process
         // serves itself goes to a child; Workflow #434 LAB-6S0: a row whose run the front forces
-        // detached is served as every other row the module serves).
-        let (expected, class) = if core_ops::serves(operation) {
+        // detached is served as every other row the module serves; Workflow #526 standby, adapted: a
+        // row of `core_ops` that reads packages goes to a child).
+        let (expected, class) = if core_ops::reads_packages(operation) {
+            (Serving::Child, SERVED_CHILD)
+        } else if core_ops::serves(operation) {
             (Serving::Core, SERVED_CORE)
         } else if operation.module == OperationModule::Rescue {
             if rescue_module_serves(&operation.name) {
@@ -237,6 +240,8 @@ fn mcp_served_and_refused_partition() {
         (SERVED_CHILD, "standard-pack check"),
         (SERVED_CHILD, "watch"),
         (SERVED_CHILD, "record draft"),
+        (SERVED_CHILD, "standby"),
+        (SERVED_CORE, "standby set"),
         (SERVED_CORE, "status"),
     ] {
         assert!(holds(class, name), "setup: {name} is {class}: {classes:?}");
