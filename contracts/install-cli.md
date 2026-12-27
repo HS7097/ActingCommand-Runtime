@@ -36,6 +36,8 @@ and its configuration `actingd.config.json`. The installer owns `<root>\install\
 | `install\builds\<commit40>\runtime\`, `tools\`, `release.json` | kept builds, each verified against its own manifests; the source of every update and rollback | `release stage`, `adopt` |
 | `install\candidate\actingd.config.json`, `base.json` | the staged configuration and the SHA-256 of the live file it was built on (INST-3) | `config *`, `instance *` |
 | `install\identity.json` | `actingcommand.installation-identity.v1`, the installation's number (Workflow #453 S11, [state-root-installation.md](state-root-installation.md)); not the installer's: no installer command writes, moves, renames, keeps or lists it, so an update, a rollback, an undo, `status`, `leftovers` and `place` leave it as it is | the Runtime: the first start of the installation that finds none (`.part`, flush, then a hard link that fails when the file is there, or an exclusive create where hard links are not supported; once) |
+| `install\runner-hosts\` | External runners L3 (since 0.12.198): what a runner's host is unpacked into before it is placed, and what of one was given up or taken back | `external-runner host place`, its `undo` |
+| `<root>\runner-hosts\<kind>\<version>\` | External runners L3: the hosts of external programs, each version in a folder of its own, never replaced and never removed ("The hosts placed in the root") | `external-runner host place` |
 
 **Kept files.** On a single-location root Tools deletes nothing but what the step `prune` that ends
 an update that succeeded removes: the kept builds beyond the 10 listed last and the renamed program
@@ -2777,14 +2779,19 @@ The rescue face:
   - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it
     every `external-runner.json` in a folder of the folder `runner-hosts` beside the program's own
     (`<around>\runner-hosts\<any name>\external-runner.json` for `<around>\<program>`, once links are
-    resolved). `declarations` lists each one looked at, `{path, source, id, state, missing?, cause?}`:
-    `source` `given` or `beside_program`; `state` `recognised`, `file_missing` (`missing` the file of its
-    `detect` that is not there), `no_detect` (one of the first version, which does not say how to know
-    its program) or `unread` (`cause`). `searched` lists the folders looked through.
+    resolved) and, since 0.12.198, that of the newest version of each kind placed in the root the Lab runs
+    from ("The hosts placed in the root"; with `--config` too). **One beside the program goes first**: a
+    person put it there for that copy, so where one of those knows the program no placed one is asked;
+    `declaration` names the one taken. `declarations` lists each one looked at, `{path, source, id, state,
+    missing?, cause?}`: `source` `given`, `beside_program` or `installed`; `state` `recognised`,
+    `file_missing` (`missing` the file of its `detect` that is not there), `no_detect` (one of the first
+    version, which does not say how to know its program) or `unread` (`cause`). `searched` lists the
+    folders looked through.
   - **Nothing is guessed.** No declaration that knows the program is `runner_not_recognised` (`path`,
-    `count` how many were looked at, `json_pointer` for one that was named); more than one
-    `runner_kind_ambiguous` (`path`, `count`): name the one meant. One that does not read refuses
-    nothing by itself and is linked to such a refusal.
+    `count` how many were looked at, `json_pointer` for one that was named); more than one of those
+    beside it, or, where none of those does, of the placed ones, `runner_kind_ambiguous` (`path`,
+    `count`): name the one meant. One that does not read refuses nothing by itself and is linked to such
+    a refusal.
   - **`in_use`** `{path, external_runner, alias}`, beside a refusal too: the folder is a copy that runner
     has already, for that application (`null` for a runner attached to none); another application takes
     a copy in another folder. `null` when it is nobody's.
@@ -2799,6 +2806,39 @@ The rescue face:
     root's Runtime and check-config judge only the `add`. Without `--instance` a `null` does not say
     that an `add` would pass: which application has a runner of the kind already, and whether another
     runner has a folder the arguments name, is judged only with the application. Ask again with it.
+- **The hosts placed in the root** (External runners L3, since 0.12.198;
+  [external-runner-declaration.md](external-runner-declaration.md), "The attachment of a host"). Two rows:
+  `external-runner host place <zip> --sums <file> [--plan]` (`writes`, `runtime` `offline`: it asks no
+  Runtime, and whether one runs makes no difference) and `external-runner host list` (`writes` false,
+  `runtime` `optional`). With a host placed, a person gives an `add` the program's own folder and nothing
+  else.
+  - **Where.** `<root>\runner-hosts\<kind>\<version>\`. A version that is there, whatever is in it, is
+    `runner_host_version_exists` (`path`): none is replaced and none removed, since runners are registered
+    with its files' digests. **No registration changes**: a runner goes on with the version it was
+    registered with, until `external-runner update <runner> --declaration <the new version's declaration>`.
+  - **Nothing is written before the whole attachment was judged**, both files on a drive of this machine:
+    the `SHA256SUMS`, every entry, that each file unpacks to what was packed, the declaration. What is
+    wrong is `runner_host_attachment_invalid` (`runner_host_problem`, `path`). `--plan` stops there and
+    lists what is in it (`contents`).
+  - **One operation**, `runner_host_place`, on row 7a″'s pass list: `extract` into
+    `install\runner-hosts\<kind>-<version>.new-<ms>.part`, `verify_tree`, those files read again against the
+    zip, and `place_host`, that folder renamed to the version's. A version's folder is whole or not there.
+    A step that fails is `install_operation_interrupted`, the answer naming the folder it left (`left`) and
+    `next` `op resume`, which goes on from the same zip, and `undo`. Files that are not what the zip holds
+    (a virus scanner took one) end it refused, `written_differs`, the folder kept as `.abandoned-<ms>` and
+    named (`abandoned`).
+  - **The answer**: `kind`, `label`, `name` and `version` as the host says them, `folder`, `declaration`,
+    `program`, `files`, `bytes`, `unnamed`, `beside` (the kind's other versions, the newest first),
+    `newest`, `zip`, `zip_sha256`.
+  - **Which version is newest.** What is before the first `-` is compared part by part, its numbers as
+    numbers (`1.10` after `1.9`, `1.2.0` after `1.2`); of two that are the same there, the one with nothing
+    after it is the newer (`1.2.0` after `1.2.0-rc2`), else what follows is compared the same way.
+  - **`undo`**, while no operation followed, moves the version's folder to
+    `install\runner-hosts\<kind>-<version>.rolledback-<ms2>`, but not while a runner the configuration
+    registers uses it: `runner_host_version_in_use` (`path`, `external_runner`, `alias`), nothing moved.
+  - **The list**: `hosts`, a row `{kind, newest, versions}` for each kind, `versions` each `{version,
+    folder, label, used_by, cause?}`, the newest first, `used_by` the runners `{external_runner, instance}`
+    whose program or a file lies in it; `others`, what else is in the folder; `config` as the runners' list.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
@@ -3149,7 +3189,8 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
   an installer dies, so without the row the watchdog would start a half-swapped root. An
   unfinished `release stage` or `adopt` changes only `install\` and does not hold a start back
   (INST-1b-F fix round 1, review S1 F7); a `current.json` that cannot be read still does. The
-  code lists the kinds that pass (`release_stage`, `adopt`, `stop`, `start`, `release_hold`);
+  code lists the kinds that pass (`release_stage`, `adopt`, `stop`, `start`, `release_hold`, and,
+  External runners L3, since 0.12.198, `runner_host_place`, which changes nothing a start reads);
   every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
   only the release of its hold: every `pack_item` and its `post_check` `done`, its
   `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
@@ -3631,6 +3672,7 @@ table says, and its postconditions are unchanged.
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
 | `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
+| `place_host` | External runners L3 (`external-runner host place`): the version's folder holds the attachment's files and no other, and the part is gone | the part held to the journal's digests, unpacked again when it is not whole, then the rename | the version's folder → `install\runner-hosts\<kind>-<version>.rolledback-<ms2>` when the part is gone |
 
 Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
 is absolute (the private binding file of `instance add --handset` and `instance device`, outside
@@ -3919,7 +3961,8 @@ the fragment registers, names the command.
   - vocabulary `install_operation_kind`: `release_stage`, `adopt`, `update`, `rollback`, `stop`,
     `start`, `release_hold`; the rescue module's composites add (Workflow #434 LAB-3, since
     0.12.48) `config_replace`, `pack_place`, its new row (Workflow #453 S4, since 0.12.60) `new`,
-    and its vision place row (Workflow #453 S9, since 0.12.60) `vision_place`.
+    its vision place row (Workflow #453 S9, since 0.12.60) `vision_place`, and its host place row
+    (External runners L3, since 0.12.198) `runner_host_place`, which a build before it does not read.
   - vocabulary `install_step_kind`: `extract`, `copy_build`, `verify_tree`, `place_build`,
     `pause`, `close`, `ledger_verify`, `stage_file`, `swap_file`, `record_state`, `start`,
     `post_check`, `release_hold`, `reverse_files`; the rescue module's place composite adds
@@ -3927,7 +3970,8 @@ the fragment registers, names the command.
     0.12.60) `write_config`, `create_state_root` and (fix round 1) `create_vision_root`, and its
     vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; the step `apply_change` of a
     `config_replace` without a restart (Workflow #513 B1-2, since 0.12.132; listed in 0.12.180);
-    an update's `prune` (#503 INST-KEEP, since 0.12.133).
+    an update's `prune` (#503 INST-KEEP, since 0.12.133); a host's `place_host` (External runners L3,
+    since 0.12.198).
 - **`install_refusal`, INST-2**: `runtime_not_running`, `runtime_stop_failed`,
   `post_check_failed`, `deploy_rolled_back` ("Formal stop, start and the hold").
 - **Workflow #434 LAB-3** (since 0.12.48; "The Lab's rescue module"): `install_caveat`
@@ -4124,6 +4168,14 @@ the fragment registers, names the command.
   the first of `update` too, and `runner_home_of_host` (`path`, `json_pointer`) of `add` and `update`,
   which an `inspect` shows as `add_refused`; a version's file that is too large is the existing
   `mcp_file_too_large` (`path`, `limit_bytes`) as the `cause` of `version`; no code or key is new.
+- **External runners L3** (since 0.12.198; "The hosts placed in the root"): the locations
+  `install_external_runner_host_place` and `install_external_runner_host_list`; `install_refusal`
+  `runner_host_attachment_invalid` (`runner_host_problem`, `path`, and as the problem has them
+  `json_pointer`, `count`, `limit_count`, `limit_bytes`, `expected_sha256`, `actual_sha256`) and
+  `runner_host_version_exists` (`path`) of the first, and `runner_host_version_in_use` (`path`,
+  `external_runner`, `alias`) of its `undo`; the key and the vocabulary `runner_host_problem`; the
+  operation kind `runner_host_place` and the step kind `place_host`; the existing
+  `runner_declaration_invalid`, `operation_unfinished` and `config_unreadable`; no code is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

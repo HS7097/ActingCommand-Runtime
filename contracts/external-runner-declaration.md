@@ -13,7 +13,8 @@ which files of the program matter, named below folders whose places it does not 
 JSON file written by whoever supplies the program's adapter and kept with it, not in this
 repository. The Lab's `external-runner add` and `external-runner update`
 ([install-cli.md](install-cli.md), "Changing one external runner") read it against the folders the
-caller names and compose the entry. Nothing is downloaded: every folder is already on the machine.
+caller names and compose the entry. Nothing is downloaded: every folder is already on the machine. A
+declaration that comes with the host itself is of the form "The attachment of a host" says.
 
 ```json
 {
@@ -168,6 +169,53 @@ in a folder of their own beside the program's
   with `digests` `none` too, which leaves out only a caller's files.
 - Every place names its folder; the name is never left out.
 
+## The attachment of a host
+
+External runners L3 (since 0.12.198). A host that is made elsewhere comes as one zip and a `SHA256SUMS`
+that lists it, and `external-runner host place` ([install-cli.md](install-cli.md), "The hosts placed in the
+root") puts it in the root. The zip holds, at its root and with no folder around them:
+
+| Entry | |
+|---|---|
+| `external-runner.json` | the declaration, of the second version |
+| the file `describe` names, such as `runner-about.json` | what the host says of itself: JSON with its name and its version where `describe` points |
+| the program and everything the declaration's `files` name of its folder | an executable and the folder it is made of, the jobs it is given |
+| `THIRD-PARTY-NOTICES.txt` | the notices of what it is made of, a text |
+
+```json
+{
+  "schema_version": "actingcommand.external-runner-declaration.v2",
+  "id": "engine_a",
+  "home": "engine",
+  "detect": ["lib/engine.dll"],
+  "adb_server": "...",
+  "folders": {"host": {"from": "declaration"}, "overlay": {"from": "caller", "optional": true}},
+  "program": "host:runner.exe",
+  "files": ["host:_internal/**/*", "host:jobs/**/*", "host:runner-about.json"],
+  "args": ["--engine", "{dir:engine}", ["--overlay", "{dir:overlay}"]],
+  "max_ms": 900000,
+  "device_access": "lent",
+  "describe": {"file": "host:runner-about.json", "name": "/name", "version": "/version"}
+}
+```
+
+- **What the declaration has to say.** `program` and `describe.file` lie in the folder the declaration is in
+  (`"from": "declaration"`), and `files` names the second too, since a start shows nothing but a registered
+  file. Every item of `files` of that folder matches a file of the zip. The program's own folder is not
+  there yet, so `detect`, `args` and the items of other folders are judged only when a program is
+  registered.
+- **The two names.** The kind is `id`, the version what `describe.version` leads to: 1 to 64 of `a-z`, `0-9`
+  and `._-`, not begun with `.` or `-`, not ended with `.` and no device's reserved name. Each version that
+  is given out has another one; a version is compared by its numbers, and what follows a first `-` makes it
+  older than the same without (`1.2.0-rc1` before `1.2.0`).
+- **What runs is named.** A program, a library or a script the declaration names by neither `program` nor
+  `files`, or takes out by `exclude`, refuses the whole attachment, by its ending or its first bytes: no
+  digest of it would be registered. Any other file that is not named is placed and listed (`unnamed`).
+- **The zip.** At most 512 files, all of them counted, and 256 MiB, packed and unpacked. Names are relative
+  with `/`, without `..`, a drive, a character or an ending no file of this system has or a device's name;
+  no links; no two entries at one place, whatever their case. The `SHA256SUMS` is text, a line `<SHA-256 in
+  hex>  <the zip's file name>`.
+
 ## Label and description
 
 `label` and `describe` go into the entry (`describe.file` as its path), so that a list can say what
@@ -186,6 +234,7 @@ Each before anything is written, `install_command_refused` with its `install_ref
 | `runner_file_unmatched` | nothing is where an item names a file or a folder: `path` the place looked at, `json_pointer` the item |
 | `runner_files_too_many` | more than 512 files: `count`, `limit_count` |
 | `runner_not_recognised` | (the second version) the folder given is not the program's: `path` the folder, `json_pointer` the item of `detect` that is not there |
+| `runner_host_attachment_invalid` | (an attachment) `runner_host_problem` says why: `zip_unreadable`, `sums_missing`, `sums_mismatch` (`expected_sha256`, `actual_sha256`), `member_path`, `member_link`, `member_repeated`, `files_too_many` (`count`, `limit_count`), `bytes_too_many` (`limit_bytes`), `file_missing`, `declaration_unfit`, `about_unread`, `name_invalid` (each of the four with `json_pointer` where a member of the declaration is at fault) or `executable_unnamed` (`count`); `path` the zip, the `SHA256SUMS` or the entry below the zip |
 | `runner_home_of_host` | (the second version) the folder taken for the program's own (`path`) is the one the declaration is in, lies in it or holds it, however it is written or linked; `json_pointer` `/home`. Attached by its host's folder, one program could be given to two applications, each by a host of its own. Keep the host and its declaration in a folder beside the program's, and have `home` name the program's |
 
 A folder that cannot be listed or a file that cannot be read is the operating system's failure, with
