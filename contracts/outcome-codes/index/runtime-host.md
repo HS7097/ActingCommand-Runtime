@@ -229,7 +229,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `contained_task_navigation_route_missing` | warning | none | 0.12.0 | active | settled | written | Navigation located a page but found no eligible route from it to an entry page. |
 | `contained_task_outcome_comparison_conflict` | error | none | 0.12.0 | active | settled | written | The task selected an outcome key different from the only matching scheduling rule. |
 | `contained_task_outcome_declaration_missing` | error | declaration_error | 0.12.0 | active | settled | written | Settlement rejects a selected outcome key without a scheduling declaration. |
-| `contained_task_outcome_designated_effect_duplicate` | error | none | 0.12.0 | active | settled | written | The task recorded too many designated effect completions or repeated one on the same step. |
+| `contained_task_outcome_designated_effect_duplicate` | error | none | 0.12.0 | active | pending | written | The run's own package completed its designated effect more often than it may. |
 | `contained_task_outcome_designated_step_not_unique` | error | none | 0.12.0 | active | settled | written | A designated effect could not be tied to exactly one matching step finish for its latest attempt. |
 | `contained_task_outcome_disposition_invalid` | error | none | 0.12.0 | active | settled | written | The host could not build valid scheduling evidence or a disposition. |
 | `contained_task_outcome_effect_outside_executed_steps` | error | none | 0.12.0 | active | settled | written | A designated effect referred to a step outside the task's reported execution count. |
@@ -238,7 +238,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `contained_task_outcome_final_step_not_unique` | error | none | 0.12.0 | active | settled | written | The task history did not contain exactly one finish for the final step's latest attempt. |
 | `contained_task_outcome_mapping_conflict` | error | none | 0.12.0 | active | settled | written | Settlement rejects multiple scheduling rules matching the same terminal page, effect and uncertainty class. |
 | `contained_task_outcome_mapping_missing` | error | none | 0.12.0 | active | settled | written | No scheduling rule covered the final page and recorded effects in the required outcome class. |
-| `contained_task_outcome_progress_missing` | error | none | 0.12.0 | active | settled | written | Settlement requires a step count and matching grouped effect limits. |
+| `contained_task_outcome_progress_missing` | error | none | 0.12.0 | active | pending | written | Settlement requires a step count, matching grouped effect limits and an end for each layer the run opened. |
 | `contained_task_outcome_requires_success` | error | none | 0.12.0 | active | settled | written | A task that did not succeed reached scheduling settlement with a declaration. |
 | `contained_task_outcome_terminal_page_missing` | error | none | 0.12.0 | active | settled | written | A successful task reported its step count but no final page for the declared scheduling outcome. |
 | `contained_task_package_state_invalid` | error | none | 0.12.0 | active | settled | written | The run control already held a package identity. |

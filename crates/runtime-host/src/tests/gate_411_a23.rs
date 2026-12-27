@@ -61,8 +61,10 @@ fn write_with_outcome(temp: &TempDir, pack: &Pack<'_>) -> PathBuf {
     directory
 }
 
-// Runs the package written at `directory` directly, as `gate_373_nav3a`'s `run` does.
-fn run_written(host: &RuntimeHost, directory: &Path) -> Run {
+// Runs the package written at `directory` directly, as `gate_373_nav3a`'s `run` does. The gate of
+// designated effects counted by the own package's steps (`gate_designated_own_steps`) runs its
+// packages by it too.
+pub(super) fn run_written(host: &RuntimeHost, directory: &Path) -> Run {
     let task_request =
         ContainedTaskRequest::new(directory.display().to_string()).expect("task request");
     let mut client = TestClient::connect(host);

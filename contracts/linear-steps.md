@@ -2070,10 +2070,12 @@ judged on the dependent package's own records (Workflow #411 A23): on its own la
 step's `StepFinished` when it dispatched one, and, when it dispatched none (its entry already
 showed its terminal page, or a zero-input fields task), on its last recognition, as for a run
 without a gate. A page that a prerequisite, return-home, navigation or interrupt-handler layer's
-step finished on is never compared with its terminal pages. Its own first step (a page-graph
-package's entry, which then starts the stage of the page that passed) is awaited again as above
-and normally passes at once; a page-graph package's own check records its `EntryRecognition`
-alone, the gate having recorded the decision. The host deadline still ends the run with `contained_task_deadline_exceeded` (or
+step finished on is never compared with its terminal pages, and (since 0.12.193) no layer's step
+completes its designated effect, whatever its operation is named
+([resource-declarations.md](resource-declarations.md), "Whose effects count"). Its own first step
+(a page-graph package's entry, which then starts the stage of the page that passed) is awaited
+again as above and normally passes at once; a page-graph package's own check records its
+`EntryRecognition` alone, the gate having recorded the decision. The host deadline still ends the run with `contained_task_deadline_exceeded` (or
 cancelled, paused) from any capture of the gate.
 
 **Ledger.** Only the existing `TaskEntryPreflight` facts and effective configuration records
