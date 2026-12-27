@@ -529,7 +529,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   External runners E4 (0.12.192) raises `max` to 40: the request member
 ///   `ApplyInstanceChange.with_paused_tasks` with the answer's `paused_tasks`, which only an apply that
 ///   asks for the tasks still paused sends and gets; every request without it is byte for byte that of
-///   39 and answered as before, so `min` stays: [18, 40].
+///   39 and answered as before, so `min` stays: [18, 40]. Workflow #522 BOOK-B5-3 (0.12.193) raises
+///   `max` to 41: the request member `GoalPageView.with_book` with the member `booked_pools` of the
+///   row `set`, which only a page that asks for the book sends and gets; every request without it is
+///   byte for byte that of 40 and answered as before, so `min` stays: [18, 41].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -542,7 +545,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 19]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 40]),
+    ("runtime-client", [18, 41]),
     ("runtime-outcomes", [1, 1]),
 ];
 

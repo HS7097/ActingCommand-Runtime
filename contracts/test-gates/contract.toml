@@ -1256,6 +1256,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
+# Workflow #522 BOOK-B5-3 (runtime-client 41; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The goal page's needs and lines"), the contract's half, no sleep and no device. A GoalPageView without with_book is the text of revision 40, a request that spells it false reads back as one without it, and the row set without booked_pools is the text a Runtime of 40 answers; asked, the request carries with_book true and validates, and the row ends with booked_pools, written when it is empty too; each reads back as it was. Adapted: rr4b1_c1 (its first two calls name no book; goal_page_view_with_book sends with_book true and answers the page as answered) and, the requirement raising runtime-client max to 41, actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 41])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_goal_page_book::goal_page_b1_a_page_asked_without_the_book_is_the_one_before",
+]
+incident = ["#522 BOOK-B5"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"

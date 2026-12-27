@@ -233,7 +233,10 @@ pub use task_pause_lift::*;
 // runners E4, since 0.12.192): the request member `ApplyInstanceChange.with_paused_tasks` and the
 // answer member `InstanceChange.paused_tasks` (`instance_change.rs`), which only an apply that asks
 // for the tasks a pause still holds sends and gets (a request without it is byte for byte that of 39,
-// its answer too); `min` stays 18, declared [18, 40].
+// its answer too); `min` stays 18, declared [18, 40]. Revision 41 (Workflow #522 BOOK-B5-3, since
+// 0.12.193): the request member `GoalPageView.with_book` and the member `booked_pools` of the row
+// `set` of its part `needs` (`goals.rs`), which only a page that asks for the book sends and gets (a
+// page without it is byte for byte that of 40, its answer too); `min` stays 18, declared [18, 41].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4858,7 +4861,11 @@ pub enum RuntimeOperation {
     /// Reads one page of one part of an application's goal page (`GoalPageView`): its records with
     /// their positions, a table's options or one ladder's positions, after `cursor` (the page
     /// before's `next`), at most `limit` rows (1 to 512; without it the part's default). A general
-    /// read that records nothing.
+    /// read that records nothing. Workflow #522 BOOK-B5-3 (`runtime-client` 41): `with_book` also
+    /// asks the part `needs` which holdings its numbers took from the application's resource book
+    /// (`booked_pools` of its row `set`); of every other part it asks nothing. Absent (false), the
+    /// request serializes, and the page answers, byte for byte as under revision 40. A client sends
+    /// it only to a Runtime whose manifest declares `runtime-client` 41 or later.
     GoalPageView {
         instance_alias: String,
         part: GoalPagePart,
@@ -4866,6 +4873,8 @@ pub enum RuntimeOperation {
         cursor: Option<GoalPageCursor>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_book: bool,
     },
     // Workflow #513 B1-1a (since 0.12.131; `runtime-client` 21; `instance_change.rs`): a change of
     // one instance's entry while the Runtime runs, a request no client of revision 20 sends.
@@ -5288,6 +5297,7 @@ impl RuntimeOperation {
                 part,
                 cursor,
                 limit,
+                ..
             } => {
                 validate_instance_alias(instance_alias)?;
                 if goals::goal_page_view_well_formed(part, cursor.as_ref(), *limit) {
@@ -7992,6 +8002,11 @@ mod gate_479_person;
 // 23).
 #[cfg(test)]
 mod gate_pool_view;
+
+// Workflow #522 BOOK-B5-3: the request member `GoalPageView.with_book` and the member
+// `booked_pools` of the row `set` (`runtime-client` 41).
+#[cfg(test)]
+mod gate_goal_page_book;
 
 // FACT-PREFIX: the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
 // `records_total` (`runtime-client` 27).
