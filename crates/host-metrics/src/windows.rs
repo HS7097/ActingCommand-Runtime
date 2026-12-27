@@ -614,9 +614,20 @@ pub(super) fn probe_process_creation(pid: u32) -> super::ProcessCreationProbe {
         };
     }
     let handle = OwnedHandle(handle);
+    // SAFETY: the handle is live for the call and was opened for a limited query.
+    unsafe { creation_of(handle.0) }
+}
+
+/// The creation time of the process `handle` stands for, while it runs.
+///
+/// # Safety
+///
+/// `handle` is a live process handle opened with at least `PROCESS_QUERY_LIMITED_INFORMATION`.
+unsafe fn creation_of(handle: HANDLE) -> super::ProcessCreationProbe {
+    use super::ProcessCreationProbe;
     let mut exit_code = 0u32;
-    // SAFETY: the handle is live and the out pointer is valid for the call.
-    if unsafe { GetExitCodeProcess(handle.0, &mut exit_code) } == 0 {
+    // SAFETY: the caller keeps the handle live and the out pointer is valid for the call.
+    if unsafe { GetExitCodeProcess(handle, &mut exit_code) } == 0 {
         return ProcessCreationProbe::Unknown(HostMetricsCode::ProcessExitCodeUnavailable.code());
     }
     // An exited process whose object another handle still holds is not running.
@@ -627,8 +638,9 @@ pub(super) fn probe_process_creation(pid: u32) -> super::ProcessCreationProbe {
     let mut exit: FILETIME = unsafe { zeroed() };
     let mut kernel: FILETIME = unsafe { zeroed() };
     let mut user: FILETIME = unsafe { zeroed() };
-    // SAFETY: the handle is live and all FILETIME out pointers are valid for the call.
-    if unsafe { GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+    // SAFETY: the caller keeps the handle live and all FILETIME out pointers are valid for the
+    // call.
+    if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
         return ProcessCreationProbe::Unknown(HostMetricsCode::ProcessTimesUnavailable.code());
     }
     match filetime(creation) {
@@ -673,6 +685,30 @@ fn process_image_path(pid: u32) -> Option<String> {
     let handle = OwnedHandle(handle);
     // SAFETY: the handle is live for the call and was opened for a limited query.
     unsafe { image_path_of(handle.0) }
+}
+
+/// Since 0.12.195: [`super::process_image`]: one open for both reads, which keeps the id the same
+/// process's meanwhile.
+pub(super) fn process_image(pid: u32) -> Option<super::ProcessImage> {
+    // SAFETY: OpenProcess takes no pointers; a non-null handle is closed by OwnedHandle.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let handle = OwnedHandle(handle);
+    // SAFETY: the handle is live for the call and was opened for a limited query.
+    let created = unsafe { creation_of(handle.0) };
+    let super::ProcessCreationProbe::Running {
+        created_at_windows_100ns,
+    } = created
+    else {
+        return None;
+    };
+    Some(super::ProcessImage {
+        // SAFETY: as above.
+        path: unsafe { image_path_of(handle.0) }?,
+        created_at_windows_100ns,
+    })
 }
 
 /// #503 NOISE-A: the full Win32 image path of the process `handle` stands for; `None` when it

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the program that stands on the port
+# every adb of the machine looks for its server on, tells which program is on the other end of each
+# connection and hands only an allowed one's requests to the real adb server. Nothing starts it yet
+# and it is in no archive. It depends on the contract crate for what a request to the server is, which
+# the adb guard judges by too, and on the host-metrics crate for the system's own answers: who holds a
+# connection, and what that process runs.
+
+[package]
+name = "actingcommand-adb-gate"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "actingcommand-adb-gate"
+path = "src/main.rs"
+
+[dependencies]
+actingcommand-contract = { workspace = true }
+actingcommand-host-metrics = { workspace = true }
+sha2 = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The listening socket nobody else can bind beside it.
+windows-sys = { workspace = true, features = ["Win32_Networking_WinSock"] }
