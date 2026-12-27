@@ -1384,6 +1384,10 @@ mod gate_501_p2;
 // external program is handed is the guard, a `proxy` one none; what the guard refused is told and
 // counted; another adb server after the step fails it; no guard, no external step.
 mod gate_external_adb;
+// Since 0.12.197 (contracts/runtime-config.md, "What the Runtime records of the gate"): the adb gate the
+// Runtime keeps is told the rules in effect; what it did, whom it refused and that it does not answer are
+// records, how it stands a fact; without a gate nothing is done.
+mod gate_adb_gate_watch;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`
 // (FGBG-1: a `ui` connection is answered the kept read, reading nothing).

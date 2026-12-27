@@ -758,9 +758,10 @@ impl EffectiveConfig {
         HostProcessConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
-    /// Since 0.12.195: `adb_gate.server_port` in effect, the port of the adb server the Runtime uses
-    /// from its start on; the start reads it once, at the assembly.
-    pub fn adb_server_port(&self) -> Result<u16, ConfigFailure> {
+    /// Since 0.12.195: the `adb_gate` section in effect: the port of the adb server the Runtime uses
+    /// from its start on, which the start reads once, at the assembly, and (since 0.12.197) the rules
+    /// the adb gate judges by, which the host reads each time it asks the gate.
+    pub fn adb_gate(&self) -> Result<adb_gate::AdbGateConfig, ConfigFailure> {
         adb_gate::in_effect(&|key: &str| self.value_or_shipped(key))
     }
 
@@ -1513,7 +1514,7 @@ impl EffectiveConfig {
             self.host_process()?;
         }
         if sections.contains(adb_gate::SECTION) {
-            self.adb_server_port()?;
+            self.adb_gate()?;
         }
         if sections.contains(store_foreground::SECTION) {
             self.store_foreground()?;

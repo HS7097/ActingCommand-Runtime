@@ -14,6 +14,8 @@
 //! who would pass is a stranger.
 
 use crate::record::KEPT;
+use actingcommand_adb_gate_link::AllowedProgram;
+pub(crate) use actingcommand_adb_gate_link::is_adb;
 use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -22,7 +24,7 @@ use std::fs::{self, File};
 use std::io;
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The SHA-256 of a file.
@@ -64,13 +66,57 @@ pub(crate) struct NamedProgram {
     pub(crate) digest: Digest,
 }
 
+impl NamedProgram {
+    /// The program `allowed` names for the list; `None` where the gate could not tell one by it, or
+    /// where it is an adb, of which the protected one alone passes.
+    pub(crate) fn listed(allowed: &AllowedProgram) -> Option<Self> {
+        let digest = Digest::read(&allowed.sha256)?;
+        let path = Some(&allowed.program).filter(|path| path.is_absolute() && !is_adb(path))?;
+        Some(Self {
+            path: path.clone(),
+            digest,
+        })
+    }
+
+    fn allowed(&self) -> AllowedProgram {
+        AllowedProgram {
+            program: self.path.clone(),
+            sha256: self.digest.to_string(),
+        }
+    }
+}
+
 /// The programs that pass.
 #[derive(Debug)]
 pub(crate) struct Known {
     /// The one adb.
     pub(crate) protected: NamedProgram,
-    /// The programs that speak to the adb server themselves and may.
-    pub(crate) listed: Vec<NamedProgram>,
+    /// The programs that speak to the adb server themselves and may, which can change while the gate
+    /// runs.
+    listed: Mutex<Vec<NamedProgram>>,
+}
+
+impl Known {
+    pub(crate) fn new(protected: NamedProgram, listed: Vec<NamedProgram>) -> Self {
+        Self {
+            protected,
+            listed: Mutex::new(listed),
+        }
+    }
+
+    fn listed(&self) -> MutexGuard<'_, Vec<NamedProgram>> {
+        self.listed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whoever connects from now on is told by `listed`.
+    pub(crate) fn list(&self, listed: Vec<NamedProgram>) {
+        *self.listed() = listed;
+    }
+
+    /// The list as it is told over the control channel.
+    pub(crate) fn allowed(&self) -> Vec<AllowedProgram> {
+        self.listed().iter().map(NamedProgram::allowed).collect()
+    }
 }
 
 /// One connection to the gate, by which the system's table tells who holds its other end.
@@ -297,17 +343,11 @@ fn standing(machine: &dyn Machine, known: &Known, file: &Path, digest: Digest) -
         || machine.resolved(&known.protected.path).as_deref() == Some(file)
     {
         unusable(machine, &known.protected).map_or(Standing::OtherAdb, Standing::NoProtectedAdb)
-    } else if known.listed.iter().any(is) {
+    } else if known.listed().iter().any(is) {
         Standing::Listed
     } else {
         Standing::NotListed
     }
-}
-
-/// Whether the file at `path` goes by adb's own name.
-pub(crate) fn is_adb(path: &Path) -> bool {
-    path.file_stem()
-        .is_some_and(|stem| stem.eq_ignore_ascii_case("adb"))
 }
 
 /// What is wrong with the file at the place of `protected`, the protected adb; `None` when it is

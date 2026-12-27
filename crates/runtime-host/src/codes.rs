@@ -2983,6 +2983,8 @@ actingcommand_contract::outcome_locations! {
         RecordFactRefreshTransitions => "record_fact_refresh_transitions",
         // FOREIGN-WRITE fix round 1.
         RecordVendorOutputWarnings => "record_vendor_output_warnings",
+        // Since 0.12.197: the watch of the adb gate, what it records of it and its end with the host.
+        RecordAdbGate => "record_adb_gate",
         RecoverApplicationLifecycle => "recover_application_lifecycle",
         RecoverContainedTask => "recover_contained_task",
         RecoverContainedTaskTerminal => "recover_contained_task_terminal",

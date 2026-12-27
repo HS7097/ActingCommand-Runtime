@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #429 R-4 (A.6 rule 8; register §1.239; since 0.12.36): the console's three tiers of
-//! the configuration keys, kept in the Runtime's key table so that the console hard-codes none of
+//! Workflow #429 R-4 (A.6 rule 8; register §1.239; since 0.12.36): the console's tiers of the
+//! configuration keys, kept in the Runtime's key table so that the console hard-codes none of
 //! them; the console reads them through the pinned crate, and no wire shape changes.
 //!
 //! - `daily`: the second tier's raw keys. The console shows the first four through its
@@ -9,6 +9,10 @@
 //! - `advanced`: the third tier, at most [`MAX_ADVANCED_KEYS`] keys. A key that is not settable
 //!   is shown read-only there; the configuration file changes it (the two Lab options through
 //!   `actingctl install`).
+//! - `developer` (since 0.12.197; `contracts/runtime-config.md`, "Console tiers"): shown only to a
+//!   person who declared to the console that they are a developer. That declaration is the console's
+//!   own, in its own configuration: the Runtime neither stores nor asks for it. It bounds nothing but
+//!   what the console shows; the Lab reads and sets these keys as any other.
 //! - `hidden`: every other key, a key the key table does not have included.
 //!
 //! The table names keys only. A command is never a key: the diagnostics export is a command and is
@@ -18,7 +22,8 @@
 
 use crate::table::{KeyName, find_row};
 use crate::{
-    emulator_host, frame_retention, host, idle, instance, lab_module, performance, scheduling,
+    adb_gate, emulator_host, frame_retention, host, idle, instance, lab_module, performance,
+    scheduling,
 };
 
 /// The tier of one configuration key in the console.
@@ -30,6 +35,8 @@ pub enum UiTier {
     Daily,
     /// The third tier (advanced settings).
     Advanced,
+    /// Shown to a declared developer alone.
+    Developer,
 }
 
 impl UiTier {
@@ -39,6 +46,7 @@ impl UiTier {
             Self::Hidden => "hidden",
             Self::Daily => "daily",
             Self::Advanced => "advanced",
+            Self::Developer => "developer",
         }
     }
 }
@@ -112,6 +120,11 @@ pub static UI_TIERS: &[(KeyName, UiTier)] = &[
         KeyName::PerInstance(instance::CAPTURE_BACKEND),
         UiTier::Advanced,
     ),
+    // Since 0.12.197: the adb server's port, which only the configuration file changes, and what the
+    // adb gate judges by.
+    (KeyName::Exact(adb_gate::SERVER_PORT), UiTier::Developer),
+    (KeyName::Exact(adb_gate::MODE), UiTier::Developer),
+    (KeyName::Exact(adb_gate::ALLOW), UiTier::Developer),
 ];
 
 /// The console tier of `key`, as `config.parameters` names it (a per-instance key

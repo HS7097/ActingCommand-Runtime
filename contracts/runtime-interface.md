@@ -2140,7 +2140,8 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
   silently (#422 OV-24K): the warning `output_budget_exceeded` gives the whole answer's size
   (`actual_bytes`) and the budget (`limit_bytes`), and the answer is cut one block at a time
   until it fits in the protocol version the session negotiated, with every warning in the
-  summary text where there is one (#422 OV-24K fix 1), in this order: `host`, `startup`, `tagged_state`,
+  summary text where there is one (#422 OV-24K fix 1), in this order: `adb_gate.refused` (since 0.12.197:
+  it leaves `refused_truncated: true`; `facts` gives it whole), `host`, `startup`, `tagged_state`,
   `ledger`, `performance`, `watchdog`, `catalog.benefit_provenance.items` (#428 SCHED-C1b: it
   leaves `items_truncated: true`, the counts stay), `catalog.compile_warnings.items` (#428 CW-1:
   it leaves `items_truncated: true`, the warnings' `count` and `codes` stay), `catalog`,

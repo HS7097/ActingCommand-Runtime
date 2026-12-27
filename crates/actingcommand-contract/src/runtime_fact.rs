@@ -98,6 +98,11 @@ pub const APPLICATION_FOREGROUND_FACT_KEY: &str = "application.foreground";
 /// Workflow #513 B1-H2 fix round 1: one name for its writer, the runtime host, and its reader after
 /// an apply, the Lab's rescue module.
 pub const DEVICE_LINK_FACT_KEY: &str = "device.link";
+/// Since 0.12.197: key of the Runtime-scoped fact that says how the adb gate stands, its first row, and
+/// who it refused last, a row each; empty where the Runtime keeps none
+/// (`contracts/runtime-fact-store.md`). Its family is observed anew by
+/// every start. One name for its writer, the runtime host, and its reader, the Lab's `status`.
+pub const ADB_GATE_FACT_KEY: &str = "provider.adb_gate";
 /// Key families accepted for runtime facts. None of them overlaps the
 /// instance-fact families validated by `crate::fact`.
 pub const RUNTIME_FACT_FAMILIES: [&str; 9] = [

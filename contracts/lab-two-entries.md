@@ -119,7 +119,7 @@ decision (from U-6)", which is not built.
    section 2.5; the step stays for the next retirement.
 4. `lab`: take it. No Lab option, block or class is consulted.
 5. `ui`: take it only when its kind is on the UI list (section 3). A `ConfigureSettings` also needs
-   every change's key to have `ui_tier` `daily` or `advanced` and to be settable
+   every change's key to have `ui_tier` `daily`, `advanced` or (since 0.12.197) `developer` and to be settable
    ([runtime-config.md](runtime-config.md), "Console tiers"). Otherwise
    `channel_request_refused` with `channel` `ui` and `operation`, and for a setting also
    `config_key`, the first key refused.
@@ -258,7 +258,7 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `InstanceFactSnapshot`, `PerformanceStatus`, `FactRefreshStatus`, `RoutineSummary`, `ResourceTargetView`, `PackScheduleView`, `CaptureSequence` | read | on the list before the console uses them (#429's shapes) |
 | `PauseScheduling`, `ResumeScheduling`, `ControlEmulatorInstance`, `SelfCheckInstance`, `RequestShutdown` | write | the console sends them today |
 | `ApplicationLifecycle` | write | the console sends it today; the kind acts only on the instance's assigned application |
-| `ConfigureSettings` | write | the console sends it today; every key `daily` or `advanced` and settable (section 2.3) |
+| `ConfigureSettings` | write | the console sends it today; every key `daily`, `advanced` or (since 0.12.197) `developer` and settable (section 2.3) |
 | `StopInstanceRun` | write | built by #429 R-6's first slice (0.12.53) and R-6b (since 0.12.55; `v012-register.md` §1.314, §1.316): it stops a client's direct run and a run the scheduler started (a fact refresh read included), and the Runtime resets the device itself; a stopped scheduled run settles as a stop, neither a success nor a failure of its task; only a run the Runtime started for itself is refused, with `run_origin` `host`. A stop ends this run only: a task whose trigger still holds is dispatched again once its cooldown has passed (at the next evaluation when the stopped run outlasted it); a closing row (`pack-schedule set`) or a pause keeps it from running (runtime-interface.md, "Workbench request kinds") |
 | `EditPackSchedule` | write | built by #429 R-8 (0.12.55), with the read `PackScheduleView`: it replaces one task package's rows in one scope's pack schedule list, a compare-and-swap with `expected_version`; a run in progress is not stopped (instance-fact-store.md, "Pack schedule facts") |
 | `ApplyResourceTargets` | write | on the list since Workflow #455 T1-R (0.12.60; `v012-register.md` §1.351), before the console sends it: the whole resource target document of one instance, the one `ResourceTargetView` reads ([resource-targets.md](resource-targets.md), "Entry and receipts"), a compare-and-swap with `expected_version` (the view's `active.version`, `0` without `active`; another version is `fact_observation_version_conflict` with `current_version`, nothing written). The owner asked that the console set an application's goals as the Lab does (board #455, step 1); the coordinator's ruling on board #455, not the owner's words, reverses LAB-6S3's decision that refused the kind here |

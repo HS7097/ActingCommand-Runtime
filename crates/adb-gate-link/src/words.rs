@@ -4,56 +4,27 @@
 //! program asks ([`Ask`]), the gate answers each ask with one [`Answer`]. No device's name and nothing
 //! of a request is ever said, only its class.
 
-use crate::codes::{AdbGateCode, AdbGateTrouble};
+use crate::codes::{AdbGateCode, AdbGateRefusal, AdbGateTrouble};
+use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_contract::outcome::{FileState, Outcome};
+use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// What becomes of who does not pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    /// Refuses who does not pass.
-    Enforce,
-    /// Lets everyone through and counts who would be refused.
-    Observe,
-    /// Lets everyone through.
-    Off,
-}
-
-impl Mode {
-    const ALL: [Self; 3] = [Self::Enforce, Self::Observe, Self::Off];
-
-    const fn word(self) -> &'static str {
-        match self {
-            Self::Enforce => "enforce",
-            Self::Observe => "observe",
-            Self::Off => "off",
-        }
-    }
-
-    pub fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.word() == word)
-    }
-}
-
-impl fmt::Display for Mode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.word())
-    }
-}
-
 /// What a program asks the gate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Ask {
     /// Which gate it is and how it stands.
     Status,
-    /// From now on judge by `mode`.
-    SetMode { mode: Mode },
-    /// What was judged so far.
+    /// From now on judge by `rules`, in place of the ones before as a whole.
+    JudgeBy { rules: Rules },
+    /// What was judged so far, and what there is to record.
     Counts,
+    /// The first `news` of [`Counts::news`] are recorded and need not be said again, and so are `lost`
+    /// of [`Counts::news_lost`].
+    Recorded { news: u64, lost: u64 },
     /// Leave the port to the gate that asks: listen no more and end every connection. The gate takes
     /// its place back when the one that asks goes away without having said [`Self::Taken`].
     HandOver,
@@ -96,12 +67,28 @@ pub struct Status {
     pub server_port: u16,
     pub protected_adb: PathBuf,
     pub protected_sha256: String,
+    /// When this gate began, in milliseconds of the Unix time: what it counts, it counts from then.
+    pub began_ms: u64,
     pub mode: Mode,
+    /// The programs that pass beside the protected adb.
+    pub allow: Vec<AllowedProgram>,
     /// Whether the gate has its port.
     pub stand: Place,
     /// Whether the protected adb's server listens on the server's port.
     pub server: Place,
+    /// Whether this gate started that server; it took on one that was there otherwise.
+    pub server_started: bool,
     pub closed: Closed,
+}
+
+impl Status {
+    /// What the gate judges by.
+    pub fn rules(&self) -> Rules {
+        Rules {
+            mode: self.mode,
+            allow: self.allow.clone(),
+        }
+    }
 }
 
 /// Who has a port, as far as the gate is concerned.
@@ -218,14 +205,9 @@ pub struct Closed {
 impl Closed {
     /// The outcome of the last of them, which was ended on `port`.
     pub fn outcome(&self, port: u16) -> Option<Outcome> {
-        self.last.as_ref().map(|last| {
-            Outcome::new(AdbGateCode::AdbGateServerClosed)
-                .pid(last.process_id)
-                .program(&last.program)
-                .adb_port(port)
-                .at_unix_ms(last.at_ms)
-                .count(self.count)
-        })
+        self.last
+            .as_ref()
+            .map(|last| last.outcome(port, self.count))
     }
 }
 
@@ -238,15 +220,111 @@ pub struct ClosedServer {
     pub at_ms: u64,
 }
 
+impl ClosedServer {
+    /// Its outcome: it was ended on `port`, the `count`th this gate ended.
+    fn outcome(&self, port: u16, count: u64) -> Outcome {
+        Outcome::new(AdbGateCode::AdbGateServerClosed)
+            .pid(self.process_id)
+            .program(&self.program)
+            .adb_port(port)
+            .at_unix_ms(self.at_ms)
+            .count(count)
+    }
+}
+
+/// Something the gate did, or refused for the first time, for whoever records it. Each is said until it
+/// is [`Ask::Recorded`], in the order they came.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum News {
+    /// A program was refused for a reason it was not refused for before.
+    Refused(Refused),
+    /// An adb server that was not the real one was ended, the `count`th this gate ended.
+    Closed { server: ClosedServer, count: u64 },
+    /// The real adb server is the process `process_id` from here on: this gate `started` it, or took
+    /// on one that was there.
+    Server {
+        process_id: u32,
+        started: bool,
+        at_ms: u64,
+    },
+    /// This gate took the place of the gate `process_id`, which ended; none where that one could not
+    /// say who it was.
+    Relieved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        process_id: Option<u32>,
+        at_ms: u64,
+    },
+}
+
+/// The first refusal of one program for one reason. What nobody could tell is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    pub class: AdbRequestClass,
+    pub refusal: AdbGateRefusal,
+    pub at_ms: u64,
+}
+
+impl News {
+    /// Its outcome, said by the gate that answered `status`.
+    pub fn outcome(&self, status: &Status) -> Outcome {
+        match self {
+            Self::Refused(refused) => {
+                let mut outcome = Outcome::new(AdbGateCode::AdbGateProgramRefused)
+                    .adb_gate_refusal(refused.refusal)
+                    .adb_request(refused.class)
+                    .adb_path(&status.protected_adb)
+                    .at_unix_ms(refused.at_ms);
+                if let Some(program) = &refused.program {
+                    outcome = outcome.program(program);
+                }
+                if let Some(sha256) = &refused.sha256 {
+                    // As the key table writes a digest; the list of the programs that pass takes it so.
+                    outcome = outcome.actual_sha256(format!("sha256:{sha256}"));
+                }
+                outcome
+            }
+            Self::Closed { server, count } => server.outcome(status.port, *count),
+            Self::Server {
+                process_id,
+                started,
+                at_ms,
+            } => Outcome::new(if *started {
+                AdbGateCode::AdbGateServerStarted
+            } else {
+                AdbGateCode::AdbGateServerTakenOn
+            })
+            .pid(*process_id)
+            .adb_port(status.server_port)
+            .at_unix_ms(*at_ms),
+            Self::Relieved { process_id, at_ms } => {
+                let outcome = Outcome::new(AdbGateCode::AdbGateRelieved)
+                    .pid(status.process_id)
+                    .at_unix_ms(*at_ms);
+                match process_id {
+                    Some(process_id) => outcome.replaced_pid(*process_id),
+                    None => outcome,
+                }
+            }
+        }
+    }
+}
+
 /// What the gate judged so far.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Counts {
     pub rows: Vec<Counted>,
     /// What found no row of its own.
     pub rest: Option<Counted>,
-    /// The first refusal of each program for each reason: `count` is 1 and `advice` what the program
-    /// was told.
-    pub refused: Vec<Counted>,
+    /// What was not recorded yet.
+    pub news: Vec<News>,
+    /// How many more there were that the gate had no room for, each refusal of a program that found no
+    /// place among the first refusals counted.
+    pub news_lost: u64,
 }
 
 /// How often one program asked one class of request and what became of it. What nobody could tell is
@@ -258,15 +336,13 @@ pub struct Counted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub class: Option<String>,
+    pub class: Option<AdbRequestClass>,
     pub for_a_device: bool,
     /// Whether it was let through.
     pub passed: bool,
     /// Why it was refused, or would have been.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refusal: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub advice: Option<String>,
+    pub refusal: Option<AdbGateRefusal>,
     pub count: u64,
     pub first_ms: u64,
     pub last_ms: u64,

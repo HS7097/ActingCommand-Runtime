@@ -2,8 +2,8 @@
 
 // Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the gate's judgment by itself, on a
 // machine of the test's own: who counts as the protected adb and who does not, what each request of
-// adb's protocol is, and what becomes of it in each mode; whose process on adb's own port is ended, and
-// how often.
+// adb's protocol is, and what becomes of it in each mode; what waits until it is recorded; whose process
+// on adb's own port is ended, and how often.
 // No socket is opened and no process is looked at; `tests/relay.rs` and `tests/post.rs` run the gate
 // itself.
 
@@ -13,7 +13,9 @@ use crate::peer::{
     Connection, Digest, Known, Machine, NamedProgram, NotEnded, RunningProcess, Untold, Unusable,
 };
 use crate::record::{KEPT, Said, Times};
-use actingcommand_adb_gate_link::AdbGateTrouble;
+use actingcommand_adb_gate_link::{
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, News, Refused, Rules,
+};
 use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_host_metrics::LoopbackListener;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -196,16 +198,16 @@ fn heard(said: &Heard) -> Vec<Said> {
 /// The programs that pass: the protected adb at the path `protected` names, with a digest that repeats
 /// the byte beside it, and the one on the list.
 fn known(protected: (&str, u8)) -> Known {
-    Known {
-        protected: NamedProgram {
+    Known::new(
+        NamedProgram {
             path: PathBuf::from(protected.0),
             digest: Digest([protected.1; 32]),
         },
-        listed: vec![NamedProgram {
+        vec![NamedProgram {
             path: PathBuf::from(LISTED),
             digest: Digest([3; 32]),
         }],
-    }
+    )
 }
 
 /// A gate on `machine` and what it said. Its protected adb is the path `protected` names with a
@@ -583,7 +585,8 @@ fn on_adbs_own_port(image: &'static str) -> FakeMachine {
     }
 }
 
-/// What becomes of who is on adb's own port of `machine` at the time `now` of `closes`.
+/// What becomes of who is on adb's own port of `machine` at the time `now` of `closes`, by a gate that
+/// enforces.
 fn cleared(
     machine: &FakeMachine,
     protected: (&str, u8),
@@ -594,9 +597,80 @@ fn cleared(
         machine,
         &known(protected),
         (GATE_PORT, SERVER_PORT),
+        &|| Mode::Enforce,
         closes,
         now,
     )
+}
+
+/// What becomes of who is on adb's own port of `machine` by the `mode` there is at each look.
+fn cleared_under(machine: &FakeMachine, mode: &dyn Fn() -> Mode) -> Cleared {
+    clear(
+        machine,
+        &known((PROTECTED, 1)),
+        (GATE_PORT, SERVER_PORT),
+        mode,
+        &mut Closes::default(),
+        Duration::ZERO,
+    )
+}
+
+// An adb server on adb's own port that is not the real one is ended by a gate that enforces and by one
+// that only observes, which is of who connects alone; one that is switched off ends none, another adb's
+// or the protected one's, and says that it is left for that. A gate that is switched off while it holds
+// the process does not end it either. What is ended under no mode is said under `off` as under the others.
+#[test]
+fn an_adb_server_is_ended_under_enforce_and_observe_and_left_under_off() {
+    for image in [OTHER_VERSION, PROTECTED] {
+        for mode in [Mode::Enforce, Mode::Observe] {
+            let machine = on_adbs_own_port(image);
+            let ended = cleared_under(&machine, &|| mode);
+            assert!(
+                matches!(ended, Cleared::Ended(THERE, _)),
+                "{mode} {image}: {ended:?}"
+            );
+            assert_eq!(*machine.ended.lock().expect("the ended"), [THERE]);
+        }
+
+        let machine = on_adbs_own_port(image);
+        let left = cleared_under(&machine, &|| Mode::Off);
+        let Cleared::Left(trouble) = &left else {
+            panic!("{image}: {left:?}");
+        };
+        assert_eq!(
+            (trouble.kind, trouble.process_id, trouble.program.as_deref()),
+            (
+                AdbGateTrouble::PortModeOff,
+                Some(THERE),
+                Some(Path::new(image))
+            )
+        );
+        assert!(!machine.held.load(Ordering::Relaxed), "{image}");
+    }
+
+    let machine = on_adbs_own_port(OTHER_VERSION);
+    let left = cleared_under(&machine, &|| {
+        if machine.held.load(Ordering::Relaxed) {
+            Mode::Off
+        } else {
+            Mode::Enforce
+        }
+    });
+    assert!(matches!(left, Cleared::Left(_)), "{left:?}");
+    assert!(machine.ended.lock().expect("the ended").is_empty());
+
+    for (image, kind) in [
+        (SPEAKER, AdbGateTrouble::PortOtherProgram),
+        (INSTALLED, AdbGateTrouble::PortOtherInstallation),
+    ] {
+        for mode in [Mode::Enforce, Mode::Observe, Mode::Off] {
+            let left = cleared_under(&on_adbs_own_port(image), &|| mode);
+            assert!(
+                matches!(&left, Cleared::Left(trouble) if trouble.kind == kind),
+                "{mode} {image}: {left:?}"
+            );
+        }
+    }
 }
 
 // Whose process on adb's own port is ended: that of an adb server which is not the real one, and nobody
@@ -946,7 +1020,7 @@ impl Machine for Crowd {
 // The tables do not grow with the programs for ever. Up to their bound every program has a row and
 // its first refusal is said. What is new from there on is refused all the same and counted together
 // in one row, and that a table is full is said once; a program that has its row is counted in it
-// still.
+// still. Whoever records what the gate says hears of each refusal that found no place that it was lost.
 #[test]
 fn past_the_bound_what_is_new_is_counted_in_one_row_and_that_is_said_once() {
     let (gate, said) = gate(Crowd, Mode::Enforce);
@@ -966,11 +1040,14 @@ fn past_the_bound_what_is_new_is_counted_in_one_row_and_that_is_said_once() {
     let of_each = heard(&said);
     assert_eq!(of_each.len(), KEPT);
     assert!(of_each.iter().all(|said| matches!(said, Said::Refused(_))));
+    assert_eq!(gate.news().1, 0);
 
     for port in bound + 1..=bound + 3 {
         ask(port);
     }
     ask(1);
+    let (news, lost) = gate.news();
+    assert_eq!((news.len(), lost), (KEPT, 3));
     assert_eq!(gate.rows().len(), KEPT);
     assert_eq!(gate.refused().len(), KEPT);
     let first_past = 100 + u64::from(bound);
@@ -1089,4 +1166,105 @@ fn a_request_behind_a_choice_of_a_device_is_judged_too_and_what_was_judged_is_co
         [(Refusal::WholeServer, 102), (Refusal::NotListed, 103)]
     );
     assert_eq!(gate.refused().len(), 2);
+}
+
+/// An entry of the list for the program at `path`, whose digest repeats `byte`.
+fn listed(path: &str, byte: u8) -> AllowedProgram {
+    AllowedProgram {
+        program: PathBuf::from(path),
+        sha256: Digest([byte; 32]).to_string(),
+    }
+}
+
+// The rules are told anew while the gate runs, whole: the list as well as the mode. A program that is put
+// on it passes from its next connection on, and one that is taken off does not any more; `off` lets
+// everyone through and still refuses what touches the whole server. A list with an entry the gate could
+// not tell a program by, or with an adb, of which the protected one alone passes, changes nothing.
+#[test]
+fn the_rules_are_told_anew_while_the_gate_runs() {
+    let version = Some("host:version");
+    let (speaker, _) = gate(running(SPEAKER), Mode::Enforce);
+    let refused = Judgment::Refused(Refusal::NotListed);
+    assert_eq!(judged(&speaker, version).1, refused);
+    let rules = |mode, allow| Rules { mode, allow };
+
+    let with_it = vec![listed(LISTED, 3), listed(SPEAKER, 4)];
+    assert!(speaker.judge_by(&rules(Mode::Enforce, with_it.clone())));
+    assert_eq!(speaker.known().allowed(), with_it);
+    assert_eq!(judged(&speaker, version).1, Judgment::Allowed);
+    // By its path and its bytes, not by its path alone.
+    assert!(speaker.judge_by(&rules(Mode::Enforce, vec![listed(SPEAKER, 9)])));
+    assert_eq!(judged(&speaker, version).1, refused);
+
+    for not_told in [
+        listed("speaker.exe", 4),
+        listed(OTHER_VERSION, 2),
+        AllowedProgram {
+            sha256: "4".to_owned(),
+            ..listed(SPEAKER, 4)
+        },
+    ] {
+        assert!(!speaker.judge_by(&rules(Mode::Off, vec![listed(SPEAKER, 4), not_told])));
+        assert_eq!(speaker.mode(), Mode::Enforce);
+        assert_eq!(judged(&speaker, version).1, refused);
+    }
+
+    assert!(speaker.judge_by(&rules(Mode::Off, Vec::new())));
+    assert_eq!(judged(&speaker, version).1, Judgment::Allowed);
+    assert_eq!(
+        judged(&speaker, Some("host:kill")).1,
+        Judgment::Refused(Refusal::WholeServer)
+    );
+}
+
+// What the gate did and what it first refused waits in the order it came until it is recorded: it is
+// said again as long as it is not, what came after it stays, and a program that is refused again for the
+// same reason adds nothing. Past the bound what is new is counted as lost, which is said until that is
+// recorded too.
+#[test]
+fn what_is_to_be_recorded_waits_until_it_is() {
+    let (speaker, _) = gate(running(SPEAKER), Mode::Enforce);
+    let server = |process_id| News::Server {
+        process_id,
+        started: true,
+        at_ms: 1,
+    };
+    speaker.note(server(25));
+    for request in ["host:version", "host:version", "host:devices", "host:kill"] {
+        judged(&speaker, Some(request));
+    }
+    let first = |class, refusal, at_ms| {
+        News::Refused(Refused {
+            program: Some(PathBuf::from(SPEAKER)),
+            sha256: Some(Digest([4; 32]).to_string()),
+            class,
+            refusal,
+            at_ms,
+        })
+    };
+    let waits = vec![
+        server(25),
+        first(AdbRequestClass::Server, AdbGateRefusal::NotListed, 100),
+        first(
+            AdbRequestClass::WholeServer,
+            AdbGateRefusal::WholeServer,
+            103,
+        ),
+    ];
+    assert_eq!(speaker.news(), (waits.clone(), 0));
+    assert_eq!(speaker.news(), (waits.clone(), 0));
+    speaker.recorded(2, 0);
+    assert_eq!(speaker.news(), (waits[2..].to_vec(), 0));
+    speaker.recorded(5, 0);
+    assert_eq!(speaker.news(), (Vec::new(), 0));
+
+    for process_id in 0..u32::try_from(KEPT).expect("a bound") + 3 {
+        speaker.note(server(process_id));
+    }
+    let (kept, lost) = speaker.news();
+    assert_eq!((kept.len(), lost), (KEPT, 3));
+    assert_eq!(kept[0], server(0));
+    speaker.note(server(7));
+    speaker.recorded(KEPT, 3);
+    assert_eq!(speaker.news(), (Vec::new(), 1));
 }

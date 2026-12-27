@@ -3374,6 +3374,14 @@
       "type": "vocab:adb_gate_trouble",
       "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196)."
     },
+    "adb_gate_refusal": {
+      "type": "vocab:adb_gate_refusal",
+      "description": "Why the adb gate refuses a program, on adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197)."
+    },
+    "adb_request": {
+      "type": "vocab:adb_request",
+      "description": "What a program the adb gate refused asked of adb, by its class and never for which device, on adb_gate_program_refused (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197)."
+    },
     "prior_epoch_refusal": {
       "type": "vocab:prior_epoch_refusal",
       "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
@@ -9710,7 +9718,7 @@
           "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2); or its home, that is not an absolute path on a drive of this machine without .. (a network path is none; External runners R1, since 0.12.194)."
         },
         "sha256_invalid": {
-          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
+          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2). Or that of a program adb_gate.allow lists, which may have sha256: before them and may not be left out (since 0.12.197)."
         },
         "device_access_unknown": {
           "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
@@ -13642,6 +13650,77 @@
         }
       }
     },
+    "adb_gate_refusal": {
+      "description": "Why the adb gate refuses a request, or would if its mode did not let everyone through, the value adb_gate_refusal of adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197).",
+      "review": "pending",
+      "source": {
+        "file": "crates/adb-gate-link/src/codes.rs",
+        "enum": "AdbGateRefusal"
+      },
+      "tokens": {
+        "whole_server": {
+          "description": "The request touches the server every device is reached through: it ends it, clears every forward or connection, or names the server's own port in a forward. Nobody may, the protected adb included, in every mode."
+        },
+        "no_request": {
+          "description": "What came is no request of adb's protocol, so nobody can say what it asks; refused in every mode."
+        },
+        "other_adb": {
+          "description": "An adb asks that is not the protected one: at another path, or of another version."
+        },
+        "no_protected_adb": {
+          "description": "An adb asks while the file at the protected adb's place is gone or has other bytes than the Tools list, so that no adb passes."
+        },
+        "the_server": {
+          "description": "The adb server itself asks, which it does for a device that has a way back to the gate's port."
+        },
+        "not_listed": {
+          "description": "A program that is no adb speaks to the adb server's port itself and is not on the list adb_gate.allow."
+        },
+        "untold": {
+          "description": "Nobody can say which program asks: its process ended or cannot be opened, is younger than the connection, its file cannot be read, or the system does not say who the adb server is."
+        }
+      }
+    },
+    "adb_request": {
+      "description": "What a request to the adb server asks, by its class; the adb guard and the adb gate judge by the same classes (contracts/runtime-config.md \"The adb gate\"). The value adb_request of adb_gate_program_refused (since 0.12.197).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/adb_request.rs",
+        "enum": "AdbRequestClass"
+      },
+      "tokens": {
+        "asks_the_server": {
+          "description": "It asks the server about itself, its version among it, which is every adb's first question."
+        },
+        "looks_at_devices": {
+          "description": "It looks at the devices, at one device's state or at the port forwards."
+        },
+        "chooses_a_device": {
+          "description": "It chooses the device of the next request."
+        },
+        "device_service": {
+          "description": "It asks a device for a service: a shell, a file transfer, a port of the device."
+        },
+        "device_mode": {
+          "description": "It restarts a device or its adb in another mode."
+        },
+        "device_connection": {
+          "description": "It makes, ends or renews the connection of one device."
+        },
+        "port_forward": {
+          "description": "It makes or removes one port forward."
+        },
+        "whole_server": {
+          "description": "It touches the server every device is reached through."
+        },
+        "emulator_report": {
+          "description": "An emulator says that it started."
+        },
+        "unrecognised": {
+          "description": "It is none of these."
+        }
+      }
+    },
     "adb_gate_trouble": {
       "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.196).",
       "review": "pending",
@@ -13688,6 +13767,9 @@
         },
         "port_keeps_coming": {
           "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
+        },
+        "port_mode_off": {
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and was left, since adb_gate.mode is off (since 0.12.197): under enforce and under observe the gate ends it and takes the port."
         },
         "port_untold": {
           "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."

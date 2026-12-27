@@ -48,7 +48,7 @@ fn the_start_takes_the_adb_server_port_of_its_configuration() {
         let assembly = configuration(section.clone())
             .assemble()
             .unwrap_or_else(|code| panic!("{section:?} is taken: {code:?}"));
-        assert_eq!(assembly.adb_server_port, port, "{section:?}");
+        assert_eq!(assembly.adb_gate.server_port, port, "{section:?}");
         let row = assembly
             .manifest
             .parameters

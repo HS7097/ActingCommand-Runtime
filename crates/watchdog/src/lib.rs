@@ -651,7 +651,7 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
     }
     let mut attention = Vec::new();
     // Since 0.12.196: the adb gate, asked and nothing done, while there is to be one.
-    let adb_server_port = tick.installation.adb_server_port;
+    let adb_server_port = tick.installation.adb_gate.server_port;
     if adb_server_port != DEFAULT_ADB_SERVER_PORT {
         let seen = actingcommand_adb_gate_link::look(
             tick.installation.root_plain.clone(),
@@ -940,7 +940,9 @@ fn tick_once(
 /// A gate that is started ends the adb server on adb's own port, and the configuration read here may
 /// be one no Runtime uses yet: written while one runs, it takes effect at that one's next start. So
 /// while a process holds the owner lock, as this tick observed it, the gate is asked and none is
-/// started: that Runtime keeps the gate itself, by the port it started with.
+/// started or told anything: that Runtime keeps the gate itself, by the port it started with and
+/// (since 0.12.197) the rules in effect, which an instruction may have changed. Without one the file's
+/// rules are all there is, and the gate that stands is told them.
 ///
 /// A gate that was started and whatever keeps it from standing is a line of the log, the latter at
 /// every tick for as long as it lasts, and each adb server the gate ended last is one line, once. It
@@ -953,14 +955,14 @@ fn keep_adb_gate(
     state: &mut WatchdogState,
 ) -> Result<(), Outcome> {
     let installation = &tick.installation;
-    let (root_plain, server_port) = (&installation.root_plain, installation.adb_server_port);
-    if server_port == DEFAULT_ADB_SERVER_PORT {
+    let (root_plain, gate) = (&installation.root_plain, &installation.adb_gate);
+    if gate.server_port == DEFAULT_ADB_SERVER_PORT {
         return Ok(());
     }
     let kept = if tick.live.is_some() {
-        seams.look_at_adb_gate(root_plain, server_port)
+        seams.look_at_adb_gate(root_plain, gate.server_port)
     } else {
-        seams.keep_adb_gate(root_plain, server_port)
+        seams.keep_adb_gate(root_plain, gate)
     };
     let logged = log_adb_gate(seams, &kept, directory, state);
     tick.adb_gate = Some(kept);
@@ -1508,7 +1510,7 @@ fn report(tick: &Tick, decision: &Decision, state: &WatchdogState, directory: &P
         report.insert(
             "adb_gate",
             json!({
-                "server_port": installation.adb_server_port,
+                "server_port": installation.adb_gate.server_port,
                 "status": gate.status,
                 "said": said,
             }),
