@@ -23,6 +23,13 @@ actingcommand_contract::outcome_codes! {
         /// `display.calibration` record its format cannot read whole: no row of it is taken, and
         /// the run's next calibration replaces it whole.
         CalibrationRecordUnreadable => "display_calibration_record_unreadable": warning / none,
+        /// Workflow #522, since 0.12.198 (the coordinator's rulings of 12-28): a run's calibration
+        /// took the factor the places of its marks gave in place of the one its sweep had placed.
+        CalibrationRefined => "display_calibration_refined": info / none,
+        /// Workflow #522, since 0.12.198: the factor the places of a run's calibration's marks gave
+        /// did not hold when measured on the same frame (value `display_problem`), so the one the
+        /// sweep had placed stands, as if there had been none.
+        CalibrationRefinementRefused => "display_calibration_refinement_refused": info / none,
     }
 }
 

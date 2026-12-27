@@ -7,18 +7,22 @@
 //! accepted file to the root's page list and to every feature package of it
 //! (`check_standard_pack_display_calibration_references`): each feature package `pages.json` names
 //! is read once more by the Runtime's metadata reader
-//! (`PreparedContainedTask::describe_display_calibration_path`), for its base and its recognition
+//! (`PreparedContainedTask::load_display_calibration_path`), for its base and its recognition
 //! targets as calibration marks read them. A package that cannot be read is the caller's error,
-//! not a problem of the file.
+//! not a problem of the file. Since 0.12.198 both tools add, for a file that keeps every rule, one
+//! `package_bundle_calibration_marks_near` hint per page whose marks lie too near their anchors for
+//! their places to tell the factor of a display ([`near_marks`]); nothing is refused for it.
 //!
 //! `standard-pack check` reports each problem as a `standard_pack_root_invalid` warning and never
 //! fails the root for it; `package bundle` refuses a refused file as it refuses a refused
 //! `goals.json`. The offline calibration probe reads only the root's registry, page list and
 //! calibration file, checking the one supplied feature package, not all servers' packages.
 
+use crate::codes::ResourceToolingCode;
 use crate::package_directory::PACK_DEADLINE;
 use crate::standard_pack_check::{CHECK_LABEL, read_bounded, root_invalid};
 use crate::standard_pack_goals::read_bounded_file;
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     LabError, LabResult, MAX_STANDARD_PACK_DISPLAY_CALIBRATION_BYTES, STANDARD_PACK_BUNDLE_FILE,
     STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_PAGES_FILE,
@@ -26,7 +30,7 @@ use actingcommand_contract::{
     check_standard_pack_display_calibration_references, parse_standard_pack_display_calibration,
     read_standard_pack_root,
 };
-use actingcommand_execution_kernel::PreparedContainedTask;
+use actingcommand_execution_kernel::{ContainedTaskError, PreparedContainedTask};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -113,20 +117,43 @@ pub fn read_probe_calibration(
     Ok((calibration, whole_pages))
 }
 
-/// The problems of the bytes `bytes` of `display-calibration.json` of the game root `root` of
-/// `game`, whose registry entry's directory lies at `pack_directory`, in file order: the reader's,
-/// or for a file it accepts, its references' over the root's page list and every feature package
-/// of it, each read once; empty for a file that keeps every rule.
-pub(crate) fn display_calibration_issues(
+/// Below which factor, in thousandths, a page's marks are told of as too near their anchors: 2, a
+/// display twice as high as the base. The tools see no display; the hint names how far the marks do
+/// reach.
+const NEAR_MARKS_FACTOR_MILLI: u32 = 2_000;
+
+/// What the check found of one `display-calibration.json`.
+#[derive(Debug, Default)]
+pub(crate) struct DisplayCalibrationFindings {
+    /// The file's problems, in file order: the reader's, or for a file it accepts, its references'
+    /// over the root's page list and every feature package of it; empty for a file that keeps every
+    /// rule.
+    pub(crate) issues: Vec<StandardPackRootIssue>,
+    /// For a file that keeps every rule, one `package_bundle_calibration_marks_near` per page and
+    /// feature package whose marks lie too near their anchors to tell a factor of
+    /// [`NEAR_MARKS_FACTOR_MILLI`], in file order, then `pages.json`'s; none otherwise.
+    pub(crate) hints: Vec<Outcome>,
+}
+
+/// The findings of the bytes `bytes` of `display-calibration.json` of the game root `root` of
+/// `game`, whose registry entry's directory lies at `pack_directory`; each feature package is read
+/// once.
+pub(crate) fn display_calibration_findings(
     game: &str,
     root: &StandardPackRoot,
     bytes: &[u8],
     pack_directory: &dyn Fn(&str) -> PathBuf,
-) -> LabResult<Vec<StandardPackRootIssue>> {
+) -> LabResult<DisplayCalibrationFindings> {
     let declared = match parse_standard_pack_display_calibration(bytes, game) {
         Ok(declared) => declared,
-        Err(issues) => return Ok(issues),
+        Err(issues) => {
+            return Ok(DisplayCalibrationFindings {
+                issues,
+                hints: Vec::new(),
+            });
+        }
     };
+    let mut packages = Vec::new();
     let mut features = Vec::new();
     for package_id in root.pages.iter().flat_map(|pages| pages.features.iter()) {
         // The root reader holds every feature package to the registry; one the registry does not
@@ -138,17 +165,56 @@ pub(crate) fn display_calibration_issues(
             ))
         })?;
         let path = pack_directory(&entry.directory);
-        let package = PreparedContainedTask::describe_display_calibration_path(
+        let unread = |error: ContainedTaskError| {
+            LabError::package_invalid(format!("{}: {error}", path.display()))
+        };
+        let package = PreparedContainedTask::load_display_calibration_path(
             CHECK_LABEL,
             &path,
             Instant::now() + PACK_DEADLINE,
         )
-        .map_err(|error| LabError::package_invalid(format!("{}: {error}", path.display())))?;
-        features.push(package);
+        .map_err(unread)?;
+        features.push(package.display_calibration_package().map_err(unread)?);
+        packages.push(package);
     }
-    Ok(check_standard_pack_display_calibration_references(
+    let issues = check_standard_pack_display_calibration_references(
         &declared,
         root.pages.as_ref(),
         &features,
-    ))
+    );
+    // Only of a file that keeps every rule is each mark a template with a box in every package.
+    let hints = if issues.is_empty() {
+        near_marks(&declared, &packages)?
+    } else {
+        Vec::new()
+    };
+    Ok(DisplayCalibrationFindings { issues, hints })
+}
+
+/// One hint per page of `declared` and feature package of `packages` whose marks tell no factor of
+/// [`NEAR_MARKS_FACTOR_MILLI`] by their places: a calibration on a display of a larger factor than
+/// `factor_limit_milli` then keeps the factor its sweep placed. A mark whose box is not the one a
+/// recording grows around its crop has no base place along that axis and tells nothing there.
+fn near_marks(
+    declared: &StandardPackDisplayCalibration,
+    packages: &[PreparedContainedTask],
+) -> LabResult<Vec<Outcome>> {
+    let mut hints = Vec::new();
+    for (index, page) in declared.pages.iter().enumerate() {
+        for package in packages {
+            let limit = package
+                .calibration_factor_limit(&page.marks)
+                .map_err(|error| LabError::package_invalid(error.to_string()))?;
+            if limit < NEAR_MARKS_FACTOR_MILLI {
+                hints.push(
+                    Outcome::new(ResourceToolingCode::PackageBundleCalibrationMarksNear)
+                        .package_id(package.package_label())
+                        .page_id(page.page.as_str())
+                        .json_pointer(format!("/pages/{index}/marks"))
+                        .factor_limit_milli(limit),
+                );
+            }
+        }
+    }
+    Ok(hints)
 }

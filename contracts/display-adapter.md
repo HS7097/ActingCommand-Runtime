@@ -1901,11 +1901,12 @@ two-step sweep and its partial answer on expiry, are unchanged.
 
 The kernel uses the run's first-frame plan: the frame range above, lowering its start to include
 the safe area's ratios when anchored there; steps 100, 10 and 1 in thousandths, with the same
-early stop, fallback to 1000–8000 and finest step following the marks' positions. It tries pages
-in declaration order. A placement must qualify and have a worst position residual at most two
-scale-frame pixels. At its factor the full package page rules must match the declared page and
-no other whole page on this same frame; overlays may coexist. An unsuccessful measurement fails
-`display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
+early stop, fallback to 1000–8000 and finest step following the marks' positions, and since
+0.12.198 the factor the marks' places give (section 15), so that the candidate is the one a run
+finds on that frame. It tries pages in declaration order. A placement must qualify and have a
+worst position residual at most two scale-frame pixels. At its factor the full package page rules
+must match the declared page and no other whole page on this same frame; overlays may coexist. An
+unsuccessful measurement fails `display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
 `calibration_misplaced` or `calibration_unverified`); gate and recognition failures keep their
 own code. Since 0.12.197 that refusal's `details.outcome.values` name what was measured, by the
 keys and the rules of a run's failure (section 15, "What a failure measured"). Expiry is
@@ -1915,7 +1916,10 @@ The first such page answers `status: first_frame_candidate`, `second_frame_requi
 `page`, `marks`, `frame`, `base`, `rule` as above (its `factor_milli` the candidate),
 `from_milli` and `to_milli` (initial range), `steps_milli`, `widened` (this page used the
 fallback), `limit_s`, `score` (lowest mark score), `misplaced_px` (worst residual) and
-`tolerance_px`. The probe reads one saved image. It does not contact the Runtime, take a second
+`tolerance_px`; since 0.12.198 also `refinements`, one outcome per factor the marks' places gave,
+in the order the pages were tried, with the code and the values of a run's record of it (section
+15), absent where they gave none; a refusal has the same member beside `outcome` in its `details`.
+The probe reads one saved image. It does not contact the Runtime, take a second
 frame, send input, select an instance rule or write a fact. Only a run verifies a second frame.
 
 ### The boxes of a page (Workflow #522 C)
@@ -2004,6 +2008,46 @@ exactly once. The finest step follows placement: of the qualifying candidates ta
 the smallest worst position difference, then the highest worst score and the middle
 of a tied run. The tolerance is two scale-frame pixels.
 
+**The factor the marks' places give** (since 0.12.198). A template's score says less exactly
+how large a page is drawn than where its marks lie, so where the sweep placed a candidate every
+mark of which matched, within the tolerance or beyond it, the marks' places give the factor once
+more:
+
+- On the device a mark's middle lies at its anchor plus the factor times its base offset from that
+  anchor: along each axis the start, the middle or the end of the anchor area, by the mark's
+  declared anchor, else the one its position difference was taken from. The middle of the template
+  is read, not its corner. Of every qualifying candidate of the finest step the least squares over
+  all marks, on each axis whose base place is known, give one factor; their mean, to the nearest
+  thousandth, is the marks'. No further search is made for it.
+- **Far enough from the anchors.** None is given where one mark one scale-frame pixel off along one
+  axis would move the factor by more than 0.005, half the sweep's middle step: where
+  `factor × largest offset > 0.005 × the sum of the squares of all offsets`, in base pixels. So a
+  mark alone needs an offset of 200 times the factor (400 at a factor of 2), two equally far half
+  of it each, four a quarter; a mark at 500 and one at 100 are enough at 2, two at 190 are not.
+  Marks that all lie close by their own anchors measure no factor.
+- None is given either where it lies more than 0.1, the sweep's coarsest step, from the placed
+  candidate, outside the factor's bounds, or is the placed candidate's own; nor on a display that
+  is the base's or a pure scale of it.
+- It is measured on the same frame as any candidate, within the run's deadline. It is taken only
+  where each mark is found exactly once, the farthest lies within the tolerance and no farther than
+  under the placed candidate, and the page's rules hold under it as below. Otherwise the placed
+  candidate is judged as if there had been none, also one beyond the tolerance. It is tried once.
+
+A candidate as far out of place as the placed one is taken: where the places tie, they decide and
+not the score.
+
+What became of it is one record of the run, a `runtime.lifecycle_observed` of the existing phase
+`device_state_observed`, info by its code and no failure, with `page_id`, the placed candidate's
+`factor_milli` and `misplaced_px`, and `refined_factor_milli` and `refined_misplaced_px`:
+`display_calibration_refined` where it was taken, `display_calibration_refinement_refused` where it
+was not, whose `display_problem` says why (`calibration_unmatched`, with no `refined_misplaced_px`;
+`calibration_misplaced`; `calibration_unverified`). A run records the same one once. Of such a
+record a page shows the numbers in its `forensic` profile alone, every other one the code and
+`display_problem`; the line of it in the daemon's log has them all. The stored row keeps its
+members, its `factor_milli` the factor taken. The algorithm version in the key is as it was: a row
+stored before 0.12.198 is used as it is, and an instance measures anew when its generation is
+raised.
+
 Under the candidate's ordinary `factor` rule, the feature package must recognise the
 declared page and no other whole page (overlays may coexist), on this frame and on a
 second frame of the same shape about 500 ms later. Both are run captures. Only the
@@ -2037,7 +2081,9 @@ one declared page and its candidate:
 
 They are ids and geometry, never a pixel. The receipt and the run's `task.failed` record hold them;
 a public projection and an answer in codes mode keep `display_problem` and `stage` alone, as of any
-outcome. A miss that the arrival wait takes as a missed frame names nothing.
+outcome. A miss that the arrival wait takes as a missed frame names nothing. Since 0.12.198 the
+candidate named is still the one the sweep placed where the factor the marks' places gave was
+refused; that factor is on its own record alone.
 
 **The entries that only read** (the coordinator's rulings of 12-20 on the first-run
 calibration, items 21, 22 and 26). A Lab request the Runtime serves (`observe --capture`, a

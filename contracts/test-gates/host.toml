@@ -8040,6 +8040,16 @@ tests = [
 ]
 incident = ["#522"]
 
+# Workflow #522, since 0.12.198 (the coordinator's rulings of 12-28; contracts/display-adapter.md section 15, "The factor the marks' places give"; no interface revision; new codes display_calibration_refined and display_calibration_refinement_refused, new keys refined_factor_milli and refined_misplaced_px): a calibrated instance's run on marks laid out by 1.2226, whose sweep places a factor pixels out of place, takes the factor of their places, verifies it, stores it in a row its reader takes, maps its input by it and records both factors and distances in one Info runtime.lifecycle_observed record under its links, and no record type a list of failures is made of names it, here and in (2) and (3) (1); with one mark apart that factor is 3 pixels off where the placed one is 2: the placed one is stored, beside the record that says calibration_misplaced (2); where the other page shows, the run fails calibration_misplaced told of the placed candidate, sends and stores nothing, and its record says calibration_unverified (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_refine::refine_a_run_takes_stores_and_records_the_factor_of_the_marks_places",
+    "actingcommand-runtime-host::lib::tests::gate_522_refine::refine_a_factor_no_nearer_is_recorded_and_the_placed_one_is_stored",
+    "actingcommand-runtime-host::lib::tests::gate_522_refine::refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was",
+]
+incident = ["#522"]
+
 # Workflow #522 (contracts/display-adapter.md section 15, "The entries that only read"; the coordinator's rulings of 12-20 on the first-run calibration, items 21, 22 and 26): on a calibrated instance a Lab request (its press included), a ladder's comparison and DisplayRuleView map by the row a run stored for their frame's exact shape as by the factor given; without it calibration_missing, no input record and the fact as it was, byte for byte.
 [[gate]]
 coverage = "Y"

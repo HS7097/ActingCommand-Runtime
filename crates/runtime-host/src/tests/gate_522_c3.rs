@@ -158,7 +158,12 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        Self::driven_by(|instance, _, provider| {
+        Self::on_root(root)
+    }
+
+    /// The same instance of a host on the game root `root` writes.
+    pub(super) fn on_root(root: impl FnOnce(&TempDir) -> PathBuf) -> Self {
+        Self::driven_by(root, |instance, _, provider| {
             let resolved = actingcommand_execution_kernel::ResolvedExecutionInstance::new(
                 instance,
                 "127.0.0.1:16384",
@@ -172,7 +177,7 @@ impl Fixture {
 
     /// The instance a bound handset, with a device-link watch that reports nothing by itself.
     fn on_handset() -> Self {
-        Self::driven_by(|instance, state, provider| {
+        Self::driven_by(root, |instance, state, provider| {
             state.observed_open.store(true, Ordering::Release);
             provider
                 .with_resolved_for(
@@ -183,8 +188,10 @@ impl Fixture {
         })
     }
 
-    /// The host whose instance is the device `device` gives the provider.
+    /// The host on the game root `root` writes whose instance is the device `device` gives the
+    /// provider.
     fn driven_by(
+        root: impl FnOnce(&TempDir) -> PathBuf,
         device: impl FnOnce(InstanceId, &FakeState, FakeProvider) -> FakeProvider,
     ) -> Self {
         let temp = TempDir::new().expect("temporary root");
@@ -224,28 +231,37 @@ impl Fixture {
     }
 
     pub(super) fn run(&self, size: (u32, u32), picture: Picture) -> InputRun {
+        let start = self.state.capture_count.load(Ordering::Acquire);
+        self.run_drawn(size, &package_at(128, 72), move |capture, inputs| {
+            pixels(
+                size.0 as usize,
+                size.1 as usize,
+                picture,
+                inputs == 0 && !(matches!(picture, Picture::SecondChanged) && capture > start + 1),
+            )
+        })
+    }
+
+    /// A run of `package` on frames of `size` whose pixels `drawn` gives by the capture's number
+    /// and the inputs so far.
+    pub(super) fn run_drawn(
+        &self,
+        size: (u32, u32),
+        package: &[u8],
+        drawn: impl Fn(usize, usize) -> Vec<(usize, [u8; 3])> + Send + Sync + 'static,
+    ) -> InputRun {
         self.state.input_count.store(0, Ordering::Release);
         *self.state.physical_task_extent.lock().expect("extent") = Some(size);
-        let start = self.state.capture_count.load(Ordering::Acquire);
-        *self.state.pixel_script.lock().expect("script") =
-            Some(Arc::new(move |capture: usize, inputs: usize| {
-                pixels(
-                    size.0 as usize,
-                    size.1 as usize,
-                    picture,
-                    inputs == 0
-                        && !(matches!(picture, Picture::SecondChanged) && capture > start + 1),
-                )
-            }));
+        *self.state.pixel_script.lock().expect("script") = Some(Arc::new(drawn));
         self.clock.advance(1_000);
-        run(&self.host, &self.temp, "calibration", &package_at(128, 72))
+        run(&self.host, &self.temp, "calibration", package)
     }
 
     fn checks(&self) -> u64 {
         self.host.calibration_checks_for_test().expect("count")
     }
 
-    fn written(&self) -> Vec<FactRecord> {
+    pub(super) fn written(&self) -> Vec<FactRecord> {
         self.host
             .query_persisted_events_for_test(EventQuery {
                 event_type: Some(EventType::FactPublished),
@@ -262,7 +278,7 @@ impl Fixture {
             .collect()
     }
 
-    fn assert_no_input_or_write(&self, run: &InputRun) {
+    pub(super) fn assert_no_input_or_write(&self, run: &InputRun) {
         assert!(run.inputs.is_empty() && run.effects.is_empty() && run.geometry.is_empty());
         assert!(self.written().is_empty());
         assert_eq!(self.state.input_count.load(Ordering::Acquire), 0);

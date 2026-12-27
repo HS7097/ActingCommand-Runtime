@@ -2168,6 +2168,9 @@ pub enum RuntimeLifecyclePhase {
     /// `emulator_watch_restart_exhausted` (warning); an emulator instance is its `alias`. Since
     /// 0.12.197 what the adb gate the Runtime keeps did and refused too, each by its `adb_gate_*` code
     /// (`contracts/runtime-config.md`, "What the Runtime records of the gate"), with system links.
+    /// Since 0.12.198 what became of the factor the places of a display calibration's marks gave
+    /// (`display_calibration_refined`, `display_calibration_refinement_refused`, info;
+    /// `contracts/display-adapter.md` section 15), under the links of the run that measured it.
     DeviceStateObserved {
         outcome: Outcome,
     },

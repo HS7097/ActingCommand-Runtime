@@ -7,7 +7,9 @@
 // Runtime's metadata reader.
 //
 // - An accepted file is laid beside `bundle.json` byte for byte, the installed root's check lists
-//   it among its root files, and neither tool warns of it.
+//   it among its root files, and neither tool warns of a problem of it. Since 0.12.198 both tell of
+//   each page whose marks lie too near their anchors (`package_bundle_calibration_marks_near`), and
+//   refuse nothing for it.
 // - A file that names a page `pages.json` does not list, a mark no target of the feature package
 //   has, a colour probe, a template searched at two factors, one over the whole frame and one in a
 //   declared area without an anchor: `package bundle` refuses the bundle with the first problem
@@ -24,7 +26,7 @@ use crate::{
     PackageBundleRequest, PackageBundleResponse, StandardPackCheckRequest,
     StandardPackCheckResponse, StandardPackRootFiles, check_standard_pack_root, package_bundle,
 };
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{LabError, LabResult};
 use serde_json::{Value, json};
 use std::fs;
@@ -38,6 +40,7 @@ const FEATURES: &str = "neutral.test.features";
 const CALIBRATION: &str = "display-calibration.json";
 const PAGES: &str = "pages.json";
 const ROOT_INVALID: &str = "standard_pack_root_invalid";
+const MARKS_NEAR: &str = "package_bundle_calibration_marks_near";
 /// The template every template target of the feature package reads.
 const TEMPLATE: &str = "assets/mark.png";
 
@@ -120,7 +123,9 @@ fn probe(page: &str, expected: [u8; 3]) -> Value {
 // directory. Its template targets: `mark/placed` in the box the Lab's recording grows around a crop
 // at (100, 60), `mark/edge` around a crop at (10, 5) against the start edges, `mark/anchored` a
 // declared area with its own anchor, `mark/scaled` as `mark/placed` at two factors, `mark/whole`
-// over the whole frame, `mark/area` a declared area without an anchor.
+// over the whole frame, `mark/area` a declared area without an anchor, `mark/far_start` and
+// `mark/far_end` in the boxes around crops at (200, 100) and (30, 20), each anchored at the corner
+// across the base.
 fn write_features(directory: &Path) {
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -139,6 +144,10 @@ fn write_features(directory: &Path) {
     anchored["display_anchor"] = json!("top_left");
     let mut scaled = mark("mark/scaled", rect(52, 12, 104, 104));
     scaled["scales"] = json!({"factors_milli": [1000, 900]});
+    let mut far_start = mark("mark/far_start", rect(152, 52, 104, 92));
+    far_start["display_anchor"] = json!("top_left");
+    let mut far_end = mark("mark/far_end", rect(0, 0, 86, 76));
+    far_end["display_anchor"] = json!("bottom_right");
     let task = json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -156,7 +165,9 @@ fn write_features(directory: &Path) {
             anchored,
             scaled,
             mark("mark/whole", json!({"mode": "full_frame"})),
-            mark("mark/area", rect(0, 0, 128, 72))
+            mark("mark/area", rect(0, 0, 128, 72)),
+            far_start,
+            far_end
         ],
         "page_rules": {
             "home": {"required": ["home_colour"]},
@@ -327,8 +338,8 @@ fn warned(warnings: &[Outcome], code: &str) -> Vec<(Value, Value)> {
 }
 
 // An accepted file over the feature package: `package bundle` lays it beside `bundle.json` byte for
-// byte with no warning of it, and the installed root's check lists it among its root files with no
-// warning of it.
+// byte with no problem of it warned of, and the installed root's check lists it among its root files
+// with none (that its marks lie near their anchors is told, the test below).
 #[test]
 fn c2a_an_accepted_file_is_laid_and_listed_without_a_warning() {
     let (_temp, out, result) = bundle(&accepted(), true);
@@ -350,6 +361,66 @@ fn c2a_an_accepted_file_is_laid_and_listed_without_a_warning() {
         checked.root_files
     );
     assert_eq!(warned(&checked.warnings, ROOT_INVALID), []);
+}
+
+// The hints that a page's marks lie too near their anchors, in order: each one's page, pointer and
+// the largest factor its marks tell; every one an info of the feature package.
+fn near(warnings: &[Outcome]) -> Vec<(Value, Value, Value)> {
+    warnings
+        .iter()
+        .filter(|warning| warning.code().as_str() == MARKS_NEAR)
+        .map(|warning| {
+            assert_eq!(warning.category(), Category::Info);
+            let value = |key: &str| warning.value(key).cloned().unwrap_or(Value::Null);
+            assert_eq!(value("package_id"), json!(FEATURES));
+            (
+                value("page_id"),
+                value("json_pointer"),
+                value("factor_limit_milli"),
+            )
+        })
+        .collect()
+}
+
+// Since 0.12.198: the marks of the accepted file lie near their anchors, and both tools say so of
+// each page and refuse nothing. `home`: middles 24 and 8 from the base's middle and 14 and 9 from
+// its start corner, 0.005 * 917 / 24 = 0.191. `menu`: the anchored mark's place is told down alone,
+// 20 from the top, beside the 24 and 8: 0.005 * 1040 / 24 = 0.216. A page whose marks lie across
+// the base from their anchors, 204 and 104 from the one and 222 and 120 from the other, tells a
+// factor up to 0.005 * 116116 / 222 = 2.615 and has no hint; a refused file has none either.
+#[test]
+fn refine_marks_too_near_their_anchors_are_told_of_and_nothing_is_refused() {
+    let expected = [
+        (json!("home"), json!("/pages/0/marks"), json!(191)),
+        (json!("menu"), json!("/pages/1/marks"), json!(216)),
+    ];
+    let (_temp, _out, result) = bundle(&accepted(), true);
+    let written =
+        result.unwrap_or_else(|error| panic!("package bundle: {}: {}", error.code, error.message));
+    assert_eq!(written.status, "written");
+    assert_eq!(near(&written.warnings), expected);
+    let (_installed, game_root) = installed(&accepted());
+    let checked = check(&game_root);
+    assert_eq!(checked.status, "checked");
+    assert_eq!(near(&checked.warnings), expected);
+
+    let far = declaration(
+        GAME,
+        json!([{"page": "home", "marks": ["mark/far_start", "mark/far_end"]}]),
+    );
+    let (_installed, game_root) = installed(&far);
+    let checked = check(&game_root);
+    assert_eq!(warned(&checked.warnings, ROOT_INVALID), []);
+    assert_eq!(near(&checked.warnings), []);
+
+    let refused = declaration(
+        GAME,
+        json!([{"page": "lobby", "marks": ["mark/placed", "mark/edge"]}]),
+    );
+    let (_installed, game_root) = installed(&refused);
+    let checked = check(&game_root);
+    assert_eq!(warned(&checked.warnings, ROOT_INVALID).len(), 1);
+    assert_eq!(near(&checked.warnings), []);
 }
 
 // A file whose first page `pages.json` does not list names a mark no target of the feature package

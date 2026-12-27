@@ -788,6 +788,13 @@ outcome_keys! {
     // calibration's candidate lies from its place; beside it `target_id` names that mark,
     // `factor_milli` and `score_milli` the candidate, `page_id` the page it was measured on.
     misplaced_px: integer,
+    // Since 0.12.198 (contracts/display-adapter.md section 15): the factor the places of a
+    // calibration's marks gave beside that candidate, and how far the farthest mark lies under it.
+    refined_factor_milli: integer,
+    refined_misplaced_px: integer,
+    // Since 0.12.198 (contracts/package-reference.md, `display-calibration.json`): the largest
+    // display scale the places of a page's marks tell.
+    factor_limit_milli: integer,
     // ---- Workflow #392 DA-1: end ----
     // ---- RB-2 (actingd's own memory and I/O priority at start): begin ----
     memory_priority_requested: integer,

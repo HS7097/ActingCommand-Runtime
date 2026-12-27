@@ -224,8 +224,8 @@ mod remedies;
 // Workflow #522 C2a, C3 and C4: a game root's marks and the first-frame measurement.
 mod calibration_marks;
 pub use calibration_marks::{
-    CalibrationDecision, CalibrationImage, CalibrationProbe, CalibrationRefusal,
-    CalibrationVerification,
+    CalibrationDecision, CalibrationFirstFrame, CalibrationImage, CalibrationProbe,
+    CalibrationRefinedPage, CalibrationRefusal, CalibrationVerification,
 };
 // What the tools read of a feature package's targets that a game root's `unknown_screen` names.
 mod unknown_screen_targets;

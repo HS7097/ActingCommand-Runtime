@@ -153,7 +153,8 @@ fn c4_the_first_frame_uses_the_runs_placement_and_checks_every_page() {
     assert!((1749..=1751).contains(&answer["rule"]["factor_milli"].as_u64().unwrap()));
     assert_eq!(answer["from_milli"], 1555);
     assert_eq!(answer["to_milli"], 2188);
-    // What a refusal names since 0.12.197 adds nothing to a candidate's answer.
+    // What a refusal names since 0.12.197 adds nothing to a candidate's answer, and marks this near
+    // their anchors give no factor by their places (since 0.12.198), of which nothing is told.
     let mut members = answer
         .as_object()
         .unwrap()
@@ -273,6 +274,169 @@ fn c4_a_refused_measurement_answers_its_page_its_candidate_and_the_farthest_mark
             recognised.map(|pages| pages.map(|page| json!(page)).to_vec()),
             "{values}"
         );
+    }
+}
+
+// The marks of the runtime host's `gate_522_refine`: each one's picture of 3x3 cells of 5x5 and its
+// base place in 176x72. `apart_scene` shows them on a 288x82 frame, each drawn from its device pixel
+// on at 6/5, the first corner in the colour of a page.
+const APART: [(&str, [&str; 3], (usize, usize)); 3] = [
+    ("first", ["#.#", ".##", "#.."], (143, 8)),
+    ("second", ["##.", "..#", ".#."], (18, 49)),
+    ("third", [".#.", "#..", "#.#"], (143, 49)),
+];
+
+fn apart_cell(picture: [&str; 3], x: usize, y: usize) -> u8 {
+    if picture[y / 5].as_bytes()[x / 5] == b'#' {
+        255
+    } else {
+        0
+    }
+}
+
+/// The colours of the first pixel by which NAV-T's feature package tells its two pages.
+const HOME_COLOUR: [u8; 3] = [0, 0, 255];
+const SHOP_COLOUR: [u8; 3] = [255, 0, 0];
+
+fn apart_scene(from: [(usize, usize); 3], page: [u8; 3]) -> Vec<u8> {
+    let of = |from: usize, at: usize| {
+        at.checked_sub(from)
+            .map(|off| (2 * off + 1) * 5 / 12)
+            .filter(|pixel| *pixel < 15)
+    };
+    let pixels = (0..288 * 82)
+        .flat_map(|i| {
+            let (x, y) = (i % 288, i / 288);
+            if x < 4 && y < 4 {
+                return page;
+            }
+            let gray = APART
+                .into_iter()
+                .zip(from)
+                .find_map(|((_, picture, _), (left, top))| {
+                    Some(apart_cell(picture, of(left, x)?, of(top, y)?))
+                })
+                .unwrap_or(128);
+            [gray; 3]
+        })
+        .collect();
+    Frame::from_pixels(
+        288,
+        82,
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .unwrap()
+    .encode_png_fast()
+    .unwrap()
+}
+
+fn draw_apart(root: &Path) {
+    let feature = root.join(FEATURES);
+    let control = feature.join("control.json");
+    let mut value = read(&control);
+    value["resolution"] = json!({"width":176,"height":72});
+    write(&control, &value);
+    let directory = feature.join("resources/operations/task");
+    let path = directory.join("task.json");
+    let mut task = read(&path);
+    task["coordinate_space"] = value["resolution"].clone();
+    task["defaults"]["template_threshold"] = json!(0.87);
+    task["defaults"]["match_metric"] = json!("ccoeff_normed");
+    // The crop grown by 48 on each side and held to the base, as a recording declares it.
+    let grown = |at: usize, base: usize| {
+        let start = at.saturating_sub(48);
+        (start, (at + 15 + 48).min(base) - start)
+    };
+    let templates = APART.map(|(id, _, at)| {
+        let ((x, width), (y, height)) = (grown(at.0, 176), grown(at.1, 72));
+        json!({"id":id,"template":format!("assets/{id}.png"),
+            "region":{"mode":"rect","rect":{"x":x,"y":y,"width":width,"height":height}}})
+    });
+    task["verify_templates"] = json!(templates);
+    write(&path, &task);
+    let assets = directory.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    for (id, picture, _) in APART {
+        let png = image(15, 15, |x, y| apart_cell(picture, x, y));
+        fs::write(assets.join(format!("{id}.png")), png).unwrap();
+    }
+    write(
+        &root.join("display-calibration.json"),
+        &json!({
+            "schema_version":"actingcommand.display-calibration.v1","game":"neutral",
+            "pages":[{"page":"home","marks":["first","second","third"]}]
+        }),
+    );
+}
+
+// Since 0.12.198: the probe's candidate is a run's (the pictures and the factors of the runtime
+// host's `gate_522_refine`). Marks laid out by 1.2226, whose scores place a factor pixels out of
+// place, give the factor of their places; with `third` apart from the other two that factor, 1.221,
+// is no nearer, and the placed one, 1.225, stays.
+#[test]
+fn c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it() {
+    let _guard = env_lock();
+    let _app = set_isolated_app_env();
+    set_missing_config_env();
+    let files = TempDir::new().unwrap();
+    let _runtime = use_runtime_state_root(files.path());
+    let root = game_root(&files, HOME_TO_SHOP);
+    draw_apart(&root);
+    let laid_out = [(175, 10), (95, 54), (175, 54)];
+    for (from, factors, off, code, own) in [
+        (
+            laid_out,
+            1220..=1224,
+            0..=1,
+            "display_calibration_refined",
+            "refined_factor_milli",
+        ),
+        (
+            [(173, 10), (97, 54), (178, 54)],
+            1224..=1226,
+            2..=2,
+            "display_calibration_refinement_refused",
+            "factor_milli",
+        ),
+    ] {
+        fs::write(root.join("frame.png"), apart_scene(from, HOME_COLOUR)).unwrap();
+        let result = probe(&root, &[]);
+        assert_eq!(result.exit_code(), 0, "{}", result.envelope_json());
+        let answer = result.envelope.data.as_ref().unwrap();
+        assert_eq!(answer["page"], "home");
+        let factor = answer["rule"]["factor_milli"].as_u64().unwrap();
+        assert!(factors.contains(&factor), "{answer}");
+        assert!(
+            off.contains(&answer["misplaced_px"].as_u64().unwrap()),
+            "{answer}"
+        );
+        // What became of the places' factor, as a run records it, the answer's one member more.
+        let told = one_refinement(&answer["refinements"]);
+        assert_eq!(told["code"], code, "{told}");
+        assert_eq!(told["values"]["page_id"], "home", "{told}");
+        assert_eq!(told["values"][own], factor, "{told}");
+        assert_eq!(answer.as_object().unwrap().len(), 16, "{answer}");
+    }
+
+    // The other page shows: the refusal is the one before 0.12.198, and beside it stands what was
+    // tried and why it was refused.
+    fs::write(root.join("frame.png"), apart_scene(laid_out, SHOP_COLOUR)).unwrap();
+    let error = refused(probe(&root, &[]), "display_map_unresolved");
+    let values = &error["outcome"]["values"];
+    assert_eq!(values["display_problem"], "calibration_misplaced");
+    let told = one_refinement(&error["refinements"]);
+    assert_eq!(told["code"], "display_calibration_refinement_refused");
+    assert_eq!(told["values"]["display_problem"], "calibration_unverified");
+    assert_eq!(told["values"]["factor_milli"], values["factor_milli"]);
+}
+
+#[track_caller]
+fn one_refinement(refinements: &Value) -> &Value {
+    match refinements.as_array().map(Vec::as_slice) {
+        Some([told]) => told,
+        other => panic!("one factor of the places: {other:?}"),
     }
 }
 

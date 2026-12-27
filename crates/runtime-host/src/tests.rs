@@ -834,6 +834,9 @@ mod gate_392_da5ab;
 mod gate_392_da2b_b;
 // Workflow #522 C3: calibrated runs and the instance record.
 mod gate_522_c3;
+// Workflow #522, since 0.12.198: the factor the places of a calibration's marks give, taken,
+// stored and recorded by a run.
+mod gate_522_refine;
 // Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
 // instance map by the row stored for their frame's shape, and store none.
 mod gate_522_stored;
