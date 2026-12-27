@@ -84,11 +84,16 @@
 //! presses. A session that may no longer be used (its child ended, a line nobody asked for, a
 //! connection closing, its idle time nearly passed, its requests at their count) is closed before
 //! another is opened, by its handshake alone. No `ping` keeps it alive ([`acipb`], [`run`]).
+//!
+//! Workflow #515 S2b (since 0.12.193): the phone's own time that the touch's answers carry is kept
+//! ([`clock`]), one clock for each application ([`InputBridgeSource::with_clock`]), so that a later
+//! slice can tell when a frame was taken on the host's clock. Nothing reads it yet.
 
 pub mod acipb;
 pub mod answer;
 pub mod check;
 pub mod class;
+pub mod clock;
 pub mod command;
 pub mod frame;
 pub mod gesture;
@@ -108,6 +113,7 @@ mod gate_437_ib_s0;
 mod gate_437_ib_s1a;
 
 use crate::{DeviceResourceCloseOutcome, DeviceResult, DeviceSerial};
+use clock::InputBridgePhoneClock;
 use command::InputBridgeCommand;
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -214,25 +220,35 @@ impl InputBridgeBounds {
 }
 
 /// Where an Android handset's InputBridge is reached: the installation's adb, the phone's serial,
-/// the bounds and the launcher. Its commands run through [`run`].
+/// the bounds and the launcher. Its commands run through [`run`]. Workflow #515 S2b: and what is
+/// known of the phone's clock.
 #[derive(Clone)]
 pub struct InputBridgeSource {
     adb: String,
     serial: DeviceSerial,
     bounds: InputBridgeBounds,
     launcher: Arc<dyn InputBridgeLauncher>,
+    clock: Arc<InputBridgePhoneClock>,
 }
 
 impl InputBridgeSource {
-    /// The phone `serial` through the adb at `adb`, the Runtime's bounds and the system's
-    /// processes.
+    /// The phone `serial` through the adb at `adb`, the Runtime's bounds, the system's processes
+    /// and a clock of its own nothing is known of yet.
     pub fn new(adb: impl Into<String>, serial: DeviceSerial) -> Self {
         Self {
             adb: adb.into(),
             serial,
             bounds: InputBridgeBounds::runtime(),
             launcher: Arc::new(SystemInputBridgeLauncher),
+            clock: Arc::new(InputBridgePhoneClock::new()),
         }
+    }
+
+    /// Workflow #515 S2b: the same source on `clock`, the one the application's other sources of
+    /// this phone tell and read.
+    pub fn with_clock(mut self, clock: Arc<InputBridgePhoneClock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// The same source starting its children through `launcher` (a test's scripted adb).

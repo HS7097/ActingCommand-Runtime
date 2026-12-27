@@ -72,6 +72,8 @@ pub use inputbridge::acipb::{
     AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened, acipb_capture_backend,
     acipb_frame_geometry, acipb_gesture_refusal, open_acipb_touch,
 };
+// Workflow #515 S2b: what is known of a handset's clock, kept by its application's registration.
+pub use inputbridge::clock::InputBridgePhoneClock;
 // Workflow #515 ACIPB-WIRE fix round 1: the gesture the host's admission judges with
 // `acipb_gesture_refusal`.
 pub use inputbridge::gesture::InputBridgeGesture;

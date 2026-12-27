@@ -6445,3 +6445,14 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_526_standby::sb_k1_every_page_it_may_end_on_leads_home",
 ]
 incident = ["#526 standby"]
+
+# Workflow #515 S2b (0.12.193; no interface revision; contracts/device-binding.md, "The ACIPB backends"): what the host knows of an Android handset's monotonic clock, read by nothing yet, on times made up in the gate and over S1a's scripted adb (nothing sleeps). A frame's time is told at its true time less the shortest way of the touch's answers and one part in ten thousand of the time between that answer and the frame, for a frame taken before, between or after them, never late; nothing known tells nothing (1). An answer by a way of 2 ms still tells the later time than one by 15 ms 100 s on and no longer 200 s on, and on a phone whose clock gains one part in ten thousand a frame 100 s on is told no later than it was taken (2). A touch's answer that tells a frame's capture later than the frame arrived (the phone slept, one of the two clocks went on) is dropped, before the frame or after it, said once, no other taken until the stream starts again, and the stream's own start alone tells the time; one on the frames' clock keeps telling it; a phone that started again contradicts nothing and its older answer never counts (3). Through a touch session the phone's time is read of the ping's now_ns and the down's, the move's and the up's kernel_dispatch_completed_ns with the host's time before each request; without it, or as a number or a text that is none, the gesture is done and there is only no sample (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2b::s2b_1_a_frames_time_is_told_early_by_the_shortest_way_and_never_late",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2b::s2b_2_an_old_answer_gives_away_its_drift",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2b::s2b_3_a_touch_of_another_clock_is_dropped_and_the_streams_own_start_tells_the_time",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2b::s2b_4_the_touchs_answers_tell_the_phones_time_and_one_without_it_is_as_good",
+]
+incident = ["#515 S2b"]
