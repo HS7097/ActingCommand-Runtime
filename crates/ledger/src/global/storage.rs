@@ -701,10 +701,12 @@ impl<B: DurableStorage> EventStore<B> {
 
     /// Workflow #383 AO-1 (§9.4): appends one record of a dump import, or the import's own
     /// record. An imported record precedes every record of this start, so a retention recovery
-    /// still pending does not hold it back.
+    /// still pending does not hold it back. `own_prior_epoch`: it is a prior-epoch record the
+    /// writer of the dump was writing itself (`place_dumped`), admitted as the reconcile's own.
     pub(super) fn persist_imported(
         &mut self,
         event: PersistedEvent,
+        own_prior_epoch: bool,
     ) -> GlobalLedgerResult<PersistedEvent> {
         let following_sequence = increment_sequence(self.next_sequence)?;
         if self.history().contains_event_id(event.event_id())? {
@@ -715,7 +717,7 @@ impl<B: DurableStorage> EventStore<B> {
         }
         self.load_retention_sources(&event)?;
         self.retention
-            .validate(&event, &self.history(), false, true)?;
+            .validate(&event, &self.history(), own_prior_epoch, true)?;
         let write_sync_ns = self.persist_retried(&event, None)?;
         self.publish_committed(event, following_sequence, write_sync_ns)
     }

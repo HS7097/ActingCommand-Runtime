@@ -544,7 +544,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   39 and answered as before, so `min` stays: [18, 40]. Workflow #522 BOOK-B5-3 (0.12.193) raises
 ///   `max` to 41: the request member `GoalPageView.with_book` with the member `booked_pools` of the
 ///   row `set`, which only a page that asks for the book sends and gets; every request without it is
-///   byte for byte that of 40 and answered as before, so `min` stays: [18, 41].
+///   byte for byte that of 40 and answered as before, so `min` stays: [18, 41]. The press in one
+///   action (0.12.195) raises `max` to 42: the action `press` of `RealtimeControl` with the answer's
+///   `agent_press`, which no client of 41 sends or gets; every other action and its answer are byte for
+///   byte those of 41, so `min` stays: [18, 42].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -557,7 +560,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 20]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 41]),
+    ("runtime-client", [18, 42]),
     ("runtime-outcomes", [1, 1]),
 ];
 
