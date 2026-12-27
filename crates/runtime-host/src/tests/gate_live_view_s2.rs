@@ -263,7 +263,7 @@ pub(super) fn header_of(reader: &SurfaceReader) -> HeaderSnapshot {
 /// ended first, which `LiveViewStatus` answers from then on, and writes the header's `ended` after
 /// it, so while the view's writer thread is the one that ends it a status may be a moment ahead of
 /// the header. A wait that gives up says what the header held.
-fn ended_header_of(reader: &SurfaceReader) -> HeaderSnapshot {
+pub(super) fn ended_header_of(reader: &SurfaceReader) -> HeaderSnapshot {
     wait_until_or(
         "the surface's header to say that the view ended",
         || {
