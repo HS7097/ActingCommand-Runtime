@@ -330,6 +330,18 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     // Workflow #515 START-ROLLBACK fix round 2: a swap whose kept copy is gone while its file is
     // still the operation's version refuses before anything is moved or written.
     refuse_kept_copy_gone(&operation)?;
+    // Workflow #513 hot slice 5 fix round 1: nor is one of a handset's two files put back beside one
+    // another hand replaced since, when the two would then not agree; `next` names what to run instead.
+    let left = match super::config_swap::undo_pair(&operation)? {
+        Ok(left) => left,
+        Err(apart) => {
+            let answer = Answer::new(apart.refusal).with(super::config_swap::PAIR, apart.pair)?;
+            return match super::instance_change::instead_of_undo(&operation) {
+                Some(next) => answer.with("next", next),
+                None => Ok(answer),
+            };
+        }
+    };
     // Workflow #463 S3-18: what the undo of a placement changes of its game's scheduling, read
     // before its first step and recorded with its start; fix round 1: an undo run again after it
     // stopped answers what its record holds.
@@ -411,6 +423,10 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     let mut answer = Answer::new(outcome)
         .with("operation_id", operation_id)?
         .with("kept", kept)?;
+    // Hot slice 5 fix round 1: the files another hand wrote, which stay as they are.
+    if !left.is_empty() {
+        answer = answer.with("left", left)?;
+    }
     for (member, value) in handed {
         answer = answer.with(&member, value)?;
     }

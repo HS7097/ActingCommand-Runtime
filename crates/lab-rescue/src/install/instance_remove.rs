@@ -24,7 +24,12 @@
 //! - **Its record** ([`Removed::value`]): the alias, the instance id, the game and the server by its
 //!   row, those members of its entry `instance add` takes again (its index, its two backends, its
 //!   application id), and the reason its hold pauses it with ([`REMOVING_PAUSE_REASON`]); the
-//!   journal's input `instance_remove`.
+//!   journal's input `instance_remove`. Workflow #513 hot slice 5: a handset's `device` and
+//!   `device_group` too.
+//! - **A handset** (Workflow #513 hot slice 5, since 0.12.198; `contracts/install-cli.md`, "The
+//!   applications of one phone"): its row of the private binding file goes with its entry, in the same
+//!   operation (`crate::rescue`), after the configuration: a stop between the two leaves a row of an
+//!   alias no handset has, as `instance add` leaves one, never a handset the file does not bind.
 
 use super::files;
 use super::instance_add::{self, INSTANCES_KEY, POLICY_INSTANCES_KEY};
@@ -53,6 +58,10 @@ const TAKEN_AGAIN: [&str; 4] = [
     "application_id",
 ];
 
+/// Hot slice 5: the members only a handset's record keeps beside them: its device, which tells
+/// `super::instance_change` that `instance add` again asks for the phone, and its group.
+const HANDSETS_OWN: [&str; 2] = ["device", actingcommand_runtime_config::DEVICE_GROUP];
+
 /// The removal's pause reason ([`REMOVING_PAUSE_REASON`]).
 pub(crate) fn pause_reason() -> Result<SchedulingPauseReason, Outcome> {
     SchedulingPauseReason::new(REMOVING_PAUSE_REASON).map_err(|error| Outcome::new(error.code()))
@@ -76,7 +85,8 @@ impl Asked {
 }
 
 /// What the command removes: the instance, its game and server by its row, and the members of its
-/// entry `instance add` takes again, by name, in [`TAKEN_AGAIN`]'s order.
+/// entry `instance add` takes again, by name, in [`TAKEN_AGAIN`]'s order. Hot slice 5: whether it is a
+/// handset, whose row of the private binding file goes too; then [`HANDSETS_OWN`]'s after them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Removed {
     pub(crate) alias: String,
@@ -84,6 +94,7 @@ pub(crate) struct Removed {
     pub(crate) game: String,
     pub(crate) server: String,
     pub(crate) taken_again: Vec<(String, Value)>,
+    pub(crate) handset: bool,
 }
 
 impl Removed {
@@ -149,8 +160,10 @@ pub(crate) fn compose(paths: &Paths, loaded: &Loaded, asked: &Asked) -> Result<C
             .ok_or_else(rowless)
     };
     let (game, server) = (text("game_id")?, text("server_id")?);
+    let handset = instance_add::handset_system(&instances[at]).is_some();
     let taken_again = TAKEN_AGAIN
         .iter()
+        .chain(HANDSETS_OWN.iter().filter(|_| handset))
         .filter_map(|name| {
             entry
                 .get(*name)
@@ -177,6 +190,7 @@ pub(crate) fn compose(paths: &Paths, loaded: &Loaded, asked: &Asked) -> Result<C
             game,
             server,
             taken_again,
+            handset,
         },
         bytes: instance_add::encoded(&document, live.windows(2).any(|pair| pair == b"\r\n"))?,
     })

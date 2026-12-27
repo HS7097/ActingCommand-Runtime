@@ -61,7 +61,9 @@
 //!   dry run, the hold of that one instance (`instance.removing`), the swap, the apply and one read
 //!   of the Runtime's status (`crate::install::instance_change`). What the Runtime takes only with a
 //!   restart, and a Runtime stopped or one that does not serve the request, is refused with
-//!   nothing held or swapped, `next` naming `config replace` of the candidate.
+//!   nothing held or swapped, `next` naming `config replace` of the candidate. Hot slice 5
+//!   (`contracts/install-cli.md`, "The applications of one phone"): a handset's too, its row of the
+//!   private binding file with it.
 //! - **`config replace` without a restart** (Workflow #513 B1-4; `contracts/install-cli.md`,
 //!   "Replacing the configuration without a restart"; `config restore` alike): a running Runtime that
 //!   applies a change is asked, before anything is held, what the file changes; one instance's entry
@@ -1825,7 +1827,15 @@ fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::B
 /// `config replace` and `config restore` is asked of such a Runtime too, staged as the part of the
 /// swap (`install::instance_change::dry_run_replace`): one instance's entry changed takes the hot
 /// path ([`hot_change`]), everything else, an apply refused `unsupported_change` with the file put
-/// back too, the path above with that part.
+/// back too, the path above with that part. Hot slice 5 (`contracts/install-cli.md`, "The applications
+/// of one phone"): a file of theirs without a handset whose row of the private binding file stands
+/// beside another handset's of the same phone, which no start of that file takes
+/// (`devices::rows_left_beside`), has those rows taken out in the same operation, as `instance device`
+/// takes one out; before, check-config refused every such file. The path a removal that needs a restart
+/// names is this one. Fix round 1: the answer names those rows' aliases (`unbound`); and an addition that
+/// gives an application of the phone its group, which only a restart takes, is refused before anything is
+/// held while somebody has that phone (`install::instance_change::phone_in_use`), `waiting_for` saying
+/// who and until when.
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1833,9 +1843,16 @@ fn commit(
     commit: &Commit<'_>,
 ) -> Result<Exit, Outcome> {
     let command = commit.command;
+    // Hot slice 5: the rows no start of the file takes. A file this cannot read has none here:
+    // check-config, or the read before it, says what is wrong with it.
+    let left = match commit.adding {
+        Some(_) => Vec::new(),
+        None => devices::rows_left_beside(commit.file).unwrap_or_default(),
+    };
     // Workflow #479 INST-H: with a binding file to change, the writer lock first: the file's part
     // is written under it and checked with the configuration.
-    let changes_binding = commit.adding.is_some_and(|adding| adding.binding.is_some());
+    let changes_binding =
+        !left.is_empty() || commit.adding.is_some_and(|adding| adding.binding.is_some());
     let early_lock = if changes_binding {
         let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
         journal::refuse_unfinished(command, paths)?;
@@ -1845,7 +1862,9 @@ fn commit(
     };
     let bindings = match commit.adding {
         Some(adding) => stage_binding(context, paths, commit.file, adding)?,
-        None => None,
+        None if left.is_empty() => None,
+        None => devices::stage_unbinding_all(commit.file, &left, context.host.now_unix_ms())?
+            .map(|staged| bindings_swap(staged, true)),
     };
     let candidate = config_swap::candidate(
         context.host,
@@ -1859,6 +1878,10 @@ fn commit(
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
     if let Some(swap) = &bindings {
         checked["device_bindings"] = json!(files::plain(&swap.part));
+    }
+    // Hot slice 5 fix round 1: whose rows go with the file, said from here on.
+    if !left.is_empty() {
+        checked[config_swap::UNBOUND_INPUT] = json!(left);
     }
     let mut steps = vec![step(
         "check_config",
@@ -1901,7 +1924,8 @@ fn commit(
                 }
             }
             instance_change::DryRun::Restart(refused) => {
-                steps.push(step("dry_run", &refused, Value::Null));
+                let keys = instance_change::restart_result(&refused);
+                steps.push(step("dry_run", &refused, keys));
             }
         }
     }
@@ -1915,6 +1939,10 @@ fn commit(
     {
         let part = instance_add::stage(context.host, paths, &files::read_all(&candidate.path)?)?;
         match instance_change::dry_run_replace(context.host, loaded, &candidate, &part) {
+            // Hot slice 5: with a binding file to change too, the file is no one entry's change.
+            instance_change::ReplaceDryRun::Applies(change) if bindings.is_some() => {
+                steps.push(step("dry_run", &install::done(command), json!(change)));
+            }
             instance_change::ReplaceDryRun::Applies(change) => {
                 steps.push(step("dry_run", &install::done(command), json!(change)));
                 let inputs = HotChange {
@@ -1933,6 +1961,12 @@ fn commit(
             }
         }
         staged_part = Some(part);
+    }
+    // Hot slice 5: a binding file is swapped beside a staged configuration, so with one to change the
+    // file is staged here when no dry run staged it.
+    if bindings.is_some() && commit.adding.is_none() && staged_part.is_none() {
+        let bytes = files::read_all(&candidate.path)?;
+        staged_part = Some(instance_add::stage(context.host, paths, &bytes)?);
     }
     let _lock = match early_lock {
         Some(lock) => lock,
@@ -2017,7 +2051,29 @@ fn commit(
             context.face(),
             DeadlinePauses::Borrow,
         )? {
-            Ok(begun) => Some(begun),
+            Ok(begun) => {
+                // Hot slice 5 fix round 1 (the coordinator's ruling): the restart an application that ran
+                // alone on its phone needs to be given its group is not taken while somebody has that
+                // phone, by the status the hold itself was judged by: nothing is recorded, paused or
+                // swapped yet. Before the slice such an addition was refused outright.
+                if let Some(adding) = commit.adding {
+                    let config = files::read_json::<Value>(&candidate.path)?;
+                    let own = &begun.hold.reason;
+                    if let Some(refusal) = instance_change::phone_in_use(
+                        &adding.record,
+                        &config,
+                        &begun.seen,
+                        own,
+                        command,
+                    ) {
+                        let mut members = Map::new();
+                        let again = instance_change::added_again(&adding.record);
+                        instance_change::waits_for(&mut members, &refusal, Some(again));
+                        return Ok(composite_exit(context, steps, refusal, members));
+                    }
+                }
+                Some(begun)
+            }
             Err(answer) => return Ok(stopped(context, steps, answer)),
         }
     } else {
@@ -2042,11 +2098,11 @@ fn commit(
             part,
             input: None,
             added: Value::Null,
-            bindings: None,
+            bindings,
             apply: false,
         }),
     };
-    let operation = config_swap::open(
+    let mut operation = config_swap::open(
         context.host,
         paths,
         loaded,
@@ -2055,6 +2111,12 @@ fn commit(
         Some(context.initiator),
         staged.as_ref(),
     )?;
+    // Hot slice 5 fix round 1: the aliases whose rows go, which the undo judges its two files by.
+    if !left.is_empty() {
+        operation
+            .set_input(config_swap::UNBOUND_INPUT, json!(left))
+            .map_err(|cause| operation.interrupted(cause))?;
+    }
     let operation_id = operation.id().to_owned();
     // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
     // the instance's own.
@@ -2154,8 +2216,22 @@ fn commit(
     if let Some(adding) = commit.adding {
         members.insert(adding.member.to_owned(), adding.record.clone());
     }
+    if !left.is_empty() {
+        members.insert(
+            config_swap::UNBOUND_INPUT.to_owned(),
+            json!({"aliases": left, "note": UNBOUND_NOTE}),
+        );
+    }
     Ok(composite_exit(context, steps, done, members))
 }
+
+/// Hot slice 5 fix round 1: what the answer of [`commit`] says of the rows of the private binding file
+/// it took out with the file, by alias.
+const UNBOUND_NOTE: &str = "the rows of these aliases were taken out of the private binding file: the file \
+                            put in place has no such handset, and their phone is bound to another alias \
+                            too, which no start takes. undo puts both files back; config restore of the \
+                            backup alone would leave these applications without their phone, to be bound \
+                            again by devices bind";
 
 /// Workflow #513 B1-2 (the coordinator's rulings 27 to 30): the hot path of `instance add`, once the
 /// dry run took `candidate` as the one instance `adding` added. Under the writer lock one
@@ -2303,10 +2379,10 @@ struct HotInputs<'a> {
 /// `device` asks a Runtime that applies an added instance for its dry run: an emulator, or an
 /// Android handset with its binding row; an iOS handset is committed on the restart path as
 /// before. Workflow #437 AG-2 (the coordinator's rulings of 12-05): an Android handset with
-/// `--device-group` too, whatever the group holds: the dry run of the first member of its group
-/// passes, and one of a member added to a group that has one is refused `unsupported_change`,
-/// which takes the restart path with the same pair of parts ([`commit`]); nothing here reads the
-/// group.
+/// `--device-group` too, whatever the group holds: the dry run says which path it takes. Since Runtime
+/// 0.12.197 a member added to a group that has one passes as the first does; hot slice 5: one whose
+/// candidate also gives an application of the phone its group (`install::instance_add`, `grouped`) is
+/// no single instance's change, and takes the restart path with the same pair of parts ([`commit`]).
 fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
     match device {
         instance_add::DeviceAsked::Emulator(_) => true,
@@ -2552,7 +2628,14 @@ fn refused_with_way_out(
 /// since the candidate was composed, `config_base_changed`, and hands its pause back), the swap,
 /// and the step `apply_change` (`instance_change`: the apply, its refusal and its checks). Its
 /// answer has the steps `check_config`, `dry_run`, `pause` and `apply` ([`applied_steps`]); an
-/// apply with no answer leaves the file and the pause, `next` naming `op resume` (ruling 92).
+/// apply with no answer leaves the file and the pause, `next` naming `op resume` (ruling 92). Hot
+/// slice 5 (`contracts/install-cli.md`, "The applications of one phone"): a handset's row of the private
+/// binding file is taken out in the same operation (`devices::stage_unbinding`, nothing when the file has
+/// none), under the writer lock taken first; check-config judges the candidate with that part, and both
+/// files are in place, the configuration's swap first, before the apply. A failure of either swap puts
+/// both back (`config_swap::swap_failed`), and so does a refused apply. An instance or a phone that is
+/// not free now restarts nothing: the answer says who has it and until when
+/// (`instance_change::waits_for`).
 fn remove_commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -2564,11 +2647,38 @@ fn remove_commit(
     const REMOVE: InstallLocation = instance_remove::REMOVE;
     let removed = &composed.removed;
     let record = removed.value();
-    let candidate = config_swap::candidate(context.host, paths, loaded, REMOVE, file, None, None)?;
+    // Hot slice 5: a handset's row goes with its entry: the binding file's part is written under the
+    // writer lock, as a binding added is, and check-config judges both.
+    let early_lock = if removed.handset {
+        let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, REMOVE)?;
+        journal::refuse_unfinished(REMOVE, paths)?;
+        Some(lock)
+    } else {
+        None
+    };
+    let bindings = if removed.handset {
+        devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?
+            .map(|staged| bindings_swap(staged, false))
+    } else {
+        None
+    };
+    let candidate = config_swap::candidate(
+        context.host,
+        paths,
+        loaded,
+        REMOVE,
+        file,
+        None,
+        bindings.as_ref().map(|swap| swap.part.as_path()),
+    )?;
+    let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
+    if let Some(swap) = &bindings {
+        checked["device_bindings"] = json!(files::plain(&swap.part));
+    }
     let mut steps = vec![step(
         "check_config",
         &install::done(InstallLocation::CheckConfig),
-        json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256}),
+        checked,
     )];
     match instance_change::dry_run(
         context.host,
@@ -2583,7 +2693,8 @@ fn remove_commit(
             steps.push(step("dry_run", &install::done(REMOVE), json!(change)));
         }
         Ok(instance_change::DryRun::Restart(refused)) => {
-            steps.push(step("dry_run", &refused, Value::Null));
+            let keys = instance_change::restart_result(&refused);
+            steps.push(step("dry_run", &refused, keys));
             let refusal = install::refusal(REMOVE, InstallRefusal::ConfigRefusedByTarget)
                 .path(&candidate.path)
                 .joined(CauseRelation::CausedBy, refused);
@@ -2600,16 +2711,24 @@ fn remove_commit(
         }
         Err(refusal) => return Ok(composite_exit(context, steps, refusal, Map::new())),
     }
-    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, REMOVE)?;
-    journal::refuse_unfinished(REMOVE, paths)?;
+    let _lock = match early_lock {
+        Some(lock) => lock,
+        None => {
+            let lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, REMOVE)?;
+            journal::refuse_unfinished(REMOVE, paths)?;
+            lock
+        }
+    };
     let hold = HoldInputs {
         reason: instance_remove::pause_reason()?,
         known: BTreeMap::new(),
         only: Some(vec![removed.alias.clone()]),
         global: false,
     };
+    let again = || instance_change::remove_again(&removed.alias);
     // PAUSE-EXPIRY fix round 2: a removal that would take an instance another party holds with a
-    // deadline is refused before anything is recorded or paused (`Refuse`).
+    // deadline is refused before anything is recorded or paused (`Refuse`). Hot slice 5: the answer
+    // says whose hold it is and until when.
     let begun = match deploy::hold_start(
         context.host,
         paths,
@@ -2620,15 +2739,28 @@ fn remove_commit(
         &[],
         context.face(),
         DeadlinePauses::Refuse,
-    )? {
-        Ok(begun) => begun,
-        Err(answer) => return Ok(stopped(context, steps, answer)),
+    ) {
+        Ok(Ok(begun)) => begun,
+        Ok(Err(answer)) => return Ok(stopped(context, steps, answer)),
+        Err(refusal) => {
+            let mut members = Map::new();
+            if !instance_change::waits_for(&mut members, &refusal, Some(again())) {
+                return Err(refusal);
+            }
+            return Ok(composite_exit(context, steps, refusal, members));
+        }
     };
+    // Hot slice 5: another hand's change of the binding file since its part was staged.
+    if let Some(swap) = &bindings
+        && let Err(refusal) = config_swap::bindings_as_staged(swap, REMOVE)
+    {
+        return Ok(composite_exit(context, steps, refusal, Map::new()));
+    }
     let staged = config_swap::Staged {
         part: part.to_owned(),
         input: Some(config_swap::REMOVED_INPUT),
         added: record,
-        bindings: None,
+        bindings,
         apply: true,
     };
     let operation = config_swap::open(
@@ -2641,7 +2773,7 @@ fn remove_commit(
         Some(&staged),
     )?;
     let operation_id = operation.id().to_owned();
-    let applied = match update::run(operation, loaded, update::Entered::Continued) {
+    let mut applied = match update::run(operation, loaded, update::Entered::Continued) {
         Ok(applied) => applied,
         // Ruling 92: no answer settles the apply: the file and the pause stay, the journal is
         // unfinished, for `op resume`.
@@ -2672,6 +2804,15 @@ fn remove_commit(
         &mut steps,
     );
     if stops(&applied) {
+        // Hot slice 5: another party's hold set between the hold's reads and its pause step refuses the
+        // operation there, with no way on of its own: the same way on as above. Fix round 1: an answer
+        // that says how the two files stand said its own, or that there is none.
+        let said = ["next", config_swap::PAIR]
+            .iter()
+            .any(|member| applied.members.contains_key(*member));
+        if !said {
+            instance_change::waits_for(&mut applied.members, &applied.outcome, Some(again()));
+        }
         return Ok(stopped(context, steps, applied));
     }
     let done = install::done(REMOVE)

@@ -351,7 +351,19 @@ naming this file.
   member whose takeover already ended (its deadline, a person's pause in its place, another
   takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
   hand-back does not go back to a home page: leave the instance on a page the scheduler's next
-  task can start from.
+  task can start from. An application removed from the configuration meanwhile is `already_gone`
+  too, `registered` `false` when it is the one you named; the others are handed back all the same.
+- `ac_instance_add` and `ac_instance_remove` of an application on a phone others use are refused
+  while one of them runs or is taken over realtime, and restart nothing for it: `waiting_for` names
+  those applications, the hold and until when (`due_at_unix_ms`). `next` names the hand-back only
+  while somebody holds the takeover; under `takeover.running_out` there is nothing to hand back.
+  Wait, then call again.
+- The second application of a phone restarts the Runtime once when the first one names no device group
+  yet: `ac_instance_add` gives it the group (`added.grouped`). It is refused as above, with no restart,
+  while that phone is taken over (`normal` too) or a battle runs out on it. Later ones need none.
+- `pair` in an answer of `ac_instance_add`, `ac_instance_remove` or `ac_undo` says which of the two files,
+  the configuration and the private binding file, has the application, after another hand replaced one
+  of them. Read its `note` before anything else, and run only what `next` names.
 - `ac_takeover` takes `mode` (`normal` by default, or `realtime`), and `ac_takeover_mode`
   (`instance`, `takeover`, `mode` required) switches it later (Realtime S4). Realtime is judged at
   once: a battle the Runtime sees running is paused, and the answer's `realtime.judgement` says
