@@ -3106,7 +3106,10 @@ gesture's at most its length and a margin), so the old image ends by itself. Onl
 on the list; every other image, `adb.exe` above all, is judged as before, and the plan document and
 its id do not change. Since 0.12.194 the adb guard `actingcommand-adb-guard.exe`
 ([linear-steps.md](linear-steps.md), "The adb guard") is on the list too: an external program starts
-one per adb command, and the process tree of its step, which has a limit, holds each.
+one per adb command, and the process tree of its step, which has a limit, holds each. Since 0.12.195
+the adb gate `actingcommand-adb-gate.exe` ([runtime-config.md](runtime-config.md), "The adb gate") is
+on it as well: it runs on, through the Runtime's stop too, until the gate of the new build, which the
+Runtime or the watchdog's next tick starts, takes its place.
 
 ### The rollback gate
 
@@ -3217,7 +3220,7 @@ A failed gate leaves a forward fix only.
 | `blocked_window` | retired: never evaluated. Decision 75 of 10-27 has no allowed or blocked deploy time span (the hold records and hands back the deferred work instead); `install.guard.blocked_windows` is retired in `actingd-config` revision 18 (accepted when it is a list, no effect, the caveat `config_key_retired`), and the Mon/Thu restart is no longer data in it | `install.guard.blocked_windows` (retired) | — |
 | `foreign_pauses` | no global pause; no unnamed pause of another party on an affected instance; neither is passed by an acknowledgment (a pause is allowed only when `--known-pause` names it) | — | stop, hot place |
 | `ladder_holding` | no affected instance in a ladder busy hold | — | hot place |
-| `adb` | each configured instance with a known port answers `shell echo ok` through an adb server already running from `<root>\tools\platform-tools\` (a probe that does not answer is tried once more; one still running at its deadline is left running and not tried again); no server is `not_evaluated`; Tools never starts, connects or kills one. Since 0.12.195 the server is the one on the configuration's `adb_gate.server_port` ([runtime-config.md](runtime-config.md), "The `adb_gate` section"), which every probe asks: on 5037, the default, it is there while an `adb.exe` of that folder runs, as before; on another port, only when the process that listens on it is one (else `server` `not_running` with `port`) | `install.guard.adb_timeout_ms` | stop, start, hot place |
+| `adb` | each configured instance with a known port answers `shell echo ok` through an adb server already running from `<root>\tools\platform-tools\` (a probe that does not answer is tried once more; one still running at its deadline is left running and not tried again); no server is `not_evaluated`; Tools never starts, connects or kills one. Since 0.12.195 the server is the one on the configuration's `adb_gate.server_port` ([runtime-config.md](runtime-config.md), "The `adb_gate` section"), which every probe asks: on 5037, the default, it is there while an `adb.exe` of that folder runs, as before; on another port, only when the one process a connection to it on 127.0.0.1 reaches is one, whatever listens on that number at another address (else `server` `not_running` with `port` and, where a process has it, `listener`: its `pid` and `program`, the latter absent when the system does not say it) | `install.guard.adb_timeout_ms` | stop, start, hot place |
 
 The person's notice before a change (D0) is no guard; every plan prints the facts it needs.
 

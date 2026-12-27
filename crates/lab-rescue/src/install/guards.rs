@@ -19,7 +19,7 @@
 //! evaluated and its key is retired (`actingd-config` revision 18).
 
 use super::files;
-use super::host::{Host, NotRan};
+use super::host::{Host, Listener, NotRan};
 use super::runtime::{PlanSeen, RuntimeSeen};
 use super::state::Paths;
 use crate::codes::{InstallCaveat, InstallGuard, InstallLocation, InstallRefusal};
@@ -153,7 +153,8 @@ pub(crate) fn memory_before_stop(
 /// (`adb_gate.server_port`), which each probe asks. On adb's own port, the default, it is told as
 /// before: an `adb.exe` of the root runs. On another port it is the process that listens there, and
 /// only the root's `adb.exe` is one: another program there, or an adb of the root that listens
-/// elsewhere or on nothing (a client left running), is `not_running`, with the port. A port that
+/// elsewhere or on nothing (a client left running), is `not_running`, with the port and, where a
+/// process has it, `listener`: its `pid` and, where the system says it, its `program`. A port that
 /// cannot be read, or whose listener cannot, is `not_evaluated` with the failure.
 pub(crate) fn adb(
     host: &dyn Host,
@@ -188,7 +189,7 @@ pub(crate) fn adb(
             json!({"instances": []}),
         );
     }
-    let (server_port, server) = match adb_server(host, paths, config) {
+    let server = match adb_server(host, paths, config) {
         Ok(read) => read,
         Err(failure) => {
             return row(
@@ -198,10 +199,16 @@ pub(crate) fn adb(
             );
         }
     };
-    if !server {
+    if !server.runs {
         let mut values = json!({"server": "not_running", "path": files::plain(&program)});
-        if server_port != DEFAULT_ADB_SERVER_PORT {
-            values["port"] = json!(server_port);
+        if server.port != DEFAULT_ADB_SERVER_PORT {
+            values["port"] = json!(server.port);
+        }
+        if let Some(listener) = server.instead {
+            values["listener"] = json!({"pid": listener.pid});
+            if let Some(program) = listener.program {
+                values["listener"]["program"] = json!(program);
+            }
         }
         return row(InstallGuard::Adb, GuardResult::NotEvaluated, values);
     }
@@ -220,7 +227,7 @@ pub(crate) fn adb(
             result = match host.run_adb_program(
                 &program,
                 &arguments,
-                server_port,
+                server.port,
                 settings.guard_adb_timeout_ms,
             ) {
                 Ok(ran)
@@ -251,11 +258,19 @@ pub(crate) fn adb(
     )
 }
 
-/// The port of the adb server `config` names, and whether that server runs: on adb's own port, as
-/// before 0.12.195, while any `adb.exe` of the root's `tools\platform-tools\` does; on another port,
-/// when the process that listens on it now is one.
-fn adb_server(host: &dyn Host, paths: &Paths, config: &Value) -> Result<(u16, bool), Outcome> {
-    let server_port = actingcommand_runtime_config::adb_gate::server_port(config)
+/// The adb server a configuration names.
+struct AdbServer {
+    port: u16,
+    runs: bool,
+    /// Who listens on its port though it does not; on adb's own port nobody is looked for.
+    instead: Option<Listener>,
+}
+
+/// The adb server `config` names, by its port, and whether it runs: on adb's own port, as before
+/// 0.12.195, while any `adb.exe` of the root's `tools\platform-tools\` does; on another port, when the
+/// process that listens on it now is one.
+fn adb_server(host: &dyn Host, paths: &Paths, config: &Value) -> Result<AdbServer, Outcome> {
+    let port = actingcommand_runtime_config::adb_gate::server_port(config)
         .map_err(|failure| failure.outcome())?;
     let mut own = host.processes_under(&paths.root)?;
     own.retain(|image| {
@@ -264,13 +279,22 @@ fn adb_server(host: &dyn Host, paths: &Paths, config: &Value) -> Result<(u16, bo
             .to_ascii_lowercase()
             .ends_with("\\tools\\platform-tools\\adb.exe")
     });
-    let server = if server_port == DEFAULT_ADB_SERVER_PORT {
-        !own.is_empty()
-    } else {
-        let listening = host.listening_process(server_port)?;
-        own.iter().any(|image| Some(image.pid) == listening)
-    };
-    Ok((server_port, server))
+    if port == DEFAULT_ADB_SERVER_PORT {
+        return Ok(AdbServer {
+            port,
+            runs: !own.is_empty(),
+            instead: None,
+        });
+    }
+    let listening = host.listening_process(port)?;
+    let runs = listening
+        .as_ref()
+        .is_some_and(|listener| own.iter().any(|image| image.pid == listener.pid));
+    Ok(AdbServer {
+        port,
+        runs,
+        instead: listening.filter(|_| !runs),
+    })
 }
 
 /// `foreign_pauses`: no global pause, and every instance pause of another party named by

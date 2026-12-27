@@ -13,6 +13,7 @@ members = [
     "apps/mcp-entry-g2",
     "apps/vision-provider-check",
     "crates/actingcommand-contract",
+    "crates/adb-gate-link",
     "crates/agent-forward",
     "crates/artifact-store",
     "crates/device",
@@ -54,6 +55,7 @@ repository = "https://github.com/HS7097/ActingCommand-Runtime"
 
 [workspace.dependencies]
 actingcommand-contract = { path = "crates/actingcommand-contract" }
+actingcommand-adb-gate-link = { path = "crates/adb-gate-link" }
 actingcommand-artifact-store = { path = "crates/artifact-store" }
 actingcommand-agent-forward = { path = "crates/agent-forward" }
 actingcommand-device = { path = "crates/device" }

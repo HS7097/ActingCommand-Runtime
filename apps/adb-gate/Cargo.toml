@@ -2,10 +2,12 @@
 
 # Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the program that stands on the port
 # every adb of the machine looks for its server on, tells which program is on the other end of each
-# connection and hands only an allowed one's requests to the real adb server. Nothing starts it yet
-# and it is in no archive. It depends on the contract crate for what a request to the server is, which
-# the adb guard judges by too, and on the host-metrics crate for the system's own answers: who holds a
-# connection, and what that process runs.
+# connection and hands only an allowed one's requests to the real adb server, which it has started
+# where none is. Shipped in the Tools as `actingcommand-adb-gate.exe`; the watchdog's tick and the
+# Runtime start it, and only once the adb server is on a port of its own. It depends on the contract
+# crate for what a request to the server is, which the adb guard judges by too, on the host-metrics
+# crate for the system's own answers (who holds a connection, who listens, what a process runs), and
+# on the link crate for its control channel. Windows only, as actingwatch is.
 
 [package]
 name = "actingcommand-adb-gate"
@@ -19,11 +21,22 @@ publish = false
 name = "actingcommand-adb-gate"
 path = "src/main.rs"
 
+# Test helper of tests/post.rs: stands for an adb, its server and the command that starts it. Never
+# shipped. It keeps the default `test = true`, as the adb guard's fakes do.
+[[bin]]
+name = "actingcommand-adb-gate-fake-adb"
+path = "src/fake_adb.rs"
+
 [dependencies]
+actingcommand-adb-gate-link = { workspace = true }
 actingcommand-contract = { workspace = true }
 actingcommand-host-metrics = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-# The listening socket nobody else can bind beside it.
-windows-sys = { workspace = true, features = ["Win32_Networking_WinSock"] }
+# The listening socket nobody else can bind beside it, and the end of a connection at once.
+windows-sys = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
+
+[dev-dependencies]
+tempfile = "3"

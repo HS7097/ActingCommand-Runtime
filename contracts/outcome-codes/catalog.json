@@ -3370,6 +3370,10 @@
       "type": "integer",
       "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
+    "adb_gate_trouble": {
+      "type": "vocab:adb_gate_trouble",
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.195)."
+    },
     "prior_epoch_refusal": {
       "type": "vocab:prior_epoch_refusal",
       "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
@@ -13629,6 +13633,76 @@
         }
       }
     },
+    "adb_gate_trouble": {
+      "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.195).",
+      "review": "pending",
+      "source": {
+        "file": "crates/adb-gate-link/src/codes.rs",
+        "enum": "AdbGateTrouble"
+      },
+      "tokens": {
+        "absent": {
+          "description": "No gate answers on its control channel, as a read-only look found it."
+        },
+        "gate_unready": {
+          "description": "The gate's program is missing in the installed Tools, cannot be read or is not the file their manifest lists (state); none was started."
+        },
+        "adb_unready": {
+          "description": "The protected adb is missing in the installed Tools, cannot be read or is not the file their manifest lists (state where the starter says it); no gate was started, or the gate that stands started no server with it."
+        },
+        "start_refused": {
+          "description": "The system did not start the gate (os_error)."
+        },
+        "silent": {
+          "description": "The gate that was started, or the one that stands, did not answer in time."
+        },
+        "channel_refused": {
+          "description": "The system does not open the gate's control channel to this user (os_error): another account, or a process with more rights, holds it. Nothing was started."
+        },
+        "other_installation": {
+          "description": "The gate that stands was started from another installation of this machine (program); it was left alone."
+        },
+        "not_replaced": {
+          "description": "The gate that stands is an earlier one, or has other settings, and still stood after another was started in its place."
+        },
+        "port_other_program": {
+          "description": "A program that is no adb listens on adb's own port (pid, program). It is never ended."
+        },
+        "port_the_server": {
+          "description": "The process that listens on adb's own port (pid, program) is the one that listens on the port configured for the adb server too: the real server itself, which was given a forward of adb's own port while no gate stood there. It is never ended."
+        },
+        "port_server_untold": {
+          "description": "An adb server listens on adb's own port (pid, program), and nobody can say whether it is the real one: who listens on the port configured for the adb server cannot be told, or is a program that is not the protected adb. Nothing was ended."
+        },
+        "port_other_installation": {
+          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb is the installation's own, tools\\platform-tools\\adb.exe with the bytes that installation's Tools manifest lists. It is never ended. An adb that only has the protected one's bytes, or lies anywhere else in an installation, is another program's and ended."
+        },
+        "port_keeps_coming": {
+          "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
+        },
+        "port_untold": {
+          "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."
+        },
+        "port_close_refused": {
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and the system did not let the gate end it (os_error), as one that runs with more rights."
+        },
+        "port_refused": {
+          "description": "The system does not give adb's own port to the gate (os_error), though no process is found to listen on it."
+        },
+        "server_other_program": {
+          "description": "Another program than the protected adb listens on the port configured for the adb server (pid, program), so no server was started there."
+        },
+        "server_untold": {
+          "description": "Nobody can say for sure which program listens on the port configured for the adb server, so no server was started there."
+        },
+        "server_not_started": {
+          "description": "The protected adb was told to start its server and none listens on the configured port afterwards."
+        },
+        "server_withheld": {
+          "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
+        }
+      }
+    },
     "prior_epoch_refusal": {
       "description": "Why the ledger refused a record closing a prior owner before it read what the record says, the value prior_epoch_refusal of prior_epoch_close_admission_conflict (contracts/ledger-observer.md section 9.4, since 0.12.195). The first two are about the record's line in a ledger dump, so only a start that imports one gives them; a full read of the ledger can give the other two as well.",
       "review": "pending",
@@ -16617,6 +16691,9 @@
     ],
     "package_list_check_": [
       "actinglab"
+    ],
+    "adb_gate_": [
+      "adb-gate-link"
     ]
   },
   "fragments": {
@@ -16627,6 +16704,7 @@
     "actinglab-mcp": "apps/actinglab-mcp",
     "adb-guard": "apps/adb-guard",
     "adb-gate": "apps/adb-gate",
+    "adb-gate-link": "crates/adb-gate-link",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",

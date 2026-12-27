@@ -1520,3 +1520,24 @@ tests = [
     "actingcommand-contract::lib::event::tests::gate_live_view_s5::live_view_s5_c4_a_public_page_says_the_action_and_nothing_else_of_either_record",
 ]
 incident = ["live view S5"]
+
+# The adb gate, S2 (since 0.12.195; contracts/runtime-config.md, "The adb gate"), what the gate and its keepers share. While the server port is 5037 keeping a gate and looking at it ask, read and start nothing and say nothing. On another port a gate is started where none answers, or none in time or in words this build knows, and where the one there is of the same place with another build, adb or port; the right one and another installation's are left, a channel the system refuses starts nothing; files that are not as the Tools' manifest lists them, a refused start, a silent gate, an earlier one that still stands and what the gate says of its two ports are each said by their own word, the gate that stands staying as it was; of two starters at once the second says nothing of a start. The start is the gate and the adb the manifest lists, each checked, a path in the system's own spelling the same place
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::on_adbs_own_port_there_is_no_gate_and_nothing_is_touched",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::a_gate_is_started_where_none_answers_or_the_one_there_is_outdated",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::what_keeps_the_gate_from_standing_is_said",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::a_start_goes_by_the_files_the_installed_tools_list",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::a_gate_that_was_started_is_named_by_its_process_and_its_file",
+]
+incident = ["another program's adb stops the shared server"]
+
+# The adb gate, S2 (since 0.12.195), its control channel on real pipes of the test's own ports: one holder at a time, a line each way, a wait that ends, the end of the gate seen by its client; the access list the system keeps for both ends holds one entry, full access for the current user's SID, and nobody else
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::pipe::tests::a_channel_has_one_gate_and_answers_line_by_line",
+    "actingcommand-adb-gate-link::lib::pipe::tests::the_channel_opens_to_the_current_user_alone",
+]
+incident = ["another program's adb stops the shared server"]

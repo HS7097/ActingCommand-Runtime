@@ -16,6 +16,9 @@ publish = false
 test-hooks = []
 
 [dependencies]
+# Since 0.12.195 (contracts/runtime-watchdog.md, "The adb gate"): the gate a tick looks after once the
+# adb server is on a port of its own.
+actingcommand-adb-gate-link = { workspace = true }
 actingcommand-contract = { workspace = true }
 # actingctl's outcome codes (`codes`, the registry of the catalog owner `actingctl`), its result
 # line (`cli_line`), the root configuration's name (`packs`) and the process probe

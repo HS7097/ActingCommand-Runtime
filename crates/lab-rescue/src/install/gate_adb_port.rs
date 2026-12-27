@@ -106,17 +106,30 @@ fn on_another_port_the_guard_judges_the_process_that_listens_there() {
     assert_eq!(*own.adb_runs.borrow(), [(PROBE.to_owned(), MOVED)]);
     assert_eq!(*own.ports_asked.borrow(), [MOVED]);
 
-    // The root's adb on adb's own port alone, another program on this one, nobody at all.
-    for listening in [Some((5037, ADB_PID)), Some((MOVED, 9)), None] {
+    // The root's adb on adb's own port alone, another program on this one, which is named, one the
+    // system says no more of than its id, nobody at all.
+    const OTHER: &str = r"C:\neutral\other.exe";
+    for (listening, listener) in [
+        (Some((5037, ADB_PID)), None),
+        (Some((MOVED, 9)), Some(json!({"pid": 9, "program": OTHER}))),
+        (Some((MOVED, 10)), Some(json!({"pid": 10}))),
+        (None, None),
+    ] {
         let elsewhere = host(&root, true);
+        elsewhere.processes.borrow_mut().push(RunningImage {
+            pid: 9,
+            path: OTHER.to_owned(),
+            mcp_serve: false,
+            parent_pid: None,
+        });
         elsewhere.listeners.borrow_mut().extend(listening);
         let refused = judged(&elsewhere, &root, &moved);
         assert_eq!(refused.result, GuardResult::NotEvaluated, "{listening:?}");
-        assert_eq!(
-            refused.values,
-            json!({"server": "not_running", "path": adb_path(&root), "port": MOVED}),
-            "{listening:?}"
-        );
+        let mut expected = json!({"server": "not_running", "path": adb_path(&root), "port": MOVED});
+        if let Some(listener) = listener {
+            expected["listener"] = listener;
+        }
+        assert_eq!(refused.values, expected, "{listening:?}");
         assert!(elsewhere.adb_runs.borrow().is_empty(), "{listening:?}");
     }
 

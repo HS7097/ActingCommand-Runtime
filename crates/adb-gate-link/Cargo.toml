@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "actingcommand-adb-gate-link"
+# Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): what the adb gate and the programs that
+# keep it running (the watchdog's tick and the Runtime) share: its control channel, a named pipe of
+# the current user alone, what is said over it, and the one way a gate is started and replaced. The
+# watchdog, actingwatch and actingd forbid unsafe code, so the pipe and its security descriptor live
+# in a crate of their own. Windows only: on another platform the crate is empty, as the watchdog's is.
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+actingcommand-contract = { workspace = true }
+# The installation's Tools as their own manifest lists them (`listed_tool`).
+actingcommand-runtime-config = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The named pipe and the descriptor that opens it to the current user alone.
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_IO", "Win32_System_Pipes"] }
+
+[dev-dependencies]
+sha2 = { workspace = true }
+tempfile = "3"

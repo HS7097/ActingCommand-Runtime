@@ -11,70 +11,157 @@
 //! protected adb passes, whatever started it, and only what touches the server every device is
 //! reached through is refused to everyone.
 //!
-//! Its start names everything (`arguments.rs`); it reads no configuration, writes no file, starts and
-//! ends no process, and runs no adb. What it judged it counts in memory (`record.rs`). The Runtime's
-//! own adb goes to the real server directly and does not depend on it.
+//! The watchdog's tick and the Runtime start it and look whether it runs, over its control channel
+//! (`control.rs`); one gate at a time stands on a port, and a later build takes an earlier one's place
+//! (`relieve.rs`). It takes and keeps its port, ends an adb server that stands there and is not the real
+//! one, and no other process ever (`occupant.rs`), and has the real server started where none is, which
+//! outlives it (`post.rs`, `server.rs`). A person ends the gate with this program too: `--leave 5037`.
+//!
+//! Its start names everything (`arguments.rs`); it reads no configuration and writes no file: what it
+//! has to say goes to its standard output and standard error, and what it judged it counts in memory
+//! (`record.rs`). The Runtime's own adb goes to the real server directly and does not depend on it.
 //!
 //! It is no sandbox: a program that looks for the real server's port, or reaches a device without
-//! an adb server, does not go through it.
+//! an adb server, does not go through it. It runs on Windows alone.
 
 mod arguments;
 mod connection;
+mod connections;
+mod control;
 mod judge;
 mod listen;
+mod occupant;
 mod peer;
+mod post;
 mod record;
+mod relieve;
+mod server;
 
 #[cfg(test)]
 mod gate_adb_gate;
 
-use crate::arguments::Settings;
-use crate::judge::Gate;
-use crate::peer::SystemMachine;
+use crate::arguments::{Settings, Told};
+use crate::judge::{Gate, Mode};
+use crate::peer::{Machine, SystemMachine};
+use crate::post::Post;
 use crate::record::Said;
-use std::io::{self, Write};
-use std::net::TcpListener;
+use crate::relieve::{Relieved, Unrelieved, dismiss, relieve};
+use actingcommand_adb_gate_link::{Channel, GateStart, Place};
+use std::fmt;
+use std::io::{self, ErrorKind, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The exit code of a start whose arguments are none.
 const USAGE: u8 = 2;
 
-/// How long the gate waits after the system gave it no connection, before it asks again.
-const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+/// How long the control channel of a gate that ended is waited for.
+const CHANNEL: Duration = Duration::from_secs(5);
+const LOOK: Duration = Duration::from_millis(10);
+
+/// Why the gate ended.
+enum Fault {
+    /// The system gave it no port of its choice.
+    Port(io::Error),
+    /// Its own file could not be read.
+    OwnFile(io::Error),
+    Channel(io::Error),
+    Unrelieved(Unrelieved),
+    /// The gate that was to leave is still there.
+    Undismissed(Unrelieved),
+    Thread(io::Error),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Port(error) => write!(formatter, "cannot listen on 127.0.0.1: {error}"),
+            Self::OwnFile(error) => write!(formatter, "cannot read its own file: {error}"),
+            Self::Channel(error) => write!(formatter, "cannot take its control channel: {error}"),
+            Self::Unrelieved(why) => write!(formatter, "leaves the gate that stands: {why}"),
+            Self::Undismissed(why) => write!(formatter, "no gate was ended: {why}"),
+            Self::Thread(error) => write!(formatter, "has no thread for its channel: {error}"),
+        }
+    }
+}
 
 fn main() -> ExitCode {
-    let settings = match arguments::read(std::env::args_os().skip(1)) {
-        Ok(settings) => settings,
+    // The adb server it starts outlives it and is given none of what it writes to.
+    for refusal in actingcommand_host_metrics::standard_handles::clear_all_own_inheritance() {
+        say(&refusal.to_string());
+    }
+    let done = match arguments::read(std::env::args_os().skip(1)) {
+        Ok(Told::Stand(settings)) => run(settings),
+        Ok(Told::Leave(port)) => leave(port),
         Err(error) => {
             say(&error.to_string());
             return ExitCode::from(USAGE);
         }
     };
-    let port = settings.port;
-    match run(settings) {
+    match done {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            say(&format!("cannot listen on 127.0.0.1:{port}: {error}"));
+        Err(fault) => {
+            say(&fault.to_string());
             ExitCode::FAILURE
         }
     }
 }
 
-/// Listens and serves until the process is ended; the error is that of the listening socket.
-fn run(settings: Settings) -> io::Result<()> {
-    let listener = listen::alone_on(settings.port)?;
-    let port = listener.local_addr()?.port();
-    let started = format!(
-        "actingcommand-adb-gate: listening on 127.0.0.1:{port}, the adb server on 127.0.0.1:{}, mode {}",
-        settings.server_port, settings.mode
-    );
-    let gate = Arc::new(Gate::new(
-        settings,
+/// Stands and serves until the process is ended. It returns when the gate that stands already is this
+/// very one, or with what keeps this one from being a gate at all; a port somebody else has does not.
+fn run(settings: Settings) -> Result<(), Fault> {
+    let machine = SystemMachine::default();
+    // Port 0 is a port of the system's choice, so nobody else can have it.
+    let mut listener = match settings.port {
+        0 => Some(listen::alone_on(0).map_err(Fault::Port)?),
+        _ => None,
+    };
+    let port = match &listener {
+        Some(listener) => listener.local_addr().map_err(Fault::Port)?.port(),
+        None => settings.port,
+    };
+    let program = std::env::current_exe().map_err(Fault::OwnFile)?;
+    let program_sha256 = machine
+        .digest(&program)
+        .ok_or_else(|| Fault::OwnFile(ErrorKind::NotFound.into()))?
+        .to_string();
+    let own = GateStart {
+        program,
+        program_sha256,
         port,
-        Box::new(SystemMachine::default()),
+        server_port: settings.server_port,
+        protected_adb: settings.known.protected.path.clone(),
+        protected_sha256: settings.known.protected.digest.to_string(),
+    };
+    let mut before = None;
+    let channel = match Channel::take(port) {
+        Ok(channel) => channel,
+        // Another process has the name: the gate that stands.
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            match relieve(&own).map_err(Fault::Unrelieved)? {
+                Relieved::TheSame => {
+                    note("the same gate stands already");
+                    return Ok(());
+                }
+                Relieved::Ended {
+                    listener: taken,
+                    mode,
+                } => {
+                    listener = taken;
+                    before = Some(mode);
+                }
+            }
+            channel_of_the_ended(port).map_err(Fault::Channel)?
+        }
+        Err(error) => return Err(Fault::Channel(error)),
+    };
+    let gate = Arc::new(Gate::new(
+        settings.known,
+        (port, settings.server_port),
+        settings.mode.or(before).unwrap_or(Mode::Enforce),
+        Box::new(machine),
         Box::new(unix_ms),
         Box::new(|said: &Said| say(&said.to_string())),
     ));
@@ -83,48 +170,74 @@ fn run(settings: Settings) -> io::Result<()> {
     if let Some(refusal) = gate.no_protected_adb() {
         say(&gate.advice(refusal));
     }
-    let mut output = io::stdout();
-    if let Err(error) = writeln!(output, "{started}").and_then(|()| output.flush()) {
-        say(&format!(
-            "could not say on standard output: {started}: {error}"
-        ));
+    let post = Arc::new(Post::new(gate, own));
+    if let Some(listener) = listener {
+        post.stand_on(listener);
     }
-    serve(&listener, &gate)
+    let asked = Arc::clone(&post);
+    thread::Builder::new()
+        .name("adb-gate-channel".to_owned())
+        .spawn(move || control::serve(&asked, channel))
+        .map_err(Fault::Thread)?;
+    post.keep()
 }
 
-/// Takes one connection after the other, each on a thread of its own, so that a slow or silent one
-/// holds up no other.
-fn serve(listener: &TcpListener, gate: &Arc<Gate>) -> ! {
-    let mut failing = false;
+/// Has the gate on `port` leave and says what is left of it: the adb server, which runs on.
+fn leave(port: u16) -> Result<(), Fault> {
+    let Some(last) = dismiss(port).map_err(Fault::Undismissed)? else {
+        note(&format!("no gate stands on 127.0.0.1:{port}"));
+        return Ok(());
+    };
+    let server_port = last.server_port;
+    let server = match last.server {
+        Place::Held { process_id } => {
+            format!("the adb server on 127.0.0.1:{server_port} is process {process_id} and runs on")
+        }
+        Place::Trouble(trouble) => {
+            format!("of the adb server on 127.0.0.1:{server_port}: {trouble}")
+        }
+        Place::Pending => format!("no adb server listens on 127.0.0.1:{server_port}"),
+    };
+    note(&format!(
+        "the gate on 127.0.0.1:{port}, process {}, {}, ended; {server}",
+        last.process_id,
+        last.program.display()
+    ));
+    Ok(())
+}
+
+/// The control channel of a gate that is ending: it is free once that process is gone.
+fn channel_of_the_ended(port: u16) -> io::Result<Channel> {
+    let until = Instant::now() + CHANNEL;
     loop {
-        match listener.accept() {
-            Ok((client, address)) => {
-                failing = false;
-                let accepted_at = peer::now();
-                let gate = Arc::clone(gate);
-                let started = thread::Builder::new()
-                    .name("adb-gate-client".to_owned())
-                    .spawn(move || connection::serve(&gate, &client, address, accepted_at));
-                if let Err(error) = started {
-                    say(&format!("closed a connection, no thread for it: {error}"));
-                }
+        match Channel::take(port) {
+            Err(error) if error.kind() == ErrorKind::PermissionDenied && Instant::now() < until => {
+                thread::sleep(LOOK);
             }
-            Err(error) => {
-                // Once for a row of them; a connection that ended before it was taken is one too.
-                if !failing {
-                    say(&format!("the system gave no connection: {error}"));
-                }
-                failing = true;
-                thread::sleep(ACCEPT_PAUSE);
-            }
+            taken => return taken,
         }
     }
 }
 
-/// One line on standard error. Nobody may be reading it; the gate goes on, since what it says is
-/// counted or answered too.
+/// One line on standard error: what is wrong, or was done to another program. Nobody may be reading
+/// it; the gate goes on, since what it says is counted or answered too.
 fn say(text: &str) {
-    let _ = writeln!(io::stderr(), "actingcommand-adb-gate: {text}");
+    let _ = writeln!(
+        io::stderr(),
+        "actingcommand-adb-gate: {text} (at {} ms)",
+        unix_ms()
+    );
+}
+
+/// One line on standard output: what is as it should be.
+fn note(text: &str) {
+    let mut output = io::stdout();
+    let _ = writeln!(
+        output,
+        "actingcommand-adb-gate: {text} (at {} ms)",
+        unix_ms()
+    )
+    .and_then(|()| output.flush());
 }
 
 /// Now, in milliseconds of the Unix time; 0 for a clock before it.

@@ -2642,6 +2642,10 @@ const OTHER_PROGRAM_STARTS: &[(&str, &str)] = &[
         "git",
     ),
     (
+        "apps/adb-gate/src/fake_adb.rs::start_server -> Command::new",
+        "a test helper: itself, as adb's client starts its server",
+    ),
+    (
         "apps/adb-guard/src/fake_runner.rs::main -> Command::new",
         "a test helper: the guard, as an external program starts the adb it was handed",
     ),
@@ -2652,6 +2656,10 @@ const OTHER_PROGRAM_STARTS: &[(&str, &str)] = &[
     (
         "apps/mcp-entry-g2/src/main.rs::command -> Command::new",
         "the Lab's MCP server",
+    ),
+    (
+        "crates/adb-gate-link/src/start.rs::GateStart::start -> Command::new",
+        "the adb gate, which starts the adb server through adb_command",
     ),
     (
         "crates/agent-forward/src/claude/restore.rs::CompiledHelper::executable -> Command::new",

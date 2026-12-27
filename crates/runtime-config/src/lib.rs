@@ -167,8 +167,8 @@ pub use execution::{
 pub use external_runners::{
     DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, OneCopy,
     ProbeLevel, RunnerDescription, RunnerFile, RunnerPart, RunnerProbe, RunnerRefusal,
-    VerifiedRunner, adb_guard, home_in_text, names_another_folder, names_folder_left, path_in_home,
-    runner_home_valid,
+    VerifiedRunner, adb_guard, home_in_text, listed_sha256, listed_tool, names_another_folder,
+    names_folder_left, path_in_home, runner_home_valid,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};

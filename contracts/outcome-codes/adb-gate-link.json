@@ -1,0 +1,82 @@
+{
+  "owner": "adb-gate-link",
+  "codes": {
+    "adb_gate_started": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "adb-gate-link",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pid": "required",
+        "program": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "The adb gate was started and answers: none answered, or the one that stood was an earlier build or had other settings and ended. A line of the watchdog's log or of the daemon's log, only while the configuration gives the adb server a port of its own (adb_gate.server_port).",
+      "common_causes": "The first look after a logon, an update that brought another gate, or a gate that ended.",
+      "handling": "Nothing needs to be done. When it comes again and again, read adb-gate.log in the watchdog folder of the installation for why the gate ends."
+    },
+    "adb_gate_not_standing": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "adb-gate-link",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "adb_gate_trouble": "required",
+        "pid": "optional",
+        "program": "optional",
+        "os_error": "optional",
+        "state": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "The installation's adb gate does not stand on adb's own port, so another program's adb can start a server of its own there; adb_gate_trouble says what is in the way. The Runtime's own adb uses the configured port and is not affected. The watchdog looks again every minute and the gate itself tries again every few seconds.",
+      "common_causes": "Another program listens on adb's own port, among them an adb server the gate does not end; the configuration was given a port for the adb server and the Runtime that runs was started before that; the Tools are not installed as their manifest lists them; the gate of another installation stands.",
+      "handling": "Read adb_gate_trouble. For a program on the port, end it or let it end (pid, program); the gate takes the port then by itself. For port_the_server do not end it: take the forward away, with the protected adb on the configured port (adb -P <adb_gate.server_port> forward --remove tcp:5037). For absent while a Runtime runs, restart the Runtime when adb_gate.server_port was changed since it was started. For a file, install the Tools of this build again. For a start or a gate that does not answer, read adb-gate.log in the watchdog folder of the installation."
+    },
+    "adb_gate_server_unready": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "adb-gate-link",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "adb_gate_trouble": "required",
+        "pid": "optional",
+        "program": "optional",
+        "os_error": "optional",
+        "state": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "The adb gate runs and the protected adb's server does not listen on the configured port (adb_gate.server_port); adb_gate_trouble says what is in the way. Whoever asks adb through the gate gets a failure. The Runtime's next adb command starts a server on that port where nobody listens.",
+      "common_causes": "Another program has the configured port; an adb server the gate does not end stands on adb's own port; the protected adb was changed or removed; its server ended while it started.",
+      "handling": "Read adb_gate_trouble. Where another program has the port (pid, program), end it or configure another adb_gate.server_port. For server_withheld, handle adb_gate_not_standing first; the server is started once the gate has its port. Where the server did not start, read adb's own log, adb.log in the user's temporary folder."
+    },
+    "adb_gate_server_closed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "adb-gate-link",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pid": "required",
+        "program": "required",
+        "adb_port": "required",
+        "at_unix_ms": "required",
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "The adb gate ended an adb server that was not the real one to have adb's own port: the process pid, which ran program and listened on adb_port, at at_unix_ms; count is how many this gate ended since it was started. One line of the watchdog's log for the last one the gate ended, written by the first tick that hears of it.",
+      "common_causes": "Another program started an adb of its own; an adb command was given while no gate stood; the adb server from before adb_gate.server_port was changed.",
+      "handling": "Nothing needs to be done after a change of adb_gate.server_port. Otherwise have the program that starts this adb use the protected one, tools\\platform-tools\\adb.exe of the installation, whose commands the gate passes on to the real server. The forwards and connections the ended server had are gone with it."
+    }
+  }
+}
