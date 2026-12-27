@@ -78,6 +78,7 @@ fn paused(instance_alias: &str, task_id: &str) -> SchedulePausedTask {
     SchedulePausedTask {
         instance_alias: instance_alias.to_owned(),
         task_id: task_id.to_owned(),
+        in_catalog: false,
         decision_id: "decision-1".to_owned(),
         pause_cause: Some("repeated_failure".to_owned()),
         failure_code: None,
@@ -170,12 +171,24 @@ fn client_reads_k2_a_reader_of_44_takes_every_answer_it_did_not_ask_more_of() {
             "tasks": [{
                 "instance_alias": ALIAS,
                 "task_id": "daily",
+                "in_catalog": false,
                 "decision_id": "decision-1",
                 "pause_cause": "repeated_failure",
                 "since_unix_ms": 10
             }],
             "tasks_total": 1
-        }))
+        })),
+        "a row says `in_catalog` when it is false too"
+    );
+    let mut unsaid = wire["paused_tasks"]["tasks"][0].clone();
+    unsaid
+        .as_object_mut()
+        .expect("a row")
+        .remove("in_catalog")
+        .expect("the member");
+    assert!(
+        serde_json::from_value::<SchedulePausedTask>(unsaid).is_err(),
+        "a row that does not say it"
     );
     assert!(serde_json::from_value::<ExplanationOf44>(wire.clone()).is_err());
     let read: RuntimeScheduleExplanation = serde_json::from_value(wire).expect("it reads back");

@@ -20,11 +20,11 @@ use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_policy::{EligibilityState, PolicyCode, SchedulingDecisionState, TaskDecision};
 use serde_json::{Value, json};
 
-const TASK_A: &str = "fixture.a";
-const TASK_B: &str = "fixture.b";
-const TASK_C: &str = "fixture.c";
-const TASK_E: &str = "fixture.e";
-const TASK_F: &str = "fixture.f";
+pub(super) const TASK_A: &str = "fixture.a";
+pub(super) const TASK_B: &str = "fixture.b";
+pub(super) const TASK_C: &str = "fixture.c";
+pub(super) const TASK_E: &str = "fixture.e";
+pub(super) const TASK_F: &str = "fixture.f";
 // The second generation's approval reference: an approval id names one catalog generation.
 const SECOND_APPROVAL: &str = "approval:fixture-k5";
 // The grace of the one `missed` rule of these scenarios: two hours.
@@ -65,7 +65,7 @@ fn daily(minutes: &[u16], grace_ms: Option<u64>) -> Value {
 
 // A trigger with no clock that is always true: the fixture pool's projection never exceeds its
 // capacity of 120.
-fn unclocked() -> Value {
+pub(super) fn unclocked() -> Value {
     json!({
         "kind": "resource_projection",
         "pool_id": "fixture-pool-a",
@@ -83,7 +83,7 @@ fn after(task_id: &str, state: &str) -> Value {
     })
 }
 
-fn task(id: &'static str, trigger: Value, daily_limit: u32) -> SlotTask {
+pub(super) fn task(id: &'static str, trigger: Value, daily_limit: u32) -> SlotTask {
     SlotTask {
         id,
         priority: 100,
@@ -96,7 +96,11 @@ fn task(id: &'static str, trigger: Value, daily_limit: u32) -> SlotTask {
 // `actingcommand.scheduling.v2` (each timeline event with its explicit unbounded validity), with
 // each `(task, member, value)` of `members` set on that task. A generation after the first names
 // its own approval reference.
-fn generation(version: u64, tasks: &[SlotTask], members: &[(&str, &str, Value)]) -> CatalogSources {
+pub(super) fn generation(
+    version: u64,
+    tasks: &[SlotTask],
+    members: &[(&str, &str, Value)],
+) -> CatalogSources {
     let mut sources = slot_sources(version, tasks, None);
     for source in [
         &mut sources.tasks,
@@ -130,7 +134,7 @@ fn generation(version: u64, tasks: &[SlotTask], members: &[(&str, &str, Value)])
 
 // A clean stop, a new start on the same state root at `unix_ms`, and the activation of `sources`
 // there: a catalog switch.
-fn switch(slots: Slots, unix_ms: u64, sources: &CatalogSources) -> Slots {
+pub(super) fn switch(slots: Slots, unix_ms: u64, sources: &CatalogSources) -> Slots {
     let slots = slots.restart(unix_ms);
     slots
         .host
@@ -161,7 +165,7 @@ fn approve(host: &RuntimeHost, intent: &DispatchIntent) {
 
 // Evaluates at `unix_ms`, admits the dispatch the cycle selected for `task_id` and records its
 // run: a success, or a failure of `failed`. Returns the run's admission.
-fn run(
+pub(super) fn run(
     slots: &mut Slots,
     unix_ms: u64,
     task_id: &str,

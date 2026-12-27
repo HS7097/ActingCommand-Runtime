@@ -27,6 +27,8 @@
 // - l5 (since 0.12.198; `runtime-client` 45): a client that asks a `ScheduleExplanation` for the
 //   paused tasks reads what `actingd suspended` lists, on a start that evaluated nothing yet; one that
 //   does not ask gets no such member; a pause lifted by hand leaves the list.
+// - l6 (the same revision): each row says whether the catalog in use still has the task its pause
+//   holds, on gate_372k5's generations of a catalog: gone, kept, renamed, another application's.
 //
 // The budget fixture's one task `fixture.observe` runs on `fixture-instance-a`, as gate_469_h2 and
 // gate_pause_loud run it: a run is a fresh start of the host on the root at its time (the root's
@@ -35,6 +37,8 @@
 // minutes apart. An evaluation after a lift is a day later, past the window whose runtime budget a
 // run over its budget used up. No real clock, no sleep.
 
+use super::gate_372k2::{Slots, at};
+use super::gate_372k5 as k5;
 use super::gate_386_sr2b1::{admit, failure_of};
 use super::*;
 use crate::codes::{HostCode, PauseCause};
@@ -946,6 +950,7 @@ fn task_lift_l5_a_client_reads_the_paused_tasks_the_report_lists_before_any_eval
             tasks: vec![SchedulePausedTask {
                 instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
                 task_id: TASK.to_owned(),
+                in_catalog: true,
                 decision_id: settled.decision_id.clone(),
                 pause_cause: Some(case.word.as_str().to_owned()),
                 failure_code: Some(case.failure_code.into()),
@@ -983,4 +988,81 @@ fn task_lift_l5_a_client_reads_the_paused_tasks_the_report_lists_before_any_eval
     );
     drop(client);
     host.close().expect("close the second host");
+}
+
+// l6 (since 0.12.198; `runtime-client` 45; contracts/policy-suspension.md, "What a client reads"):
+// four tasks of one application, each paused by one severe failure under generation 1, are each
+// `in_catalog`. Generation 2 has no `fixture.a`, keeps `fixture.b`, has `fixture.e` continue
+// `fixture.c`, which that pause holds, and gives `fixture.f` to another application: the four pauses
+// are still listed, and only the rows of `fixture.b` and `fixture.c` are `in_catalog`.
+#[test]
+fn task_lift_l6_a_row_says_whether_the_catalog_in_use_still_has_its_task() {
+    let ids = [k5::TASK_A, k5::TASK_B, k5::TASK_C, k5::TASK_F];
+    let tasks = ids
+        .into_iter()
+        .zip([130, 120, 110, 100])
+        .map(|(id, priority)| {
+            let mut task = k5::task(id, k5::unclocked(), 1);
+            task.priority = priority;
+            task
+        })
+        .collect::<Vec<_>>();
+    let first = k5::generation(1, &tasks, &[]);
+    let mut slots = Slots::start_without_no_progress_guard(&first, at(1, 6, 0));
+    for (task_id, minute) in ids.into_iter().zip([0, 10, 20, 30]) {
+        // Each run on a fresh start, as this gate's other runs.
+        slots = slots.restart(at(1, 6, minute + 1));
+        k5::run(
+            &mut slots,
+            at(1, 6, minute + 5),
+            task_id,
+            Some(PolicyFailureClass::Severe),
+        );
+    }
+    let rows = |slots: &Slots| {
+        let mut client = ui_client(&slots.host);
+        let paused = explained(&mut client, true)
+            .paused_tasks
+            .expect("the paused tasks");
+        assert_eq!(paused.tasks_total, 4, "{paused:?}");
+        paused
+            .tasks
+            .into_iter()
+            .map(|row| {
+                assert_eq!(row.instance_alias, POLICY_INSTANCE_ALIAS);
+                (row.task_id, row.in_catalog)
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = |held: [bool; 4]| {
+        ids.into_iter()
+            .map(str::to_owned)
+            .zip(held)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&slots), expected([true; 4]), "generation 1");
+
+    let second = k5::generation(
+        2,
+        &[
+            k5::task(k5::TASK_B, k5::unclocked(), 1),
+            k5::task(k5::TASK_E, k5::unclocked(), 1),
+            k5::task(k5::TASK_F, k5::unclocked(), 1),
+        ],
+        &[
+            (k5::TASK_E, "continues_from", json!([k5::TASK_C])),
+            (
+                k5::TASK_F,
+                "scope",
+                json!({"kind": "instance", "instance_id": POLICY_INSTANCE_ALIAS_B}),
+            ),
+        ],
+    );
+    let slots = k5::switch(slots, at(1, 7, 0), &second);
+    assert_eq!(
+        rows(&slots),
+        expected([false, true, true, false]),
+        "generation 2"
+    );
+    slots.close();
 }

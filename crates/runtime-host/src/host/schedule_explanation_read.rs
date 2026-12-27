@@ -27,11 +27,21 @@ impl HostShared {
         if let Some(instance_alias) = instance {
             self.resolve_instance(instance_alias)?;
         }
+        // The applications as the policy inputs configure them, by which a paused task's row says
+        // whether the catalog still has it; read first, their lock let go before the policy's.
+        let instances = if with_paused_tasks {
+            lock(&self.policy_inputs, HostLocation::ReadScheduleExplanation)?
+                .as_ref()
+                .map(|inputs| inputs.facts().instances.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let explanation = {
             let policy = lock_for_read(self.policy()?, HostLocation::ReadScheduleExplanation)?;
             let mut explanation = policy.schedule_explanation(instance, candidates);
             if with_paused_tasks {
-                explanation.paused_tasks = Some(policy.paused_tasks(instance));
+                explanation.paused_tasks = Some(policy.paused_tasks(instance, &instances));
             }
             explanation
         };

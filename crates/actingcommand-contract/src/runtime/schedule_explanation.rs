@@ -133,12 +133,15 @@ pub struct ScheduleExplanationInstance {
 /// vocabulary `pause_cause`), the failure's code, left out for a spelling the catalog does not
 /// register, and the Runtime clock's time of that settlement. `pause_cause` and `since_unix_ms` are
 /// left out when the Runtime holds the pause but no longer the execution record they are read from;
-/// such a pause is lifted by a changed package alone.
+/// such a pause is lifted by a changed package alone. `in_catalog`, in every row: whether the catalog
+/// in use still gives this application the task, under this id or under the one that continues it
+/// (`continues_from`) and is held by this pause; `false`, no task of the application is held by it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulePausedTask {
     pub instance_alias: String,
     pub task_id: String,
+    pub in_catalog: bool,
     pub decision_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_cause: Option<String>,

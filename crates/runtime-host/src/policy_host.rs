@@ -8495,10 +8495,13 @@ impl PolicyHost {
     /// instance alias `instance` or of every one, by alias, then task: what `actingd suspended` reads
     /// off the same execution records, from the memory admission judges by. A pause's cause and time
     /// are its dispatch's execution record's, absent when the dispatch journal does not hold it. Read,
-    /// never judged: no package is measured, so a pause the next lift check would lift is named too.
+    /// never judged: no package is measured, so a pause a changed package lifts is named too, until a
+    /// run of the pair succeeds or fails again. `instances` are the applications the policy inputs configure, by whose
+    /// identities each row says whether the catalog still has its task ([`Self::holds_a_task`]).
     pub(crate) fn paused_tasks(
         &self,
         instance: Option<&str>,
+        instances: &[InstanceSnapshot],
     ) -> actingcommand_contract::SchedulePausedTasks {
         let mut tasks = self
             .control
@@ -8514,9 +8517,14 @@ impl PolicyHost {
                     .get(&decision_id)
                     .and_then(|dispatch| dispatch.execution.as_ref())
                     .map(|execution| execution.observed_at_unix_ms);
+                let in_catalog = instances
+                    .iter()
+                    .find(|instance| instance.instance_id == instance_alias)
+                    .is_some_and(|instance| self.holds_a_task(&task_id, instance));
                 Some(actingcommand_contract::SchedulePausedTask {
                     instance_alias,
                     task_id,
+                    in_catalog,
                     decision_id,
                     pause_cause: pause.pause_cause.map(|cause| cause.as_str().to_owned()),
                     failure_code: pause.failure_code.registered().map(Into::into),
@@ -8530,6 +8538,32 @@ impl PolicyHost {
         });
         tasks.truncate(actingcommand_contract::MAX_SCHEDULE_EXPLANATION_PAUSED_TASKS);
         actingcommand_contract::SchedulePausedTasks { tasks, tasks_total }
+    }
+
+    /// Since 0.12.198: whether the active catalog, the one the evaluation decides by, has the task a
+    /// pause recorded under `task_id` holds on `instance`: a task whose scope covers it
+    /// ([`crate::remedy::covers`], as the goal page reads a catalog), of that id or (Workflow #372 K5)
+    /// one that continues the id and reads its failure state. The scheduler workbench's copies of one
+    /// rule may each continue the same id, one per application, so each is looked at. Without an
+    /// active catalog there is no task.
+    fn holds_a_task(&self, task_id: &str, instance: &InstanceSnapshot) -> bool {
+        let Some(active) = &self.active else {
+            return false;
+        };
+        active.compiled.catalog().tasks.tasks.iter().any(|task| {
+            let continues = || {
+                task.continues_from
+                    .as_ref()
+                    .is_some_and(|ids| ids.iter().any(|id| id == task_id))
+                    && self.control.reads_failure_of(
+                        &active.compiled,
+                        &task.id,
+                        &instance.instance_id,
+                        task_id,
+                    )
+            };
+            crate::remedy::covers(&task.scope, instance) && (task.id == task_id || continues())
+        })
     }
 
     /// External runners E4: each pair the decision memory holds paused
