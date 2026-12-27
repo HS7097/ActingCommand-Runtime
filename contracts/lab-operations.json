@@ -3816,7 +3816,7 @@
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "#463 S3-18: only for a pack_place operation (another kind is refused unusable): the refusals the undo gives before its first write, then what it would reverse (reverses) and the packages it makes enter or leave scheduling (schedule_changes) with its warnings; nothing written, no writer lock taken"}
       ],
       "help": "Undoes one installer operation of this root by its journal.",
-      "output": "the undo's steps; of a pack_place operation also schedule_changes, and with plan only what it would reverse and schedule_changes",
+      "output": "the undo's steps; of a pack_place operation also schedule_changes, and with plan only what it would reverse and schedule_changes; of an external runner's change external_runner {runner, undone, applied, also_takes_effect, paused_tasks}, applied whether a running Runtime took the file from before (null: an apply of the undo got no answer and it is not known)",
       "writes": true,
       "irreversible": true,
       "runtime": "offline",
@@ -3852,7 +3852,7 @@
         {"name": "op", "form": "positional", "type": "operation_id", "required": true}
       ],
       "help": "Resumes an interrupted installer operation of this root from its journal.",
-      "output": "the resumed operation's steps",
+      "output": "the resumed operation's steps; of an external runner's change also paused_tasks, the tasks their own rule keeps paused over the runner registered, when there are any (null: the change took effect and its answer was lost, so they are not known: read schedule)",
       "writes": true,
       "irreversible": false,
       "runtime": "offline",

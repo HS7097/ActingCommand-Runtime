@@ -29,6 +29,9 @@
 //!   Every apply here, an undo's too, asks a Runtime that declares `runtime-client`
 //!   [`PAUSED_TASKS_REVISION`] for those ([`apply`]), and the answer names them ([`PAUSED_TASKS`]), a
 //!   person's to lift with `task lift`. Of an older one nothing is asked and nothing said of them.
+//!   Since 0.12.195 `op resume` names them too ([`resumed_paused_tasks`]): those the apply it sent
+//!   again answered; a change already in use, whose answer was lost, cannot be asked for them again
+//!   (the Runtime refuses the apply of a file it uses), and `null` says that they are not known.
 //! - **A refused apply** wrote nothing in the Runtime. The refusal is recorded first; then, unless
 //!   the Runtime uses the new file after all, the file from before is put back and the operation
 //!   ends `config_refused_by_target` caused by the refusal, for a runner a run uses
@@ -46,7 +49,10 @@
 //!   waits its turn behind it. A Runtime that never took the change refuses that apply, which has
 //!   nothing to change, and uses the file from before: that is the undo's end too. A runner in use
 //!   refuses the undo: the change's file is swapped in again and the operation stands as it did.
-//!   With no Runtime running only the file is put back.
+//!   With no Runtime running only the file is put back. Since 0.12.195 what the Runtime uses is
+//!   journalled before the undo's apply is first sent, so that an undo run again after an apply with
+//!   no answer tells a Runtime that took the file from before then from one that never took the change
+//!   ([`undo_applied`]).
 //! - **A file from before that another hand put back** (the kept copy copied over it) needs no
 //!   put-back (`config_swap::back_already`), here and after a refused apply: the rest is done as if
 //!   the module had. An undo refused then leaves that file, with the Runtime on the change as it was,
@@ -57,8 +63,8 @@ use super::deploy::StepEnd;
 use super::files;
 use super::host::Host;
 use super::instance_change::{
-    self, CONFIG, CONFIG_REPLACE, PUT_BACK, RESTART_PROBLEMS, VERIFIED, envelope, next_form,
-    problem, refusal_record, resumed,
+    self, CONFIG, CONFIG_REPLACE, PUT_BACK, RESTART_PROBLEMS, RESUMED, VERIFIED, envelope,
+    next_form, problem, refusal_record, resumed,
 };
 use super::journal::{Journal, Operation, PlannedStep, Step, StepKind, StepState};
 use super::plan::{self, Loaded};
@@ -102,6 +108,11 @@ const CHANGE: &str = "change";
 /// the refusal it was taken back for.
 const UNDO_APPLY: &str = "undo_apply";
 const UNDO_REFUSED: &str = "undo_refused";
+/// Since 0.12.195, members of `undo_apply`: whether the Runtime used the change when the undo's apply
+/// was first sent, there from before it is sent; and, once an apply that was refused ended the undo,
+/// what the undo answers as `applied` (`null` when it cannot be told).
+const CHANGE_IN_EFFECT: &str = "change_in_effect";
+const APPLIED: &str = "applied";
 
 /// Whether the root's Runtime applies a change of the external runners.
 pub(crate) fn applies(paths: &Paths) -> bool {
@@ -202,6 +213,45 @@ fn apply(
 /// says a pause still holds; none when it names none.
 pub(crate) fn paused_tasks(record: &Value) -> Option<Value> {
     record.get(CHANGE)?.get(PAUSED_TASKS).cloned()
+}
+
+/// Since 0.12.195: what `op resume` answers of the tasks a pause still holds over the runner the
+/// change of the operation `operation_id` registered: those the Runtime's answer to a run of its apply
+/// named, the resume's own or one before it; `null` when the Runtime uses the change and no run got
+/// its answer, so that whether a pause holds one is not known. None for a removal, which registers
+/// nothing, for a change no running Runtime was asked for or that was in effect before, and for a
+/// Runtime that names no such task.
+pub(crate) fn resumed_paused_tasks(
+    host: &dyn Host,
+    paths: &Paths,
+    operation_id: &str,
+) -> Option<Value> {
+    let operation = Operation::load(host, paths, operation_id, InstallLocation::Status).ok()?;
+    let journal = operation.journal();
+    if !of_runner(journal) || journal.undo.is_some() || already(journal) {
+        return None;
+    }
+    let step = apply_of(journal)?;
+    let evidence = step.evidence.as_ref()?;
+    let runs = evidence
+        .get(RESUMED)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    if let Some(answered) = std::iter::once(evidence)
+        .chain(runs)
+        .find(|run| run.get(CHANGE).is_some())
+    {
+        return paused_tasks(answered);
+    }
+    let registers = step
+        .intent
+        .get("entry_sha256")
+        .is_some_and(|digest| !digest.is_null());
+    // Checked in a running Runtime, that is: one that is gone ends the resume unchecked.
+    let in_use = evidence.get(VERIFIED).is_some();
+    (registers && in_use && instance_change::declares(paths, PAUSED_TASKS_REVISION))
+        .then_some(Value::Null)
 }
 
 /// `config_refused_by_target` of `command` naming the file at `path`, caused by the Runtime's answer
@@ -567,7 +617,10 @@ pub(crate) fn undo_applies(operation: &Operation<'_>, state_root: &Path) -> Resu
     let config = runtime
         .config(state_root, &paths.root)
         .map_err(unreadable)?;
-    let applied = !already(journal) && (uses(&config, &change.new) || sent(journal));
+    // Since 0.12.195 the undo of a change made while none ran, begun before: its own apply may be all
+    // that was ever sent.
+    let begun = undo_apply(journal).is_some();
+    let applied = !already(journal) && (uses(&config, &change.new) || sent(journal) || begun);
     if applied && !applies(paths) {
         super::launch::refuse_running(host, paths, state_root, UNDO)?;
     }
@@ -608,6 +661,12 @@ fn sent(journal: &Journal) -> bool {
 /// undo withdrawn and the refusal (`config_refused_by_target` of `install_undo`) the command's, kept
 /// as the input `undo_refused`. Every other failure leaves the undo under way: `undo` again goes on
 /// from there.
+///
+/// Since 0.12.195 `undo_apply` is there before the apply is first sent, with what the Runtime used
+/// then ([`CHANGE_IN_EFFECT`]). An undo run again whose apply is refused, the Runtime on the file from
+/// before, reads there what became of the one with no answer: a Runtime that used the change took that
+/// file since, by that apply or by a start; one that did not show the change then may have been still
+/// making it, and took the file back, or may never have had it, which nothing tells apart.
 pub(crate) fn undo_applied(
     operation: &mut Operation<'_>,
     state_root: &Path,
@@ -627,6 +686,17 @@ pub(crate) fn undo_applied(
             .config(state_root, &root)
             .map_err(|cause| operation.interrupted(cause))
     };
+    // What the runs of this undo before this one left; none in its first.
+    let earlier = undo_apply(operation.journal()).cloned();
+    if earlier.is_none() {
+        let in_effect = uses(&read(operation)?, &change.new);
+        operation
+            .set_input(
+                UNDO_APPLY,
+                json!({"sent": true, CHANGE_IN_EFFECT: in_effect}),
+            )
+            .map_err(|cause| operation.interrupted(cause))?;
+    }
     let record = match apply(host, operation.paths(), state_root, &change.old) {
         Ok(applied) => json!({"sent": true, CHANGE: applied}),
         Err(ChangeFailed::Refused(refused)) => {
@@ -636,8 +706,10 @@ pub(crate) fn undo_applied(
                     config_swap::swap_again(operation, change.swap)
                         .map_err(|cause| operation.interrupted(cause))?;
                 }
+                // The next undo begins anew: what the Runtime uses by then is another matter.
                 operation
                     .set_input(UNDO_REFUSED, refusal)
+                    .and_then(|()| operation.set_input(UNDO_APPLY, Value::Null))
                     .and_then(|()| operation.withdraw_undo())
                     .map_err(|cause| operation.interrupted(cause))?;
                 return Err(
@@ -646,7 +718,18 @@ pub(crate) fn undo_applied(
                         .install_operation_id(operation.id()),
                 );
             }
-            json!({"sent": true, "refused": refusal})
+            let taken = match &earlier {
+                // The first apply of this undo: the Runtime never took the change.
+                None => Value::Bool(false),
+                Some(earlier) => match earlier.get(APPLIED) {
+                    Some(told) => told.clone(),
+                    None if earlier.get(CHANGE_IN_EFFECT) == Some(&Value::Bool(true)) => {
+                        Value::Bool(true)
+                    }
+                    None => Value::Null,
+                },
+            };
+            json!({"sent": true, "refused": refusal, APPLIED: taken})
         }
         Err(ChangeFailed::Unsupported(cause) | ChangeFailed::Unknown(cause)) => {
             return Err(operation.interrupted(cause));
@@ -677,32 +760,45 @@ pub(crate) fn undo_applied(
     ))
 }
 
-/// Whether a running Runtime took the file from before the change `journal` records from its undo.
-fn took_back(journal: &Journal) -> bool {
+/// What the undo of the change `journal` records journalled of its apply; none before it began one.
+fn undo_apply(journal: &Journal) -> Option<&Value> {
     journal
         .inputs
         .get(UNDO_APPLY)
-        .is_some_and(|record| record.get(CHANGE).is_some())
+        .filter(|record| !record.is_null())
+}
+
+/// Whether a running Runtime answered the undo of the change `journal` records that it took the file
+/// from before.
+fn took_back(journal: &Journal) -> bool {
+    undo_apply(journal).is_some_and(|record| record.get(CHANGE).is_some())
 }
 
 /// The undo's answer of the change `journal` records: the runner, what had been done to it, and
 /// whether a running Runtime took the file from before (`applied`; none runs otherwise, or none had
-/// taken the change). One that did still has the other runners that took effect with the change, which
-/// that file has too: they are named as the change's answer named them; External runners E4: and so
-/// are the tasks a pause still holds over a runner that file registers again.
+/// taken the change; since 0.12.195 `null` when that is not known: an apply of the undo got no answer,
+/// and what the Runtime uses since, or that none runs any more, does not say). One that did still has
+/// the other runners that took effect with the change, which that file has too: they are named as the
+/// change's answer named them; External runners E4: and so are the tasks a pause still holds over a
+/// runner that file registers again.
 pub(crate) fn undone(journal: &Journal) -> Value {
     let record = journal.inputs.get(RUNNER_INPUT);
     let recorded = |name: &str| record.and_then(|record| record.get(name)).cloned();
-    let applied = took_back(journal);
+    let applied = match undo_apply(journal) {
+        None => Value::Bool(false),
+        Some(_) if took_back(journal) => Value::Bool(true),
+        Some(record) => record.get(APPLIED).cloned().unwrap_or(Value::Null),
+    };
+    let taken = applied == Value::Bool(true);
     let mut undone = json!({
         "runner": recorded("runner"),
         "undone": recorded("action"),
-        "applied": applied,
+        APPLIED: applied,
     });
-    if let Some(also) = recorded(ALSO).filter(|_| applied) {
+    if let Some(also) = recorded(ALSO).filter(|_| taken) {
         undone[ALSO] = also;
     }
-    if let Some(paused) = journal.inputs.get(UNDO_APPLY).and_then(paused_tasks) {
+    if let Some(paused) = undo_apply(journal).and_then(paused_tasks) {
         undone[PAUSED_TASKS] = paused;
     }
     undone
