@@ -153,22 +153,25 @@ fn write_install(root: &Path) {
         write_package(&game, package_id, from, to, doing);
     }
     let maintained = |package_id: &str, purpose: &str| json!({"package_id": package_id, "server": "test", "uses": [purpose]});
+    let packs = [HOME, STANDBY, SPENDING, STRAY, WALKING]
+        .iter()
+        .map(|package_id| {
+            json!({
+                "package_id": package_id,
+                "server": "test",
+                "entry_task_id": "task",
+                "path": format!("packs/{package_id}"),
+                "file_count": 3,
+                "byte_count": 64
+            })
+        })
+        .collect::<Vec<_>>();
     write_json_file(
         &game.join("bundle.json"),
         &json!({
             "schema_version": "actingcommand.bundle.v4",
             "game": "neutral",
-            "packs": [HOME, STANDBY, SPENDING, STRAY, WALKING]
-                .iter()
-                .map(|package_id| json!({
-                    "package_id": package_id,
-                    "server": "test",
-                    "entry_task_id": "task",
-                    "path": format!("packs/{package_id}"),
-                    "file_count": 3,
-                    "byte_count": 64
-                }))
-                .collect::<Vec<_>>(),
+            "packs": packs,
             "maintenance": [
                 maintained(HOME, "return_home"),
                 maintained(STANDBY, "standby"),
@@ -188,13 +191,14 @@ fn write_install(root: &Path) {
     );
     let bound =
         |alias: &str| json!({"instance_id": alias, "game_id": "neutral", "server_id": "test"});
+    let instances = [A, B, C]
+        .iter()
+        .map(|alias| json!({"alias": alias, "instance_id": format!("id-{alias}")}))
+        .collect::<Vec<_>>();
     write_json_file(
         &root.join("actingd.config.json"),
         &json!({
-            "instances": [A, B, C]
-                .iter()
-                .map(|alias| json!({"alias": alias, "instance_id": format!("id-{alias}")}))
-                .collect::<Vec<_>>(),
+            "instances": instances,
             "standard_packs": {"root": "packages"},
             "policy": {"facts": {"instances": [bound(A), bound(C)]}}
         }),
