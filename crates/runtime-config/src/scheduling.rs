@@ -80,7 +80,10 @@
 //! revision 65): `resource_book.enabled` (default `false`), also per instance
 //! (`instance.<instance id>.scheduling.resource_book.enabled`, defaulting to the section's), whether
 //! an evaluation reads the instance's resource book; read by the host at every evaluated policy
-//! cycle and every policy admission.
+//! cycle and every policy admission. Workflow #522 BOOK-B4b-4b (`actingd-config` revision 77, since
+//! 0.12.198): `resource_book.spending` (default `false`), also per instance in the same way, whether a
+//! row of that book may stand for the runs before it where a spending gate asks for a reading after
+//! them; it does nothing where `resource_book.enabled` is off; read with it.
 //! A realtime takeover handed over (`contracts/scheduling-pause.md`, "A battle that runs out";
 //! `actingd-config` revision 75): `realtime.run_out_within_ms` (`60000..=86400000`, default
 //! `1200000`), the longest a battle handed over runs out under the Runtime's own pause;
@@ -256,6 +259,14 @@ pub const NO_PROGRESS_ENABLED: &str = "scheduling.no_progress.enabled";
 /// ones without a book, whatever the book holds. Also the member of an instance's own value
 /// (`instance.<instance id>.scheduling.resource_book.enabled`).
 pub const RESOURCE_BOOK_ENABLED: &str = "scheduling.resource_book.enabled";
+/// Workflow #522 BOOK-B4b-4b (`actingd-config` revision 77, since 0.12.198;
+/// `contracts/resource-readings.md`, "Bookings", *A row that stands for the runs before it*;
+/// `contracts/scheduling/README.md`, "Pool lines", *A run its row covers*): whether a row of the
+/// instance's resource book may stand for the runs told their turns before it, so that the spending
+/// gates go on by it without a reading after each such run; `false`, the default: none does, whatever
+/// the book holds. It does nothing where [`RESOURCE_BOOK_ENABLED`] is off. Also the member of an
+/// instance's own value (`instance.<instance id>.scheduling.resource_book.spending`).
+pub const RESOURCE_BOOK_SPENDING: &str = "scheduling.resource_book.spending";
 /// Workflow #438 HELD-1 (register §1.322 HELD-R8; `actingd-config` revision 29;
 /// `contracts/scheduling/README.md`, "Held records"): whether a pair held past
 /// [`TASK_HELD_AFTER_MS`] leaves a held record; `false` writes no new one and still writes the end
@@ -630,7 +641,14 @@ file_struct!(
 );
 file_struct!(
     /// Workflow #522 BOOK-B4a-3: the resource book switch, section-level or one instance's.
-    ResourceBookFile { enabled }
+    /// BOOK-B4b-4b: and the switch of its rows that stand for the runs before them.
+    ResourceBookFile {
+        enabled,
+        // Interface anchor `actingd-config` revision 77 (contracts/component-interfaces.md; Workflow
+        // #522 BOOK-B4b-4b): a Runtime before it refuses a file that names it, because the member
+        // denies unknown fields; a file that does not name it keeps its revision.
+        spending,
+    }
 );
 file_struct!(
     /// Workflow #438 HELD-1: the held-record switch and threshold, section-level or one
@@ -1062,6 +1080,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
             "BOOK-B4a-3",
         )
     },
+    // Workflow #522 BOOK-B4b-4b (`contracts/resource-readings.md`, "Bookings"): read by the host with
+    // the key before it, at the same places, so an instruction takes effect at the next one; turned
+    // off, each key a run told its turns may have changed since its reading is read once.
+    KeyRow {
+        since: "0.12.198",
+        ..row(
+            RESOURCE_BOOK_SPENDING,
+            ValueType::Boolean,
+            KeyRange::Any,
+            "BOOK-B4b-4b",
+        )
+    },
     // Workflow #438 HELD-1 (register §1.322 HELD-R8): read by the host at every evaluated policy
     // cycle, so an instruction takes effect at the next one; no decision reads either.
     held_row(TASK_HELD_ENABLED, ValueType::Boolean, KeyRange::Any),
@@ -1425,6 +1455,9 @@ pub struct SchedulingConfig {
     pub no_progress_enabled: bool,
     /// Workflow #522 BOOK-B4a-3: the section's resource book switch.
     pub resource_book_enabled: bool,
+    /// Workflow #522 BOOK-B4b-4b: the section's switch of the rows that stand for the runs before
+    /// them, as it is written: it does nothing where `resource_book_enabled` is off.
+    pub resource_book_spending: bool,
     /// Workflow #438 HELD-1: the section's held-record keys.
     pub task_held: TaskHeldConfig,
     /// Workflow #437 MAPP-2b: how long a member of a device group of several whose switch failed
@@ -2018,6 +2051,7 @@ impl SchedulingConfig {
             },
             no_progress_enabled: reader.boolean(NO_PROGRESS_ENABLED)?,
             resource_book_enabled: reader.boolean(RESOURCE_BOOK_ENABLED)?,
+            resource_book_spending: reader.boolean(RESOURCE_BOOK_SPENDING)?,
             task_held: TaskHeldConfig {
                 enabled: reader.boolean(TASK_HELD_ENABLED)?,
                 after_ms: reader.duration(TASK_HELD_AFTER_MS)?,
@@ -2080,6 +2114,19 @@ pub(crate) fn instance_resource_book_enabled(
     instance_id: &str,
 ) -> Result<bool, ConfigFailure> {
     instance_switch(value, instance_id, RESOURCE_BOOK_ENABLED)
+}
+
+/// Workflow #522 BOOK-B4b-4b: whether a row of the resource book of the instance whose registry id is
+/// `instance_id` may stand for the runs before it: `scheduling.resource_book.spending`, the instance's
+/// own when the configuration carries it, otherwise the section's, and never where
+/// `scheduling.resource_book.enabled` in effect for the instance is off.
+pub(crate) fn instance_resource_book_spending(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<bool, ConfigFailure> {
+    let enabled = instance_resource_book_enabled(value, instance_id)?;
+    let spending = instance_switch(value, instance_id, RESOURCE_BOOK_SPENDING)?;
+    Ok(enabled && spending)
 }
 
 /// The switch `member` in effect for the instance whose registry id is `instance_id`: its own

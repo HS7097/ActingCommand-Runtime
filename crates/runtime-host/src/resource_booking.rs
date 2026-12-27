@@ -91,8 +91,17 @@
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
 //!   write holds none of what was booked: a row this run stops, and one already stopped, rests on
 //!   the run's last write of the key when that write replaced the record the row rested on, its sums
-//!   as they were ([`written_over`]). A row that ended `drift` rests on a real reading and one no
-//!   run booked on holds nothing: neither follows a write.
+//!   as they were ([`written_over`]). A row that ended `drift` rests on a real reading and one that says
+//!   nothing its record does not ([`row_counts`]) holds nothing: neither follows a write.
+//! - **A row of no run yet, stopped** (Workflow #522 BOOK-B4b-4b, since 0.12.198). A chain's head that read
+//!   the key on its way leaves a row no run booked on, resting on that reading, and the step that takes
+//!   the key comes after it. Ended with no run on it the row would say nothing, and the reading, from
+//!   before the step, would be taken for what there is: no dispatch is counted against it, the head's
+//!   own came before the reading. So a run that ends such a row, whatever way it ends (a failure, an
+//!   outcome not listed, a step out of range, an end without a terminal), ends it as its own, one run
+//!   counted and nothing of it booked ([`counted_as`]), and one that something outside the runs ended (a
+//!   start, a takeover, an outside input) counts as it is, since a step may have been under way: the key
+//!   is not known until it is read.
 //! - **Cleared** (Workflow #522 BOOK-B4a-3). A timeline reset of the key takes its reading out of
 //!   every evaluation while the store still holds the record, and a run may change the key before
 //!   the next reading. What the row holds is of before the reset, so nothing is booked on it, nor on
@@ -1130,6 +1139,9 @@ pub(crate) struct BookedRun {
     pub(crate) read_back: bool,
     /// The smallest change it booked; `None` for a run that counted and changed nothing.
     pub(crate) least: Option<u64>,
+    /// Workflow #522 BOOK-B4b-4b: the fewest `max_runs` of its bookings of the key, past which its next run
+    /// ends the row; `None` for a run that declares none (it adjusted the key or read it back).
+    pub(crate) max_runs: Option<u32>,
 }
 
 /// What one run's end does ([`book_run`]).
@@ -1446,35 +1458,50 @@ fn ended(
     }
 }
 
+/// Workflow #522 BOOK-B4b-4b: `row` with the run `run` counted on it when no run was: a row of no run yet
+/// that the run ends, having booked nothing on it though it may have changed the key, says of its key
+/// only what a reading from before the run said ("A row of no run yet, stopped" above). Its sums and
+/// when its value was last set stay; any other row stays as it is, and so does one whose run has no text.
+fn counted_as(row: &ResourceBookRow, run: Option<&str>) -> ResourceBookRow {
+    match run {
+        Some(run) if row.runs == 0 => ResourceBookRow {
+            runs: 1,
+            first_run: Some(run.to_owned()),
+            last_run: Some(run.to_owned()),
+            ..row.clone()
+        },
+        _ => row.clone(),
+    }
+}
+
 /// Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 3): the event of the run's
 /// last write of the key (`trail`) when the run's adjustments wrote over the record `row` rests on,
 /// which a stopped row then rests on: that record holds nothing of what was booked on the row. `None`
 /// when the run wrote nothing over it (no write, a reading of its own, a write on another record, a
-/// write whose event has no text), for a row no run booked on, whose record is good as it is, and
-/// for one that ended `drift`, which rests on a real reading.
+/// write whose event has no text), and for a row that says nothing its record does not
+/// ([`row_counts`]): one that ended `drift` rests on a real reading, and the record of one no run booked
+/// on is good as it is.
 fn written_over<'a>(row: &ResourceBookRow, trail: Option<&'a KeyTrail>) -> Option<&'a str> {
     let trail = trail?;
     let TrailRoot::PreRun(replaced) = &trail.root else {
         return None;
     };
-    let drifted = row
-        .end
-        .as_ref()
-        .is_some_and(|end| end.reason == ResourceBookEndReason::Drift);
-    (*replaced == row.base_event && row.runs > 0 && !drifted && !trail.last_event.is_empty())
+    (*replaced == row.base_event && row_counts(row) && !trail.last_event.is_empty())
         .then_some(trail.last_event.as_str())
 }
 
 /// [`ended`] by the run `by`, resting on the run's last write of the key when that replaced the
-/// record the row rested on ([`written_over`]).
+/// record the row rested on ([`written_over`]). Workflow #522 BOOK-B4b-4b: a row of no run yet ends as
+/// that run's ([`counted_as`]).
 fn ended_by_run(
     row: &ResourceBookRow,
     trail: Option<&KeyTrail>,
     reason: ResourceBookEndReason,
     by: Option<&str>,
 ) -> ResourceBookRow {
-    let mut ended = ended(row, reason, by);
-    if let Some(event) = written_over(row, trail) {
+    let row = counted_as(row, by);
+    let mut ended = ended(&row, reason, by);
+    if let Some(event) = written_over(&row, trail) {
         ended.base_event = event.to_owned();
     }
     ended
@@ -1648,6 +1675,7 @@ enum KeyOutcome {
         after_head: bool,
         read_back: bool,
         least: Option<u64>,
+        max_runs: Option<u32>,
     },
     /// Workflow #522 BOOK-B4b, the chain's head: a row of no run yet, opened for the steps after the
     /// run.
@@ -1718,6 +1746,7 @@ pub(crate) fn book_run(
                 after_head,
                 read_back,
                 least,
+                max_runs,
             } => {
                 booked = Some(BookedRun {
                     first_run: row.first_run.clone(),
@@ -1726,6 +1755,7 @@ pub(crate) fn book_run(
                     after_head,
                     read_back,
                     least,
+                    max_runs,
                 });
                 (row, ResourceBookWrite::Booked)
             }
@@ -2044,6 +2074,7 @@ fn book_key(
                 after_head,
                 read_back,
                 least: least_change(&changes),
+                max_runs: most_runs,
             });
         }
     }
@@ -2143,7 +2174,9 @@ fn book_key(
 ///
 /// - the row rests on another record: a newer reading, or a write it does not follow;
 /// - no run booked on it (it only keeps other runs from opening a row on the record, or a chain's head
-///   opened it for the step after it), or it is `held`: the record is good as it is;
+///   opened it for the step after it, which has not come), or it is `held`: the record is good as it is.
+///   Workflow #522 BOOK-B4b-4b: but not once something outside its runs ended a row a chain's head opened
+///   ([`row_counts`]);
 /// - it ended `drift`: it rests on the real reading that did not match it.
 ///
 /// A row in force gives its booked value; one that ended for any other reason, and one whose numbers
@@ -2184,14 +2217,16 @@ pub(crate) fn row_state(row: &ResourceBookRow, record: &BookBase) -> Option<Give
 /// waits when runs had booked on the row on a reading observed by then. It does not once a real
 /// reading replaced the record the row rests on, nor once the record expired (it is unknown as it
 /// is). A record that is no real reading and that the row does not rest on is a run's write the row
-/// did not follow, or has yet to: it holds no more of what was booked than the one before.
+/// did not follow, or has yet to: it holds no more of what was booked than the one before. Workflow #522
+/// BOOK-B4b-4b: a row in force a chain's head opened, no run on it yet, waits too: what could not be
+/// written, or was left out, may be the end of the step that took the key.
 pub(crate) fn awaits_reading(
     row: &ResourceBookRow,
     record: &BookBase,
     since_unix_ms: u64,
     now_unix_ms: u64,
 ) -> bool {
-    row_counts(row)
+    (row_counts(row) || row.state == ResourceBookState::InForce)
         && row.base_observed_at_unix_ms <= since_unix_ms
         && record
             .expires_at_unix_ms
@@ -2200,22 +2235,36 @@ pub(crate) fn awaits_reading(
 }
 
 /// Whether `row` can say anything its record does not: a run booked on it, and it is neither `held`
-/// nor ended `drift` ([`row_state`]).
+/// nor ended `drift` ([`row_state`]). Workflow #522 BOOK-B4b-4b: or it was in force with no run on it, as a
+/// chain's head opens one, when a start, a takeover or an outside input ended it: no run is named by
+/// those, and what a step after the head had done by then is not known. A run that keeps others from
+/// opening a row on its own reading leaves none of these three.
 fn row_counts(row: &ResourceBookRow) -> bool {
-    let drifted = row
-        .end
-        .as_ref()
-        .is_some_and(|end| end.reason == ResourceBookEndReason::Drift);
-    row.runs > 0 && row.state != ResourceBookState::Held && !drifted
+    let ended_for = row.end.as_ref().map(|end| end.reason);
+    let counts = row.runs > 0
+        || matches!(
+            ended_for,
+            Some(
+                ResourceBookEndReason::Restart
+                    | ResourceBookEndReason::Takeover
+                    | ResourceBookEndReason::OutsideInput
+            )
+        );
+    counts
+        && row.state != ResourceBookState::Held
+        && ended_for != Some(ResourceBookEndReason::Drift)
 }
 
 /// Plans an event outside a run that stops the book: each row in force ends with `reason` (by
-/// `by`). Whether a row changed, and the keys whose row the format could not take.
+/// `by`). Workflow #522 BOOK-B4b-4b: at the end of a run without a terminal (`run_unbooked`, by that run),
+/// a row of no run yet ends as that run's ([`counted_as`]). Whether a row changed, and the keys whose row
+/// the format could not take.
 pub(crate) fn stop_book(
     book: &mut ResourceBook,
     reason: ResourceBookEndReason,
     by: Option<&str>,
 ) -> (bool, Vec<String>) {
+    let run = by.filter(|_| reason == ResourceBookEndReason::RunUnbooked);
     let in_force = book
         .rows()
         .filter(|(_, row)| row.state == ResourceBookState::InForce)
@@ -2224,7 +2273,8 @@ pub(crate) fn stop_book(
     let mut changed = false;
     let mut unwritten = Vec::new();
     for (fact_key, row) in in_force {
-        if book.set_row(&fact_key, ended(&row, reason, by)).is_ok() {
+        let ended = ended(&counted_as(&row, run), reason, by);
+        if book.set_row(&fact_key, ended).is_ok() {
             changed = true;
         } else {
             unwritten.push(fact_key);

@@ -3404,8 +3404,10 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   host may mark a row in force as covering the runs before it: every run of the instance that ended was
   booked on it as what it really took and gave, or stopped it, or does not touch the key, or opened it on
   its own reading taken after its last press of the key ([../resource-readings.md](../resource-readings.md),
-  "Bookings", *Read back*). No Runtime
-  marks one yet, and without the mark every evaluation is the one before. A run told its turns, or a
+  "Bookings", *Read back*). Since 0.12.198 (Workflow #522 BOOK-B4b-4b) the Runtime marks one, at each
+  evaluation and at the admission of its intents, where the instance's
+  `scheduling.resource_book.spending` is on (off by default) and every condition of *A row that stands
+  for the runs before it* there holds; without the mark every evaluation is the one before. A run told its turns, or a
   goal's gap, that a marked row covers leaves the pool unread by neither rule above, for none of their
   readers: what it took and gave is in the row, once. Covered is a run of the key's own instance that
   has ended, was dispatched before the row was last set (strictly before), and whose identifier and
@@ -3426,8 +3428,18 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
     covering it, a spending gate lets through only what it would let through had the key been truly
     read when the row was last set. The second part rests on every run having been booked as what it
     really took, which the host answers for with the mark; what no book can see (a price that changed,
-    a spending outside the Runtime) shows at the next reading. What *What a book keeps, and what it
-    does not* says below holds in both.
+    a spending outside the Runtime) shows at the next reading that is compared with the row, which comes no
+    later than the last run the packages on the row allow (`max_runs`): at that run the row is not marked, so
+    the key is read while the row stands. (Not so of a chain in which several steps book the key: they may
+    take the row past its last run, and the error shows a row later.) Until then the true amount can lie
+    below the reserve or the line by `max_runs` times what a run takes more than it declared
+    ([../resource-readings.md](../resource-readings.md), "Bookings", *A row that stands for the runs before
+    it*, *How far it can go wrong*). What *What a book keeps, and what it
+    does not* says below holds in both. Workflow #522 BOOK-B4b-4b: of a marked row the capacity its pool
+    regenerates up to and the catalog are those of when it was last set, so the amount an evaluation
+    regenerates it to is not above what came back; and a mark given or taken back between an evaluation
+    and the admission of an intent refuses that instance's intent alone, `policy_facts_stale`
+    ([../instance-fact-store.md](../instance-fact-store.md), "Projection into the evaluation").
 - **What a book keeps, and what it does not** (Workflow #522 BOOK-B4a-2, the coordinator's ruling after
   its review). Kept: the amount every gate of a hard line, a reserve or a spend line reads is never
   above the one it would read without the book. So counted from that amount no dispatch takes a pool
@@ -3474,6 +3486,65 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   reset clears is not compared across it), and only after its rows were written by a Runtime since
   BOOK-B4a-1: a row stopped by an earlier one may rest on a record an adjustment has replaced, and
   then says nothing of it.
+- **Before its rows stand for the runs before them** (Workflow #522 BOOK-B4b-4b, since 0.12.198): what to
+  look at before `scheduling.resource_book.spending` is turned on for an instance (off by default; it does
+  nothing without the switch above). From then on an amount booked wrong is spent by, and what is spent
+  cannot be taken back.
+  1. *The books have been read for a while.* `scheduling.resource_book.enabled` has been on there, the list
+     above gone through, with no `resource_book_drift`, `resource_book_underflow` or
+     `resource_book_unwritten` of late; and a row that ended `turns_uncounted` again and again was looked
+     into, since it saves no reading: a booking `per` `"run"` ends it whenever any step of the package was
+     tried again after a press, one counted on the operation that spends only when that one was.
+  2. *One instance, one or two packages that book,* where a mistake costs least; the rest later.
+  3. *Each booked key is read.* The instance's recognition maintenance package marks it, and its readings
+     expire (`valid_for_ms`): a reading that does not expire marks nothing. **Choose `max_runs` and the
+     reserve, or the line, together**: until the next reading that is compared with the row, the true amount
+     can lie below the reserve by `max_runs` times what a run takes more than it declared, where without the
+     switch it is one run's; in a chain in which S steps book the same key, by that of `max_runs` − 1 + S
+     runs. So leave that much room above what must be left, for the largest change of price the game may
+     make, and declare `max_runs` 5 or less at first (1 saves nothing: its one run is its last).
+  4. *Each package that books* (`resource_bookings` in the answer of the Lab's `standard-pack check`),
+     read once for what the Runtime cannot see in it. It declares no booking when
+     - how many at once follows a balance, what its page shows, or what a page remembers of the last time
+       (a multiplier that stays set); one with a select step may keep its booking, but no row it is on
+       ever stands for a run, a table it shares with others among the reasons;
+     - the amount differs by a value it is given, a stage or an item a variable names: its content is
+       proved once, for whichever it was;
+     - part of what it takes is not declared, or a step of its chain takes the key and neither books it
+       nor names its pool in the catalog;
+     - the game changes what a turn takes while the package stays the same: an event that doubles or halves
+       it, a new version. The content of the package is what is proved, so nothing says so until a reading
+       drifts. Before such an event begins and as it ends turn `spending` off, or hold the package.
+     And one whose runs are not told their turns (a step of a chain after its head, or a task that writes no
+     reserve on the pool and is under no line of it) and that reads the key before it spends lists every
+     outcome it may end on after it spent, or reads the key again after its last press; where its turns may
+     be such that they cannot be counted, only the second helps. Else the reading from before it spent is
+     taken for what there is, once, with either switch as without
+     ([../resource-readings.md](../resource-readings.md), "Bookings", *Stopping*).
+     And where a booking is counted on an operation whose press may end the run on an ending page, the
+     outcome of that page is not in its `on_outcomes`, or the booking is `per` `"run"`: that press is
+     confirmed by nothing, so listed it books 0, and an earlier confirmation of the same run lets the row
+     stand all the same.
+  5. *Each package that leaves a key to its own reading* ([../resource-readings.md](../resource-readings.md),
+     "Bookings", *Read back*) reads it once before its first press too. Its rows need no match, so a
+     balance read from a page that had not refreshed is found by nothing else.
+  6. *A task whose trigger reads only keys that regenerate* has a cooldown: the no-progress guard compares
+     booked values, and what comes back moves one ("No-progress guard").
+  7. *Nobody else spends the account's resources* outside the Runtime meanwhile, and the account is signed in
+     on no other instance: each instance keeps a book of its own and knows nothing of the other's, so what
+     one spends the other's rows do not hold. Of two such instances leave `spending` off on both.
+  8. *No package leaves an activity going on that takes a booked key* (an end marked `busy`), unless the key
+     is read once more when it is over. Such an end stops the row and the key is read while the activity
+     goes on; the next row rests on that reading and is too high by what the activity takes after it. Read
+     after every run that rights itself; with the switch on it may stay so for up to `max_runs` runs.
+
+  Then look at whether the readings of these keys become fewer, at `resource_book_drift`, and at the holds
+  that name `pool_amount_source` `book`. After a start, a new content of a package, a row that stopped before
+  a reading was compared with it, or a match in a range too wide to show a wrong amount (each time a key is
+  read once it is full again), a package is proved again by the reading after its next run, and its rows
+  stand from the run after that; after a drift only by the reading after its second run, since the first
+  books nothing. After another catalog in force each key is read once before its rows stand again. **The way
+  back** is `spending` off by an instruction: the next evaluation asks for each such key once.
 - **Below the cap** (SCHED-C1c, since 0.12.53: below the trigger line, while no episode is under way) a judged candidate that would pass the net-benefit gate (a positive `B`, or
   released in the zero tier) and whose run would leave `r − ⌈C/1000⌉ < H` is not dispatched:
   deferred with `pool_line_held` (info; `pool_line_hold` `would_cross_hard_line`, `pool_id`,
@@ -3899,7 +3970,7 @@ The coordinator's ruling of 12-20 (since 0.12.181; V1 and V2 documents). A task 
 
 ## No-progress guard (SS-4)
 
-Once run counts are optional ("Optional run-count bounds") they no longer stop a task that keeps succeeding without changing anything, so a state guard does (Alice's ruling 105 A: no count-based last line; the no-progress guard and the failure retry cap replace counts; design `rd-1029/design-sch-state.md` §4.7; since 0.12.34, register §1.231). It is an edge, the generalization of `once_per_reading` ("Condition edges"), never a count: when a package spends nothing, a reading is broken or the game does not respond, the task runs at most once more and then waits for a changed reading.
+Once run counts are optional ("Optional run-count bounds") they no longer stop a task that keeps succeeding without changing anything, so a state guard does (Alice's ruling 105 A: no count-based last line; the no-progress guard and the failure retry cap replace counts; design `rd-1029/design-sch-state.md` §4.7; since 0.12.34, register §1.231). It is an edge, the generalization of `once_per_reading` ("Condition edges"), never a count: when a package spends nothing, a reading is broken or the game does not respond, the task runs at most once more and then waits for a changed reading. On a key that regenerates "at most once more" does not hold: what comes back changes its reading, and with a resource book its booked value as well, which every run's end sets anew with what came back though the run did nothing ([resource-readings.md](../resource-readings.md), "Bookings", *What regenerated*), so once a whole period has passed the guard is released and the task may run again; its cooldown and the booking's `max_runs` bound that.
 
 - **The basis.** The basis of a dispatch is the pools, stocks, remaining counts and completion times its admission was decided on, as the evaluation that chose the dispatch held them (after the resets, "Runtime Enforcement"). The trigger is read again part by part as that evaluation read it, and the parts that made it true count: every child of a true `all`, the first true child of an `any` in its order, and below a `not` every fact of the negated predicate. Of those parts: each `resource.` or `inventory.` fact (the families recognition writes, [resource-readings.md](../resource-readings.md)) a `fact` or `record_deadline` names, and a fact reference's ("Fact references"); each fact a `fact_time_reached` names, whatever its family; and the reading, capacity and comparand facts of each pool a `resource_projection` projects ("Pool fact references"). Beside them, the reading and capacity facts of each pool the task reserves, which the reserve gate reads at every admission ("Task Reserves"). Such a pool read from rows of a list (#455 P2 fix round 1, since 0.12.79, register §1.505; "A pool read from rows of a list") is read by its list's key in its instance, and its reading is the sum the host computed for it, the reading the evaluation was given (when several pools read the one list, each one's sum, as rows `{pool_id, value}` in the order of their ids); a key no fact holds is read from those readings, at capture, at release and at the hold. A fact of another family (a lock, a health flag, a session value), the feedback stop and a pool the task only consumes or produces are no basis. Each reading is the value present above confidence 0, or none. A dispatch decided by a `clock`, a `timeline_active`, an `outcome` or a `dependency_completed` alone (a clock beside a lock; an `any` whose due clock comes first), or one whose trigger is not true as captured (an immediate rerun, a remedy request), has no basis and no guard: those are edges of their own. Since 0.12.181 (the coordinator's ruling of 12-20) a `once_per_window` names no key, and a part of the trigger that holds by it alone is decided by it only while it is true ("Once per activity window"). A basis of more than 32 keys arms none.
 - **Armed.** The Runtime captures the basis of each new dispatch intent as the evaluation that chose it read its facts, and arms the pair's guard when that intent is admitted, replacing the pair's earlier one. Memory only: no ledger record, state file or snapshot carries it.

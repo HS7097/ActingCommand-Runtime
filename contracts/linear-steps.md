@@ -254,9 +254,10 @@ pages before the target page, "Endings" below).
   - the gate passes: the input took effect late; the attempt continues without another input
     (an intermediate gate then counts as seen; a skip target with a settle is watched from
     that frame on, as below, for its settle plus the arrival budget);
-  - the step's own page passes: the input was swallowed; `StepFinished` names the step's page
+  - the step's own page passes: the input is taken as swallowed; `StepFinished` names the step's page
     and the next attempt starts on that frame with another `StepStarted` of the same
-    `step_index`;
+    `step_index` (that it took nothing is not known: a resource booking of such a run is not counted,
+    [resource-readings.md](resource-readings.md), "Bookings", *Not confirmed*);
   - neither passes: `StepFinished` names `<unrecognized>` and the task fails (Workflow #463 U1:
     the closing decision below classifies that end first; the retry decision itself names no
     other code).

@@ -1622,6 +1622,13 @@ impl ContainedRunControl {
         self.lease.get().copied()
     }
 
+    /// Workflow #522 BOOK-B4b-4b: the lease the run executes under while its instance's resource book does
+    /// not say yet what the run's end does to it (`RunBookCell::is_on_the_book`); `None` before the run
+    /// executes, when it has pressed nothing, and once the book says it.
+    pub(super) fn lease_off_the_book(&self) -> Option<LeaseId> {
+        self.lease().filter(|_| !self.run_book.is_on_the_book())
+    }
+
     /// Workflow #463 U1b fix round 2 (review item 3): notes that the run's kernel run of its
     /// package began, once its `PackageAdmitted` is recorded.
     fn note_package_began(&self) {

@@ -666,6 +666,7 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.evaluation.escalate_after` (ISO-PE, #419) | integer `1..=4294967295` | `3` |
 | `scheduling.no_progress.enabled` (SS-4, since 0.12.34) | boolean | `true` |
 | `scheduling.resource_book.enabled` (Workflow #522 BOOK-B4a-3, since 0.12.190) | boolean | `false` |
+| `scheduling.resource_book.spending` (Workflow #522 BOOK-B4b-4b, since 0.12.198) | boolean | `false` |
 | `scheduling.task_held.enabled` (Workflow #438 HELD-1, since 0.12.56) | boolean | `true` |
 | `scheduling.task_held.after_ms` (Workflow #438 HELD-1, since 0.12.56) | milliseconds `60000..=86400000` | `1800000` |
 | `scheduling.device_group.switch_failure_cooldown_ms` (Workflow #437 MAPP-2b, since 0.12.60) | milliseconds `1..=3600000` | `300000` |
@@ -835,6 +836,23 @@ reading expires at the latest.
 *Going back to a version that does not know the switch* (`actingd-config` below 65), from an instance
 it is on for, is the same case, since that version reads no book: turn it off by an instruction, wait
 until every key a run had booked on was read once, and only then take the member out of the file.
+
+*Whether its rows stand for the runs before them* (Workflow #522 BOOK-B4b-4b, since 0.12.198;
+`actingd-config` revision 77). `scheduling.resource_book.spending` (boolean, default `false`), in the file
+the same `resource_book` member of the section and of an instance's own `scheduling`, also
+`instance.<instance id>.scheduling.resource_book.spending`, default
+`section:scheduling.resource_book.spending`; both settable, read with `enabled` at the same places. With it
+on, a spending gate goes on by a key's row where a run told its turns would else have the key read first,
+for the rows of which the Runtime knows enough ([resource-readings.md](resource-readings.md), "Bookings", *A
+row that stands for the runs before it*). **It decides what is spent, and what is spent cannot be taken
+back**: what to look at first is in [scheduling/README.md](scheduling/README.md), "Before its rows stand for
+the runs before them". It does nothing where `enabled` is off for the instance:
+`EffectiveConfig::resource_book_spending(instance_id)` returns `false` there, whatever is written.
+
+Turned off, by an instruction or in the file, the next evaluation has none of it: each key a run told its
+turns took since its reading is read once, and nothing is left to wait for, so the record alone never says
+too much by it. Going back to a version that does not know it (`actingd-config` below 77) takes the member
+out of the file and nothing else; going back below 65 is as above, by turning `enabled` off first.
 
 **Held records (Workflow #438 HELD-1, since 0.12.56; `actingd-config` revision 29,
 [component-interfaces.md](component-interfaces.md); [v012-register.md](v012-register.md) §1.327).**

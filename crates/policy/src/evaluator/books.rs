@@ -31,7 +31,8 @@
 //!   ([`super::covered`]) no longer leaves the key's pool unread, and a candidate a spending gate holds
 //!   that what the row holds ([`super::PoolValues::covering_row`]) would let pass, its record's reading
 //!   too low or a gain no reading showed yet all it lacks, asks for the key's reading
-//!   ([`LiftingReads`]); it is still held by the lower amount. No row is marked by itself.
+//!   ([`LiftingReads`]); it is still held by the lower amount. No row is marked by itself: the host marks
+//!   one, where the instance's `scheduling.resource_book.spending` is on (BOOK-B4b-4b).
 //!
 //! A capacity, a comparand, a line's reference and a consumption read from a fact read the record
 //! alone. Without a book given, every reader reads as before, byte for byte.

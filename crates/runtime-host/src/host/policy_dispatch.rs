@@ -2496,9 +2496,15 @@ impl HostShared {
             // Workflow #522 BOOK-B4a-3: the resource books of the instances whose switch is on,
             // read in the hold of the gate the facts were projected in, before the needs and the
             // evaluation read a pool. With every switch off neither is touched: the inputs, their
-            // identity and everything decided by them are those without a book.
-            let book_identities =
-                self.give_resource_books_under_gate(&mut facts, &mut pool_readings, time.unix_ms)?;
+            // identity and everything decided by them are those without a book. BOOK-B4b-4b: with the
+            // catalog in force, read under the policy lock held here, whose hash the rows that may
+            // stand for the runs before them are judged by.
+            let book_identities = self.give_resource_books_under_gate(
+                &mut facts,
+                &mut pool_readings,
+                time.unix_ms,
+                policy.active_loaded().as_ref(),
+            )?;
             let projection_micros = crate::policy_host::micros_since(projection_started);
             let outcome_reads = policy.confirmed_run_reads().since(confirmed_before);
             // #477 LF-1 (register §1.509): the pairs whose latest dispatch at the inputs' position
@@ -3999,10 +4005,12 @@ impl HostShared {
                     )?;
                 // Workflow #522 BOOK-B4a-3: the books as they stand now, read as the evaluation
                 // read them, at its time and in the hold of the gate the lease is granted in.
+                // BOOK-B4b-4b: with the rows marked now that may stand for the runs before them.
                 let current_books = self.give_resource_books_under_gate(
                     &mut current_facts,
                     &mut current_readings,
                     trusted.evaluation_time.unix_ms,
+                    policy.active_loaded().as_ref(),
                 )?;
                 // Workflow #455 RR3 (register §1.538, ruling 6): the needs of the intent's
                 // instance computed again from what the store holds now, at its evaluation's
@@ -4040,7 +4048,8 @@ impl HostShared {
             // snapshot identity and in its own instance's view. A run booked, a row stopped or the
             // switch turned since the evaluation takes back what this intent was judged by, so it
             // is refused; another instance's intent was judged by nothing of that book, its view is
-            // as it was, and it is admitted.
+            // as it was, and it is admitted. BOOK-B4b-4b: so does a row's mark given or taken back
+            // since (a switch turned, a proof, a drift, a lease gone under a run that goes on).
             let current_needs_identity = current_needs
                 .get(&intent.instance_id)
                 .map(|needs| needs.identity().to_owned());
