@@ -1259,6 +1259,35 @@ fn claims_of_a(host: &RuntimeHost) -> (Option<ClaimKind>, Vec<ClaimKind>) {
     host.instance_claims_for_test(A).expect("A's claims")
 }
 
+/// The default trigger item that starts a ladder at an instance's third failure within ten minutes.
+const STABILITY_BURST: &str = "stability_burst";
+
+/// A observed by a person while its device `state` gives no picture: one failure of A, in no preparation.
+fn observation_fails(host: &RuntimeHost, state: &FakeState) {
+    state.fail_capture.store(true, Ordering::Release);
+    let (observed, outcome, _) = ask(
+        host,
+        RuntimeOperation::ObserveReadonly {
+            instance_alias: A.to_owned(),
+        },
+    );
+    assert_eq!(
+        observed.state(),
+        RuntimeReceiptState::Failed,
+        "{observed:?} {outcome:?}"
+    );
+    state.fail_capture.store(false, Ordering::Release);
+}
+
+/// How many failures of A count toward [`STABILITY_BURST`] now, and how many times they were enough for
+/// a ladder the lease sweep has not taken up yet.
+fn counted(host: &RuntimeHost) -> (usize, usize) {
+    let (window, bursts) = host
+        .stability_window_for_test(A, STABILITY_BURST)
+        .expect("A's window");
+    (window.len(), bursts)
+}
+
 /// A's startup package queued behind A's pause, and kept in `host.idle_state` as an emulator start's
 /// hand-off keeps it.
 fn queue_startup_behind_the_pause(host: &RuntimeHost, ids: [InstanceId; 3]) {

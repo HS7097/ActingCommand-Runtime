@@ -490,70 +490,89 @@ fn ladders(host: &RuntimeHost) -> Vec<(RecoveryTriggerStage, Option<String>)> {
         .collect()
 }
 
-// (8) Fix round 1: A's stuck recovery is on and its new capture backend does not open. The preparations
-// that fail before one passed, that of A's resume and a person's self-check, answer
-// `capture_backend_open_failed` and start no ladder, none is suppressed and nothing holds or waits for A;
-// a fence of A then waits for a person at once and starts none either. Once a self-check passed (and
-// lifted the fence), the same failure starts the ladder it starts of any instance. Goes red when a
-// backend that was changed for one that does not open has the application restarted for it, and when no
-// failure of A starts a ladder any more.
+// (8) Fix rounds 1 and 2: A's stuck recovery is on. Two captures of A failed, one short of the count that
+// starts a ladder, when its backends are changed, which drops them; and the new capture backend does not
+// open. A's resume and a person's self-check answer `capture_backend_open_failed`, and a fence of A waits
+// for a person at once: none of the three starts a ladder or counts toward one, none is suppressed and
+// nothing holds or waits for A. Once a self-check passed (and lifted the fence), A's failures do again
+// what those of any instance do: the next preparation that fails starts a ladder, and so do, on a bench
+// of their own, three captures that fail, counted from none. What counts is read in the counter's own
+// window, so no assertion waits for the sweep to do nothing. Goes red when a backend that was changed for
+// one that does not open has the application restarted for it, by whichever way, when a failure of the
+// backends before counts against the new ones, and when no failure of A starts a ladder any more.
 #[test]
 fn hot4_b8_a_failure_starts_a_ladder_only_once_the_new_backends_opened() {
-    let root = TempDir::new().expect("tempdir");
-    let ids = [instance_id(), instance_id(), instance_id()];
-    let states = devices();
-    let bench = start_on(
-        provider(ids, &states, false).with_device_endpoints(),
-        ids[0],
-        file_settings(config(&root), root.path(), ids, false)
-            .with_config_manifest(manifest_with(ids, recovering_rows(OLD))),
-    );
-    let host = &bench.host;
-    let failure = DeviceSelfCheckFailure::CaptureBackendOpenFailed.as_str();
-    pause_released(host, A, 5670);
-    let edit = Edit {
-        rows: |_| recovering_rows(NEW),
-        ..backends_changed()
-    };
-    assert_applied(&bench, &root, ids, &edit);
+    for by_count in [false, true] {
+        let root = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = devices();
+        let bench = start_on(
+            provider(ids, &states, false).with_device_endpoints(),
+            ids[0],
+            file_settings(config(&root), root.path(), ids, false)
+                .with_config_manifest(manifest_with(ids, recovering_rows(OLD))),
+        );
+        let host = &bench.host;
+        let failure = DeviceSelfCheckFailure::CaptureBackendOpenFailed.as_str();
+        for _ in 0..2 {
+            observation_fails(host, &states[0]);
+        }
+        assert_eq!(counted(host), (2, 0), "the failures of the backends before");
+        pause_released(host, A, 5670);
+        let edit = Edit {
+            rows: |_| recovering_rows(NEW),
+            ..backends_changed()
+        };
+        assert_applied(&bench, &root, ids, &edit);
 
-    let assert_no_ladder = |label: &str| {
-        assert_eq!(claims_of_a(host), (None, Vec::new()), "{label}");
-        assert!(ladders(host).is_empty(), "{label}: {:?}", ladders(host));
-        assert!(suppressions(host).is_empty(), "{label}");
-    };
-    capture_fails(&states[0], true);
-    let check = resumed_check(host, 5671);
-    assert_eq!(check.failure_code.as_deref(), Some(failure), "{check:?}");
-    assert_no_ladder("the resume's reconnect");
-    assert_eq!(available(&summary(host), A), Some(false));
-    assert_eq!(self_checked(host).as_deref(), Some(failure));
-    assert_no_ladder("a self-check after it");
-    host.fence_instance_for_test(A).expect("A is fenced");
-    wait_until("A's fence waits for a person", || {
-        status_fence(host, A).is_some_and(|fence| fence.awaiting_person)
-    });
-    assert_no_ladder("the fence");
+        let assert_no_ladder = |label: &str| {
+            assert_eq!(counted(host), (0, 0), "{label}");
+            assert_eq!(claims_of_a(host), (None, Vec::new()), "{label}");
+            assert!(ladders(host).is_empty(), "{label}: {:?}", ladders(host));
+            assert!(suppressions(host).is_empty(), "{label}");
+        };
+        assert_no_ladder("the change");
+        capture_fails(&states[0], true);
+        let check = resumed_check(host, 5671);
+        assert_eq!(check.failure_code.as_deref(), Some(failure), "{check:?}");
+        assert_no_ladder("the resume's reconnect");
+        assert_eq!(available(&summary(host), A), Some(false));
+        assert_eq!(self_checked(host).as_deref(), Some(failure));
+        assert_no_ladder("a self-check after it");
+        host.fence_instance_for_test(A).expect("A is fenced");
+        wait_until("A's fence waits for a person", || {
+            status_fence(host, A).is_some_and(|fence| fence.awaiting_person)
+        });
+        assert_no_ladder("the fence");
 
-    capture_fails(&states[0], false);
-    assert_eq!(self_checked(host), None);
-    assert!(status_fence(host, A).is_none(), "the fence is lifted");
-    assert_eq!(available(&summary(host), A), Some(true));
-    capture_fails(&states[0], true);
-    assert_eq!(self_checked(host).as_deref(), Some(failure));
-    wait_until("the ladder of a failure after one that passed", || {
-        !ladders(host).is_empty()
-    });
-    assert_eq!(
-        ladders(host),
-        [(
-            RecoveryTriggerStage::ConnectionPreparation,
-            Some("preparation_backend".to_owned())
-        )]
-    );
-    assert_eq!(registered_backends(&states[0]), NEW);
-    assert!(host.fatal_error().expect("runtime health").is_none());
-    bench.host.close().expect("close the host during the climb");
+        capture_fails(&states[0], false);
+        assert_eq!(self_checked(host), None);
+        assert!(status_fence(host, A).is_none(), "the fence is lifted");
+        assert_eq!(available(&summary(host), A), Some(true));
+        assert_no_ladder("the self-check that passed");
+        let (stage, rule) = if by_count {
+            for before in 0..3 {
+                assert_eq!(counted(host), (before, 0), "counted from none");
+                assert!(ladders(host).is_empty(), "{before} failures");
+                observation_fails(host, &states[0]);
+            }
+            (RecoveryTriggerStage::StabilityWarnings, STABILITY_BURST)
+        } else {
+            capture_fails(&states[0], true);
+            assert_eq!(self_checked(host).as_deref(), Some(failure));
+            (
+                RecoveryTriggerStage::ConnectionPreparation,
+                "preparation_backend",
+            )
+        };
+        wait_until("the ladder of a failure after one that passed", || {
+            !ladders(host).is_empty()
+        });
+        assert_eq!(ladders(host), [(stage, Some(rule.to_owned()))]);
+        assert_eq!(registered_backends(&states[0]), NEW);
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host during the climb");
+    }
 }
 
 // (9) Fix round 1: A's registration was left on other backends than the configuration names (as after a

@@ -495,9 +495,6 @@ type TaskTriggerMatch<'a> = (InstanceStuckRecovery, &'a TriggerItem, RecoveryTri
 pub(super) struct RecoveryLadderWindow {
     until_unix_ms: u64,
     pub(super) preparation: Option<TerminalEvent>,
-    /// Workflow #513 hot slice 4 fix round 1: a changed file gave the instance other backends, and no
-    /// preparation passed since ([`HostShared::await_first_backend_open`]).
-    backends_unproven: bool,
 }
 
 /// Workflow #369 H-1 (review M-1): what only a run that may start a ladder notes on its run's
@@ -738,6 +735,10 @@ pub(super) struct StabilityCounter {
     /// Workflow #386 SR-4a3: per instance, the blackout (`[start, end)`) the lease sweep last
     /// found covering it: a record made inside it counts for nothing (complete silence).
     silenced: BTreeMap<InstanceId, (u64, u64)>,
+    /// Workflow #513 hot slice 4 fix rounds 1 and 2: the instances a changed file gave other backends,
+    /// which have not opened since ([`HostShared::await_first_backend_open`]). Kept here, where the
+    /// append path reads it under this lock alone: no failure of theirs enters a window.
+    unopened: BTreeSet<InstanceId>,
 }
 
 /// Workflow #387 D1c-H: the failure a counted record belongs to, from the links the record
@@ -827,6 +828,27 @@ impl StabilityCounter {
         self.failures.remove(&instance_id);
         self.bursts.retain(|burst| burst.instance_id != instance_id);
         self.silenced.remove(&instance_id);
+        self.unopened.remove(&instance_id);
+    }
+
+    /// Workflow #513 hot slice 4 fix round 2: a changed file gave `instance_id` other backends. What
+    /// failed until now is not theirs: its windows start empty and its bursts not admitted yet are
+    /// dropped (a failure that counted stays counted, as after a burst). None enters a window until
+    /// [`Self::backends_opened`].
+    fn await_backends(&mut self, instance_id: InstanceId) {
+        self.windows.remove(&instance_id);
+        self.bursts.retain(|burst| burst.instance_id != instance_id);
+        self.unopened.insert(instance_id);
+    }
+
+    /// Whether `instance_id` awaits the first open of backends a changed file gave it.
+    pub(super) fn awaits_backends(&self, instance_id: InstanceId) -> bool {
+        self.unopened.contains(&instance_id)
+    }
+
+    /// The backends a changed file gave `instance_id`, if one did, opened: its failures count from here.
+    pub(super) fn backends_opened(&mut self, instance_id: InstanceId) {
+        self.unopened.remove(&instance_id);
     }
 
     /// A ladder starts or ends its climb on `instance_id`.
@@ -885,7 +907,9 @@ impl StabilityCounter {
     /// producer's, not its commit time, so records can arrive out of time order (a run's
     /// diagnostic stream failure is stamped with the stream's start and committed at the run's
     /// end); the window keeps its failures in time order and counts those within the item's
-    /// `window_ms` of its latest failure, whatever order they arrived in.
+    /// `window_ms` of its latest failure, whatever order they arrived in. Workflow #513 hot slice 4 fix
+    /// round 2: a failure of an instance that awaits the first open of its changed backends enters no
+    /// window, and no later record of it does.
     pub(super) fn count(&mut self, record: &CountedRecord<'_>) {
         let Some(config) = self.config.clone() else {
             return;
@@ -949,6 +973,9 @@ impl StabilityCounter {
             return;
         }
         failures.counted.insert(failure, record.at_unix_ms);
+        if self.unopened.contains(&record.instance_id) {
+            return;
+        }
         let window = self
             .windows
             .entry(record.instance_id)
@@ -1215,18 +1242,23 @@ impl HostShared {
             ),
         )?;
         let event = terminal(&event);
-        let backends_unproven = {
-            let mut windows = lock(
-                &self.recovery_ladders,
+        lock(
+            &self.recovery_ladders,
+            HostLocation::RecordPreparationAttempt,
+        )?
+        .entry(instance_id)
+        .or_default()
+        .preparation = Some(event);
+        let awaits_backends = {
+            let mut counter = lock(
+                &self.stability_counter,
                 HostLocation::RecordPreparationAttempt,
             )?;
-            let window = windows.entry(instance_id).or_default();
-            window.preparation = Some(event);
             // Workflow #513 hot slice 4 fix round 1: the backends a changed file gave it opened.
             if check.failure_code.is_none() && check.capture.ok && check.touch.ok {
-                window.backends_unproven = false;
+                counter.backends_opened(instance_id);
             }
-            window.backends_unproven
+            counter.awaits_backends(instance_id)
         };
         // Workflow #369-3 (coordinator ruling P1): the direct-run exemption covers task runs
         // only, which make no preparation of their own. A failed daemon-start or connection
@@ -1245,7 +1277,7 @@ impl HostShared {
         // that fails (`PreparationPurpose::Switch`): backends a file changed that never opened are not
         // mended by restarting the application, and a phone's ladder would stop the one in front, which
         // may be another member's. The instance is unavailable with its code all the same.
-        if !recoverable || backends_unproven || gated.is_some() {
+        if !recoverable || awaits_backends || gated.is_some() {
             return Ok((event, None));
         }
         let config = self.ladder_config()?;
@@ -1336,32 +1368,33 @@ impl HostShared {
     }
 
     /// Workflow #513 hot slice 4 fix round 1 (`contracts/runtime-interface.md`, "A change of an entry"):
-    /// `instance_id` took other backends from a changed file: until one of its preparations passes, none
-    /// that fails starts a ladder ([`Self::record_preparation_finished`]), nor does a fence of it
-    /// (`hand_resource_fences_to_ladders`). Memory only: a start prepares every instance as ever.
+    /// `instance_id` took other backends from a changed file. Until they opened once, none of the three
+    /// ways a failure of it starts a ladder does: a preparation that fails
+    /// ([`Self::record_preparation_finished`]), a fence of it (`hand_resource_fences_to_ladders`) and,
+    /// fix round 2, its failures within a window ([`StabilityCounter::count`]), those of the backends
+    /// before dropped here. They opened when one of its preparations passes or, fix round 2, when they
+    /// opened for a use of it (`note_backends_opened_in_use`). Memory only: a start prepares every
+    /// instance as ever.
     pub(super) fn await_first_backend_open(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<()> {
-        lock(&self.recovery_ladders, HostLocation::ApplyInstanceChange)?
-            .entry(instance_id)
-            .or_default()
-            .backends_unproven = true;
+        lock(&self.stability_counter, HostLocation::ApplyInstanceChange)?
+            .await_backends(instance_id);
         Ok(())
     }
 
-    /// Whether `instance_id` awaits the first preparation that passes on backends a changed file gave it
+    /// Whether `instance_id` awaits the first open of backends a changed file gave it
     /// ([`Self::await_first_backend_open`]).
     pub(super) fn awaits_first_backend_open(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<bool> {
         Ok(lock(
-            &self.recovery_ladders,
+            &self.stability_counter,
             HostLocation::HandResourceFencesToLadders,
         )?
-        .get(&instance_id)
-        .is_some_and(|window| window.backends_unproven))
+        .awaits_backends(instance_id))
     }
 
     /// Workflow #403: the ladder of a fenced instance (trigger stage `resource_fence`, naming

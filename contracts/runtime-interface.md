@@ -1388,13 +1388,19 @@ with the emulator stopped then, that of its next start, and the file is in place
 that fails leaves the instance unavailable with its code (`capture_backend_open_failed` for one), the
 resume's `selfcheck` saying so: the pause stays lifted and nothing puts
 the old backend back; changing the file back, the same way, does, to the values that file names (an
-instruction the change superseded is not back with it). Until a preparation of the instance passed, none
-that fails starts a recovery ladder, as a switch's candidate that fails starts none, and a resource fence
-of it waits for a person with its rechecks: restarting an application mends no backend, and on a phone it
-would stop the application in front, which may be another member's. Once one passed, a later failure
-starts the recovery it always does; a ladder already waiting behind the pause keeps its place, and a
-Runtime started again on the file prepares the instance as any start does, its ladder with it. Until a
-preparation passes nothing
+instruction the change superseded is not back with it). Until the new backends opened once, in a
+preparation that passed or in a run, an input or an observation that opened both, no preparation that
+fails starts a recovery ladder, as a switch's candidate that fails starts none; no failure counts toward
+a `stability_warnings` trigger, and those counted before the change are dropped with it; and a resource
+fence of the instance waits for a person with its rechecks: restarting an application mends no backend,
+and on a phone it would stop the application in front, which may be another member's. **On a phone with
+several applications** such a fence, of new backends whose close was not confirmed, holds the whole phone
+while it waits: no other member gets it either until a recheck or a person's self-check of the instance
+passes, or the Runtime is started again. Once the new backends opened, a later failure
+starts the recovery it always does, the count beginning anew; a ladder already waiting behind the pause
+keeps its place, and a
+Runtime started again on the file prepares the instance as any start does, its ladder with it. Until then
+nothing
 says the instance is checked: the self-check facts of the backends before are dropped. (A
 `ConfigureSettings` of the two keys opens and checks the new ones first and needs the emulator running,
 [runtime-config.md](runtime-config.md), "Switching an instance's backends".) An instruction in effect on

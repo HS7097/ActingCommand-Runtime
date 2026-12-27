@@ -883,8 +883,10 @@ failure started the ladder at once.
   (a direct task run, a client lease, an application or input command, a Lab operation), under
   `trigger` they count; every record committed while an autostart claim holds the instance's
   key (a configured start, the daemon start's or the emulator watch's: emu-watch, Alice's ruling
-  35, whose own bound limits those starts, R3); and codes the catalog does not list. An emulator
-  control command is not manual work, so its records count, and the connection preparation
+  35, whose own bound limits those starts, R3); every failure of an instance whose backends a changed
+  file replaced, until the new ones opened once ([runtime-interface.md](runtime-interface.md), "A change
+  of an entry"), those counted before the change dropped with it; and codes the catalog does not list.
+  An emulator control command is not manual work, so its records count, and the connection preparation
   after an emulator `start` or `restart` still starts its ladder as above (coordinator ruling
   P1). The count takes no lock but its own: it reads the holder kind the scheduler last
   reported for the instance's key (the

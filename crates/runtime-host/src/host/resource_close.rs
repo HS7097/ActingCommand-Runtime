@@ -2903,11 +2903,15 @@ impl HostShared {
         let (observations, mut failure_code) = match opened {
             None => (Vec::new(), status_failure),
             Some(Ok(observations)) => {
-                self.append_backend_open_observations(
+                // Workflow #513 hot slice 4 fix round 2: the records alone: whether changed backends
+                // opened is said by the preparation's end, its close with it.
+                self.append_backend_open_records(
                     &observations,
                     links.clone(),
                     EventSource::Device,
                     OriginModule::DeviceProxy,
+                    true,
+                    None,
                 )?;
                 (observations, None)
             }

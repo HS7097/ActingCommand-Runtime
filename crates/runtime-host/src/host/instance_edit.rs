@@ -80,9 +80,10 @@
 //!   first known at the instance's next preparation (the reconnect of its pause's end or, its emulator
 //!   stopped then, that of its next start), the file in place since: one that fails leaves the instance
 //!   unavailable, as every failed preparation does, until another change. Fix round 1 (the coordinator's
-//!   ruling): it starts no recovery ladder, as a switch's candidate that fails starts none, until a
-//!   preparation of the instance passed (`HostShared::await_first_backend_open`). The facts of the
-//!   self-check of
+//!   ruling): it starts no recovery ladder, as a switch's candidate that fails starts none, until the new
+//!   backends opened once, in a preparation that passed or in another use of the instance; fix round 2:
+//!   nor do failures within a window, those before the change among them
+//!   (`HostShared::await_first_backend_open`). The facts of the self-check of
 //!   the backends before are dropped, so none that passed stands for the new ones. A fence other
 //!   backends do not remedy (`HostShared::fence_kept_from_other_backends`) refuses the change
 //!   `instance_not_quiet`, that fence its cause, as it refuses the switch; when the backends in use
@@ -161,7 +162,6 @@ struct EditPlan {
     alias: String,
     instance_id: InstanceId,
     registry: Arc<dyn crate::InstanceRegistry>,
-    registered: RegisteredInstance,
     record: instance_table::InstanceRecord,
     recognition: RecognitionEdit,
     /// The new application, when it changes.
@@ -359,17 +359,20 @@ impl HostShared {
             };
         // From here on every failure is the Runtime's own.
         if plan.application_id.is_some() {
+            // Fix round 2: as it is registered now: a self-check of the instance that held the guard
+            // while the change waited for it may have bound another port.
             super::lifecycle::append_instance_binding_event(
                 &self.ledger,
                 &self.events,
-                &plan.registered,
+                &self.registered_now(plan.instance_id)?,
             )?;
             #[cfg(test)]
             self.stop_apply_after_for_test(ApplyStep::Bound)?;
         }
         self.record_applied_config(facts, &checked.notes)?;
-        // Hot slice 4: what the closed session's self-check said is of the backends before, and (fix
-        // round 1) no failure of the new ones starts a ladder until they opened once.
+        // Hot slice 4: what the closed session's self-check said is of the backends before, and so (fix
+        // round 2) is every failure counted until now; fix round 1: none of the new ones starts a ladder
+        // until they opened once.
         if !backends_moved(plan.instance_id, &checked).is_empty() {
             self.invalidate_backend_selfcheck_facts(plan.instance_id)?;
             self.await_first_backend_open(plan.instance_id)?;
@@ -463,19 +466,7 @@ impl HostShared {
         if let Err(refused) = self.check_over_candidate(&candidate, Some(target.as_str()))? {
             return Ok(Err(refused));
         }
-        let registered = lock(
-            &self.registered_instances,
-            HostLocation::ApplyInstanceChange,
-        )?
-        .get(&instance_id)
-        .cloned()
-        .ok_or_else(|| {
-            RuntimeHostError::fatal(
-                HostCode::RuntimeInstanceIdentityMismatch,
-                HostLocation::ApplyInstanceChange,
-                RuntimeErrorCode::RuntimeHalted,
-            )
-        })?;
+        let registered = self.registered_now(instance_id)?;
         let record = match super::instance_add::added_instance_record(&host, &registered) {
             Ok(record) => record,
             Err(error) => return invalid(Some(error.outcome())),
@@ -500,12 +491,28 @@ impl HostShared {
             alias,
             instance_id,
             registry,
-            registered,
             record,
             recognition,
             application_id,
             quiet,
         }))
+    }
+
+    /// `instance_id` as it is registered now; one that is not is the Runtime's own failure.
+    fn registered_now(&self, instance_id: InstanceId) -> RuntimeHostResult<RegisteredInstance> {
+        lock(
+            &self.registered_instances,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .get(&instance_id)
+        .cloned()
+        .ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                HostLocation::ApplyInstanceChange,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })
     }
 
     /// The refusals of a change under the configuration's gate, which the caller holds with (for a

@@ -775,3 +775,27 @@ fn hot4_h3_a_change_waits_a_moment_for_the_other_members_device_step() {
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }
+
+// (11) Hot slice 4 fix round 2: A's two backends changed under its pause. A capture of A that fails then
+// counts toward no ladder, though its new capture backend opened for it: the touch backend has not. A's
+// own direct run, which reads no pause and makes no preparation, opens both and ends a success; the next
+// capture that fails counts as any instance's. Goes red when only a preparation that passes says that the
+// new backends opened, and when one backend of the two is enough.
+#[test]
+fn hot4_h4_a_run_that_opens_the_new_backends_is_their_first_open() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = phone_states();
+    let package = run_package(DeviceSystem::Android, &root, &states[0]);
+    let bench = start_phone_backends(&root, ids, &states);
+    let host = &bench.host;
+    pause_released(host, A, 5570);
+    assert_phone_applied(&bench, &root, ids, &phone_backends_changed());
+    observation_fails(host, &states[0]);
+    assert_eq!(counted(host), (0, 0), "the touch backend has not opened");
+    assert_ran(&run(host, A, &package, 5571));
+    observation_fails(host, &states[0]);
+    assert_eq!(counted(host), (1, 0), "the run opened both");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
