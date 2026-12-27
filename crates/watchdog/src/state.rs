@@ -157,6 +157,23 @@ impl WatchdogState {
         let floor = self.formal_start_at_unix_ms.unwrap_or(0);
         self.starts.last().filter(|start| start.at_unix_ms > floor)
     }
+
+    /// The most recent start while its result is still open (`watchdog_start_pending`): the tick
+    /// that made it ended, or was ended, before the start did.
+    pub fn open_start(&self) -> Option<&StartRecord> {
+        self.last_start()
+            .filter(|start| start.start_result.is(ActingctlCode::WatchdogStartPending))
+    }
+
+    /// The open start of a tick that was ended in the middle of it: the record is saved before the
+    /// spawn and a task tick's end only when the tick ends by itself, so such a tick leaves a start
+    /// later than the last end the state knows.
+    pub fn interrupted_start(&self) -> Option<&StartRecord> {
+        self.open_start().filter(|start| {
+            self.last_task_tick_end_unix_ms
+                .is_none_or(|end| end < start.at_unix_ms)
+        })
+    }
 }
 
 /// Reads the state; a missing file is a fresh state, another schema version a fresh state

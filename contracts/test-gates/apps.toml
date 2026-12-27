@@ -2672,6 +2672,19 @@ tests = [
 ]
 incident = ["#503 HALT-1"]
 
+# A start that outlives its tick (since 0.12.193; contracts/runtime-watchdog.md, "Gap grace", "Budget" and "Start"): whole run-once --from-task ticks over gate_382_a4's A/B root on a scripted machine whose clock moves only by the test or a readiness poll. The files of a tick ended in the middle of its start (as they were at the spawn), whose start then failed: the next tick starts the Runtime at once, no grace, and writes that start's failure with start_at_unix_ms and its log's last line (1); with a boot after that start the grace opens as before, nothing starts, and the failure is written (2); a start longer than a tick may run: its tick is watchdog_start_pending inside its time limit with its end saved, the next, the owner lock held without an answer, writes nothing of the start, the one after, lock free and no process, writes its failure and starts at once (3); the same start coming up (a Runtime host in the test's process): the tick that is watchdog_alive writes watchdog_started_runtime and the owner's epoch in its record (4); one that never answers stays open a minute before its window ends and is start_timeout, written once, after it, nothing started beside its process (5); three starts that spawned and exited run the budget out for good, and its one line counts those three, not an older one the state keeps, with each one's result and terminal outcome and what ends the hold (6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-watchdog::lib::gate_open_start::open_start_after_a_tick_ended_in_the_middle_of_its_start_the_next_starts_at_once_and_writes_the_failure",
+    "actingcommand-watchdog::lib::gate_open_start::open_start_a_boot_after_the_ended_ticks_start_still_opens_the_grace",
+    "actingcommand-watchdog::lib::gate_open_start::open_start_a_start_longer_than_a_tick_may_run_that_fails_is_recorded_and_made_again_at_once",
+    "actingcommand-watchdog::lib::gate_open_start::open_start_a_start_longer_than_a_tick_may_run_is_recorded_by_the_tick_that_sees_it_answer",
+    "actingcommand-watchdog::lib::gate_open_start::open_start_a_start_that_never_answers_is_a_timeout_only_after_its_whole_window",
+    "actingcommand-watchdog::lib::gate_open_start::open_start_a_run_out_budget_names_the_starts_that_ran_it_out_and_what_ends_it",
+]
+incident = ["12-27 production stop"]
+
 # Workflow #503 LIST-A3 (0.12.91; register §1.534, ruling 3; brief rd-1123/brief-503-list-a3.md; contracts/lab-operations.json, the row package list-check): the offline list check's MCP face. In the tools the Lab's MCP server generates from the operation table this build embeds, the row package list-check (authoring module, slice 503-LIST-A3) is offered as ac_package_list_check and served by a serve child; listed with the authoring module and not with the core or debugging module, read-only and not destructive; its input schema takes exactly package, frames and step, package and frames required, no other member. The CLI face is the exec row's tests 5 and 6.
 [[gate]]
 coverage = "Y"
