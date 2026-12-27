@@ -10,12 +10,14 @@
 //! to the other; behind a request to the server itself only the server speaks, so what a client
 //! sends there is taken and goes nowhere, and no request can follow unjudged.
 
+use crate::connections::{Connections, Held};
 use crate::judge::{Gate, Judgment};
 use crate::say;
 use actingcommand_contract::adb_request::{AdbRequestClass, transport_id_follows};
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -43,15 +45,23 @@ impl fmt::Display for Trouble {
     }
 }
 
-/// Serves `client`, which the gate took from `address` at `accepted_at`.
-pub(crate) fn serve(gate: &Gate, client: &TcpStream, address: SocketAddr, accepted_at: u64) {
-    if let Err(trouble) = converse(gate, client, address, accepted_at) {
+/// Serves `client`, which the gate took from `address` at `accepted_at`; its connection to the server
+/// is one of `connections` too.
+pub(crate) fn serve(
+    gate: &Gate,
+    connections: &Arc<Connections>,
+    client: &TcpStream,
+    address: SocketAddr,
+    accepted_at: u64,
+) {
+    if let Err(trouble) = converse(gate, connections, client, address, accepted_at) {
         say(&trouble.to_string());
     }
 }
 
 fn converse(
     gate: &Gate,
+    connections: &Arc<Connections>,
     client: &TcpStream,
     address: SocketAddr,
     accepted_at: u64,
@@ -66,7 +76,7 @@ fn converse(
         doing: "set up a connection",
         error,
     })?;
-    let mut chosen: Option<TcpStream> = None;
+    let mut chosen: Option<Held> = None;
     loop {
         let frame = match read_frame(client) {
             Frame::Whole(frame) => Some(frame),
@@ -85,11 +95,15 @@ fn converse(
             // What is no request is refused in every mode.
             (Judgment::Allowed | Judgment::WouldRefuse(_), None) => return Ok(()),
         };
-        let mut server = match chosen.take() {
+        let server = match chosen.take() {
             Some(server) => server,
-            None => reach_server(gate, client)?,
+            None => match connections.hold(reach_server(gate, client)?) {
+                Some(server) => server,
+                // The gate leaves its port to another one and ended this connection too.
+                None => return Ok(()),
+            },
         };
-        if let Err(error) = server.write_all(&frame) {
+        if let Err(error) = (&*server).write_all(&frame) {
             fail(client, "the adb server ended the connection");
             return Err(Trouble {
                 doing: "hand a request to the adb server",

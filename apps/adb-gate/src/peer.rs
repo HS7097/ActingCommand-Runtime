@@ -14,6 +14,7 @@
 //! who would pass is a stranger.
 
 use crate::record::KEPT;
+use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -82,7 +83,7 @@ pub(crate) struct Connection {
 }
 
 /// A running process: the file it runs, as the system says it, and its creation time.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunningProcess {
     pub(crate) image: PathBuf,
     pub(crate) created_at: u64,
@@ -96,13 +97,25 @@ pub(crate) trait Machine: Send + Sync {
     fn owner(&self, connection: &Connection) -> Result<Option<u32>, u32>;
     /// The process `id`; `None` when it does not run or cannot be opened.
     fn process(&self, id: u32) -> Option<RunningProcess>;
-    /// The id of the process that listens on `port` now. The error is the system's number.
-    fn listener(&self, port: u16) -> Result<Option<u32>, u32>;
+    /// Who listens where a connection to `port` of 127.0.0.1 arrives now. The error is the system's
+    /// number.
+    fn listener(&self, port: u16) -> Result<LoopbackListener, u32>;
     /// The one spelling of the file at `path`, with every link followed; `None` when it is not there
     /// or cannot be reached.
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
     /// The SHA-256 of the file at `path`; `None` when it cannot be read.
     fn digest(&self, path: &Path) -> Option<Digest>;
+    /// Ends the process `id`, but only while it still is `process` and still listens on `port`.
+    fn end(&self, id: u32, process: &RunningProcess, port: u16) -> Result<(), NotEnded>;
+}
+
+/// Why a process was not ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotEnded {
+    /// It is another process by now, or listens there no more; nothing was done.
+    Changed,
+    /// The system refused, or the process did not end in time; the system's number.
+    Refused(u32),
 }
 
 /// The program on the other end, as far as it was told: its file as the system names it, and the
@@ -131,6 +144,8 @@ pub(crate) enum Untold {
     Listeners(u32),
     /// It may be the adb server itself: no process listens on the server's port.
     NoServer,
+    /// It may be the adb server itself: more than one process listens on the server's port.
+    SeveralServers,
 }
 
 impl fmt::Display for Untold {
@@ -151,6 +166,10 @@ impl fmt::Display for Untold {
             ),
             Self::NoServer => formatter.write_str(
                 "no process listens on the adb server's port, by which the adb server itself is told",
+            ),
+            Self::SeveralServers => formatter.write_str(
+                "more than one process listens on the adb server's port, by which the adb server \
+                 itself is told",
             ),
         }
     }
@@ -249,8 +268,9 @@ fn process_behind(
         return Err(Untold::Younger);
     }
     let is_the_server = match machine.listener(server_port) {
-        Ok(Some(listener)) => Ok(listener == id),
-        Ok(None) => Err(Untold::NoServer),
+        Ok(LoopbackListener::Process(listener)) => Ok(listener == id),
+        Ok(LoopbackListener::Nobody) => Err(Untold::NoServer),
+        Ok(LoopbackListener::Several) => Err(Untold::SeveralServers),
         Err(error) => Err(Untold::Listeners(error)),
     };
     if owner()? != id {
@@ -298,6 +318,9 @@ pub(crate) fn unusable(machine: &dyn Machine, protected: &NamedProgram) -> Optio
     }
 }
 
+/// How long a process that is ended has to be gone, in milliseconds.
+const ENDING_MS: u32 = 5_000;
+
 /// Now, in the system's 100 ns units since 1601, as the creation times of processes are; 0 for a
 /// clock before 1970, which makes every process younger.
 pub(crate) fn now() -> u64 {
@@ -312,9 +335,55 @@ pub(crate) fn now() -> u64 {
         })
 }
 
-/// What a file was when its digest was taken; a file that is still that long and was not written
-/// since has the same bytes.
-type Written = (u64, SystemTime);
+/// What a file was when its digest was taken: which file of which volume, how long, and when it was
+/// made, written and changed in any way. While all of it is the same the bytes are too. Its length and
+/// the time it was written alone do not tell: a file that is put in another's place may bring that
+/// time along, and one made under a name that was free for a moment is given the creation time of the
+/// file before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Written {
+    volume: u32,
+    file: u64,
+    length: u64,
+    created: i64,
+    written: i64,
+    changed: i64,
+}
+
+impl Written {
+    fn read(file: &File) -> io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
+            GetFileInformationByHandleEx,
+        };
+        let mut which = BY_HANDLE_FILE_INFORMATION::default();
+        let mut times = FILE_BASIC_INFO::default();
+        // SAFETY: a live handle and a writable structure.
+        let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut which) != 0 }
+            // SAFETY: as above, with the size of the structure the class writes.
+            && unsafe {
+                GetFileInformationByHandleEx(
+                    file.as_raw_handle(),
+                    FileBasicInfo,
+                    (&raw mut times).cast(),
+                    size_of::<FILE_BASIC_INFO>() as u32,
+                ) != 0
+            };
+        if !read {
+            return Err(io::Error::last_os_error());
+        }
+        let whole = |high: u32, low: u32| (u64::from(high) << 32) | u64::from(low);
+        Ok(Self {
+            volume: which.dwVolumeSerialNumber,
+            file: whole(which.nFileIndexHigh, which.nFileIndexLow),
+            length: whole(which.nFileSizeHigh, which.nFileSizeLow),
+            created: times.CreationTime,
+            written: times.LastWriteTime,
+            changed: times.ChangeTime,
+        })
+    }
+}
 
 /// This machine. It keeps the digest of each file it read, since every single command of an adb
 /// is a process and a connection of its own.
@@ -325,8 +394,8 @@ pub(crate) struct SystemMachine {
 
 impl SystemMachine {
     fn read_digest(&self, path: &Path) -> io::Result<Digest> {
-        let metadata = fs::metadata(path)?;
-        let written = (metadata.len(), metadata.modified()?);
+        let mut file = File::open(path)?;
+        let written = Written::read(&file)?;
         let known = self
             .digests
             .lock()
@@ -339,7 +408,7 @@ impl SystemMachine {
             return Ok(digest);
         }
         let mut hasher = Sha256::new();
-        io::copy(&mut File::open(path)?, &mut hasher)?;
+        io::copy(&mut file, &mut hasher)?;
         let digest = Digest(hasher.finalize().into());
         let mut digests = self.digests.lock().unwrap_or_else(PoisonError::into_inner);
         // A full one starts anew: a file that was in it is only read again.
@@ -363,8 +432,8 @@ impl Machine for SystemMachine {
         })
     }
 
-    fn listener(&self, port: u16) -> Result<Option<u32>, u32> {
-        actingcommand_host_metrics::listening_process(port)
+    fn listener(&self, port: u16) -> Result<LoopbackListener, u32> {
+        actingcommand_host_metrics::loopback_listener(port)
     }
 
     // Both failures are the caller's to tell: the program is then one that could not be told.
@@ -374,5 +443,86 @@ impl Machine for SystemMachine {
 
     fn digest(&self, path: &Path) -> Option<Digest> {
         self.read_digest(path).ok()
+    }
+
+    fn end(&self, id: u32, process: &RunningProcess, port: u16) -> Result<(), NotEnded> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+            TerminateProcess, WaitForSingleObject,
+        };
+        // SAFETY: reads this thread's last error, right after the call that failed.
+        let refused = || NotEnded::Refused(unsafe { GetLastError() });
+        // SAFETY: takes no pointers.
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                id,
+            )
+        };
+        if handle.is_null() {
+            return Err(refused());
+        }
+        // SAFETY: the handle was just opened, is valid and has no other owner.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        // While the handle is open the id is no other process's, so what is looked at from here on is
+        // what is ended.
+        if self.process(id).as_ref() != Some(process)
+            || self.listener(port) != Ok(LoopbackListener::Process(id))
+        {
+            return Err(NotEnded::Changed);
+        }
+        // SAFETY: a live handle opened for it.
+        if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
+            return Err(refused());
+        }
+        // SAFETY: a live handle opened for it; the wait has an end.
+        match unsafe { WaitForSingleObject(handle.as_raw_handle(), ENDING_MS) } {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => Err(NotEnded::Refused(WAIT_TIMEOUT)),
+            _ => Err(refused()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SystemMachine;
+    use std::fs::{self, File};
+
+    // The digest a file was kept with is not another file's: one put in its place, as an update puts
+    // it there, is read anew though it has the same length and the same times, which the system itself
+    // hands from one to the other.
+    #[test]
+    fn a_file_put_in_place_of_another_is_read_anew() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let place = folder.path().join("adb.exe");
+        let machine = SystemMachine::default();
+        let read = || machine.read_digest(&place).expect("a digest");
+        fs::write(&place, b"the first").expect("the first file");
+        let written = fs::metadata(&place)
+            .and_then(|metadata| metadata.modified())
+            .expect("its time");
+        let first = read();
+        assert_eq!(read(), first);
+
+        let staged = folder.path().join("staged");
+        fs::write(&staged, b"the other").expect("another of its length");
+        File::options()
+            .write(true)
+            .open(&staged)
+            .and_then(|file| file.set_modified(written))
+            .expect("the same time");
+        fs::rename(&place, folder.path().join("aside")).expect("the first put aside");
+        fs::rename(&staged, &place).expect("the other in its place");
+        assert_ne!(read(), first);
+        assert_eq!(
+            fs::metadata(&place)
+                .and_then(|metadata| metadata.modified())
+                .expect("its time"),
+            written
+        );
     }
 }

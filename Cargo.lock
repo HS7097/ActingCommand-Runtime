@@ -22,6 +22,7 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 name = "actingcommand-actingd"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-adb-gate-link",
  "actingcommand-agent-forward",
  "actingcommand-artifact-store",
  "actingcommand-contract",
@@ -117,9 +118,25 @@ dependencies = [
 name = "actingcommand-adb-gate"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-adb-gate-link",
  "actingcommand-contract",
  "actingcommand-host-metrics",
+ "serde_json",
  "sha2",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "actingcommand-adb-gate-link"
+version = "0.1.0"
+dependencies = [
+ "actingcommand-contract",
+ "actingcommand-runtime-config",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
@@ -586,6 +603,7 @@ dependencies = [
 name = "actingcommand-watchdog"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-adb-gate-link",
  "actingcommand-contract",
  "actingcommand-device",
  "actingcommand-lab-ops",

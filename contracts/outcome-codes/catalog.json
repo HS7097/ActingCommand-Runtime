@@ -3365,6 +3365,10 @@
     "choice_words_shown": {
       "type": "integer",
       "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
+    },
+    "adb_gate_trouble": {
+      "type": "vocab:adb_gate_trouble",
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.195)."
     }
   },
   "vocabularies": {
@@ -13498,6 +13502,64 @@
           "description": "The file is a candidate named by --config; no Runtime was asked."
         }
       }
+    },
+    "adb_gate_trouble": {
+      "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.195).",
+      "review": "pending",
+      "source": {
+        "file": "crates/adb-gate-link/src/codes.rs",
+        "enum": "AdbGateTrouble"
+      },
+      "tokens": {
+        "absent": {
+          "description": "No gate answers on its control channel, as a read-only look found it."
+        },
+        "gate_unready": {
+          "description": "The gate's program is missing in the installed Tools, cannot be read or is not the file their manifest lists (state); none was started."
+        },
+        "adb_unready": {
+          "description": "The protected adb is missing in the installed Tools, cannot be read or is not the file their manifest lists (state where the starter says it); no gate was started, or the gate that stands started no server with it."
+        },
+        "start_refused": {
+          "description": "The system did not start the gate (os_error)."
+        },
+        "silent": {
+          "description": "The gate that was started, or the one that stands, did not answer in time."
+        },
+        "channel_refused": {
+          "description": "The system does not open the gate's control channel to this user (os_error): another account, or a process with more rights, holds it. Nothing was started."
+        },
+        "other_installation": {
+          "description": "The gate that stands was started from another installation of this machine (program); it was left alone."
+        },
+        "not_replaced": {
+          "description": "The gate that stands is an earlier one, or has other settings, and still stood after another was started in its place."
+        },
+        "port_other_program": {
+          "description": "A program that is no adb listens on adb's own port (pid, program). It is never ended."
+        },
+        "port_protected_adb": {
+          "description": "The protected adb itself runs a server on adb's own port (pid, program), as one that was started before the server was given a port of its own does. It is never ended."
+        },
+        "port_untold": {
+          "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, or it was another one a moment later. Nothing was ended."
+        },
+        "port_close_refused": {
+          "description": "Another adb's server listens on adb's own port (pid, program) and the system did not let the gate end it (os_error), as one that runs with more rights."
+        },
+        "port_refused": {
+          "description": "The system does not give adb's own port to the gate (os_error), though no process is found to listen on it."
+        },
+        "server_other_program": {
+          "description": "Another program than the protected adb listens on the port configured for the adb server (pid, program), so no server was started there."
+        },
+        "server_untold": {
+          "description": "Nobody can say for sure which program listens on the port configured for the adb server, so no server was started there."
+        },
+        "server_not_started": {
+          "description": "The protected adb was told to start its server and none listens on the configured port afterwards."
+        }
+      }
     }
   },
   "domains": {
@@ -16465,6 +16527,9 @@
     ],
     "package_list_check_": [
       "actinglab"
+    ],
+    "adb_gate_": [
+      "adb-gate-link"
     ]
   },
   "fragments": {
@@ -16475,6 +16540,7 @@
     "actinglab-mcp": "apps/actinglab-mcp",
     "adb-guard": "apps/adb-guard",
     "adb-gate": "apps/adb-gate",
+    "adb-gate-link": "crates/adb-gate-link",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",

@@ -6,12 +6,13 @@
 //! - `--server-port`: the port the real adb server listens on;
 //! - `--protected-adb` and `--protected-sha256`: the one adb that passes, its full path and the
 //!   SHA-256 its file is expected to have;
-//! - `--mode`: `enforce` (the default), `observe` or `off`;
+//! - `--mode`: `enforce`, `observe` or `off`; without it the mode of the gate whose place this one
+//!   takes, else `enforce`;
 //! - `--allow <sha256>=<path>`, as often as needed: a program that speaks to the adb server itself
 //!   and passes too. An adb is none: only the protected one passes.
 
-use crate::judge::Mode;
 use crate::peer::{Digest, Known, NamedProgram, is_adb};
+use actingcommand_adb_gate_link::Mode;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ use std::path::PathBuf;
 pub(crate) struct Settings {
     pub(crate) port: u16,
     pub(crate) server_port: u16,
-    pub(crate) mode: Mode,
+    pub(crate) mode: Option<Mode>,
     pub(crate) known: Known,
 }
 
@@ -114,7 +115,7 @@ pub(crate) fn read(
     Ok(Settings {
         port,
         server_port,
-        mode: mode.unwrap_or(Mode::Enforce),
+        mode,
         known: Known {
             protected: NamedProgram {
                 path: adb.ok_or_else(|| missing("--protected-adb"))?,

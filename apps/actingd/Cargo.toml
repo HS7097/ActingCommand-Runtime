@@ -9,6 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the gate the Runtime looks after once
+# the adb server is on a port of its own.
+actingcommand-adb-gate-link = { workspace = true }
 actingcommand-contract = { workspace = true }
 actingcommand-device = { workspace = true }
 actingcommand-execution-kernel = { workspace = true }

@@ -2,16 +2,19 @@
 
 // Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the gate's judgment by itself, on a
 // machine of the test's own: who counts as the protected adb and who does not, what each request of
-// adb's protocol is, and what becomes of it in each mode. No socket is opened and no process is
-// looked at; `tests/relay.rs` runs the gate itself.
+// adb's protocol is, and what becomes of it in each mode; and whose process on adb's own port is ended.
+// No socket is opened and no process is looked at; `tests/relay.rs` and `tests/post.rs` run the gate
+// itself.
 
-use crate::arguments::Settings;
 use crate::judge::{Gate, Judgment, Mode, Refusal};
+use crate::occupant::{Cleared, clear};
 use crate::peer::{
-    Connection, Digest, Known, Machine, NamedProgram, RunningProcess, Untold, Unusable,
+    Connection, Digest, Known, Machine, NamedProgram, NotEnded, RunningProcess, Untold, Unusable,
 };
 use crate::record::{KEPT, Said, Times};
+use actingcommand_adb_gate_link::AdbGateTrouble;
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_host_metrics::LoopbackListener;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -51,8 +54,13 @@ struct FakeMachine {
     looks: AtomicUsize,
     /// Each running process: its id, what it runs and when it was created.
     processes: Vec<(u32, &'static str, u64)>,
-    /// What the system says of who listens on the server's port.
-    listener: Result<Option<u32>, u32>,
+    /// What the system says of who listens on the port it is asked for, the server's but where a test
+    /// says otherwise.
+    listener: Result<LoopbackListener, u32>,
+    asked_port: u16,
+    /// What becomes of a process that is to be ended, and which were.
+    ending: Result<(), NotEnded>,
+    ended: Mutex<Vec<(u32, u16)>>,
 }
 
 impl Machine for FakeMachine {
@@ -72,8 +80,8 @@ impl Machine for FakeMachine {
             })
     }
 
-    fn listener(&self, port: u16) -> Result<Option<u32>, u32> {
-        assert_eq!(port, SERVER_PORT);
+    fn listener(&self, port: u16) -> Result<LoopbackListener, u32> {
+        assert_eq!(port, self.asked_port);
         self.listener
     }
 
@@ -90,6 +98,12 @@ impl Machine for FakeMachine {
             .find(|(_, file, _)| Path::new(file) == path)
             .map(|(_, _, byte)| Digest([*byte; 32]))
     }
+
+    fn end(&self, id: u32, process: &RunningProcess, port: u16) -> Result<(), NotEnded> {
+        assert_eq!(self.process(id).as_ref(), Some(process));
+        self.ended.lock().expect("the ended").push((id, port));
+        self.ending
+    }
 }
 
 fn machine(owners: &[Option<u32>], processes: &[(u32, &'static str, u64)]) -> FakeMachine {
@@ -97,7 +111,10 @@ fn machine(owners: &[Option<u32>], processes: &[(u32, &'static str, u64)]) -> Fa
         owners: owners.to_vec(),
         looks: AtomicUsize::new(0),
         processes: processes.to_vec(),
-        listener: Ok(Some(SERVER)),
+        listener: Ok(LoopbackListener::Process(SERVER)),
+        asked_port: SERVER_PORT,
+        ending: Ok(()),
+        ended: Mutex::default(),
     }
 }
 
@@ -113,6 +130,21 @@ fn heard(said: &Heard) -> Vec<Said> {
     said.lock().expect("what was said").clone()
 }
 
+/// The programs that pass: the protected adb at the path `protected` names, with a digest that repeats
+/// the byte beside it, and the one on the list.
+fn known(protected: (&str, u8)) -> Known {
+    Known {
+        protected: NamedProgram {
+            path: PathBuf::from(protected.0),
+            digest: Digest([protected.1; 32]),
+        },
+        listed: vec![NamedProgram {
+            path: PathBuf::from(LISTED),
+            digest: Digest([3; 32]),
+        }],
+    }
+}
+
 /// A gate on `machine` and what it said. Its protected adb is the path `protected` names with a
 /// digest that repeats the byte beside it; its clock goes on by one with every record, from 100.
 fn gate_expecting(
@@ -120,27 +152,13 @@ fn gate_expecting(
     machine: impl Machine + 'static,
     mode: Mode,
 ) -> (Gate, Heard) {
-    let settings = Settings {
-        port: GATE_PORT,
-        server_port: SERVER_PORT,
-        mode,
-        known: Known {
-            protected: NamedProgram {
-                path: PathBuf::from(protected.0),
-                digest: Digest([protected.1; 32]),
-            },
-            listed: vec![NamedProgram {
-                path: PathBuf::from(LISTED),
-                digest: Digest([3; 32]),
-            }],
-        },
-    };
     let said = Arc::new(Mutex::new(Vec::new()));
     let clock = AtomicU64::new(100);
     let heard = Arc::clone(&said);
     let gate = Gate::new(
-        settings,
-        GATE_PORT,
+        known(protected),
+        (GATE_PORT, SERVER_PORT),
+        mode,
         Box::new(machine),
         Box::new(move || clock.fetch_add(1, Ordering::Relaxed)),
         Box::new(move |said: &Said| {
@@ -223,13 +241,18 @@ fn the_protected_adb_passes_whoever_started_it_and_who_cannot_be_told_does_not()
         ),
         (
             "the adb server itself",
-            listened(PROTECTED, Ok(Some(7))),
+            listened(PROTECTED, Ok(LoopbackListener::Process(7))),
             Judgment::Refused(Refusal::TheServer),
         ),
         (
             "the protected adb where nobody listens on the server's port",
-            listened(PROTECTED, Ok(None)),
+            listened(PROTECTED, Ok(LoopbackListener::Nobody)),
             untold(Untold::NoServer),
+        ),
+        (
+            "the protected adb where two processes listen on the server's port",
+            listened(PROTECTED, Ok(LoopbackListener::Several)),
+            untold(Untold::SeveralServers),
         ),
         (
             "the protected adb where the system does not say who listens",
@@ -238,12 +261,12 @@ fn the_protected_adb_passes_whoever_started_it_and_who_cannot_be_told_does_not()
         ),
         (
             "a program on the list where nobody listens on the server's port",
-            listened(LISTED, Ok(None)),
+            listened(LISTED, Ok(LoopbackListener::Nobody)),
             untold(Untold::NoServer),
         ),
         (
             "an adb of another version where nobody listens on the server's port",
-            listened(OTHER_VERSION, Ok(None)),
+            listened(OTHER_VERSION, Ok(LoopbackListener::Nobody)),
             Judgment::Refused(Refusal::OtherAdb),
         ),
     ] {
@@ -485,6 +508,130 @@ fn no_name_of_a_device_hides_a_request_to_the_whole_server() {
     }
 }
 
+// Whose process on adb's own port is ended: another adb's that listens there, whatever its version or
+// its bytes, and nobody else's. The protected adb itself, a program that is no adb, and everything
+// nobody can tell for sure (no process or more than one, one that is gone or cannot be opened, whose
+// file is not there, or while the protected adb's own file is gone) is left and said. An adb that is
+// another process by the time it is held, or that the system does not let the gate end, is said too.
+#[test]
+fn nothing_but_another_adbs_server_is_ended_on_adbs_own_port() {
+    let on_the_port = |image| FakeMachine {
+        listener: Ok(LoopbackListener::Process(7)),
+        asked_port: GATE_PORT,
+        ..running(image)
+    };
+    let told = |listener| FakeMachine {
+        listener,
+        ..on_the_port(OTHER_VERSION)
+    };
+    let refusing = |ending| FakeMachine {
+        ending: Err(ending),
+        ..on_the_port(OTHER_VERSION)
+    };
+    let nobody = FakeMachine {
+        processes: Vec::new(),
+        ..on_the_port(OTHER_VERSION)
+    };
+    let there = (PROTECTED, 1);
+    let left = |kind, id, error| Some((kind, id, error));
+    for (who, machine, protected, ended, expected) in [
+        ("another adb", on_the_port(OTHER_VERSION), there, true, None),
+        (
+            "another adb of the same bytes",
+            on_the_port(SAME_BYTES_ELSEWHERE),
+            there,
+            true,
+            None,
+        ),
+        (
+            "another adb the system does not end",
+            refusing(NotEnded::Refused(5)),
+            there,
+            true,
+            left(AdbGateTrouble::PortCloseRefused, Some(7), Some(5)),
+        ),
+        (
+            "another adb that is another process by then",
+            refusing(NotEnded::Changed),
+            there,
+            true,
+            left(AdbGateTrouble::PortUntold, Some(7), None),
+        ),
+        (
+            "the protected adb by another way to its file",
+            on_the_port(PROTECTED_BY_A_LINK),
+            there,
+            false,
+            left(AdbGateTrouble::PortProtectedAdb, Some(7), None),
+        ),
+        (
+            "a program that is no adb",
+            on_the_port(SPEAKER),
+            there,
+            false,
+            left(AdbGateTrouble::PortOtherProgram, Some(7), None),
+        ),
+        (
+            "an adb whose file is gone",
+            on_the_port(GONE),
+            there,
+            false,
+            left(AdbGateTrouble::PortUntold, Some(7), None),
+        ),
+        (
+            "another adb while the protected one's file is gone",
+            on_the_port(OTHER_VERSION),
+            (GONE, 1),
+            false,
+            left(AdbGateTrouble::PortUntold, Some(7), None),
+        ),
+        (
+            "a process that cannot be opened",
+            nobody,
+            there,
+            false,
+            left(AdbGateTrouble::PortUntold, Some(7), None),
+        ),
+        (
+            "two processes",
+            told(Ok(LoopbackListener::Several)),
+            there,
+            false,
+            left(AdbGateTrouble::PortUntold, None, None),
+        ),
+        (
+            "a table the system does not give",
+            told(Err(5)),
+            there,
+            false,
+            left(AdbGateTrouble::PortUntold, None, Some(5)),
+        ),
+    ] {
+        let cleared = clear(&machine, &known(protected), GATE_PORT);
+        let was_to_end = machine.ended.lock().expect("the ended").clone();
+        assert_eq!(
+            was_to_end,
+            if ended {
+                vec![(7, GATE_PORT)]
+            } else {
+                Vec::new()
+            },
+            "{who}"
+        );
+        match (cleared, expected) {
+            (Cleared::Ended(7, _), None) => {}
+            (Cleared::Left(trouble), Some(expected)) => assert_eq!(
+                (trouble.kind, trouble.process_id, trouble.os_error),
+                expected,
+                "{who}"
+            ),
+            (cleared, expected) => panic!("{who}: {cleared:?}, not {expected:?}"),
+        }
+    }
+    let free = told(Ok(LoopbackListener::Nobody));
+    assert_eq!(clear(&free, &known(there), GATE_PORT), Cleared::Free);
+}
+
 // Who is on the other end is told when the gate takes the connection, not when its first request is
 // judged: a client that was there then and is gone by the time its request is judged is still known,
 // and one that was gone already is not.
@@ -521,8 +668,8 @@ impl Machine for Crowd {
         })
     }
 
-    fn listener(&self, _port: u16) -> Result<Option<u32>, u32> {
-        Ok(Some(0))
+    fn listener(&self, _port: u16) -> Result<LoopbackListener, u32> {
+        Ok(LoopbackListener::Process(0))
     }
 
     fn resolved(&self, path: &Path) -> Option<PathBuf> {
@@ -533,6 +680,10 @@ impl Machine for Crowd {
         Some(Digest(
             [if path == Path::new(PROTECTED) { 1 } else { 2 }; 32],
         ))
+    }
+
+    fn end(&self, _id: u32, _process: &RunningProcess, _port: u16) -> Result<(), NotEnded> {
+        panic!("a process was ended");
     }
 }
 

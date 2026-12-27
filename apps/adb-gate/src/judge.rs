@@ -8,45 +8,12 @@
 //! passes may ask everything, and any other nothing: refused under `enforce`, let through and
 //! counted as one that would be refused under `observe`, let through without a look under `off`.
 
-use crate::arguments::Settings;
 use crate::peer::{Connection, Known, Machine, Peer, Standing, Untold, Unusable, tell, unusable};
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
+pub(crate) use actingcommand_adb_gate_link::Mode;
 use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
-use std::fmt;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Mode {
-    /// Refuses who does not pass.
-    Enforce,
-    /// Lets everyone through and counts who would be refused.
-    Observe,
-    /// Lets everyone through.
-    Off,
-}
-
-impl Mode {
-    const ALL: [Self; 3] = [Self::Enforce, Self::Observe, Self::Off];
-
-    const fn word(self) -> &'static str {
-        match self {
-            Self::Enforce => "enforce",
-            Self::Observe => "observe",
-            Self::Off => "off",
-        }
-    }
-
-    pub(crate) fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.word() == word)
-    }
-}
-
-impl fmt::Display for Mode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.word())
-    }
-}
 
 /// Why a request is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,6 +32,21 @@ pub(crate) enum Refusal {
     NotListed,
     /// Nobody can say who asks.
     Untold(Untold),
+}
+
+impl Refusal {
+    /// The word it is handed on by.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::WholeServer => "whole_server",
+            Self::NoRequest => "no_request",
+            Self::OtherAdb => "other_adb",
+            Self::NoProtectedAdb(_) => "no_protected_adb",
+            Self::TheServer => "the_server",
+            Self::NotListed => "not_listed",
+            Self::Untold(_) => "untold",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -110,19 +92,21 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
-    /// The gate `settings` names, standing on `port`.
+    /// The gate on `port` before the adb server on `server_port`, which lets `known` pass and begins
+    /// by judging by `mode`.
     pub(crate) fn new(
-        settings: Settings,
-        port: u16,
+        known: Known,
+        (port, server_port): (u16, u16),
+        mode: Mode,
         machine: Box<dyn Machine>,
         clock: Clock,
         notice: Notice,
     ) -> Self {
         Self {
-            known: settings.known,
+            known,
             port,
-            server_port: settings.server_port,
-            mode: Mutex::new(settings.mode),
+            server_port,
+            mode: Mutex::new(mode),
             machine,
             clock,
             notice,
@@ -130,8 +114,25 @@ impl Gate {
         }
     }
 
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
     pub(crate) fn server_port(&self) -> u16 {
         self.server_port
+    }
+
+    pub(crate) fn known(&self) -> &Known {
+        &self.known
+    }
+
+    pub(crate) fn machine(&self) -> &dyn Machine {
+        self.machine.as_ref()
+    }
+
+    /// Now, in the time of a record.
+    pub(crate) fn now(&self) -> u64 {
+        (self.clock)()
     }
 
     pub(crate) fn mode(&self) -> Mode {
@@ -139,29 +140,23 @@ impl Gate {
     }
 
     /// From now on every request is judged by `mode`, those of the connections there are already
-    /// too. The next slice's control channel calls it; nothing does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// too.
     pub(crate) fn set_mode(&self, mode: Mode) {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
     }
 
     /// What was judged so far, a row for each program, class, device or none, and judgment, but for
-    /// [`Self::rest`]. The next slice hands it on; nothing reads it yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// [`Self::rest`].
     pub(crate) fn rows(&self) -> Vec<(Judged, Times)> {
         self.records().rows()
     }
 
-    /// What was judged once the rows were full and has none of its own, for the next slice as
-    /// [`Self::rows`].
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// What was judged once the rows were full and has none of its own.
     pub(crate) fn rest(&self) -> Option<Times> {
         self.records().rest()
     }
 
-    /// The first refusal of every program for every reason so far, for the next slice as
-    /// [`Self::rows`].
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The first refusal of every program for every reason so far.
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.records().refused()
     }

@@ -69,16 +69,24 @@ pub fn use_adb_server_port(port: u16) {
 pub struct SystemAdbServer;
 
 impl AdbServerSystem for SystemAdbServer {
+    /// On adb's own port the read is the one of before: the first process the system names for that
+    /// number, since nothing changes there while the server was not moved. On a port of its own the
+    /// server is the one process a connection to 127.0.0.1 reaches; two that share the place are none.
     fn listening(&self, port: u16) -> Result<Option<AdbServerProcess>, u32> {
         use crate::desktop::{DesktopSystem, SystemDesktop};
-        Ok(
-            actingcommand_host_metrics::listening_process(port)?.map(|process_id| {
-                AdbServerProcess {
-                    process_id,
-                    created: SystemDesktop.process_created(process_id),
-                }
-            }),
-        )
+        use actingcommand_host_metrics::{LoopbackListener, listening_process, loopback_listener};
+        let listener = if port == DEFAULT_ADB_SERVER_PORT {
+            listening_process(port)?
+        } else {
+            match loopback_listener(port)? {
+                LoopbackListener::Process(process_id) => Some(process_id),
+                LoopbackListener::Nobody | LoopbackListener::Several => None,
+            }
+        };
+        Ok(listener.map(|process_id| AdbServerProcess {
+            process_id,
+            created: SystemDesktop.process_created(process_id),
+        }))
     }
 }
 
