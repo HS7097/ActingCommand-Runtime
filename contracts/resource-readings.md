@@ -633,8 +633,12 @@ at least the OCR target's `minimum_confidence`.
   reached: a page-graph postcondition, a linear arrival), and the operation declares
   adjustments, the kernel records the in-memory trace
   `ContainedTaskTrace::ResourceAdjustmentConfirmed { captured_at, operation_label }` for the
-  frame captured last, and hands that frame to recognition for each amount; the run does not
-  wait. An operation whose effect is not confirmed (a failed, retried or unconfirmed attempt)
+  frame it arrived on, and hands that frame to recognition for each amount; the run does not
+  wait. That is the frame captured last, or (Workflow #522 BOOK-RB) an earlier one where a mark of
+  the page it arrived on declares an `agreement`, whose other frames were captured since; the host
+  takes the last frame and any frame handed to recognition since the run's last effect, and refuses
+  any other as before. Until then a mark with an `agreement` on the page an adjusting operation
+  arrives on failed the run (`contained_task_resource_reading_frame_mismatch`). An operation whose effect is not confirmed (a failed, retried or unconfirmed attempt)
   confirms nothing; nor does (Workflow #463 K2, since 0.12.61) a linear operation that arrives on
   an ending page ([linear-steps.md](linear-steps.md), "Endings").
 - **Join.** A successful run joins, after its readings and before `Finalizing`, within the same
@@ -650,7 +654,8 @@ at least the OCR target's `minimum_confidence`.
   confirmation in order:
   - Without `amount`: a reading of the key that held on the confirmation frame or later is the
     new value and the adjustment writes nothing. Without one, the key's record is dropped and
-    the adjustment is `fact_adjustment_skipped` (`after_read_missing`).
+    the adjustment is `fact_adjustment_skipped` (`after_read_missing`). What such a reading does for
+    the key's resource book: "Bookings" below, *Read back*.
   - With `amount`, in this order: an amount that gave no reading is
     `contained_task_resource_reading_unresolved` (warning; `reading_id` is the adjustment's id;
     MARK-LOUD, a reading left unresolved as a mark's miss is, [Host](#host))
@@ -816,11 +821,49 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   reading opens rows as before. When such a run books nothing and its instance holds no book, no
   book is made for it: its end is a move of the instance instead, in memory, at the end and never
   before that reading, so no reading observed until then opens a row and the next real reading
-  opens one as before (the coordinator's rulings of 12-20, ruling 19).
+  opens one as before (the coordinator's rulings of 12-20, ruling 19). One such run opens a row on its
+  own reading all the same: "Read back" next.
+- **Read back** (Workflow #522 BOOK-RB; the coordinator's rulings of 12-27 on B4b, supplement I). A
+  package that takes an amount it does not know, one confirmation for as many rounds as the game was
+  set to, books nothing. It shows the balance instead: every operation that changes the key declares a
+  `resource_adjustments` entry without `amount`, no booking names the key, and the package reads the key
+  on a page it passes after the last of them. A scheduled run of it that succeeded then opens a new row
+  on its own last reading of the key: `runs` 1, `first_run` and `last_run` the run, no gain and no loss,
+  the value the reading (with what the key regenerated from that frame to the run's end, "What
+  regenerated" above), whatever its catalog task changes and however many turns it was told.
+
+  **Only when that reading was taken after the last press of each operation that changes the key,
+  confirmed or not.** A press that took effect while its arrival was never confirmed, on a run that went
+  on and ended well, would leave an earlier reading above what there is. The host compares places, no
+  clock: how many frames the run had handed to recognition when an effect of such an operation completed
+  (an operation without one, a `wait` or a `read_list`, counts from the start of its step), and the
+  place of the frame that gave the reading, which must be that one or a later. A run that pressed none
+  of them opens the row too: the balance never moved. The rest is as for every row: the reading is still
+  the key's record, unexpired, cleared by no reset, with nothing else moved on the instance since the
+  run began.
+
+  Everything else ends as without this rule: an adjustment of the key with an `amount`, or a booking of
+  it, in the same package; an external step anywhere in it (what its runner took is not in the package);
+  a reading that did not come (the key's record is dropped, "Adjustments" above, and no row rests on
+  it); a run that did not succeed; one that ended on an outcome its package marks `busy`
+  ([resource-declarations.md](resource-declarations.md), "Busy outcome mappings"), however few it
+  pressed, since the activity still going on there, its own or an earlier run's, takes more after the
+  reading; one submitted from outside. **It holds only while
+  `scheduling.resource_book.enabled` is on for the instance**, read as the run is dispatched: off, such
+  a run brings no books into use and its end writes what it wrote before.
+
+  For the package: read a page that only appears once the settlement is closed, or give the mark an
+  `agreement`, so that the balance shown is the new one. A stale one is not found by whichever reading
+  comes next: of the runs of such packages only a reading taken before the run's first press of the key,
+  or by a run that pressed none, is compared with the row ("Reconciliation" below), and else the reading
+  of another package. So **read the key once before the first press too**: each run then checks the row
+  the run before it left. A key that such packages alone read, each only after its press, is never
+  checked.
 - **Stopping.** Every other end (a failure, a cancellation, an end by a condition, a reading the
   store refused, an outcome a booking does not list), a run of a scheduled task whose catalog task
   consumes or produces the key's pool with no booking of it (ruling 12), but for a chain's head that
-  hands the key on ("In a chain" below), and an adjustment of a key
+  hands the key on ("In a chain" below) and a run that read the key back ("Read back" above), and an
+  adjustment of a key
   with no booking whose run cannot book it ends the row in force that rests on the record the key
   held before the run (`run_unbooked`). Which keys its catalog task changes is read from the catalog
   its dispatch was judged by, noted then, and from the one in force at its end (Workflow #522
@@ -893,7 +936,8 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   key whose row stopped after it booked as unknown, which asks for its reading
   ([instance-fact-store.md](instance-fact-store.md), "What a row says to an evaluation";
   [scheduling/README.md](scheduling/README.md), "Fact Refresh" and "Pool lines"). Everything above and
-  below is done the same whether it is on or off. BOOK-B4b-3: the evaluator can also take a row as
+  below is done the same whether it is on or off, but for "Read back" above, which is done only while it
+  is on. BOOK-B4b-3: the evaluator can also take a row as
   covering the runs before it, so a run told its turns no longer costs a reading; no Runtime marks a
   row so yet ("Pool lines" there, *A run its row covers*).
 
@@ -925,7 +969,9 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   when it writes nothing else, with one Warning `resource_book_record_unreadable` (the second fix
   round's ruling 14).
 - **Cost.** Until a book is in the store or a package that books is prepared, nothing of a book is
-  noted, read or written. A run of a package that books nothing on an instance that holds no book
+  noted, read or written; a scheduled run of a package that leaves a key to its own reading brings books
+  into use too, where the instance's switch is on ("Read back" above), which is read for such a package
+  alone. A run of a package that books nothing on an instance that holds no book
   reads that it holds none and nothing more, but when it read a key itself it may have changed
   after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
   still writes nothing. A scheduled run whose catalog task changes a key its package does not book
@@ -1010,7 +1056,10 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   that covers the instance and whose `invalidates_fact_prefixes` cover the key occurred at or after
   `base_observed_at` and at or before the reading's frame, as an evaluation judges a reset. The
   row's value is of before the reset, so the reading is neither a drift nor a match; a row that
-  opens on it is compared at the next reading as before.
+  opens on it is compared at the next reading as before. Nor, silently, a key the run leaves to its own
+  reading ("Read back" above) when it pressed for the key before that reading, at the places that rule
+  goes by: by how much it changed is not known, so a lower balance is no drift. A reading it took before
+  its first press, and any reading of a run that pressed none, is compared as before.
 - **A match** records nothing: the run's end goes on as above, the reading the key's new base on
   which a row opens when it may.
 - **A drift** ends the row (`end_reason` `drift`, `end_by` the run whose reading it was, its
@@ -1035,7 +1084,14 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   Nothing reads it: no evaluation, admission or view differs by it. The content of a chain's
   head that only handed the key on ("In a chain" above) books nothing and is not among those proved:
   before a Runtime marks a row as covering the runs before it ([scheduling/README.md](scheduling/README.md),
-  "Pool lines", *A run its row covers*), that content must be proved with the others.
+  "Pool lines", *A run its row covers*), that content must be proved with the others. A run that read a
+  key back ("Read back" above) booked no change, so its content is never proved by its row and has nothing
+  to be proved of: that row's base is the run's own real reading, taken after its last press. A Runtime
+  that marks rows exempts that content, whoever books on the row after it: a row no other run booked on
+  since needs no proof at all, and one that packages which book went on with needs every other content on
+  it proved, never that one, or it could never be marked. What is kept in memory says of both that they
+  booked no change, the run that read back and one that books and changed nothing, which is not exempt:
+  the Runtime that marks rows must first tell the two apart.
 
   A regenerating key (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12, G)
   matches anywhere in its range, so a match proves a content only where the range is narrower than the

@@ -1060,7 +1060,8 @@ pub(super) struct ContainedRunControl {
     /// (`HostShared::run_book_before_gate`); nothing fails to be noted.
     run_book: super::resource_book::RunBookCell,
     /// Workflow #501 E1 (`runner_change.rs`): the external runners the run's main package names in
-    /// its external steps (no other package of a run holds one), set once when that package is
+    /// its external steps (no other package of a run holds one), each by its kind (External runners
+    /// R2: the run uses the one of it attached to its own application), set once when that package is
     /// prepared, before the run reads any runner from the configuration; empty for a run whose
     /// package names none or is not prepared yet.
     external_runners: std::sync::OnceLock<BTreeSet<String>>,
@@ -1350,8 +1351,8 @@ impl ContainedRunControl {
         let _ = self.external_runners.set(runners);
     }
 
-    /// Workflow #501 E1: whether the run's main package names the external runner `runner`, as
-    /// [`Self::note_external_runners`] noted it.
+    /// Workflow #501 E1: whether the run's main package names the external runner `runner`, a kind
+    /// (External runners R2), as [`Self::note_external_runners`] noted it.
     pub(super) fn names_external_runner(&self, runner: &str) -> bool {
         self.external_runners
             .get()
@@ -2312,6 +2313,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     reading_frames: Vec<(SystemTime, IssuedFrameId)>,
     /// How many of `reading_frames` the run has joined, in order.
     joined_reading_frames: usize,
+    /// Workflow #522 BOOK-RB: how many of `reading_frames` the run had handed over when its last effect
+    /// completed: every later one was taken after it.
+    reading_frames_before_effect: usize,
     /// The readings that held on the joined frames, accepted before `Finalizing` (Workflow #335
     /// S5b, #384 D2-S2).
     taken_resource_readings: Vec<JoinedReadingFrame>,
@@ -4356,6 +4360,22 @@ impl RuntimeContainedTask<'_> {
         }
         self.adjustment_plan = Some(plan);
         Ok(())
+    }
+
+    /// Workflow #522 BOOK-RB: the id of the frame an operation was confirmed on, captured at
+    /// `captured_at`: the frame captured last, or, where the page the step arrived on carries a mark
+    /// whose `agreement` took more frames of it after the arrival's before the step finished, a frame
+    /// handed to recognition since the run's last effect. `None` for any other: the confirmation is no
+    /// frame's of this step.
+    fn confirmed_frame(&self, captured_at: SystemTime) -> Option<IssuedFrameId> {
+        if self.last_frame_captured_at == Some(captured_at) {
+            return self.last_frame_id;
+        }
+        self.reading_frames
+            .iter()
+            .skip(self.reading_frames_before_effect)
+            .find(|(handed_off, _)| *handed_off == captured_at)
+            .map(|(_, frame_id)| *frame_id)
     }
 
     /// Workflow #384 D2-S2: the id of the next handed-off frame to join, which must be the one
@@ -7378,6 +7398,11 @@ impl RuntimeContainedTask<'_> {
     /// `external_runner_hash_mismatch` (S2 fix round 2: the start only set such a runner aside).
     /// Workflow #501 P2 fix round 1: a `proxy` runner on an instance whose entry declares a
     /// handset answers that its form is not served there (`external_proxy_backend_unsupported`).
+    /// External runners R2: `runner` is the kind the package names, and the runner it may use is
+    /// the one of that kind attached to the run's own application; one attached to another
+    /// application, or to none, is not there for this run (`external_runner_unknown`). Fix round 1:
+    /// and one of which a run before may have left processes ends the run with its application's fence
+    /// ([`Self::refuse_runner_left_running`]).
     fn external_runner_known(
         &mut self,
         runner: &str,
@@ -7385,10 +7410,11 @@ impl RuntimeContainedTask<'_> {
         use actingcommand_execution_kernel::ExternalRunnerSupport;
         self.ensure_active()?;
         let runners = self.external_runners()?;
-        if runners.get(runner).is_none() {
+        let Some(attached) = runners.attached(runner, self.instance_alias) else {
             return Ok(ExternalRunnerSupport::Unknown);
-        }
-        let verified = match runners.recheck(runner) {
+        };
+        self.refuse_runner_left_running(runner)?;
+        let verified = match runners.recheck(&attached.id) {
             Ok(verified) => verified,
             Err(refusal) => {
                 return Ok(match (refusal.file_index(), refusal.file_state()) {
@@ -7411,13 +7437,37 @@ impl RuntimeContainedTask<'_> {
         {
             return Ok(ExternalRunnerSupport::ProxyBackendUnsupported);
         }
+        // Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): without the guard no
+        // external step runs, so a run whose package has one is refused here, before any layer of
+        // it (`external_run_spawn_failed`, stage `adb_guard`); the step checks it again.
+        if let Err(state) = self.host.external_steps.adb_guard() {
+            return Ok(ExternalRunnerSupport::AdbGuardUnready { state });
+        }
         Ok(ExternalRunnerSupport::Configured)
+    }
+
+    /// External runners R2 fix round 1: ends the run while its application is fenced over a process
+    /// tree of its copy of the runner of kind `runner` that was not confirmed empty: what is left of
+    /// that program may still run from the copy's folder, and one copy is not started twice. A fence
+    /// holds back no direct run, so the run ends with the fence's failure here
+    /// (`instance_resources_fenced`, caused by that tree's `external_run_tree_unconfirmed`), before
+    /// anything starts. A fence over anything else, and one that was lifted, holds back no runner.
+    fn refuse_runner_left_running(&self, runner: &str) -> Result<(), RequestFailure> {
+        match self
+            .host
+            .fence_over_runner(self.control.instance_id, runner)
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
+            Some(fence) => Err(RequestFailure::fence_without_terminal(fence)),
+            None => Ok(()),
+        }
     }
 
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
     /// starts with: its runner and the way it reaches the device, when it is an external step of
     /// the run's own package (its run began, and no interrupt layer runs); `None` for every other
-    /// step, a layer's included.
+    /// step, a layer's included. External runners R2: the runner is named by its kind, as the
+    /// package names it; the instance says which copy it was.
     fn external_step_tag(
         &self,
         operation_label: &str,
@@ -7434,7 +7484,7 @@ impl RuntimeContainedTask<'_> {
         };
         let runners = self.external_runners()?;
         Ok(runners
-            .get(runner)
+            .attached(runner, self.instance_alias)
             .map(|configured| actingcommand_contract::ExternalRunnerTag {
                 runner: runner.clone(),
                 device_access: match configured.device_access {
@@ -7461,11 +7511,16 @@ impl RuntimeContainedTask<'_> {
     /// the step's end. The program's error output and its probe's events are attachments of the
     /// run; the step's result goes on its effect completion when its program exited by itself
     /// after its handshake, else on the run's terminal. A stop of the run ends the step with the
-    /// stop's own code, a tree not confirmed empty fences the instance alone.
+    /// stop's own code, a tree not confirmed empty fences the instance alone. External runners R2:
+    /// the runner is the one of the kind the step names attached to the run's own application, read
+    /// again here before anything starts, its folder resolved again too, and its working directory
+    /// goes by its own identifier. Fix round 1: so is whether a run before may have left processes of
+    /// it ([`Self::refuse_runner_left_running`]).
     fn external_step(
         &mut self,
         request: &actingcommand_execution_kernel::ExternalStepRequest,
     ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, RequestFailure> {
+        use super::external_adb as adb;
         use super::external_step::{self as external, StepDisposition};
         use actingcommand_contract::external_proxy::{self as proxy, Hello, ServerState};
         use actingcommand_contract::{ExternalHashCheck, ExternalProbeSummary, ExternalStepOutput};
@@ -7478,7 +7533,7 @@ impl RuntimeContainedTask<'_> {
         }
         let host = self.host;
         let runners = self.external_runners()?;
-        let Some(runner) = runners.get(&request.runner) else {
+        let Some(runner) = runners.attached(&request.runner, self.instance_alias) else {
             return Ok(Answer::RunnerUnknown);
         };
         let hash_check = if runner.program.sha256.is_some() {
@@ -7489,7 +7544,8 @@ impl RuntimeContainedTask<'_> {
         // LD4: every end before the program's own exit leaves the step's result on the run's
         // terminal; this one, until the program ran.
         self.external_terminal_result = Some(Box::new(external::not_started(hash_check)));
-        let verified = match runners.recheck(&request.runner) {
+        self.refuse_runner_left_running(&request.runner)?;
+        let verified = match runners.recheck(&runner.id) {
             Ok(verified) => verified,
             Err(refusal) => {
                 return Ok(match (refusal.file_index(), refusal.file_state()) {
@@ -7522,17 +7578,28 @@ impl RuntimeContainedTask<'_> {
         // before the program starts and outside its job, so an adb server it starts is never the
         // program's.
         host.require_external_step_foreground(self.instance_alias, instance_id, links.clone())?;
-        // K2: the configuration's fixed arguments first, then the step's own, filled.
-        let device = host
-            .execution()?
-            .external_runner_device(self.instance_alias);
         // Fix round 1 (the review's third finding): a start that stopped before the program names
         // where, and the system's error when it gave one.
         let spawn_failed = |stage: actingcommand_execution_kernel::ExternalRunStage,
                             os_error: Option<u32>| {
             Answer::SpawnFailed { stage, os_error }
         };
-        let work_dir = match host.external_steps.work_dir(&request.runner) {
+        // K2: the configuration's fixed arguments first, then the step's own, filled. Since 0.12.194
+        // (`external_adb.rs`): the instance's own adb never leaves the Runtime; the program is
+        // handed the guard in its place, which must be there.
+        let own_device = host
+            .execution()?
+            .external_runner_device(self.instance_alias);
+        let Ok(guard) = host.external_steps.adb_guard() else {
+            return Ok(spawn_failed(
+                actingcommand_execution_kernel::ExternalRunStage::AdbGuard,
+                None,
+            ));
+        };
+        let device = own_device
+            .as_ref()
+            .map(|own| adb::handed_device(own, &guard));
+        let work_dir = match host.external_steps.work_dir(verified.id()) {
             Ok(work_dir) => work_dir,
             Err(error) => {
                 return Ok(spawn_failed(
@@ -7564,6 +7631,14 @@ impl RuntimeContainedTask<'_> {
                 external::Filled::Refused => return Ok(Answer::ArgumentRefused { index }),
             }
         }
+        // Since 0.12.194: an argument that is the instance's own adb by itself, a fixed one of the
+        // configuration above all, is the guard too.
+        if let Some(own) = &own_device {
+            arguments = arguments
+                .into_iter()
+                .map(|argument| adb::without_own_adb(argument, &own.adb_path, &guard))
+                .collect();
+        }
         // H2, PR3: the greeting, its nonce made for this run, its probe's level this build keeps.
         let probe = verified.probe();
         let (level, lowered) = external::greeted_level(probe.level);
@@ -7585,6 +7660,17 @@ impl RuntimeContainedTask<'_> {
             Some(device_id)
         } else {
             None
+        };
+        // Since 0.12.194: the guard's file of refusals, this step's own (its name the greeting's
+        // nonce) in the runner's working directory, and the variables a lent program's guard
+        // reads; a proxy program gets none.
+        let refusals = work_dir.join(format!("adb-guard-{nonce}.txt"));
+        let adb_source = host.external_steps.adb_server();
+        let environment = match (&own_device, refusals.to_str()) {
+            (Some(own), Some(refusals)) if !proxy_form => {
+                adb::guard_environment(own, adb_source.port(), refusals)
+            }
+            _ => Vec::new(),
         };
         let Ok((server, greeting)) = ServerState::open(Hello {
             protocol: proxy::PROTOCOL,
@@ -7681,7 +7767,47 @@ impl RuntimeContainedTask<'_> {
             let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        let (run, tree_fence) = if proxy_form {
+        let system: &dyn actingcommand_device::ProcessTreeSystem =
+            &actingcommand_device::SystemProcessTree;
+        // External runners R2, tests only: the processes a test gives the step in place of this
+        // machine's.
+        #[cfg(test)]
+        let given = host.external_steps.process_tree_for_test();
+        #[cfg(test)]
+        let system = match &given {
+            Some(given) => external::process_tree_of_test(given),
+            None => system,
+        };
+        // Since 0.12.194: the machine's adb server right before the program starts. The check of
+        // the application in front above ran an adb command where an adb reaches the device, so
+        // there is a server then: one that is not found cannot be watched, and nothing starts. That
+        // is said in the daemon's log, and a scheduled run's task is held at it
+        // (`adb_server_untold`).
+        let adb_server = match adb_source.watch() {
+            Ok(watch) if watch.found() || own_device.is_none() => watch,
+            untold => {
+                let os_error = untold.err();
+                host.warn_adb_server_untold(
+                    os_error,
+                    Some((request.operation_label.as_str(), request.runner.as_str())),
+                );
+                return Ok(spawn_failed(
+                    actingcommand_execution_kernel::ExternalRunStage::AdbServer,
+                    os_error,
+                ));
+            }
+        };
+        // What the guard refused and what became of the server, once the program's tree ended.
+        let settle_adb = || {
+            host.settle_step_adb(
+                &request.operation_label,
+                &request.runner,
+                &adb_server,
+                &refusals,
+                &links,
+            )
+        };
+        let (run, tree_fence, adb_end) = if proxy_form {
             // Workflow #501 P2: nothing is lent and no session is closed; the run serves the
             // program's requests itself, on this thread, each through its own capture and input
             // exit (`ProxyRun`). The run's stop, its deadline and a key no longer its own end the
@@ -7692,7 +7818,7 @@ impl RuntimeContainedTask<'_> {
                 run: &mut *self,
             };
             let run = external::run_proxy_step(
-                &actingcommand_device::SystemProcessTree,
+                system,
                 external::ProxyStep {
                     program: &program,
                     arguments: &arguments,
@@ -7711,6 +7837,7 @@ impl RuntimeContainedTask<'_> {
             // E7: a tree not confirmed empty fences its instance alone; nothing was lent.
             let tree_fence = (!run.tree_confirmed)
                 .then(|| self.fence_external_tree(request, &run, links.clone()));
+            let adb_end = settle_adb();
             // Fix round 1 (the review's fifth finding): a program that had an input sent or an
             // application's action done for it may have left the device on any page, so the page
             // fact goes as when a lent device comes back; the foreground fact follows the run's
@@ -7726,7 +7853,7 @@ impl RuntimeContainedTask<'_> {
                     Err(error) => return Err(external::run_failure(error)),
                 }
             }
-            (run, tree_fence)
+            (run, tree_fence, adb_end)
         } else {
             let mut lend = external::HostLend {
                 host,
@@ -7747,11 +7874,12 @@ impl RuntimeContainedTask<'_> {
                 Err(error) => return Err(external::run_failure(error)),
             };
             let run = external::run_lent_step(
-                &actingcommand_device::SystemProcessTree,
+                system,
                 external::LentStep {
                     program: &program,
                     arguments: &arguments,
                     directory: &work_dir,
+                    environment: &environment,
                     limit,
                     handshake,
                     server,
@@ -7774,6 +7902,7 @@ impl RuntimeContainedTask<'_> {
                 lent_mark.hold_until_unfenced();
                 Some(fence)
             };
+            let adb_end = settle_adb();
             // E5: the device comes back.
             if run.lent {
                 for key in [
@@ -7793,8 +7922,17 @@ impl RuntimeContainedTask<'_> {
                 }
                 self.last_frame_sequence = None;
                 self.pending_input_floor = Some(Instant::now());
+                // Since 0.12.194: the lend closed the session the run's task geometry was bound to,
+                // and the program may have changed the display. The run binds to its next frame's
+                // session as it did to its first frame's: the display's geometry is read and
+                // recorded (`initial`) and its map built anew, and no input goes before that. Any
+                // other change of the session under a run stays a refusal (`retain_task_geometry`).
+                self.geometry_session = None;
+                self.geometry_current = None;
+                self.geometry_basis = None;
+                self.geometry_map = None;
             }
-            (run, tree_fence)
+            (run, tree_fence, adb_end)
         };
         // E8, PR5: the attachments; a failed one ends the run with its failure once the step's
         // result is kept.
@@ -7881,7 +8019,16 @@ impl RuntimeContainedTask<'_> {
             output,
             probe_summary,
         ));
-        let disposition = external::disposition(&run);
+        // Since 0.12.194: a step that ended by an answer fails by the adb server's change; a record
+        // of it, or of what the guard refused, that could not be written ends the run as an
+        // attachment that could not does.
+        let disposition = match adb_end {
+            Ok(end) => adb::settled_disposition(external::disposition(&run), end),
+            Err(failure) => {
+                attachment_failure.get_or_insert(failure);
+                external::disposition(&run)
+            }
+        };
         if let Some(fence) = tree_fence {
             self.external_terminal_result = Some(result);
             return Err(fence);
@@ -7919,6 +8066,22 @@ impl RuntimeContainedTask<'_> {
                     Some(failure) => failure,
                     None => self.external_stop_failure(),
                 })
+            }
+            // Since 0.12.194: whatever the program answered, every connection through the adb
+            // server was dropped while it ran: the step failed, and its result says what the
+            // program did. A scheduled run's task is held at this first failure: each run of it
+            // may drop them all again.
+            StepDisposition::AdbServerChanged {
+                replaced,
+                process_id,
+            } => {
+                self.external_terminal_result = Some(result);
+                Err(external::holding_failure(adb::adb_server_changed(
+                    &request.operation_label,
+                    &request.runner,
+                    replaced,
+                    process_id,
+                )))
             }
         }
     }
@@ -7966,9 +8129,11 @@ impl RuntimeContainedTask<'_> {
         let mut unconfirmed = error.clone();
         unconfirmed.lifecycle.instance_id = Some(instance_id);
         unconfirmed.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
+        // External runners R2: with the fence, the instance's copy of the runner stays in use, for
+        // either form of the step.
         match self
             .host
-            .fence_contained_failure(&unconfirmed, instance_id, links)
+            .fence_unconfirmed_tree(&unconfirmed, instance_id, &request.runner, links)
         {
             Ok(Some(fence)) => RequestFailure::fence_without_terminal(fence),
             Ok(None) => super::external_step::run_failure(error),
@@ -8481,6 +8646,11 @@ impl RuntimeContainedTask<'_> {
                 from_page,
                 phase,
             } => {
+                // Workflow #522 BOOK-RB: a step that records no effect of its own (a wait's) changes
+                // what its operation stands for at some moment since here.
+                self.control
+                    .run_book()
+                    .note_step_started(&operation_label, self.reading_frames.len());
                 // Since 0.12.181 (the coordinator's ruling of 12-19): a step (each attempt of one
                 // too) starts with no committed input of its own, so a step that sends none names
                 // no earlier step's span.
@@ -8651,6 +8821,14 @@ impl RuntimeContainedTask<'_> {
                 step_index,
                 operation_label,
             } => {
+                // Workflow #522 BOOK-RB (`contracts/resource-readings.md`, "Bookings", *Read back*): the
+                // press is made, whatever comes of it and whether it is ever confirmed. The kernel
+                // hands each frame over right after it took it, on this same thread, so every frame
+                // handed over from here on was taken after the press.
+                self.reading_frames_before_effect = self.reading_frames.len();
+                self.control
+                    .run_book()
+                    .note_effect(&operation_label, self.reading_frames.len());
                 let action_id =
                     contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
                 let identity = task_timing::BoundaryIdentity {
@@ -8849,6 +9027,18 @@ impl RuntimeContainedTask<'_> {
                     ));
                 }
                 let frame_id = self.joined_reading_frame(captured_at)?;
+                // Workflow #522 BOOK-RB: where the frame stands among those the run handed over. An
+                // instant that is no Unix time fails the run where the reading is published.
+                if let Ok(observed_at_unix_ms) = reading_unix_ms(captured_at) {
+                    let book = self.control.run_book();
+                    for reading in &readings {
+                        book.note_own_reading(
+                            &reading.fact_key,
+                            self.joined_reading_frames,
+                            observed_at_unix_ms,
+                        );
+                    }
+                }
                 self.joined_reading_frames += 1;
                 let recorded = unresolved
                     .iter()
@@ -8883,7 +9073,8 @@ impl RuntimeContainedTask<'_> {
             }
             // Workflow #384 D2-S3: an operation that declares adjustments was confirmed on the
             // frame captured last, right after its step finished; before Finalizing and before
-            // the run joins anything.
+            // the run joins anything. Workflow #522 BOOK-RB: or on an earlier frame of its arrival
+            // ([`Self::confirmed_frame`]).
             ContainedTaskTrace::ResourceAdjustmentConfirmed {
                 captured_at,
                 operation_label,
@@ -8896,20 +9087,18 @@ impl RuntimeContainedTask<'_> {
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
-                let (Some(frame_id), Some(frame_captured_at)) =
-                    (self.last_frame_id, self.last_frame_captured_at)
-                else {
+                if self.last_frame_id.is_none() || self.last_frame_captured_at.is_none() {
                     return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMissing,
                     ));
-                };
+                }
                 let step_sequence = self
                     .last_step_finished
                     .as_ref()
                     .filter(|(operation, _)| *operation == operation_label)
                     .map(|(_, sequence)| *sequence);
-                let Some(step_sequence) =
-                    step_sequence.filter(|_| frame_captured_at == captured_at)
+                let Some((step_sequence, frame_id)) =
+                    step_sequence.zip(self.confirmed_frame(captured_at))
                 else {
                     return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMismatch,
@@ -8920,8 +9109,9 @@ impl RuntimeContainedTask<'_> {
                 Ok(())
             }
             // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): an operation a
-            // booking counts was confirmed on the frame captured last, right after its step
-            // finished, before Finalizing; the run's end books it at that frame's capture instant.
+            // booking counts was confirmed on the frame captured last (BOOK-RB: or on an earlier one of
+            // its arrival, [`Self::confirmed_frame`]), right after its step finished, before
+            // Finalizing; the run's end books it at that frame's capture instant.
             // Fix round (the review's 4(c); the coordinator's rulings of 12-20, rulings 5 and 8): a
             // confirmation that does not match is the book's alone: the run goes on as it would,
             // its own bookings book nothing and its end tells why (`resource_book_unwritten`).
@@ -8933,7 +9123,7 @@ impl RuntimeContainedTask<'_> {
                     .last_step_finished
                     .as_ref()
                     .is_some_and(|(operation, _)| *operation == operation_label)
-                    && self.last_frame_captured_at == Some(captured_at);
+                    && self.confirmed_frame(captured_at).is_some();
                 let at_unix_ms = captured_at
                     .duration_since(UNIX_EPOCH)
                     .map_err(|_| Outcome::new(SharedCode::SystemClockInvalid))
@@ -11863,8 +12053,12 @@ impl HostShared {
         // use, the catalog task the run is a dispatch of, whose pools' keys its run's end stops
         // when its package books none of them. Workflow #522 BOOK-B4b-1: with those keys by the
         // catalog the dispatch was judged by, which its end adds to those of the catalog in force
-        // then; and for a run whose package books, the first of the host among them.
-        if self.book_use.since().is_some() || prepared.has_resource_bookings() {
+        // then; and for a run whose package books, the first of the host among them. Workflow #522
+        // BOOK-RB: and for one whose package leaves a key to its own later reading, while the
+        // instance's switch is on.
+        let reads_back =
+            self.note_read_back_keys(active_run.control.run_book(), instance_alias, &prepared);
+        if self.book_use.since().is_some() || prepared.has_resource_bookings() || reads_back {
             self.note_book_dispatch(active_run.control.run_book(), context);
         }
         // Workflow #429 R-0b (register §1.238): the policy run shows while it executes, with the
@@ -12101,6 +12295,7 @@ impl HostShared {
             last_frame_captured_at: None,
             reading_frames: Vec::new(),
             joined_reading_frames: 0,
+            reading_frames_before_effect: 0,
             taken_resource_readings: Vec::new(),
             list_end_frame: None,
             taken_list_readings: Vec::new(),
@@ -13149,9 +13344,19 @@ impl HostShared {
                 // first occurrence"): a linear task that met a screen its package never recorded
                 // pauses its task at once. The kernel raises the code only in a task's own run,
                 // outside a restart segment; this is the failure point's verdict, which the policy
-                // class follows (`scheduled_failure_class`), whatever the task's `on_failure`.
+                // class follows (`scheduled_failure_class`), whatever the task's `on_failure`. Since
+                // 0.12.194 so does one whose external step ended for want of the adb server's
+                // process: its device has no fault, and another run would meet the same server. And so
+                // does one that no adb guard was ready for: the installation is at fault, which the
+                // daemon's log says with the guard's state.
+                let guard_unready = super::external_adb::adb_guard_unready(&task_outcome);
+                if guard_unready {
+                    self.fatal.report_warning(&task_outcome);
+                }
                 let pauses_task = error.code().as_str()
-                    == ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.as_str();
+                    == ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.as_str()
+                    || super::external_adb::adb_server_untold(&task_outcome)
+                    || guard_unready;
                 let event = self.append_contained_task_terminal(
                     request,
                     &token,
@@ -15704,12 +15909,23 @@ impl HostShared {
                     disposition.effect().condition()
                         == actingcommand_contract::SchedulingEffectCondition::NoDesignatedEffect
                 });
+            // #411 B37 (A35-S1, design §2.2): a successful terminal on a mapping its package marks
+            // `busy` is noted on the run's control once it is committed. Workflow #522 BOOK-RB: and it
+            // reads no key back for the book: what still goes on may take more of it.
+            let busy_end = scheduling_disposition.as_ref().and_then(|disposition| {
+                busy_end_of(
+                    draft.scheduling_outcome.as_ref(),
+                    disposition,
+                    draft.final_page.as_deref(),
+                )
+            });
             let book_notes = self
                 .book_run_under_gate(
                     run_book,
                     draft.run_id.transport(),
                     only_went,
                     succeeded_on.as_deref(),
+                    busy_end.is_some(),
                 )
                 .map(|notes| notes.on_run(&links));
             let mut appended = Vec::with_capacity(3);
@@ -15776,15 +15992,6 @@ impl HostShared {
                     ),
                 ));
             }
-            // #411 B37 (A35-S1, design §2.2): a successful terminal on a mapping its package marks
-            // `busy` is noted on the run's control once it is committed.
-            let busy_end = scheduling_disposition.as_ref().and_then(|disposition| {
-                busy_end_of(
-                    draft.scheduling_outcome.as_ref(),
-                    disposition,
-                    draft.final_page.as_deref(),
-                )
-            });
             let fence_links = lapsed.as_ref().map(|_| links.clone());
             let terminal_event = self
                 .append_event_under_fact_gate(

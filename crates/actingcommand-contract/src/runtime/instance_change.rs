@@ -119,7 +119,9 @@ pub struct InstanceChange {
 /// by its external runner*): a task its own rule holds paused on an application since a run that ended
 /// because `external_runner` was not registered, or a file of it was not the registered one, named
 /// once an apply registered that runner, new or with another entry. The apply lifts no pause: a changed
-/// package does, or a person (`LiftTaskPause`, which takes the same task and application).
+/// package does, or a person (`LiftTaskPause`, which takes the same task and application). External
+/// runners R2: `external_runner` is the kind the task's package names, and the runner registered is the
+/// one of that kind attached to this application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerPausedTask {

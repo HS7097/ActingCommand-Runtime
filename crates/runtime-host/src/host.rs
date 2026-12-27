@@ -268,6 +268,9 @@ pub(crate) use display_stream::DisplayStreamForTest;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
+// The console's live view, S5 (`contracts/live-view.md`, "The two records of a view"): the record of
+// a view's open and the one of its end.
+mod live_view_record;
 mod material_read;
 // #407 PERF-READ: the performance status's memory parts and vision times, from their owners.
 mod memory_status;
@@ -408,6 +411,9 @@ mod stop_instance_run;
 // Workflow #501 S4: the host's half of an external step: its device lent to a runner's program
 // through the process tree runner and the line protocol's handshake.
 pub(crate) mod external_step;
+// Since 0.12.194: the adb of an external step: the guard its program is handed in place of adb,
+// what the guard refused, and the adb server watched over the step.
+pub(crate) mod external_adb;
 // Workflow #437 MAPP-2a: the parts of the switch before a member's run on a device group of
 // several, and their one entry (no caller in the Runtime yet).
 mod switch;
@@ -639,6 +645,10 @@ pub struct RuntimeHostConfig {
     /// Runtime runs from; `None` for a Runtime not started from one, which reads, mints and
     /// records nothing of the state root's installation.
     installation_root: Option<PathBuf>,
+    /// Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): the install root whose
+    /// `tools\` holds the adb guard; `None` for a Runtime not started from one, which runs no
+    /// external step.
+    adb_guard_root: Option<PathBuf>,
     bind_address: SocketAddr,
     scheduler: SchedulerConfig,
     policy_cadence: PolicyCadence,
@@ -649,6 +659,9 @@ pub struct RuntimeHostConfig {
     /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
     #[cfg(any(test, feature = "test-hooks"))]
     frame_cleaner_held_for_test: bool,
+    /// Since 0.12.194, tests only: see [`RuntimeHostConfig::with_adb_server_for_test`].
+    #[cfg(any(test, feature = "test-hooks"))]
+    adb_server_for_test: Option<external_adb::AdbServerSource>,
     /// #503 PERF-GATE-T, tests only: see `RuntimeHostConfig::with_performance_ticks_held_for_test`.
     #[cfg(test)]
     performance_ticks_held_for_test: bool,
@@ -861,6 +874,7 @@ impl RuntimeHostConfig {
         Self {
             state_root: state_root.into(),
             installation_root: None,
+            adb_guard_root: None,
             bind_address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
             scheduler: SchedulerConfig::default(),
             policy_cadence: PolicyCadence::default(),
@@ -870,6 +884,8 @@ impl RuntimeHostConfig {
             capacity_thresholds: actingcommand_contract::CapacityThresholds::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             frame_cleaner_held_for_test: false,
+            #[cfg(any(test, feature = "test-hooks"))]
+            adb_server_for_test: None,
             #[cfg(test)]
             performance_ticks_held_for_test: false,
             frame_retention_dedup_error: true,
@@ -1237,6 +1253,28 @@ impl RuntimeHostConfig {
         self
     }
 
+    /// Since 0.12.194, tests: the host reads the machine's adb server through `system` on `port`, and
+    /// hands the adb guard that port, in place of the system's own read on the port of this
+    /// process's adb commands. No adb command of the host's goes elsewhere for it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn with_adb_server_for_test(
+        mut self,
+        system: Arc<dyn actingcommand_device::AdbServerSystem + Send + Sync>,
+        port: u16,
+    ) -> Self {
+        self.adb_server_for_test = Some(external_adb::AdbServerSource::new(system, port));
+        self
+    }
+
+    /// Since 0.12.194: where the host reads the machine's adb server.
+    fn adb_server(&self) -> external_adb::AdbServerSource {
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(source) = &self.adb_server_for_test {
+            return source.clone();
+        }
+        external_adb::AdbServerSource::of_this_machine()
+    }
+
     /// Workflow #513 A1: whether the frame cleaner runs: always, but in a test that holds it.
     #[cfg(any(test, feature = "test-hooks"))]
     const fn frame_cleaner_runs(&self) -> bool {
@@ -1527,6 +1565,15 @@ impl RuntimeHostConfig {
         self
     }
 
+    /// Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"): the install
+    /// root whose Tools hold the adb guard. Without one the Runtime has no guard to hand an
+    /// external program, and a package with an external step is refused. It is where the guard is
+    /// looked for, no switch: with one named, every external step has the guard or does not run.
+    pub fn with_adb_guard_root(mut self, install_root: impl Into<PathBuf>) -> Self {
+        self.adb_guard_root = Some(install_root.into());
+        self
+    }
+
     /// #411 A51: where the host hands the first fatal condition it latches, at the moment it
     /// latches, and each background step a ledger read skipped, for the daemon's log.
     pub fn with_daemon_reporter(mut self, reporter: Arc<dyn RuntimeDaemonReporter>) -> Self {
@@ -1705,6 +1752,7 @@ impl std::fmt::Debug for RuntimeHostConfig {
                 "installation_root",
                 &self.installation_root.as_ref().map(|_| "<redacted>"),
             )
+            .field("adb_guard_root", &self.adb_guard_root.is_some())
             .field("bind_address", &self.bind_address)
             .field("scheduler", &self.scheduler)
             .field("policy_cadence", &self.policy_cadence)
@@ -2420,6 +2468,8 @@ impl RuntimeHost {
         // Workflow #390 DISC-1: read the `startup_discovery` section while `config` is whole;
         // `HostShared` below moves some of its fields, and the provider startup uses this.
         let startup_discovery = startup_discovery_config(&config);
+        // Since 0.12.194: read while `config` is whole too.
+        let adb_server = config.adb_server();
         // Workflow #432 AGT-1b (design section 2): built with the shared state, before the start's
         // settlement writes records. AGT-T1: the real forwarder starts nothing when it is built.
         let agent_forward: Arc<dyn actingcommand_agent_forward::AgentForward> = Arc::new(
@@ -2537,7 +2587,11 @@ impl RuntimeHost {
             )),
             contained_runs: Mutex::new(BTreeMap::new()),
             stopped_runs: stop_instance_run::StoppedRuns::default(),
-            external_steps: external_step::ExternalSteps::new(config.state_root.join("private")),
+            external_steps: external_step::ExternalSteps::new(
+                config.state_root.join("private"),
+                config.adb_guard_root.clone(),
+                adb_server,
+            ),
             instance_activities: instance_activity::InstanceActivities::default(),
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
@@ -3356,6 +3410,10 @@ impl RuntimeHost {
             // so a failed preparation's ladder already has one.
             host_claims::spawn_instance_workers(&shared)?;
             shared.prepare_physical_instances_on_start()?;
+            // Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): with an external runner
+            // configured, an adb server that cannot be told is said now, after the instances'
+            // preparation, whose adb commands start one where there is none.
+            shared.check_adb_server_on_start()?;
             // #411 A67-R: a preparation whose frame store opened on the floor is in the daemon's
             // log and the ledger before the start goes on.
             shared.record_frame_store_floor_entries()?;
@@ -7804,8 +7862,9 @@ impl RuntimeHost {
         }
         // The console's live view, S2: before the connections end, so every open view ends
         // `runtime_stopping` (not `connection_closed`); its writers are joined, and (S6) the
-        // streams managed for the views begin to close, beside every end below. It records nothing
-        // and cannot fail.
+        // streams managed for the views begin to close, beside every end below. Each end is handed
+        // to the ledger's queue (S5), which the ledger's close writes out; nothing here waits for
+        // the ledger or can fail.
         shared.stop_live_views();
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,

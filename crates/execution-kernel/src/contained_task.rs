@@ -2636,17 +2636,20 @@ pub enum ContainedTaskTrace {
         unresolved: Vec<ResourceReadingMiss>,
     },
     /// Workflow #384 D2-S3: the run confirmed the operation `operation_label`, which declares
-    /// resource adjustments, on the frame it captured last (`captured_at`, that frame's device
+    /// resource adjustments, on the frame its step arrived on (`captured_at`, that frame's device
     /// capture time), right after its `StepFinished`. An adjustment that reads its amount
-    /// handed that frame to recognition. In memory only.
+    /// handed that frame to recognition. In memory only. Workflow #522 BOOK-RB: that is the frame
+    /// captured last but where a mark of the page it arrived on declares an `agreement`, whose other
+    /// frames were captured, and each told as a `ResourceReadingFrame`, since.
     ResourceAdjustmentConfirmed {
         captured_at: SystemTime,
         operation_label: String,
     },
     /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the run confirmed the
     /// operation `operation_label`, which a booking of the task counts (`per.operation_id`), on
-    /// the frame it captured last (`captured_at`, that frame's device capture time), right after
-    /// its `StepFinished`, by the confirmation an adjustment reads. Nothing is handed to
+    /// the frame its step arrived on (`captured_at`, that frame's device capture time), right after
+    /// its `StepFinished`, by the confirmation an adjustment reads
+    /// (`ResourceAdjustmentConfirmed` says which frame that is). Nothing is handed to
     /// recognition and nothing is read; the host counts it for the run's book. In memory only.
     ResourceBookingConfirmed {
         captured_at: SystemTime,
@@ -4234,6 +4237,27 @@ impl PreparedContainedTask {
             .iter()
             .flatten()
             .map(|adjustment| adjustment.fact_key.clone())
+            .collect()
+    }
+
+    /// Workflow #522 BOOK-RB (`contracts/resource-readings.md`, "Bookings", *Read back*): the task's
+    /// adjustments, in declaration order, as admission checked them; none without the member.
+    pub fn resource_adjustments(&self) -> &[ResourceAdjustmentDeclaration] {
+        self.program
+            .resource_adjustments
+            .as_deref()
+            .unwrap_or_default()
+    }
+
+    /// Workflow #522 BOOK-RB: the task's operations that make no input and change no application (a
+    /// `wait` and a `read_list` step), whose run records no `ContainedTaskTrace::EffectCompleted`: a
+    /// change they stand for came at some moment since their step started.
+    pub fn operations_without_effect(&self) -> Vec<String> {
+        self.program
+            .operations
+            .iter()
+            .filter(|operation| operation.wait.is_some() || operation.read_list.is_some())
+            .map(|operation| operation.id.clone())
             .collect()
     }
 

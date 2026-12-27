@@ -10,7 +10,8 @@
 //!   (`KILL_ON_JOB_CLOSE`), so a Runtime that ends leaves no process of a tree behind, and a process
 //!   of the tree that fails with an unhandled exception dies at once instead of waiting on an error
 //!   dialog. The program starts with no window (`CREATE_NO_WINDOW`), with the user's default
-//!   environment (none of this process's own, as HOSTDESK-3's start in `desktop.rs`), and suspended
+//!   environment (none of this process's own, as HOSTDESK-3's start in `desktop.rs`; since 0.12.194
+//!   with the variables the request names), and suspended
 //!   until it is in the job, so nothing it starts is outside the job.
 //! - It inherits no handle but its own three standard handles: the start names them in a handle
 //!   list, so no other handle of the Runtime reaches the tree. The pipe ends it is given are
@@ -284,6 +285,9 @@ pub struct ProcessTreeRequest<'a> {
     pub arguments: &'a [String],
     /// Its working directory, by its absolute path.
     pub directory: &'a Path,
+    /// Since 0.12.194: the variables, by name and value, it starts with besides the user's default
+    /// environment, each in place of the user's of the same name; empty: that environment as it is.
+    pub environment: &'a [(String, String)],
     /// The deadline: how long after the run's beginning the tree is ended, on the system's clock.
     pub time_limit: Duration,
     /// The caller's stop check: once it answers `true`, the tree is ended.
@@ -300,6 +304,8 @@ pub struct ProcessTreeStart<'a> {
     pub program: &'a Path,
     pub arguments: &'a [String],
     pub directory: &'a Path,
+    /// The request's variables ([`ProcessTreeRequest::environment`]).
+    pub environment: &'a [(String, String)],
     /// Whether the program starts outside this process's job (`true`) or inside it, its new job
     /// then nested in this process's job (`false`).
     pub leave_own_job: bool,
@@ -331,8 +337,8 @@ pub enum ProcessTreeStartFailure {
     ProgramNotAbsolute,
     /// The working directory's path is not absolute: nothing was started.
     DirectoryNotAbsolute,
-    /// The program's path, the directory or an argument holds a NUL character, which no command
-    /// line carries: nothing was started.
+    /// The program's path, the directory, an argument or a variable holds a NUL character, which
+    /// no command line and no environment carries: nothing was started.
     NulCharacter,
     /// This platform has no job objects: nothing was started.
     Unsupported,
@@ -387,8 +393,8 @@ pub trait ProcessTreeSystem {
     /// in a job that lets no child leave it, or that could not be read.
     fn may_leave_own_job(&self) -> bool;
     /// Starts `start` suspended in a new job of its own (which ends its processes when it closes),
-    /// with no window, the user's default environment and no inherited handle but its three
-    /// standard ones, then resumes it.
+    /// with no window, the user's default environment with the start's own variables and no
+    /// inherited handle but its three standard ones, then resumes it.
     fn start(
         &self,
         start: &ProcessTreeStart<'_>,
@@ -481,6 +487,7 @@ pub fn run_process_tree(
         program,
         arguments,
         directory,
+        environment,
         time_limit,
         stop,
         output_limit,
@@ -505,7 +512,7 @@ pub fn run_process_tree(
         elapsed: elapsed(),
     };
 
-    if let Some(failure) = refused_command(program, arguments, directory) {
+    if let Some(failure) = refused_command(program, arguments, directory, environment) {
         return not_started(ProcessTreeEnd::StartFailed(failure), false);
     }
     if stop() {
@@ -519,6 +526,7 @@ pub fn run_process_tree(
         program,
         arguments,
         directory,
+        environment,
         leave_own_job,
     };
     let StartedProcessTree {
@@ -612,11 +620,12 @@ pub fn run_process_tree(
     }
 }
 
-/// Why `program`, `arguments` and `directory` start nothing, if they do not.
+/// Why `program`, `arguments`, `directory` and `environment` start nothing, if they do not.
 fn refused_command(
     program: &Path,
     arguments: &[String],
     directory: &Path,
+    environment: &[(String, String)],
 ) -> Option<ProcessTreeStartFailure> {
     if !program.is_absolute() {
         return Some(ProcessTreeStartFailure::ProgramNotAbsolute);
@@ -627,6 +636,9 @@ fn refused_command(
     if program.to_string_lossy().contains('\0')
         || directory.to_string_lossy().contains('\0')
         || arguments.iter().any(|argument| argument.contains('\0'))
+        || environment
+            .iter()
+            .any(|(name, value)| name.contains('\0') || value.contains('\0'))
     {
         return Some(ProcessTreeStartFailure::NulCharacter);
     }
@@ -969,6 +981,49 @@ fn quoted_argument(argument: &str) -> String {
     quoted
 }
 
+/// Since 0.12.194: an environment block (`name=value` texts in UTF-16, each ended by a NUL, then one
+/// more NUL) of `entries`, the user's own in their order, with `added` in place of any of the same
+/// name whatever its case; the block is kept in the order of the names, as the system asks.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn environment_block(entries: &[Vec<u16>], added: &[(String, String)]) -> Vec<u16> {
+    // The name of an entry in upper case, as names are compared; a drive's own entry (`=C:=…`)
+    // begins with the sign, which is then part of its name.
+    let name = |entry: &[u16]| -> Vec<u16> {
+        let end = entry
+            .iter()
+            .skip(1)
+            .position(|unit| *unit == u16::from(b'='))
+            .map_or(entry.len(), |at| at + 1);
+        String::from_utf16_lossy(&entry[..end])
+            .to_uppercase()
+            .encode_utf16()
+            .collect()
+    };
+    let mut kept = entries
+        .iter()
+        .map(|entry| (name(entry), entry.clone()))
+        .collect::<Vec<_>>();
+    for (added_name, value) in added {
+        let entry = format!("{added_name}={value}")
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        let key = name(&entry);
+        kept.retain(|(other, _)| *other != key);
+        let at = kept
+            .iter()
+            .position(|(other, _)| *other > key)
+            .unwrap_or(kept.len());
+        kept.insert(at, (key, entry));
+    }
+    let mut block = Vec::new();
+    for (_, entry) in kept {
+        block.extend(entry);
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
 /// The program's monotonic clock, from the first reading of this process.
 fn monotonic_now() -> Duration {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -1029,6 +1084,7 @@ mod os {
     use super::{
         ProcessTree, ProcessTreeStart, ProcessTreeStartError, ProcessTreeStartFailure,
         ProcessTreeStartStep, ProcessTreeSystemError, StartedProcessTree, command_line,
+        environment_block,
     };
     use std::ffi::{OsStr, c_void};
     use std::mem::{size_of, size_of_val, zeroed};
@@ -1100,6 +1156,30 @@ mod os {
             // SAFETY: a block `CreateEnvironmentBlock` returned, destroyed exactly once.
             unsafe {
                 DestroyEnvironmentBlock(self.0);
+            }
+        }
+    }
+
+    impl EnvironmentBlock {
+        /// Since 0.12.194: the block's entries, each without its NUL.
+        fn entries(&self) -> Vec<Vec<u16>> {
+            let mut entries = Vec::new();
+            let mut unit = self.0.cast_const().cast::<u16>();
+            loop {
+                let mut entry = Vec::new();
+                // SAFETY: a live block `CreateEnvironmentBlock` returned: UTF-16 texts each ended
+                // by a NUL, the last followed by one more NUL, at which the reading stops.
+                unsafe {
+                    while unit.read() != 0 {
+                        entry.push(unit.read());
+                        unit = unit.add(1);
+                    }
+                    if entry.is_empty() {
+                        return entries;
+                    }
+                    unit = unit.add(1);
+                }
+                entries.push(entry);
             }
         }
     }
@@ -1279,6 +1359,13 @@ mod os {
     ) -> Result<StartedProcessTree, ProcessTreeStartError> {
         use ProcessTreeStartStep as Step;
         let environment = user_environment().map_err(|error| failed(Step::Environment, error))?;
+        // Since 0.12.194: the start's own variables; without any, the user's block as it is.
+        let own_block = (!start.environment.is_empty())
+            .then(|| environment_block(&environment.entries(), start.environment));
+        let environment_pointer = own_block.as_ref().map_or_else(
+            || environment.0.cast_const(),
+            |block| block.as_ptr().cast::<c_void>(),
+        );
         let job = new_job().map_err(|error| failed(Step::Job, error))?;
         let pipe_failed = |error: std::io::Error| failed(Step::Pipes, io_error_code(&error));
         let (input_reader, input_writer) = std::io::pipe().map_err(pipe_failed)?;
@@ -1341,7 +1428,7 @@ mod os {
                 null(),
                 1,
                 flags,
-                environment.0.cast_const(),
+                environment_pointer,
                 directory.as_ptr(),
                 (&raw const startup).cast::<STARTUPINFOW>(),
                 &mut information,
@@ -1589,6 +1676,7 @@ mod tests {
                 program,
                 arguments,
                 directory: &directory,
+                environment: &[],
                 time_limit,
                 stop: &never,
                 output_limit: 4096,
@@ -1796,5 +1884,43 @@ mod tests {
         assert_eq!(ends, [&ProcessTreeChannelRead::Ended], "{run:?}");
         assert!(matches!(run.end, ProcessTreeEnd::Exited { .. }), "{run:?}");
         assert!(run.cleanup.confirmed, "{run:?}");
+    }
+
+    // Since 0.12.194: the command interpreter prints a variable the request names, one it names in
+    // place of the user's own (whatever the case of the name), and one of the user's it does not
+    // name.
+    #[test]
+    fn a_real_program_starts_with_the_requests_variables_and_the_users() {
+        let directory = std::env::temp_dir();
+        let never = || false;
+        let run = run_process_tree(
+            &SystemProcessTree,
+            ProcessTreeRequest {
+                program: &interpreter(),
+                arguments: &[
+                    "/d".to_owned(),
+                    "/c".to_owned(),
+                    "echo %AC_TREE_TEST%-%PATHEXT%-%SystemRoot%".to_owned(),
+                ],
+                directory: &directory,
+                environment: &[
+                    ("AC_TREE_TEST".to_owned(), "two words".to_owned()),
+                    ("PathExt".to_owned(), ".named".to_owned()),
+                ],
+                time_limit: Duration::from_secs(30),
+                stop: &never,
+                output_limit: 4096,
+                stdio: ProcessTreeStdio::Collected,
+            },
+        );
+        assert_eq!(run.end, ProcessTreeEnd::Exited { exit_code: 0 }, "{run:?}");
+        let output = run.output.expect("a collected output");
+        let text = String::from_utf8_lossy(&output.bytes);
+        let root = std::env::var("SystemRoot").expect("SystemRoot names the system's folder");
+        assert!(
+            text.to_ascii_lowercase()
+                .contains(&format!("two words-.named-{root}").to_ascii_lowercase()),
+            "{text}"
+        );
     }
 }

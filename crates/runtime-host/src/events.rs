@@ -6,7 +6,7 @@ use crate::{RuntimeClock, RuntimeHostError, RuntimeHostResult};
 use actingcommand_contract::codes::{SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{
-    ActionId, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft,
+    ActionId, CaptureItem, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft,
     EventSeverity, EventSource, IdentifierIssuer, InstanceId, LeaseId, LeaseToken, OriginModule,
     RuntimeErrorCode, RuntimeOperation, RuntimeRequest, SanitizedEventDraft,
     ValidatedRuntimeRequest,
@@ -164,6 +164,28 @@ impl RuntimeEvents {
             links,
             payload.into(),
         ))
+    }
+
+    /// The console's live view, S5: an Info record of the Runtime's own for the ledger's capture
+    /// interface (`actingcommand_contract::LedgerCapture`), its identifier minted here; the ledger
+    /// gives it its time as it takes it, and drafts and checks it on its own threads.
+    pub(crate) fn capture_item(
+        &self,
+        links: EventLinksDraft,
+        payload: impl Into<EventPayloadDraft>,
+    ) -> RuntimeHostResult<CaptureItem> {
+        Ok(CaptureItem {
+            event_id: self.issuer.mint_event_id().map_err(|_| id_error())?,
+            severity: EventSeverity::Info,
+            payload: payload.into(),
+            links,
+            origin: EventOrigin::new(
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+            ),
+            source: None,
+        })
     }
 
     /// A rejected draft fails with the contract's own sanitization code; the rejected

@@ -2283,6 +2283,27 @@ actingcommand_contract::outcome_codes! {
         /// `external_runner`).
         ExternalProbeLevelLowered => "external_probe_level_lowered": warning / none,
         // ---- Workflow #501 S4: end
+        // ---- Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"):
+        // begin
+        /// Warning. The adb guard refused commands of an external step's program, one record for
+        /// each command and class once its tree ended (keys `pack_operation_id`, `external_runner`,
+        /// `subcommand` adb's word for it or `other`, `adb_refusal` the class, `count` how often);
+        /// never an argument. No refused command reached adb, and the refusal fails nothing.
+        ExternalAdbCommandRefused => "external_adb_command_refused": warning / none,
+        /// Error. The machine's adb server was another process, or none, once the tree of an
+        /// external step's program ended than right before it started (keys `pack_operation_id`,
+        /// `external_runner`, `replaced_pid` the process it was, `pid` the one that listens in its
+        /// place, absent for none): every device's connection through it was dropped. The step
+        /// fails, and a scheduled run's task is held at this first failure; nothing restarts a
+        /// server. No ladder counts it: the instance's device has no fault to climb for.
+        ExternalAdbServerChanged => "external_adb_server_changed": error / none,
+        /// Warning, in the daemon's log alone. Which process is the machine's adb server is not
+        /// known: nothing listens on its port (`adb_port`), or the system did not say (`os_error`).
+        /// Said once at the start of a Runtime that names an external runner, and each time an
+        /// external step is refused for it or fails by it (keys `pack_operation_id`,
+        /// `external_runner`, absent at the start); that step's own failure is in the ledger.
+        ExternalAdbServerUnknown => "external_adb_server_unknown": warning / none,
+        // ---- Since 0.12.194: end
     }
 }
 

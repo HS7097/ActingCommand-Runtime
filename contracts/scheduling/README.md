@@ -3308,7 +3308,8 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   has a latest scheduled dispatch that was handed a `run_cap` (`policy_dispatch_parameters`,
   [../remedies.md](../remedies.md), section 4) and that has not ended, or ended after the pool's
   reading was observed. Only a reading observed at or after that end makes the pool known again;
-  one the run wrote while it ran does not. The evaluation's pool values say so, so every reader
+  one the run wrote while it ran does not, but where a marked resource book row covers the run (*A run
+  its row covers* below). The evaluation's pool values say so, so every reader
   of them sees the pool unknown: the triggers (`resource_projection` Unknown, the pool's key
   suggested with `fact_stale`), the net benefit, the lines (`capped_cap_unknown`; an episode under
   way waits), the reserve gate (its step 1) and the spend values (no `spend_allowance`, no
@@ -3399,7 +3400,9 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   kept.
 - **A run its row covers** (Workflow #522 BOOK-B4b-3; the coordinator's rulings of 12-26 on B4b). The
   host may mark a row in force as covering the runs before it: every run of the instance that ended was
-  booked on it as what it really took and gave, or stopped it, or does not touch the key. No Runtime
+  booked on it as what it really took and gave, or stopped it, or does not touch the key, or opened it on
+  its own reading taken after its last press of the key ([../resource-readings.md](../resource-readings.md),
+  "Bookings", *Read back*). No Runtime
   marks one yet, and without the mark every evaluation is the one before. A run told its turns, or a
   goal's gap, that a marked row covers leaves the pool unread by neither rule above, for none of their
   readers: what it took and gave is in the row, once. Covered is a run of the key's own instance that
@@ -4254,8 +4257,9 @@ then held back; the idle check stopped it again, with no end.
   it to sleep, asleep or awake, that no hold of positions 1 or 2 holds, a candidate a later
   position of the order of the deferrals defers with no time of its own (a suspended package, a
   closed pack schedule's row with no end, since 0.12.81 a value set on the application that
-  excludes the task's rule, Workflow #500 SV-2's position 5a, an owed rerun's pacing, a remedy
-  round, an availability denial with no release) counts for the idle plan as held back with
+  excludes the task's rule, Workflow #500 SV-2's position 5a, since 0.12.194 an external runner its
+  package needs that is not attached to the application, External runners R3's position 5b, an owed
+  rerun's pacing, a remedy round, an availability denial with no release) counts for the idle plan as held back with
   no time, as behind a hold: not due, no wake of its own; "eligible with no wake is due" stays for
   a hold of the instance itself. Its decision, its reason and the not-run explanation are as
   before. Before 0.12.79 the plan counted such an eligible decision with no wake due: it woke an
@@ -4277,7 +4281,8 @@ then held back; the idle check stopped it again, with no end.
     every such position, not only the first, since one that names no time holds the candidate
     whatever a time-bound one does before it: the package's suspension (without its lift check, as
     #484's look ahead), the pack schedule's row, the value set on the application or the rule's
-    value the package refuses, an owed rerun's pacing and a remedy round. It reads nothing the time
+    value the package refuses, the external runner not attached (since 0.12.194), an owed rerun's
+    pacing and a remedy round. It reads nothing the time
     that has not come decides: no availability (the budgets, the activity window and interval, a
     backoff and a task's pause are judged on the dispatch the evaluation builds for an eligible
     candidate, and there is none), no benefit gate, no pool line, no no-progress guard. Where it

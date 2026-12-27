@@ -788,6 +788,25 @@ actingcommand_contract::outcome_vocabulary! {
         RunnerFileUnmatched => "runner_file_unmatched",
         RunnerFilesTooMany => "runner_files_too_many",
         RunnerEntryChanged => "runner_entry_changed",
+        // External runners L1 (since 0.12.194; contracts/install-cli.md, "Changing one external
+        // runner", *Attached to an application*), each of `external-runner add` or `external-runner
+        // update` and before anything is written: the entry would be the copy of a program another
+        // runner (`external_runner`) is registered with already (`path` that copy's folder, `alias`
+        // the application it is attached to, when it is); the application (`alias`) has a runner of
+        // that kind (`external_runner`) already; the folder given (`path`) is not one the runner's
+        // program (`external_runner`) lies in or an argument of it names. Fix round 1: the first
+        // with what of the entry is that copy (`json_pointer`), and the third too for a folder the
+        // program lies in that no argument names while one names another (`json_pointer`).
+        RunnerHomeInUse => "runner_home_in_use",
+        RunnerKindInUse => "runner_kind_in_use",
+        RunnerHomeUnrelated => "runner_home_unrelated",
+        // External runners L1 fix round 1 (since 0.12.194): an `external-runner update` without a
+        // declaration, which computes no digest again, follows a runner (`external_runner`) to
+        // another folder, before anything is written: a file there (`path`) is not the one
+        // registered (`expected_sha256`, `actual_sha256`); an argument (`json_pointer`) goes on
+        // naming the folder it had (`path`), in a spelling `{home}` does not stand for.
+        RunnerFileChanged => "runner_file_changed",
+        RunnerHomeLeftNamed => "runner_home_left_named",
     }
 }
 

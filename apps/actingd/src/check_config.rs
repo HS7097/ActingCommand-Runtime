@@ -138,6 +138,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         process_priority: _,
         device_groups,
         external_runners_unavailable,
+        external_runners_unattached,
     } = file.assemble_or_refusal().map_err(|(code, refusal)| {
         let error = match device.as_ref().filter(|device| device.code() == code) {
             Some(device) => {
@@ -278,6 +279,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         emulator_autostart,
         device_groups: device_groups.names(),
         external_runners_unavailable,
+        external_runners_unattached,
     };
     let (mut report, mut notes) = summarize(&config_path, &checked, &resource_packages)
         .map_err(|(code, stage)| staged(ActingdError::config(code), stage))?;
@@ -777,6 +779,9 @@ struct CheckedAssembly {
     /// Workflow #501 S2 fix round 2: one `external_runner_unavailable` per external runner the
     /// assembly set aside, in identifier order.
     external_runners_unavailable: Vec<Outcome>,
+    /// External runners R1: one `external_runner_not_attached` per external runner that names no
+    /// application, in identifier order.
+    external_runners_unattached: Vec<Outcome>,
 }
 
 /// Workflow #361 C3: `policy_plan`, startup's catalog plan as previewed from the ledger.
@@ -1142,6 +1147,8 @@ fn summarize(
     // note, never a refusal: a start sets it aside and goes on, and the host's recheck before each
     // start of its program keeps it from running while the file stays so.
     notes.extend(checked.external_runners_unavailable.iter().cloned());
+    // External runners R1: so is one attached to no application.
+    notes.extend(checked.external_runners_unattached.iter().cloned());
     notes.extend(live_view_stream_notes(checked)?);
     let bind_address = checked.host.bind_address();
     // The new tunables (Workflow #318, cfg2) echoed from the manifest, so this report and

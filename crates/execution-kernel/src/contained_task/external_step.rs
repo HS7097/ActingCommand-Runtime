@@ -159,6 +159,10 @@ pub enum ExternalRunnerSupport {
     /// run's instance is one that form is not served on (a handset), as
     /// [`ExternalStepAnswer::ProxyBackendUnsupported`] says at the step.
     ProxyBackendUnsupported,
+    /// Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): the adb guard the runtime
+    /// hands external programs in place of adb is not where it belongs, cannot be read or is not
+    /// the one of the installed Tools (`state`), so no external step runs.
+    AdbGuardUnready { state: FileState },
 }
 
 /// Workflow #501 S3: how the runtime's run of an external step ended. A stop of the run (its
@@ -282,7 +286,7 @@ impl TaskExternalEffect {
 
 /// A runner's identifier of the configuration's form: 1 to 32 bytes of lowercase ASCII letters,
 /// digits and `_`.
-fn runner_valid(runner: &str) -> bool {
+pub(super) fn runner_valid(runner: &str) -> bool {
     (1..=MAX_RUNNER_BYTES).contains(&runner.len())
         && runner
             .bytes()
@@ -388,6 +392,22 @@ impl LinearExternal {
     /// handset (`external_proxy_backend_unsupported`), as the step's own answer ends it.
     pub(super) fn proxy_backend_unsupported(&self, operation_label: &str) -> ContainedTaskError {
         self.ended(PROXY_BACKEND_UNSUPPORTED, operation_label)
+    }
+
+    /// Since 0.12.194: the adb guard is not ready (`external_run_spawn_failed` at the stage
+    /// `adb_guard`, naming the guard's state), so nothing of the run starts.
+    pub(super) fn adb_guard_unready(
+        &self,
+        operation_label: &str,
+        state: FileState,
+    ) -> ContainedTaskError {
+        self.ended_with(
+            RUN_SPAWN_FAILED,
+            operation_label,
+            self.values(RUN_SPAWN_FAILED, operation_label)
+                .external_run_stage(ExternalRunStage::AdbGuard)
+                .state(state),
+        )
     }
 
     /// Workflow #501 S4: the file at `file` of this step's runner does not pass its check

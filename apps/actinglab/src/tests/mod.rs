@@ -416,6 +416,11 @@ mod gate_526_standby;
 // scripted Runtime, a made-up game root and this program's package reader.
 #[path = "gate_526_standby_lab.rs"]
 mod gate_526_standby_lab;
+// External runners L1 (0.12.194): the command line of the rows that change an external runner, on
+// Windows, where the rescue module runs.
+#[cfg(windows)]
+#[path = "gate_external_l1.rs"]
+mod gate_external_l1;
 // Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
 // one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
 // that changed between its pages is answered with its warning.

@@ -18978,9 +18978,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "The requested external runner is not available under its declared name.",
-      "common_causes": "The operation refers to an undeclared or unresolved runner in the selected configuration.",
-      "handling": "Check the operation and exact registered runner ID against the configuration in effect."
+      "description": "The external runner a package's step names is not available to this run: no runner of that kind is attached to the application the run is of. The run ended before it lent the device or started anything.",
+      "common_causes": "The runner is not registered, is registered but attached to no application (as every entry written before the attachment was), or is attached to another application, which alone may use it; or the entry's kind is not what the package names.",
+      "handling": "Check external_runner, the kind the package names, against the configuration in effect: attach a copy of that runner to this application (its own folder, one application for each copy), or leave the task off this application. Attaching one lets the tasks that only waited for it run again."
     },
     "external_runner_hash_mismatch": {
       "category": "error",
@@ -19003,7 +19003,7 @@
       "status": "active",
       "since": "0.12.165",
       "description": "A declared external runner file could not be verified against its configured identity.",
-      "common_causes": "Reading or checking the program or an associated file failed, or its digest differed from the declaration.",
+      "common_causes": "Reading or checking the program or an associated file failed, or its digest differed from the declaration; or the runner's own folder does not hold on the disk now: it, or a path one of the runner's arguments names, leads to the folder of another registered runner, or another's leads to it (state home_shared), or no folder of a drive of this machine is there (home_unresolved).",
       "handling": "Identify the affected file and verify its provenance and configured digest before any further execution. Do not accept an unverified replacement."
     },
     "request_query_runs_completed": {

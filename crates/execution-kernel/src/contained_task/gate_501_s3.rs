@@ -32,6 +32,7 @@ use super::tests::admission_deadline;
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
 use crate::codes::{ExternalHandshakeFailure, ExternalRunStage};
+use actingcommand_contract::outcome::FileState;
 use actingcommand_contract::{
     BundleIndex, BundleIndexVersion, BundleMaintenance, BundlePack, MaintenanceUse, ReaderProblem,
     package_edge_holds,
@@ -1295,6 +1296,42 @@ fn p2_a_proxy_input_on_another_frame_ends_the_run_with_its_own_code() {
         "{error}"
     );
     assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+}
+
+// Since 0.12.194 (contracts/linear-steps.md, "External steps", "The adb guard"): a device whose adb
+// guard is not there answers so when it is asked about the runner. The host's question before any
+// layer of the run ends the run there with `external_run_spawn_failed`, its stage `adb_guard` and
+// the guard's state beside the step and the runner, the device having recorded nothing; the run's
+// own question after `RunStarted` ends it the same way. Nothing is captured or sent, and the
+// device is never asked to run the step.
+#[test]
+fn a_missing_adb_guard_refuses_the_run_before_any_capture() {
+    let prepared = admitted("an external step", &path_task(external_step()));
+    let mut device = ScriptedRuntime::new(path_screens())
+        .with_external_runners(&[RUNNER])
+        .with_adb_guard_unready(FileState::Missing);
+    let early = match prepared.refuse_unready_runners(&mut device) {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("expected the run refused before its layers, got {other:?}"),
+    };
+    assert!(device.traces().is_empty(), "{:?}", device.traces());
+    let (result, device) = run(&prepared, device);
+    let late = failed("no adb guard", result);
+    for error in [&early, &late] {
+        assert_eq!(error.code().as_str(), SPAWN_FAILED, "{error}");
+        assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+        assert_eq!(value(error, "pack_operation_id"), json!("run"), "{error}");
+        assert_eq!(value(error, "external_runner"), json!(RUNNER), "{error}");
+        assert_eq!(
+            value(error, "external_run_stage"),
+            json!(ExternalRunStage::AdbGuard.as_str()),
+            "{error}"
+        );
+        assert_eq!(value(error, "state"), json!("missing"), "{error}");
+    }
+    assert!(device.external_requests().is_empty());
+    assert_eq!(device.captures(), 0);
+    assert!(device.inputs().is_empty(), "{:?}", device.inputs());
 }
 
 // Workflow #501 P2 fix round 1 (the review's second finding; contracts/linear-steps.md, "External

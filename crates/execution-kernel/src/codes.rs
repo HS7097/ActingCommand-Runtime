@@ -647,9 +647,16 @@ actingcommand_contract::outcome_vocabulary! {
     /// Workflow #501 S4 fix round 1 (vocabulary `external_run_stage`; `contracts/linear-steps.md`,
     /// "External steps", "The host"): where the run of an external step's program failed, the
     /// value of `external_run_spawn_failed` (the steps before and of its start) and of
-    /// `external_run_wait_failed` (`wait`, `read`; Workflow #501 P2: `write`); `os_error` beside it
-    /// when the system gave one.
+    /// `external_run_wait_failed` (`wait`, `read`; Workflow #501 P2: `write`; since 0.12.194
+    /// `adb_server` on both); `os_error` beside it when the system gave one.
     pub enum ExternalRunStage: "external_run_stage" {
+        /// Since 0.12.194 ("The adb guard"): the adb guard the Runtime hands an external program in
+        /// place of adb is not there, or is not the one of the installed Tools; `state` says how
+        /// where the run is refused before any of its layers.
+        AdbGuard => "adb_guard",
+        /// Since 0.12.194: the process that is the machine's adb server could not be read, before
+        /// the program started or after it ended, so whether it is still the same is not known.
+        AdbServer => "adb_server",
         /// The runner's working directory could not be made.
         WorkDir => "work_dir",
         /// The system's random generator gave no nonce for the greeting.

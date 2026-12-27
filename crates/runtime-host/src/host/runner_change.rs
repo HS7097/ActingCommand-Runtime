@@ -6,7 +6,8 @@
 //! an external step may run on this machine are added, removed or replaced without a restart. Nothing
 //! else of the Runtime is touched but the pairs that waited for a runner (below): no instance is
 //! paused or held, no run is stopped or waited for, no device is reached, and the policy's lock is not
-//! taken to make the change (no evaluation reads the section).
+//! taken to make the change (External runners R3: an evaluation reads the section once, as its cycle
+//! starts, and the change wakes one that reads it anew).
 //!
 //! - **Why the configuration in effect is all there is to replace.** A run reads its runners from it
 //!   at each use (`HostShared::external_runners_in_effect`: the question before any of its layers,
@@ -19,12 +20,22 @@
 //! - **Everything that may refuse, before anything is written.** Under the configuration's gate,
 //!   held to the end, the dry run's checks (`check_over_candidate`), then every configuration fact
 //!   the apply records, built and checked as the ledger takes it (`candidate_invalid`, the record's
-//!   refusal its cause). Last, a runner in use: a registered run, one that is prepared and waits
-//!   for its turn too, whose main package names a runner the file removes or replaces refuses the
-//!   change (`external_runner_in_use`, `aliases` the runs' instances, `keys` those runners),
-//!   nothing waited for and no run stopped. A runner added, and one no registered run names, is
-//!   changed whatever runs. A run that ended is no use of its runner, one whose program's tree could
-//!   not be confirmed empty among them: its instance stays fenced whatever the section says.
+//!   refusal its cause). Last, a runner in use (External runners R2: `HostShared::runners_in_use`; an
+//!   application uses the runner of a kind that is attached to it, and no other): a registered run of
+//!   the application a runner is attached to, one that is prepared and waits for its turn too, whose
+//!   main package names that runner's kind refuses the change that removes or replaces it, its
+//!   application or its folder changed included (`external_runner_in_use`, `aliases` those
+//!   applications, `keys` those runners), nothing waited for and no run stopped. A runner added, and
+//!   one no such run names, is changed whatever runs: one application's run holds back no change of
+//!   another's copy, though both are of one kind.
+//! - **A copy whose processes may still run is in use too** (External runners R2). A run that ended
+//!   is no use of its runner, but for one whose program's process tree could not be confirmed empty,
+//!   in either form: what is left of it may still run from the copy's folder, and a program an
+//!   application is given does not run twice from one. So that application's fence marks the copy
+//!   (`HostShared::fence_unconfirmed_tree`), and until the fence is lifted the copy is not attached
+//!   to another application, not given another folder and not removed: the same refusal, caused by
+//!   the application's fence (`instance_resources_fenced`). The mark is the fence's, in memory: it is
+//!   there before the run leaves the run table, it ends with the fence, and no restart keeps either.
 //! - **No run falls between the look and the change.** A run notes the runners its package names
 //!   (`HostShared::note_run_runners`) once that package is prepared and before it reads any runner,
 //!   under `runner_change_gate`, which this apply holds from its look at the runs until the file's
@@ -54,22 +65,28 @@
 //!   effect, and before it is answered, the pairs that wait so over a runner the file registers, new
 //!   or with another entry as a run reads it, are released (`failure_pairs.rs`,
 //!   `HostShared::release_pairs_of_runners`), so the evaluation this change wakes may dispatch them. A
-//!   removal releases nothing: only the runners the file has are looked at. A pair its own rule paused
-//!   over such a failure stays paused: the answer names it when the request asks (`paused_tasks`),
-//!   for a person to lift. Neither is recorded, as no release of a pair is; both memories are read
-//!   after the configuration's gate is let go. A run that read the section before the change and is
-//!   settled after the release sets its pair's wait as any failure does.
+//!   removal releases nothing: only the runners the file has are looked at. External runners R2: only
+//!   the pairs of the application that runner is attached to, over its kind, so a copy attached to
+//!   one application lets go nothing of another's, and one attached to none nothing. A pair its own
+//!   rule paused over such a failure stays paused: the answer names it when the request asks
+//!   (`paused_tasks`, by the same application and kind), for a person to lift. Neither is recorded,
+//!   as no release of a pair is; both memories are read after the configuration's gate is let go. A
+//!   run that read the section before the change and is settled after the release sets its pair's
+//!   wait as any failure does.
 //! - **Lock order**: `instance_change_gate` -> the configuration's gate -> `runner_change_gate` ->
-//!   each of these, let go before the next is taken: the contained runs and the registered set (the
-//!   look); for each record the Runtime's facts, then `fact_write_gate` with what every append takes
-//!   under it (the ledger's writer, the Runtime's facts, the instance fact store, the counters of
-//!   the written record); the configuration in effect; and, as its readers are told, the scheduler
-//!   and the registered set (the configuration's checks), the recovery ladder's section and the
-//!   stability counter. A run takes `runner_change_gate` holding nothing else, so no path takes the
+//!   each of these, let go before the next is taken: the registered set, the contained runs and then
+//!   the fences (the look; External runners R2: in that order, since a run marks its fence before it
+//!   leaves the run table); for each record the Runtime's facts, then `fact_write_gate` with what
+//!   every append takes under it (the ledger's writer, the Runtime's facts, the instance fact store,
+//!   the counters of the written record); the configuration in effect; and, as its readers are told,
+//!   the scheduler and the registered set (the configuration's checks), the recovery ladder's section
+//!   and the stability counter. A run takes `runner_change_gate` holding nothing else, so no path takes the
 //!   two the other way round. External runners E4: the pairs' lock and then the policy's, each alone,
-//!   under `instance_change_gate` only, as an addition takes the policy's.
+//!   under `instance_change_gate` only, as an addition takes the policy's (External runners R2: the
+//!   registered set's before them, alone too).
 
 use super::instance_change::instance_change;
+use super::resource_fence::resource_fence_error;
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::InstanceChange;
@@ -154,9 +171,10 @@ impl HostShared {
             .with_outcome_values(|outcome| failure.with_values(outcome))
         };
         // The runners the file removes or replaces, and (External runners E4) those it registers, new
-        // or with another entry.
+        // or with another entry: External runners R2: which application may use which kind by them.
         let gone = runners_not_in(&checked.current, &checked.over).map_err(unread)?;
-        let registered = runners_not_in(&checked.over, &checked.current).map_err(unread)?;
+        let registered =
+            attachments(&runners_not_in(&checked.over, &checked.current).map_err(unread)?);
         // The last refusal; held until the file's section is in effect (module documentation).
         let runner_gate = lock(&self.runner_change_gate, HostLocation::ApplyInstanceChange)?;
         if let Some(refused) = self.runners_in_use(&gone)? {
@@ -226,65 +244,103 @@ impl HostShared {
         })
     }
 
-    /// The refusal of a change that removes or replaces the runners `gone` while a registered run's
-    /// main package names one of them: `external_runner_in_use` with the instances of those runs
-    /// (`aliases`) and the runners they name (`keys`), each in order and once; `None` when no run
-    /// does. The caller holds `runner_change_gate`, under which every run notes its runners.
+    /// The refusal of a change that removes or replaces the runners `gone` while one of them is in
+    /// use (module documentation): `external_runner_in_use` with the applications that use one
+    /// (`aliases`) and the runners they use (`keys`, by their entries), each in order and once;
+    /// `None` when none is. External runners R2: each is asked of the application it is attached to
+    /// alone, by the kind its packages name it by: a registered run of that application whose main
+    /// package names the kind, or a fence of it that holds the copy, whose
+    /// `instance_resources_fenced` is then the refusal's cause; a runner attached to no application
+    /// is used by nothing. The caller holds `runner_change_gate`, under which every run notes its
+    /// runners.
     fn runners_in_use(
         &self,
-        gone: &BTreeSet<String>,
+        gone: &[ExternalRunner],
     ) -> RuntimeHostResult<Option<InstanceChangeRefusal>> {
-        if gone.is_empty() {
-            return Ok(None);
-        }
-        let mut instances = BTreeSet::new();
-        let mut used = BTreeSet::new();
-        for control in lock(&self.contained_runs, HostLocation::ApplyInstanceChange)?.values() {
+        let at = HostLocation::ApplyInstanceChange;
+        // An application whose run is registered is in the registered set: a removal is refused
+        // while one is, and a removal, which takes its fence with it, leaves no runner attached to
+        // it; both hold the instance change gate.
+        let mut attached = Vec::new();
+        {
+            let registered = lock(&self.registered_instances, at)?;
             for runner in gone {
-                if control.names_external_runner(runner) {
-                    instances.insert(control.instance_id);
-                    used.insert(format!("{EXTERNAL_RUNNERS}.{runner}"));
+                let Some(alias) = runner.instance.as_deref() else {
+                    continue;
+                };
+                for (instance_id, instance) in registered.iter() {
+                    if instance.instance_alias == alias {
+                        attached.push((*instance_id, alias, runner));
+                    }
                 }
             }
         }
-        if used.is_empty() {
+        if attached.is_empty() {
             return Ok(None);
         }
-        // An instance a run is registered on is in the registered set: a removal is refused while
-        // one is, and both hold the instance change gate.
-        let aliases = lock(
-            &self.registered_instances,
-            HostLocation::ApplyInstanceChange,
-        )?
-        .iter()
-        .filter(|(instance_id, _)| instances.contains(*instance_id))
-        .map(|(_, instance)| instance.instance_alias.clone())
-        .collect::<BTreeSet<_>>();
-        Ok(Some(
-            InstanceChangeRefusal::new(InstanceChangeProblem::ExternalRunnerInUse)
-                .with_aliases(aliases)
-                .with_keys(used),
-        ))
+        let mut aliases = BTreeSet::new();
+        let mut keys = BTreeSet::new();
+        for control in lock(&self.contained_runs, at)?.values() {
+            for (instance_id, alias, runner) in &attached {
+                if control.instance_id == *instance_id
+                    && control.names_external_runner(&runner.kind)
+                {
+                    aliases.insert((*alias).to_owned());
+                    keys.insert(format!("{EXTERNAL_RUNNERS}.{}", runner.id));
+                }
+            }
+        }
+        // After the runs: a run marks its fence before it leaves the run table.
+        let mut fenced = None;
+        for (instance_id, alias, runner) in &attached {
+            if self.fence_holds_runner(*instance_id, &runner.kind)? {
+                fenced.get_or_insert(*instance_id);
+                aliases.insert((*alias).to_owned());
+                keys.insert(format!("{EXTERNAL_RUNNERS}.{}", runner.id));
+            }
+        }
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        let refused = InstanceChangeRefusal::new(InstanceChangeProblem::ExternalRunnerInUse)
+            .with_aliases(aliases)
+            .with_keys(keys);
+        Ok(Some(match fenced {
+            Some(instance_id) => refused.caused_by(
+                resource_fence_error(instance_id, RuntimeErrorCode::BackendOperationFailed)
+                    .outcome(),
+            ),
+            None => refused,
+        }))
     }
 }
 
 /// The runners of `config` that `other` has not, or has with another entry as a run reads it (a
 /// member written out at its default is the same entry; External runners E3: so is one that differs in
-/// what a person is shown alone, `label` and `describe`, which no run reads). Of the configuration in
-/// effect against the one over the file: the runners the file removes or replaces; the other way
-/// round (External runners E4), those it registers, new or with another entry.
+/// what a person is shown alone, `label` and `describe`, which no run reads), in identifier order. Of
+/// the configuration in effect against the one over the file: the runners the file removes or
+/// replaces; the other way round (External runners E4), those it registers, new or with another entry.
 fn runners_not_in(
     config: &EffectiveConfig,
     other: &EffectiveConfig,
-) -> Result<BTreeSet<String>, ConfigFailure> {
+) -> Result<Vec<ExternalRunner>, ConfigFailure> {
     let others = other.external_runners()?;
     Ok(config
         .external_runners()?
         .runners()
         .iter()
         .filter(|runner| others.get(&runner.id).map(as_run) != Some(as_run(runner)))
-        .map(|runner| runner.id.clone())
+        .cloned()
         .collect())
+}
+
+/// External runners R2: what each of `runners` that is attached to an application gives it: the
+/// application's alias and the kind its packages name.
+fn attachments(runners: &[ExternalRunner]) -> BTreeSet<(String, String)> {
+    runners
+        .iter()
+        .filter_map(|runner| Some((runner.instance.clone()?, runner.kind.clone())))
+        .collect()
 }
 
 /// External runners E3: `runner` as a run reads it, without what a person is shown.

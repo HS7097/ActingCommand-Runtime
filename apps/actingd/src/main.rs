@@ -740,6 +740,7 @@ fn start_daemon(
         device_bindings,
         device_groups,
         external_runners_unavailable,
+        external_runners_unattached,
         ..
     } = assemble_configuration(file)?;
     // RB-2 (Alice 2026-10-29 「设回正常」): right after the configuration is read, the process's
@@ -760,9 +761,13 @@ fn start_daemon(
     // Workflow #501 S2 fix round 2 (`contracts/runtime-config.md`, "External runners"): an
     // external runner one of whose files the assembly found not there, unreadable or of another
     // digest is set aside and the start goes on, with one warning daemon line each: the runner,
-    // the file by its place and its state, never a path.
-    for warning in &external_runners_unavailable {
-        write_stderr(&daemon_lines(warning, None));
+    // the file by its place and its state, never a path. External runners R1: and one that names no
+    // application, attached to none, one daemon line too.
+    for line in external_runners_unavailable
+        .iter()
+        .chain(&external_runners_unattached)
+    {
+        write_stderr(&daemon_lines(line, None));
     }
     // Workflow #337: the install root's adb check of `check-config`, before any side effect.
     require_adb(&adb_requirement)?;

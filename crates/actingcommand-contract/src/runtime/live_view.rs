@@ -232,7 +232,9 @@ impl LiveViewPause {
     ];
 }
 
-/// Why a view ended (`end`).
+/// Why a view ended (`end`): in `LiveViewStatus`'s answer and, since `ledger` 20, in the record of
+/// the end (`LiveViewEndedPayload`). Both are closed, so a word added here raises `runtime-client`
+/// and `ledger` in the same change, and `ledger` is one way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveViewEnd {
@@ -246,7 +248,8 @@ pub enum LiveViewEnd {
     InstanceRemoved,
     /// The Runtime is stopping.
     RuntimeStopping,
-    /// The stream it followed failed.
+    /// The stream it followed failed. Reserved: nothing ends a view so yet, since a stream that
+    /// fails ends no view.
     StreamFailed,
     /// A frame grew larger than the surface holds; the console opens a new view.
     GeometryOutgrew,

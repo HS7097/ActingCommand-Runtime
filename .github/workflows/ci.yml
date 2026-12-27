@@ -96,7 +96,16 @@ name: CI
 #   setup and build (9.3 at most in those runs) and the attribution and upload after the Test
 #   step. A shard whose Test step passes about 14 minutes is the sign to move a prefix, by the
 #   same sums over one run's logs.
-# - light: job 15, Test 8. host-lab: each shard job 32, Test 20. exec-core, exec-tooling, ledger,
+# - Two prefixes moved out of the last shard (2026-12-27): its Test step was killed at its 20
+#   minutes in runs 52064033659 (a second run of the job passed in 14.7) and 52069502134, with 746
+#   of 933 and 751 of 948 tests of the runtime-host library finished and none failed; the other
+#   four took 8.3-14.5. By the same sums, of its 14.5 minutes on a fast runner tests::gate_u held
+#   3.2 and tests::gate_522 1.6. The first now runs in shard 2, the lightest (8.3), the second in
+#   shard 3 (9.6), which gives about 11.0, 11.5, 11.2, 11.0 and 9.7 minutes on fast runners, the
+#   last the lightest again. The slow runner of the first run took 1.75 times as long as a fast one
+#   for the same tests (9.0 minutes against 5.2, up to gate_ss3), so each shard's Test rose to 30
+#   and its job to 42, which leaves the same 12 beside it.
+# - light: job 15, Test 8. host-lab: each shard job 42, Test 30. exec-core, exec-tooling, ledger,
 #   runtime-client, apps: job 35, Test 15. lint, flaky and gate have no such Test step and keep
 #   only their job limit.
 
@@ -394,9 +403,9 @@ jobs:
   host-lab:
     if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
     runs-on: windows-latest
-    # #71 FLK-13, FLK-19, board #499 and the five-shard split: each shard's job 32 leaves its
-    # Test step's 20 and 12 for setup, build, attribution and upload (the head of this file).
-    timeout-minutes: 32
+    # #71 FLK-13, FLK-19, board #499 and the five-shard split: each shard's job 42 leaves its
+    # Test step's 30 and 12 for setup, build, attribution and upload (the head of this file).
+    timeout-minutes: 42
     # Board #499: n shards of the same selection, flags, skips, features and threads (n is the
     # matrix's length: five since the split the head of this file records); each builds the whole
     # selection as the unsplit job did and passes its own libtest filters. Shard k < n runs the
@@ -422,8 +431,8 @@ jobs:
       CI_SHARD: ${{ matrix.shard }}
       CI_SHARD_COUNT: ${{ strategy.job-total }}
       CI_SHARD_F1: tests::gate_0 tests::gate_3 tests::gate_40 tests::gate_42 tests::gate_e tests::gate_l
-      CI_SHARD_F2: tests::gate_41 tests::gate_44 tests::gate_45 tests::gate_h tests::gate_i
-      CI_SHARD_F3: tests::gate_43 tests::gate_46 tests::gate_47 tests::gate_48 tests::gate_a tests::gate_m tests::policy_admission
+      CI_SHARD_F2: tests::gate_41 tests::gate_44 tests::gate_45 tests::gate_h tests::gate_i tests::gate_u
+      CI_SHARD_F3: tests::gate_43 tests::gate_46 tests::gate_47 tests::gate_48 tests::gate_522 tests::gate_a tests::gate_m tests::policy_admission
       CI_SHARD_F4: tests::gate_49 tests::gate_50 tests::gate_51 tests::gate_r tests::instance_workers
     steps:
       - uses: actions/checkout@v4
@@ -443,7 +452,7 @@ jobs:
           }
       - name: Test
         id: test
-        timeout-minutes: 20
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
@@ -602,7 +611,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     env:
-      CI_PACKAGES: -p actingcommand-actingd -p actingcommand-vision-provider-check -p actingcommand-mcp-entry-g2 -p actingcommand-actingwatch -p actingcommand-actinglab-mcp -p actingcommand-ios-bridge
+      CI_PACKAGES: -p actingcommand-actingd -p actingcommand-vision-provider-check -p actingcommand-mcp-entry-g2 -p actingcommand-actingwatch -p actingcommand-actinglab-mcp -p actingcommand-ios-bridge -p actingcommand-adb-guard
       CI_SKIP: ''
     steps:
       - uses: actions/checkout@v4

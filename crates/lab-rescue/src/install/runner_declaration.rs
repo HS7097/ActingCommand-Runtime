@@ -28,6 +28,9 @@
 //!   `probe`, `label`, and `describe` but for its file's place) goes into the entry as it is
 //!   written; the entry's shape is judged by the reader a start uses (`ExternalRunners::parse`),
 //!   not here.
+//! - **What it does not say** (External runners L1): which folder is the program's own and which
+//!   application the runner is attached to. The row asks both beside the declaration and writes them,
+//!   and `{home}` for that folder in the arguments, into the entry (`super::runner_edit`).
 
 use super::files;
 use crate::cli_line;
@@ -109,21 +112,7 @@ impl Folders {
             if by_name.contains_key(name) {
                 return Err(refused(ArgumentProblem::Repeated));
             }
-            let path = Path::new(path);
-            if !path.is_absolute() {
-                return Err(refused(ArgumentProblem::NotAbsolute));
-            }
-            let resolved = std::fs::canonicalize(path).map_err(|error| {
-                refused(ArgumentProblem::Unusable).caused_by(files::os_failure(
-                    path,
-                    &error,
-                    IoOp::Canonicalize,
-                ))
-            })?;
-            if !resolved.is_dir() {
-                return Err(refused(ArgumentProblem::Unusable));
-            }
-            by_name.insert(name.to_owned(), PathBuf::from(files::plain(&resolved)));
+            by_name.insert(name.to_owned(), folder_given(DIR_FLAG, Path::new(path))?);
         }
         Ok(Self { by_name })
     }
@@ -761,6 +750,26 @@ fn path_matches(pattern: &[String], path: &[&str]) -> bool {
             .split_first()
             .is_some_and(|(name, below)| name_matches(part, name) && path_matches(rest, below)),
     }
+}
+
+/// The folder `path` the option `flag` gives, resolved and in its ordinary spelling: absolute
+/// (`not_absolute` otherwise) and a folder that is there (`unusable`).
+pub(crate) fn folder_given(flag: &str, path: &Path) -> Result<PathBuf, Outcome> {
+    let refused = |problem: ArgumentProblem| cli_line::usage_invalid(Some(flag), problem);
+    if !path.is_absolute() {
+        return Err(refused(ArgumentProblem::NotAbsolute));
+    }
+    let resolved = std::fs::canonicalize(path).map_err(|error| {
+        refused(ArgumentProblem::Unusable).caused_by(files::os_failure(
+            path,
+            &error,
+            IoOp::Canonicalize,
+        ))
+    })?;
+    if !resolved.is_dir() {
+        return Err(refused(ArgumentProblem::Unusable));
+    }
+    Ok(PathBuf::from(files::plain(&resolved)))
 }
 
 /// The path of a file or folder that is there, resolved and in its ordinary spelling.

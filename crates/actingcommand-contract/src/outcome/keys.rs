@@ -1113,6 +1113,10 @@ outcome_keys! {
     // `external_run_wait_failed`). ----
     external_handshake_failure: vocab(external_handshake_failure),
     external_run_stage: vocab(external_run_stage),
+    // ---- Since 0.12.194 (contracts/linear-steps.md "External steps", "The adb guard"): why the
+    // adb guard refused a command of an external step's program, beside `subcommand` its word and
+    // `count` how often (`external_adb_command_refused`). ----
+    adb_refusal: vocab(adb_refusal),
     // ---- SCAN-MEASURED (contracts/business-identity-consensus.md, the select step's budget): a
     // select's scan refused a later viewport by the need it measured (`required_ms` is that need,
     // not the declared one; `candidate_sample_budget_insufficient`). ----

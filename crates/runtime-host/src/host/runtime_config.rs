@@ -898,7 +898,9 @@ impl HostShared {
     /// run, but never the entry of a runner its package names (`runner_change.rs`). Fix round 1 (the
     /// run-scope tripwire): a refusal here is not fatal, so the run that reads the section ends
     /// alone with it; only the configuration's lock that failed (fatal, as every lock of a table
-    /// every instance shares) is the Runtime's.
+    /// every instance shares) is the Runtime's. External runners R3: a policy cycle reads it too, once
+    /// as it starts, for position 5b of its evaluation; a refusal there skips that evaluation, said
+    /// and tried again as any that is not the Runtime's (`HostShared::skip_policy_evaluation`).
     pub(super) fn external_runners_in_effect(
         &self,
     ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {
@@ -1562,11 +1564,12 @@ impl HostShared {
     /// Workflow #522 BOOK-B4a-3: `scheduling.resource_book.enabled` in effect for each instance
     /// `aliases` name (`EffectiveConfig::resource_book_enabled` by its registry id; an alias the
     /// registry does not hold takes the section's key), by alias, read at every authoritative policy
-    /// cycle and every policy admission.
+    /// cycle and every policy admission. Workflow #522 BOOK-RB: and as a run is dispatched whose package
+    /// leaves a key to its own later reading (`HostShared::note_read_back_keys`).
     pub(super) fn resource_book_context(
         &self,
         aliases: &[&str],
-        operation: HostLocation,
+        operation: impl Into<Location>,
     ) -> RuntimeHostResult<BTreeMap<String, bool>> {
         let ids = self.registry_ids(operation)?;
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;

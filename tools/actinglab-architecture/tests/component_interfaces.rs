@@ -179,7 +179,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `wal_over_limit_ms`, which an earlier Runtime refuses; revisions 5 to 68 are still read, so
 ///   [5, 69]. Workflow #526 rest here raises it to 70: the member `idle.rest_device_here` of an
 ///   instance entry, which an earlier Runtime refuses; revisions 5 to 69 are still read, so
-///   [5, 70].
+///   [5, 70]. External runners R1 raises it to 71: the members `kind`, `home` and `instance` of a
+///   runner of `external_runners`, which an earlier Runtime refuses; revisions 5 to 70 are still
+///   read, so [5, 71].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -239,7 +241,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   [3, 18], one way. Since 0.12.185 the member is read only: nothing writes it, and the range
 ///   stays. The evidence of two color judgements raises `max` to 19: the optional members
 ///   `color_share` and `color_compare` of a task-diagnostic target row, shapes and reader only;
-///   revision-3 to revision-18 ledgers are still read, so [3, 19], one way.
+///   revision-3 to revision-18 ledgers are still read, so [3, 19], one way. The console's live
+///   view, S5 (0.12.194), raises `max` to 20: the closed action `runtime.live_view` with the
+///   member `view_id` of its `command.received`, a view's open, and the runtime payload
+///   `live_view_ended`, its end; revision-3 to revision-19 ledgers are still read, so [3, 20], one
+///   way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -544,11 +550,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 70]),
+    ("actingd-config", [5, 71]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 19]),
+    ("ledger", [3, 20]),
     ("package", [3, 59]),
     ("runtime-client", [18, 41]),
     ("runtime-outcomes", [1, 1]),

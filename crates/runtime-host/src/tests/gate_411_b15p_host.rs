@@ -170,6 +170,8 @@ fn b15p_provides_with_parameters_is_admitted_and_read_without_preparing() {
             prerequisite_package_id: None,
             // Workflow #522 BOOK-B4b, the chain's head: it books nothing.
             booked_fact_keys: Vec::new(),
+            // External runners R3: it has no external step.
+            external_runners: Vec::new(),
         }
     );
     let (reversible, irreversible) = (&read.provides[0], &read.provides[1]);

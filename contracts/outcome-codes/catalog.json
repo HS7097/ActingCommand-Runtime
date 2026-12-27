@@ -364,7 +364,7 @@
     },
     "replaced_pid": {
       "type": "integer",
-      "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115)."
+      "description": "The process id that another process, or none, took the place of: the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115); on external_adb_server_changed the adb server before the step (since 0.12.194)."
     },
     "placement_hold": {
       "type": "vocab:host_placement_hold",
@@ -908,7 +908,7 @@
     },
     "state": {
       "type": "vocab:file_state",
-      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file)."
+      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file; External runners R1, since 0.12.194: with home_shared and home_unresolved the runner's own folder, beside external_runner_file 0; since 0.12.194 also the adb guard's, on external_adb_guard_unready and on external_run_spawn_failed at the stage adb_guard)."
     },
     "files": {
       "type": "records",
@@ -1939,7 +1939,7 @@
     },
     "json_pointer": {
       "type": "pointer",
-      "description": "A JSON pointer into a declaration file; empty for the whole document."
+      "description": "A JSON pointer into a declaration file; empty for the whole document. External runners L1 (since 0.12.194), on install_command_refused with install_refusal runner_home_in_use, runner_home_unrelated and runner_home_left_named: into the entry of external_runners the command would register, its part at fault: /home, /program, /files/<n> or /args/<n>, each list counted from 0."
     },
     "navigation_role": {
       "type": "vocab:navigation_role",
@@ -3280,11 +3280,11 @@
     },
     "external_runner": {
       "type": "token",
-      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _), never a path or a project's name: the runner a refusal or a warning of the configuration names (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165) and the runner a linear_steps external step names (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+      "description": "An external runner's identifier, the member name of the configuration's external_runners that names it (1 to 32 bytes of a-z, 0-9 and _), never a path or a project's name: the runner a refusal or a warning of the configuration names (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165) and the runner a linear_steps external step names (Workflow #501 S3, contracts/linear-steps.md \"External steps\", since 0.12.165), which since 0.12.194 is a runner's kind; on external_runner_not_attached with a task_id it is that kind too (External runners R3)."
     },
     "external_runner_file": {
       "type": "integer",
-      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it)."
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it; External runners R1, since 0.12.194: 0 too, naming no file, beside a state of the runner's own folder, home_shared or home_unresolved)."
     },
     "external_handshake_failure": {
       "type": "vocab:external_handshake_failure",
@@ -3293,6 +3293,10 @@
     "external_run_stage": {
       "type": "vocab:external_run_stage",
       "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait, the read or (Workflow #501 P2) the write of an answer to a proxy program on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+    },
+    "adb_refusal": {
+      "type": "vocab:adb_refusal",
+      "description": "Why the adb guard refused a command of an external step's program, on external_adb_command_refused, beside subcommand and count (contracts/linear-steps.md \"The adb guard\", since 0.12.194)."
     },
     "required_measured": {
       "type": "boolean",
@@ -4033,6 +4037,9 @@
         },
         "device.backend_switched": {
           "description": "An instance's touch and capture backends switched (#402 HS-2)."
+        },
+        "runtime.live_view": {
+          "description": "A live view of a device: its open (command.received) and its end (the runtime record live_view_ended) (the console's live view, S5, contracts/live-view.md \"The two records of a view\", since 0.12.194, ledger 20)."
         }
       }
     },
@@ -6856,6 +6863,12 @@
         },
         "unreadable": {
           "description": "Present, but cannot be read."
+        },
+        "home_shared": {
+          "description": "Of an external runner's own folder (home), never of a file: with every link resolved on the disk it is the folder of another runner, one of the two lies in the other, or the program or a file of one runner, or a path an argument of one attached to an application names, lies in the other's folder, so both are one copy of the program (External runners R1, since 0.12.194)."
+        },
+        "home_unresolved": {
+          "description": "Of an external runner's own folder (home), never of a file: no folder is there now, the operating system does not resolve it, or it leads to a network share (a drive letter mapped to one), so nothing says whose copy of the program it is; the folder must be on a disk of this machine (External runners R1, since 0.12.194)."
         }
       }
     },
@@ -8806,7 +8819,7 @@
           "description": "Workflow #513 B1-3a: the apply of a removal found the instance not quiet: its admission guard, which the apply takes without waiting, held; or, at the removal's door (the coordinator's ruling 77: the quiet judged and the device's door closed in one step, under the device's queue-order lock, the last refusal), the instance not paused at stage released, a client's reset owed, a contained run or a policy run registered (held by its worker or left for the reconciliation), a lease of its device, an entry waiting in its device's queue other than the Runtime's own routine ones its pause holds back (a person's or a client's request; ruling 83: a ladder or a startup package held back goes with the removal), or, with a session open, its device in the takeover cool-down. alias names it. Nothing was written or closed, the door stays open, and nothing waited; a dry run never answers this. Workflow #513 B1-4: also the apply of an entry changed in application_id, recognition_package or startup_package on an instance that is not quiet, the same quiet (an entry its pause holds back does not count and stays where it waits); or whose session, to be closed for a changed application_id, was refused its close lease (nothing closed, no fence) or left its resources unconfirmed by its close (the instance is then fenced), that failure the cause; or the apply of an entry changed in execution, display_layout or display_safe_area while the instance's takeover is realtime, which judges by the package it loaded with the settings of before: keys names those members, hold_reason the takeover's hold."
         },
         "external_runner_in_use": {
-          "description": "Workflow #501 E1: the apply of a file that changes the external runners alone found a runner it removes or replaces in use: a run registered now, one prepared and waiting for its turn too, whose own package names it in an external step. aliases names the instances of those runs, keys the runners they name (external_runners.<runner id>). Nothing was written, no run was stopped and nothing waited; a runner added, and one no registered run names, is never refused so. A dry run never answers this."
+          "description": "Workflow #501 E1: the apply of a file that changes the external runners alone found a runner it removes or replaces in use: a run registered now, one prepared and waiting for its turn too, whose own package names it in an external step. aliases names the instances of those runs, keys the runners they name (external_runners.<runner id>). Nothing was written, no run was stopped and nothing waited; a runner added, and one no registered run names, is never refused so. External runners R2 (since 0.12.194): each runner is asked of the application it is attached to alone, so another application's run holds back nothing; and one whose program's processes could not be confirmed gone is in use too, with no run registered, while its application is fenced for it (aliases names that application, and the cause is instance_resources_fenced): it is not attached to another application, given another folder or removed until the fence is lifted. A dry run never answers this."
         }
       }
     },
@@ -9543,13 +9556,13 @@
           "description": "A ladder claim's TTL not above the heartbeat bound, beyond the longest renewal, or below the hold margin."
         },
         "required_missing": {
-          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a). An external runner, or an entry of its files, leaves out a member it requires (Workflow #501 S2)."
+          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a). An external runner, or an entry of its files, leaves out a member it requires (Workflow #501 S2). An external runner that names an instance has no home, or its program does not lie in that folder and no argument of its args holds {home} (External runners R1, since 0.12.194)."
         },
         "kind_unknown": {
           "description": "An agent_wake rule's kind outside the section's closed list."
         },
         "instance_unknown": {
-          "description": "An agent_wake rule's instances that are neither * nor a list of configured aliases. A note, never a refusal: an entry of live_view.display_stream.instances no application has."
+          "description": "An agent_wake rule's instances that are neither * nor a list of configured aliases. A note, never a refusal: an entry of live_view.display_stream.instances no application has. An external runner's instance that no application of the configuration has (alias, left out when no alias can be that text): before an application is removed, what is attached to it is taken out or attached to another (External runners R1, since 0.12.194)."
         },
         "caps_exceed": {
           "description": "An agent_wake daily cap above the budget, or the budget above the rows host.agent_wake keeps."
@@ -9585,10 +9598,10 @@
           "description": "A note, never a refusal: a program a registered channel names is not there."
         },
         "runner_id_invalid": {
-          "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2)."
+          "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2), or an external runner's kind that is not (External runners R1, since 0.12.194; then external_runner names the runner)."
         },
         "path_not_absolute": {
-          "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2)."
+          "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2); or its home, that is not an absolute path on a drive of this machine without .. (a network path is none; External runners R1, since 0.12.194)."
         },
         "sha256_invalid": {
           "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
@@ -9610,6 +9623,12 @@
         },
         "describe_file_unregistered": {
           "description": "An external runner's describe.file that is neither its program nor one of its files, so that nothing checks it (External runners E3, since 0.12.191)."
+        },
+        "runner_home_shared": {
+          "description": "Two external runners are one copy of a program: the home of one is the home of the other or lies in it, whatever the case, the separators or a trailing one, or the program or a file of one, or a path an argument of one attached to an application names, lies in the other's home. external_runner is the later of the two in identifier order, keys the entry of the earlier one, and alias the application that one is attached to, left out when it is attached to none. Result: the configuration is refused. Operation: such a program does not run twice from one folder, so put another copy of it in another folder and register that one, in its home and in every argument that names the folder, or take one of the two entries out (External runners R1, since 0.12.194)."
+        },
+        "runner_kind_repeated": {
+          "description": "Two external runners of one kind name one application, so nothing would say which of them a package's external step runs. external_runner is the later of the two in identifier order, keys the entry of the earlier one and alias the application. Result: the configuration is refused. Operation: take one of them out, or attach it to another application (External runners R1, since 0.12.194)."
         },
         "standby_package_unfit": {
           "description": "The package an instruction names in idle.standby_package may not be that instance's standby package; standby_problem says which rule it breaks (Workflow #526 standby, since 0.12.192)."
@@ -10507,7 +10526,7 @@
           "description": "A hot placement found the affected instances not idle in time (aliases); they stay paused (INST-4). The Lab's rescue module's place hands its own pauses back at once, since nothing changed on disk yet (Workflow #434 LAB-3 fix 1, since 0.12.48). C3 (the coordinator's ruling of 12-08 on the Lab's gaps): after its items are placed and checked, the release of its own hold that still owes instances when install.hot.idle_wait_ms has passed (their status showed a lease or a queued request, or the Runtime refused their resume): aliases and count the instances owed, hold_reason the hold, the last refusal (or the status read that failed) the caused_by link; it is then the cause of install_operation_interrupted, the operation unfinished for op resume, the instances still paused. INSTALL-BUSY: also release-hold, a composite's release and the hand-back after a refusal, when an answering Runtime refused the resume of an instance lease_queue_expired (a run held the device and the reconnect's turn did not come within the Runtime's own wait): aliases and count those instances, hold_reason the hold, the last such refusal the caused_by link; every other instance was still asked, and the hold's release names what was handed back (resumed) and what was not (unreleased). Result: those instances stay paused with the hold's reason. Operation: release-hold again once the device is free."
         },
         "instance_invalid": {
-          "description": "An instance add or remove was refused (alias; INST-5)."
+          "description": "An instance add or remove was refused (alias; INST-5). External runners L1 (since 0.12.194): so is an external-runner add or external-runner update that names an application the configuration does not have (alias: give one it has), and an instance remove of an application external runners are attached to (alias, config_key external_runners, external_runner the first of them: remove or move each one next names, then the instance). Result: nothing written."
         },
         "runtime_not_running": {
           "description": "No Runtime answers on the root's state root where the command needs one: update apply --stop (the hold and its S0 are taken from the running Runtime), release-hold, or the release of a composite's hold (INST-2). INSTALL-BUSY: only when no Runtime answers: the status a release reads first finds none or cannot be read (the read's failure the caused_by link), or a resume got no receipt back (no connection, the wait for the receipt ended: alias the instance, the client's failure the caused_by link; every other instance was still asked). A resume an answering Runtime refused is instances_not_idle (lease_queue_expired) or hold_release_refused, never this. The release of the rescue module's place answers it only when no Runtime answers (C3). Result: the hold stays. Operation: start the Runtime (or wait for it), then release-hold."
@@ -10597,13 +10616,28 @@
           "description": "The declaration file (path) external-runner add or external-runner update was given does not read, or is not of the format (contracts/external-runner-declaration.md): json_pointer names the member at fault (empty for the whole document; absent when the file does not read), and the caused_by link is the reader's failure, or the configuration's own refusal of the entry it would register (config_value_invalid with its config_value_problem). Result: nothing written. Operation: correct the declaration there and run --plan again. (External runners E3, since 0.12.191)"
         },
         "runner_file_unmatched": {
-          "description": "Nothing is where a file or folder is named: an item of the declaration (json_pointer) matches no file below its folder, a folder or file its arguments name is not there, or, for an external-runner update without a declaration, a registered file is gone; path is the place looked at (contracts/external-runner-declaration.md). Result: nothing written. Operation: correct the folder given or the item, or give the update a declaration that lists the files there are. (External runners E3, since 0.12.191)"
+          "description": "Nothing is where a file or folder is named: an item of the declaration (json_pointer) matches no file below its folder, a folder or file its arguments name is not there, or, for an external-runner update with --home and without a declaration, a registered file is not at its place of the folder given; path is the place looked at (contracts/external-runner-declaration.md). Result: nothing written. Operation: correct the folder given or the item, or give the update a declaration that lists the files there are. (External runners E3, since 0.12.191)"
         },
         "runner_files_too_many": {
           "description": "The declaration (path) matches more files (count) than an external runner may register (limit_count), what it excludes and its program not counted (contracts/external-runner-declaration.md). Result: nothing written, no file hashed. Operation: list what the program reads as code or configuration, never its resources. (External runners E3, since 0.12.191)"
         },
         "runner_entry_changed": {
           "description": "The entry external-runner add or external-runner update would register now (actual_sha256) is not the one its --expect names (expected_sha256), the entry_sha256 a --plan answered: the declaration, a folder, a file or a parameter changed since (contracts/install-cli.md, \"Changing one external runner\"). Result: nothing written. Operation: run --plan again, look at what it answers, and give its digest. (External runners E3, since 0.12.191)"
+        },
+        "runner_home_in_use": {
+          "description": "The entry external-runner add or external-runner update would register is a copy of a program another runner is registered with already: its folder is that runner's or one lies in the other, however each is written or linked, or a program or file of one, or a path an argument of one attached to an application names, lies in the other's folder (contracts/install-cli.md, \"Changing one external runner\", Attached to an application). path is the folder in use, external_runner the runner that has it, and alias the application that runner is attached to, left out when it is attached to none. json_pointer says what of the entry is that copy: /home the folder given itself, and /program, /files/<n> or /args/<n> (counted from 0), with a folder given that is another one, what still names the other runner's. One copy serves one application, since such a program does not run twice from one folder. Result: nothing written. Operation: put a copy of the program in another folder and attach that one, or, where json_pointer is not /home, give that folder in the --dir the part named is of too; or external-runner update <external_runner> --instance to give this copy to the other application, and with --home too when no alias is named, which is a runner registered before 0.12.194. (External runners L1, since 0.12.194)"
+        },
+        "runner_kind_in_use": {
+          "description": "The application external-runner add or external-runner update would attach a runner to (alias) has one of that kind already (external_runner), and one is the most: nothing else would say which of two a package's external step runs (contracts/install-cli.md, \"Changing one external runner\", Attached to an application). Result: nothing written. Operation: external-runner update of the runner named, with --home for another copy of the program; or remove it first. (External runners L1, since 0.12.194)"
+        },
+        "runner_home_unrelated": {
+          "description": "The folder external-runner add or external-runner update would attach a runner by (path) is not one that runner (external_runner) uses: its program does not lie in it and no argument names it or a place in it, so comparing it with the other runners' folders would say nothing of what the program loads (contracts/install-cli.md, \"Changing one external runner\", Attached to an application). So is a folder the program lies in that no argument names while one names another folder (json_pointer, /args/<n> counted from 0): the program registered is a host of its own, and what it loads is in the other. Result: nothing written. Operation: give the folder the program itself is in, as the runner's arguments name it; for a program that was moved, the declaration and its folders again too. (External runners L1, since 0.12.194)"
+        },
+        "runner_file_changed": {
+          "description": "An external-runner update with --home and without a declaration follows a program (external_runner) that was moved, and a file at its place of the folder given (path) is not the one registered: its SHA-256 is actual_sha256, the entry's expected_sha256 (contracts/install-cli.md, \"Changing one external runner\"). The digests hold the program to the files a person looked at, so only a declaration computes them again. Result: nothing written. Operation: put the file registered there; or, for another version of the program, give the update its declaration and its folders, and see in changes which files are others. (External runners L1, since 0.12.194)"
+        },
+        "runner_home_left_named": {
+          "description": "An external-runner update with --home and without a declaration follows a program (external_runner) that was moved, and an argument of its entry (json_pointer, /args/<n> counted from 0) still names the folder the program was in (path), in a spelling the Lab does not write {home} for because it would not fill back to the same text (contracts/install-cli.md, \"Changing one external runner\", Attached to an application): the program would be told of two folders. Result: nothing written. Operation: give the update the declaration and its folders, which writes every argument again. (External runners L1, since 0.12.194)"
         }
       }
     },
@@ -13056,6 +13090,12 @@
         "enum": "ExternalRunStage"
       },
       "tokens": {
+        "adb_guard": {
+          "description": "The adb guard the Runtime hands an external program in place of adb is not ready in the installed Tools; state says how where the run is refused before any of its layers. Nothing was started (since 0.12.194)."
+        },
+        "adb_server": {
+          "description": "The process that is the machine's adb server was not found, or the system did not say which it is: on external_run_spawn_failed before the program started, so nothing was; on external_run_wait_failed after it ended, so whether the server is still the same is not known (since 0.12.194)."
+        },
         "work_dir": {
           "description": "The runner's working directory under the state root could not be made."
         },
@@ -13106,6 +13146,34 @@
         },
         "write": {
           "description": "A non-courtesy proxy answer could not be written and the runner did not observe the program exit within the next two seconds."
+        }
+      }
+    },
+    "adb_refusal": {
+      "description": "Why the adb guard refused a command of an external step's program, the value adb_refusal of external_adb_command_refused, one word per class; none of these commands reached adb (contracts/linear-steps.md \"The adb guard\", since 0.12.194).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/external_adb.rs",
+        "enum": "AdbRefusal"
+      },
+      "tokens": {
+        "command_not_allowed": {
+          "description": "The subcommand is not on the guard's list, whatever device it is for: kill-server, start-server, reconnect, disconnect, install and every one the guard does not know."
+        },
+        "option_not_allowed": {
+          "description": "A global option before the subcommand that is not on the list, or one that points at another adb server."
+        },
+        "form_not_allowed": {
+          "description": "The subcommand is on the list, but not in this form, such as forward --remove-all, or a forward or reverse that names the adb server's own port."
+        },
+        "device_not_named": {
+          "description": "A command for a device without -s, so which device it would reach is adb's to choose."
+        },
+        "device_not_lent": {
+          "description": "It names another device than the one the step lends, a port forward another device holds or whose holder could not be read, or the removal of a port forward the step's program did not make."
+        },
+        "server_not_found": {
+          "description": "The command is on the list, but no adb server listens on the Runtime's port, or the system did not say: adb would have started a server that ends with the guard."
         }
       }
     },
@@ -14381,6 +14449,10 @@
     ],
     "external_": [
       "execution-kernel",
+      "runtime-host"
+    ],
+    "external_adb_": [
+      "actingd",
       "runtime-host"
     ],
     "external_proxy_": [
@@ -16401,6 +16473,7 @@
     "actingd": "apps/actingd",
     "actinglab": "apps/actinglab",
     "actinglab-mcp": "apps/actinglab-mcp",
+    "adb-guard": "apps/adb-guard",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",
