@@ -839,12 +839,15 @@ fn wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_
     let clocks = Clocks::new();
     // Due from the second pass's end on, not at the first's.
     let ledger = root.open(&clocks, PASS_INTERVAL_MS);
-    // A row its table's own check refuses: no chunk of the scrub reads it, the whole-file check does.
+    // A NULL in a column its table declares NOT NULL: no chunk of the scrub reads it, the whole-file
+    // check does. (Not a row that a CHECK constraint refuses: the scrub's connection is read-only,
+    // and there SQLite leaves those out of the schema it reads, so `quick_check` has none to check.)
     root.write(
-        "CREATE TABLE fixture_checked (v INTEGER CHECK (v > 0));
-         PRAGMA ignore_check_constraints = ON;
-         INSERT INTO fixture_checked (v) VALUES (-1);
-         PRAGMA ignore_check_constraints = OFF;",
+        "CREATE TABLE fixture_checked (v INTEGER);
+         INSERT INTO fixture_checked (v) VALUES (NULL);
+         PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = 'CREATE TABLE fixture_checked (v INTEGER NOT NULL)' WHERE type = 'table' AND name = 'fixture_checked';
+         PRAGMA writable_schema = OFF;",
     );
     // The log is short, so nothing stops the check.
     let probe = root.probe();
@@ -853,14 +856,18 @@ fn wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_
     clocks.round(round + 1);
     drop(probe);
 
+    // The row is there from the first pass on, so a check at its end would have found it.
     clocks.before_pass(1);
+    assert!(
+        !clocks.scrub.has_ended(),
+        "the first pass ended without the whole-file check"
+    );
+    assert!(ledger.scrub_finding().is_none(), "and found nothing");
     assert_eq!(
         clocks.scrub.whole_file_check_steps(),
         0,
-        "the first pass ended without the whole-file check"
+        "no look of a check"
     );
-    assert!(!clocks.scrub.has_ended(), "and found nothing");
-    assert!(ledger.scrub_finding().is_none());
 
     clocks.before_pass(2);
     assert!(
