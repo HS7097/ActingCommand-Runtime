@@ -1538,9 +1538,9 @@ connection's IO timeout, as its other long requests do. A receipt that does not 
 
 Workflow #392 (since 0.12.137; `runtime-client` revision 22; the coordinator's rulings of 12-05;
 [display-adapter.md](display-adapter.md) section 11): `DisplayRuleView {instance_alias, game,
-frame_width, frame_height, base_width?, base_height?, rotation?}`, a general read on the `ui` list
-(its first reader the console) that records nothing and touches no device, answers
-`DisplayRuleViewed {view}`: `{rule_source, map_kind?, unresolved?}`.
+frame_width, frame_height, base_width?, base_height?, rotation?, frame_id?}`, a general read on the
+`ui` list (its first reader the console) that records nothing and touches no device, answers
+`DisplayRuleViewed {view}`: `{rule_source, map_kind?, unresolved?, frame_rotation?}`.
 
 - **What the caller gives.** `game` is the game of the package the caller asks about, and
   `base_width` x `base_height` that package's coordinate space when the caller knows it: both or
@@ -1635,13 +1635,26 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
   Here `rotation` counts on every instance: not stated, it matches only a factor measured on a
   source that records no rotation. The read opens the game root's calibration and the feature
   package of the instance's server; it measures nothing and records nothing.
+- **The rotation of an observed frame** (since 0.12.198, `runtime-client` 45). A frame the Runtime
+  answers a client has its size and no rotation, so a client that wants a frame of its own judged
+  names it: `frame_id`, the `frame_id` of the observation's artifact, in place of `rotation` (with
+  both the request is `invalid_arguments`). The Runtime takes the rotation that frame's capture
+  recorded, not the display's rotation at the request, and answers as if it had been stated;
+  `frame_rotation` says it, in the shape of `rotation` (`not_provided_by_source` when the frame's
+  source records none). It holds the rotations of the latest 64 observed frames of each instance, in
+  memory only: of a frame let go or observed before the start, of another instance or another size
+  than the one asked, or of a frame that is a part of its display, `frame_rotation` is absent and the
+  rotation is unknown, answered as when it is not stated. So an answer never rests on a rotation the
+  frame did not record. A request without `frame_id` is answered as under revision 44, without the
+  member.
 - **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
   `display-layout.json` that cannot be read or is not one refuses the read with the root's code
   (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that
   is no identifier is `invalid_arguments`, and a size with a side of 0, a base with one side or a
   base with a side of 0 `invalid_frame_dimensions`, each before anything is read; a `rotation` of
-  the closed form is never refused (an unknown one is answered, above). A client sends it only to a
-  Runtime whose manifest declares `runtime-client` 22 or later.
+  the closed form is never refused (an unknown one is answered, above) but beside a `frame_id`. A
+  client sends it only to a Runtime whose manifest declares `runtime-client` 22 or later, and
+  `frame_id` only to one that declares 45 or later: an earlier one cannot decode the request.
 
 ### The pools of an application
 

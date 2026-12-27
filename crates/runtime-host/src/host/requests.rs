@@ -956,12 +956,14 @@ impl HostShared {
                 base_width,
                 base_height,
                 rotation,
+                frame_id,
             } => self.display_rule_view(
                 instance_alias,
                 game,
                 (*frame_width, *frame_height),
                 base_width.zip(*base_height),
                 *rotation,
+                *frame_id,
             ),
             // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): an application's pools read now
             // under the evaluation's gates; it records nothing and stores nothing. Workflow #522

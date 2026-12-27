@@ -4950,6 +4950,16 @@ pub enum RuntimeOperation {
     /// find the insets its declaration gives such a frame; absent, or
     /// `not_provided_by_source`, it is unknown. A general read that records nothing and touches
     /// no device.
+    ///
+    /// Since 0.12.198 (`runtime-client` 45): `frame_id`, in place of `rotation`, the frame the size
+    /// is of, by the identity the Runtime answered an observation of the instance with
+    /// (`ReadonlyObservation`'s artifact). The Runtime takes the rotation that frame's producer
+    /// recorded with it, which no answer to a client carries, and the answer says it
+    /// (`DisplayRuleView.frame_rotation`). It holds the latest frames of each instance in memory; of
+    /// one it does not hold, or of another size, the rotation stays unknown, as without the member.
+    /// With `rotation` too the request is refused. Absent, the request serializes, and is answered,
+    /// byte for byte as under revision 44. A Runtime of 44 or lower cannot decode a request with it: a
+    /// client sends it only to a Runtime whose manifest declares `runtime-client` 45 or later.
     DisplayRuleView {
         instance_alias: String,
         game: String,
@@ -4961,6 +4971,8 @@ pub enum RuntimeOperation {
         base_height: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rotation: Option<crate::CaptureRotationObservation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame_id: Option<FrameId>,
     },
     // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): one application's pools read now, a read no
     // client of revision 22 sends.
@@ -5528,7 +5540,9 @@ impl RuntimeOperation {
             // Workflow #392: the alias, a game a root's directory may be named (one path segment),
             // a frame of at least one pixel a side and a base of both sides, each at least one
             // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
-            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal).
+            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal). Since
+            // 0.12.198: a rotation stated beside the frame it would be read from is refused, so the
+            // two never disagree.
             Self::DisplayRuleView {
                 instance_alias,
                 game,
@@ -5536,10 +5550,13 @@ impl RuntimeOperation {
                 frame_height,
                 base_width,
                 base_height,
-                rotation: _,
+                rotation,
+                frame_id,
             } => {
                 validate_instance_alias(instance_alias)?;
-                if !crate::package::bundle_identifier(game) {
+                if !crate::package::bundle_identifier(game)
+                    || (rotation.is_some() && frame_id.is_some())
+                {
                     return Err(RuntimeContractError::new(SharedCode::InvalidArguments));
                 }
                 let base_well_formed = match (base_width, base_height) {

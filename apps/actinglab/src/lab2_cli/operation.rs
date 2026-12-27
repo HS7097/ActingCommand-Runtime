@@ -428,7 +428,7 @@ impl RecordStepPorts for RuntimeStep<'_> {
     /// The owner's direction of 12-20: the Runtime asked, on a connection of its own, how it maps
     /// a first frame of a display that is a pure scale of the recording's base.
     fn judge_display(&mut self, question: &actingcommand_lab::DisplayQuestion) -> CliOutcome<()> {
-        crate::commands::judge_recorded_display(question)
+        crate::commands::judge_recorded_display(question, None)
     }
 }
 
@@ -948,7 +948,7 @@ fn recorded_press_check(lock: &RecordingLock, instance: &str) -> CliOutcome<()> 
     if let Some(question) =
         actingcommand_lab::record_display_question(lock, (frame.width, frame.height))?
     {
-        crate::commands::judge_recorded_display(&question)?;
+        crate::commands::judge_recorded_display(&question, Some(frame.frame_id))?;
     }
     Ok(())
 }

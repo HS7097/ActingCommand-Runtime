@@ -21,15 +21,20 @@
 //   whose projection is on a scale frame of 1281x720 is refused `display_map_unresolved`
 //   (`translation_unsupported`) with the frame's and the base's sizes; one projected on the base,
 //   and any frame of the base size, passes.
+// - `record_scaled_the_question_names_its_frame_where_the_runtime_takes_it` (since 0.12.198;
+//   `contracts/display-adapter.md` section 11): the question about a frame whose identity the
+//   caller has names it (`frame_id`, no rotation) to a Runtime whose installation declares
+//   `runtime-client` 45, and is the question of before to one that declares 44.
 // Synthetic neutral answers, temporary roots, a scripted Runtime on loopback; no device, no clock,
 // no sleep.
 
 use super::gate_392_da5cd::{DISPLAY_READ, display_known};
 use super::gate_463_s17::{INSTANCE, Place, RECORD_ID, instance, operations, paused, status, wire};
 use super::*;
+use crate::cli_module::authoring;
 use actingcommand_contract::{
-    DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeErrorCode, RuntimeErrorProjection,
-    RuntimeOperation, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
+    DisplayMapKind, DisplayRuleSource, DisplayRuleView, FrameId, RuntimeErrorCode,
+    RuntimeErrorProjection, RuntimeOperation, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
 };
 use actingcommand_runtime_client::test_support::{
     ScriptedAnswer, ScriptedConnection, ScriptedConnectionRecord, ScriptedRuntime,
@@ -49,6 +54,7 @@ fn ruled(kind: DisplayMapKind) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer
                     rule_source: DisplayRuleSource::GameRoot,
                     map_kind: Some(kind),
                     unresolved: None,
+                    frame_rotation: None,
                 },
             },
         )
@@ -255,4 +261,55 @@ fn record_scaled_a_recorded_observation_on_a_translation_is_refused() {
         .unwrap_or_else(|error| panic!("a projection on the base: {}", error.message));
     crate::lab2_cli::recorded_projection_check(base, (1280, 720), (1281, 720))
         .unwrap_or_else(|error| panic!("a frame of the base size: {}", error.message));
+}
+
+#[test]
+fn record_scaled_the_question_names_its_frame_where_the_runtime_takes_it() {
+    let _guard = env_lock();
+    let frame =
+        FrameId::from_text("frame_0000000000000001000000000000002a").expect("a frame's identity");
+    let question = actingcommand_lab::DisplayQuestion {
+        instance: INSTANCE.to_owned(),
+        game: GAME.to_owned(),
+        base: (1280, 720),
+        frame: (1920, 1080),
+    };
+    for (client, named) in [(45, Some(frame)), (44, None)] {
+        let place = Place::new();
+        let state_root = place.runtime();
+        // A made-up installation the program runs from: its Runtime manifest and its configuration.
+        let files = TempDir::new().expect("the installation's folder");
+        let program = files.path().join("runtime");
+        fs::create_dir_all(&program).expect("the Runtime's folder");
+        let manifest = json!({"interfaces": super::gate_392_lab_live_rule::declaration(client)});
+        fs::write(program.join("BUILD-MANIFEST.json"), manifest.to_string())
+            .expect("write the Runtime manifest");
+        let config = json!({"state_root": state_root.to_str().expect("a UTF-8 state root")});
+        fs::write(files.path().join("actingd.config.json"), config.to_string())
+            .expect("write the configuration");
+        let _installed = authoring::test_place::set(program.join("actinglab.exe"));
+
+        let runtime = ScriptedRuntime::start(&state_root, |_| {
+            vec![ScriptedConnection::new().request(ruled(DisplayMapKind::Scale))]
+        });
+        let judged = crate::commands::judge_recorded_display(&question, Some(frame));
+        let record = runtime.finish();
+        if let Err(error) = judged {
+            panic!("{client}: {}", error.message);
+        }
+        let [connection] = record.connections.as_slice() else {
+            panic!("{client}: one connection");
+        };
+        assert_eq!(operations(connection), wire(&[RULE_VIEW]), "{client}");
+        let asked = connection
+            .requests
+            .iter()
+            .find_map(|request| match request.operation() {
+                RuntimeOperation::DisplayRuleView {
+                    rotation, frame_id, ..
+                } => Some((*rotation, *frame_id)),
+                _ => None,
+            });
+        assert_eq!(asked, Some((None, named)), "{client}");
+    }
 }

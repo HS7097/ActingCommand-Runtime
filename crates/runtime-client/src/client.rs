@@ -2220,6 +2220,36 @@ impl RuntimeClient {
         base: Option<(u32, u32)>,
         rotation: Option<actingcommand_contract::CaptureRotationObservation>,
     ) -> RuntimeClientResult<actingcommand_contract::DisplayRuleView> {
+        self.display_rule_view_asking(instance_alias, game, frame, base, rotation, None)
+    }
+
+    /// Since 0.12.198 (`runtime-client` 45): [`Self::display_rule_view`] of the frame `frame_id`,
+    /// which the Runtime answered an observation of `instance_alias` with, of `frame` size: the
+    /// Runtime judges it at the rotation the frame's producer recorded, which no answer of an
+    /// observation carries, and says it (`frame_rotation`); of a frame it no longer holds, or holds
+    /// of another size, it says none and judges with the rotation unknown. Send it only to a Runtime
+    /// whose manifest declares `runtime-client` 45 or later: an earlier one cannot decode the
+    /// request, which this call reports as `runtime_operation_unsupported`.
+    pub fn display_rule_view_of_frame(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: Option<(u32, u32)>,
+        frame_id: actingcommand_contract::FrameId,
+    ) -> RuntimeClientResult<actingcommand_contract::DisplayRuleView> {
+        self.display_rule_view_asking(instance_alias, game, frame, base, None, Some(frame_id))
+    }
+
+    fn display_rule_view_asking(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        frame: (u32, u32),
+        base: Option<(u32, u32)>,
+        rotation: Option<actingcommand_contract::CaptureRotationObservation>,
+        frame_id: Option<actingcommand_contract::FrameId>,
+    ) -> RuntimeClientResult<actingcommand_contract::DisplayRuleView> {
         const OPERATION: Location = ClientLocation::RuntimeDisplayRuleView.location();
         match self.send_or_dropped(
             OPERATION,
@@ -2231,10 +2261,16 @@ impl RuntimeClient {
                 base_width: base.map(|base| base.0),
                 base_height: base.map(|base| base.1),
                 rotation,
+                frame_id,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
-                RuntimeResult::DisplayRuleViewed { view } if view.is_well_formed() => Ok(view),
+                RuntimeResult::DisplayRuleViewed { view }
+                    if view.is_well_formed()
+                        && (frame_id.is_some() || view.frame_rotation.is_none()) =>
+                {
+                    Ok(view)
+                }
                 _ => Err(self.unexpected_result(OPERATION)),
             },
             SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
