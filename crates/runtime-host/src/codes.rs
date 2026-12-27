@@ -4078,18 +4078,22 @@ actingcommand_contract::outcome_codes! {
         /// claim could not be queued. The move is set aside until the hold's end
         /// (`next_eligible_unix_ms`: 10 minutes from this failure, doubled for each failure in a row
         /// before it, at most two hours; `attempts`, the failures in a row); a dispatch switches the
-        /// device as before. Once per failure (`operation` `run_idle_action`, or
+        /// device as before. `remaining_count`, how many more may fail before the device's next work:
+        /// at 0, the third since its last, the move is given up until then and no
+        /// `next_eligible_unix_ms` is named. Once per failure (`operation` `run_idle_action`, or
         /// `check_idle_instances` for a claim that could not be queued). A `device_state_observed`
         /// record under the instance and the same report line.
         RestHereSetAside => "instance_idle_rest_here_set_aside": warning / none,
         /// Warning (Workflow #526 rest here, since 0.12.193). A move of a device of several failed once
         /// it had stopped the member in front (`alias`), and the one start of that member after it did
-        /// not put it back: no application of the device's members is in front, so nothing of them
-        /// keeps a handset's screen on. With `idle_hold` (`idle_hold_alias`, the member it names) a
-        /// hold kept the start from being tried (a pause, a fence, a screen dark or locked); without
-        /// it the start failed, or its claim could not be queued, as the record before says. Once per
-        /// failed move (`operation` `run_idle_action`). A `device_state_observed` record under the
-        /// instance and the same report line.
+        /// not put it back: `alias` is not in front (another application may be), so nothing of it
+        /// keeps a handset's screen on. With `idle_hold` (`idle_hold_alias`, the member it names) the
+        /// start was not tried: a pause (one that stopped the move itself among them), a person's wait,
+        /// a fence, a screen dark or locked, another member that work put in front, or a device acted
+        /// on meanwhile that tells nothing in front; without it the start failed, or its claim could
+        /// not be queued, as the failure recorded beside it says. Once per move (`operation`
+        /// `run_idle_action`). A `device_state_observed` record under the instance and the same report
+        /// line.
         RestHereNotBack => "instance_idle_rest_here_not_back": warning / none,
         /// Info (Workflow #526 rest here, since 0.12.193). The idle check's switch of a device of
         /// several, to the member it is told to rest on or back to the one a failed move had stopped

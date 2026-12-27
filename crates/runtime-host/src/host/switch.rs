@@ -129,7 +129,8 @@
 //! front from the stop ([`RestSwitched::Held`]); after the stop the front is read once more, and what
 //! shows there is told and (fix round 2) started over ([`HostShared::note_taken_meanwhile`]); and the
 //! same steps start the member that was stopped again when the start after it failed
-//! ([`RestFrom::Failed`]).
+//! ([`RestFrom::Failed`]). Fix round 3: the switch says whose stop it asked for however it ended, and a
+//! stop whose force-stop went through leaves the front down though the close after it failed.
 
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::HostPackageRun;
@@ -366,16 +367,19 @@ pub(super) enum RestFrom {
     Front(InstanceId),
     /// On a front the Runtime left down, the home screen, with nothing to stop.
     Down,
-    /// Fix round 1: right after the start of this member failed, this member, which is then stopped.
-    /// Fix round 2: or anything else but the member to start itself, with nothing to stop.
-    Failed(InstanceId),
+    /// Fix round 1: right after the start of the member `moved_to` failed, that member, which is then
+    /// stopped. Fix round 2: or anything else but the member to start itself, with nothing to stop.
+    /// Fix round 3: once the device was acted on since that failure (`acted`), something it tells.
+    Failed { moved_to: InstanceId, acted: bool },
 }
 
-/// Workflow #526 rest here: what the steps of such a switch ask beside a run's (`from`), and how they
-/// ended once they started nothing (`left`).
+/// Workflow #526 rest here: what the steps of such a switch ask beside a run's (`from`), how they
+/// ended once they started nothing (`left`), and (fix round 3) the member whose stop they asked for,
+/// whatever came of it (`stopped`).
 struct RestSwitch {
     from: RestFrom,
     left: Option<RestSwitched>,
+    stopped: Option<InstanceId>,
 }
 
 /// `instance_mismatch` at the switch: a key that is not the device's of the member it names, a
@@ -597,7 +601,13 @@ impl HostShared {
     /// - the startup package runs as `HostPackageRun::IdleStartup`.
     ///
     /// Fix round 1: with [`RestFrom::Failed`] it starts again the member such a switch had stopped before
-    /// its own start failed, by the same steps.
+    /// its own start failed, by the same steps. Fix round 3: once the device was acted on since that
+    /// failure, not where the read tells nothing in front (`front_unknown`,
+    /// [`RestSwitched::Held`]); a read that fails fails the switch, as in any.
+    ///
+    /// Fix round 3: `stopped` is set to the member whose stop the switch asked for, whatever came of it
+    /// and however the switch ended: that member may be stopped, so the caller brings it back or says
+    /// that it is not.
     ///
     /// No cooldown, no renewal after it and no series of failed switches: those are the switch before
     /// a run's ([`Self::switch_before_run`]).
@@ -608,6 +618,7 @@ impl HostShared {
         token: &LeaseToken,
         connection_id: ConnectionId,
         from: RestFrom,
+        stopped: &mut Option<InstanceId>,
     ) -> RuntimeHostResult<Result<RestSwitched, RuntimeHostError>> {
         let Some(resolved) = self.switch_registration(token.instance_id())? else {
             return Ok(Err(member_mismatch()));
@@ -634,15 +645,20 @@ impl HostShared {
                 )));
             }
         }
-        let mut resting = RestSwitch { from, left: None };
+        let mut resting = RestSwitch {
+            from,
+            left: None,
+            stopped: None,
+        };
         let switched = self.switch_front(
             links,
             token,
             connection_id,
             Some((request, RunNeed::Renews)),
             Some(&mut resting),
-        )?;
-        Ok(switched.map(|_| resting.left.unwrap_or(RestSwitched::Started)))
+        );
+        *stopped = resting.stopped;
+        Ok(switched?.map(|_| resting.left.unwrap_or(RestSwitched::Started)))
     }
 
     /// Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run", "Where the
@@ -1354,7 +1370,7 @@ impl HostShared {
         // the member the host holds in front is asked for itself.
         let observation = match resting.as_deref() {
             Some(RestSwitch {
-                from: RestFrom::Front(held) | RestFrom::Failed(held),
+                from: RestFrom::Front(held) | RestFrom::Failed { moved_to: held, .. },
                 ..
             }) if ios => {
                 let Some(held) = self.switch_registration(*held)? else {
@@ -1396,12 +1412,19 @@ impl HostShared {
             None => in_front.map_or(others, |other| vec![other]),
             Some(resting) => {
                 let stops = match (resting.from, in_front, front.as_deref()) {
-                    (RestFrom::Front(held) | RestFrom::Failed(held), Some(shown), _)
-                        if held == shown =>
-                    {
-                        Some(vec![held])
+                    (
+                        RestFrom::Front(held) | RestFrom::Failed { moved_to: held, .. },
+                        Some(shown),
+                        _,
+                    ) if held == shown => Some(vec![held]),
+                    // Fix round 3: the device was acted on since the move failed and tells nothing in
+                    // front, so whether it can be started now is not known. What is held in front
+                    // stays, so the move is tried again after its hold.
+                    (RestFrom::Failed { acted: true, .. }, None, None) => {
+                        resting.left = Some(RestSwitched::Held((IdleHold::FrontUnknown, None)));
+                        return Ok(Ok(ApplicationSwitch::default()));
                     }
-                    (RestFrom::Failed(_), _, _) => Some(Vec::new()),
+                    (RestFrom::Failed { .. }, _, _) => Some(Vec::new()),
                     (RestFrom::Down, None, Some(package)) if !ios => {
                         match self.rest_home_shown(alias, &own, package)? {
                             Ok(home) => home.then(Vec::new),
@@ -1466,7 +1489,24 @@ impl HostShared {
             .map_err(|_| runtime_identifier_error())?;
         let mut stopped = Vec::new();
         for other in to_stop {
-            match self.stop_member_application(token, connection_id, other, causation_id)? {
+            let mut force_stopped = false;
+            let ended = self.stop_member_application(
+                token,
+                connection_id,
+                other,
+                causation_id,
+                &mut force_stopped,
+            );
+            // Workflow #526 rest here, fix round 3: whatever fails from here on, the idle check's switch
+            // says whose stop it asked for; and one whose force-stop went through left the front down,
+            // though the close of its session then failed.
+            if let Some(resting) = resting.as_deref_mut() {
+                resting.stopped = Some(other);
+                if force_stopped {
+                    *reach = SwitchReach::OthersStopped;
+                }
+            }
+            match ended? {
                 Ok(stopped_alias) => stopped.push(stopped_alias),
                 Err(failure) => return Ok(Err(failure)),
             }
@@ -1682,13 +1722,16 @@ impl HostShared {
     /// used is closed under the key, whatever the stop's result. A failure of the stop is
     /// written as the rung's stop writes it (the command's records, then the lifecycle failure);
     /// it, or a failed close, is returned as `application_switch_failed` at step `stop`, with the
-    /// stopped member's package. The key stays with its run whatever the result.
+    /// stopped member's package. The key stays with its run whatever the result. Workflow #526 rest
+    /// here, fix round 3: `force_stopped` is set once the force-stop succeeded, whatever the close then
+    /// does.
     pub(super) fn stop_member_application(
         &self,
         token: &LeaseToken,
         connection_id: ConnectionId,
         member: InstanceId,
         causation_id: IssuedCausationId,
+        force_stopped: &mut bool,
     ) -> RuntimeHostResult<Result<String, RuntimeHostError>> {
         let holder = token.instance_id();
         let Some(holder_registration) = self.switch_registration(holder)? else {
@@ -1777,6 +1820,7 @@ impl HostShared {
                 // F4: once the force-stop succeeded the member shows no page any more, whatever
                 // the close of its session below then does.
                 Ok(_) => {
+                    *force_stopped = true;
                     self.forget_stopped_application_facts(member)?;
                     None
                 }
@@ -2020,7 +2064,7 @@ impl RuntimeHost {
             .issuer()
             .mint_causation_id()
             .map_err(|_| runtime_identifier_error())?;
-        shared.stop_member_application(token, connection_id, member, causation_id)
+        shared.stop_member_application(token, connection_id, member, causation_id, &mut false)
     }
 
     /// The startup part (`HostShared::run_startup_package_on_borrowed_key`): the startup package

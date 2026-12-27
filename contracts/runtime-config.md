@@ -1127,7 +1127,10 @@ model-398 §16 item 2).
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: `fact_ttl_ms` is at
-least `sample_interval_ms` and `thermal_resume_below` is below `thermal_hold_at`.
+least `sample_interval_ms` and `thermal_resume_below` is below `thermal_hold_at`. Since 0.12.193
+`in_use_gate` is not `true` while a device group of several rests on one of its members
+(`instance.<id>.idle.rest_device_here`, "The member a device rests on"), whatever the device; the
+refusal names that member's key.
 
 ## The `startup_discovery` section (Workflow #390 DISC-1)
 
@@ -2326,7 +2329,10 @@ applications rests on the one in front; it may be told to rest on a given one in
 
 `true` on one member of a device group at most, in the file and with instructions together
 (`config_value_invalid`, `section_check`); one request that sets one member `false` (or clears it) and
-another `true` moves it. On an instance alone on its device it has no effect. The device is moved to
+another `true` moves it. Not beside `device_state.in_use_gate` `true`, refused in the same way on the
+member's key whichever of the two was set last: the application a move uncovers would hold the whole
+device as somebody's, its work too, until somebody closes it. On an instance alone on its device it has
+no effect. The device is moved to
 that member once nobody has used it for the member's `idle.return_home_min_gap_ms` and no work of the
 device is closer than its `idle.min_gap_ms`: the application in front is stopped and the member's
 startup package run; then the member rests by its own `idle.action`. Somebody who plays on the device
@@ -2778,7 +2784,9 @@ switch cooldown is MAPP-2's, not built yet):
   `instance.<id>.idle.rest_device_here` is `true` (Workflow #526 rest here, "The member a device rests
   on"), on that member's key in the order of `instances`. At a start whose file rests the device on
   another member, the instruction values of this key of the group are dropped
-  (`config_override_dropped`) and no other.
+  (`config_override_dropped`) and no other. It refuses the one member too while
+  `device_state.in_use_gate` is `true`; at a start whose file turned that key on the member's
+  instruction value is dropped, and at one whose file rests the device there that key's.
 - **Until the slice "order within one device"**, every group of several is refused at assembly
   (`device_group_config_invalid`, `config_key` `device_group`, `several_members_unsupported`;
   MAPP-1), after the rules above; a group of one is accepted

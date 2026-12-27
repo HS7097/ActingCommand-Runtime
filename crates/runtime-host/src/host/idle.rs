@@ -287,8 +287,12 @@
 //!   again on the key, and a pause once more before the stop (`rest_switch_held`); a screen found dark
 //!   or locked there is set aside as a failure is and said once; and a member stopped by a move that
 //!   then failed is started again, once (`carry_out_rest_back`), `instance_idle_rest_here_not_back`
-//!   when it does not come back, since nothing in front keeps a handset's screen on. Without the key
-//!   nothing here reads the device or records anything else than before.
+//!   when it does not come back, since nothing in front keeps a handset's screen on. Fix round 3 (the
+//!   second review): a member a move asked to stop is always brought back or said not to be, however
+//!   the move ended and whatever acted on the device meanwhile, after a move tried again from the
+//!   front a move before it left down too; and three failed moves in one idle stretch give the move up
+//!   until the device's next work (`MOVES_FAILED_PER_STRETCH`). Without the key nothing here reads the
+//!   device or records anything else than before.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -363,11 +367,13 @@ enum IdleWork {
     Rest { within_ms: u64 },
     /// Workflow #526 rest here: the move of the instance's device of several to it, which the device
     /// is told to rest on: what the check found in front (`from`), and since when the device had been
-    /// in no one's use then, with how often it had been acted on (`worked`).
+    /// in no one's use then, with how often it had been acted on (`worked`). Fix round 3: from a front
+    /// left down, the member a move before it had stopped (`stopped`).
     RestHere {
         from: HereFront,
         since_unix_ms: u64,
         worked: u64,
+        stopped: Option<InstanceId>,
     },
     /// Workflow #526 rest here, fix round 1: the instance, which a move of its device to `moved_to` had
     /// stopped before it failed, started again; `since_unix_ms` as the move had it, `worked` as the
@@ -719,17 +725,23 @@ type RestSwitchEnd = RuntimeHostResult<Result<RestSwitched, RuntimeHostError>>;
 
 /// Workflow #526 rest here: `instance_idle_rest_here_set_aside` for `alias`, told at `operation`: the
 /// move of its device to it failed (`set_aside`: the failures in a row `attempts`, and when it is
-/// tried again `next_eligible_unix_ms`); the failure's own record says why.
+/// tried again `next_eligible_unix_ms`); the failure's own record says why. Fix round 3: with how many
+/// more may fail before the device's next work (`remaining_count`); at 0 it is given up until then, and
+/// no time says when it is tried again.
 fn here_set_aside_outcome(
     alias: &str,
     operation: IdleLocation,
     set_aside: HereSetAside,
 ) -> Outcome {
-    Outcome::new(IdleCode::RestHereSetAside)
+    let outcome = Outcome::new(IdleCode::RestHereSetAside)
         .operation(operation)
         .alias(alias)
         .attempts(set_aside.failures)
-        .next_eligible_unix_ms(set_aside.next_eligible_unix_ms)
+        .remaining_count(set_aside.left);
+    match set_aside.next_eligible_unix_ms {
+        Some(at) => outcome.next_eligible_unix_ms(at),
+        None => outcome,
+    }
 }
 
 /// EMU-HANG H2 (the coordinator's rulings of 12-06): `instance_idle_held_after_failed_stop` for
@@ -1157,6 +1169,7 @@ impl HostShared {
                         front => front,
                     },
                     worked: self.device_worked(instance_id)?,
+                    used: self.device_used(instance_id)?,
                     resting: planner.rests_one_of(&check.aliases),
                 }),
                 _ => None,
@@ -1313,11 +1326,13 @@ impl HostShared {
                     min_gap_ms,
                     since_unix_ms,
                     worked,
+                    stopped,
                 } => self.request_idle_action(pending(
                     IdleWork::RestHere {
                         from,
                         since_unix_ms,
                         worked,
+                        stopped,
                     },
                     next_due_unix_ms,
                     None,
@@ -1365,7 +1380,7 @@ impl HostShared {
                     planner.finished(&alias, IdleEnd::NotPerformed);
                 }
                 // Workflow #526 rest here: so was the move's; none is under way after any other step.
-                if let Some(set_aside) = planner.here_failed(&alias, now_unix_ms) {
+                if let Some(set_aside) = planner.here_failed(&alias, now_unix_ms, None) {
                     self.record_here_set_aside(
                         instance_id,
                         &alias,
@@ -2259,7 +2274,9 @@ impl HostShared {
     /// `member` from stopping `stops` and starting it, looked for once more right before the stop: a
     /// member of the device held by a player or fenced ([`Self::device_held`]), or a hold of `member`
     /// (a pause, a person's wait, a blackout) or of one of `stops` (a pause, a blackout), with the
-    /// member it names; none when nothing does. Read from memory.
+    /// member it names; none when nothing does. Fix round 3 (the second review's S6): a person's wait
+    /// holds the whole device for any one of its members, and names the one that waits. Read from
+    /// memory.
     pub(super) fn rest_switch_held(
         &self,
         member: InstanceId,
@@ -2276,7 +2293,15 @@ impl HostShared {
                     Some(alias) => self.idle_pause_hold(held, alias)?,
                     None => IdleHold::Paused,
                 };
-                return Ok(Some((word, alias)));
+                let waiting = if word == IdleHold::PersonWait {
+                    self.person_waiting_member(held)?
+                } else {
+                    None
+                };
+                return Ok(Some(match waiting {
+                    Some(waiting) => (word, self.registered_alias(waiting)?),
+                    None => (word, alias),
+                }));
             }
         }
         Ok(None)
@@ -2564,8 +2589,10 @@ impl HostShared {
                 from,
                 since_unix_ms,
                 worked,
+                stopped,
             } => {
-                return self.carry_out_rest_here(pending, from, (since_unix_ms, worked), &key);
+                let asked = (since_unix_ms, worked);
+                return self.carry_out_rest_here(pending, from, asked, stopped, &key);
             }
             IdleWork::RestBack {
                 moved_to,
@@ -2985,12 +3012,17 @@ impl HostShared {
     /// `instance_idle_rest_here_set_aside`; but not one whose startup package a person's pause stopped.
     /// Neither starts a cooldown, a ladder or a series of failed switches, so the device's next
     /// dispatch switches as it would have. Fix round 1: a failed move that had stopped the member in
-    /// front asks once for it to be started again ([`Self::request_rest_back`]).
+    /// front asks once for it to be started again ([`Self::request_rest_back`]). Fix round 3 (the second
+    /// review's S1, S2 and S4): so does one that failed in any way once it had asked for that stop,
+    /// whatever came of the stop, and one from a front left down for the member a move before it had
+    /// stopped (`left_stopped`); and one a person's pause stopped after its stop, which brings nothing
+    /// back, says so (`instance_idle_rest_here_not_back`). No member is left stopped with nothing said.
     fn carry_out_rest_here(
         &self,
         pending: &PendingIdleAction,
         from: HereFront,
         (since_unix_ms, worked): (u64, u64),
+        left_stopped: Option<InstanceId>,
         key: &HostKey,
     ) -> RuntimeHostResult<()> {
         #[cfg(test)]
@@ -3020,7 +3052,7 @@ impl HostShared {
                     .unwrap_or(Ok(()));
             }
         };
-        let (links, switched) = self.switch_on_key(instance_id, key, began)?;
+        let (links, switched, stopped) = self.switch_on_key(instance_id, key, began)?;
         // A person's pause that stopped the startup package failed nothing of the member's.
         let stopped_by_pause = matches!(&switched, Ok(Err(error))
         if error
@@ -3036,27 +3068,20 @@ impl HostShared {
             &switched,
             Ok(Ok(RestSwitched::LeftAlone((IdleHold::HandsetUnready, _))))
         );
-        // Fix round 1: the member in front that the move stopped before it failed, whose place nobody
-        // took, and how often the device had been acted on by then.
-        let stopped = match began {
-            RestFrom::Front(stopped)
-                if failed
-                    && self
-                        .device_front_states()?
-                        .get(&self.device_key(instance_id))
-                        == Some(&DeviceFront::Down) =>
-            {
-                Some((stopped, self.device_worked(stopped)?))
-            }
-            _ => None,
-        };
+        // Fix round 1: the member to bring back after a failure: the one this move asked to stop (fix
+        // round 3: whatever came of that stop, or the one a move before it had stopped), and how often
+        // the device had been acted on by then.
+        let to_bring_back = stopped.or(left_stopped).filter(|_| failed);
+        let worked_by_then = self.device_worked(instance_id)?;
         let released = self.release_host_key(key);
         let now = self.runtime_clock_sample();
         let mut set_aside = None;
         let mut said_before = false;
         let kept = self.end_idle_action(pending, |planner| match (&switched, &now) {
             (Ok(Ok(RestSwitched::Started)), _) => planner.here_in_front(alias),
-            (_, Ok(now)) if failed => set_aside = planner.here_failed(alias, now.unix_ms),
+            (_, Ok(now)) if failed => {
+                set_aside = planner.here_failed(alias, now.unix_ms, to_bring_back);
+            }
             (_, Ok(now)) if unready => said_before = !planner.here_unready(alias, now.unix_ms),
             _ => planner.here_left(alias),
         });
@@ -3090,23 +3115,41 @@ impl HostShared {
         if let Some(set_aside) = set_aside {
             self.record_here_set_aside(instance_id, alias, IdleLocation::Action, set_aside)?;
         }
-        ended.and(told)?;
-        match stopped {
-            Some((stopped, worked)) => {
-                self.request_rest_back(pending, stopped, (since_unix_ms, worked))
+        // Fix round 3: before the failure is returned, whatever it was.
+        let brought_back = match (to_bring_back, stopped) {
+            (Some(member), _) => {
+                self.request_rest_back(pending, member, (since_unix_ms, worked_by_then))
             }
+            (None, Some(member)) if stopped_by_pause => {
+                let held = (
+                    self.idle_pause_hold(instance_id, alias)?,
+                    Some(alias.to_owned()),
+                );
+                self.record_left_stopped(member, &held)
+            }
+            _ => Ok(()),
+        };
+        brought_back.and(ended).and(told)
+    }
+
+    /// Workflow #526 rest here, fix round 3: `member`, which a move a person's pause then stopped had
+    /// stopped, is not brought back: its `instance_idle_rest_here_not_back`, naming that pause (`held`).
+    fn record_left_stopped(&self, member: InstanceId, held: &LeftAlone) -> RuntimeHostResult<()> {
+        match self.registered_alias(member)? {
+            Some(alias) => self.record_rest_not_back(member, &alias, Some(held)),
             None => Ok(()),
         }
     }
 
     /// Workflow #526 rest here: the idle check's switch to `instance_id` from what `from` says, on its
-    /// claim's `key` (`HostShared::switch_to_rest`): the claim's links and how the switch ended.
+    /// claim's `key` (`HostShared::switch_to_rest`): the claim's links, how the switch ended and (fix
+    /// round 3) the member whose stop it asked for.
     fn switch_on_key(
         &self,
         instance_id: InstanceId,
         key: &HostKey,
         from: RestFrom,
-    ) -> RuntimeHostResult<(EventLinksDraft, RestSwitchEnd)> {
+    ) -> RuntimeHostResult<(EventLinksDraft, RestSwitchEnd, Option<InstanceId>)> {
         let validated = key.request.validate().map_err(|_| {
             RuntimeHostError::fatal(
                 HostCode::HostKeyRequestInvalid,
@@ -3120,14 +3163,16 @@ impl HostShared {
             Some(key.token.lease_id()),
             None,
         );
+        let mut stopped = None;
         let switched = self.switch_to_rest(
             links.clone(),
             &validated,
             &key.token,
             key.connection_id,
             from,
+            &mut stopped,
         );
-        Ok((links, switched))
+        Ok((links, switched, stopped))
     }
 
     /// Workflow #526 rest here: one `instance_idle_rest_withheld` at the action's operation: the switch
@@ -3210,11 +3255,16 @@ impl HostShared {
     /// then failed, started again on `key`, by the move's own switch (`HostShared::switch_to_rest`,
     /// [`RestFrom::Failed`]): nothing woken, unlocked or held. Fix round 2: whatever else is in front,
     /// it is started over it, as the move's own start is (`HostShared::note_taken_meanwhile`). Tried
-    /// once. Work that took the device meanwhile (its front no longer down, or acted on more often than
-    /// `worked`) has it: nothing is sent and nothing recorded. Started: in front, one
-    /// `instance_idle_action` (`idle_action` `rest_here_back`). In front already, opened by somebody:
-    /// one `instance_idle_rest_withheld`. A start that failed, recorded as itself, and one a hold or a
-    /// dark or locked screen kept from being tried: one `instance_idle_rest_here_not_back`.
+    /// once. Started: in front, one `instance_idle_action` (`idle_action` `rest_here_back`). In front
+    /// already, opened by somebody: one `instance_idle_rest_withheld`. A start that failed, recorded as
+    /// itself, and one a hold or a dark or locked screen kept from being tried: one
+    /// `instance_idle_rest_here_not_back`.
+    ///
+    /// Fix round 3 (the second review's S1): the device acted on meanwhile, more often than `worked`,
+    /// keeps nothing from being tried (a link that broke and came back counts as an act), but nothing
+    /// is started then where the read tells nothing in front (`front_unknown`). Only work that put a
+    /// member in front has the device: another member there is one `instance_idle_rest_here_not_back`
+    /// too (`other_in_front`), itself there nothing.
     fn carry_out_rest_back(
         &self,
         pending: &PendingIdleAction,
@@ -3226,12 +3276,17 @@ impl HostShared {
         self.idle_rest_on_key_for_test();
         let instance_id = pending.instance_id;
         let alias = pending.instance_alias.as_str();
-        let fronts = self.device_front_states()?;
-        let stands = fronts.get(&self.device_key(instance_id)) == Some(&DeviceFront::Down)
-            && self.device_worked(instance_id)? == worked
-            && !self.fatal.is_shutdown_requested();
-        let switched = if stands {
-            Some(self.switch_on_key(instance_id, key, RestFrom::Failed(moved_to))?)
+        let taken_by = match self
+            .device_front_states()?
+            .get(&self.device_key(instance_id))
+        {
+            Some(DeviceFront::Member(member)) => Some(*member),
+            Some(DeviceFront::Down) | None => None,
+        };
+        let switched = if taken_by.is_none() && !self.fatal.is_shutdown_requested() {
+            let acted = self.device_worked(instance_id)? != worked;
+            let from = RestFrom::Failed { moved_to, acted };
+            Some(self.switch_on_key(instance_id, key, from)?)
         } else {
             None
         };
@@ -3240,11 +3295,21 @@ impl HostShared {
         let ended = self
             .contain_idle_ends(instance_id, released, kept, None)
             .unwrap_or(Ok(()));
-        let Some((links, switched)) = switched else {
-            return ended;
+        let Some((links, switched, _)) = switched else {
+            let told = match taken_by.filter(|member| *member != instance_id) {
+                Some(member) => {
+                    let held = (IdleHold::OtherInFront, self.registered_alias(member)?);
+                    self.record_rest_not_back(instance_id, alias, Some(&held))
+                }
+                None => Ok(()),
+            };
+            return ended.and(told);
         };
         let told = match switched {
-            Err(error) => Err(error),
+            // Fix round 3: a failure of the Runtime's own records, which the worker records.
+            Err(error) => self
+                .record_rest_not_back(instance_id, alias, None)
+                .and(Err(error)),
             Ok(Err(error)) => self
                 .contain_idle_failure(instance_id, error, links)
                 .and_then(|()| self.record_rest_not_back(instance_id, alias, None)),
@@ -3490,8 +3555,11 @@ impl HostShared {
         // Workflow #526 rest here: so does a move of the device.
         if watch.moves_here {
             let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
-            let set_aside =
-                lock(&self.idle, IdleLocation::Action)?.here_failed(&watch.alias, now_unix_ms);
+            let set_aside = lock(&self.idle, IdleLocation::Action)?.here_failed(
+                &watch.alias,
+                now_unix_ms,
+                None,
+            );
             if let Some(set_aside) = set_aside {
                 self.record_here_set_aside(
                     watch.instance_id,
@@ -4269,6 +4337,21 @@ pub(crate) struct IdleCheckStateForTest {
     pub(crate) in_use_at_unix_ms: Option<u64>,
 }
 
+/// Workflow #526 rest here fix round 3, tests: what a move of a device meets on the way
+/// (`RuntimeHost::meet_at_move_step_for_test`).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoveMeetsForTest {
+    /// The handset's link broke and was restored.
+    LinkRestored,
+    /// A run of the instance ended on a page for a person.
+    PersonAwaited,
+    /// The instance is fenced for a failure of its own.
+    Fenced,
+    /// Work put the instance's application in front.
+    PutInFront,
+}
+
 #[cfg(test)]
 impl RuntimeHost {
     /// IDLE-1, tests: one idle check now, as at a policy cycle, with `plans` standing for the
@@ -4509,6 +4592,65 @@ impl RuntimeHost {
                 shared.note_device_acted(instance_id).expect("the act");
             }),
         )
+    }
+
+    /// Workflow #526 rest here fix round 3, tests: `what` happens to `alias` at the move's step `step`
+    /// ([`Self::run_at_move_step_for_test`]), as the Runtime's own path of it leaves it.
+    pub(crate) fn meet_at_move_step_for_test(
+        &self,
+        step: usize,
+        alias: &str,
+        what: MoveMeetsForTest,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_for_hook_for_test()?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let alias = alias.to_owned();
+        self.run_at_move_step_for_test(
+            step,
+            Box::new(move || {
+                match what {
+                    MoveMeetsForTest::LinkRestored => shared.note_device_upkeep(instance_id),
+                    MoveMeetsForTest::PersonAwaited => shared.record_person_required(
+                        &alias,
+                        "notice",
+                        "person_required:test:rest_here".to_owned(),
+                    ),
+                    MoveMeetsForTest::Fenced => shared
+                        .events
+                        .system_links()
+                        .and_then(|links| {
+                            let fault = RuntimeHostError::instance_fault(
+                                actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
+                                IdleLocation::Action,
+                                RuntimeErrorCode::CaptureFailed,
+                                instance_id,
+                            );
+                            shared.fence_contained_failure(&fault, instance_id, links)
+                        })
+                        .map(|_| ()),
+                    MoveMeetsForTest::PutInFront => shared.front_after_own_application_effect(
+                        instance_id,
+                        ApplicationLifecycleAction::Launch,
+                        true,
+                    ),
+                }
+                .expect("what the move meets");
+            }),
+        )
+    }
+
+    /// Workflow #526 rest here fix round 3, tests: the link of `alias`'s handset was restored, as its
+    /// restore notes itself on the device (`HostShared::run_link_restore`).
+    pub(crate) fn link_restored_for_test(&self, alias: &str) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.note_device_upkeep(instance_id)
     }
 
     /// The host as a hook on its worker holds it.

@@ -4,9 +4,11 @@
 // device rests on"): `idle.rest_device_here`, in an instance's entry alone. d8: at most one member of
 // a device group of several has it `true`, in the file and through an instruction, and one request
 // moves it from one member to another; without it nothing is rendered of it; a start whose file rests
-// the device on another member drops the restored values of this key alone. Neutral fixtures only.
+// the device on another member drops the restored values of this key alone. Fix round 3: none beside
+// `device_state.in_use_gate` (c3). Neutral fixtures only.
 
 use super::*;
+use crate::device_state::IN_USE_GATE;
 use crate::idle::{REST_DEVICE_HERE, RETURN_HOME_MIN_GAP_MS};
 use actingcommand_contract::{ConfigSettingChange, FactScalar, RuntimeConfigManifest};
 use serde_json::{Value, json};
@@ -50,6 +52,11 @@ fn here(instance_id: &str) -> String {
 /// The two members under `none` and the lone instance under `return_home`, each with its entry's
 /// `rest_device_here` (none: its entry does not name it), over the shipped defaults.
 fn configured(rests: [Option<bool>; 3]) -> EffectiveConfig {
+    configured_with(rests, false)
+}
+
+/// [`configured`]; with `use_gate` the file turns `device_state.in_use_gate` on.
+fn configured_with(rests: [Option<bool>; 3], use_gate: bool) -> EffectiveConfig {
     let entries = [
         (FIRST, "neutral.a", Some("device.one")),
         (SECOND, "neutral.b", Some("device.one")),
@@ -70,13 +77,17 @@ fn configured(rests: [Option<bool>; 3]) -> EffectiveConfig {
         entry
     })
     .collect::<Vec<_>>();
+    let mut file = json!({"instances": entries});
+    if use_gate {
+        file["device_state"] = json!({"in_use_gate": true});
+    }
     let parameters = render_parameters(
         &mechanism_rows(),
         &[FIRST.to_owned(), SECOND.to_owned(), LONE.to_owned()],
         &DefaultsFile::shipped()
             .expect("the shipped defaults file parses")
             .1,
-        &json!({"instances": entries}),
+        &file,
         &|_| None,
     )
     .expect("every key resolves");
@@ -87,8 +98,8 @@ fn configured(rests: [Option<bool>; 3]) -> EffectiveConfig {
     .expect("every key is in the key table")
 }
 
-/// The refusal of a group rested on two members, on the second one's key.
-fn assert_refused(failure: &ConfigFailure, second: &str) {
+/// The refusal of a group rested on `member`, on that member's key.
+fn assert_refused(failure: &ConfigFailure, member: &str) {
     assert_eq!(
         (
             failure.failure_code(),
@@ -97,7 +108,7 @@ fn assert_refused(failure: &ConfigFailure, second: &str) {
         ),
         (
             ConfigCode::ConfigValueInvalid,
-            here(second).as_str(),
+            here(member).as_str(),
             Some(ConfigValueProblem::SectionCheck)
         )
     );
@@ -258,4 +269,77 @@ fn here_c2_a_start_keeps_the_files_word_over_a_second_member() {
     assert!(changed.rest_device_here(FIRST).is_ok_and(|on| on.is_some()));
     assert_eq!(changed.value(&gap), Some(&FactScalar::DurationMs(120_000)));
     changed.check(&context()).expect("what is in effect passes");
+}
+
+// c3 (fix round 3, the second review's S5): a device of several rested on a member and
+// `device_state.in_use_gate` `true` are refused together, on that member's key: in the file, and by an
+// instruction of either key, which changes nothing; one request that turns the gate off and rests the
+// device passes, and so does an instance alone on its device beside the gate. At a start whose file
+// turned the gate on the restored `rest_device_here` is dropped; where the file rests the device itself,
+// the restored gate; each noted once and nothing else, and what is left passes.
+#[test]
+fn here_c3_a_device_is_rested_on_no_member_beside_the_use_gate() {
+    configured_with([None, None, Some(true)], true)
+        .check(&context())
+        .expect("an instance alone on its device");
+    let failure = configured_with([None, Some(true), None], true)
+        .check(&context())
+        .expect_err("both in the file");
+    assert_refused(&failure, SECOND);
+
+    let gate_on = change(IN_USE_GATE, Some(json!(true)));
+    let rested = configured([None, Some(true), None]);
+    let failure = rested
+        .apply(std::slice::from_ref(&gate_on), &stamp(), &context())
+        .map(|_| ())
+        .expect_err("the gate turned on");
+    assert_refused(&failure, SECOND);
+    assert_eq!(rested.value(IN_USE_GATE), Some(&FactScalar::Boolean(false)));
+    let gated = configured_with([None, None, None], true);
+    let here_on = change(&here(FIRST), Some(json!(true)));
+    let failure = gated
+        .apply(std::slice::from_ref(&here_on), &stamp(), &context())
+        .map(|_| ())
+        .expect_err("the device rested on a member");
+    assert_refused(&failure, FIRST);
+    let both = gated
+        .apply(
+            &[change(IN_USE_GATE, Some(json!(false))), here_on.clone()],
+            &stamp(),
+            &context(),
+        )
+        .expect("the gate off in the same request")
+        .config;
+    assert!(both.rest_device_here(FIRST).is_ok_and(|on| on.is_some()));
+
+    let restored = |set: &[ConfigSettingChange], mut file: EffectiveConfig| {
+        let before = configured([None, None, None])
+            .apply(set, &stamp(), &context())
+            .expect("the instruction before the start")
+            .config;
+        let notes = file
+            .restore(&before.override_rows(), &context())
+            .expect("the rows are this build's")
+            .iter()
+            .map(|note| (note.note, note.config_key.clone()))
+            .collect::<Vec<_>>();
+        file.check(&context()).expect("what is in effect passes");
+        (file, notes)
+    };
+    let (file, notes) = restored(
+        std::slice::from_ref(&here_on),
+        configured_with([None, None, None], true),
+    );
+    assert_eq!(notes, [(ConfigCode::ConfigOverrideDropped, here(FIRST))]);
+    assert_eq!(file.rest_device_here(FIRST), Ok(None));
+    let (file, notes) = restored(
+        std::slice::from_ref(&gate_on),
+        configured([None, Some(true), None]),
+    );
+    assert_eq!(
+        notes,
+        [(ConfigCode::ConfigOverrideDropped, IN_USE_GATE.to_owned())]
+    );
+    assert_eq!(file.value(IN_USE_GATE), Some(&FactScalar::Boolean(false)));
+    assert!(file.rest_device_here(SECOND).is_ok_and(|on| on.is_some()));
 }

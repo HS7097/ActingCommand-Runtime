@@ -126,7 +126,9 @@ Workflow #526 rest here (since 0.12.193, `actingd-config` revision 69): at most 
 has `idle.rest_device_here` `true` ("The member the device rests on"). This one is no rule of the
 table: a second is refused by the whole-instance check, in check-config, at start and with an
 instruction alike, `config_value_invalid` with `config_value_problem` `section_check` on that
-member's key.
+member's key; and so is the one, on its key too, while `device_state.in_use_gate` is `true`. That gate
+reads the application a move uncovers as somebody's, and holds every member of the device for it: with
+nobody there to close it, the device would do no work any more.
 
 A member's setting that conflicts with its group is refused, never overridden: the file is
 corrected by a person (fail loud).
@@ -1289,8 +1291,9 @@ move up. It is the switch before a run ("The switch before a run", steps 2 and 3
   pause up to the stop), not by this read, so a read that fails is recorded and D started all the same.
 - *It is a rest.* D's startup package runs with the rest's mark: on a handset it wakes nothing and
   dismisses no keyguard, whatever `device_state` says; a screen it finds dark or locked ends it
-  (`device_asleep`, `device_locked`) and enters no hold. The holds for heat, for a low battery and for
-  another application in front (`device_state.in_use_gate`) are entered as by any start.
+  (`device_asleep`, `device_locked`) and enters no hold. The holds for heat and for a low battery are
+  entered as by any start (the one for another application in front is off on such a device, "The
+  configuration form").
 - No switch cooldown starts, and it counts in no series of failed switches ("A switch that keeps
   failing").
 
@@ -1310,16 +1313,38 @@ front, the key cleared and a start end the row of failures. A move that a person
 failure. A dark or locked screen is set aside by the same holds and in the same row, and recorded
 (`handset_unready`) once until the device is used again.
 
+**Three failed moves in one idle stretch give it up** (`MOVES_FAILED_PER_STRETCH`, `idle_action.rs`).
+The record of each says how many more may fail (`remaining_count`); the third's says 0 and no
+`next_eligible_unix_ms`, and the device then stays where it is until its next work, which begins the
+count anew (the row, and so the next hold, goes on). A stretch runs from one use of the device to the
+next, but here the upkeep of its connection is no use: a restored link, a reconnect and a self-check
+begin the quiet time anew, not the count, or a link that keeps breaking would let a D that never starts
+stop and start the member in front without end. So in one stretch the Runtime stops an application at
+most 6 times and runs a startup package at most 6 times, whatever fails (a package whose first step is
+a restart stops its own application once more in it). A dark or locked screen, on which nothing is sent,
+is none of the three. The count is in memory; after a start nothing is known in front, so nothing moves
+before the device's next work, and the count begins there.
+
 **The member the move had stopped comes back** (`HostShared::carry_out_rest_back`, `host/idle.rs`).
 With D not started nothing would be in front, and nothing would keep a handset's screen on. So after a
-move that failed once its stop was done, the member it had stopped is started again, once, on a claim
-of its own, by the same switch with the same mark, whatever is in front: D there is stopped first, the
-home screen has nothing to stop, and any other application is told and started over as above, for the
-same reason. Only itself in front, opened by somebody, is left alone (`other_in_front`). It is not
-started against a pause or a person's wait, nor when work took the device first. In front again: one
-`instance_idle_action` (`idle_action` `rest_here_back`), and the hold of the failed move runs on. Not
-started again: `instance_idle_rest_here_not_back` under it, apart from the move's own failure. A move
-that a person's pause stopped brings nothing back: somebody is at the device.
+move that failed once it had asked for its stop, whatever came of that stop, the member it had stopped
+is started again, once, on a claim of its own, by the same switch with the same mark, whatever is in
+front: D there is stopped first, the home screen has nothing to stop, and any other application is told
+and started over as above, for the same reason. Only itself in front, opened by somebody or never
+stopped, is left alone (`other_in_front`). A move tried again from the home screen that fails too
+brings back the member the move before it had stopped. In front again: one `instance_idle_action`
+(`idle_action` `rest_here_back`), and the hold of the failed move runs on.
+
+Not started again: one `instance_idle_rest_here_not_back` under it, apart from the move's own failure.
+No member is left stopped with nothing said. Without `idle_hold` its start failed. With it the start
+was not tried: against a pause, a blackout, a fence or a dark or locked screen; while a member of the
+device waits for a person, D on a page it met as it started above all (`person_wait`, naming the member
+that waits: D is then in front and stays there, and the device waits as for any page for a person);
+when work put another member in front first (`other_in_front`, naming it); or when the device was acted
+on since the failure, by a restored link among others, and tells nothing in front (`front_unknown`).
+Acted on and telling what is in front, it is started as ever. A move that a person's pause stopped
+brings nothing back, since somebody is at the device; the member it had stopped is told so, naming the
+pause. Only a stopping Runtime says nothing.
 
 ## Identity on the device (MAPP, not built yet)
 

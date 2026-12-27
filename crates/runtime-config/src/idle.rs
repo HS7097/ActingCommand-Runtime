@@ -51,8 +51,9 @@
 //! Workflow #526 rest here (`actingd-config` revision 69; `contracts/device-group.md`, "The member the
 //! device rests on"): `idle.rest_device_here`, per instance only, no default (absent is `false`): the
 //! idle check rests the instance's device of several on this member. At most one member of a group
-//! has it `true` (`EffectiveConfig::check`, `section_check`); on an instance alone on its device it
-//! has no effect. No value of `idle.action` changes with it.
+//! has it `true`, and none beside `device_state.in_use_gate` `true` (`EffectiveConfig::check`,
+//! `section_check`); on an instance alone on its device it has no effect. No value of `idle.action`
+//! changes with it.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;

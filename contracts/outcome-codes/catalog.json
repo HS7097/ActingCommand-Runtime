@@ -12692,7 +12692,7 @@
       }
     },
     "idle_hold": {
-      "description": "The idle_hold on instance_idle_rest_withheld names the first thing the idle check found keeping an instance from its rest at home, once it had been free for at least idle.return_home_min_gap_ms. It covers only an idle action that can do no more than rest there (return_home, or auto without a startup package); a withheld close or stop has its own codes. idle_hold_alias, when present, names the member of a device group of several that the word is about. With operation run_idle_action it names what left a device as it was that was to move to the member it is told to rest on (idle.rest_device_here), whatever that member's idle action: outside_in_front, other_in_front, front_unknown or handset_unready; other_in_front also of the member a failed move had stopped, which was to be started again and was in front already. On instance_idle_rest_here_not_back it names what kept that start from being tried.",
+      "description": "The idle_hold on instance_idle_rest_withheld names the first thing the idle check found keeping an instance from its rest at home, once it had been free for at least idle.return_home_min_gap_ms. It covers only an idle action that can do no more than rest there (return_home, or auto without a startup package); a withheld close or stop has its own codes. idle_hold_alias, when present, names the member of a device group of several that the word is about. With operation run_idle_action it names what left a device as it was that was to move to the member it is told to rest on (idle.rest_device_here), whatever that member's idle action: outside_in_front, other_in_front, front_unknown or handset_unready; other_in_front also of the member a failed move had stopped, which was to be started again and was in front already. On instance_idle_rest_here_not_back it names what kept that start from being tried: paused, player_held, person_wait, fenced or blackout with the member it is about, handset_unready, other_in_front (the member work put in front meanwhile) or front_unknown (the device was acted on meanwhile and tells nothing in front).",
       "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -12706,7 +12706,7 @@
           "description": "Meant for a player's hold of the instance or of a member of its device group (idle_hold_alias). This version has no way to take a player hold, both of its requests being refused as not implemented, so the word does not appear."
         },
         "person_wait": {
-          "description": "An application page that only a person can deal with holds the instance or another member of its device, and no scheduling pause does. The record does not say which member waits; a resume of that member with person_dealt_with ends the wait."
+          "description": "An application page that only a person can deal with holds the instance or another member of its device, and no scheduling pause does. The record does not say which member waits, but on instance_idle_rest_here_not_back idle_hold_alias is that member; a resume of it with person_dealt_with ends the wait."
         },
         "fenced": {
           "description": "A resource fence that no recovery ladder is working on holds the instance itself (no idle_hold_alias), or, for the member in front of a device group of several, a member of the device is fenced in any stage (idle_hold_alias names the first, possibly this one). A preparation of the fenced member that passes its self-check lifts the fence."

@@ -276,11 +276,24 @@
 //! [`doubling_hold_ms`]), one given up or left alone on its key starts the device's quiet time anew
 //! ([`IdlePlanner::here_left`]). Fix round 1: one that met a dark or locked screen on its key is set
 //! aside by the same holds, and said once until work holds the device
-//! ([`IdlePlanner::here_unready`]). Without the key nothing here holds or decides anything.
+//! ([`IdlePlanner::here_unready`]). Fix round 3: in one idle stretch, from work on the device to the
+//! next ([`RestHere::used`], which the connection's upkeep does not count in), at most
+//! [`MOVES_FAILED_PER_STRETCH`] moves fail; the last of them gives the move up until the device's next
+//! work. And a move tried again from a front one before it left down names the member that one had
+//! stopped, so that a failure brings it back too. Without the key nothing here holds or decides
+//! anything.
 
 use crate::codes::{IdleHold, IdleWakeCause};
+use actingcommand_contract::InstanceId;
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Workflow #526 rest here, fix round 3 (the coordinator's ruling of 12-27): how many moves of a device
+/// to the member it is told to rest on may fail in one idle stretch before it is left where it is until
+/// its next work. Each failed one stops and starts the member in front once more
+/// (`HostShared::carry_out_rest_back`), so this bounds what a member that never starts sends to a
+/// device nobody watches: in a stretch, per failed move, one stop and one start of either member.
+pub(crate) const MOVES_FAILED_PER_STRETCH: u32 = 3;
 
 /// What one instance shows to an idle check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -370,6 +383,9 @@ pub(crate) struct RestHere {
     pub(crate) front: HereFront,
     /// How often the device was acted on since the start, the idle check's own rests left out.
     pub(crate) worked: u64,
+    /// Fix round 3: how often by work or a hand on it alone: the upkeep of its connection, and what a
+    /// move itself stopped, left out too. It tells one idle stretch from the next.
+    pub(crate) used: u64,
     /// A lease held on the device is a rest's, or a move's, of one of its members.
     pub(crate) resting: bool,
 }
@@ -842,13 +858,15 @@ pub(crate) enum IdleStep {
     /// [`HereFront::Down`]), which must still hold on the key; the device's next due time (none: no
     /// task wakes); `min_gap_ms`, the gap the latest plan is held to again on the key; since when the
     /// device has been in no one's use, and (fix round 1) how often it had been acted on by then
-    /// ([`RestHere::worked`]), both held to again there. No wake follows.
+    /// ([`RestHere::worked`]), both held to again there; fix round 3: from a front left down, the
+    /// member a move before this one had stopped, which is not back (`stopped`). No wake follows.
     RestHere {
         from: HereFront,
         next_due_unix_ms: Option<u64>,
         min_gap_ms: u64,
         since_unix_ms: u64,
         worked: u64,
+        stopped: Option<InstanceId>,
     },
 }
 
@@ -1027,6 +1045,14 @@ struct HereWatch {
     /// Fix round 1: a move that met a dark or locked screen on its key was said since work last held
     /// the device ([`IdlePlanner::here_unready`]).
     unready_said: bool,
+    /// Fix round 3: [`RestHere::used`] at the last check; none before one.
+    used: Option<u64>,
+    /// Fix round 3: the moves that failed in this idle stretch, at most [`MOVES_FAILED_PER_STRETCH`]:
+    /// since work or a hand was last on the device (`used`), or it was moved here.
+    failed: u32,
+    /// Fix round 3: the member the last failed move had stopped, while no member was seen in front
+    /// since.
+    stopped: Option<InstanceId>,
 }
 
 impl HereWatch {
@@ -1037,6 +1063,9 @@ impl HereWatch {
             worked: None,
             set_aside: None,
             unready_said: false,
+            used: None,
+            failed: 0,
+            stopped: None,
         }
     }
 }
@@ -1047,8 +1076,12 @@ impl HereWatch {
 pub(crate) struct HereSetAside {
     /// The moves in a row that failed, this one among them.
     pub(crate) failures: u32,
-    /// When it is tried again: a check strictly after it may move the device again.
-    pub(crate) next_eligible_unix_ms: u64,
+    /// Fix round 3: how many more may fail in this idle stretch; 0: the move is given up until the
+    /// device's next work.
+    pub(crate) left: u32,
+    /// When it is tried again: a check strictly after it may move the device again; none once it is
+    /// given up.
+    pub(crate) next_eligible_unix_ms: Option<u64>,
 }
 
 /// Workflow #526 standby: what the one record of a standby package set aside says
@@ -1792,6 +1825,8 @@ impl IdlePlanner {
     /// due, nor any closer than `here.min_gap_ms`. The member is then being moved to until the host
     /// reports the end ([`Self::here_in_front`], [`Self::here_left`], [`Self::here_failed`],
     /// [`Self::here_unready`]). The member in front ends the row of failures, however it came there.
+    /// Fix round 3: once [`MOVES_FAILED_PER_STRETCH`] of them failed since work or a hand was last on
+    /// the device (`here.used`), none is decided until the next.
     ///
     /// The device's quiet time begins at the first check that finds it in no one's use: no claim held
     /// but a rest's or a move's own (`here.resting`), none queued, and no act on it since the check
@@ -1815,6 +1850,13 @@ impl IdlePlanner {
             .entry(alias.to_owned())
             .or_insert_with(|| InstanceIdle::new(Phase::Active, false));
         let watch = &mut entry.here;
+        if watch
+            .used
+            .replace(here.used)
+            .is_some_and(|used| used != here.used)
+        {
+            watch.failed = 0;
+        }
         let in_work = view.queued || (view.leased && !here.resting);
         let worked = watch.worked.replace(here.worked);
         if in_work || worked.is_some_and(|worked| worked != here.worked) {
@@ -1828,15 +1870,22 @@ impl IdlePlanner {
         let may_move = match here.front {
             HereFront::Own => {
                 watch.set_aside = None;
+                watch.failed = 0;
+                watch.stopped = None;
                 false
             }
-            HereFront::Other => true,
+            HereFront::Other => {
+                watch.stopped = None;
+                true
+            }
             HereFront::Down => watch.set_aside.is_some(),
             HereFront::Held => false,
         };
-        let held_back = watch
-            .set_aside
-            .is_some_and(|aside| now_unix_ms <= aside.until_unix_ms);
+        let stopped = watch.stopped;
+        let held_back = watch.failed >= MOVES_FAILED_PER_STRETCH
+            || watch
+                .set_aside
+                .is_some_and(|aside| now_unix_ms <= aside.until_unix_ms);
         if !may_move
             || held_back
             || now_unix_ms.saturating_sub(since_unix_ms) < here.return_home_min_gap_ms
@@ -1862,6 +1911,7 @@ impl IdlePlanner {
             min_gap_ms: here.min_gap_ms,
             since_unix_ms,
             worked: here.worked,
+            stopped,
         })
     }
 
@@ -1903,28 +1953,51 @@ impl IdlePlanner {
     }
 
     /// Workflow #526 rest here: the move of the device to `alias` failed, as the host reports at
-    /// `now_unix_ms`: no other is decided up to the end of its hold ([`SetAside::again`]). What the one
-    /// record says; none, and nothing changed, when none is under way.
-    pub(crate) fn here_failed(&mut self, alias: &str, now_unix_ms: u64) -> Option<HereSetAside> {
+    /// `now_unix_ms`: no other is decided up to the end of its hold ([`SetAside::again`]), nor (fix
+    /// round 3) in this idle stretch once [`MOVES_FAILED_PER_STRETCH`] failed in it. `stopped`, the
+    /// member it, or one before it, had stopped and that is to be brought back, kept for the next one
+    /// from a front left down; none when it stopped none. What the one record says; none, and nothing
+    /// changed, when none is under way.
+    pub(crate) fn here_failed(
+        &mut self,
+        alias: &str,
+        now_unix_ms: u64,
+        stopped: Option<InstanceId>,
+    ) -> Option<HereSetAside> {
+        let (watch, aside) = self.set_move_aside(alias, now_unix_ms)?;
+        watch.failed = watch.failed.saturating_add(1);
+        if stopped.is_some() {
+            watch.stopped = stopped;
+        }
+        let left = MOVES_FAILED_PER_STRETCH.saturating_sub(watch.failed);
+        Some(HereSetAside {
+            failures: aside.failures,
+            left,
+            next_eligible_unix_ms: (left > 0).then_some(aside.until_unix_ms),
+        })
+    }
+
+    /// Workflow #526 rest here: the move of the device to `alias` ended at `now_unix_ms` and is held
+    /// back by the next hold of its row; the watch, with that hold; none when none is under way.
+    fn set_move_aside(
+        &mut self,
+        alias: &str,
+        now_unix_ms: u64,
+    ) -> Option<(&mut HereWatch, SetAside)> {
         let watch = &mut self.end_move(alias)?.here;
         let aside = SetAside::again(watch.set_aside, now_unix_ms);
         watch.set_aside = Some(aside);
-        Some(HereSetAside {
-            failures: aside.failures,
-            next_eligible_unix_ms: aside.until_unix_ms,
-        })
+        Some((watch, aside))
     }
 
     /// Workflow #526 rest here, fix round 1 (the review's S5): the move of the device to `alias` found
     /// its screen dark or locked on its key, as the host reports at `now_unix_ms`: set aside as a move
     /// that failed is, one more of the same row. Whether it is the first so since work last held the
-    /// device, which the host records; the next ones say nothing.
+    /// device, which the host records; the next ones say nothing. Fix round 3: nothing was sent, so it
+    /// is none of the failed moves an idle stretch may have.
     pub(crate) fn here_unready(&mut self, alias: &str, now_unix_ms: u64) -> bool {
-        self.here_failed(alias, now_unix_ms).is_some()
-            && self
-                .instances
-                .get_mut(alias)
-                .is_some_and(|entry| !std::mem::replace(&mut entry.here.unready_said, true))
+        self.set_move_aside(alias, now_unix_ms)
+            .is_some_and(|(watch, _)| !std::mem::replace(&mut watch.unready_said, true))
     }
 
     /// Whether the lease sweep's idle check is due at `now_ms` (monotonic): at most once per

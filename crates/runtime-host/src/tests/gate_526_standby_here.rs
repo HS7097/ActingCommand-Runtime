@@ -24,6 +24,12 @@
 //!   what keeps it from coming back is said (d13, d14); a handset taken as unlocked by convention is not
 //!   asked for its screen (a1). Fix round 2: what shows after the stop is told and started over, by B
 //!   (d10) and by A as it comes back (d15). Each asserts what reached the device, not the outcome alone.
+//! - Fix round 3 (the second review): A, whose stop a move asked for, is always brought back or said not
+//!   to be: after a link restored or work meanwhile (d16), a stop or a close of its session that failed
+//!   (d17), a move tried again from the home screen (d19), a person's pause of B's start (d20), and
+//!   every hold, which names the member it is of (d13). Three failed moves give the idle stretch up,
+//!   with their stops and starts counted over a day (p4, d18). A person's wait or a fence of any member
+//!   keeps the device where it is (d21).
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -42,9 +48,10 @@ use super::gate_idle2_auto_host::{admitted, idle_outcomes, packs, rest_record};
 use super::instance_workers::all_events;
 use super::*;
 use crate::codes::{HostCode, IdleCode, IdleHold, IdleLocation};
+use crate::host::MoveMeetsForTest;
 use crate::idle_action::{
-    HandsetRest, HereFront, HereSetAside, IdlePlan, IdlePlanner, IdleStep, IdleView, MemberRest,
-    RestHere,
+    HandsetRest, HereFront, HereSetAside, IdlePlan, IdlePlanner, IdleStep, IdleView,
+    MOVES_FAILED_PER_STRETCH, MemberRest, RestHere,
 };
 use crate::policy_host::DeviceGroupHold;
 use actingcommand_contract::{InstanceStuckRecovery, RuntimeConfigManifest};
@@ -105,13 +112,15 @@ fn free() -> IdleView {
     }
 }
 
-/// The device told to rest on the member, `front` in front of it, its gaps the defaults.
+/// The device told to rest on the member, `front` in front of it, its gaps the defaults, acted on
+/// `worked` times, each work.
 fn told_here(front: HereFront, worked: u64) -> RestHere {
     RestHere {
         return_home_min_gap_ms: HOME_MS,
         min_gap_ms: CLOSE_MS,
         front,
         worked,
+        used: worked,
         resting: false,
     }
 }
@@ -127,6 +136,7 @@ fn moves(planner: &mut IdlePlanner, here: RestHere, view: IdleView, gap: u64, at
             min_gap_ms,
             since_unix_ms,
             worked,
+            stopped: _,
         }) => {
             assert_eq!(from, here.front);
             assert_eq!(worked, here.worked);
@@ -275,10 +285,10 @@ fn here_p1_both_gaps_move_the_device_and_only_work_begins_the_quiet_time_anew() 
 // p2: each move in a row that fails holds the next back 10, 20, 40, 80, 120 and 120 minutes from its
 // failure, up to and with the hold's end; after it a front its failure left down is moved from, one
 // left down otherwise is not. One given up on its key is no failure, and starts the quiet time anew.
-// The member in front, the device moved to it and the key cleared each end the row.
+// The member in front, the device moved to it and the key cleared each end the row; work between two
+// moves, here after each, does not (it begins the stretch's failures anew, p4).
 #[test]
 fn here_p2_a_failed_move_holds_the_next_back_by_doubling() {
-    let down = told_here(HereFront::Down, 0);
     let other = told_here(HereFront::Other, 0);
     let mut planner = IdlePlanner::default();
     let mut at = T0;
@@ -299,13 +309,15 @@ fn here_p2_a_failed_move_holds_the_next_back_by_doubling() {
     ] {
         let until = at + hold_minutes * MINUTE_MS;
         assert_eq!(
-            planner.here_failed(B, at),
+            planner.here_failed(B, at, None),
             Some(HereSetAside {
                 failures,
-                next_eligible_unix_ms: until,
+                left: MOVES_FAILED_PER_STRETCH - 1,
+                next_eligible_unix_ms: Some(until),
             })
         );
-        assert_eq!(planner.here_failed(B, at), None, "told once");
+        assert_eq!(planner.here_failed(B, at, None), None, "told once");
+        let down = told_here(HereFront::Down, u64::from(failures));
         for held in [at, until] {
             assert!(
                 !moves(&mut planner, down, free(), DAY_MS, held),
@@ -336,7 +348,7 @@ fn here_p2_a_failed_move_holds_the_next_back_by_doubling() {
         at += HOME_MS;
         assert!(moves(&mut planner, other, free(), DAY_MS, at), "{what}");
         assert_eq!(
-            planner.here_failed(B, at).map(|aside| aside.failures),
+            planner.here_failed(B, at, None).map(|aside| aside.failures),
             Some(1),
             "{what} ended the row"
         );
@@ -368,9 +380,11 @@ fn here_p3_a_dark_or_locked_screen_is_held_back_alike_and_told_once_until_work()
         assert!(moves(&mut planner, other, free(), DAY_MS, at));
     }
     assert_eq!(
-        planner.here_failed(B, at).map(|aside| aside.failures),
-        Some(4),
-        "one row with a failed move"
+        planner
+            .here_failed(B, at, None)
+            .map(|aside| (aside.failures, aside.left)),
+        Some((4, MOVES_FAILED_PER_STRETCH - 1)),
+        "one row with a failed move, and none of the stretch's failures"
     );
 
     let worked = told_here(HereFront::Other, 1);
@@ -379,6 +393,84 @@ fn here_p3_a_dark_or_locked_screen_is_held_back_alike_and_told_once_until_work()
     at += HOME_MS;
     assert!(moves(&mut planner, worked, free(), DAY_MS, at));
     assert!(planner.here_unready(B, at), "told again after work");
+}
+
+// p4 (fix round 3, the second review's S3 and S4): the third move that fails since work was last on the
+// device gives the stretch up: its record names no time, and nothing moves for days after its hold, nor
+// once the upkeep of the connection acted on the device. Work begins the count anew, the row going on.
+// From a front left down a move names the member the last one had stopped, one whose claim could not be
+// queued keeping it; a member seen in front since, it names none.
+#[test]
+fn here_p4_the_third_failed_move_gives_the_stretch_up_until_work() {
+    let other = told_here(HereFront::Other, 0);
+    let mut planner = IdlePlanner::default();
+    let mut at = T0;
+    assert!(!moves(&mut planner, other, free(), DAY_MS, at));
+    at += HOME_MS;
+    for (left, hold_minutes) in [(2_u32, 10_u64), (1, 20)] {
+        assert!(moves(&mut planner, other, free(), DAY_MS, at));
+        let until = at + hold_minutes * MINUTE_MS;
+        assert_eq!(
+            planner
+                .here_failed(B, at, None)
+                .map(|aside| (aside.left, aside.next_eligible_unix_ms)),
+            Some((left, Some(until)))
+        );
+        assert!(!moves(&mut planner, other, free(), DAY_MS, at));
+        at = until + 1;
+    }
+    assert!(moves(&mut planner, other, free(), DAY_MS, at));
+    assert_eq!(
+        planner.here_failed(B, at, None),
+        Some(HereSetAside {
+            failures: 3,
+            left: 0,
+            next_eligible_unix_ms: None,
+        }),
+        "given up"
+    );
+    let tended = RestHere { worked: 1, ..other };
+    for (here, days) in [(other, 0), (other, 1), (tended, 2), (tended, 3)] {
+        assert!(
+            !moves(&mut planner, here, free(), DAY_MS, at + days * DAY_MS),
+            "given up: day {days}"
+        );
+    }
+    let used = told_here(HereFront::Other, 2);
+    at += 4 * DAY_MS;
+    assert!(!moves(&mut planner, used, free(), DAY_MS, at));
+    at += HOME_MS;
+    assert!(moves(&mut planner, used, free(), DAY_MS, at), "after work");
+    assert_eq!(
+        planner
+            .here_failed(B, at, None)
+            .map(|aside| (aside.failures, aside.left)),
+        Some((4, 2))
+    );
+
+    let mut planner = IdlePlanner::default();
+    let names = |planner: &mut IdlePlanner, front: HereFront, at: u64| {
+        let here = Some(told_here(front, 0));
+        match planner.rest_here(B, here, free(), Some(plan_at(at, None)), at) {
+            Some(IdleStep::RestHere { stopped, .. }) => Some(stopped),
+            _ => None,
+        }
+    };
+    let stopped = Some(instance_id());
+    let mut at = T0;
+    assert_eq!(names(&mut planner, HereFront::Other, at), None);
+    at += HOME_MS;
+    assert_eq!(names(&mut planner, HereFront::Other, at), Some(None));
+    for reported in [stopped, None] {
+        planner.here_failed(B, at, reported).expect("a failed move");
+        assert_eq!(names(&mut planner, HereFront::Down, at), None);
+        at += 2 * HOME_MS + 1;
+        assert_eq!(names(&mut planner, HereFront::Down, at), Some(stopped));
+    }
+    planner.here_left(B);
+    assert_eq!(names(&mut planner, HereFront::Other, at), None);
+    at += HOME_MS;
+    assert_eq!(names(&mut planner, HereFront::Down, at), Some(None));
 }
 
 // ---- The host.
@@ -660,6 +752,24 @@ impl Bench {
         self.check(at, [DAY_MS; 3]);
     }
 
+    /// The first idle check a move tried again after `until` may be decided at: the device found quiet
+    /// now, then checked once both the gap from now and `until` are over.
+    fn check_after(&self, until: u64) {
+        let quiet_again = clock_now(&self.clock);
+        self.check_far(quiet_again);
+        self.check_far(until.max(quiet_again + HOME_MS) + 1);
+    }
+
+    /// `alias`'s registration alone answers `front` in front from now on.
+    fn tells(&self, alias: &str, front: Option<&'static str>) {
+        *self
+            .state(alias)
+            .foreground_script
+            .lock()
+            .expect("foreground script") =
+            Some(Arc::new(move |_: usize, _: usize| front.map(str::to_owned)));
+    }
+
     /// The `ends`-th idle claim since the start ended.
     fn await_end(&self, ends: u64) {
         assert_eq!(
@@ -753,11 +863,15 @@ impl Bench {
     }
 
     /// What kept A, which a failed move had stopped, from being started again after `after`: the
-    /// `idle_hold` of each record that it did not come back, none for a start that failed.
-    fn not_back(&self, after: u64) -> Vec<Option<String>> {
+    /// `idle_hold` of each record that it did not come back, with the member it names; neither for a
+    /// start that failed.
+    fn not_back(&self, after: u64) -> Vec<(Option<String>, Option<String>)> {
         standby::told(&self.host, self.ids[A], after, IdleCode::RestHereNotBack)
             .iter()
-            .map(|outcome| standby::text(outcome, "idle_hold").map(str::to_owned))
+            .map(|outcome| {
+                let text = |key: &str| standby::text(outcome, key).map(str::to_owned);
+                (text("idle_hold"), text("idle_hold_alias"))
+            })
             .collect()
     }
 
@@ -794,16 +908,31 @@ impl Bench {
             .expect("the hook on the move's step");
     }
 
-    /// The failures of B's moves set aside after `after`: how many in a row, and when the next is
-    /// tried.
-    fn set_aside(&self, after: u64) -> Vec<(u64, u64)> {
+    /// The failures of B's moves set aside after `after`: how many in a row, how many more the idle
+    /// stretch may have, and when the next is tried, none once it is given up.
+    fn set_aside(&self, after: u64) -> Vec<(u64, u64, Option<u64>)> {
         standby::told(&self.host, self.ids[B], after, IdleCode::RestHereSetAside)
             .iter()
             .map(|outcome| {
-                let number = |key: &str| outcome.value(key).and_then(Value::as_u64).expect(key);
-                (number("attempts"), number("next_eligible_unix_ms"))
+                let number = |key: &str| outcome.value(key).and_then(Value::as_u64);
+                (
+                    number("attempts").expect("the failures in a row"),
+                    number("remaining_count").expect("the failures left"),
+                    number("next_eligible_unix_ms"),
+                )
             })
             .collect()
+    }
+
+    /// The one failure of B's moves set aside after `after`, the first of its row and its stretch:
+    /// when the next is tried.
+    fn set_aside_once(&self, after: u64) -> u64 {
+        let told = self.set_aside(after);
+        assert!(
+            matches!(told.as_slice(), [(1, 2, Some(_))]),
+            "one failed move: {told:?}"
+        );
+        told[0].2.expect("tried again")
     }
 
     /// The `failure_code` of each `application_switch_failed` recorded under B after `after`.
@@ -861,6 +990,13 @@ impl Bench {
         );
     }
 
+    /// `alias`'s fence taken off, so that the host closes as any other.
+    fn unfence(&self, alias: &str) {
+        self.host
+            .forget_fence_for_test(alias)
+            .expect("the fence taken off");
+    }
+
     fn close(self) {
         assert!(
             self.host.fatal_error().expect("runtime health").is_none(),
@@ -883,6 +1019,11 @@ fn here_record() -> String {
 /// `instance_idle_action` of the member a failed move had stopped, started again.
 fn back_record() -> String {
     format!("{}_back", here_record())
+}
+
+/// What [`Bench::not_back`] reads of a start of A `word` kept from being tried, of `member`.
+fn kept(word: IdleHold, member: Option<&str>) -> (Option<String>, Option<String>) {
+    (Some(word.as_str().to_owned()), member.map(str::to_owned))
 }
 
 /// A change of the fake handset's state.
@@ -1255,10 +1396,7 @@ fn here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always() {
             "A stopped, B started, B stopped, A started again"
         );
         assert_eq!(bench.switch_failures(before).len(), 1);
-        let told = bench.set_aside(before);
-        assert_eq!(told.len(), 1, "{told:?}");
-        let (failures, until) = told[0];
-        assert_eq!(failures, 1);
+        let until = bench.set_aside_once(before);
         // The runs' own waits move the manual clock, so the failure lies between the check and now.
         assert!(
             (T0 + 2 * HOME_MS..=clock_now(&bench.clock) + HOME_MS).contains(&until),
@@ -1357,7 +1495,7 @@ fn here_d7_the_move_wakes_and_unlocks_no_handset() {
     );
     assert_eq!(
         bench.not_back(before),
-        [Some(IdleHold::HandsetUnready.as_str().to_owned())],
+        [kept(IdleHold::HandsetUnready, None)],
         "A is not back"
     );
     assert_eq!(
@@ -1576,14 +1714,25 @@ struct NotBack {
     case: &'static str,
     /// What happens before or during its start.
     arrange: fn(&Bench),
-    /// The `idle_hold` of the record that it is not back; no record at all when none.
-    told: Option<IdleHold>,
+    /// The `idle_hold` of the record that it is not back, and the member it names.
+    told: (IdleHold, Option<&'static str>),
+}
+
+impl NotBack {
+    /// `what` happens to `alias` once A's start holds its key.
+    fn meets(bench: &Bench, alias: &str, what: MoveMeetsForTest) {
+        bench
+            .host
+            .meet_at_move_step_for_test(2, alias, what)
+            .expect("what A's start meets");
+    }
 }
 
 // d13 (fix round 1): B's startup package failed, and A is not started again. A is paused right before
 // B, which shows, would be stopped for it, or the screen has gone dark: nothing is stopped or started,
-// and one record says A is not back and why. Work came and went on the device meanwhile: its own,
-// nothing sent and nothing told. Each is tried once.
+// and one record says A is not back and why. Fix round 3 (the second review's S6 and S7): so with B on
+// a page for a person, named as the one that waits, B or A fenced, C put in front by work meanwhile,
+// and a link restored meanwhile while the device tells nothing in front. Each is tried once.
 #[test]
 fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_sent() {
     let cases = [
@@ -1595,7 +1744,7 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
                     .pause_at_move_step_for_test(3, A)
                     .expect("a pause of A");
             },
-            told: Some(IdleHold::Paused),
+            told: (IdleHold::Paused, Some(A)),
         },
         NotBack {
             case: "dark",
@@ -1609,17 +1758,35 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
                     )
                     .expect("a screen gone dark");
             },
-            told: Some(IdleHold::HandsetUnready),
+            told: (IdleHold::HandsetUnready, None),
         },
         NotBack {
-            case: "work meanwhile",
+            case: "B waits for a person",
+            arrange: |bench| NotBack::meets(bench, B, MoveMeetsForTest::PersonAwaited),
+            told: (IdleHold::PersonWait, Some(B)),
+        },
+        NotBack {
+            case: "B fenced",
+            arrange: |bench| NotBack::meets(bench, B, MoveMeetsForTest::Fenced),
+            told: (IdleHold::Fenced, Some(B)),
+        },
+        NotBack {
+            case: "A fenced",
+            arrange: |bench| NotBack::meets(bench, A, MoveMeetsForTest::Fenced),
+            told: (IdleHold::Fenced, Some(A)),
+        },
+        NotBack {
+            case: "C in front by work",
+            arrange: |bench| NotBack::meets(bench, C, MoveMeetsForTest::PutInFront),
+            told: (IdleHold::OtherInFront, Some(C)),
+        },
+        NotBack {
+            case: "a link restored and nothing told in front",
             arrange: |bench| {
-                bench
-                    .host
-                    .act_at_move_step_for_test(2, A)
-                    .expect("an act on the device");
+                bench.tells(A, None);
+                NotBack::meets(bench, A, MoveMeetsForTest::LinkRestored);
             },
-            told: None,
+            told: (IdleHold::FrontUnknown, None),
         },
     ];
     for NotBack {
@@ -1643,18 +1810,20 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
         assert_eq!(bench.inputs(), 0, "{case}");
         assert!(bench.handset.actions().is_empty(), "{case}: nothing sent");
         assert_eq!(bench.claims(A, before), 1, "{case}: once");
-        assert_eq!(
-            bench.not_back(before),
-            told.into_iter()
-                .map(|word| Some(word.as_str().to_owned()))
-                .collect::<Vec<_>>(),
-            "{case}"
-        );
+        let (word, member) = told;
+        assert_eq!(bench.not_back(before), [kept(word, member)], "{case}");
         assert!(bench.left_by(A, before).is_empty(), "{case}");
         assert!(bench.started_over(A, before).is_empty(), "{case}");
         assert!(bench.outcomes(A, before).is_empty(), "{case}");
-        assert_eq!(bench.front(), None, "{case}");
+        assert_eq!(
+            bench.front().as_deref(),
+            member.filter(|_| word == IdleHold::OtherInFront),
+            "{case}"
+        );
         assert_eq!(bench.set_aside(before).len(), 1, "{case}: one failed move");
+        if word == IdleHold::Fenced {
+            bench.unfence(member.expect("the fenced member"));
+        }
         bench.close();
     }
 }
@@ -1677,12 +1846,11 @@ fn here_d14_a_stopped_member_that_fails_to_come_back_is_told_apart_from_the_fail
         bench.commands(),
         [vec![STOP, RESTART], vec![RESTART, STOP], Vec::new()]
     );
-    assert_eq!(bench.not_back(before), [None]);
+    assert_eq!(bench.not_back(before), [(None, None)]);
     assert_eq!(bench.switch_failures_of(A, before).len(), 1);
     assert_eq!(bench.switch_failures(before).len(), 1);
     assert!(bench.outcomes(A, before).is_empty());
-    let told = bench.set_aside(before);
-    assert_eq!(told.len(), 1, "{told:?}");
+    let until = bench.set_aside_once(before);
     assert_eq!(
         bench
             .host
@@ -1693,7 +1861,6 @@ fn here_d14_a_stopped_member_that_fails_to_come_back_is_told_apart_from_the_fail
 
     bench.shows(Some(LAUNCHER));
     let held = head(&bench.host);
-    let (_, until) = told[0];
     let quiet_again = clock_now(&bench.clock);
     bench.check_far(quiet_again);
     bench.check_far(until);
@@ -1744,6 +1911,388 @@ fn here_d15_the_stopped_member_comes_back_over_another_application() {
         assert!(bench.left_by(A, before).is_empty(), "{front}");
         assert!(bench.not_back(before).is_empty(), "{front}");
         assert_eq!(bench.set_aside(before).len(), 1, "{front}: B's failed move");
+        bench.close();
+    }
+}
+
+// d16 (fix round 3, the second review's S1): B's startup package failed, and before A is started again
+// the handset's link broke and came back, or work came and went that put nothing in front: A comes back
+// all the same, over what is in front. With the link back and the read of what is in front failing,
+// nothing is sent and one record says A is not back; the front stays down, so after the hold the device
+// is moved from the home screen.
+#[test]
+fn here_d16_what_acts_on_the_device_meanwhile_keeps_the_stopped_member_from_nothing() {
+    for link in [true, false] {
+        let bench = Bench::start(&Setup::default());
+        screens(bench.state(B), vec![NO_PAGE]);
+        if link {
+            NotBack::meets(&bench, A, MoveMeetsForTest::LinkRestored);
+        } else {
+            bench
+                .host
+                .act_at_move_step_for_test(2, C)
+                .expect("work meanwhile");
+        }
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(2);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP, RESTART], vec![RESTART, STOP], Vec::new()],
+            "link {link}: A started again"
+        );
+        assert_eq!(bench.outcomes(A, before), [back_record()], "link {link}");
+        assert!(bench.not_back(before).is_empty(), "link {link}");
+        assert_eq!(bench.front().as_deref(), Some(A), "link {link}");
+        assert_eq!(bench.inputs(), 0, "link {link}: nothing pressed");
+        assert!(bench.handset.actions().is_empty(), "link {link}");
+        bench.close();
+    }
+
+    let bench = Bench::start(&Setup::default());
+    screens(bench.state(B), vec![NO_PAGE]);
+    NotBack::meets(&bench, A, MoveMeetsForTest::LinkRestored);
+    *bench
+        .state(A)
+        .foreground_error_once
+        .lock()
+        .expect("one-shot foreground error") =
+        Some(DeviceError::transient("fixture foreground query failed"));
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(2);
+    assert_eq!(
+        bench.commands(),
+        [vec![STOP], vec![RESTART], Vec::new()],
+        "nothing sent for A"
+    );
+    assert_eq!(bench.not_back(before), [(None, None)]);
+    assert_eq!(
+        bench.switch_failures_of(A, before),
+        [HostCode::ApplicationForegroundUnknown.as_str()]
+    );
+    let until = bench.set_aside_once(before);
+    let held = head(&bench.host);
+    bench.shows(Some(LAUNCHER));
+    screens(bench.state(B), vec![AWAY]);
+    bench.check_after(until);
+    bench.await_end(3);
+    assert_eq!(
+        bench.commands(),
+        [vec![STOP], vec![RESTART, RESTART], Vec::new()],
+        "moved from the home screen"
+    );
+    assert_eq!(bench.outcomes(B, held), [here_record()]);
+    assert_eq!(bench.front().as_deref(), Some(B));
+    bench.close();
+}
+
+/// A way the move fails with its stop of A (d17).
+struct StopFails {
+    case: &'static str,
+    arrange: fn(&Bench),
+    /// The commands that reached B, whose start then came or not.
+    of_b: &'static [ApplicationLifecycleAction],
+}
+
+// d17 (fix round 3, the second review's S2): the move asked for A's stop and failed in it or after it:
+// the close of A's session failed though A is stopped, the stop itself failed so that nobody knows, or
+// the records of the switch did. A is brought back in each, once, and one failed move is set aside;
+// after its hold the device is moved from A again. A still in front after a stop that failed is left
+// there, nothing started, and told.
+#[test]
+fn here_d17_a_stop_that_went_wrong_leaves_no_member_stopped_and_unsaid() {
+    let cases = [
+        StopFails {
+            case: "the close of A's session",
+            arrange: |bench| {
+                bench
+                    .host
+                    .fail_next_member_close_for_test()
+                    .expect("the close of A's session");
+            },
+            of_b: &[],
+        },
+        StopFails {
+            case: "A's stop",
+            arrange: |bench| {
+                bench
+                    .state(A)
+                    .fail_application_on
+                    .store(1, Ordering::Release);
+            },
+            of_b: &[],
+        },
+        StopFails {
+            case: "the switch's own records",
+            arrange: |bench| {
+                bench
+                    .host
+                    .fail_next_switch_steps_for_test()
+                    .expect("the switch's records");
+            },
+            of_b: &[RESTART, STOP],
+        },
+    ];
+    for StopFails {
+        case,
+        arrange,
+        of_b,
+    } in cases
+    {
+        let bench = Bench::start(&Setup::default());
+        arrange(&bench);
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(2);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP, RESTART], of_b.to_vec(), Vec::new()],
+            "{case}: A started again"
+        );
+        assert_eq!(bench.outcomes(A, before), [back_record()], "{case}");
+        assert!(bench.not_back(before).is_empty(), "{case}");
+        assert_eq!(bench.claims(A, before), 1, "{case}: once");
+        assert_eq!(bench.front().as_deref(), Some(A), "{case}");
+
+        let until = bench.set_aside_once(before);
+        bench.check_after(until);
+        bench.await_end(3);
+        let mut of_b = of_b.to_vec();
+        of_b.push(RESTART);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP, RESTART, STOP], of_b, Vec::new()],
+            "{case}: moved from A again"
+        );
+        assert_eq!(bench.front().as_deref(), Some(B), "{case}");
+        bench.close();
+    }
+
+    let bench = Bench::start(&Setup::default());
+    bench
+        .state(A)
+        .fail_application_on
+        .store(1, Ordering::Release);
+    bench.shows_from_step(2, APP_A);
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(2);
+    assert_eq!(
+        bench.commands(),
+        [vec![STOP], Vec::new(), Vec::new()],
+        "A in front still: left there"
+    );
+    assert_eq!(
+        bench.left_by(A, before),
+        [(
+            IdleHold::OtherInFront.as_str().to_owned(),
+            Some(A.to_owned())
+        )]
+    );
+    assert!(bench.not_back(before).is_empty());
+    bench.close();
+}
+
+// d18 (fix round 3, the second review's S3 and S7): B never starts, A always comes back. Three moves
+// fail, tried again after 10 and 20 minutes; each record says how many the stretch has left, the last 0
+// and no time. Then nothing moves however long the device is idle, a day here, a link restored in it
+// included: in the whole stretch at most 6 stops and 6 starts reached the device, 3 of each member's.
+// The device's next work begins the count anew.
+#[test]
+fn here_d18_three_failed_moves_bound_what_an_idle_stretch_sends() {
+    let bench = Bench::start(&Setup::default());
+    screens(bench.state(B), vec![NO_PAGE]);
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    for failed in 1..=3_u64 {
+        bench.await_end(2 * failed);
+        let told = bench.set_aside(before);
+        let &(row, left, next) = told.last().expect("a failed move");
+        assert_eq!((row, left), (failed, 3 - failed), "{told:?}");
+        assert_eq!(next.is_some(), failed < 3, "{told:?}");
+        assert_eq!(bench.front().as_deref(), Some(A), "A is back");
+        if let Some(until) = next {
+            bench.check_after(until);
+        }
+    }
+
+    let given_up = head(&bench.host);
+    let quiet = clock_now(&bench.clock);
+    for half_hours in 0..=48_u64 {
+        if half_hours == 24 {
+            bench
+                .host
+                .link_restored_for_test(A)
+                .expect("the link restored");
+        }
+        bench.check_far(quiet + half_hours * CLOSE_MS);
+    }
+    for (alias, _) in MEMBERS {
+        assert_eq!(bench.claims(alias, given_up), 0, "{alias}: given up");
+    }
+    let sent = bench.commands().concat();
+    let count = |action: ApplicationLifecycleAction| {
+        sent.iter().filter(|command| **command == action).count()
+    };
+    assert!(count(STOP) <= 6, "at most 6 stops: {sent:?}");
+    assert!(count(RESTART) <= 6, "at most 6 starts: {sent:?}");
+    assert_eq!(
+        bench.commands(),
+        [[STOP, RESTART].repeat(3), [RESTART, STOP].repeat(3), vec![]]
+    );
+
+    let ran = bench.direct_run(A);
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    let worked = head(&bench.host);
+    bench.check_after(clock_now(&bench.clock));
+    bench.await_end(8);
+    assert_eq!(
+        bench.commands()[1],
+        [RESTART, STOP].repeat(4),
+        "moved after work"
+    );
+    assert!(
+        matches!(bench.set_aside(worked).as_slice(), [(4, 2, Some(_))]),
+        "the count anew, the row going on"
+    );
+    assert_eq!(bench.front().as_deref(), Some(A), "A is back");
+    bench.close();
+}
+
+// d19 (fix round 3, the second review's S4 and S7): neither B nor A started, and the device is moved
+// again from the home screen: B fails once more, and A, which the move before had stopped, is started
+// again after it and is in front. Another application in front instead of the home screen by then:
+// nothing is stopped or started, one record says so, and nothing more is tried.
+#[test]
+fn here_d19_a_move_tried_again_from_the_home_screen_brings_the_stopped_member_back_too() {
+    for front in [LAUNCHER, OUTSIDE] {
+        let bench = Bench::start(&Setup::default());
+        for alias in [A, B] {
+            screens(bench.state(alias), vec![NO_PAGE]);
+        }
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(2);
+        assert_eq!(bench.not_back(before), [(None, None)], "{front}");
+        let until = bench.set_aside_once(before);
+
+        bench.shows(Some(front));
+        screens(bench.state(A), vec![AWAY]);
+        let held = head(&bench.host);
+        bench.check_after(until);
+        if front == OUTSIDE {
+            bench.await_end(3);
+            bench.check_after(until + DAY_MS);
+            assert_eq!(
+                bench.commands(),
+                [vec![STOP, RESTART], vec![RESTART, STOP], Vec::new()],
+                "nothing for {front}"
+            );
+            assert_eq!(
+                bench.left(held),
+                [(IdleHold::OutsideInFront.as_str().to_owned(), None)]
+            );
+            assert_eq!(bench.claims(B, held), 1, "asked once");
+            assert_eq!(bench.claims(A, held), 0);
+            bench.close();
+            continue;
+        }
+        bench.await_end(4);
+        assert_eq!(
+            bench.commands(),
+            [
+                vec![STOP, RESTART, RESTART],
+                vec![RESTART, STOP, RESTART, STOP],
+                Vec::new()
+            ],
+            "B started and stopped, A started again"
+        );
+        assert_eq!(bench.outcomes(A, held), [back_record()]);
+        assert!(bench.not_back(held).is_empty());
+        assert_eq!(bench.front().as_deref(), Some(A));
+        assert!(
+            matches!(bench.set_aside(held).as_slice(), [(2, 1, Some(_))]),
+            "the second failed move of the stretch"
+        );
+        bench.close();
+    }
+}
+
+// d20 (fix round 3, the second review's S7): A was stopped, and a person's pause stops B's startup
+// package: no failure and nothing set aside; A is not started again, since somebody is at the device,
+// and one record under A says so, naming the pause of B.
+#[test]
+fn here_d20_a_move_a_persons_pause_stopped_says_what_it_left_stopped() {
+    let bench = Bench::start(&Setup::default());
+    bench
+        .host
+        .before_run_kernel_for_test(B, |run| {
+            assert!(run.ask_to_pause(), "the pause stops this run");
+        })
+        .expect("the pause of B's next run");
+    let before = head(&bench.host);
+    bench.check_far(T0);
+    bench.check_far(T0 + HOME_MS);
+    bench.await_end(1);
+    assert_eq!(bench.commands()[0], [STOP], "A stopped, not started again");
+    assert_eq!(bench.not_back(before), [kept(IdleHold::Paused, Some(B))]);
+    assert_eq!(bench.claims(A, before), 0, "not tried");
+    assert_eq!(
+        bench.switch_failures(before),
+        [RuntimeErrorCode::ContainedTaskPaused.as_str()]
+    );
+    assert!(bench.set_aside(before).is_empty(), "no failed move");
+    bench.close();
+}
+
+// d21 (fix round 3, the second review's S6 and S7): while B, or C, waits for a person nothing moves,
+// however long; the wait over, the device is moved. Nor does it move with A or B fenced.
+#[test]
+fn here_d21_a_member_that_waits_for_a_person_or_is_fenced_keeps_the_device() {
+    for waiting in [B, C] {
+        let bench = Bench::start(&Setup::default());
+        let page = |page_id: &str, source: &str| {
+            bench
+                .host
+                .record_person_required_for_test(waiting, page_id, source)
+                .expect("the member's page for a person");
+        };
+        page("notice", "person_required:test:here_waits");
+        let before = head(&bench.host);
+        for at in [T0, T0 + HOME_MS, T0 + 4 * HOME_MS] {
+            bench.check_far(at);
+        }
+        bench.assert_untouched(waiting);
+        assert_eq!(bench.claims(B, before), 0, "{waiting} waits");
+        assert_eq!(bench.front().as_deref(), Some(A), "{waiting} waits");
+        page("", "person_required:test:here_released");
+        bench.check_far(T0 + 5 * HOME_MS);
+        bench.await_end(1);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP], vec![RESTART], Vec::new()],
+            "{waiting} waits no more"
+        );
+        bench.close();
+    }
+
+    for fenced in [A, B] {
+        let bench = Bench::start(&Setup::default());
+        bench
+            .host
+            .fence_instance_for_test(fenced)
+            .expect("the fence");
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.assert_untouched(fenced);
+        bench.unfence(fenced);
         bench.close();
     }
 }
