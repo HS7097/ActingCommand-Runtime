@@ -239,7 +239,10 @@ the live configuration's SHA-256. A listed live file that differs from its manif
 with `installation_changed: false` (the member `unchanged: true`). Adopt is a journalled
 operation (`kind` `adopt`: `copy_build`, `place_build`, `record_state`). `--mcp false` (since
 0.12.195) takes the root over without the two MCP programs ("Without the MCP programs"); without
-`--mcp` a root not adopted yet that lacks them refuses `live_build_modified`, as before.
+`--mcp` a root not adopted yet that lacks them refuses `live_build_modified`, as before. An adopt of
+the build recorded as live with the other `--mcp` than the root has recorded refuses
+`actingctl_usage_invalid` (`argument` `--mcp`, `argument_problem` `unusable`) and changes nothing,
+whether the two programs are there or not; another build laid over the root is adopted as asked.
 
 ## Update and rollback (INST-1)
 
@@ -1703,7 +1706,7 @@ with the rescue face. The rows that run the installer's commands:
 |---|---|
 | `install release verify` | `release verify <dir> [--facts <file>] [--expect-tag <tag>] [--expect-commit <hex>]` |
 | `install release stage` | `release stage <dir> [--facts <file>] [--expect-tag <tag>] [--expect-commit <hex>] [--local-build]` |
-| `install adopt` | `adopt` |
+| `install adopt` | `adopt [--mcp true\|false]` |
 | `install update plan --preview` | `deploy <tag\|commit> --plan` |
 | `install update apply --stop --hold --start` (with `release stage` of `--dir`) | `deploy <tag\|commit> [--dir <dir>] [--detach]`, the hold `lab-deploy-<ms>` |
 | `install rollback plan`, `install rollback apply` | `rollback [--to <tag\|commit>] [--plan] [--detach]` |
@@ -3714,7 +3717,11 @@ recorded, a root not adopted yet having to hold them.
   update, rollback, undo and stage keeps it. A `state.json` that cannot be read, this member's value
   included, refuses (`state_invalid`); it is never taken for a root that made no choice. `op status`
   answers the same member, absent when there is none. A build before 0.12.195 does not know the
-  member, so its installer refuses such a root (`state_invalid`).
+  member, so its installer refuses such a root (`state_invalid`): after a rollback to one, run a later
+  kept build's own `install\builds\<commit>\tools\actinglab.exe`, which acts on this root.
+- **A `state.json` that cannot be read** is set aside by hand and written anew by `adopt`, with
+  `--mcp false` on such a root (without it the missing files refuse `live_build_modified`). It then
+  lists the live build alone: no rollback until the next update.
 - **The checks.** Every check of the live tree (the plan of an update or a rollback, `verify_tree`,
   an automatic rollback, `undo`, `up`, `mcp plan`) and of a kept build that is to be installed leaves
   the two files out, there or not. An update or a rollback never puts them back: its plan lists them

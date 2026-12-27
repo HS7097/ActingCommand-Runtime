@@ -3980,7 +3980,7 @@
       "name": "adopt",
       "module": "rescue",
       "params": [
-        {"name": "mcp", "form": "option", "type": "boolean", "required": false, "note": "false takes the root over without the two MCP programs in tools, actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe: there or not, they are not checked and not kept, and install\\state.json records it; true takes them over; absent: as the root has recorded, a root not adopted yet as true"}
+        {"name": "mcp", "form": "option", "type": "boolean", "required": false, "note": "false takes the root over without the two MCP programs in tools, actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe: there or not, they are not checked and not kept, and install\\state.json records it; true takes them over; absent: as the root has recorded, a root not adopted yet as true; the other choice than the recorded one is refused for the build recorded as live"}
       ],
       "help": "Takes a root that scripts installed under the installer: verifies the live build, keeps a copy of it and writes the state.",
       "output": "the adopted root's state",

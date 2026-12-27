@@ -16,12 +16,23 @@
 //   keeps them; an update leaves such a copy as it is and lists it in `extra`;
 // - `mcp_optional_a_spoiled_choice_is_refused_never_taken_for_none`;
 // - `mcp_optional_mcp_plan_and_op_status_say_it`: `mcp plan` refuses `mcp_not_installed`, whatever
-//   a hand put there, and `op status` has `without`; a root with both programs has neither.
+//   a hand put there, and `op status` has `without`; a root with both programs has neither;
+// - `mcp_optional_the_other_choice_for_the_build_taken_over_is_refused`: an adopt of the build
+//   recorded as live with the other choice, whether the two are there or not, is refused by its
+//   `--mcp` and changes nothing; the recorded choice or none is `unchanged`; another build laid over
+//   the root is adopted as it is asked;
+// - `mcp_optional_an_update_rolled_back_by_itself_leaves_them_out`: a composite update whose new build
+//   does not start puts the previous one back without them, the choice recorded, and the root
+//   verifies, whether its kept build is whole or lacks them;
+// - `mcp_optional_an_interrupted_adopt_goes_on_by_its_choice`: an adopt with `false` stopped before
+//   `state.json` is written, resumed: the choice, then in its journal alone, is recorded.
 // The fake host of `fixture.rs` with its fake Runtime and fake clock; every root is a temporary
 // folder with neutral files: no device, no sleep, no real program.
 
 use super::Answer;
-use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word, write_json};
+use super::fixture::{
+    BuildSpec, C1, C2, FakeHost, FakeStart, code, live_root, run, tree, word, write_json,
+};
 use super::new;
 use crate::agent_channel::Answer as Answered;
 use crate::rescue::{self, Context};
@@ -455,4 +466,190 @@ fn mcp_optional_mcp_plan_and_op_status_say_it() {
         "{planned}"
     );
     assert_eq!(planned["build"]["commit"], C1, "{planned}");
+}
+
+#[test]
+fn mcp_optional_the_other_choice_for_the_build_taken_over_is_refused() {
+    let temp = TempDir::new().expect("tempdir");
+    let without = json!(["mcp"]);
+    for (name, placed, by_hand) in [
+        ("whole", true, false),
+        ("without", false, false),
+        ("copied", false, true),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let (root, _) = new_root(temp.path(), name, &host, Some(placed));
+        if by_hand {
+            for path in [SERVER, ENTRY] {
+                fs::copy(at(&kept(&root, C1), path), at(&root, path)).expect("the copy");
+            }
+        }
+        let before = tree(&root);
+        let other = json!({"mcp": !placed});
+        let refused = row(&host, &root, "adopt", other.clone());
+        let outcome = &refused["outcome"];
+        assert_eq!(
+            outcome["code"], "actingctl_usage_invalid",
+            "{name}: {refused}"
+        );
+        assert_eq!(outcome["values"]["argument"], "--mcp", "{name}: {refused}");
+        assert_eq!(
+            outcome["values"]["argument_problem"], "unusable",
+            "{name}: {refused}"
+        );
+        for same in [json!({}), json!({"mcp": placed})] {
+            let again = row(&host, &root, "adopt", same);
+            assert_eq!(again["unchanged"], true, "{name}: {again}");
+        }
+        assert!(tree(&root) == before, "{name}: the root changed");
+
+        // Another build, laid over the root by scripts, is adopted as it is asked.
+        build(C2).write_build(&root);
+        let adopted = row(&host, &root, "adopt", other);
+        assert_eq!(
+            adopted["outcome"]["code"], "install_command_done",
+            "{name}: {adopted}"
+        );
+        assert_eq!(adopted["unchanged"], false, "{name}: {adopted}");
+        let state = read_value(&state_file(&root));
+        assert_eq!(state["live"]["commit"], C2, "{name}: {state}");
+        assert_eq!(
+            state.get("without"),
+            placed.then_some(&without),
+            "{name}: {state}"
+        );
+    }
+}
+
+#[test]
+fn mcp_optional_an_update_rolled_back_by_itself_leaves_them_out() {
+    let temp = TempDir::new().expect("tempdir");
+    for name in ["fresh", "scripted"] {
+        let base = temp.path().join(name);
+        fs::create_dir_all(&base).expect("the root's own folder");
+        let host = FakeHost::new(&base.join("work"));
+        let root = if name == "fresh" {
+            new_root(&base, name, &host, Some(false)).0
+        } else {
+            let root = scripted_root(&base, name);
+            let adopted = row(&host, &root, "adopt", json!({"mcp": false}));
+            assert_eq!(
+                adopted["outcome"]["code"], "install_command_done",
+                "{adopted}"
+            );
+            root
+        };
+        // C1's own open, which the rollback's gate reads; then C2 kept, C1 running, and both of
+        // C2's starts ending before it answers.
+        assert_done(
+            &run(&host, &["start", "--root", word(&root)]),
+            "install_start",
+        );
+        host.runtime.running.set(false);
+        stage(&host, &base, &root);
+        host.runtime.boot(&["node.a"]);
+        for _ in 0..2 {
+            host.runtime
+                .starts
+                .borrow_mut()
+                .push_back(FakeStart::Exits { code: 3 });
+        }
+
+        let planned = run(
+            &host,
+            &[
+                "update",
+                "plan",
+                "--root",
+                word(&root),
+                "--build",
+                C2,
+                "--preview",
+            ],
+        );
+        assert_done(&planned, "install_update_plan");
+        let plan = planned.members["plan_id"].as_str().expect("a plan id");
+        let answer = run(
+            &host,
+            &[
+                "update",
+                "apply",
+                "--root",
+                word(&root),
+                "--build",
+                C2,
+                "--plan",
+                plan,
+                "--stop",
+                "--hold",
+                "deploy-mcp",
+                "--start",
+            ],
+        );
+        assert_refused(&answer, "install_update_apply", "deploy_rolled_back");
+        assert_eq!(*host.runtime.build.borrow(), C1, "{name}: C1 runs again");
+
+        let expected = files_of(&build(C1), false);
+        assert_eq!(programs(&root), expected, "{name}");
+        let state = read_value(&state_file(&root));
+        assert_eq!(state["live"]["commit"], C1, "{name}: {state}");
+        assert_eq!(state["without"], json!(["mcp"]), "{name}: {state}");
+        // The reversal verified every file but the two and the two manifests.
+        let operation = text(&answer, "install_operation_id").expect("the update's id");
+        let journal = read_value(
+            &root
+                .join("install")
+                .join("operations")
+                .join(format!("{operation}.json")),
+        );
+        let reversal = journal["steps"]
+            .as_array()
+            .and_then(|steps| steps.iter().find(|step| step["kind"] == "reverse_files"))
+            .unwrap_or_else(|| panic!("{name}: no reversal: {journal}"));
+        assert_eq!(
+            reversal["evidence"]["files_verified"],
+            json!(expected.len() - 2),
+            "{name}: {reversal}"
+        );
+        // And the root verifies by the choice it recorded.
+        let again = row(&host, &root, "adopt", json!({}));
+        assert_eq!(again["unchanged"], true, "{name}: {again}");
+    }
+}
+
+#[test]
+fn mcp_optional_an_interrupted_adopt_goes_on_by_its_choice() {
+    let temp = TempDir::new().expect("tempdir");
+    // After `copy_build`, and after `place_build`.
+    for step in [1, 2] {
+        let name = format!("stopped-{step}");
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let root = scripted_root(temp.path(), &name);
+        host.crash_after.set(Some(step));
+        let stopped = row(&host, &root, "adopt", json!({"mcp": false}));
+        assert_eq!(
+            stopped["outcome"]["code"], "install_operation_interrupted",
+            "{name}: {stopped}"
+        );
+        assert!(
+            !state_file(&root).exists(),
+            "{name}: the choice is in the journal alone"
+        );
+
+        let operation = stopped["outcome"]["values"]["install_operation_id"].clone();
+        let resumed = row(&host, &root, "op resume", json!({"op": operation}));
+        assert_eq!(
+            resumed["outcome"]["code"], "install_command_done",
+            "{name}: {resumed}"
+        );
+        let state = read_value(&state_file(&root));
+        assert_eq!(state["live"]["commit"], C1, "{name}: {state}");
+        assert_eq!(state["without"], json!(["mcp"]), "{name}: {state}");
+        let expected = files_of(&build(C1), false);
+        assert_eq!(programs(&root), expected, "{name}");
+        assert_eq!(programs(&kept(&root, C1)), expected, "{name}");
+        // The root verifies by the choice it recorded.
+        let again = row(&host, &root, "adopt", json!({}));
+        assert_eq!(again["unchanged"], true, "{name}: {again}");
+    }
 }

@@ -9,7 +9,8 @@
 //! MCP-OPTIONAL (since 0.12.195; `contracts/install-cli.md`, "Without the MCP programs"): with
 //! `--mcp false` the live `tools\` is taken over without the two MCP programs: they are not looked
 //! at, there or not, not kept, and `state.json` records the choice (`without`). Every later check
-//! of the live tree ([`verify_live`]) goes by it.
+//! of the live tree ([`verify_live`]) goes by it. The choice stands for the live build it was recorded
+//! with: an adopt of that build with the other one is refused and changes nothing.
 
 use super::files::{self, join_relative};
 use super::journal::{self, Opening, Operation, PlannedStep, Previous, StepKind, StepState};
@@ -94,7 +95,13 @@ pub(crate) fn verify_live_without(
     paths: &Paths,
     without: &[OptionalPart],
 ) -> Result<manifest::Build, Outcome> {
-    manifest::verify_build_without(&paths.root, without).map_err(|problem| match problem {
+    manifest::verify_build_without(&paths.root, without)
+        .map_err(|problem| live_build_refused(operation, paths, problem))
+}
+
+/// The refusal of the command `operation` on a live tree that has `problem` ([`verify_live`]).
+fn live_build_refused(operation: InstallLocation, paths: &Paths, problem: BuildProblem) -> Outcome {
+    match problem {
         BuildProblem::Manifest(half, cause) => {
             let outcome = super::refusal(operation, InstallRefusal::LiveBuildInvalid)
                 .path(paths.root.join(half.dir()).join(manifest::MANIFEST_FILE));
@@ -107,7 +114,7 @@ pub(crate) fn verify_live_without(
             super::refusal(operation, InstallRefusal::LiveBuildInvalid).path(&paths.root)
         }
         BuildProblem::Files(problems) => live_build_modified(operation, &problems),
-    })
+    }
 }
 
 /// The configuration's SHA-256 (`sha256:<hex>`) and its document; both `None` without a
@@ -240,6 +247,8 @@ pub(crate) static ADOPT_FLAGS: FlagLists = FlagLists {
 /// `install adopt --root <root> [--mcp true|false]`. Workflow #434 LAB-3: the rescue module's `adopt`
 /// runs it with its face, so its journal records the initiator. MCP-OPTIONAL: without `--mcp` the
 /// root's recorded choice stands, and a root with no state file made none: a missing file refuses.
+/// With the other choice than the one recorded for the very build that is live it is
+/// `actingctl_usage_invalid` (`--mcp`, `unusable`), nothing changed.
 pub(crate) fn adopt(words: &[&str], host: &dyn Host, face: super::Face) -> Result<Answer, Outcome> {
     let flags = Flags::parse_by(words, &ADOPT_FLAGS)?;
     let asked = match flags.value(MCP_FLAG) {
@@ -257,12 +266,23 @@ pub(crate) fn adopt(words: &[&str], host: &dyn Host, face: super::Face) -> Resul
         journal::state_invalid(InstallLocation::Adopt, paths.state(), Some(cause))
     })?;
     let without = asked.unwrap_or_else(|| previous.without.clone());
+    // Taken over again with the other choice, the build recorded as live would lose the operation
+    // that installed it (`live.operation_id`, which a rollback goes by), and two programs in
+    // `tools\` would be left that no update replaces. Another build there is adopted as it is asked.
+    if without != previous.without
+        && let Some(recorded) = &previous.live
+    {
+        let placed = manifest::read_build(&paths.root)
+            .map_err(|problem| live_build_refused(InstallLocation::Adopt, &paths, problem))?;
+        if placed.commit == recorded.commit {
+            return Err(super::unusable(MCP_FLAG));
+        }
+    }
     let live = verify_live_without(InstallLocation::Adopt, &paths, &without)?;
     read_config(&paths)?;
     let build = paths.build(&live.commit);
     let kept = kept_as(&build, &live.commit, &without);
     if kept
-        && previous.without == without
         && previous.kept(&live.commit).is_some()
         && previous
             .live
