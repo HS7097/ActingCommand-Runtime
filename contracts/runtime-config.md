@@ -2672,10 +2672,10 @@ which an adb prints and ends at.
   goes by the file's or by what it was told last. **So a mode or a list that `config set` alone set does
   not hold while the Runtime is restarted or a version is installed: the file's do, and a program they do
   not let pass is refused meanwhile, with its warning. The same goes for `off`: a gate that goes by a
-  file that says `enforce` or `observe` ends another program's adb server on 5037 as those modes do,
-  though an instruction had set `off`, each time the Runtime is restarted, a version is installed, no
-  Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to hold for good
-  belongs in the configuration file.**
+  file that says `enforce` or `observe` ends other programs' adb servers, on 5037 and on other ports, as
+  those modes do, though an instruction had set `off`, each time the Runtime is restarted, a version is
+  installed, no Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to
+  hold for good belongs in the configuration file.**
 - **The real server** is the one on the configured port. The gate takes it on where the protected adb
   listens there, whoever started it, and has the protected adb start one (`start-server`, with the port
   and the switch above) where nobody listens, at most once a minute and after it saw to 5037. It starts
@@ -2708,6 +2708,46 @@ which an adb prints and ends at.
   them is ten minutes ago: something starts it again, which ending it does not stop. Every server ended
   is a line of `adb-gate.log`, and the last one of the watchdog's log (`adb_gate_server_closed`). Nothing
   but the mode `off` turns this off.
+- **Other programs' servers on other ports** (since 0.12.198). An adb server another program starts on
+  any other port would take the phones on USB from the real one, so the gate looks every five seconds, as
+  long as it has its own port, at every process of the machine that listens, and ends such a server. **One
+  that is started again each time, as the tools another program brings along do, is ended each time, for
+  as long as the gate stands and however often that is: what that program needs an adb server of its own
+  for does not work any more, the tools of an emulator with an adb of theirs among it. The way to let such
+  servers live is `adb_gate.mode` `off`**, which switches the rest of the gate off too (*Modes* below) and
+  holds for good in the configuration file alone (above); there is none for one program. The Runtime is not
+  affected, since its own adb goes to the configured port directly. Whoever uses the protected adb instead
+  reaches the real server through the gate. A client is never ended. All of this has to be known, twice,
+  the second time while the gate holds the process:
+  - its mode is `enforce` or `observe`; by `off` it does not even look;
+  - its file goes by adb's own name and is not the protected adb, whose servers are never ended here, on
+    whichever port;
+  - its command line has an adb server's words before any command: `server` with `fork-server`, as an adb
+    starts its server, or with `nodaemon`;
+  - it listens on a TCP port, and none of its ports is the configured one. Another adb there may be what
+    the Runtime speaks to and is only said (`server_other_program`);
+  - its adb is not the one another installation of this software has, as above.
+
+  With one of them missing it is no such server and nothing is said; nor is anything of one that ended by
+  itself meanwhile. Where one cannot be told of what may be one, it is left and said (`elsewhere_untold`):
+  an adb whose process, file or command line cannot be read, as another user's, and a program of another
+  name that was started with an adb server's words. A process the system does not let the gate end is left
+  too (`elsewhere_close_refused`): the gate takes no more rights than it has, and tries that process again
+  after a minute, then after twice as long each time, up to an hour. What has a bound is what is said, not
+  what is ended: the first server ended of each program is `adb_gate_server_closed` with its port and one
+  line of `adb-gate.log`, and the further ones are counted (`closed` of the gate's counts); what is left is
+  `adb_gate_server_left`, once a day at most for each program and reason, and `left_servers` of the gate's
+  own answer has what the last look left.
+
+  *A server of the protected adb on another port than the configured one*, as the one from before that port
+  was changed, takes the phones too. It is never ended, and it is told: `protected_elsewhere` of the
+  gate's own answer has its process and its port for as long as it runs, and so has the fact below. End it
+  by hand once it is seen to be none that is used.
+
+  *Two installations that run at once, both on ports of their own*: the gate that stands on 5037 is one of
+  the two's. It knows the server of the other by its adb and leaves it. A server on the other's configured
+  port that another adb started there, as where an instance of that installation names one (`adb_path`), is
+  another program's to it and is ended, each time, and the devices of that installation are gone with it.
 - **An update** replaces the gate's file while it runs ([install-cli.md](install-cli.md), "the
   short-lived helpers"). The gate of the new build then takes the earlier one's place: that one stops
   listening and ends every connection it has, and ends itself once the new one has the port; when the
@@ -2722,8 +2762,8 @@ which an adb prints and ends at.
   which starts no adb server any more, and prints the process id of the one behind it, which runs on.
   Exit 0 once no gate stands, 1 with the reason else. Whoever keeps a gate starts another, so this is
   for when neither the Runtime nor the watchdog's task does.
-- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the server on
-  a port other than 5037; it does not end on request (above), only with its process.
+- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the protected
+  adb's server on a port other than 5037; it does not end on request (above), only with its process.
   - *From 5037 to a port of its own.* The gate ends the server on 5037 itself, takes the port and then
     starts one on the new port; only a server it leaves (`port_other_installation`, and with
     `adb_gate.mode` `off` any, `port_mode_off`) has to be ended by hand. So that there are never two
@@ -2779,10 +2819,13 @@ which an adb prints and ends at.
   what is new to full rows is counted together in one, a refusal that is new to full first ones is not
   said, and that a table is full is one line. Since 0.12.197 the first refusals and what the gate itself
   did wait there until a Runtime recorded them, a thousand at most; how many more there were, with every
-  refusal that is new to full first ones, is counted as lost.
+  refusal that is new to full first ones, is counted as lost. Since 0.12.198 also, for a thousand programs
+  at most, how often it ended an adb server of theirs on another port, and the last one; each of a program
+  that is new to a full table is ended as well and counted as lost.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
-  device without an adb server, a server another adb is told to start on a third port, and one that
-  ends processes. It is no sandbox.
+  device without an adb server, a server another adb starts on a third port until the next look finds it,
+  one the protected adb is told to start there, which it only tells, one of an adb under another name, and
+  a program that ends processes. It is no sandbox.
 
 ### What the Runtime records of the gate
 
@@ -2804,12 +2847,19 @@ Runtime's:
   most one record an hour for each program and reason, the twenty that grew most apart and the others
   together. An hour after its start a Runtime records each count there is, also one the Runtime before it
   recorded. Under `observe` it is `adb_gate_refusals_observed`, of who would have been refused.
-- `adb_gate_server_closed` (warning), each adb server the gate ended; `adb_gate_server_started` and
-  `adb_gate_server_taken_on`, the real server it started or found; `adb_gate_relieved`, the earlier gate
-  whose place it took; `adb_gate_news_lost` (warning), how much it had no room to keep, when that is first
-  heard of and at most once an hour from then on. Past a thousand programs, each new place of one that
-  unpacks itself counted, that is where their refusals are seen, by their number alone, and
-  `counts_incomplete` of the fact below says that the counts are not whole.
+- `adb_gate_server_closed` (warning), each adb server the gate ended on 5037 and, since 0.12.198, the
+  first one of each program on another port; `adb_gate_closes_counted` (since 0.12.198), how many of that
+  program's it ended on other ports by now, for one that came back: at most one record an hour for each
+  program, told by its adb's bytes wherever they lie, the twenty that grew most apart and the others
+  together. The fact below has how many servers were ended and when the last one was, and, of the program
+  whose was ended last on another port, where its adb lies, how many and on which port.
+- `adb_gate_server_left` (warning, since 0.12.198), another program's it left on another port, once a day
+  at most for each program and reason, while the fact below says for as long as it stands there.
+- `adb_gate_server_started` and `adb_gate_server_taken_on`, the real server it started or found;
+  `adb_gate_relieved`, the earlier gate whose place it took; `adb_gate_news_lost` (warning), how much it
+  had no room to keep, when that is first heard of and at most once an hour from then on. Past a thousand
+  programs, each new place of one that unpacks itself counted, that is where their refusals are seen, by
+  their number alone, and `counts_incomplete` of the fact below says that the counts are not whole.
 - `adb_gate_not_standing` and `adb_gate_server_unready` (warning), once each for as long as it lasts, when
   the gate has not answered, or been without its port or its server, for half a minute. **While the gate
   does not answer nothing it refuses is recorded: no record of a refusal then does not mean that none was

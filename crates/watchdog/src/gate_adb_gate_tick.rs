@@ -298,8 +298,8 @@ fn while_a_runtime_runs_a_tick_asks_for_the_gate_and_starts_none() {
     }
 }
 
-// An adb server the gate ended is one line of the log, however long the gate goes on saying so, and the
-// next one it ends is another.
+// An adb server the gate ended, here on another port than adb's own, is one line of the log with that port,
+// however long the gate goes on saying so, and the next one it ends is another.
 #[test]
 fn an_adb_server_the_gate_ended_is_in_the_log_once() {
     let base = TempDir::new().expect("tempdir");
@@ -323,9 +323,13 @@ fn an_adb_server_the_gate_ended_is_in_the_log_once() {
             last: Some(ClosedServer {
                 process_id: 9,
                 program: PathBuf::from("other.exe"),
+                sha256: None,
+                port: 5038,
                 at_ms,
             }),
         },
+        left_servers: Vec::new(),
+        protected_elsewhere: Vec::new(),
     };
     for (at_ms, lines) in [(1, 1), (1, 1), (2, 2)] {
         let machine = Machine::new(Kept {
@@ -338,6 +342,6 @@ fn an_adb_server_the_gate_ended_is_in_the_log_once() {
         let last = &logged[lines - 1];
         assert!(last.contains(" WARN adb_gate_server_closed "), "{last}");
         assert!(last.contains(" pid=9 program=other.exe"), "{last}");
-        assert!(last.contains(" adb_port=5037"), "{last}");
+        assert!(last.contains(" adb_port=5038"), "{last}");
     }
 }

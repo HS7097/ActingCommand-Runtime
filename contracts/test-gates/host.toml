@@ -7901,6 +7901,19 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, S5 (since 0.12.198; contracts/runtime-config.md, "What the Runtime records of the gate"): what the gate is told by the system, that this test's own process listens on each of its ports, the ports of both families together, and the command line it was started with; and what the Runtime makes of what the gate says: another program's adb server it ended on another port is one record with that port, one it left is one warning with why, the port and the system's number, and how the gate stands says how many are left and names one that is another program's for sure before one nobody can tell, until it is gone; a program whose servers are ended over and over is one warning and in the fact at once, then one record an hour with how often by then, its adb at another place the same program, none in an hour without one, and past twenty programs the ones that grew least together; a server of the protected adb on another port is in how the gate stands with its port and process while it runs, and is no record
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-host-metrics::lib::tcp_listener::tests::every_process_that_listens_is_told_with_its_ports",
+    "actingcommand-host-metrics::lib::tcp_listener::tests::the_system_names_the_ports_this_test_listens_on",
+    "actingcommand-host-metrics::lib::windows::tests::a_processs_command_line_is_the_one_it_was_started_with",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_programs_server_that_was_left_is_recorded_and_shown_for_as_long_as_it_stands",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_program_whose_server_is_ended_over_and_over_is_one_record_and_then_one_an_hour",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs",
+]
+incident = ["another program's adb stops the shared server"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"

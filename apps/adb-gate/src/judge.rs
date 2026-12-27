@@ -7,14 +7,15 @@
 //! request among them; so is what is no request of adb's protocol. Of the rest, a program that
 //! passes may ask everything, and any other nothing: refused under `enforce`, let through and
 //! counted as one that would be refused under `observe`, let through without a look under `off`. The
-//! mode says too whether an adb server on the gate's port is ended (`occupant.rs`).
+//! mode says too whether an adb server on the gate's port is ended (`occupant.rs`), and another program's
+//! on any other port (`elsewhere.rs`).
 
 use crate::peer::{
     Connection, Known, Machine, NamedProgram, Peer, Standing, Untold, Unusable, tell, unusable,
 };
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 pub(crate) use actingcommand_adb_gate_link::Mode;
-use actingcommand_adb_gate_link::{AdbGateRefusal, News, Rules};
+use actingcommand_adb_gate_link::{AdbGateRefusal, ClosedProgram, ClosedServer, News, Rules};
 use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -180,6 +181,21 @@ impl Gate {
     /// Keeps what the gate itself did until it is recorded.
     pub(crate) fn note(&self, news: News) {
         self.records().note(news);
+    }
+
+    /// Counts `server`, which the gate ended on another port than its own, the `ended`th of all it ended.
+    /// Whether it was the first of its program, which is said and kept until it is recorded.
+    pub(crate) fn closed_elsewhere(&self, server: ClosedServer, ended: u64) -> bool {
+        let said = self.records().closed(server, ended);
+        if let Some(said) = &said {
+            (self.notice)(said);
+        }
+        matches!(said, Some(Said::Closed(_)))
+    }
+
+    /// The programs whose servers were ended on other ports so far, and how often.
+    pub(crate) fn closed_programs(&self) -> Vec<ClosedProgram> {
+        self.records().closed_programs()
     }
 
     /// What waits to be recorded, the first refusals among it, and how much was lost.

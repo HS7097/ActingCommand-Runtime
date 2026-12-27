@@ -14,9 +14,18 @@ actingcommand_contract::outcome_codes! {
         /// The gate found no adb server of its own on the configured port and could not start one
         /// (`adb_gate_trouble`).
         AdbGateServerUnready => "adb_gate_server_unready": warning / none,
-        /// The gate ended an adb server that was not the real one to have adb's own port (`pid`,
+        /// The gate ended an adb server that was not the real one, on adb's own port to have it or
+        /// (since 0.12.198) another program's on any other port, the first of that program (`pid`,
         /// `program`, `adb_port`, `at_unix_ms`; `count`, how many it ended since it was started).
         AdbGateServerClosed => "adb_gate_server_closed": warning / none,
+        /// Since 0.12.198: the adb servers of one program the gate ended on other ports than adb's own,
+        /// counted since it began (`count`, the last `at_unix_ms`; the last one's `program` and
+        /// `adb_port`); without a program, those of the programs that have no record of their own.
+        AdbGateClosesCounted => "adb_gate_closes_counted": info / none,
+        /// Since 0.12.198: the gate left what is, or may be, another program's adb server on another
+        /// port than adb's own (`adb_gate_trouble`, `at_unix_ms`; `pid`, `program`, `adb_port` and
+        /// `os_error` where they are known).
+        AdbGateServerLeft => "adb_gate_server_left": warning / none,
         /// The gate refused a program for a reason it had not refused it for (`adb_gate_refusal`,
         /// `adb_request`, `adb_path` the protected adb, `at_unix_ms`; `program` and `actual_sha256`
         /// where they could be told).
@@ -61,8 +70,8 @@ actingcommand_contract::outcome_vocabulary! {
 }
 
 actingcommand_contract::outcome_vocabulary! {
-    /// What keeps the gate from its place, or the adb server from its port (vocabulary
-    /// `adb_gate_trouble`).
+    /// What keeps the gate from its place, or the adb server from its port, or why another program's
+    /// adb server elsewhere was left (vocabulary `adb_gate_trouble`).
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum AdbGateTrouble: "adb_gate_trouble" {
@@ -108,5 +117,9 @@ actingcommand_contract::outcome_vocabulary! {
         ServerNotStarted => "server_not_started",
         /// None was started, since another stands on adb's own port, or a program nobody can tell.
         ServerWithheld => "server_withheld",
+        /// Another program's adb server on another port than adb's own could not be ended.
+        ElsewhereCloseRefused => "elsewhere_close_refused",
+        /// Nobody can say whether what listens on such a port is another program's adb server.
+        ElsewhereUntold => "elsewhere_untold",
     }
 }

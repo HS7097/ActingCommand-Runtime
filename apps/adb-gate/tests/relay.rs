@@ -4,19 +4,24 @@
 //! the system chose, between this test and a socket of the test's own that stands for the real adb
 //! server. The test speaks adb's protocol itself, and the gate tells who asks as it always does, by
 //! the system: this very test program, which a test makes the protected adb, a program on the list
-//! or neither. No adb runs, and no device and no adb server is reached.
+//! or neither. Each gate looks for other programs' adb servers below an empty folder of its own
+//! (`support/mod.rs`). No adb runs, and no device and no adb server is reached.
 
 #![cfg(windows)]
+
+mod support;
 
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
+use support::{gate_command, gate_program};
+use tempfile::TempDir;
 
 /// How long a test waits at most for what has to come.
 const WAIT: Duration = Duration::from_secs(60);
@@ -24,11 +29,6 @@ const WAIT: Duration = Duration::from_secs(60);
 /// This program, whose connections the gate judges.
 fn this_program() -> PathBuf {
     std::env::current_exe().expect("this test program")
-}
-
-/// The gate's own program.
-fn gate_program() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate"))
 }
 
 fn sha256(path: &Path) -> String {
@@ -105,14 +105,16 @@ fn bounded(stream: TcpStream) -> TcpStream {
 struct RunningGate {
     child: Child,
     port: u16,
+    /// The folder it looks below, which nobody puts anything in; it goes after the gate.
+    _folder: TempDir,
 }
 
 impl RunningGate {
     /// A gate before `server` that enforces unless `more` says otherwise; its protected adb is the
     /// program at `protected`.
     fn new(server: &Server, protected: &Path, more: &[String]) -> Self {
-        let mut child = Command::new(gate_program())
-            .args(["--port", "0", "--server-port", &server.port.to_string()])
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut child = gate_command(gate_program(), (0, server.port), &folder)
             .arg("--protected-adb")
             .arg(protected)
             .args(["--protected-sha256", &sha256(protected)])
@@ -134,7 +136,11 @@ impl RunningGate {
             let _ = child.kill();
             panic!("no port in {line:?}; {}", said(child));
         };
-        Self { child, port }
+        Self {
+            child,
+            port,
+            _folder: folder,
+        }
     }
 
     fn connect(&self) -> TcpStream {

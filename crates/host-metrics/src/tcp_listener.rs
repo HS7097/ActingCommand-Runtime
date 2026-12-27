@@ -9,13 +9,14 @@
 //! A port alone does not say who a client reaches: another program may listen on the same number at
 //! another of this machine's addresses. [`loopback_listener`] therefore tells who listens where a
 //! connection to 127.0.0.1 arrives, as adb's clients connect; the adb gate and, once the adb server
-//! is on a port of its own, the deploy check and the Runtime go by it.
+//! is on a port of its own, the deploy check and the Runtime go by it. The gate looks for other
+//! programs' adb servers among every process that listens at all ([`listening_ports`]).
 //!
 //! And which process holds the client's end of a connection within this machine, by the system's
 //! table of connections: the adb gate tells by it who asks (`contracts/runtime-config.md`, "The adb
 //! gate").
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// The words of one row of the system's table: how many there are, and which hold the port and the
@@ -172,6 +173,40 @@ pub fn listening_process(port: u16) -> Result<Option<u32>, u32> {
     }
 }
 
+/// Adds the owners of the rows of `table` to `listening`, each with the local ports of its rows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn add_ports(table: &[u32], row: TableRow, listening: &mut BTreeMap<u32, BTreeSet<u16>>) {
+    let Some((count, rows)) = table.split_first() else {
+        return;
+    };
+    for words in rows
+        .chunks_exact(row.words)
+        .take(usize::try_from(*count).unwrap_or(usize::MAX))
+    {
+        listening
+            .entry(words[row.owner])
+            .or_default()
+            .insert(table_port(words[row.port]));
+    }
+}
+
+/// Since 0.12.198: every process that listens on a TCP port of this machine now, with the ports it
+/// listens on, at whatever address; none on an operating system other than Windows. The error is the
+/// system's number.
+pub fn listening_ports() -> Result<BTreeMap<u32, BTreeSet<u16>>, u32> {
+    #[cfg(windows)]
+    {
+        let mut listening = BTreeMap::new();
+        add_ports(&os::listeners(os::IPV4)?, IPV4_ROW, &mut listening);
+        add_ports(&os::listeners(os::IPV6)?, IPV6_ROW, &mut listening);
+        Ok(listening)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(BTreeMap::new())
+    }
+}
+
 /// Since 0.12.195: the id of the process that holds the end `client` of the TCP connection from
 /// `client` to `server`, both of this machine, now; `None` when none does, and on an operating
 /// system other than Windows. The error is the system's number.
@@ -252,9 +287,10 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::{
-        IPV4_ADDRESS, IPV4_ROW, IPV6_ADDRESS, IPV6_ROW, LoopbackListener, TableRow, at_loopback,
-        owner_of_port,
+        IPV4_ADDRESS, IPV4_ROW, IPV6_ADDRESS, IPV6_ROW, LoopbackListener, TableRow, add_ports,
+        at_loopback, owner_of_port,
     };
+    use std::collections::{BTreeMap, BTreeSet};
     use std::net::Ipv4Addr;
 
     /// `port` as the system's table writes it.
@@ -287,6 +323,41 @@ mod tests {
             assert_eq!(owner_of_port(&listeners, row, 0), None);
         }
         assert_eq!(owner_of_port(&[], IPV4_ROW, 5037), None);
+    }
+
+    // Every owner with all the ports it listens on, those of both families together; the unused room
+    // behind the table's rows is nobody's.
+    #[test]
+    fn every_process_that_listens_is_told_with_its_ports() {
+        let mut listening = BTreeMap::new();
+        let ipv4 = table(IPV4_ROW, &[(80, 4), (5037, 812), (5038, 812)]);
+        add_ports(&ipv4, IPV4_ROW, &mut listening);
+        add_ports(
+            &table(IPV6_ROW, &[(5037, 812), (9, 5)]),
+            IPV6_ROW,
+            &mut listening,
+        );
+        add_ports(&[], IPV4_ROW, &mut listening);
+        let expected = [
+            (4, BTreeSet::from([80])),
+            (5, BTreeSet::from([9])),
+            (812, BTreeSet::from([5037, 5038])),
+        ];
+        assert_eq!(listening, BTreeMap::from(expected));
+    }
+
+    // The system names this test with each port it listens on.
+    #[cfg(windows)]
+    #[test]
+    fn the_system_names_the_ports_this_test_listens_on() {
+        let listeners = [(); 2]
+            .map(|()| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port"));
+        let listening = super::listening_ports().expect("the system's tables");
+        let ports = &listening[&std::process::id()];
+        for listener in &listeners {
+            let port = listener.local_addr().expect("its address").port();
+            assert!(ports.contains(&port), "{port}: {ports:?}");
+        }
     }
 
     /// One listener of the port 5037, of the process `owner`, at an address of IPv4.

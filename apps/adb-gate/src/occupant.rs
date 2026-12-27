@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Who stands on a port, and the one case in which the gate ends another program's process.
+//! Who stands on a port, and the case in which the gate ends another program's process to have its own.
+//! The only other one is `elsewhere.rs`'s: another program's adb server on another port.
 //!
-//! That case (the owner's ruling of 12-27: another program's adb server may not push the shared one
+//! This one (the owner's ruling of 12-27: another program's adb server may not push the shared one
 //! out) is an adb server on adb's own port that is not the real one. Two servers would take the phones
 //! on USB from each other, so one the protected adb started there is no exception: whoever uses that
 //! adb reaches the real server through the gate. It is narrow on purpose, since a process that was
@@ -140,6 +141,8 @@ pub(crate) fn clear(
             closes.0.push((process.image.clone(), now));
             Cleared::Ended(id, process)
         }
+        // It ended by itself, and its port is free with it.
+        Err(NotEnded::Gone) => Cleared::Free,
         Err(NotEnded::Changed) => Cleared::Left(about(AdbGateTrouble::PortUntold, id, &process)),
         Err(NotEnded::Refused(error)) => Cleared::Left(
             about(AdbGateTrouble::PortCloseRefused, id, &process).with_os_error(Some(error)),
@@ -195,7 +198,11 @@ fn beside_the_server(
 /// it. The protected one's bytes at any other place, an adb put elsewhere in an installation, the
 /// gate's own among them, and one whose installation lists other bytes or none that can be read are no
 /// installation's. `None` when the file at an installation's place cannot be read.
-fn of_another_installation(machine: &dyn Machine, known: &Known, image: &Path) -> Option<bool> {
+pub(crate) fn of_another_installation(
+    machine: &dyn Machine,
+    known: &Known,
+    image: &Path,
+) -> Option<bool> {
     let adb = machine.resolved(image)?;
     let protected = machine.resolved(&known.protected.path)?;
     let Some(root) = installation_by_place(&adb) else {
@@ -210,7 +217,7 @@ fn of_another_installation(machine: &dyn Machine, known: &Known, image: &Path) -
     }
 }
 
-fn about(kind: AdbGateTrouble, id: u32, process: &RunningProcess) -> Trouble {
+pub(crate) fn about(kind: AdbGateTrouble, id: u32, process: &RunningProcess) -> Trouble {
     Trouble::of(kind)
         .with_process(id)
         .with_program(&process.image)
