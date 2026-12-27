@@ -338,7 +338,7 @@ itself; without the member every run is as before.
   second later, which may show another screen. The button is pressed in the middle of its box on the
   second look where both were read whole and show exactly one close word, the same one with its box's
   middle at most 8 pixels away, no choice word is on either, no page is on the second look, and what is
-  in front, read once, is no other application. That the word is there twice stands for the comparison
+  in front, read once, lets a press be made (below). That the word is there twice stands for the comparison
   with the screen that was read, below; one more look right before the press is made all the same, whose
   text is not read: a page on it, a blank frame or one the run cannot use, or more than a second spent on
   telling whether a page is on it, and nothing is pressed. The run
@@ -355,9 +355,12 @@ itself; without the member every run is as before.
   is ever pressed so. A screen left as two buttons (`buttons_differ`) is not dealt with so, whichever of
   the looks shows it.
 - **Before a press** what is in front of the device is read once: another application, and the screen
-  is left; no answer, and the press is asked for. Then one more frame shows the screen that was read
-  and no page: a page that came is never pressed on, and a frame changed by more than 500 milli since
-  the read, though not by the 1500 of a change, has its text read once more. A later look that still
+  is left; no answer, and the press is asked for, but not on an iOS handset (since 0.12.196): there
+  the screen is left with nothing pressed (`press_refused`, its cause `application_foreground_unknown`
+  with why in `ios_front_problem`, or `input_ios_press_unsettled` where an earlier press is not known
+  to have ended and nothing was asked), and the wait goes on. Then one more frame shows the screen that
+  was read and no page: a page that came is never pressed on, and a frame changed by more than 500 milli
+  since the read, though not by the 1500 of a change, has its text read once more. A later look that still
   differs by more than 500 milli from the frame read last is compared with the frame of the screen's
   other look read before it too. Within 500 of that one, the screen goes to and fro between two
   looks, and what was read of the one it shows is what is pressed, after one more read of it where it
@@ -380,7 +383,8 @@ itself; without the member every run is as before.
   all that keeps a press out of another application; since 0.12.196 on an iOS handset too, whose
   coordinate input still reads the interface's orientation before it is sent
   ([device-binding.md](device-binding.md), "The orientation before an input"): a press that read
-  refuses, also because it got no answer, was not sent, and the screen is left.
+  refuses, also because it got no answer, was not sent, and the screen is left (`press_refused`, the
+  refusal its cause).
 - **After it** the Runtime waits `after_press_ms` and until the screen is still. A page of the
   running package, or an interrupt page: the wait goes on. Every other screen is read again before
   the next press, whether or not its frame changed, since one dialog in the place of another changes

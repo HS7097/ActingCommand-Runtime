@@ -2095,7 +2095,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The host could not establish the foreground application required by a check. This does not show that a different application was in front.",
-      "common_causes": "The read of the application in front failed or, where a check needs a name, named none: an adb query, or acib front on an iOS handset. The backend may also lack the required read, or fail while reading window focus. No input is refused with it since 0.12.196.",
+      "common_causes": "The read of the application in front failed or, where a check needs a name, named none: an adb query, or acib front on an iOS handset. The backend may also lack the required read, or fail while reading window focus. No input is refused with it since 0.12.196; on an iOS handset a run then leaves an unknown screen without pressing, with this as the cause of contained_task_unknown_screen_left.",
       "handling": "Use operation to tell which check failed. On an iOS handset read ios_front_problem and acib_problem when present; if the device could not be reached, restore its connection first. Check the foreground diagnostics and any resource fence. If host_halted is true, reconcile retained ownership before restart and verify the current foreground afterward. Check earlier input effects; do not repeat blindly."
     },
     "application_lifecycle_action_id_missing": {
@@ -26193,7 +26193,7 @@
       "status": "active",
       "since": "0.12.116",
       "description": "The host refused a new coordinate input of an iOS handset before anything was read or sent, because an earlier press had not been confirmed released.",
-      "common_causes": "The touch backend still tracks an unsettled press after the previous gesture or cleanup.",
+      "common_causes": "The touch backend still tracks an unsettled press after the previous gesture or cleanup. As the cause of contained_task_unknown_screen_left it says that a run did not ask what is in front for the same reason, and asked for no press.",
       "handling": "Reconcile the prior gesture and current application state. The Runtime must observe a successful application stop followed by launch to clear this gate; an input reset does not clear it. Verify a fresh frame before new input and do not replay the old gesture."
     },
     "input_acipb_frame_required": {

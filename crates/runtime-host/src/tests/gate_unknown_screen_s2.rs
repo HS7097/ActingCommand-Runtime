@@ -30,6 +30,10 @@ use actingcommand_contract::{
     ActionId, EmulatorCapabilityProfile, FrameId, InputIntentProvenance, RecoveryLadderOutcome,
     RecoveryRung, RecoveryRungOutcome, RuntimeLifecyclePhase, TaskEntryRecoveryRole,
 };
+use actingcommand_device::{
+    IosFrameOrientation, IosFront, IosFrontMismatch, IosFrontProblem, IosFrontUnknown,
+    IosOrientation,
+};
 use actingcommand_recognition_pack::{
     OcrProviderBlocks, OcrProviderDetection, OcrProviderTextBlock, PackRect,
 };
@@ -860,6 +864,16 @@ fn bench_of(game: &Game, size: (u32, u32)) -> Bench {
 /// fails.
 fn handset_bench(game: &Game) -> Bench {
     bench_on(game, BASE, Device::Handset)
+}
+
+/// [`handset_bench`] whose interface is turned as its frames are, so that every tap asked for is sent;
+/// `front` is what each read of what is in front of it before a press answers, none and it fails.
+fn turned_handset_bench(game: &Game, front: Option<IosFront>) -> Bench {
+    let bench = handset_bench(game);
+    let orientation = IosFrameOrientation::Fits(IosOrientation::LandscapeRight);
+    *bench.state.ios_orientation.lock().expect("iOS orientation") = Some(orientation);
+    *bench.state.ios_front.lock().expect("iOS front") = front;
+    bench
 }
 
 fn bench_on(game: &Game, size: (u32, u32), device: Device) -> Bench {
@@ -2351,31 +2365,133 @@ fn us2_a_turned_frame_before_a_press_is_left_to_the_wait() {
 
 /// The second that does not block, on an iOS handset: the one device whose coordinate input has a
 /// read before it is sent, since 0.12.196 of the interface's orientation alone. The screen comes while
-/// the step that starts the application waits for `title`. The device does not say what is in front,
-/// so the press is asked for, and its own read, which gets no answer, refuses it. Nothing was sent; the
-/// screen is left with the refusal as its cause, and the run fails with the code it fails with over a
-/// root without the member, not with the refusal's.
+/// the step that starts the application waits for `title`. The application is in front, or only the
+/// frame is of its other orientation, so the press is asked for, and its own read, which gets no answer
+/// or finds the interface turned, refuses it. Nothing was sent; the screen is left with the refusal as
+/// its cause, and the run fails with the code it fails with over a root without the member, not with the
+/// refusal's.
 #[test]
 fn us2_a_press_the_gate_refuses_leaves_the_screen() {
-    let run_over = |member: Option<Value>| {
+    let in_front = IosFront::InFront(IosOrientation::LandscapeRight);
+    let turned = IosFront::NotInFront(IosFrontMismatch::IosOrientationDiffers);
+    let run_over = |member: Option<Value>, front: IosFront, read: Option<IosFrameOrientation>| {
         let mut game = Game::of(Some(member));
         game.packs = vec![two_steps(false)];
-        let bench = handset_bench(&game);
+        let bench = turned_handset_bench(&game, Some(front));
+        *bench.state.ios_orientation.lock().expect("iOS orientation") = read;
         bench.show(vec![vec![PLAIN], vec![POPUP]]);
         let run = bench.run(STARTUP);
         assert!(bench.inputs().is_empty(), "{:?}", bench.inputs());
+        let asked = bench.state.ios_orientation_reads.load(Ordering::Acquire);
         bench.close();
-        run
+        (run, asked)
     };
-    let run = run_over(Some(member()));
-    assert_eq!(run.said(), ["left press_refused after 0"]);
-    assert_eq!(causes(&noted(&run.events, "left")), ["input_ios_failed"]);
-    let without = run_over(None);
+    let (without, _) = run_over(None, in_front, None);
     assert!(without.said().is_empty(), "{:?}", without.said());
+    for (front, read, refusal) in [
+        (in_front, None, "input_ios_failed"),
+        (
+            turned,
+            Some(IosFrameOrientation::Differs),
+            "capture_frame_stale",
+        ),
+    ] {
+        let (run, asked) = run_over(Some(member()), front, read);
+        assert_eq!(run.said(), ["left press_refused after 0"], "{refusal}");
+        assert_eq!(causes(&noted(&run.events, "left")), [refusal]);
+        assert_eq!(asked, 1, "{refusal}: the press was asked for");
+        assert_eq!(
+            run.failure().code().as_str(),
+            without.failure().code().as_str(),
+            "{refusal}"
+        );
+    }
+}
+
+/// The coordinator's ruling of 12-27 (since 0.12.196): an iOS handset that does not say what is in
+/// front is not pressed by the run, since no input asks it any more. The query fails, its answer is
+/// that it cannot tell, or an earlier press is not known to have ended and nothing is asked. On a
+/// screen with a close word and on one without, whose positions are blind, the screen is left with why;
+/// the tap is not asked for, though the interface is turned as the frame and it would be sent: no read
+/// of the orientation, no refused input, no intent. The run fails with the code it fails with over a
+/// root without the member. With the application in front the same dialog is pressed.
+#[test]
+fn us2_an_ios_handset_that_does_not_say_what_is_in_front_is_not_pressed() {
+    const UNKNOWN: &str = "application_foreground_unknown";
+    let bench_over = |member: Option<Value>, front: Option<IosFront>| {
+        let mut game = Game::of(Some(member));
+        game.packs = vec![two_steps(false)];
+        turned_handset_bench(&game, front)
+    };
+    let without = bench_over(None, None);
+    without.show(vec![vec![PLAIN], vec![POPUP]]);
+    let failure = without.run(STARTUP).failure();
+    without.close();
+
+    let unheard = IosFrontUnknown::of(IosFrontProblem::IosStateUnheard);
+    for (front, cause, why) in [
+        (None, UNKNOWN, None),
+        (
+            Some(IosFront::Unknown(unheard)),
+            UNKNOWN,
+            Some("ios_state_unheard"),
+        ),
+        (
+            Some(IosFront::PressUnsettled),
+            "input_ios_press_unsettled",
+            None,
+        ),
+    ] {
+        for screen in [POPUP, PLAIN_TOO] {
+            let case = format!("{front:?} on {screen:?}");
+            let bench = bench_over(Some(member()), front);
+            bench.show(vec![vec![PLAIN], vec![screen]]);
+            let run = bench.run(STARTUP);
+            assert_eq!(run.said(), ["left press_refused after 0"], "{case}");
+            let left = noted(&run.events, "left");
+            assert_eq!(causes(&left), [cause], "{case}");
+            assert_eq!(
+                left.causes()[0]
+                    .outcome()
+                    .value("ios_front_problem")
+                    .cloned(),
+                why.map(Value::from),
+                "{case}"
+            );
+            assert!(bench.inputs().is_empty(), "{case}: {:?}", bench.inputs());
+            assert_eq!(
+                bench.state.ios_orientation_reads.load(Ordering::Acquire),
+                0,
+                "{case}: no tap was asked for"
+            );
+            assert!(
+                !run.events.iter().any(|event| matches!(
+                    event.event_type(),
+                    EventType::CommandRejected | EventType::InputIntent
+                )),
+                "{case}"
+            );
+            assert_eq!(
+                run.failure().code().as_str(),
+                failure.code().as_str(),
+                "{case}"
+            );
+            bench.close();
+        }
+    }
+
+    let in_front = IosFront::InFront(IosOrientation::LandscapeRight);
+    let told = bench_over(Some(member()), Some(in_front));
+    told.show(vec![vec![PLAIN], vec![POPUP], vec![TITLE], vec![HOME]]);
+    let run = told.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
     assert_eq!(
-        run.failure().code().as_str(),
-        without.failure().code().as_str()
+        run.said(),
+        ["pressed 1/8 close_word close-a", "cleared title after 1"]
     );
+    assert_eq!(told.inputs(), [CLOSE_A, STEP]);
+    assert_eq!(told.state.ios_orientation_reads.load(Ordering::Acquire), 2);
+    told.close();
 }
 
 /// The third that does not block: a question while another application is in front is not the game's.

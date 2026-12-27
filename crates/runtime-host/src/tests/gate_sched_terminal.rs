@@ -24,21 +24,34 @@
 //   starts no ladder, its terminal written; a second one a minute later (past the fixture rule's
 //   retry backoff) registers it, one ladder at the stage `stability_warnings` whose burst runs from
 //   the first run's failure to the second's, with the gate's code.
+// - 6 (0.12.196): on an iOS handset the interface's orientation cannot be read before a step's tap
+//   (`input_ios_failed`, `ios_front_unread`). The step has started and has no end: its tap is refused
+//   before its intent (one `command.rejected`, effect `not_performed`), nothing is sent and nothing is
+//   tried again. The run ends there and settles as row 1's: one `task.failed` of the refusal's own
+//   outcome, the class `recoverable`, the fixture rule's first retry, no ladder although a task-stage
+//   item names the code. The handset is not fenced; the run is one failure of the class
+//   `environment_fault` toward a burst, though the refusal and the terminal both carry the code. (Until
+//   0.12.196 the refusal's code was `application_foreground_unknown`, which is always severe: such a run
+//   had no terminal.)
 // The other two rows are `instance_workers`' (2: a run whose lease lapsed first still has no
 // terminal and the Runtime goes on; 4: a restart settles such a terminal as a failure and starts no
 // ladder). Every alias, id, serial and package is neutral; nothing sleeps but bounded waits for the
 // start to let go of the instance and for the sweep to admit a burst.
 
+use super::gate_369_s6c::instance_status;
 use super::gate_398_rd1b::{bound, resolved_handset};
+use super::gate_479_f3a::bound_ios;
 use super::instance_workers::{
     admit_ladder_run, all_events, ladder_setup, phases, wait_until, wait_until_or,
 };
 use super::*;
+use crate::codes::HostCode;
 use actingcommand_contract::{
     LeasePayload, LedgerView, PolicyFailureRecord, RecoveryTriggerMatch, RecoveryTriggerStage,
     RoutineSummaryGranularity, RuntimeConfigManifest, RuntimeLifecyclePhase,
 };
 use actingcommand_device::codes::DeviceStateCode;
+use actingcommand_device::{IosFrameOrientation, IosFrontProblem, IosFrontUnknown};
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
 };
@@ -626,4 +639,155 @@ fn sched_terminal_5_a_run_its_start_gate_ended_counts_once_toward_a_burst() {
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
+}
+
+/// Row 6's run: the instance is an iOS handset, its application in front, so the switch before the run
+/// starts nothing; the orientation of its interface is not read before the run's first tap, which is
+/// refused so. The configuration names the refusal's code in a task-stage trigger item, beside the
+/// shipped burst (three failures within ten minutes).
+fn refused_before_a_steps_tap() -> (Failed, Arc<FakeState>) {
+    let root = TempDir::new().expect("tempdir");
+    let (host_config, request) = ladder_setup(root.path());
+    let state = handset_state();
+    *state.ios_orientation.lock().expect("iOS orientation") = Some(IosFrameOrientation::Unread(
+        IosFrontUnknown::of(IosFrontProblem::IosOrientationUnread),
+    ));
+    let registered = instance_id();
+    let triggers = json!([
+        {"id": GATE_RULE, "stages": ["task"], "codes": [HostCode::InputIosFailed.as_str()]},
+        {
+            "id": BURST_RULE,
+            "stages": ["stability_warnings"],
+            "classes": ["stability_warning", "environment_fault"],
+            "count": 3,
+            "window_ms": BURST_WINDOW_MS
+        }
+    ]);
+    let host = RuntimeHost::start(
+        host_config
+            .with_startup_packages(BTreeMap::new())
+            .with_config_manifest(quiet_device_state_manifest(Some(
+                json!({"triggers": triggers}),
+            ))),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, registered, Arc::clone(&state))
+                .with_resolved_for(
+                    POLICY_INSTANCE_ALIAS,
+                    resolved_handset(POLICY_INSTANCE_ALIAS, registered, bound_ios()),
+                ),
+        ),
+    )
+    .expect("runtime host with an iOS handset");
+    let run = fail_scheduled_run(host, &request, root, || {});
+    (run, state)
+}
+
+// Row 6: what a scheduled run is settled as whose step's tap is refused because the orientation of an
+// iOS handset's interface could not be read before it: the step, the run, and what counts it.
+#[test]
+fn sched_terminal_6_a_steps_tap_refused_for_an_unread_orientation_is_one_recoverable_failure() {
+    let refused = HostCode::InputIosFailed.as_str();
+    let (run, state) = refused_before_a_steps_tap();
+    assert_eq!(run.code, refused);
+
+    // The step: started, its tap refused once before its intent, no end of its own.
+    assert_eq!(
+        state.ios_orientation_reads.load(Ordering::Acquire),
+        1,
+        "one read, not made again"
+    );
+    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "nothing sent");
+    let events = all_events(&run.host);
+    let of_the_run = events
+        .iter()
+        .filter(|event| event.links().run_id() == Some(&run.run_id))
+        .collect::<Vec<_>>();
+    let step = of_the_run
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+                TaskSemanticFact::StepStarted { .. } => Some("started"),
+                TaskSemanticFact::EffectCompleted { .. } => Some("effect completed"),
+                TaskSemanticFact::StepFinished { .. } => Some("finished"),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(step, ["started"]);
+    assert_eq!(
+        of_the_run
+            .iter()
+            .filter(|event| event.event_type() == EventType::CommandRejected)
+            .map(|event| event.payload().effect_disposition())
+            .collect::<Vec<_>>(),
+        [Some(EffectDisposition::NotPerformed)]
+    );
+    assert!(
+        !of_the_run.iter().any(|event| matches!(
+            event.event_type(),
+            EventType::InputIntent | EventType::InputCommitted | EventType::InputFailed
+        )),
+        "no record of an input"
+    );
+
+    // The run: its terminal carries the refusal's own outcome, and it settles as a recoverable failure
+    // with the fixture rule's first retry.
+    let terminal = terminal_of(&events, run.run_id);
+    let outcome = terminal.payload().outcome().expect("the refusal's outcome");
+    assert_eq!(outcome.code().as_str(), refused);
+    assert_eq!(terminal.severity(), EventSeverity::Error);
+    for (key, value) in [
+        ("ios_input_problem", "ios_front_unread"),
+        ("ios_front_problem", "ios_orientation_unread"),
+    ] {
+        assert_eq!(outcome.value(key), Some(&json!(value)), "{key}");
+    }
+    assert_eq!(run_releases(&events, run.run_id), 1, "one release");
+    let (observed_at_unix_ms, failure) = settlement_of(&events, run.run_id);
+    assert_eq!(failure.outcome.code().as_str(), refused);
+    assert_eq!(identity_base(&failure).as_deref(), Some(refused));
+    assert_eq!(failure.original_class, PolicyFailureClass::Recoverable);
+    assert_eq!(failure.effective_class, PolicyFailureClass::Recoverable);
+    assert_eq!(
+        (
+            failure.disposition,
+            failure.retry_attempt,
+            failure.retry_at_unix_ms
+        ),
+        first_retry_by_the_rule(observed_at_unix_ms)
+    );
+
+    // The device: not fenced and not blocked. No ladder starts, and the run is one failure toward a
+    // burst.
+    assert!(
+        instance_status(&run.host, POLICY_INSTANCE_ALIAS)
+            .resource_fence()
+            .is_none(),
+        "the handset is not fenced"
+    );
+    assert!(
+        run.host
+            .entry_block_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the instance's block")
+            .is_none(),
+        "the handset is not blocked"
+    );
+    assert!(
+        !handed_to_a_ladder(&events, run.run_lease),
+        "the run's lease end hands its key to no ladder"
+    );
+    let ladders = ladder_records(&events);
+    assert!(ladders.is_empty(), "no ladder: {ladders:?}");
+    let (window, bursts) = run
+        .host
+        .stability_window_for_test(POLICY_INSTANCE_ALIAS, BURST_RULE)
+        .expect("the counter's window");
+    assert_eq!(
+        (window.len(), bursts),
+        (1, 0),
+        "one failure in the window, no burst: {window:?}"
+    );
+    assert!(run.host.fatal_error().expect("runtime health").is_none());
+    run.host.close().expect("close host");
 }

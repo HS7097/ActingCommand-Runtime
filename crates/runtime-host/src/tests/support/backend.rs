@@ -110,6 +110,11 @@ pub(super) struct FakeState {
     window_focus_reads: AtomicUsize,
     // 0.12.196: how many reads of an iOS handset's orientation before an input were asked.
     ios_orientation_reads: AtomicUsize,
+    // 0.12.196: what every such read answers, and what every `acib front` answers that a run asks
+    // before it presses a screen no page is recognised on; unset, each fails, as of a provider that
+    // reaches no iOS handset.
+    ios_orientation: std::sync::Mutex<Option<actingcommand_device::IosFrameOrientation>>,
+    ios_front: std::sync::Mutex<Option<actingcommand_device::IosFront>>,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
     // foreground query and every ADB baseline probe of the instance returns this error, until
     // the instance's next emulator Stop clears it (the restart brings the guest back).
@@ -2309,23 +2314,42 @@ impl ExecutionBackendProvider for FakeProvider {
         })
     }
 
-    // 0.12.196: each read of an iOS handset's orientation is counted (`ios_orientation_reads`); the
-    // fake reaches no iOS handset, so it fails, as a provider without one fails it.
+    // 0.12.196: each read of an iOS handset's orientation is counted (`ios_orientation_reads`) and
+    // answers what a test set (`ios_orientation`); unset, the fake reaches no iOS handset, so it
+    // fails, as a provider without one fails it.
     fn observe_ios_orientation(
         &self,
         instance_alias: &str,
         _width: u32,
         _height: u32,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
-        if let Some(entry) = self.entries.get(instance_alias) {
+        let scripted = self.entries.get(instance_alias).and_then(|entry| {
             entry
                 .state
                 .ios_orientation_reads
                 .fetch_add(1, Ordering::AcqRel);
-        }
-        Err(DeviceError::transient(
-            "the fake provider reaches no iOS handset",
-        ))
+            *entry
+                .state
+                .ios_orientation
+                .lock()
+                .expect("fake iOS orientation")
+        });
+        scripted.ok_or_else(|| DeviceError::transient("the fake provider reaches no iOS handset"))
+    }
+
+    // 0.12.196: what is in front of an iOS handset for a frame, as a test set it (`ios_front`);
+    // unset, it fails as the orientation does.
+    fn observe_ios_front(
+        &self,
+        instance_alias: &str,
+        _width: u32,
+        _height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        let scripted = self
+            .entries
+            .get(instance_alias)
+            .and_then(|entry| *entry.state.ios_front.lock().expect("fake iOS front"));
+        scripted.ok_or_else(|| DeviceError::transient("the fake provider reaches no iOS handset"))
     }
 
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer

@@ -1368,24 +1368,26 @@ fn ios_front_gate_h2_a_read_that_cannot_be_ended_fences_the_handset() {
 /// `input_returned` false, no action, intent or event, effect `not_performed`), as the Lab client's
 /// shared verifier accepts it (`lab_tap_verified`): on a stale frame, with its orientation not read,
 /// and, since 0.12.196, after a press not known to have ended. That press's own tap, sent and its
-/// child gone, stays returned and indeterminate.
+/// child gone, stays returned and indeterminate. `acib` answers by its command, so how many frames the
+/// Lab takes around a tap is not pinned here: the reads of the orientation, the taps and the releases
+/// are counted alone.
 #[test]
 fn ios_front_gate_h3_a_lab_tap_refused_unsent_is_recorded_as_not_performed() {
     let root = TempDir::new().expect("tempdir");
     let package = root.path().join("neutral-lab.zip");
     fs::write(&package, neutral_contained_task_package(false)).expect("write package");
-    let home = || Child::answering(answer(&picture([255, 0, 0, 40, 50, 60])), true);
-    let acib = ScriptedAcib::with(after_preparation(vec![
-        home(),
-        turned("portrait"),
-        home(),
-        orientation_failed(),
-        home(),
-        turned_right(),
-        gone(),
-        released(),
-        home(),
-    ]));
+    let home = Child::answering(answer(&picture([255, 0, 0, 40, 50, 60])), true);
+    let acib = ScriptedAcib::by_verb(
+        vec![
+            (
+                "orientation",
+                vec![turned("portrait"), orientation_failed(), turned_right()],
+            ),
+            ("tap", vec![gone()]),
+            ("release", vec![released()]),
+        ],
+        home,
+    );
     let host = host_of(
         &root,
         vec![ios_registration(ALIAS, instance_id(), Arc::clone(&acib))],
@@ -1424,20 +1426,18 @@ fn ios_front_gate_h3_a_lab_tap_refused_unsent_is_recorded_as_not_performed() {
             "{code}"
         );
     }
+    let mut asked = verbs(&acib);
+    asked.retain(|verb| verb != "screenshot");
     assert_eq!(
-        verbs(&acib)[1..],
+        asked,
         [
-            "screenshot",
             "orientation",
-            "screenshot",
             "orientation",
-            "screenshot",
             "orientation",
             "tap",
-            "release",
-            "screenshot",
+            "release"
         ],
-        "the last one read nothing and pressed nothing"
+        "one read for each tap, but none for the last, and one tap alone was sent"
     );
     assert!(instance_status(&host, ALIAS).resource_fence().is_none());
     assert!(host.fatal_error().expect("runtime health").is_none());

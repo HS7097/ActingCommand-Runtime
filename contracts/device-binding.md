@@ -1034,6 +1034,13 @@ preparation").
   the tap, and the ledger records it. A package run finds it by its pages: a frame that shows another
   application matches none of them, so the run stops there and presses nothing
   (`contained_task_page_unknown`); the application step and the switch before a run bring the game back.
+  **The exception** is another server's client of the same game, whose screens are alike: its frames may
+  match the run's pages, and the run then presses in it, on that client's account. No check of an input
+  tells the two apart. What is left is the switch before the run, which stops the other members of the
+  device's group unless it reads this one in front, and the ledger, which records every input
+  (`input.intent` with its instance, its run and the frame it was decided on), so that what was pressed
+  can be gone through afterwards. A screen no page is recognised on is not pressed unless the phone says
+  that the application is in front ("The application in front").
   Until 0.12.196 a foreground gate asked `acib front` here instead and denied such an input
   `application_not_foreground` or `application_foreground_unknown`; an input refused so is of an older
   record.
@@ -1079,9 +1086,11 @@ preparation").
   input, which reads its own orientation. `in_front` does not rule out that the application left the
   front within the last second (seen on a phone: the application just left still says `Running` for
   about a second): a read in that second may take the member as in front and skip the switch; the
-  run then meets frames of another application, matches none of its pages and presses nothing. A run
+  run then meets frames of another application, matches none of its pages and presses nothing, but for
+  another server's client of the same game: its frames may match, and the whole run may go on in it,
+  which only the ledger's records of its inputs show ("What follows from it"). A run
   before it presses by itself on a screen no page is recognised on asks it too,
-  once, for the frame's shape alone
+  once, for the frame's shape alone; without an answer it presses nothing there
   ([contained-page-observation.md](contained-page-observation.md), "A screen no page is recognised
   on").
 - **The input.** One child per input, from the program, under the salt and through the launcher of

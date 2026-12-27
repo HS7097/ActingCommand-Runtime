@@ -5144,8 +5144,9 @@ actingcommand_contract::outcome_vocabulary! {
         PositionUnplaced => "position_unplaced",
         /// Whether a page is on it could not be judged.
         PagesUnjudged => "pages_unjudged",
-        /// An iOS handset's read of what is in front before its coordinate input refused the press:
-        /// nothing was sent.
+        /// On an iOS handset, nothing was sent: what is in front could not be read before the press,
+        /// so it was not asked for (since 0.12.196), or the check before its coordinate input
+        /// refused it.
         PressRefused => "press_refused",
         /// A press brought a frame the run cannot use, with the instance's own application in front
         /// or with no answer to what is.

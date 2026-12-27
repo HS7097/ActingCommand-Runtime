@@ -227,6 +227,10 @@ pub(super) struct ScriptedAcib {
     /// Workflow #479 IOS-RUN fix round 2: the answers of the input's probes, in turn, before the
     /// probe the scripted `acib` answers itself (`probed`).
     probes: Mutex<VecDeque<Child>>,
+    /// Since 0.12.196: the commands that have answers of their own, in turn ([`Self::by_verb`]); a
+    /// launch of one of them past its answers fails the test. Every other command takes `children`,
+    /// then `fallback`.
+    by_verb: Mutex<Vec<(&'static str, VecDeque<Child>)>>,
     /// Fix round 2: the child of every launch past `children` (none: such a launch fails the test).
     fallback: Option<Child>,
     /// Fix round 2: the verb and the own time of each child the Runtime ended, when it ended it.
@@ -260,6 +264,22 @@ impl ScriptedAcib {
         })
     }
 
+    /// Since 0.12.196: each command `answers` names answered by its own children in turn, wherever its
+    /// launches come among the others; every other one, however often it is launched, by `others` (the
+    /// input's probes found, as `with`'s).
+    pub(super) fn by_verb(answers: Vec<(&'static str, Vec<Child>)>, others: Child) -> Arc<Self> {
+        Arc::new(Self {
+            by_verb: Mutex::new(
+                answers
+                    .into_iter()
+                    .map(|(verb, children)| (verb, children.into()))
+                    .collect(),
+            ),
+            fallback: Some(others),
+            ..Self::default()
+        })
+    }
+
     pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
     }
@@ -288,10 +308,22 @@ impl AcibLauncher for ScriptedAcib {
                 .pop_front()
                 .unwrap_or_else(probed)
         } else {
-            let next = self.children.lock().expect("children").pop_front();
-            match next {
-                Some(child) => child,
-                None => self.fallback.clone().expect("a child for every launch"),
+            let own = self
+                .by_verb
+                .lock()
+                .expect("verbs")
+                .iter_mut()
+                .find(|(name, _)| *name == verb)
+                .map(|(_, children)| children.pop_front());
+            match own {
+                Some(own) => own.unwrap_or_else(|| panic!("an answer for every acib {verb}")),
+                None => {
+                    let next = self.children.lock().expect("children").pop_front();
+                    match next {
+                        Some(child) => child,
+                        None => self.fallback.clone().expect("a child for every launch"),
+                    }
+                }
             }
         };
         Ok(Box::new(Running {

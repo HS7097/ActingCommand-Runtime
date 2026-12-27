@@ -13465,7 +13465,7 @@
           "description": "Evaluating the pages of the running package or of the feature package failed on a frame, so whether a page is shown is not known; the evaluation's outcome is the cause. After one that only ran out of its provider's time a later frame may be judged again while time is left."
         },
         "press_refused": {
-          "description": "An iOS handset's check right before a tap refused it: the application was not in front or its interface was turned the other way, the check could not tell, or an earlier press is not known to have ended. That tap was not sent; the refusal is the cause. No other device's input is refused so."
+          "description": "On an iOS handset a tap was not sent; why is the cause. Since 0.12.196 it is not asked for when the read of what is in front gave no answer (application_foreground_unknown) or was not made because an earlier press is not known to have ended (input_ios_press_unsettled). Otherwise the check right before the tap refused it: the interface was turned the other way than the frame (capture_frame_stale) or its orientation could not be read (input_ios_failed); until 0.12.196 also an application not in front. On every other device a read without an answer keeps no tap back and no input is refused so."
         },
         "frame_unusable": {
           "description": "After a press the device gave a frame the run cannot use, turned the other way than its package's or of a display not calibrated yet, and the instance's application was in front or the read of what is in front gave no answer. The frame's refusal is the cause, and the run ends with contained_task_page_unknown. Before any press such a frame is not recorded here."
