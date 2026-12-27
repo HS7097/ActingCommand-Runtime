@@ -1307,3 +1307,13 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_dump_prior_epoch::dpe_7_after_another_start_a_dump_without_such_a_record_is_refused_and_stays",
 ]
 incident = []
+
+# Viewed diagnostics (contracts/ledger-store.md, "Frame cleaner"; contracts/ledger-observer.md section 11.7): statement D on a real formal root, the read confirmations recorded with the origins of actinglab's command line (Lab, Lab) and of the Lab's MCP server (Cli, Cli). A diagnostic younger than the age is answered remove once a confirmation of its run is recorded after its own artifact.verified, and one whose run nobody confirmed, or of whose run one frame alone was confirmed, stays keep; a confirmation recorded while the run still wrote its diagnostic, later than the object's ingestion time and earlier in the ledger than its verified record, does not count and one after it does; a diagnostic whole before its run ended and confirmed then is running until the run ends; of a run's two diagnostics with a confirmation between them the one whole before it is running while the run goes on and remove once it ended, and the other stays keep until a confirmation after it; a Lab run's diagnostic is keep_lab at any age, confirmed or not, its run ended or open, and one a published_artifact row names stays keep_referenced, confirmed or not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_diag_evict::viewed_diag_statement_d_removes_a_young_diagnostic_once_its_run_is_confirmed_after_it",
+    "actingcommand-ledger::lib::global::tests::gate_diag_evict::viewed_diag_statement_d_judges_each_of_a_runs_two_diagnostics_against_a_confirmation_between",
+    "actingcommand-ledger::lib::global::tests::gate_diag_evict::viewed_diag_statement_d_keeps_a_lab_runs_diagnostic_confirmed_or_not",
+]
+incident = ["viewed diagnostics"]

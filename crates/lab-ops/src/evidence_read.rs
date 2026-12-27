@@ -3,18 +3,21 @@
 //! `actingctl evidence confirm-read (--artifact <id> | --run <id>)` (#422 LN-7c C;
 //! `rd-1026/ln7c/final-query.md` §4; Alice's ruling 70), the CLI original of MCP
 //! `ac_evidence_confirm_read` (`mcp::evidence_read`). A person or an agent confirms that it read
-//! one evidence frame, or a run (every frame captured in it before the confirmation). The
-//! confirmation is one `client.action`: kind `Command`, control `evidence_read_frame` or
-//! `evidence_read_run`, the artifact id or the run id as its path-safe value, surface `cli` here and
-//! `mcp` there; there is no other record and no new record type.
+//! one evidence frame, or a run (every frame captured in it before the confirmation, and its
+//! diagnostic JSON objects written before it). The confirmation is one `client.action`: kind
+//! `Command`, control `evidence_read_frame` or `evidence_read_run`, the artifact id or the run id as
+//! its path-safe value, surface `cli` here and `mcp` there; there is no other record and no new
+//! record type.
 //!
-//! The Runtime records it with the connection's origin: the CLI's (Cli, Cli), or MCP's (Agent,
-//! Adapter); until Workflow #434 LAB-6S4a the CLI declared the identity card `actingctl` in the
-//! same correlation first, since LAB-6S4a (0.12.63) the confirmation is the interaction's only
-//! request, the binding's initiator naming where it came from. It refuses a
-//! target the ledger does not hold (`client_action_invalid`) and records nothing then. The
-//! ledger's frame index links the record to its target (`read_confirmed`); nothing is removed in
-//! this slice. Opening or reading a frame (`ac_run_evidence`, `ac_observe`) is no confirmation.
+//! The Runtime records it with the connection's origin: (Lab, Lab) from `actinglab`'s command
+//! line, (Cli, Cli) from the Lab's MCP server; until Workflow #434 LAB-6S4a the CLI declared the
+//! identity card `actingctl` in the same correlation first, since LAB-6S4a (0.12.63) the
+//! confirmation is the interaction's only request, the binding's initiator naming where it came
+//! from. It refuses a target the ledger does not hold (`client_action_invalid`) and records nothing
+//! then. The ledger's frame index links the record to its target (`read_confirmed`), by which the
+//! frame cleaner may then remove what it names (`contracts/ledger-store.md`, "Frame cleaner"), a
+//! Lab run's diagnostic JSON objects excepted. No confirmation can be taken back.
+//! Opening or reading a frame (`ac_run_evidence`, `ac_observe`) is no confirmation.
 //! Both sides answer `{target, event_id, sequence, covers}`, `target` being `{artifact_id}` or
 //! `{run_id}`; the CLI line's outcome is the completed receipt's code,
 //! `request_record_client_action_completed`.
@@ -364,8 +367,8 @@ fn parse(arguments: &[OsString]) -> Result<(PathBuf, Target), Outcome> {
     Ok((state_root, target))
 }
 
-/// Connects with the CLI's (Cli, Cli) origin, begins an interaction and records the confirmation,
-/// its `covers` counted on `state_root`. Workflow #434 LAB-6S4a (0.12.63): the identity card
+/// Connects as `connection` says, begins an interaction and records the confirmation, its `covers`
+/// counted on `state_root`. Workflow #434 LAB-6S4a (0.12.63): the identity card
 /// `actingctl` it declared in the interaction first is gone; the initiator its connection's
 /// binding carries names where it came from.
 fn run(

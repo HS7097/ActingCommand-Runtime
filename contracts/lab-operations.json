@@ -756,9 +756,9 @@
       "module": "core",
       "params": [
         {"name": "artifact", "form": "option", "type": "string", "required": false, "note": "one of artifact, run"},
-        {"name": "run", "form": "option", "type": "string", "required": false, "note": "a run_id (run_<32 hex>); one of artifact and run"}
+        {"name": "run", "form": "option", "type": "string", "required": false, "note": "a run_id (run_<32 hex>); one of artifact and run; marks the whole run as read: its diagnostics are deleted at the next cleaning once it ended and cannot be brought back, a Lab run's diagnostics stay"}
       ],
-      "help": "Records that one evidence frame or one run was read; the frame cleaner may then remove those frames at any age.",
+      "help": "Marks one evidence frame or one run as read, which cannot be undone: the next cleaning deletes its evidence frames and an ended run's diagnostics.",
       "output": "the confirmation record",
       "writes": true,
       "irreversible": false,
@@ -767,7 +767,7 @@
       "requests": ["RecordClientAction", "RuntimeFactSnapshot"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "LAB-6S1b: requests added DeclareGovernanceIdentity, the identity card the row declared before its confirmation (crates/lab-ops evidence_read), which the row's code sent since LAB-1 and the table left out; the kind therefore left not_exposed. Workflow #434 LAB-6S4a (0.12.63) deletes the kind and takes it off this row: the row sends no identity card, the confirmation is the first request of its interaction"
+      "notes": "LAB-6S1b: requests added DeclareGovernanceIdentity, the identity card the row declared before its confirmation (crates/lab-ops evidence_read), which the row's code sent since LAB-1 and the table left out; the kind therefore left not_exposed. Workflow #434 LAB-6S4a (0.12.63) deletes the kind and takes it off this row: the row sends no identity card, the confirmation is the first request of its interaction; run also lets the frame cleaner remove the run's diagnostic JSON objects written before the confirmation, once the run ended, without waiting for frame_retention_diagnostic_max_age_days, while that key is set, but never a Lab run's (contracts/ledger-store.md, Frame cleaner); it cannot be taken back, so the last one who needs the run records it; recorded from actinglab's command line as from MCP"
     },
     {
       "name": "emu start",
@@ -1048,7 +1048,7 @@
       "requests": [],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "Workflow #477 PC-1 (0.12.68; register section 1.438; contracts/pack-catalog.md): the display comes from a game root's pack-catalog.json, which replaced ui.json: each sound game root of standard_packs carries ui (the file's display part as a client reads it, {groups, packs}), display and index ({producing, consuming}, pool to packages, computed, never stored); each composed installation row ui (its package's display), display and catalog ({consumes, produces}). A root without the file answers as before; a file wrong in its business part adds standard_pack_root_invalid warnings and changes no row; a display defect is standard_pack_catalog_display_invalid and that package shows with its id; a root that still holds ui.json gets standard_pack_ui_retired, and nothing reads that file"
+      "notes": "Workflow #477 PC-1 (0.12.68; register section 1.438; contracts/pack-catalog.md): the display comes from a game root's pack-catalog.json, which replaced ui.json: each sound game root of standard_packs carries ui (the file's display part as a client reads it, {groups, packs}), display and index ({producing, consuming}, pool to packages, computed, never stored); each composed installation row ui (its package's display), display and catalog ({consumes, produces}). A root without the file answers as before; a file wrong in its business part adds standard_pack_root_invalid warnings and changes no row; a display defect is standard_pack_catalog_display_invalid and that package shows with its id; a root that still holds ui.json gets standard_pack_ui_retired, and nothing reads that file. A composed row and the row of a startup package's directory carry server, the server the package was made on (contracts/package-reference.md, Self-contained source layout), shown and compared with nothing"
     },
     {
       "name": "codes",
@@ -2685,7 +2685,7 @@
         {"name": "package", "form": "option", "type": "path", "required": true}
       ],
       "help": "Checks one task package offline with the Runtime's own structural admission and answers its warnings.",
-      "output": "as today's command; Workflow #392 V5b (0.12.139; contracts/package-reference.md, Template variants): a package that carries template variants adds, last, template_variants {templates, variants [{name, covers}]}: how many templates its recognition pack reads (distinct template paths) and, for each variant below resources/template_variants/ in name order, how many of them it holds an image of; a package without variants answers as before",
+      "output": "as today's command, with server, the server the package was made on (contracts/package-reference.md, Self-contained source layout); Workflow #392 V5b (0.12.139; contracts/package-reference.md, Template variants): a package that carries template variants adds, last, template_variants {templates, variants [{name, covers}]}: how many templates its recognition pack reads (distinct template paths) and, for each variant below resources/template_variants/ in name order, how many of them it holds an image of; a package without variants answers as before",
       "writes": false,
       "irreversible": false,
       "runtime": "offline",
