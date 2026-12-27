@@ -225,7 +225,12 @@ The bundle contains `control.json` with the existing Lab control fields, and:
   `control_points` used by navigation parsing.
 - `resources/operations/<task>/task.json`: original operation declarations. The entry
   operation supplies `locale`, `coordinate_space` and `defaults` for parsing;
-  `control.json` supplies canonical `game`, `server` and `entry_task_id`.
+  `control.json` supplies canonical `game`, `server` and `entry_task_id`. **`server` (required,
+  not blank) says which server the package was made on**: the client its pages, texts and
+  templates were taken from ([server-keys.md](server-keys.md)). The scheduler gives a package only
+  to instances of that server. A run started by hand on an instance of another server is not
+  refused for it: that is how a package is tried there (a select step alone still ends such a run,
+  `selection_fact_context_mismatch`). `package check` and `packs` show it.
 - All referenced templates, OCR dictionaries/truth sets and operation dependencies at
   their declared local paths inside this tree.
 - Optional `resources/navigation/<game>.<server>.projection.json` source annotations.
@@ -864,8 +869,8 @@ Workflow #411 A5 (M-PKG §3.2, S5-T4): `actinglab package check --package <path>
 a `.zip` or a `.json` file; no other flag, no positional argument) is the Runtime's own
 structural admission, `PreparedContainedTask::describe_path`, the one check-config and the
 daemon apply to a pack, so it admits exactly what the Runtime admits and a declared OCR model
-need not be installed locally. It answers `{status: "admitted", package_id, entry_task_id}`
-(exit 0), the two names as the package's control declares them, and refuses with
+need not be installed locally. It answers `{status: "admitted", package_id, server,
+entry_task_id}` (exit 0), the three as the package's control declares them, and refuses with
 `package_invalid` (exit 2) whose `details.code` is the admission's own code
 (`content_directory_*`, `content_container_*`, `resource_declaration_invalid` with
 `details.declaration`, `contained_task_*`); a usage error is `validation_failed` (exit 2). It

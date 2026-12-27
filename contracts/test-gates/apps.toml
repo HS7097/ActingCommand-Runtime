@@ -464,7 +464,7 @@ tests = [
 ]
 incident = ["#390 WD-1"]
 
-# Workflow #411 A5 (M-PKG §3.2, S5-T4; register §1.97 PC1, PC2): actinglab package check --package <path> gives the Runtime's own structural admission verdict (PreparedContainedTask::describe_path): for a content directory, the same content as a .zip or a .json container, a missing path, an unsupported file type, an unknown task-declaration member and a declared OCR model that is not installed locally it admits exactly what describe_path admits, answering {status: admitted, package_id, entry_task_id} with exit 0, and refuses with package_invalid (exit 2) whose details.code is the admission's own code, with its declaration; MCP ac_pack_check {package} runs actinglab --json --via mcp package check --package <package> and answers that command's data verbatim
+# Workflow #411 A5 (M-PKG §3.2, S5-T4; register §1.97 PC1, PC2): actinglab package check --package <path> gives the Runtime's own structural admission verdict (PreparedContainedTask::describe_path): for a content directory, the same content as a .zip or a .json container, a missing path, an unsupported file type, an unknown task-declaration member and a declared OCR model that is not installed locally it admits exactly what describe_path admits, answering {status: admitted, package_id, server, entry_task_id} with exit 0, and refuses with package_invalid (exit 2) whose details.code is the admission's own code, with its declaration; MCP ac_pack_check {package} runs actinglab --json --via mcp package check --package <package> and answers that command's data verbatim
 [[gate]]
 key = "71"
 coverage = "Y"
@@ -4204,3 +4204,11 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_526_standby_lab::sb_l4_the_tools_have_the_rows_names_and_parameters",
 ]
 incident = ["#526 standby"]
+
+# The server a package was made on, shown (contracts/package-reference.md, "Self-contained source layout"): the Lab's packs lists a startup package's directory with the server of its control file, whatever server its instance is bound to, without a comparison or a warning; one that names none, or no text, is listed without it, and a package file is not opened (the composed rows' server is in the rows of the ROUT-L RL-1c and #429 R-11 tests, package check's in the #411 A5 gate)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::packs::tests::server_show_a_startup_row_names_the_server_its_package_was_made_on",
+]
+incident = ["the server a package was made on"]
