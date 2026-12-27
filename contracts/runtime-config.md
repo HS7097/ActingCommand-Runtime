@@ -1489,7 +1489,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 
 | Key | Type | Default (`actingd.defaults.json`) | Read by |
 |---|---|---|---|
-| `install.lock_wait_ms` | milliseconds `1000..=600000` | `60000` | the wait for `install\writer.lock` |
+| `install.lock_wait_ms` | milliseconds `1000..=600000` | `60000` | the wait for `install\writer.lock`; when longer than `60000`, also how long a queue behind a placement's own pause must be quiet ([install-cli.md](install-cli.md), "What waits behind the placement's own pause") |
 | `install.stop.drain_timeout_ms` | milliseconds `1000..=3600000` | `300000` | the hold's drain (INST-2): how long a tool's hold waits at most for the runs in flight on the instances it holds to end on their own (the Runtime adds its `30_000` ms grace), once for the whole pause step: a pause it sends again asks only for what is left of this time (HOLD-WAIT fix round 1); it stops none (HOLD-WAIT), and a run still in flight then makes the hold give up, changing nothing ([scheduling-pause.md](scheduling-pause.md), "Two modes"). Every value of the range is one the Runtime takes (`PauseScheduling.drain_timeout_ms`, since HOLD-WAIT `1_000..=3_600_000`); one place, deploy, rollback, `down`, configuration swap or instance change may wait that long, the held instances paused meanwhile |
 | `install.stop.shutdown_wait_ms` | milliseconds `10000..=600000` | `60000` | the close (INST-2) |
 | `install.start.ready_timeout_ms` | milliseconds `60000..=3600000` | `900000` | the installer start's readiness (INST-2) |

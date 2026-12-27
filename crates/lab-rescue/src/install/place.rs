@@ -83,8 +83,8 @@
 //!   `<dst>.new-<ms>.part`, the item in place renamed `<dst>.old-<ms>` and kept, the part renamed
 //!   in, the content checked; a root file, the notices directory or the loading templates
 //!   directory the zip no longer carries renamed `<dst>.old-<ms>`), the first item waiting until
-//!   those instances are idle (PLACE-OWN-PAUSE: what waits behind the operation's own pause does not
-//!   count, [`super::hold::waits_behind_own`]) within
+//!   those instances are idle (PLACE-OWN-PAUSE: a queue that has been quiet for long enough under
+//!   the operation's own pause does not count, [`super::hold::QuietQueues`]) within
 //!   `install.hot.idle_wait_ms` (`instances_not_idle` otherwise; nothing changed yet, so the
 //!   operation's own pauses are
 //!   handed back at once, LAB-3 fix 1); then the checks after the placement (`post_check`: the
@@ -2652,13 +2652,29 @@ fn held_of(
         })
 }
 
+/// PLACE-OWN-PAUSE fix round 1: how long, in milliseconds, the queue of an instance must be quiet
+/// under the placement's own pause before a wait of the placement no longer minds it
+/// ([`super::hold::QuietQueues`]): no shorter than a person's run waits in the queue, at most 60 s
+/// (`DIRECT_TASK_RUN_CLAIM_WAIT_MS`, private to the Runtime's host, a crate this module does not
+/// link). The configured wait equal to it is `install.lock_wait_ms`, how long a command of the
+/// module waits for its own turn (60 s as shipped); never less than its shipped value, so that a
+/// root whose commands give up sooner does not shorten this.
+fn quiet_ms(loaded: &Loaded) -> Result<u64, Outcome> {
+    let shipped =
+        actingcommand_runtime_config::install::settings(&json!({})).map_err(|failure| {
+            super::refusal(PLACE, InstallRefusal::InstallSectionInvalid)
+                .caused_by(failure.outcome())
+        })?;
+    Ok(loaded.settings.lock_wait_ms.max(shipped.lock_wait_ms))
+}
+
 /// Waits until the held instances hold no lease and nothing is queued, within
 /// `install.hot.idle_wait_ms`; `Some` with the refusal `instances_not_idle` when they are not.
 /// Workflow #434 LAB-3 fix 1: nothing changed on disk yet, so the operation hands its own pauses
 /// back at once and says so (`super::deploy::hand_back_own`). PLACE-OWN-PAUSE: an instance whose
-/// queue holds only what waits behind the placement's own pause ([`super::hold::waits_behind_own`])
-/// is idle too, once two reads in a row say so: a request the pause does not hold back (a person's
-/// run, which read its package before it queued) is granted between them and shows its lease.
+/// queue waits behind the placement's own pause is idle too, once it has been quiet for
+/// [`quiet_ms`] ([`super::hold::QuietQueues`]): a request the pause does not hold back (a person's
+/// run, which read its package before it queued) has been granted or refused by then.
 fn wait_idle(
     operation: &Operation<'_>,
     loaded: &Loaded,
@@ -2673,42 +2689,33 @@ fn wait_idle(
         }
         None => super::hold::OwnedHold::default(),
     };
-    // The instances the read before showed waiting only behind the placement's own pause.
-    let mut behind_before = BTreeSet::<String>::new();
+    let mut quiet = super::hold::QuietQueues::new(quiet_ms(loaded)?);
     let since = host.now_unix_ms();
     loop {
         let seen = host
             .runtime()
             .status(&loaded.state_root)?
             .ok_or_else(|| super::refusal(PLACE, InstallRefusal::RuntimeNotRunning))?;
-        let mut behind = BTreeSet::new();
-        let mut busy = Vec::new();
-        for instance in &seen.instances {
-            let idle = !instance.lease_active && instance.queued_requests == 0;
-            if idle || !held.contains(&instance.alias) {
-                continue;
-            }
-            if reason
-                .as_ref()
-                .is_some_and(|reason| super::hold::waits_behind_own(instance, reason, &owned))
-            {
-                behind.insert(instance.alias.clone());
-                if behind_before.contains(&instance.alias) {
-                    continue;
-                }
-            }
-            busy.push(instance.alias.clone());
-        }
+        let now = host.now_unix_ms();
+        let busy = seen
+            .instances
+            .iter()
+            .filter(|instance| held.contains(&instance.alias))
+            .filter(|instance| match &reason {
+                Some(reason) => quiet.holds_up(instance, reason, &owned, now),
+                None => instance.lease_active || instance.queued_requests > 0,
+            })
+            .map(|instance| instance.alias.clone())
+            .collect::<Vec<_>>();
         if busy.is_empty() {
             return Ok(None);
         }
-        if host.now_unix_ms().saturating_sub(since) >= loaded.settings.hot_idle_wait_ms {
+        if now.saturating_sub(since) >= loaded.settings.hot_idle_wait_ms {
             return Ok(Some(StepEnd::Ends(
                 super::refusal(PLACE, InstallRefusal::InstancesNotIdle).aliases(busy),
                 super::deploy::hand_back_own(operation, loaded, notes, false)?,
             )));
         }
-        behind_before = behind;
         host.pause_ms(POLL_MS);
     }
 }
@@ -2782,7 +2789,8 @@ fn earlier_release(evidence: Option<&Value>) -> super::hold::OwnRelease {
 /// the hold's pause steps paused (`owned`) is handed back one at a time
 /// ([`super::hold::release_own_pass`]), the status read again every [`POLL_MS`] while one is owed:
 /// an instance whose status shows a lease or a queued request is not asked until it shows neither
-/// (PLACE-OWN-PAUSE: but for what waits behind that very hold), and one whose resume the Runtime
+/// (PLACE-OWN-PAUSE: or its queue has been quiet under that very hold for [`quiet_ms`], as before
+/// the first item, [`wait_idle`]), and one whose resume the Runtime
 /// refuses (a run holds the instance and the reconnect's turn in its queue did not come within the
 /// Runtime's own wait, `lease_queue_expired`) is asked again, all within
 /// `install.hot.idle_wait_ms` of this run of the step (C3b: the hot placement's idle
@@ -2819,6 +2827,7 @@ pub(crate) fn release_waiting(
         .cloned()
         .collect::<Vec<_>>();
     let mut last = None;
+    let mut quiet = super::hold::QuietQueues::new(quiet_ms(loaded)?);
     let since = host.now_unix_ms();
     let waited = loop {
         let read = match runtime.status(&loaded.state_root) {
@@ -2835,6 +2844,8 @@ pub(crate) fn release_waiting(
                     reason,
                     owned,
                     &seen,
+                    &mut quiet,
+                    host.now_unix_ms(),
                 )?;
                 released.resumed.extend(pass.released.resumed);
                 released.held_again.extend(pass.released.held_again);

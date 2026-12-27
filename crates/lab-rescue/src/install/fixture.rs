@@ -1347,6 +1347,10 @@ pub(super) struct FakeRuntime {
     /// after the next status read (a person's request that read shows queued, granted then; none by
     /// default).
     pub(super) leased_after_read: RefCell<BTreeMap<String, u64>>,
+    /// PLACE-OWN-PAUSE fix round 1: the persons' requests that wait in an instance's queue beside
+    /// what `instances` shows there, each its alias and the fake times from which and until which it
+    /// waits (none by default): the status counts each while it waits.
+    pub(super) queued_beside: RefCell<Vec<(String, u64, u64)>>,
     /// C3 fix round 1 (the review's S1, the shape of 12-08): by alias, how long (fake ms) from the
     /// first resume asked of it the device the instance shares is held by another instance's run
     /// (none by default), and by alias the fake time until which it is. Every resume of it is
@@ -1569,6 +1573,7 @@ impl FakeRuntime {
             leased_at_resume: RefCell::new(BTreeMap::new()),
             leased_until: RefCell::new(BTreeMap::new()),
             leased_after_read: RefCell::new(BTreeMap::new()),
+            queued_beside: RefCell::new(Vec::new()),
             device_held_at_resume: RefCell::new(BTreeMap::new()),
             device_held_until: RefCell::new(BTreeMap::new()),
             gone_after_refused: Cell::new(None),
@@ -2040,6 +2045,12 @@ impl RuntimeLink for FakeRuntime {
         for instance in &mut instances {
             if self.queued(&instance.alias) {
                 instance.queued_requests = 1;
+            }
+            // PLACE-OWN-PAUSE fix round 1: each person's request that waits now.
+            for (alias, from, until) in self.queued_beside.borrow().iter() {
+                if *alias == instance.alias && (*from..*until).contains(&self.clock.get()) {
+                    instance.queued_requests += 1;
+                }
             }
             // INSTALL-BUSY (HR4): a device another instance's run holds shows its lease too.
             if self.leased(&instance.alias) || self.device_held(&instance.alias) {
