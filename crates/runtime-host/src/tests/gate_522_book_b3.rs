@@ -376,6 +376,7 @@ fn book_b3_p4_a_regenerating_key_reads_within_a_range() {
         amount: 2,
         per_ms: NonZeroU64::new(PERIOD).expect("a period"),
         capacity,
+        capacity_since_unix_ms: 0,
     };
     // Two whole periods and a millisecond from `as_of` to the reading; three and a half from the
     // base to `as_of`, four at most of which regenerated.
@@ -736,6 +737,7 @@ fn book_b3_p7_a_key_full_before_the_run_spends_from_it_does_not_drift() {
         amount: 1,
         per_ms: NonZeroU64::new(PERIOD).expect("a period"),
         capacity: 120,
+        capacity_since_unix_ms: 0,
     };
     let as_of = START_MS;
     let spent_at = as_of + 30 * PERIOD;
@@ -794,6 +796,7 @@ fn book_b3_p8_a_gain_past_the_capacity_after_regeneration_does_not_drift() {
         amount: 1,
         per_ms: NonZeroU64::new(PERIOD).expect("a period"),
         capacity: 100,
+        capacity_since_unix_ms: 0,
     };
     let as_of = READ_AT - 10;
     let live = in_force(
@@ -876,6 +879,7 @@ fn book_b3_p9_a_capacity_read_from_its_fact() {
         amount: 1,
         per_ms: NonZeroU64::new(1_000).expect("a period"),
         capacity: fact_capacity(&pool, Some(&capacity), time).expect("a capacity"),
+        capacity_since_unix_ms: at,
     };
     let row = in_force(
         "event-a",
@@ -1015,6 +1019,16 @@ impl ReadBench {
     }
 
     fn with_books(catalog: &CatalogSources, books_in_use: bool) -> Self {
+        Self::configured(catalog, books_in_use, |config, _| config)
+    }
+
+    // Workflow #522 BOOK-B4b-2: the bench on a host whose configuration is what `adjust` makes of the
+    // fixture's, given the instance's identifier.
+    pub(super) fn configured(
+        catalog: &CatalogSources,
+        books_in_use: bool,
+        adjust: impl FnOnce(RuntimeHostConfig, InstanceId) -> RuntimeHostConfig,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let state = Arc::new(FakeState::default());
@@ -1037,7 +1051,7 @@ impl ReadBench {
         let shown = Arc::new(AtomicU64::new(0));
         let instance = instance_id();
         let host = RuntimeHost::start(
-            config(&root).with_runtime_clock(clock.clone()),
+            adjust(config(&root).with_runtime_clock(clock.clone()), instance),
             Arc::new(
                 FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(&state))
                     .with_vision_provider(Arc::new(ShownCount(Arc::clone(&shown)))),

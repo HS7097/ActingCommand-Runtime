@@ -3447,7 +3447,12 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
     [../resource-readings.md](../resource-readings.md), "Bookings"), in whole periods, up to the
     capacity, the part of a period before each entry left out; of a pool whose key has no one rule of
     the instance's own it is not booked at all. So it may read less than the pool holds; a gate then
-    holds a run it could let through, never the reverse.
+    holds a run it could let through, and never the reverse while the pool's rule and its capacity are
+    what they were when the row was last set. An evaluation regenerates an amount, the row's as the
+    record's, by the ones it reads now over the whole time since that amount was set: a capacity that
+    rose since (a level gained that refills nothing), or a faster rule of another catalog, may give more
+    than the pool holds. Of a capacity read from its fact the next run that books the key puts that
+    right, as it books nothing of the time before the fact held it; else the next reading does.
   - *A trigger as the only brake.* A trigger reads the booked value, gains included, and lets a task
     run again as the row moves, where the reading alone let it run once. A task that consumes a key
     with neither a reserve nor a line on it has no floor there.

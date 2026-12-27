@@ -8,9 +8,12 @@
 //   lived twice, once as the key really goes (every phase of its period, both ways a period starts)
 //   and once as its book says: what the book lets a run spend is never above the truth, no true
 //   reading drifts, and one spend counted too few always does where the range is narrow enough to
-//   prove; a key of no one rule books as before; what a match in a wide range does not prove.
+//   prove; a key of no one rule books as before; what a match in a wide range does not prove; a
+//   capacity raised since lets nothing back that the smaller one held; what a row booked of
+//   regeneration is counted once in the range of a reading.
 // - End to end, on a manual Runtime clock: the rule and the run's begin the host reads for a run that
-//   books a key it does not read.
+//   books a key it does not read, and what an evaluation then reads of the row; since when the fact a
+//   capacity is read from has held it.
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock.
 
@@ -18,7 +21,7 @@ use super::gate_522_book_b2::{
     KEY_A, NOW_MS, START_MS, base, book_of, in_force, key_a_catalog, plan, policy_reading, run,
     spent, succeeded, warnings_of,
 };
-use super::gate_522_book_b3::{ReadBench, reader};
+use super::gate_522_book_b3::{READ_AT, ReadBench, reader};
 use super::*;
 use crate::book_proof::BookProofs;
 use crate::resource_booking::{
@@ -26,10 +29,12 @@ use crate::resource_booking::{
     expected_changes, expected_range, match_width, row_state,
 };
 use actingcommand_contract::{
-    ResourceAdjustmentDirection, ResourceBook, ResourceBookEndReason, ResourceBookRow,
-    ResourceBookState, ResourceBookingDeclaration,
+    ConfigParameter, ConfigParameterSource, FactScalar, ResourceAdjustmentDirection, ResourceBook,
+    ResourceBookEndReason, ResourceBookRow, ResourceBookState, ResourceBookingDeclaration,
+    RuntimeConfigManifest,
 };
 use actingcommand_policy::GivenBookState;
+use actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED;
 use serde_json::{Value, json};
 use std::num::NonZeroU64;
 
@@ -38,6 +43,20 @@ fn regenerating(amount: i64, per_ms: u64, capacity: i64) -> BookRule {
         amount: amount.unsigned_abs(),
         per_ms: NonZeroU64::new(per_ms).expect("a period"),
         capacity: capacity.unsigned_abs(),
+        capacity_since_unix_ms: 0,
+    }
+}
+
+// `rule` up to `capacity`, which its fact has held since `since`.
+fn held_since(rule: BookRule, capacity: i64, since: u64) -> BookRule {
+    let BookRule::Regenerating { amount, per_ms, .. } = rule else {
+        panic!("a rule that regenerates");
+    };
+    BookRule::Regenerating {
+        amount,
+        per_ms,
+        capacity: capacity.unsigned_abs(),
+        capacity_since_unix_ms: since,
     }
 }
 
@@ -266,6 +285,15 @@ impl Truth {
             self.next = self.at + PER;
         }
     }
+
+    /// The capacity rises to `capacity`, and nothing comes with it.
+    fn raise_to(&mut self, capacity: i64) {
+        let full = self.held >= self.capacity;
+        self.capacity = capacity;
+        if self.from_full && full && self.held < self.capacity {
+            self.next = self.at + PER;
+        }
+    }
 }
 
 // Every world: a key that regenerates one or seven a period up to 130, either way its periods start,
@@ -394,6 +422,7 @@ fn read_by(book: &ResourceBook, reading: &BookBase, rule: BookRule, at: u64) -> 
                 amount,
                 per_ms,
                 capacity,
+                ..
             } if value < capacity => (value + (at - since) / per_ms * amount).min(capacity),
             _ => value,
         };
@@ -767,14 +796,208 @@ fn book_b4b2_p5_a_match_in_a_range_wider_than_a_change_does_not_prove_it() {
     assert_eq!(kept.proved(), ["content-3"], "taken back");
 }
 
+// ---- A capacity that rises, and what the row booked counted once. ----
+
+// A key that holds 120, one back every six seconds up to 140, a run's end 246 seconds after: full again
+// where the capacity was always 140; one period booked where its fact has held 140 for six seconds, as
+// the key may have been full under a smaller one before.
+//
+// Then in every world: a run, a second long after, the key full by then, and a third soon after that.
+// The capacity rises from 130 to 150, nothing with it: right after the first run, while nothing runs, or
+// in the second run, read before its spending is confirmed or after. At the end of every run and for
+// three periods after it, the booked value is never above what the key really holds, and a true reading
+// as a run begins lies in its range. (With the raised capacity counted over the whole gap the second
+// run's end would book 140 where the key holds 120.)
+#[test]
+fn book_b4b2_p6_a_raised_capacity_lets_nothing_back_that_the_smaller_one_held() {
+    const RAISED: i64 = 150;
+    let as_of = NOW_MS - 246_000;
+    for (since, booked) in [(0, (20, 140)), (NOW_MS - 6_000, (1, 121))] {
+        let row = in_force(
+            "event-a",
+            120,
+            START_MS + 10,
+            0,
+            0,
+            1,
+            ("run-1", "run-1"),
+            as_of,
+        );
+        let mut book = book_of(&[(KEY_A, row)]);
+        let counts = run("run-2", Some("done"), vec![spent(8)], &[]);
+        let rule = held_since(regenerating(1, 6_000, 140), 140, since);
+        let bases = [(KEY_A, base("event-a", 120, START_MS + 10))];
+        plan(&mut book, &begun(counts, NOW_MS - 2_000, rule), &bases).expect("the run books");
+        let row = row_of(&book);
+        assert_eq!((row.regenerated, row.value), booked, "since {since}");
+    }
+
+    // When each run began, spent 10, was confirmed and ended, after the key was read.
+    let runs = [
+        [40, 52, 53, 60],
+        [1_320, 1_324, 1_326, 1_332],
+        [1_400, 1_410, 1_415, 1_421],
+    ];
+    for (start, rule) in worlds() {
+        let reading = first_reading(&start);
+        let bases = BTreeMap::from([(KEY_A.to_owned(), reading.clone())]);
+        for (rose, read) in [(61, 61), (700, 1_250), (1_322, 1_325), (1_322, 1_330)] {
+            let case = format!("raised at {rose}, read at {read}, {start:?}");
+            let (rose, read) = (BASE_AT + rose, BASE_AT + read);
+            let go_to = |truth: &mut Truth, to: u64| {
+                if truth.capacity < RAISED && rose <= to {
+                    truth.go_to(rose);
+                    truth.raise_to(RAISED);
+                }
+                truth.go_to(to);
+            };
+            let read_as = |at: u64| {
+                if at < read {
+                    rule
+                } else {
+                    held_since(rule, RAISED, read)
+                }
+            };
+            let mut truth = start.clone();
+            let mut book = ResourceBook::default();
+            for moments in runs {
+                let [began, spends, confirmed, ended] = moments.map(|after| BASE_AT + after);
+                go_to(&mut truth, began);
+                if let Some(row) = book.row(KEY_A) {
+                    let range = expected_range(row, &[], read_as(began), began, began);
+                    assert_eq!(drift_of(truth.held, range), None, "at {began}, {case}");
+                }
+                go_to(&mut truth, spends);
+                truth.change(-10);
+                go_to(&mut truth, ended);
+                let spent = declared("spent", "consume", 10, json!({"operation_id": "confirm"}));
+                let booking = run("run-n", Some("done"), vec![spent], &[confirmed]);
+                let rule = read_as(ended);
+                book_run(
+                    &mut book,
+                    &begun(booking, began, rule),
+                    &bases,
+                    ended,
+                    false,
+                );
+                assert_eq!(row_of(&book).state, ResourceBookState::InForce, "{case}");
+                let mut after = truth.clone();
+                for at in ended..=ended + 3 * PER {
+                    go_to(&mut after, at);
+                    let (value, _) = read_by(&book, &reading, rule, at);
+                    assert!(
+                        value <= after.held,
+                        "{value} booked at {at}, {after:?}, {case}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// 50 read ten seconds before the row was last set, one back every second: 8 booked of what came back and
+// 10 spent, 48. Three and a half seconds later a reading is 51 (three periods) to 55: 40 without the 8,
+// the ten periods there could have been before the row was set, one more, and four after. Counted again,
+// the 8 would let it reach 63, and one gain of 10 the book missed (61) would go unseen; one spending it
+// missed (41) shows either way. The range is 4 wide, so a match proves a change of 5.
+#[test]
+fn book_b4b2_p7_what_the_row_booked_of_regeneration_is_counted_once_in_the_range() {
+    let rule = regenerating(1, 1_000, 130);
+    let as_of = READ_AT - 3_500;
+    let row = ResourceBookRow {
+        regenerated: 8,
+        value: 48,
+        ..in_force(
+            "event-a",
+            50,
+            as_of - 10_000,
+            0,
+            10,
+            1,
+            ("run-1", "run-1"),
+            as_of,
+        )
+    };
+    assert_eq!(expected_range(&row, &[], rule, as_of, READ_AT), (51, 55));
+    assert_eq!(match_width(&row, &[], rule, as_of, READ_AT), 4);
+    for (read, by) in [(51, None), (55, None), (61, Some(6)), (41, Some(-10))] {
+        let mut book = book_of(&[(KEY_A, row.clone())]);
+        let reads = begun(
+            reader("run-2", "event-a", "event-r", read, None),
+            as_of,
+            rule,
+        );
+        let written = plan(
+            &mut book,
+            &reads,
+            &[(KEY_A, base("event-r", read, READ_AT))],
+        );
+        let drifted = written.and_then(|written| written.drifts.first().map(|drift| drift.by));
+        assert_eq!(drifted, by, "{read}");
+    }
+}
+
 // ---- End to end: direct runs on the policy instance, on a manual Runtime clock. ----
 
 const MINUTE_MS: u64 = 60_000;
+
+// The bench's configuration with the instance's books read by an evaluation, and no configured amount
+// of its pool, which is read from its key.
+fn read_by_an_evaluation(config: RuntimeHostConfig, instance: InstanceId) -> RuntimeHostConfig {
+    let mut resources = policy_resources();
+    resources.pools.clear();
+    let mut parameters = vec![ConfigParameter {
+        key: actingcommand_runtime_config::instance_key(
+            &crate::failure_identity::identifier_text(&instance),
+            RESOURCE_BOOK_ENABLED,
+        ),
+        value: FactScalar::Boolean(true),
+        source: ConfigParameterSource::Explicit,
+        settable: false,
+    }];
+    actingcommand_runtime_config::annotate_settable(&mut parameters)
+        .expect("the switch is in the key table");
+    config
+        .with_policy_inputs(PolicyInputSnapshot::new(policy_facts(), resources))
+        .with_config_manifest(RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        })
+}
+
+// What the evaluator reads of the key by its row now, and since when it regenerates that: the host's view
+// of the first pool, asked for the book, whose amounts are the evaluator's own projection. No amount for
+// a row past the pool's constant capacity; `None` without a row.
+fn evaluated(bench: &ReadBench) -> Option<(Option<i64>, u64)> {
+    let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
+    let request = client.request(RuntimeOperation::PoolView {
+        instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+        with_book: true,
+    });
+    let receipt = client.send(&request);
+    let Some(RuntimeResult::PoolViewed { view }) = receipt.result() else {
+        panic!("a pool view: {receipt:?}");
+    };
+    assert_eq!(view.book_in_use, Some(true), "{view:?}");
+    let row = view
+        .pools
+        .iter()
+        .find(|row| row.pool == "fixture-pool-a")
+        .unwrap_or_else(|| panic!("the pool's row: {view:?}"));
+    assert!(row.current.is_some(), "its reading stands: {row:?}");
+    row.book.map(|book| (book.current, book.as_of_unix_ms))
+}
 
 // `key_a_catalog`'s pool of `resource.neutral_a` regenerates 1 every six minutes up to 120, and a
 // package gains 5 of it a run without reading it. Read at 103 and run 13, 7, 31 and 7 minutes apart:
 // two periods, one, the four to the capacity (the gain after them, as the run began after them) and
 // none above it. With a second pool of another rule on the key, the gains alone.
+//
+// And the evaluator, given the row, does not count again what is on it: right after a run it reads what
+// the row holds, and as the next begins that with the whole periods since the row was last set alone,
+// which where the pool has one rule is what the run then books (111 after 110, and 116 with the gain);
+// past the constant capacity of 120 it reads no amount.
 #[test]
 fn book_b4b2_e1_a_run_books_what_its_pool_regenerated() {
     let mut two_rules = key_a_catalog();
@@ -788,32 +1011,50 @@ fn book_b4b2_e1_a_run_books_what_its_pool_regenerated() {
         .push(faster);
     two_rules.pools.bytes = serde_json::to_vec_pretty(&pools).expect("pools bytes");
 
-    for (case, catalog, booked) in [
+    // What each run books, with what an evaluation reads as it begins and once it ended.
+    for (case, catalog, runs) in [
         (
             "one rule",
             key_a_catalog(),
-            [(2, 110), (3, 116), (7, 125), (7, 130)],
+            [
+                ((2, 110), None, Some(110)),
+                ((3, 116), Some(111), Some(116)),
+                ((7, 125), Some(120), None),
+                ((7, 130), None, None),
+            ],
         ),
         (
             "two rules",
             two_rules,
-            [(0, 108), (0, 113), (0, 118), (0, 123)],
+            [
+                ((0, 108), None, Some(108)),
+                ((0, 113), Some(109), Some(113)),
+                ((0, 118), Some(118), Some(118)),
+                ((0, 123), Some(119), None),
+            ],
         ),
     ] {
-        let bench = ReadBench::new(&catalog);
+        let bench = ReadBench::configured(&catalog, true, read_by_an_evaluation);
         let gains = bench.package("gains", false, true);
         let at = bench.at(POLICY_NOW_UNIX_MS + 1_000);
         bench
             .host
             .publish_fact(policy_reading(KEY_A, 103, at))
             .expect("the reading of a");
-        for (minutes, expected) in [13, 7, 31, 7].into_iter().zip(booked) {
+        for (minutes, (booked, before, after)) in [13, 7, 31, 7].into_iter().zip(runs) {
             bench.clock.advance(minutes * MINUTE_MS);
+            let read = evaluated(&bench).and_then(|(current, _)| current);
+            assert_eq!(read, before, "{case}: before {booked:?}");
             let (receipt, _) = bench.run(&gains, 0);
             assert!(succeeded(&receipt), "{case}: {receipt:?}");
             let row = bench.row();
             assert_eq!(row.state, ResourceBookState::InForce, "{case}");
-            assert_eq!((row.regenerated, row.value), expected, "{case}");
+            assert_eq!((row.regenerated, row.value), booked, "{case}");
+            assert_eq!(
+                evaluated(&bench),
+                Some((after, row.as_of_unix_ms)),
+                "{case}: after {booked:?}"
+            );
         }
         assert_eq!((bench.row().gains, bench.row().runs), (20, 4), "{case}");
         for code in ["resource_book_underflow", "resource_book_unwritten"] {
@@ -856,6 +1097,81 @@ fn book_b4b2_e2_a_reading_proves_a_package_only_in_a_narrow_range() {
     ran(&both, 96, 2);
     assert!(bench.drifts(None).is_empty());
     assert!(warnings_of(&bench.host, "resource_book_unwritten").is_empty());
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+const CAPACITY_KEY: &str = "resource.neutral_capacity";
+
+// `key_a_catalog` as V2, which reads a capacity from a fact: its pool's is `CAPACITY_KEY`'s. No goals.
+fn catalog_of_a_read_capacity() -> CatalogSources {
+    let mut sources = key_a_catalog();
+    for source in [
+        &mut sources.tasks,
+        &mut sources.pools,
+        &mut sources.activity,
+        &mut sources.timeline,
+    ] {
+        let mut document: Value =
+            serde_json::from_slice(&source.bytes).expect("a fixture document");
+        document["schema_version"] = json!(actingcommand_policy::SCHEDULING_SCHEMA_VERSION_V2);
+        if let Some(events) = document.get_mut("events").and_then(Value::as_array_mut) {
+            for event in events {
+                event["validity"] = json!({"from_unix_ms": 0, "until_unix_ms": null});
+            }
+        }
+        if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_array_mut) {
+            for profile in profiles {
+                profile["goals"] = json!([]);
+            }
+        }
+        if document.get("pools").is_some() {
+            document["pools"][0]["capacity"] =
+                json!({"type": "fact", "fact_key": CAPACITY_KEY, "offset": 0});
+        }
+        source.bytes = serde_json::to_vec_pretty(&document).expect("a fixture document's bytes");
+    }
+    sources
+}
+
+// The same pool, its capacity read from a fact: 106, the key read at 103. The run 13 minutes later books
+// two periods and its gain of 5, 110, above the capacity, where nothing comes back. Fourteen minutes on
+// the capacity reads 130; the run seven minutes after books the one period since that reading, not the
+// three since the last run. The capacity reads 130 again four minutes later, and the run four minutes
+// after that books the period since the last run, which began before that reading: the same capacity
+// read again holds nothing back.
+#[test]
+fn book_b4b2_e3_a_read_capacity_counts_since_its_fact_has_held_it() {
+    let bench = ReadBench::new(&catalog_of_a_read_capacity());
+    let gains = bench.package("gains", false, true);
+    let reads = |fact_key: &str, value: i64| {
+        let at = bench.clock.sample().expect("the manual clock").unix_ms;
+        bench
+            .host
+            .publish_fact(policy_reading(fact_key, value, at))
+            .expect("a reading");
+    };
+    let books = |minutes: u64, booked: (i64, i64)| {
+        bench.clock.advance(minutes * MINUTE_MS);
+        let (receipt, _) = bench.run(&gains, 0);
+        assert!(succeeded(&receipt), "{booked:?}: {receipt:?}");
+        let row = bench.row();
+        assert_eq!(row.state, ResourceBookState::InForce, "{booked:?}");
+        assert_eq!((row.regenerated, row.value), booked);
+    };
+    bench.at(POLICY_NOW_UNIX_MS + 1_000);
+    reads(CAPACITY_KEY, 106);
+    reads(KEY_A, 103);
+    books(13, (2, 110));
+    bench.clock.advance(14 * MINUTE_MS);
+    reads(CAPACITY_KEY, 130);
+    books(7, (3, 116));
+    bench.clock.advance(4 * MINUTE_MS);
+    reads(CAPACITY_KEY, 130);
+    books(4, (4, 122));
+    for code in ["resource_book_underflow", "resource_book_unwritten"] {
+        assert!(warnings_of(&bench.host, code).is_empty(), "{code}");
+    }
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }

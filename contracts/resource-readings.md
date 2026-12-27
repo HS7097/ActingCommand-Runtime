@@ -767,7 +767,10 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   reading of the run: a package that reads the key after the effect it books (a page that shows the
   balance once the claim is made) opens its row on a reading that already holds that change and
   books it twice; such a key is booked per confirmation of the operation before the reading, or
-  not at all.
+  not at all. **A consumption is counted on the operation that is confirmed once the amount is gone
+  from the key**, never on an earlier one (a start confirmed, its cost taken at the settlement): it is
+  taken off at that confirmation, and a key that regenerates and is full until the real deduction would
+  be booked with what comes back from the one to the other, above what it holds.
 
   What regenerated (Workflow #522 BOOK-B4b-2, since 0.12.193; the coordinator's rulings of 12-26 on B4b,
   question 6). Of a key whose regenerating pools all have one rule and one capacity `C`, all of exactly
@@ -777,13 +780,19 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   between two changes counts its whole periods and drops the rest, so each entry may leave out up to
   one period and never adds one; a value below `C` comes back up to `C` and no further, one at or above
   it does not. A gain of the run counts here as if it had come when the run began, since it may have, and
-  a loss at its confirmation; a confirmation is never later than the run's end. So the row holds no more
-  than the key does while its bookings are right, and `spendable`, which leaves out the gains no
-  reading showed, holds no more even where a gain never came. The row's `regenerated` says how much was
-  booked so. The rule and the capacity are those of the catalog in force at the run's end. Of a key
-  that pools of different rules or of a wider scope regenerate, of one whose capacity cannot be read,
-  and while no catalog is in force, nothing is booked so: the row holds the changes alone, below what
-  the key holds.
+  a loss at its confirmation; a confirmation is never later than the run's end. The rule and the
+  capacity are those of the catalog in force at the run's end. A capacity read from its fact counts
+  only from when the fact has held it, the observation of the first of its records that read it without
+  another between: a smaller one before may have held the key back (a level gained raises the capacity
+  and refills nothing), so nothing is booked of the time before, and a record that reads the same
+  again changes nothing. So the row holds no more than the key does while its bookings are right and
+  the catalog's rule, with a capacity the catalog itself writes, is what it was when the row was last
+  set: a catalog that changed them since counts by the new ones over the whole of that stretch, and a
+  faster rule or a larger capacity may then book more than came back, until the key's next reading. On
+  the same terms `spendable`, which leaves out the gains no reading showed, holds no more even where a
+  gain never came. The row's `regenerated` says how much was booked so. Of a key that pools of
+  different rules or of a wider scope regenerate, of one whose capacity cannot be read, and while no
+  catalog is in force, nothing is booked so: the row holds the changes alone, below what the key holds.
 - **Adjustments** (the coordinator's rulings of 12-20, rulings 1 and 5). An adjustment writes its
   key exactly as without a book. When the key's row in force rests on the record it adjusted, its
   change (the amount the screen showed) is booked on the row too, whichever package adjusts and
@@ -939,7 +948,8 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   each walked forward from the row's `as_of` through each change at its frame's instant to the
   reading's frame. On each stretch a value below `C` regenerates, up to `C` and no further, and a
   value at or above `C` does not; then the change is added, which `C` never holds back. The lower
-  bound starts at `V` and counts each stretch's whole periods. The upper bound starts at `V` less the
+  bound starts at `V` and counts each stretch's whole periods, none before the capacity's fact has held
+  `C` ("What regenerated" above). The upper bound starts at `V` less the
   row's `regenerated` (Workflow #522 BOOK-B4b-2: what was booked of regeneration is not counted twice),
   with the most that could have regenerated between the row's base and `as_of` (its periods rounded up)
   and one period more, not held to `C` (the row holds only sums, and a gain may have taken the value

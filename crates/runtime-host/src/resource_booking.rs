@@ -26,8 +26,9 @@
 //!   Of a key one rule of regeneration of exactly the instance's scope reads ([`RunBooking::rules`]),
 //!   what came back since the row was last set (on a row the run opens, since its reading) is booked
 //!   before each change and up to the run's end ([`booked`]): the whole periods of each stretch, up to
-//!   the capacity and no further, what is left of a period dropped. So a row never holds more than the
-//!   key does. A key of any other rule books its changes alone.
+//!   the capacity and no further, what is left of a period dropped, and none from before the capacity's
+//!   fact held that capacity. So a row never holds more than the key does while the catalog's rule
+//!   stands. A key of any other rule books its changes alone.
 //! - **Opened** (rulings 2 and 6). With no such row, a run that books the key opens a new row only
 //!   on a real reading (a reading mark's record, never an adjustment's write or a client's
 //!   publication) that has not expired: the run's own reading of the key (only the changes
@@ -292,6 +293,9 @@ pub(crate) enum BookRule {
         amount: u64,
         per_ms: NonZeroU64,
         capacity: u64,
+        /// Since when the capacity's fact has held it, as far as the store followed it; 0 for one
+        /// the catalog writes. Before that a smaller one may have held the key back.
+        capacity_since_unix_ms: u64,
     },
 }
 
@@ -320,10 +324,21 @@ impl BookRule {
     /// began (`began`) and by the frame that confirmed it, and a key at its capacity regenerates
     /// nothing. So from `began` on it regenerates as if the run's changes still to be counted that take
     /// the bound further out (`owed`: for the least its gains, for the most its losses, negative) had
-    /// happened already.
+    /// happened already. The least counts nothing before the capacity's fact held this capacity: under
+    /// a smaller one the key may have been full, and what that held back never comes.
     fn over(self, value: i128, from: u64, to: u64, began: u64, owed: i128, most: bool) -> i128 {
-        let Self::Regenerating { per_ms, .. } = self else {
+        let Self::Regenerating {
+            per_ms,
+            capacity_since_unix_ms,
+            ..
+        } = self
+        else {
             return value;
+        };
+        let from = if most {
+            from
+        } else {
+            from.max(capacity_since_unix_ms)
         };
         let to = to.max(from);
         let split = began.clamp(from, to);
@@ -792,13 +807,14 @@ fn signed(change: &BookChange) -> i128 {
 ///   each stretch, a value below `C` regenerates up to `C` and no further (a value at or above it
 ///   does not), then the change is added: a change is never held to `C` ([`BookRule::over`]). The
 ///   lower bound starts at `V`, never above what the key held then ([`booked`]), and counts whole
-///   periods of each stretch; the upper bound starts at `V` without what the row booked of
-///   regeneration, with the most that could have regenerated between the row's base and `as_of`
-///   (whole periods rounded up) and one more period, not held to `C` (the row holds only sums, so a
-///   gain may have taken the value past `C` after it regenerated), and counts each stretch's
-///   periods rounded up. Workflow #522 BOOK-B4b-2: what the row booked is so counted once, and what it
-///   dropped of its stretches is what the two starts lie apart. It starts at `V` at least: a catalog
-///   whose rule became a slower one since may have it booked more than the rule now gives.
+///   periods of each stretch, none before the capacity's fact held `C`; the upper bound starts at `V`
+///   without what the row booked of regeneration, with the most that could have regenerated between
+///   the row's base and `as_of` (whole periods rounded up) and one more period, not held to `C` (the
+///   row holds only sums, so a gain may have taken the value past `C` after it regenerated), and
+///   counts each stretch's periods rounded up. Workflow #522 BOOK-B4b-2: what the row booked is so
+///   counted once, and what it dropped of its stretches is what the two starts lie apart. It starts
+///   at `V` at least: a catalog whose rule became a slower one since may have it booked more than the
+///   rule now gives.
 pub(crate) fn expected_range(
     row: &ResourceBookRow,
     changes: &[BookChange],
@@ -869,6 +885,7 @@ pub(crate) fn match_width(
         amount,
         per_ms,
         capacity,
+        capacity_since_unix_ms,
     } = rule
     else {
         return 0;
@@ -879,6 +896,7 @@ pub(crate) fn match_width(
         amount,
         per_ms,
         capacity: u64::MAX,
+        capacity_since_unix_ms,
     });
     let width = if unheld == upper && upper < i128::from(capacity) {
         upper.saturating_sub(lower)
@@ -1150,9 +1168,10 @@ impl Booked {
 /// Workflow #522 BOOK-B4b-2 (`contracts/resource-readings.md`, "Bookings", *Booking*): of a key
 /// that regenerates by `rule`, what it did since `from_unix_ms` (when the row was last set, or its
 /// reading was observed for a row the run opens) is booked before each change and up to
-/// `now_unix_ms`, the least of it ([`BookRule::over`]): each stretch's whole periods, so that what
-/// the row holds is never more than the key does. A change is counted at its frame's instant, never
-/// after `now_unix_ms`.
+/// `now_unix_ms`, the least of it ([`BookRule::over`]): each stretch's whole periods, none before the
+/// capacity's fact held the capacity of `rule`, so that what the row holds is never more than the key
+/// does while the catalog's rule is what it was over the stretch. A change is counted at its frame's
+/// instant, never after `now_unix_ms`.
 fn booked(
     row: &ResourceBookRow,
     run: &RunBooking,

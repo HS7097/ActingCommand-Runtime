@@ -1255,8 +1255,9 @@ impl HostShared {
 
     /// Workflow #522 BOOK-B3 (ruling 22): the range rule of a key the pool `pool` of the instance
     /// `alias` regenerates by `projection`, with the capacity an evaluation holds the pool to at
-    /// `now` (the Runtime clock, sampled once when a capacity is read from its fact). `None` for a
-    /// projection of no period, and for a capacity fact that gives no capacity.
+    /// `now` (the Runtime clock, sampled once when a capacity is read from its fact) and, BOOK-B4b-2,
+    /// since when that fact has held it. `None` for a projection of no period, and for a capacity fact
+    /// that gives no capacity.
     fn regeneration_rule(
         &self,
         alias: &str,
@@ -1267,28 +1268,32 @@ impl HostShared {
         let Some(per_ms) = std::num::NonZeroU64::new(projection.per_ms) else {
             return Ok(None);
         };
-        let capacity = match &pool.capacity {
-            actingcommand_policy::PoolCapacity::Constant(capacity) => Some(*capacity),
+        let (capacity, capacity_since_unix_ms) = match &pool.capacity {
+            actingcommand_policy::PoolCapacity::Constant(capacity) => (Some(*capacity), 0),
             actingcommand_policy::PoolCapacity::Fact(reference) => {
                 let time = self.book_time(now)?;
                 self.book_use.note_reconciliation_read();
-                let record = lock(&self.facts, ResourceBookLocation::BookRun)?
-                    .active_record(
+                let held = lock(&self.facts, ResourceBookLocation::BookRun)?
+                    .active_record_since(
                         &FactScope::Instance {
                             instance_id: alias.to_owned(),
                         },
                         &reference.fact_key,
                     )
-                    .cloned();
+                    .map(|(record, since_unix_ms)| (record.clone(), since_unix_ms));
                 // The coordinator's rulings of 12-20 on B3, ruling 29: as an evaluation reads it,
                 // through `actingcommand_policy::pool_capacity_with`.
-                fact_capacity(pool, record.as_ref(), time)
+                (
+                    fact_capacity(pool, held.as_ref().map(|(record, _)| record), time),
+                    held.as_ref().map_or(0, |(_, since_unix_ms)| *since_unix_ms),
+                )
             }
         };
         Ok(capacity.map(|capacity| BookRule::Regenerating {
             amount: projection.amount,
             per_ms,
             capacity,
+            capacity_since_unix_ms,
         }))
     }
 
