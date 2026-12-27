@@ -94,7 +94,7 @@
 //! evaluation reads.
 //!
 //! Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b): two things a run's end does
-//! for the gates that let a run spend to count on the book later, none of which reads them yet.
+//! for the gates that let a run spend to count on the book (BOOK-B4b-4b below reads them).
 //!
 //! - **Its dispatch is noted as it is made** ([`HostShared::note_book_dispatch`],
 //!   [`HostShared::note_book_package`]): whether it told its run to make one turn, which with how its
@@ -166,8 +166,8 @@
 //!
 //! What cannot be read marks nothing. A mark is in the instance's identity ([`given_book_identity`]), with
 //! the run it names, so one given, or taken back, between an evaluation and an admission refuses that
-//! instance's intent alone; with no row marked the inputs and their identity are, byte for byte, those of
-//! the first switch alone. No view is given a mark.
+//! instance's intent alone; with the second switch off nothing of this is looked at, and the inputs and
+//! their identity are, byte for byte, those of the first alone. No view is given a mark.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
