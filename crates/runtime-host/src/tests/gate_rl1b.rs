@@ -1152,13 +1152,13 @@ fn rl1b_item1_a_stale_pool_reading_never_stops_the_other_games() {
     bench.close();
 }
 
-/// A client's `CompileProposal` against the active composed generation, its report verified, is
-/// refused alone (contracts/runtime-interface.md, "Option one, authoring"): Denied
-/// `proposal_catalog_composed`, not fatal. Nothing latches, no stop is requested and the active
-/// generation stays; the next request on the same connection completes and the next cycle still
-/// decides R1.
+/// A client's `CompileProposal`, and its `PromoteProposal`, against the active composed
+/// generation, the proposal's report verified, are each refused alone
+/// (contracts/runtime-interface.md, "Option one, authoring"): Denied `proposal_catalog_composed`,
+/// not fatal. Nothing latches, no stop is requested and the active generation stays; the next
+/// request on the same connection completes and the next cycle still decides R1.
 #[test]
-fn rl1b_a_proposal_compiled_against_a_composed_catalog_is_refused_alone() {
+fn rl1b_a_proposal_against_a_composed_catalog_is_refused_alone() {
     let bench = Bench::new(&[BOUND_A], &[POOL_A], true, None);
     bench.place(
         GAME_A,
@@ -1192,32 +1192,39 @@ fn rl1b_a_proposal_compiled_against_a_composed_catalog_is_refused_alone() {
     .expect("a proposal");
 
     let mut client = TestClient::connect(&bench.host);
-    let request = client.agent_request(RuntimeOperation::CompileProposal {
-        proposal: Box::new(proposal),
-    });
-    let refused = client.send(&request);
-    assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
-    assert_eq!(
-        refused.outcome().code().as_str(),
-        HostCode::ProposalCatalogComposed.as_str(),
-        "{refused:?}"
-    );
-    assert!(
-        !refused
-            .error_projection()
-            .expect("the request's refusal")
-            .fatal,
-        "{refused:?}"
-    );
-    assert!(
-        bench.host.fatal_error().expect("health").is_none(),
-        "nothing latched"
-    );
-    assert!(
-        !bench.host.is_shutdown_requested().expect("shutdown flag"),
-        "no stop requested"
-    );
-    assert_eq!(bench.active(), composed, "the active generation stays");
+    for operation in [
+        RuntimeOperation::CompileProposal {
+            proposal: Box::new(proposal.clone()),
+        },
+        RuntimeOperation::PromoteProposal {
+            proposal: Box::new(proposal),
+        },
+    ] {
+        let request = client.agent_request(operation);
+        let refused = client.send(&request);
+        assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
+        assert_eq!(
+            refused.outcome().code().as_str(),
+            HostCode::ProposalCatalogComposed.as_str(),
+            "{refused:?}"
+        );
+        assert!(
+            !refused
+                .error_projection()
+                .expect("the request's refusal")
+                .fatal,
+            "{refused:?}"
+        );
+        assert!(
+            bench.host.fatal_error().expect("health").is_none(),
+            "nothing latched"
+        );
+        assert!(
+            !bench.host.is_shutdown_requested().expect("shutdown flag"),
+            "no stop requested"
+        );
+        assert_eq!(bench.active(), composed, "the active generation stays");
+    }
 
     // The Runtime goes on: the next request completes and the next cycle decides R1.
     let health = client.request(RuntimeOperation::Health);

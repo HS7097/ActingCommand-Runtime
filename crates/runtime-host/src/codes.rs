@@ -1493,7 +1493,8 @@ actingcommand_contract::outcome_codes! {
         ProposalBaseSourcesUnavailable => "proposal_base_sources_unavailable": error / none,
         ProposalCatalogCompileFailed => "proposal_catalog_compile_failed": error / none,
         // In composer mode the catalog is composed only from the packages' schedule files, so a
-        // proposal is not compiled; the request is refused and the Runtime keeps running.
+        // proposal is neither compiled nor promoted; the request is refused and the Runtime keeps
+        // running.
         ProposalCatalogComposed => "proposal_catalog_composed": error / none,
         ProposalCatalogShapeInvalid => "proposal_catalog_shape_invalid": error / none,
         ProposalDocumentEncodeFailed => "proposal_document_encode_failed": error / none,

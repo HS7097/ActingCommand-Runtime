@@ -16309,7 +16309,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.197",
-      "description": "The host refused to compile a proposal because it runs in composer mode, where the catalog is composed only from the packages' schedule files and takes no proposal. Only this request was refused: its reports were not read, no preview was produced and the active catalog is unchanged.",
+      "description": "The host refused to compile or promote a proposal because it runs in composer mode, where the catalog is composed only from the packages' schedule files. Only this request was refused: its reports were not read, no preview was produced, nothing was activated and the active catalog is unchanged.",
       "common_causes": "The configuration's policy section names no catalog, so the scheduler workbench is the only writer of the active generation, which keeps no source document a proposal could change.",
       "handling": "Do not repeat the request in this mode. Change the schedule.json of the game root concerned instead; the workbench composes the catalog from it at its next check."
     },
@@ -16529,9 +16529,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host refused direct promotion under a composed schedule or halted while validating the assembled promotion. Neither path activated the proposal.",
-      "common_causes": "The scheduler owns catalog composition, or the assembled approval set fails the promotion contract, for example by exceeding 64 entries.",
-      "handling": "Check the schedule mode and approval records. Use the composition workflow for a composed schedule. If host_halted is true, verify the active generation and approval set after restart before reconsidering promotion."
+      "description": "The host halted while validating the promotion assembled from the preview and its approvals. The proposal was not activated.",
+      "common_causes": "The assembled approval set fails the promotion contract, for example by exceeding 64 entries.",
+      "handling": "Check the approval records. After restart verify the active generation and the approval set before reconsidering promotion."
     },
     "proposal_report_unverified": {
       "category": "error",

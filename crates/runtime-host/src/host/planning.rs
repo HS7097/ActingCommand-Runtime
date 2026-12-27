@@ -380,7 +380,7 @@ impl HostShared {
         // of the active generation, so no proposal is promoted.
         if self.standard_packs.schedule.is_some() {
             return Err(proposal_request_failure(RuntimeHostError::request(
-                HostCode::ProposalPromotionInvalid,
+                HostCode::ProposalCatalogComposed,
                 ContractLocation::PromoteProposal,
                 RuntimeErrorCode::InvalidRequest,
             )));

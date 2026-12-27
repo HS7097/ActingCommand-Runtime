@@ -1011,7 +1011,7 @@ hand. The [summary](README.md) says what each column means. 1321 codes.
 | `proposal_base_document_invalid` | error | none | 0.12.0 | active | settled | written | The host would halt if proposal preparation could not parse a base document as JSON. |
 | `proposal_base_sources_unavailable` | error | none | 0.12.0 | active | settled | written | Proposal compilation halted the host because, with a configured catalog (policy.catalog), the active generation lacked standalone catalog sources. |
 | `proposal_catalog_compile_failed` | error | none | 0.12.0 | active | settled | written | The policy compiler rejected the catalog produced by a template or declaration diff. |
-| `proposal_catalog_composed` | error | none | 0.12.197 | active | settled | written | The host refused to compile a proposal because it runs in composer mode, where the catalog is composed only from the packages' schedule files and takes no… |
+| `proposal_catalog_composed` | error | none | 0.12.197 | active | settled | written | The host refused to compile or promote a proposal because it runs in composer mode, where the catalog is composed only from the packages' schedule files. |
 | `proposal_catalog_shape_invalid` | error | none | 0.12.0 | active | settled | written | The host halted while versioning a template because a base document lacked a usable catalog object. |
 | `proposal_document_encode_failed` | error | none | 0.12.0 | active | settled | written | The host would halt if a transformed proposal document could not be encoded. |
 | `proposal_patch_index_invalid` | error | none | 0.12.0 | active | settled | written | A proposal patch uses an invalid array index while locating a parent or editing the final element. |
@@ -1022,7 +1022,7 @@ hand. The [summary](README.md) says what each column means. 1321 codes.
 | `proposal_patch_value_invalid` | error | none | 0.12.0 | active | settled | written | The patch reader could not parse a supplied value as JSON. |
 | `proposal_patch_value_missing` | error | none | 0.12.0 | active | settled | written | A patch addition or replacement reached the edit step without a value. |
 | `proposal_preview_invalid` | error | none | 0.12.0 | active | settled | written | A malformed generated preview would halt the Runtime. |
-| `proposal_promotion_invalid` | error | none | 0.12.0 | active | settled | written | The host refused direct promotion under a composed schedule or halted while validating the assembled promotion. |
+| `proposal_promotion_invalid` | error | none | 0.12.0 | active | settled | written | The host halted while validating the promotion assembled from the preview and its approvals. |
 | `proposal_report_unavailable` | error | none | 0.11.5 | active | settled | written | The host could not read back a verified report cited by a proposal or selected for reuse by a strategic report request. |
 | `proposal_report_unverified` | error | none | 0.12.0 | active | settled | written | Preview or promotion found no matching verification event for a referenced report in the ledger view. |
 | `proposal_requires_human_specification` | error | none | 0.12.0 | active | settled | written | Promotion stopped because a language extension needs a human specification. |

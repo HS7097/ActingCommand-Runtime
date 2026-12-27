@@ -2617,11 +2617,11 @@ tests = [
 ]
 incident = ["#420 ROUT-L RL-1b"]
 
-# A proposal in composer mode (since 0.12.197; contracts/runtime-interface.md, "Option one, authoring"): a client's CompileProposal against the active composed generation, its report verified, is Denied proposal_catalog_composed, not fatal, where before it stopped the Runtime; nothing latches, no stop is requested, the active generation stays, the next request on the same connection completes and the next cycle still decides the composed rule
+# A proposal in composer mode (since 0.12.197; contracts/runtime-interface.md, "Option one, authoring"): a client's CompileProposal, which before stopped the Runtime, and its PromoteProposal against the active composed generation, the proposal's report verified, are each Denied proposal_catalog_composed, not fatal; nothing latches, no stop is requested, the active generation stays, the next request on the same connection completes and the next cycle still decides the composed rule
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-host::lib::tests::gate_rl1b::rl1b_a_proposal_compiled_against_a_composed_catalog_is_refused_alone",
+    "actingcommand-runtime-host::lib::tests::gate_rl1b::rl1b_a_proposal_against_a_composed_catalog_is_refused_alone",
 ]
 incident = ["#420 ROUT-L RL-1b"]
 
