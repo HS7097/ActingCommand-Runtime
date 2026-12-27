@@ -350,13 +350,14 @@ fn inspect(
 
     members.insert("kind".to_owned(), json!(asked.kind_of(&declaration.id)));
     members.insert("label".to_owned(), json!(declaration.label()));
-    members.extend(said_of(declaration, source, &home));
+    let said = said_of(declaration, source, &home);
+    members.extend(said.clone());
     members.insert(
         "folders".to_owned(),
         declaration.folder_rows(asked.folders())?,
     );
     let (registration, refused) =
-        match runner_edit::registration(&asked, declaration, source, &runners) {
+        match runner_edit::registration(&asked, declaration, &said, &runners) {
             Ok(composed) => (Value::Object(composed.members), composed.refused),
             Err(refused) => (Value::Null, Some(refused)),
         };

@@ -16,16 +16,24 @@
 // - a2: a declaration of the first version and the registration of before are as they were: every digest
 //   written, its folders needed, and an update that names no declaration looks for none.
 // - a3: a program that lies in its own folder may be told of another one, since the declaration says
-//   which is its own; no digest is written for it.
+//   which is its own; fix round 1: its digest is written all the same, and it is held to it.
 // - h1: a `--home` that is not the program's is refused, whichever folder it is and whoever names the
 //   declaration, so that two applications given wrong folders of one engine get neither; the folder under
 //   its name must be the same one, and what is not the caller's to give is refused by name.
+// - h2 (fix round 1): a declaration that calls the folder it is in the program's own is refused with that
+//   folder, however it is written, a folder in it and the one around it too, so that two applications
+//   given a host each never both get the one engine; a look says so of the `add`.
 // - u1: an `update` from the declaration alone keeps the folder the runner has, follows one given under
 //   either name, and refuses one that is not the program's; for the registration of before it needs both,
 //   and a runner that is not there is said to be none.
+// - u2 (fix round 1): a program told of another folder than its own goes to another application without
+//   its declaration, everything else as it was; the copy it has is still one application's, and another
+//   folder, or an entry attached to none, is asked about as before.
 // - d1: a program's own file that is another one now keeps nothing from starting, one that is gone does,
 //   and a file of its host that is another one does as before; so does every file of the registration of
 //   before.
+// - d2 (fix round 1): the host's program and files are held with `digests` `none` too, under a name of
+//   the caller's and through a link in the program's own folder; a caller's file is not.
 // - i1: a look answers what the plan of the `add` answers, with the digest its `--expect` takes; without
 //   the application there is no digest; a candidate configuration is read in place of the root's; an
 //   application that is not there is refused.
@@ -39,17 +47,20 @@
 // - v1: the version is shown with whether it is in the range, never refused; one that is not there or
 //   does not read is not guessed; a library's own is read from its version resource.
 // - v2: the version resource is found in a library a linker made, and in nothing else.
+// - v3 (fix round 1): a look and a plan each read the version's file once; one larger than the bound is a
+//   version not read, with that bound, and refuses nothing.
 // - g1: every mistake of the second version's members is refused with its place, and the first version
 //   takes none of them.
 
 use super::files;
 use super::fixture::{sha256_hex, tree, write_json};
+use super::gate_503_inst_keep::junction;
 use super::gate_external_e3::{
     ADD, APPLIES, Bench, EMULATOR, ENGINE, PHONE, UPDATE, at, registered, top, written,
 };
 use super::runner_declaration::{self, Declaration, Expanded, Folders, KnownHome};
 use super::runner_inspect::{DECLARATION_FILE, HOSTS_FOLDER};
-use super::runner_version::{file_version, image};
+use super::runner_version::{MAX_FILE_BYTES, file_version, image, reads};
 use crate::codes::InstallLocation;
 use actingcommand_contract::outcome::{FileState, Outcome};
 use actingcommand_runtime_config::ExternalRunners;
@@ -182,9 +193,32 @@ fn added(bench: &Bench) -> Value {
     done
 }
 
+/// The parameters of an `add` for the emulator's application of a program that is the engine's own file,
+/// told of the folder `data` alone, which the caller gives.
+fn of_its_own_folder(bench: &Bench) -> Value {
+    let mut document = second();
+    document["folders"] = json!({"overlay": {"from": "caller"}});
+    document["program"] = json!("engine:lib/One.bin");
+    document["files"] = json!([]);
+    document["args"] = json!(["--overlay={dir:overlay}"]);
+    json!({
+        "instance": EMULATOR,
+        "home": below(bench, "engine"),
+        "declaration": hosted(bench, "elsewhere", &document),
+        "dir": [format!("overlay={}", at(&bench.programs, "data"))],
+    })
+}
+
 /// The runners of the root's file, as a start reads them.
 fn runners(bench: &Bench) -> ExternalRunners {
     ExternalRunners::parse(&bench.section()).expect("a section a start reads")
+}
+
+/// The file that keeps the program of `runner` from starting now, and its state, as the Runtime checks
+/// it before a start.
+fn stopped_by(bench: &Bench, runner: &str) -> Option<(usize, FileState)> {
+    let refusal = runners(bench).recheck(runner).err()?;
+    Some((refusal.file_index()?, refusal.file_state()?))
 }
 
 /// The line of `external-runner inspect` with `params`: nothing is written, asked or run.
@@ -341,27 +375,30 @@ fn external_l2_a2_the_first_version_and_a_registration_of_before_are_as_they_wer
 #[test]
 fn external_l2_a3_a_program_of_its_own_folder_may_be_told_of_another() {
     let bench = bench();
-    let mut document = second();
-    document["folders"] = json!({"overlay": {"from": "caller"}});
-    document["program"] = json!("engine:lib/One.bin");
-    document["files"] = json!([]);
-    document["args"] = json!(["--overlay={dir:overlay}"]);
-    let declaration = hosted(&bench, "elsewhere", &document);
-    let data = at(&bench.programs, "data");
-    let mut params = json!({
-        "instance": EMULATOR,
-        "home": below(&bench, "engine"),
-        "declaration": declaration,
-    });
-    let line = refused(&bench, ADD, params.clone());
+    let whole = of_its_own_folder(&bench);
+    let mut alone = whole.clone();
+    alone
+        .as_object_mut()
+        .expect("an object")
+        .shift_remove("dir");
+    let line = refused(&bench, ADD, alone);
     assert_usage(&line, "--dir overlay", "required");
-    params["dir"] = json!([format!("overlay={data}")]);
-    let (done, exit) = bench.confirmed(ADD, &params);
+    let (done, exit) = bench.confirmed(ADD, &whole);
     assert_eq!(exit, 0, "{done}");
-    assert_eq!(done["program_sha256_written"], false, "{done}");
+    assert_eq!(done["program_sha256_written"], true, "{done}");
+    let program = at(&bench.programs, "engine/lib/One.bin");
     let entry = &bench.section()[ENGINE];
     assert_eq!(entry["home"], json!(at(&bench.programs, "engine")));
+    assert_eq!(entry["program"], json!(program));
+    assert_eq!(entry["sha256"], json!(digest(&program)));
+    let data = at(&bench.programs, "data");
     assert_eq!(entry["args"], json!([format!("--overlay={data}")]));
+
+    // What is started is what was looked at, in the folder that is updated freely too.
+    assert_eq!(stopped_by(&bench, ENGINE), None);
+    written(Path::new(&program), "a newer one");
+    let changed = Some((0, FileState::Sha256Mismatch));
+    assert_eq!(stopped_by(&bench, ENGINE), changed);
 }
 
 #[test]
@@ -408,6 +445,75 @@ fn external_l2_h1_a_folder_that_is_not_the_programs_is_refused() {
         bench.section()[ENGINE],
         composed(&bench, "engine", EMULATOR)
     );
+}
+
+#[test]
+fn external_l2_h2_the_folder_the_declaration_is_in_is_never_the_programs_own() {
+    let bench = bench();
+    // It calls that folder the program's own, known by the file `known_by`, and the engine one more
+    // folder its program is told of.
+    let calling = |known_by: &str| {
+        let mut document = second();
+        document["detect"] = json!([known_by]);
+        document["folders"] = json!({"lib": {"from": "caller"}});
+        document["program"] = json!(format!("engine:{known_by}"));
+        document["files"] = json!([]);
+        document["args"] = json!(["--lib={dir:lib}"]);
+        document
+    };
+    let engine = at(&bench.programs, "engine");
+    let added_by = |alias: &str, home: &str, declaration: &Path| {
+        json!({"instance": alias, "home": home, "declaration": declaration,
+            "dir": [format!("lib={engine}")]})
+    };
+    let of_the_host = |line: &Value, home: &str| {
+        assert_eq!(
+            top(line, "install_refusal"),
+            "runner_home_of_host",
+            "{line}"
+        );
+        assert_eq!(top(line, "path"), home, "{line}");
+        assert_eq!(top(line, "json_pointer"), "/home", "{line}");
+    };
+    // Two applications, each given a host of its own, and one engine.
+    for (alias, name) in [(EMULATOR, HOST), (PHONE, "runner-hosts/other")] {
+        let declaration = hosted(&bench, name, &calling("runner.exe"));
+        let home = at(&bench.programs, name);
+        let params = added_by(alias, &home, &declaration);
+        of_the_host(&refused(&bench, ADD, params.clone()), &home);
+        let (line, exit) = inspected(&bench, params);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(states(&line), ["recognised"], "{line}");
+        assert_eq!(line["registration"], Value::Null, "{line}");
+        of_the_host(&json!({"outcome": line["add_refused"]}), &home);
+    }
+
+    // However it is written.
+    let declaration = below(&bench, HOST).join(DECLARATION_FILE);
+    let host = at(&bench.programs, HOST);
+    let linked = below(&bench, "linked");
+    junction(&linked, Path::new(&host));
+    for home in [
+        host.to_uppercase(),
+        format!("{host}\\"),
+        host.replace('\\', "/"),
+        linked.display().to_string(),
+    ] {
+        let line = refused(&bench, ADD, added_by(PHONE, &home, &declaration));
+        of_the_host(&line, &host);
+    }
+    // A folder in it, and the one around it.
+    let jobs = format!("{HOST}/jobs");
+    for (name, known_by) in [
+        (jobs.as_str(), "one.txt"),
+        (HOSTS_FOLDER, "neutral/runner.exe"),
+    ] {
+        let declaration = hosted(&bench, HOST, &calling(known_by));
+        let home = at(&bench.programs, name);
+        let line = refused(&bench, ADD, added_by(PHONE, &home, &declaration));
+        of_the_host(&line, &home);
+    }
+    assert_eq!(bench.section(), json!({OLD: old(&bench)}));
 }
 
 #[test]
@@ -470,14 +576,62 @@ fn external_l2_u1_an_update_from_the_declaration_needs_no_other_folder() {
 }
 
 #[test]
+fn external_l2_u2_a_program_told_of_another_folder_goes_to_another_application_as_it_is() {
+    let bench = bench();
+    let whole = of_its_own_folder(&bench);
+    let (done, exit) = bench.confirmed(ADD, &whole);
+    assert_eq!(exit, 0, "{done}");
+    let mut entry = bench.section()[ENGINE].clone();
+    entry["instance"] = json!(PHONE);
+    let (done, exit) = bench.confirmed(UPDATE, &json!({"runner": ENGINE, "instance": PHONE}));
+    assert_eq!(exit, 0, "{done}");
+    assert_eq!(done["file_list"], "kept", "{done}");
+    assert_eq!(bench.section()[ENGINE], entry, "everything else as it was");
+
+    // The copy is one application's all the same.
+    let engine = at(&bench.programs, "engine");
+    let line = refused(&bench, ADD, whole);
+    assert_eq!(
+        top(&line, "install_refusal"),
+        "runner_home_in_use",
+        "{line}"
+    );
+    assert_eq!(top(&line, "path"), engine.as_str(), "{line}");
+    assert_eq!(top(&line, "alias"), PHONE, "{line}");
+
+    // Another folder is asked about, and so is an entry that is attached to none.
+    let next = engine_in(&bench, "engine-2");
+    let unrelated = |params: Value| {
+        let line = refused(&bench, UPDATE, params);
+        assert_eq!(
+            top(&line, "install_refusal"),
+            "runner_home_unrelated",
+            "{line}"
+        );
+        assert_eq!(top(&line, "path"), next.as_str(), "{line}");
+        assert_eq!(top(&line, "json_pointer"), "/args/0", "{line}");
+    };
+    unrelated(json!({"runner": ENGINE, "home": next}));
+    let mut by_hand = entry;
+    by_hand["kind"] = json!("engine_z");
+    by_hand["home"] = json!(next);
+    by_hand["program"] = json!(at(&bench.programs, "engine-2/lib/One.bin"));
+    by_hand
+        .as_object_mut()
+        .expect("an object")
+        .shift_remove("instance");
+    let mut config = bench.document();
+    config["external_runners"]["engine_z"] = by_hand;
+    write_json(&bench.config(), &config);
+    bench.start();
+    unrelated(json!({"runner": "engine_z", "instance": EMULATOR}));
+}
+
+#[test]
 fn external_l2_d1_the_programs_own_files_are_only_there_and_its_hosts_are_held() {
     let bench = bench();
     added(&bench);
-    // What keeps the program of `runner` from starting now, as the Runtime checks it before a start.
-    let stopped_by = |runner: &str| {
-        let refusal = runners(&bench).recheck(runner).err()?;
-        Some((refusal.file_index()?, refusal.file_state()?))
-    };
+    let stopped_by = |runner: &str| stopped_by(&bench, runner);
     let library = below(&bench, "engine/lib/One.bin");
     let job = below(&bench, HOST).join("jobs").join("one.txt");
     assert_eq!(stopped_by(ENGINE), None);
@@ -494,6 +648,74 @@ fn external_l2_d1_the_programs_own_files_are_only_there_and_its_hosts_are_held()
 
     written(&below(&bench, "engine-old/lib/One.bin"), "a newer one");
     assert_eq!(stopped_by(OLD), Some((1, FileState::Sha256Mismatch)));
+}
+
+#[test]
+fn external_l2_d2_the_hosts_files_are_held_whatever_the_declaration_says() {
+    let bench = bench();
+    written(&below(&bench, "data/theme.txt"), "a theme");
+    let host = at(&bench.programs, HOST);
+    let program = at(&bench.programs, &format!("{HOST}/runner.exe"));
+    let job = at(&bench.programs, &format!("{HOST}/jobs/one.txt"));
+    let held_job = json!({"path": job, "sha256": digest(&job)});
+    // Under a name of the caller's.
+    let mut document = second();
+    document["digests"] = json!("none");
+    document["folders"] = json!({"own": {"from": "caller"}, "overlay": {"from": "caller"}});
+    document["program"] = json!("own:runner.exe");
+    document["files"] = json!(["own:jobs/*.txt", "engine:lib/One.bin", "overlay:*.txt"]);
+    let data = at(&bench.programs, "data");
+    let params = json!({
+        "instance": EMULATOR,
+        "home": below(&bench, "engine"),
+        "declaration": hosted(&bench, HOST, &document),
+        "dir": [format!("own={host}"), format!("overlay={data}")],
+    });
+    let (done, exit) = bench.confirmed(ADD, &params);
+    assert_eq!(exit, 0, "{done}");
+    assert_eq!(done["program_sha256_written"], true, "{done}");
+    let entry = bench.section()[ENGINE].clone();
+    assert_eq!(entry["sha256"], json!(digest(&program)));
+    assert_eq!(
+        entry["files"],
+        json!([
+            held_job,
+            {"path": at(&bench.programs, "engine/lib/One.bin")},
+            {"path": at(&bench.programs, "data/theme.txt")},
+        ])
+    );
+
+    // Under the name of the program's own folder, which a link leads out of.
+    let engine = engine_in(&bench, "engine-2");
+    junction(&below(&bench, "engine-2/linked"), Path::new(&host));
+    document["folders"] = json!({});
+    document["program"] = json!("engine:linked/runner.exe");
+    document["files"] = json!(["engine:linked/jobs/*.txt", "engine:lib/One.bin"]);
+    document["args"] = json!(["{dir:engine}"]);
+    let params = json!({
+        "instance": PHONE,
+        "home": engine,
+        "declaration": hosted(&bench, HOST, &document),
+    });
+    let (done, exit) = bench.confirmed(ADD, &params);
+    assert_eq!(exit, 0, "{done}");
+    assert_eq!(done["program_sha256_written"], true, "{done}");
+    let linked = done["runner"].as_str().expect("its identifier");
+    let entry = bench.section()[linked].clone();
+    assert_eq!(entry["program"], json!(program));
+    assert_eq!(entry["sha256"], json!(digest(&program)));
+    let library = at(&bench.programs, "engine-2/lib/One.bin");
+    assert_eq!(entry["files"], json!([{"path": library}, held_job]));
+
+    // The host's program itself is one that may not be another now.
+    for runner in [ENGINE, linked] {
+        assert_eq!(stopped_by(&bench, runner), None, "{runner}");
+    }
+    written(Path::new(&program), "another host");
+    let changed = Some((0, FileState::Sha256Mismatch));
+    for runner in [ENGINE, linked] {
+        assert_eq!(stopped_by(&bench, runner), changed, "{runner}");
+    }
 }
 
 #[test]
@@ -774,6 +996,35 @@ fn external_l2_v2_a_version_resource_is_read_from_a_library_and_from_nothing_els
     let parts = version.split('.').collect::<Vec<_>>();
     assert_eq!(parts.len(), 4, "{version}");
     assert!(parts[0].parse::<u16>().is_ok_and(|major| major >= 6));
+}
+
+#[test]
+fn external_l2_v3_the_versions_file_is_read_once_and_a_larger_one_than_the_bound_is_not() {
+    let bench = bench();
+    let engine = engine_for_the_emulator(&bench);
+    let mut plan = engine.clone();
+    plan["plan"] = json!(true);
+    reads::take();
+    for (name, params) in [(INSPECT, engine.clone()), (ADD, plan)] {
+        let (line, exit) = bench.row(name, params);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["version"]["version"], "1.2.3", "{line}");
+        assert_eq!(reads::take(), 1, "{name}");
+    }
+
+    let about = below(&bench, "engine/about.json");
+    let large = fs::File::create(about).expect("the file");
+    large.set_len(MAX_FILE_BYTES + 1).expect("its size");
+    let (line, exit) = bench.row(INSPECT, engine);
+    assert_eq!(exit, 0, "{line}");
+    let version = &line["version"];
+    assert_eq!(version["read"], false, "{line}");
+    assert_eq!(version["version"], Value::Null, "{line}");
+    assert_eq!(version["in_range"], Value::Null, "{line}");
+    let cause = &version["cause"];
+    assert_eq!(cause["code"], "mcp_file_too_large", "{line}");
+    assert_eq!(cause["values"]["limit_bytes"], MAX_FILE_BYTES, "{line}");
+    assert_eq!(line["add_refused"], Value::Null, "{line}");
 }
 
 /// `document` written as the declaration of the bench's host and read for the engine's folder.

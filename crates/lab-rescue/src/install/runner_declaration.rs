@@ -38,14 +38,19 @@
 //! - `home` names the folder that is the program's own: the entry's `home`, which the caller gives by
 //!   `--home` (or `--dir <that name>`, the same folder), and [`Second::missing_in`] says whether
 //!   it is one: every file of `detect` is in it. A folder that is no such program is
-//!   `runner_not_recognised`, whatever row asks.
+//!   `runner_not_recognised`, whatever row asks. Fix round 1: the folder the declaration is in is the
+//!   host's, so a program's own folder that is that one, lies in it or holds it is
+//!   `runner_home_of_host`: attached by the folders of two hosts, two applications would be told of
+//!   one program.
 //! - `folders` names every other one: `caller`, given by `--dir`, which an `optional` one may be left
 //!   out of; or `declaration`, the folder the declaration itself is in, where its host is.
 //! - With an optional folder nobody gave, what names it goes: an item of `files` and of `exclude`,
 //!   `describe`, and an argument with the group it is written in (an item of `args` may be a list of
 //!   texts, which stay or go together).
 //! - The digests are of what is not in the program's own folder by its place: that folder is updated
-//!   freely, so its files are only registered to be there.
+//!   freely, so its files are only registered to be there. Fix round 1: `program`, and every file of
+//!   the folder the declaration is in, by its place or where a link leads, have theirs whatever the
+//!   declaration calls their folder and whatever `digests` says ([`Filed`]).
 //! - `versions` ([`Versions`]) and `adb_server`, which every one of the second version answers: whether
 //!   the program has a switch or a command that stops or restarts this computer's adb server, and how
 //!   its host keeps it from doing so. A person is shown the answer as it is written; no code reads it.
@@ -377,23 +382,26 @@ impl Declaration {
     /// Reads it against the folders `given` and, one of the second version, the program's own folder
     /// `home`. Refused `runner_file_unmatched` (`path` the place looked at, `json_pointer` the item that
     /// names it), `runner_files_too_many` (`count`, `limit_count`), `runner_declaration_invalid`, and one
-    /// of the second version `runner_not_recognised`.
+    /// of the second version `runner_not_recognised` and, fix round 1, `runner_home_of_host`.
     pub(crate) fn expand(&self, given: &Folders, home: KnownHome<'_>) -> Result<Expanded, Outcome> {
-        let (folders, home) = match &self.second {
+        let (folders, home, host) = match &self.second {
             None => {
                 let given = given.by_name.iter();
                 let folders = given.map(|(name, folder)| (name.clone(), Some(folder.clone())));
-                (folders.collect::<Held>(), None)
+                (folders.collect::<Held>(), None, None)
             }
             Some(second) => {
-                let home = self.home_of(second, given, home)?;
-                (self.folders_of(second, given, &home)?, Some(home))
+                let host = self.folder()?;
+                let home = self.home_of(second, given, home, &host)?;
+                let folders = self.folders_of(second, given, &home, &host)?;
+                (folders, Some(home), Some(host))
             }
         };
         Reading {
             declaration: self,
             folders: &folders,
             home: home.as_deref(),
+            host: host.as_deref(),
             used: RefCell::new(BTreeSet::new()),
             passed_over: RefCell::new(BTreeSet::new()),
             outside: RefCell::new(BTreeSet::new()),
@@ -404,11 +412,15 @@ impl Declaration {
     /// External runners L2: the program's own folder: the one the row was given, as `--home` or under
     /// the name the declaration has for it, which are one folder (`--home` `conflicting`); else the one
     /// the runner is registered with. One that is not the program's is refused ([`not_recognised`]).
+    /// Fix round 1: so is one that is `host`, the folder the declaration is in, lies in it or holds it
+    /// (`runner_home_of_host`: `path` that home, `json_pointer` the declaration's `home`), by the
+    /// comparison of two homes; both are resolved.
     fn home_of(
         &self,
         second: &Second,
         given: &Folders,
         known: KnownHome<'_>,
+        host: &Path,
     ) -> Result<PathBuf, Outcome> {
         let named = given.by_name.get(&second.home).map(PathBuf::as_path);
         let home = match (known.given, named) {
@@ -431,18 +443,31 @@ impl Declaration {
                 }
             },
         };
-        match second.missing_in(&home)? {
-            None => Ok(home),
-            Some(at) => {
-                Err(not_recognised(self.command, &home, 1).json_pointer(format!("/{DETECT}/{at}")))
-            }
+        if let Some(at) = second.missing_in(&home)? {
+            return Err(
+                not_recognised(self.command, &home, 1).json_pointer(format!("/{DETECT}/{at}"))
+            );
         }
+        if path_in_home(&home, host).is_some() || path_in_home(host, &home).is_some() {
+            return Err(
+                super::refusal(self.command, InstallRefusal::RunnerHomeOfHost)
+                    .path(files::plain(&home))
+                    .json_pointer(format!("/{HOME}")),
+            );
+        }
+        Ok(home)
     }
 
-    /// External runners L2: every folder of the declaration, `home` the program's own. One the caller
-    /// is to give and did not is refused by name (`required`), and so is one given that is not the
-    /// caller's to give (`unusable`).
-    fn folders_of(&self, second: &Second, given: &Folders, home: &Path) -> Result<Held, Outcome> {
+    /// External runners L2: every folder of the declaration, `home` the program's own and `host` the one
+    /// it is in. One the caller is to give and did not is refused by name (`required`), and so is one
+    /// given that is not the caller's to give (`unusable`).
+    fn folders_of(
+        &self,
+        second: &Second,
+        given: &Folders,
+        home: &Path,
+        host: &Path,
+    ) -> Result<Held, Outcome> {
         let of_the_caller = |name: &String| {
             *name == second.home
                 || matches!(second.folders.get(name), Some(FolderFrom::Caller { .. }))
@@ -453,7 +478,7 @@ impl Declaration {
         let mut folders = Held::from([(second.home.clone(), Some(home.to_path_buf()))]);
         for (name, from) in &second.folders {
             let folder = match (from, given.by_name.get(name)) {
-                (FolderFrom::Declaration, _) => Some(self.folder()?),
+                (FolderFrom::Declaration, _) => Some(host.to_path_buf()),
                 (FolderFrom::Caller { optional: false }, None) => {
                     return Err(folder_refused(name, ArgumentProblem::Required));
                 }
@@ -520,11 +545,16 @@ pub(crate) struct Expanded {
     pub(crate) outside: Vec<Value>,
 }
 
-/// A file an entry registers, resolved; `held` when its digest is the entry's too, which the digest of
-/// a file of the program's own folder never is (External runners L2).
+/// A file an entry registers, resolved.
 struct Filed {
     path: PathBuf,
+    /// Whether its digest is the entry's too when `digests` asks for them, which that of a file of the
+    /// program's own folder is not (External runners L2).
     held: bool,
+    /// Fix round 1 of L2: whether it is the host's, whose digest is the entry's whatever the declaration
+    /// says: a file of the folder a declaration of the second version is in, by its place or where a
+    /// link leads.
+    of_the_host: bool,
 }
 
 /// The files a declaration lists, and what is said of its items.
@@ -554,6 +584,8 @@ struct Reading<'a> {
     folders: &'a Held,
     /// External runners L2: the program's own folder, when the declaration says which that is.
     home: Option<&'a Path>,
+    /// Fix round 1 of L2: the folder a declaration of the second version is in, its host's.
+    host: Option<&'a Path>,
     used: RefCell<BTreeSet<String>>,
     passed_over: RefCell<BTreeSet<(String, &'static str)>>,
     /// The item, the place and the path of what leads out of its folder.
@@ -570,6 +602,19 @@ impl<'a> Reading<'a> {
     fn own(&self, folder: &str) -> bool {
         let second = self.declaration.second.as_ref();
         second.is_some_and(|second| second.home == folder)
+    }
+
+    /// The file found at `found` below the folder named `folder`, resolved at `path`.
+    fn filed(&self, folder: &str, found: &Path, path: PathBuf) -> Filed {
+        let in_the_hosts = |at: &Path| {
+            self.host
+                .is_some_and(|host| path_in_home(at, host).is_some())
+        };
+        Filed {
+            held: !self.own(folder),
+            of_the_host: in_the_hosts(found) || in_the_hosts(&path),
+            path,
+        }
     }
 
     /// The one folder's name, when a declaration of the first version was given one alone.
@@ -623,19 +668,21 @@ impl<'a> Reading<'a> {
 
         let mut entry = Map::new();
         let mut bytes = 0_u64;
-        let mut measured = |file: &Filed| -> Result<Option<String>, Outcome> {
-            let (sha256, size) = measure(&file.path, digests && file.held)?;
+        let mut measured = |file: &Filed, always: bool| -> Result<Option<String>, Outcome> {
+            let held = always || file.of_the_host || (digests && file.held);
+            let (sha256, size) = measure(&file.path, held)?;
             bytes += size;
             Ok(sha256)
         };
         entry.insert(PROGRAM.to_owned(), json!(files::plain(&program.path)));
-        if let Some(sha256) = measured(&program)? {
+        // Fix round 1 of L2: what is started is what a person looked at, whichever folder it is in.
+        if let Some(sha256) = measured(&program, self.declaration.second.is_some())? {
             entry.insert("sha256".to_owned(), Value::String(sha256));
         }
         let mut rows = Vec::with_capacity(listed.files.len());
         for file in &listed.files {
             let mut row = json!({"path": files::plain(&file.path)});
-            if let Some(sha256) = measured(file)? {
+            if let Some(sha256) = measured(file, false)? {
                 row["sha256"] = Value::String(sha256);
             }
             rows.push(row);
@@ -822,10 +869,7 @@ impl<'a> Reading<'a> {
             Some(found) => {
                 let path = resolved(&found.path)?;
                 self.note_outside(pointer, &place, &found.relative, &path);
-                Ok(Some(Filed {
-                    path,
-                    held: !self.own(&place.folder),
-                }))
+                Ok(Some(self.filed(&place.folder, &found.path, path)))
             }
             None => Err(self.unmatched(pointer, &place)),
         }
@@ -877,17 +921,19 @@ impl<'a> Reading<'a> {
         let mut seen = BTreeMap::from([(identity(program), None)]);
         let mut listed = Vec::<Filed>::new();
         for (at, file) in matched {
-            let path = resolved(&file.path)?;
             let (pointer, place) = &places[at];
-            let held = !self.own(&place.folder);
-            match seen.get(&identity(&path)) {
+            let filed = self.filed(&place.folder, &file.path, resolved(&file.path)?);
+            match seen.get(&identity(&filed.path)) {
                 Some(None) => {}
                 // A file of the program's own folder that is one of another folder too is held.
-                Some(Some(at)) => listed[*at].held |= held,
+                Some(Some(at)) => {
+                    listed[*at].held |= filed.held;
+                    listed[*at].of_the_host |= filed.of_the_host;
+                }
                 None => {
-                    seen.insert(identity(&path), Some(listed.len()));
-                    self.note_outside(pointer, place, &file.relative, &path);
-                    listed.push(Filed { path, held });
+                    seen.insert(identity(&filed.path), Some(listed.len()));
+                    self.note_outside(pointer, place, &file.relative, &filed.path);
+                    listed.push(filed);
                 }
             }
         }

@@ -632,7 +632,8 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
             ) {
                 return Err(external_runner::not_registered(command, path, runner));
             }
-            let new = declared(asked, &declaration, source, of_the_asked)?;
+            let said = |home: &Path| runner_inspect::said_of(&declaration, source, home);
+            let new = declared(asked, &declaration, said, of_the_asked)?;
             (Some(declaration.id), Some(new))
         }
         None => (None, None),
@@ -734,15 +735,17 @@ pub(crate) struct Registration {
     pub(crate) refused: Option<Outcome>,
 }
 
-/// External runners L2: the registration of `asked`, an `add` that only looks, from `declaration`, found
-/// as `source` says, beside `runners`. Refused as the declaration's reading refuses it.
+/// External runners L2: the registration of `asked`, an `add` that only looks, from `declaration` beside
+/// `runners`; fix round 1: `said` is what the look said of the program already
+/// ([`runner_inspect::said_of`]), so that its version is read once. Refused as the declaration's reading
+/// refuses it.
 pub(crate) fn registration(
     asked: &Asked,
     declaration: &Declaration,
-    source: Source,
+    said: &Map<String, Value>,
     runners: &ExternalRunners,
 ) -> Result<Registration, Outcome> {
-    let new = declared(asked, declaration, source, None)?;
+    let new = declared(asked, declaration, |_| said.clone(), None)?;
     let kind = asked.kind_of(&declaration.id);
     let runner = free_id(&kind, runners);
     let new = asked.entry_left(&kind, Some(new), None, None)?;
@@ -936,14 +939,17 @@ fn refuse_left_named(
 /// not have, since two programs may be told of one folder that is nobody's `home`: an attached entry
 /// whose program lies in its folder and whose arguments name another and never this one is
 /// `runner_home_unrelated` too (`json_pointer` the first such argument). External runners L2: not one
-/// whose declaration says that folder is the program's own: what else it is told of is no program.
+/// whose declaration says that folder is the program's own: what else it is told of is no program. Fix
+/// round 1 of L2: nor one attached already and kept without a declaration, its folder and its arguments
+/// as they are registered: which folder is the program's own was answered when it was attached, and an
+/// update to another application makes no second entry of it.
 fn refuse_taken(
     command: InstallLocation,
     runner: &str,
     new: &NewEntry,
     runners: &ExternalRunners,
 ) -> Result<(), Outcome> {
-    let (entry, said) = (&new.entry, new.home.is_some());
+    let (entry, said, kept) = (&new.entry, new.home.is_some(), new.file_list == KEPT);
     // Everything else of the entry was read before: a declaration's by its own reading, a registered
     // one's with the file.
     let unrelated = || {
@@ -978,9 +984,17 @@ fn refuse_taken(
             .alias(alias.clone())
             .external_runner(other.id.clone()));
     }
+    let answered = kept
+        && runners.get(runner).is_some_and(|had| {
+            let homes = had.home.as_deref().zip(new.home.as_deref());
+            had.instance.is_some()
+                && had.args == new.args
+                && homes.is_some_and(|(had, now)| same_folder(had, now))
+        });
     // An argument that names the folder in another spelling names no other one.
     let told_home = |argument: &String| argument.contains(HOME_PLACEHOLDER);
     if !said
+        && !answered
         && new.instance.is_some()
         && let Some(home) = &new.home
         && !new.args.iter().any(told_home)
@@ -994,13 +1008,14 @@ fn refuse_taken(
     Ok(())
 }
 
-/// The entry `declaration`, found as `source` says, registers for `asked`, whose runner is `registered`
-/// when it changes one. A declaration of the first version names its folders by `--dir` alone
+/// The entry `declaration` registers for `asked`, whose runner is `registered` when it changes one;
+/// `said` answers what one of the second version says of the program in the folder it is given
+/// ([`runner_inspect::said_of`]). A declaration of the first version names its folders by `--dir` alone
 /// (`required`).
 fn declared(
     asked: &Asked,
     declaration: &Declaration,
-    source: Source,
+    said: impl FnOnce(&Path) -> Map<String, Value>,
     registered: Option<&ExternalRunner>,
 ) -> Result<NewEntry, Outcome> {
     if declaration.second.is_none() && asked.folders.is_empty() {
@@ -1028,7 +1043,7 @@ fn declared(
     }
     // External runners L2: what a declaration of the second version says of the program.
     if let Some(home) = &expanded.home {
-        told.extend(runner_inspect::said_of(declaration, source, home));
+        told.extend(said(home));
         told.insert(
             "folders".to_owned(),
             declaration.folder_rows(&asked.folders)?,

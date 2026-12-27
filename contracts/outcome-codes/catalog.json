@@ -10651,6 +10651,9 @@
         },
         "runner_kind_ambiguous": {
           "description": "More than one declaration (count) knows the program in the folder given (path), and none was named, so nothing says which host is to run it (contracts/install-cli.md, \"Knowing a program by its folder\"): two kinds that ask for the same files, or one kind's host there twice. Asked by external-runner inspect, whose declarations names each, and by external-runner add. Result: nothing written, and nothing guessed. Operation: name the one meant (--declaration). (External runners L2, since 0.12.195)"
+        },
+        "runner_home_of_host": {
+          "description": "The folder a declaration of the second version takes for the program's own (path) is the folder the declaration itself is in, which is its host's, or one of the two lies in the other, however each is written or linked (contracts/external-runner-declaration.md, \"The second version\"); json_pointer is the declaration's home. One copy of a program is compared by that folder, so by its host's folder one program could be given to two applications, each by a host of its own, and the host's files would be taken for files that are updated freely. Answered by external-runner add and external-runner update, and by external-runner inspect as its add_refused. Result: nothing written. Operation: give the program's own folder; keep the host and its declaration in a folder beside it, never in it or around it; and correct a declaration whose home names its host's folder. (External runners L2 fix round 1, since 0.12.195)"
         }
       }
     },

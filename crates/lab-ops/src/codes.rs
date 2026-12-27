@@ -821,6 +821,11 @@ actingcommand_contract::outcome_vocabulary! {
         // there), and more than one does (`count`). A declaration that does not read is a related link.
         RunnerNotRecognised => "runner_not_recognised",
         RunnerKindAmbiguous => "runner_kind_ambiguous",
+        // External runners L2 fix round 1 (since 0.12.195), of the same three rows and before anything
+        // is written: the folder a declaration of the second version takes for the program's own
+        // (`path`) is the one the declaration is in, its host's, lies in it or holds it (`json_pointer`
+        // the declaration's `home`).
+        RunnerHomeOfHost => "runner_home_of_host",
     }
 }
 

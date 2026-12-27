@@ -2706,7 +2706,9 @@ The rescue face:
   - **`registration`**: what `external-runner add --plan` of the same words answers of the entry, `null`
     when none can be composed. With `--instance` its `entry_sha256` is what the `add`'s `--expect` takes.
     **`add_refused`** is the outcome that `add` would be refused with over the entry, or `null`; the
-    root's Runtime and check-config judge only the `add`.
+    root's Runtime and check-config judge only the `add`. Without `--instance` a `null` does not say
+    that an `add` would pass: which application has a runner of the kind already, and whether another
+    runner has a folder the arguments name, is judged only with the application. Ask again with it.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
@@ -2729,7 +2731,9 @@ The rescue face:
       declaration goes on naming its folders by `--dir`. A `--home` the program does not lie in and no
       argument names is `runner_home_unrelated` (`path`, `external_runner`); so is one the program
       lies in that no argument names while one names another folder (`json_pointer` that argument): the
-      program registered is a host of its own then, and what it loads is in the other folder.
+      program registered is a host of its own then, and what it loads is in the other folder. An `update`
+      without a declaration that leaves an attached runner its folder and its arguments is not asked it
+      again.
     - **One copy, one application.** An entry that would be a copy another runner has already is
       `runner_home_in_use`: `path` the folder in use, `external_runner` that runner, `alias` the
       application it is attached to (left out for one attached to none). Folders are compared as a
@@ -2768,10 +2772,14 @@ The rescue face:
     `add` takes the one declaration that knows the program in `--home`, looked for and refused as
     `external-runner inspect` does; an `update` looks for none, and without one keeps the entry's files as
     before. A declaration of the second version says which folder is the program's own, so a `--home` that
-    is not is `runner_not_recognised`, and two applications are never given one engine by two wrong
-    folders; one of the first version still needs its `--dir`. An `update` from one of the second needs
-    neither: the folder the runner has is taken. Their answers have `declaration`, `version`,
-    `adb_server` and `folders` too, and no digest is written for the program's own files.
+    is not is `runner_not_recognised`, one that is the declaration's own, in it or around it
+    `runner_home_of_host`, and two applications are never given one engine by two wrong folders; one of
+    the first version still needs its `--dir`. An `update` from one of the second needs neither: the
+    folder the runner has is taken. Their answers have `declaration`, `version`, `adb_server` and
+    `folders` too, and no digest is written for the program's own files but `program`. So an `update
+    --home` without the declaration cannot tell whether the folder is that program's: of a file without
+    a digest it asks only that one is at its place there. Give the declaration with it, which knows the
+    program by its `detect`.
   - **The entry.** `add` composes it from the declaration and its folders and registers it by `--id`,
     where one that is registered already is `runner_exists`, or without it by its kind, or by
     `<kind>_<n>` with the first free number from 2 on, which the answer's `runner` says. `update`
@@ -4009,7 +4017,9 @@ the fragment registers, names the command.
 - **External runners L2** (since 0.12.195; "Knowing a program by its folder"): the location
   `install_external_runner_inspect`; `install_refusal` `runner_not_recognised` (`path`, `count`,
   `json_pointer`) and `runner_kind_ambiguous` (`path`, `count`), of `external-runner inspect` and `add`,
-  the first of `update` too; no code or key is new.
+  the first of `update` too, and `runner_home_of_host` (`path`, `json_pointer`) of `add` and `update`,
+  which an `inspect` shows as `add_refused`; a version's file that is too large is the existing
+  `mcp_file_too_large` (`path`, `limit_bytes`) as the `cause` of `version`; no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

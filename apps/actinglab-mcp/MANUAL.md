@@ -1161,7 +1161,8 @@ naming this file.
   application that have this copy: ask for a copy in another folder. `runner_not_recognised` and
   `runner_kind_ambiguous` are answers, not faults to work round: ask the person for the program's own
   folder, or which of `declarations` is meant. With `instance`, `registration.entry_sha256` is the
-  `expect` of the `ac_external_runner_add` with the same words, once the person agreed.
+  `expect` of the `ac_external_runner_add` with the same words, once the person agreed. Without it
+  `add_refused` `null` does not say that the add would pass: look again with `instance` first.
 - **Changing one external runner** (External runners E3, 0.12.191; on Windows;
   `contracts/install-cli.md`, "Changing one external runner";
   `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its

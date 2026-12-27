@@ -7,7 +7,8 @@
 //!   or number that JSON pointer leads to in it, without one the file version of its version resource
 //!   ([`file_version`]), which a program or a library of this system may carry. Nothing is run. A
 //!   declaration that names no `file`, and a file that says no version, is a version that was not read
-//!   (`read` `false`), never a guess.
+//!   (`read` `false`), never a guess. Fix round 1: so is one in a file of more than [`MAX_FILE_BYTES`],
+//!   which is not read whole, that failure its `cause`; and an answer reads the file once.
 //! - **The range**: `min` and `max`, one of them at least, each numbers parted by `.`, both included.
 //!   A bound is compared on the numbers it writes: `max` `2.4` takes every 2.4. Of a version the
 //!   numbers it begins with count, after a `v`: `v2.4.1-beta.2` is 2, 4, 1. One that begins with none is
@@ -18,9 +19,14 @@ use super::external_runner::text_at;
 use super::files;
 use crate::cli_line;
 use actingcommand_contract::outcome::{Detail, Outcome};
+use actingcommand_lab_ops::overview::read_bounded;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::path::Path;
+
+/// Fix round 1: the largest file a version is read from: a library's resources lie behind its code, so
+/// most of it is read for them.
+pub(crate) const MAX_FILE_BYTES: u64 = 64 * 1_024 * 1_024;
 
 /// The members of `versions`.
 const FILE: &str = "file";
@@ -162,12 +168,18 @@ impl Versions {
         row
     }
 
-    /// The version the file at `path` says; `None` when it reads and says none.
+    /// The version the file at `path` says; `None` when it reads and says none. One of more than
+    /// [`MAX_FILE_BYTES`] is `mcp_file_too_large` (`path`, `limit_bytes`).
     fn read(&self, path: &Path) -> Result<Option<String>, Outcome> {
-        match &self.pointer {
-            Some(pointer) => Ok(text_at(&files::read_json(path)?, pointer)),
-            None => Ok(file_version(&files::read_all(path)?)),
-        }
+        #[cfg(test)]
+        reads::note();
+        let bytes = read_bounded(path, MAX_FILE_BYTES)?;
+        let Some(pointer) = &self.pointer else {
+            return Ok(file_version(&bytes));
+        };
+        let document = serde_json::from_slice::<Value>(files::without_bom(&bytes))
+            .map_err(|error| files::json_failure(&error).path(path))?;
+        Ok(text_at(&document, pointer))
     }
 
     /// Whether the version whose numbers are `version` is in the range.
@@ -266,6 +278,27 @@ pub(crate) fn file_version(image: &[u8]) -> Option<String> {
         .iter()
         .any(|part| *part != 0)
         .then(|| parts.map(|part| part.to_string()).join("."))
+}
+
+/// Test builds only: how many files this thread read for a version, which the gate that pins one read of
+/// an answer reads.
+#[cfg(test)]
+pub(crate) mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// One more file read.
+    pub(crate) fn note() {
+        COUNT.set(COUNT.get() + 1);
+    }
+
+    /// How many were read since the last call.
+    pub(crate) fn take() -> usize {
+        COUNT.take()
+    }
 }
 
 #[cfg(test)]
