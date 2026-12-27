@@ -4676,3 +4676,12 @@ test = "actingcommand-device::lib::adb_server::tests::the_port_is_adbs_variable_
 ruling = "The adb gate, S0 (the coordinator's brief of 12-27 on the adb gate; contracts/runtime-config.md, \"The adb_gate section\": the port is the configuration's and never read from this process's environment)"
 reason = "The behaviour is gone: the port no longer comes from ANDROID_ADB_SERVER_PORT of the Runtime's process, which an external program could inherit, but from adb_gate.server_port."
 covered_by = "actingcommand-runtime-config::lib::adb_gate::tests::the_port_is_adbs_own_unless_the_file_names_another and actingcommand-runtime-config::lib::adb_gate::tests::a_value_that_is_no_port_is_refused_naming_its_key, in the host.toml row of the adb gate, S0; that a variable of the process changes nothing is actingcommand-adb-guard::runtime_adb::every_adb_child_of_the_runtime_is_given_the_configured_port_and_the_switch, in the apps.toml row of the adb gate, S0."
+
+# Workflow #513, a bound handset's entry changed without a restart (0.12.195): apps.toml, the row of
+# Workflow #513 B1-H1 on the daemon's reader.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_change_and_removal_stay_unsupported"
+ruling = "The coordinator's ruling of 12-27 on Workflow #513, in place of his ruling 40 of 12-05 for a handset's change (contracts/runtime-interface.md, \"A change of an entry\")"
+reason = "Renamed: a bound handset's entry is changed while the Runtime runs since 0.12.195, so the half of the test that pinned its refusal is gone; the half that pins the removal's refusal stays."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_removal_stays_unsupported, in the same row: the removal; what of a handset's entry still takes the restart is hot3_b and hot3_c of the same module, in the apps.toml row of Workflow #513, a bound handset's entry."

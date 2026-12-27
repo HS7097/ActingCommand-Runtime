@@ -215,8 +215,9 @@ fn configured(path: &Path) -> BTreeMap<String, PathBuf> {
     BTreeMap::from([(ALIAS.to_owned(), path.to_path_buf())])
 }
 
-// Writes the package as a source package directory `<parent>/<name>`.
-fn package_directory(parent: &Path, name: &str) -> PathBuf {
+// Writes the package as a source package directory `<parent>/<name>` (shared with
+// `gate_513_b1_1a`).
+pub(super) fn package_directory(parent: &Path, name: &str) -> PathBuf {
     let directory = parent.join(name);
     exec_i6::write_pack(
         &directory,
