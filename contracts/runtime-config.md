@@ -1136,7 +1136,13 @@ link change, restore or timer. The values are starting points the real-device ch
   nobody knows whether it left, and one of the run's display map or task geometry
   (`display_map_unresolved`, `display_map_stale`, a mapped input outside its box, the
   `contained_task_geometry_*` codes), whose frame the device delivered; a read of the display's
-  geometry that failed, or found the frame's producer gone, is the device's.
+  geometry that failed, or found the frame's producer gone, is the device's. What that costs while
+  the handset is `unwatched`: the failure is handled as any instance's, not as a link that is
+  waited for. A scheduled run whose input failed fatally isolates its instance and, where its
+  package is no `linear_steps` one, pauses that pair of tasks; one whose capture failed starts a
+  ladder, which the link's guard stops at once; a direct run isolates nothing. The other
+  applications of the handset are not touched. Either way a person's self-check of the handset is
+  what brings it back, as before, when the watch failed.
 - A handset back at `device` for `settle_ms` gets its preparation on a self-check claim; a failed
   one is tried again after each wait of `restore_retry_ms`, and when they are used up the Runtime
   waits for the next link change or a person's self-check.
