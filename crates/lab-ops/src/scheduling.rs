@@ -427,7 +427,7 @@ pub fn instance_scheduling_paused(
 }
 
 /// The pause the status `status` shows on the instance `alias`, if any.
-fn instance_pause<'a>(
+pub(crate) fn instance_pause<'a>(
     status: &'a RuntimeControlPlaneStatus,
     alias: &str,
 ) -> Option<&'a InstancePauseState> {

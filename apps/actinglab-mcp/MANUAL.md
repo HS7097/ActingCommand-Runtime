@@ -333,14 +333,20 @@ naming this file.
 - Any hold with a deadline on a member refuses the whole takeover
   (`scheduling_pause_held_until_deadline`, its `pause_reason`, `due_at_unix_ms` and `alias`),
   your own takeover still running too: its `pause_reason` is then your own takeover id. There is no
-  renewal: to hold longer, hand back and take over again.
+  renewal: to hold longer, hand back and take over again; a realtime battle runs on for a moment
+  between the two. One pause with a deadline is no party's hold: `takeover.running_out`, under
+  which a battle handed back runs out. `ac_takeover` takes its place (`replaced` in the member's
+  row), and the Runtime then looks at that battle no longer: it is yours to finish.
 - The deadline does not wait for a member's drain: a member with work in flight is held only once
   it ended, and a later member then gets the same, nearer deadline. If that is less than a minute
   ahead, the Runtime refuses the later member's hold (`invalid_scheduling_pause_expiry`, though your
   `minutes` were within 2 to 240) and the whole call is undone. Give `minutes` well beyond your
   play, never the least.
 - A member that could not be held undoes the call; the failure names the takeover id, `released`
-  and `kept` (a kept hold still ends at the deadline, or hand it back with that id).
+  and `kept` (a kept hold still ends at the deadline, or hand it back with that id; one with
+  `replaced` was kept on purpose, for the battle of an earlier takeover may still run there).
+  `running_out` names the applications `takeover.running_out` still holds: they were not taken
+  over (`note`), and there is nothing of them to hand back. Take them over again in a moment.
 - `ac_handback` (`instance`, `takeover` required) resumes only the pauses of that takeover id; a
   member whose takeover already ended (its deadline, a person's pause in its place, another
   takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
@@ -351,7 +357,27 @@ naming this file.
   once: a battle the Runtime sees running is paused, and the answer's `realtime.judgement` says
   what it saw and pressed. A judgement that fell short still leaves the takeover realtime, with
   `warnings` holding `realtime_not_pressed` or `realtime_unconfirmed`: the game may still run, so
-  look before you think long. Neither the hand-back nor the deadline resumes the game.
+  look before you think long.
+- Handing a realtime takeover back (since 0.12.197). With the battle still on, paused or running,
+  `ac_handback` has the Runtime resume it and releases nothing: each member's `release` is
+  `running_out`, and `run_out` names the Runtime's own pause `takeover.running_out`, under which the
+  application counts as being operated: `expires_at_unix_ms` its deadline, `watched` whether the
+  Runtime looks at the battle until then and ends the pause once it is over (absent: not known).
+  You have nothing left to release. `warnings` are the Runtime's own words
+  (`realtime_hand_over_unresumed`: the game may still sit in its pause menu, the Runtime tries
+  again by itself). With no battle on the holds are released as under a normal takeover. The
+  Runtime judges that by one frame, so hand back from the battle or its pause menu, not from a
+  page in between.
+  - It takes up to 45 s. A device held by other work (`lease_busy`: the Runtime doing the
+    takeover's deadline itself, say) is asked again for up to 45 s more, so give it about a
+    minute and a half: past the call budget it answers a handle, as every call does. Still
+    held then, it fails `lease_busy` and releases nothing: hand back again in a moment, or
+    leave it, and the Runtime hands the battle over at the deadline.
+  - A failure releases nothing and keeps the takeover: `note` says why and what follows, `next`
+    the ways on as command words (`takeover_mode_normal` is `ac_takeover_mode`, and so on). With
+    `result_unknown` read `ac_status` first: a `pause_reason` of `takeover.running_out` means it was
+    handed over.
+  - To leave the game paused instead, switch to `normal` with `ac_takeover_mode` and hand back.
 - Under a realtime takeover every press answers the screen after the pause (Realtime S5):
   `ac_tap`, `ac_swipe`, `ac_long_tap`, `ac_key` (every key) and `ac_do` with `capture` are
   followed by the Runtime's judgement, which pauses a running battle, and answer `realtime` and

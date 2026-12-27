@@ -51,7 +51,9 @@ use super::runtime::{
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
-use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
+use actingcommand_contract::{
+    MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+};
 use actingcommand_lab_ops::takeover::TakeoverId;
 use actingcommand_runtime_config::idle::NEVER_CLOSING_TOKENS;
 use serde::{Deserialize, Serialize};
@@ -273,6 +275,35 @@ pub(crate) fn takeovers_of(value: &Value) -> BTreeMap<String, TakeoverId> {
 /// same judgement as [`takeovers_of`]; `None` for any other pause.
 pub(crate) fn takeover_of(pause: &PauseSeen) -> Option<TakeoverId> {
     TakeoverId::of_hold(&pause.reason, pause.expires_at_unix_ms)
+}
+
+/// Since 0.12.197: the Runtime's own pauses under which a battle handed back runs out
+/// ([`TAKEOVER_RUNNING_OUT_PAUSE_REASON`]) among the instance pauses S0 recorded, by alias, each
+/// with its deadline. A pause of that reason S0 holds without a deadline (which the Runtime never
+/// sets, so another party's) is none.
+pub(crate) fn run_outs_of(value: &Value) -> BTreeMap<String, u64> {
+    value
+        .get("instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            row.get("reason").and_then(Value::as_str) == Some(TAKEOVER_RUNNING_OUT_PAUSE_REASON)
+        })
+        .filter_map(|row| {
+            Some((
+                row.get("alias")?.as_str()?.to_owned(),
+                row.get("expires_at_unix_ms")?.as_u64()?,
+            ))
+        })
+        .collect()
+}
+
+/// Since 0.12.197: whether `pause`, as a status read shows it, is the Runtime's own under which a
+/// battle handed back runs out, by the same judgement as [`run_outs_of`]: that reason, with a
+/// deadline.
+pub(crate) fn runs_out(pause: &PauseSeen) -> bool {
+    pause.reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON && pause.expires_at_unix_ms.is_some()
 }
 
 /// What the hold defers, recorded before its first pause: per instance it takes, its queued

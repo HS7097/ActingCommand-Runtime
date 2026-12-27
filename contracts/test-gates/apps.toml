@@ -3910,6 +3910,27 @@ tests = [
 ]
 incident = ["DECOUPLE B-1"]
 
+# A battle that runs out and a deploy (since 0.12.197; the coordinator's ruling of 12-28; contracts/install-cli.md, "The post-start checks (INST-2)", the row pauses, "A battle that runs out"), on the rescue module's fake Runtime: the Runtime's own pause takeover.running_out that the close's S0 records with its deadline and the new Runtime shows no more, its deadline come while no Runtime ran or the battle seen over once the new one was ready, leaves the deploy done, one start, the row pauses passed and naming it in run_outs_gone (alias, expires_at_unix_ms, expired true and false); one still there passes on equal pauses and is not named; a person's pause and one of that reason without a deadline gone beside it fail the row as before (deploy_rolled_back, failed_checks pauses, the previous build started again), the one that ran out named and expected no more; a takeover's hold in its place is a new takeover's, the deploy done; a person's pause in its place is one more than expected and fails the row. A person's pause gone alone stays the gate of DECOUPLE B-1 above
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_battle_that_ran_out_during_a_deploy_does_not_roll_it_back",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_battle_still_running_out_at_a_deploys_checks_is_expected_and_not_noted",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_another_pause_gone_beside_a_battle_that_ran_out_still_rolls_a_deploy_back",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_takeover_in_the_place_of_a_battle_that_ran_out_does_not_roll_a_deploy_back",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_persons_pause_in_the_place_of_a_battle_that_ran_out_still_rolls_a_deploy_back",
+]
+incident = ["Realtime hand-over"]
+
+# A takeover handed back during a deploy with its battle still on (since 0.12.197; the coordinator's second ruling of 12-28; contracts/install-cli.md, "The post-start checks (INST-2)", the row pauses, "A battle that runs out"), on the rescue module's fake Runtime: where the close's S0 records a takeover's hold and the new Runtime shows takeover.running_out with a deadline, on both instances of the device, the deploy is done, one start, the row pauses passed and naming both holds in takeovers_handed_over (alias, reason, expires_at_unix_ms), and a takeover's hold beside them that shows no pause at all is named in takeovers_gone by the rule of DECOUPLE B-1 as before; that pause in the place of a person's, and one of its reason without a deadline in the place of a takeover's hold, fail the row, which names neither, and the deploy ends deploy_rolled_back
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_takeover_handed_over_with_its_battle_on_does_not_roll_a_deploy_back",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_battle_running_out_in_a_persons_pauses_place_still_rolls_a_deploy_back",
+]
+incident = ["Realtime hand-over"]
+
 # #517 BRIEF (the coordinator's work order of 12-16; contracts/contained-page-observation.md, "The brief"; contracts/lab-operations.json, the row observe, its parameter brief): observe --capture --brief answers {instance, page, matched, frame, tap, gone, text, omitted, truncated, projection, warnings}, the whole line actinglab prints for it, its outcome included, at most 2048 bytes (MIN_PROJECTION_HARD_LIMIT_BYTES; the coordinator's ruling of 12-16, point 1): a printed line exactly at its bound is whole (its members alone shorter), one byte more cuts the last text (omitted.text 1, truncated true, every identity member kept); cuts take text from its end, then gone, then tap, the fewest that fit; a name over 40 bytes is cut at a character boundary (a three-byte character included) and a redacted value is [field, null]; every tap rectangle is in the device's pixels, on a display of the base's size as it is, on a pure scale of 3/2 and on a translation's scale frame (1281x720 on 1334x750; 1560x720 on itself), rounded outward as the display adapter rounds a projection box, each value worked out by hand; brief with fields, verbose (the verb's or the global), pretty, with_frame, preview or record is validation_failed (argument_problem conflicting), with a saved scene refused by the path's read list, and none of those is a conflict without brief; a pin not released is the warning observe_frame_pin_kept of a line that stands, each pin known sent once; through a sealed Runtime host the three frames one request took each have their Lab pin found in the request's records and released (three pins recorded, three released), and a frame of another request is named as having no pin of it; and (point 2 of the ruling) a real observe --capture --brief (ObserveContainedPage) through a Runtime host over the DA-2b-C1b fixture's fake instance answers the entry page with no warning and releases as many Lab pins as its one session recorded.
 [[gate]]
 coverage = "Y"
@@ -4396,3 +4417,28 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_frames_answer::frames_a3_a_file_that_cannot_be_written_refuses_no_frames",
 ]
 incident = ["two frames taken and stored, their answer refused output_budget_exceeded"]
+
+# The hand-back of a realtime takeover (since 0.12.197; the owner's direction that an application handed back while its battle still runs is resumed and marked as being operated; the coordinator's rulings of 12-28 on it; contracts/lab-two-entries.md section 9.3, "Taking an application over"): on the runtime client's scripted Runtime, from a made-up install root whose manifest declares runtime-client 44, handback sends the application declared realtime, after one status read and the one read of the facts, one hand_over under the takeover id: with the battle resumed or running every member the Runtime's pause holds answers running_out beside run_out as the Runtime gave it, nothing released (a); with no battle on, or answered normal, every hold is released by the owner epoch and the revision the status shows (b); the application declared realtime is asked, alone, before any hold of the device is released, the one named being another (c); the Runtime's three warnings come with their causes, watched false too (d); a failure without an answer and a connection that ended before the receipt are read from the application's pause on a connection of its own: takeover.running_out is handed over, run_out without watched and the failure a warning, nothing sent again (e), the takeover's hold fails the row, every hold kept, note and next saying the way on (f); refused package_changed, next declares it realtime again or switches it to normal, and hands back (g); a takeover without a realtime application sends the requests it always sent and answers byte for byte as before, from a Runtime of 34 too (h); a Runtime of 43 is not asked, and an unread status after a failure is result_unknown (i); an application whose place a person's pause took is already_gone, the refusal a warning, the other released (j); takeover of a device under takeover.running_out holds each member, normal and realtime, its row naming the pause replaced (k), and undone keeps that hold (l); a hand-over refused lease_busy is asked again after a wait of one to two seconds and one status read, and answers as one never refused (n); not again once that read shows takeover.running_out, handed over, or no pause, already_gone, the refusal a warning (o); refused so for 45 seconds of a clock that moves only when the row waits, the row fails lease_busy, every hold kept, note saying to hand back again in a moment or leave it to the deadline (p); realtime_hold_missing with the application under takeover.running_out is handed over, and a hand-back begun after that sends no hand-over (q); a takeover whose hold did not get its member quiet, the Runtime having put takeover.running_out back, fails naming in running_out every application that pause holds, note saying it was not taken over, and in kept the ones already held (r); ac_handback answers these members in structuredContent, and the instructions and the manual name run_out and the 45 s (m1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_a_a_battle_still_on_runs_out_and_no_hold_is_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_b_with_no_battle_on_every_hold_is_released_by_its_revision",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_c_the_application_declared_realtime_is_asked_before_any_other_is_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_d_the_runtimes_warnings_come_as_it_gave_them",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_e_a_hand_over_without_an_answer_is_read_from_the_pause",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_f_a_failure_that_left_the_takeovers_hold_keeps_the_takeover",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_g_a_changed_package_names_the_two_ways_on",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_h_a_normal_takeovers_is_as_before_byte_for_byte",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_i_an_old_runtime_is_not_asked_and_an_unread_status_says_so",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_j_an_application_no_longer_held_is_gone_and_the_others_are_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_k_a_takeover_takes_the_place_of_a_pause_a_battle_runs_out_under",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_l_an_undone_takeover_keeps_the_hold_over_a_battle_that_may_run",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_n_a_device_held_for_a_moment_is_asked_again",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_o_the_runtime_that_does_the_deadline_itself_is_not_asked_again",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_p_a_device_held_for_45_seconds_fails_and_releases_nothing",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_q_a_hand_over_after_the_deadline_was_done_is_handed_over",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_r_a_battle_not_taken_over_is_said_to_run_out_still",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_realtime_hand_back::hand_back_m1_ac_handback_answers_what_runs_out_and_the_ways_on",
+]
+incident = ["Realtime hand-over"]

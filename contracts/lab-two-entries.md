@@ -1523,11 +1523,25 @@ expiry").
   whole takeover, `scheduling_pause_held_until_deadline` with that pause's reason, its deadline
   and the member, nothing held: another party's hold, another agent's takeover, and the same
   agent's own takeover still running alike (its takeover id is then the refusal's reason). There
-  is no renewal: to hold longer, hand back and take over again. A pause without a deadline (a
+  is no renewal: to hold longer, hand back and take over again; a realtime battle runs on for a
+  moment between the two. A pause without a deadline (a
   person's, another tool's, one whose reason merely begins with `lab-takeover-`) is borrowed and
   never released by these rows. Every other member is held as a recording's hold holds its
   instance (`quiet_or_lift`, the `pause` row's drain), reason the takeover id, with the deadline,
   one after another; the call waits as that hold waits.
+- **Taking a battle that runs out over** (since 0.12.197; the coordinator's rulings of 12-28). The
+  Runtime's own pause `takeover.running_out` ([scheduling-pause.md](scheduling-pause.md), "A battle
+  that runs out"), which a realtime hand-back leaves on every application of the device, has a
+  deadline and is no party's hold: `takeover` does not refuse it. Such a member is held as a free
+  one is, in both modes, the takeover's hold taking that pause's place, and its row says so
+  (`replaced`). The Runtime then looks at that earlier battle no longer: nothing presses its resume
+  and nothing ends the hold when it is over. An undo keeps such a hold (`kept`, `{alias,
+  replaced}`): the Lab cannot put back the pause it replaced, and without one a task could take
+  the game from the front while the battle runs. A failed takeover also says what it did not
+  take over: each application of the device that one status read after the undo shows under
+  `takeover.running_out` (its hold was refused, or did not get it quiet and the Runtime put that
+  pause back, or the call never came to it) is named in `running_out`, `{alias,
+  expires_at_unix_ms}`, with a `note`; both are absent where there is none.
 - **The deadline does not wait for the drain.** A member with work in flight is held only once
   that work ended, and the members after it keep the one deadline, now nearer. A drain that leaves
   a later member's pause less than a minute before the deadline on the Runtime's clock is refused
@@ -1544,6 +1558,43 @@ expiry").
   borrowed, another takeover holds it) is `already_gone`, no failure; so is one whose resume the
   Runtime denied and whose next status read shows that pause no more. One that still shows it
   after a denial is `kept` with the denial, and fails the row. Nothing goes back to a home page.
+- **A battle still on at the hand-back** (since 0.12.197; the owner's direction that an application
+  handed back while its battle still runs is resumed and marked as being operated; the coordinator's
+  rulings of 12-28 on it). Where the takeover holds an application declared realtime (its row of
+  `host.realtime_holds`, read with the device's members in the one read of the facts), `handback`
+  sends that application, and no other, one `RealtimeControl` `hand_over`
+  ([runtime-interface.md](runtime-interface.md)) before it releases any hold of the device. It
+  needs `runtime-client` 44 in the install root's manifest: else `runtime_operation_unsupported`,
+  nothing sent. A takeover without such an application is handed back as before, its answer byte
+  for byte the same.
+
+  | The Runtime | the holds | the row |
+  |---|---|---|
+  | answers `run_out`: the battle was resumed, or ran | replaced by its own pause `takeover.running_out`: nothing is released | exit 0; `release` `running_out` on each member it holds, `run_out` `{pause_reason, expires_at_unix_ms, instance_aliases, watched}` as it said it, its warnings in `warnings` |
+  | answers without it: no battle on, or `normal` | released as "Hand back" says, each by the revision the status shows | as before |
+  | fails, or gives no receipt; the application then shows `takeover.running_out` | replaced | exit 0; `run_out` without `watched` (not known), the failure in `warnings` |
+  | the same; it still shows the takeover's hold (after `lease_busy`: 45 s long, below) | all kept, nothing more sent | that failure, exit 1; `members` `kept`, `note`, `next` |
+  | the same; it shows neither | the others' released | as before, the failure in `warnings` |
+  | the same; the status cannot be read | nothing more sent | that failure, exit 1; `result_unknown`, `note`, `next` |
+
+  The application's row holds what the Runtime saw and pressed (`realtime`). The request is not
+  sent again, with one exception: the status after a failure, read on a connection of its own,
+  says what became of it. The exception is `lease_busy`: the device is held by other work, which
+  may be the Runtime's own look at the battle once the takeover's deadline came, the takeover's
+  hold still shown while it looks. `handback` then waits 1.5 s, reads the status and, while the
+  application still shows that hold, asks again, for 45 s from the first refusal (the longest
+  the Runtime judges one battle, 40 s, and 5 s more); any other pause, or none, is its row of the
+  table. So a hand-back takes about a minute and a half at most (those 45 s, the last wait and
+  the last request's receipt, up to 45 s), beside the releases.
+  A takeover kept so is handed over by the Runtime at its deadline. `next` names the ways on, each a
+  command line's words: `takeover_mode_normal`, after which a hand-back leaves the game's own pause
+  as it is (the way, too, to hand a battle back paused on purpose); after a refusal
+  `package_changed` (the declaration or its package changed since) `takeover_mode_realtime`, which
+  declares it again; and `handback`. Whether a battle is on is the Runtime's word alone, from one
+  frame; the Lab takes none of its own to check it. So a package lists every page a battle can show,
+  its sub-pages too, among the set's `battle_pages` or `paused_pages`: handed back on one that is
+  only some page of the package, the application counts as outside the battle, is released at once,
+  and the battle is lost to the next task.
 - **Normal or realtime** (Realtime S4, since 0.12.182; the coordinator's rulings of 12-20).
   `takeover --mode realtime` (default `normal`, which sends nothing more and only adds `mode` to
   the answer) declares the application named realtime once every member is held, one
@@ -1560,9 +1611,11 @@ expiry").
   mode` are refused unless the install root's manifest declares `runtime-client` 35 or later
   (`runtime_operation_unsupported`, operation `realtime_control`), and a realtime takeover of an
   application held by another party's pause without a deadline, which it would only borrow, is
-  refused (`lab_realtime_hold_borrowed`). `handback` resumes nothing in the game: it is left as it
-  is, paused or not. Since 0.12.197 the deadline of a takeover declared realtime does
-  ([scheduling-pause.md](scheduling-pause.md), "A takeover's deadline in a battle"). A declaration whose receipt did not come in time
+  refused (`lab_realtime_hold_borrowed`). What `handback` does with a battle still on is above; a
+  normal takeover's resumes nothing in the game, which is left as it is, paused or not. Since 0.12.197
+  the deadline of a takeover declared realtime resumes a battle still on too
+  ([scheduling-pause.md](scheduling-pause.md), "A takeover's deadline in a battle"). A declaration
+  whose receipt did not come in time
   (`runtime_receipt_timeout`) is of a result not known: the holds it would release may be kept
   (`kept`), each ending at the deadline or by `handback` given the takeover id.
 - **After a press** (Realtime S5, since 0.12.182; the coordinator's rulings of 12-20 on S5). A
