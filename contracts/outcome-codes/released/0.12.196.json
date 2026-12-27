@@ -1,0 +1,22 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.196",
+  "codes": {
+    "capture_frame_stale": {"category": "error", "ladder_class": "environment_fault", "review": "settled", "status": "active", "values": {"acipb_problem": {"type": "vocab:acipb_problem", "required": false}, "ios_front_mismatch": {"type": "vocab:ios_front_mismatch", "required": false}, "operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "config_subsystem_flag_absent": {"category": "info", "ladder_class": "none", "review": "settled", "status": "retired", "values": {}},
+    "env_override_ignored": {"category": "warning", "ladder_class": "none", "review": "settled", "status": "retired", "values": {"variable": {"type": "name", "required": true}}},
+    "governance_allowed_clients_invalid": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {}},
+    "governance_capability_retired": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {}},
+    "input_ios_failed": {"category": "error", "ladder_class": "environment_fault", "review": "settled", "status": "active", "values": {"ios_input_problem": {"type": "vocab:ios_input_problem", "required": true}, "ios_front_problem": {"type": "vocab:ios_front_problem", "required": false}, "acib_problem": {"type": "vocab:acib_problem", "required": false}, "acib_probe_part": {"type": "token", "required": false}, "operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "invalid_governance_policy": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {"operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "realtime_battle_left": {"category": "info", "ladder_class": "none", "review": "settled", "status": "active", "values": {"pause_reason": {"type": "name", "required": true}, "due_at_unix_ms": {"type": "unix_ms", "required": true}, "pause_stage": {"type": "vocab:instance_pause_stage", "required": true}}},
+    "realtime_hand_over_unrecorded": {"category": "warning", "ladder_class": "none", "review": "settled", "status": "active", "values": {"alias": {"type": "name", "required": true}, "due_at_unix_ms": {"type": "unix_ms", "required": true}}},
+    "realtime_hand_over_unresumed": {"category": "warning", "ladder_class": "none", "review": "settled", "status": "active", "values": {"alias": {"type": "name", "required": true}, "due_at_unix_ms": {"type": "unix_ms", "required": true}}},
+    "realtime_hand_over_unwatched": {"category": "warning", "ladder_class": "none", "review": "settled", "status": "active", "values": {"alias": {"type": "name", "required": true}, "due_at_unix_ms": {"type": "unix_ms", "required": true}}},
+    "vision_provider_manifest_retired": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {}}
+  },
+  "locations": {
+    "queue_realtime_looks": {"review": "settled", "status": "active"},
+    "run_realtime_look": {"review": "settled", "status": "active"}
+  }
+}
