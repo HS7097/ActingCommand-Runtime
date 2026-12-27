@@ -13,8 +13,10 @@
 //!   `command.validated`. The file is read by the add's own read; a change goes on here.
 //! - **What only a restart takes** (`HostShared::edit_refusal`, a dry run's check too), each
 //!   `unsupported_change` naming the instance and its members by path: a member that is not one of
-//!   those above; any change of a handset (the coordinator's ruling 40) or of an instance the
-//!   Runtime does not hold; the application of a member of a device group (its session closes under
+//!   those above; any change of an instance the Runtime does not hold; of a handset (since 0.12.195
+//!   the coordinator's ruling of 12-27, in place of his ruling 40) its application
+//!   ([`actingcommand_contract::handset_member_change`]), and any change of one the private binding file
+//!   binds no device to; the application of a member of a device group (its session closes under
 //!   the key of a device others share) or of an entry that has none; `start_paused` named `true`
 //!   while the first-start rule was not applied to the instance, since a start of that file would
 //!   pause it. And, once the instruction values are restored over the file ([`moved_backends`]), a
@@ -80,6 +82,11 @@
 //!   -> the configuration's gate -> the device's queue-order lock (the quiet, let go before anything
 //!   else) -> the close's own locks -> each lock of the records and of memory, one after the other.
 //!   Never the policy's lock: no evaluation reads its inputs from what changes here in one piece.
+//! - **A handset** (since 0.12.195). Its entry's members are taken as any entry's: its registration, its
+//!   binding, the device-link watch, the device-state machine and its session are not touched, since a
+//!   start reads none of the members taken for them. Quiet is the instance's own, on a device of several
+//!   too: another member's lease, run or waiting claim does not count, and nothing here reaches another
+//!   member.
 
 use super::failure_scope::Contained;
 use super::instance_change::{CheckedCandidate, instance_change};
@@ -89,7 +96,8 @@ use super::runtime_config::AppliedConfigFacts;
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, InstanceChangeKind, InstanceMemberChange, instance_member_change,
+    APPLICATION_ID_MEMBER, InstanceChangeKind, InstanceMemberChange, handset_member_change,
+    instance_member_change,
 };
 use actingcommand_runtime_config::{
     CAPTURE_BACKEND, RECOGNITION_PACKAGE, START_PAUSED, TOUCH_BACKEND, instance_key,
@@ -191,15 +199,9 @@ impl HostShared {
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
-        let restart = members
-            .iter()
-            .copied()
-            .filter(|member| instance_member_change(member).is_none())
-            .collect::<Vec<_>>();
-        if members.is_empty() || !restart.is_empty() {
-            return Ok(Some(unsupported(alias, &restart)));
-        }
-        {
+        // Whether the Runtime holds the instance under that alias and, of a handset, whether the
+        // private binding file binds a device to it.
+        let (held, bound_handset) = {
             let registered = lock(
                 &self.registered_instances,
                 HostLocation::ApplyInstanceChange,
@@ -207,15 +209,28 @@ impl HostShared {
             let held = registered
                 .get(&instance_id)
                 .filter(|instance| instance.instance_alias == alias);
-            let handset = held.is_some_and(|instance| {
-                instance
-                    .bound_adb_endpoint()
-                    .and_then(ResolvedAdbEndpoint::handset)
-                    .is_some()
-            });
-            if held.is_none() || handset {
-                return Ok(Some(unsupported(alias, &members)));
-            }
+            let handset = held
+                .and_then(RegisteredInstance::bound_adb_endpoint)
+                .and_then(ResolvedAdbEndpoint::handset);
+            (
+                held.is_some(),
+                handset.map(actingcommand_execution_kernel::HandsetEndpoint::is_bound),
+            )
+        };
+        let member_change = match bound_handset {
+            Some(_) => handset_member_change,
+            None => instance_member_change,
+        };
+        let restart = members
+            .iter()
+            .copied()
+            .filter(|member| member_change(member).is_none())
+            .collect::<Vec<_>>();
+        if members.is_empty() || !restart.is_empty() {
+            return Ok(Some(unsupported(alias, &restart)));
+        }
+        if !held || bound_handset == Some(false) {
+            return Ok(Some(unsupported(alias, &members)));
         }
         if candidate.changes(APPLICATION_ID_MEMBER)
             && (self.in_device_group(instance_id)?
