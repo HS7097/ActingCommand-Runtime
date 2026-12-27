@@ -310,6 +310,7 @@ fn known(held: u64) -> NeedHolding {
     NeedHolding::Known {
         held,
         fresh_until_unix_ms: None,
+        booked: false,
     }
 }
 

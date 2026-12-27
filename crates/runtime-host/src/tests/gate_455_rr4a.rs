@@ -183,6 +183,7 @@ fn rr4a_p1_a_file_with_names_and_the_same_file_without_give_the_same_needs_but_t
         holding: NeedHolding::Known {
             held: 4,
             fresh_until_unix_ms: None,
+            booked: false,
         },
     };
     let needs_over = |parsed: &StandardPackGoalTables, sha: &str| {

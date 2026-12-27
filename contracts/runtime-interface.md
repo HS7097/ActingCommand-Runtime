@@ -752,7 +752,7 @@ application's goals, read and set by name. Shapes: `crates/actingcommand-contrac
 |---|---|---|---|---|
 | `GoalView` | general | read (memory only, records nothing) | `{instance_alias}` | `GoalViewed {view}`: `instance_alias`, `game_id`, `version` (the sequence of the `fact.published` that holds the application's `session.resource_targets` record, `0` without one; Workflow #455 RR2, since 0.12.94: the greater of that and the sequence that holds its `session.goal_records` record, "One version for the page" below: the next `expected_version`), `declaration` (`absent`, `accepted`, `refused` with its sha256 and first `standard_pack_problem` and pointer, `unreadable`, `not_read` without a composed standard pack, or, for a page that lists nothing, `not_checked_yet`, `root_failing` with the failed file's `path` and the reader's first problem and pointer or the operating system's `io_kind`, or `no_schedule`), `entries`, `orphans`, `remedy_parameters`, `other_targets`, `targets` (the resource target view) |
 | `EditGoal` | general | instruction | `{instance_alias, expected_version?, op}`, `op` `{kind: set, name, value_json}` or `{kind: clear, name}` | `GoalEdited {version, event_id, replayed, replaced_target_id?}` |
-| `GoalPageView` (Workflow #455 RR4b-1, since 0.12.104, `runtime-client` 15) | general | read (memory and the fact store, records nothing) | `{instance_alias, part, cursor?, limit?}`, `part` `{part: records}`, `{part: options, entry}` or `{part: positions, entry, ladder}`, `ladder` `{of: class, class, column}` or `{of: key, key, column, sub?}`, `limit` 1 to 512; Workflow #455 RR4b-2 with RR4b-L (since 0.12.105, `runtime-client` 16): also `{part: needs}`, `{part: items}` or `{part: lines}` | `GoalPageViewed {page}`: "The goal page in pages" and "The goal page's needs and lines" below |
+| `GoalPageView` (Workflow #455 RR4b-1, since 0.12.104, `runtime-client` 15) | general | read (memory and the fact store, records nothing) | `{instance_alias, part, cursor?, limit?, with_book?}`, `part` `{part: records}`, `{part: options, entry}` or `{part: positions, entry, ladder}`, `ladder` `{of: class, class, column}` or `{of: key, key, column, sub?}`, `limit` 1 to 512; Workflow #455 RR4b-2 with RR4b-L (since 0.12.105, `runtime-client` 16): also `{part: needs}`, `{part: items}` or `{part: lines}`; Workflow #522 BOOK-B5-3 (since 0.12.193, `runtime-client` 41): `with_book`, which holdings of `needs` came from the resource book | `GoalPageViewed {page}`: "The goal page in pages" and "The goal page's needs and lines" below |
 
 **The view** reads memory only: what the scheduler workbench keeps of the game root from one
 check to the next (with a composed standard pack: the root's `goals.json` as its reader read it,
@@ -1039,6 +1039,26 @@ cycle; nothing is stored, and a start begins with none.
   computed, `{row: note, code, entry?, key?, column?, fact_key?, reading?, unknown_reason?,
   goal_problem?, item?, pool_id?, condition?, need?}`, `code` the `goal_records_*` code its
   candidates' reason says it with. Default `limit` 512.
+- *Which holdings came from the resource book* (Workflow #522 BOOK-B5-3, since 0.12.193;
+  `runtime-client` 41; the coordinator's rulings of 12-26 on B5). On an application whose
+  `scheduling.resource_book.enabled` is on, the evaluation may have taken a holding from what its runs
+  booked and not from a reading ("The pools of an application", *The resource book*). Asked with
+  `with_book: true`, the row `set` ends with `booked_pools`: the ids of the pools whose holding that
+  evaluation took from the book when it worked out the numbers of these rows, each once, in the order
+  of the `pool` rows; an empty list when it took none. One list says both kinds: a row's `goal.held`
+  (with the `to_characters` and `gap` that follow from it) is a booked amount exactly when its pool is
+  named, and a pool the taking apart of the needs reads, an item's with a recipe or one a making
+  takes, is named when its holding, behind a `need`, a `made` or a `kind`, was a booked one, a goal on
+  it or not. A pool whose key's row stopped has no known holding (`pending`, or the note
+  `goal_records_holding_unknown`) and is not named. The set's identity does not cover the list: the
+  same numbers from the book and from readings are one set, and the list goes empty at the first
+  evaluation after the readings. It is the list of the row's own evaluation, so it says nothing of the
+  `pool` rows of a later page answered from another one (another `evaluated_at_unix_ms`). The page
+  reads what the evaluation handed out and no book, so asking changes nothing an evaluation reads.
+  Without `with_book` (or with `false`) the request and the page are byte for byte those of revision
+  40, whether the switch is on or off; every other part answers a page that asks as one that does not.
+  A client sends it only to a Runtime whose manifest declares `runtime-client` 41 or later; an older
+  one ends the connection (`runtime_operation_unsupported`).
 - *`items`*: `{row: item, item, name?, pool?, recipe}` for each item of the accepted tables in force
   whose pool is a pool of the set or that a note of the set names, in file order. Default `limit`
   64.
@@ -1538,7 +1558,8 @@ is asked for the book.
   still give the record and when it was read; a view that asks for it says beside `current` what the
   scheduler reads instead (*The resource book* below), and the pools of the other two are named as
   here. The needs the goal page shows are the last evaluation's own numbers, so there they may be
-  booked ones.
+  booked ones; a page that asks for it says which ("The goal page's needs and lines",
+  `booked_pools`).
 - **The rows.** One for each pool of the catalog the application uses, in the catalog's order:
   each named once, as the game root's files write its id (a composed copy `<id>@<alias>` by
   `<id>`), resolved for the instance as a target of that name is; a pool whose scope does not

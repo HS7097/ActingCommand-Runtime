@@ -252,7 +252,8 @@ fn t2_a_row_in_force_is_what_triggers_goals_and_the_guard_read() {
             aimed.holding(GOAL),
             NeedHolding::Known {
                 held: holding,
-                fresh_until_unix_ms: None
+                fresh_until_unix_ms: None,
+                booked: row.is_some(),
             }
         );
     }

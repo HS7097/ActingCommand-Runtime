@@ -1185,6 +1185,7 @@ fn rr4b1_p5_a_cursor_refuses_each_moved_source_with_its_own_word() {
             part,
             cursor,
             limit,
+            with_book: false,
         }
         .validate()
     };
@@ -1868,6 +1869,7 @@ impl Scene {
             part: part.clone(),
             cursor: cursor.cloned(),
             limit,
+            with_book: false,
         });
         client.send(&request)
     }
@@ -2366,6 +2368,7 @@ fn kept_set(set_at: u64) -> actingcommand_policy::InstanceNeedsTaken {
     let goal = |pool: &str, numbers: NeedNumbers, lifted: &[&str]| GoalNeedTaken {
         pool_id: pool.to_owned(),
         numbers,
+        held_by_book: false,
         lifted: lifted.iter().map(|task| (*task).to_owned()).collect(),
     };
     InstanceNeedsTaken {
@@ -2475,6 +2478,7 @@ fn kept_page(
         records_set_at,
         Some(&tables),
         Some(tables_sha256),
+        false,
     );
     crate::goal_page_needs::read_kept_part(head(), &kept_state(), rows, part, cursor, limit)
 }
