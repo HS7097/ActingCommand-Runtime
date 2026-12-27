@@ -3365,6 +3365,10 @@
     "choice_words_shown": {
       "type": "integer",
       "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
+    },
+    "prior_epoch_refusal": {
+      "type": "vocab:prior_epoch_refusal",
+      "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
     }
   },
   "vocabularies": {
@@ -13499,6 +13503,28 @@
         },
         "not_applicable": {
           "description": "The file is a candidate named by --config; no Runtime was asked."
+        }
+      }
+    },
+    "prior_epoch_refusal": {
+      "description": "Why the ledger refused a record closing a prior owner before it read what the record says, the value prior_epoch_refusal of prior_epoch_close_admission_conflict (contracts/ledger-observer.md section 9.4, since 0.12.195). The first two are about the record's line in a ledger dump, so only a start that imports one gives them; a full read of the ledger can give the other two as well.",
+      "review": "pending",
+      "source": {
+        "file": "crates/ledger/src/codes.rs",
+        "enum": "PriorEpochRefusal"
+      },
+      "tokens": {
+        "not_marked_own": {
+          "description": "The dump does not mark the record as the one its writer was writing itself. A build before 0.12.195 marks none; in a dump of a later build it is a record another part of the program drafted, which no part of this build does."
+        },
+        "dump_owner_differs": {
+          "description": "The record is marked, but the dump's first line names another owner than the record names as its writer, or none. The Runtime writes no such dump: the file was changed."
+        },
+        "writer_not_latest": {
+          "description": "The record's writer is not the ledger's latest owner where the record would stand: another start wrote records after the writer's, or the ledger does not hold the writer's records at all. A record ahead of it in the dump that names the writer makes it the latest again, and the record goes in."
+        },
+        "record_form_differs": {
+          "description": "The record's origin is not the ledger's own, or it names an instance, a run, a lease or a frame, or it lacks its request, correlation or action identifier. The ledger writes no such record: the dump, or the stored record, was changed."
         }
       }
     }

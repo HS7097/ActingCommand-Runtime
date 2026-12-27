@@ -420,6 +420,10 @@ replayable positive suffix. It also fixes the authenticated Ledger prefix and th
 subject's contiguous epoch upper sequence. A later startup resumes that same
 sealed range; subsequent identifiers cannot extend it. Imports originate only
 from the native-reader capability, never an RPC or a caller-supplied verdict.
+Since 0.12.195 an import or a scope close whose write gave up is brought in by the
+next start from the ledger dump its own writer left
+([ledger-observer.md §9.4](ledger-observer.md#94-next-start-import-ao-1)); such an
+import then fixes the prefix at the place it is written to.
 
 Every import and scope close carries a `basis`: `proven`, or `unproven` with one
 of three reasons. A prior owner without a native proof is still imported and

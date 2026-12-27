@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use tempfile::TempDir;
 
-const GATE_WAIT: Duration = Duration::from_secs(30);
+pub(super) const GATE_WAIT: Duration = Duration::from_secs(30);
 // The State integrity key and the writer's owner id: neutral fixture words.
 const STATE_KEY: &[u8] = b"ledger-ao1-fixture";
 const OWNER: &str = "ledger-ao1-fixture";
@@ -54,7 +54,7 @@ const DUMP_MAX_BYTES: u64 = 1_073_741_824;
 const READ_WAIT: Duration = Duration::from_millis(200);
 
 // What the writer reports through its failure plan's sink.
-struct Reports {
+pub(super) struct Reports {
     retried: Mutex<Vec<Outcome>>,
     stops: Mutex<mpsc::Sender<Outcome>>,
 }
@@ -78,7 +78,7 @@ impl LedgerFailureSink for Reports {
     }
 }
 
-fn reports() -> (Arc<Reports>, mpsc::Receiver<Outcome>) {
+pub(super) fn reports() -> (Arc<Reports>, mpsc::Receiver<Outcome>) {
     let (stops, stopped) = mpsc::channel();
     (
         Arc::new(Reports {
@@ -89,7 +89,7 @@ fn reports() -> (Arc<Reports>, mpsc::Receiver<Outcome>) {
     )
 }
 
-fn epoch() -> OwnerEpoch {
+pub(super) fn epoch() -> OwnerEpoch {
     *IdentifierIssuer::new()
         .expect("identifier issuer")
         .mint_owner_epoch()
@@ -98,7 +98,7 @@ fn epoch() -> OwnerEpoch {
 }
 
 // `monitor.probe_requested`, an observational record without links.
-fn draft(ids: &IdentifierIssuer) -> SanitizedEventDraft {
+pub(super) fn draft(ids: &IdentifierIssuer) -> SanitizedEventDraft {
     EventDraft::new(
         ids.mint_event_id().expect("event id"),
         AT_MS,
@@ -116,14 +116,14 @@ fn draft(ids: &IdentifierIssuer) -> SanitizedEventDraft {
 }
 
 // A formal root as acsetup leaves it, with a fallback folder of its own.
-struct Root {
+pub(super) struct Root {
     directory: TempDir,
     fallback: TempDir,
     database: Arc<RuntimeDatabase>,
 }
 
 impl Root {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let directory = tempfile::tempdir().expect("state root");
         let database = Arc::new(
             RuntimeStateStore::open_database(directory.path(), STATE_KEY).expect("State database"),
@@ -153,11 +153,11 @@ impl Root {
         }
     }
 
-    fn state_root(&self) -> PathBuf {
+    pub(super) fn state_root(&self) -> PathBuf {
         self.directory.path().canonicalize().expect("state root")
     }
 
-    fn dump_path(&self) -> PathBuf {
+    pub(super) fn dump_path(&self) -> PathBuf {
         self.state_root().join(LEDGER_DUMP_FILE_NAME)
     }
 
@@ -167,6 +167,16 @@ impl Root {
 
     // `attempts` attempts with no wait between them.
     fn plan(&self, attempts: u32, reports: &Arc<Reports>) -> LedgerFailurePlan {
+        self.plan_of(epoch(), attempts, reports)
+    }
+
+    // The plan of the start whose owner epoch is `owner`.
+    pub(super) fn plan_of(
+        &self,
+        owner: OwnerEpoch,
+        attempts: u32,
+        reports: &Arc<Reports>,
+    ) -> LedgerFailurePlan {
         LedgerFailurePlan::new(
             LedgerWritePolicy::new(
                 attempts,
@@ -178,7 +188,7 @@ impl Root {
             .expect("write policy"),
             &self.state_root(),
             Some(self.fallback.path()),
-            epoch(),
+            owner,
             AT_MS,
         )
         .with_runtime_commit(COMMIT)
@@ -186,7 +196,7 @@ impl Root {
     }
 
     // A start: the writer of the running Runtime with `plan`.
-    fn open(&self, plan: LedgerFailurePlan) -> Result<GlobalLedger, GlobalLedgerError> {
+    pub(super) fn open(&self, plan: LedgerFailurePlan) -> Result<GlobalLedger, GlobalLedgerError> {
         let limits = MaintenanceLimits::default();
         LedgerMaintenance::acquire(
             self.directory.path(),
@@ -202,12 +212,12 @@ impl Root {
         )
     }
 
-    fn faults(&self) -> LedgerWriteFaultGate {
+    pub(super) fn faults(&self) -> LedgerWriteFaultGate {
         LedgerWriteFaultGate::arm(self.directory.path()).expect("write fault gate")
     }
 }
 
-fn after(ledger: &GlobalLedger, head: u64) -> Vec<PersistedEvent> {
+pub(super) fn after(ledger: &GlobalLedger, head: u64) -> Vec<PersistedEvent> {
     ledger
         .query(EventQuery {
             from_sequence: Some(head + 1),
@@ -233,14 +243,14 @@ struct Line<'a> {
 }
 
 // A dump as the test reads it; every line's hash and the trailer's total hash are checked.
-struct Dump {
+pub(super) struct Dump {
     header: Value,
-    records: Vec<Value>,
+    pub(super) records: Vec<Value>,
     trailer: Option<Value>,
 }
 
 impl Dump {
-    fn read(path: &Path) -> Self {
+    pub(super) fn read(path: &Path) -> Self {
         let text = fs::read_to_string(path).expect("the dump file");
         let mut lines = text.lines();
         let header = serde_json::from_str(lines.next().expect("a header")).expect("header");
