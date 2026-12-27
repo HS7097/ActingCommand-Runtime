@@ -42,6 +42,16 @@
 //!   smallest position difference (and the other end does not).
 //! - **The deadline**: `out_of_time`, asked before every candidate but the first; once it says the
 //!   time is up no further candidate is scored, the sweep is not complete and nothing is placed.
+//! - **The factor the marks' places give** (since 0.12.198; [`CalibrationMatching::calibrate`], a
+//!   calibration's; the module `refine`): beside the placed candidate, the factor by which its
+//!   marks lie nearest to where they were found, measured on the same frame as any candidate.
+
+mod refine;
+
+pub use refine::{
+    CALIBRATION_LEVER_MILLI, CALIBRATION_REFINE_REACH_MILLI, CalibrationMeasurement,
+    CalibrationRefinement,
+};
 
 use crate::{ContainedTaskError, lab_scene_under};
 use actingcommand_contract::{
@@ -681,23 +691,28 @@ impl<'a> CalibrationMark<'a> {
 /// moves the base place: the anchor area's `start` in the scale frame plus nothing, half the `room`
 /// (rounded down) or all of it, by `zone`, else by the nearest of the three.
 fn axis_misplaced(offset: i64, start: i64, room: i64, zone: Option<Zone>) -> u32 {
-    let off = |zone: Zone| {
-        let moved = match zone {
-            Zone::Start => 0,
-            Zone::Middle => room.div_euclid(2),
-            Zone::End => room,
-        };
-        (offset - start - moved).unsigned_abs()
+    let zone = zone.unwrap_or_else(|| nearest_zone(offset, start, room));
+    u32::try_from(off_zone(offset, start, room, zone)).unwrap_or(u32::MAX)
+}
+
+/// How far `offset` lies from where the zone `zone` moves the base place (see
+/// [`axis_misplaced`]).
+fn off_zone(offset: i64, start: i64, room: i64, zone: Zone) -> u64 {
+    let moved = match zone {
+        Zone::Start => 0,
+        Zone::Middle => room.div_euclid(2),
+        Zone::End => room,
     };
-    let distance = match zone {
-        Some(zone) => off(zone),
-        None => [Zone::Start, Zone::Middle, Zone::End]
-            .into_iter()
-            .map(off)
-            .min()
-            .unwrap_or(u64::MAX),
-    };
-    u32::try_from(distance).unwrap_or(u32::MAX)
+    (offset - start - moved).unsigned_abs()
+}
+
+/// The zone `offset` lies nearest to where it moves the base place, the first of start, middle and
+/// end at a tie.
+fn nearest_zone(offset: i64, start: i64, room: i64) -> Zone {
+    [Zone::Start, Zone::Middle, Zone::End]
+        .into_iter()
+        .min_by_key(|zone| off_zone(offset, start, room, *zone))
+        .unwrap_or(Zone::Start)
 }
 
 /// How a candidate's marks are compared: the marks, the pack's metric, the instance's template
@@ -732,23 +747,38 @@ impl CalibrationMatching<'_> {
         map: &DisplayMap,
         scene: &Scene,
     ) -> Result<CalibrationPoint, CalibrationScoreError> {
+        self.measure(factor_milli, map, scene)
+            .map(|measured| measured.point)
+    }
+
+    /// [`Self::score`] with where each mark was found.
+    fn measure(
+        &self,
+        factor_milli: u32,
+        map: &DisplayMap,
+        scene: &Scene,
+    ) -> Result<MeasuredCandidate, CalibrationScoreError> {
         let held = self
             .marks
             .iter()
             .all(|mark| mark.fits(scene.width(), scene.height()));
         if self.marks.is_empty() || !held {
-            return Ok(CalibrationPoint {
-                factor_milli,
-                score: 0.0,
-                qualified: false,
-                misplaced_px: None,
-                misplaced_mark: None,
+            return Ok(MeasuredCandidate {
+                point: CalibrationPoint {
+                    factor_milli,
+                    score: 0.0,
+                    qualified: false,
+                    misplaced_px: None,
+                    misplaced_mark: None,
+                },
+                places: Vec::new(),
             });
         }
         let mut spectra = RegionSpectra::default();
         let mut lowest: Option<f32> = None;
         let mut qualified = true;
         let mut misplaced: Option<(u32, usize)> = None;
+        let mut places = Vec::with_capacity(self.marks.len());
         for (place, mark) in self.marks.iter().enumerate() {
             let searched = |error: RecognitionError| CalibrationScoreError::Unsearched {
                 mark: mark.id.to_owned(),
@@ -780,15 +810,26 @@ impl CalibrationMatching<'_> {
             {
                 misplaced = Some((off, place));
             }
+            places.push((best.x, best.y));
         }
-        Ok(CalibrationPoint {
-            factor_milli,
-            score: lowest.unwrap_or(0.0),
-            qualified,
-            misplaced_px: misplaced.map(|(off, _)| off),
-            misplaced_mark: misplaced.map(|(_, place)| place),
+        Ok(MeasuredCandidate {
+            point: CalibrationPoint {
+                factor_milli,
+                score: lowest.unwrap_or(0.0),
+                qualified,
+                misplaced_px: misplaced.map(|(off, _)| off),
+                misplaced_mark: misplaced.map(|(_, place)| place),
+            },
+            places,
         })
     }
+}
+
+/// A candidate and the first corner of the best place of each of its marks on its scale frame, in
+/// the marks' order; no place where the scale frame cannot hold their templates.
+struct MeasuredCandidate {
+    point: CalibrationPoint,
+    places: Vec<(i32, i32)>,
 }
 
 /// `rule`, a display layout rule of an instance by `factor`, with its factor `factor_milli`: the

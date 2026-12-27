@@ -1356,7 +1356,12 @@ data files beside its package directories, one directory per game below the conf
   searched at the factor 1000 alone (no `scales`), within a rectangle of the base (never
   `full_frame`), and its place in the base must be told on both axes: its box is the one the Lab's
   recording grows around a crop (48 pixels each side, held to the base), or the target declares its
-  own `display_anchor`. The problems: `display_calibration_out_of_limits`,
+  own `display_anchor`. Since 0.12.198 the marks' places give the factor more exactly than their
+  scores, where a mark lies far enough from its anchor to tell
+  ([display-adapter.md](display-adapter.md#15-first-run-calibration), "The factor the marks' places
+  give"): name at least one mark 200 times the factor or more from it, in base pixels (400 at a
+  factor of 2), and declare each mark's `display_anchor`, the one the game really lays it out by.
+  The problems: `display_calibration_out_of_limits`,
   `display_calibration_duplicate`, `display_calibration_page_unknown`,
   `display_calibration_mark_unknown`, `display_calibration_mark_not_template`,
   `display_calibration_mark_scaled`, `display_calibration_mark_unboxed`,

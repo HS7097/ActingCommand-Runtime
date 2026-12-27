@@ -27,8 +27,9 @@ use actingcommand_contract::{
 };
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
 use actingcommand_execution_kernel::{
-    CalibrationDecision, CalibrationImage, CalibrationPlan, CalibrationPoint, CalibrationProbe,
-    CalibrationRefusal, ContainedTaskError, RunTables,
+    CalibrationDecision, CalibrationFirstFrame, CalibrationImage, CalibrationPlan,
+    CalibrationPoint, CalibrationProbe, CalibrationRefinedPage, CalibrationRefusal,
+    ContainedTaskError, RunTables,
 };
 use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
@@ -36,6 +37,7 @@ pub(super) const VERIFY_GAP: Duration = Duration::from_millis(500);
 const DETECTOR: &str = "runtime.display-calibration";
 // Diagnostic detail tokens cannot contain the dot of the persisted detector name.
 const DIAGNOSTIC_CATEGORY: &str = "calibration_record";
+const REFINEMENT_CATEGORY: &str = "calibration_refinement";
 const ALGORITHM: &str = "first-run-v1";
 
 pub(super) struct Declaration {
@@ -50,6 +52,8 @@ pub(super) struct RunCalibration {
     loaded: Option<Arc<Features>>,
     settled: Option<Shape>,
     warned: bool,
+    /// What the run recorded of the factors the marks' places gave.
+    refinements: Vec<Outcome>,
 }
 
 impl RunCalibration {
@@ -59,6 +63,7 @@ impl RunCalibration {
             loaded: None,
             settled: None,
             warned: false,
+            refinements: Vec::new(),
         }
     }
 }
@@ -276,16 +281,20 @@ impl Features {
         frame: &Frame,
         shape: &Shape,
         active: impl FnMut() -> Result<(), RequestFailure>,
-    ) -> Result<(&DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
+    ) -> Result<CalibrationFirstFrame<'_>, RequestFailure> {
         let plan = self.plan(shape)?;
         let rule = layout(self.package.game(), shape.anchor_area, plan.range().0);
-        match self.probe(frame).first_frame(
-            &self.declarations,
-            &rule,
-            &plan,
-            active,
-            analysis_failed,
-        )? {
+        self.probe(frame)
+            .first_frame(&self.declarations, &rule, &plan, active, analysis_failed)
+    }
+
+    /// The page and the candidate a measurement on `frame` decided for, or its failure.
+    fn decided<'a>(
+        &self,
+        frame: &Frame,
+        decision: CalibrationDecision<'a>,
+    ) -> Result<(&'a DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
+        match decision {
             CalibrationDecision::Candidate { page, point, .. } => Ok((page, point)),
             CalibrationDecision::Refused(refusal) => Err(self.failed(frame, &refusal)),
             CalibrationDecision::Unfinished => Err(refused(RuntimeHostError::request(
@@ -719,13 +728,56 @@ impl RuntimeContainedTask<'_> {
     }
 
     pub(super) fn measure_display<'a>(
-        &self,
+        &mut self,
         pending: &'a PendingCalibration,
         frame: &Frame,
     ) -> Result<(&'a DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
-        pending
-            .features
-            .measure(frame, &pending.shape, || self.check_calibration_time())
+        let features: &'a Features = &pending.features;
+        let first = features.measure(frame, &pending.shape, || self.check_calibration_time())?;
+        for refined in &first.refinements {
+            self.record_refinement(refined)?;
+        }
+        features.decided(frame, first.decision)
+    }
+
+    /// Since 0.12.198: one factor the marks' places gave, taken or not, as an Info `runtime.failed`
+    /// record under the run's links (`display_calibration_refined`,
+    /// `display_calibration_refinement_refused`), handed to the daemon's log too. The stored row
+    /// holds the factor alone. The arrival wait measures the same picture again and again, so what
+    /// a run recorded once it does not record again.
+    fn record_refinement(
+        &mut self,
+        refined: &CalibrationRefinedPage<'_>,
+    ) -> Result<(), RequestFailure> {
+        let operation = HostLocation::ObserveTaskGeometry;
+        let outcome = refined.outcome().operation(operation);
+        if let Some(state) = &mut self.display_calibration {
+            if state.refinements.contains(&outcome) {
+                return Ok(());
+            }
+            state.refinements.push(outcome.clone());
+        }
+        self.host.append_event(
+            EventSeverity::Info,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            self.links(),
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                outcome.clone(),
+                DiagnosticDetailDraft::new(
+                    REFINEMENT_CATEGORY,
+                    operation,
+                    "runtime_host",
+                    DisplayLocation::Calibration.as_str(),
+                ),
+                AuditInput::new(),
+            ),
+        )?;
+        self.host.fatal.report_warning(&outcome);
+        Ok(())
     }
 
     pub(super) fn verify_display(

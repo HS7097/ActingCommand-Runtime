@@ -112,20 +112,21 @@ impl<P: LabPorts> Lab<P> {
                 Ok(())
             }
         };
-        let decision =
-            probe.first_frame(&declarations, &rule.layout(), &plan, active, |error| {
-                let cause = error.outcome();
-                LabError::new(
-                    LabErrorClass::UsageValidation,
-                    cause.code().as_str(),
-                    error.to_string(),
-                    &[],
-                )
-                .with_details(json!({"outcome": cause.envelope(Detail::Full)}))
-            })?;
+        let first = probe.first_frame(&declarations, &rule.layout(), &plan, active, |error| {
+            let cause = error.outcome();
+            LabError::new(
+                LabErrorClass::UsageValidation,
+                cause.code().as_str(),
+                error.to_string(),
+                &[],
+            )
+            .with_details(json!({"outcome": cause.envelope(Detail::Full)}))
+        })?;
         // The final page check also consumes the shared budget. No partial answer.
         active()?;
-        let (page, point, widened) = match decision {
+        // Its factor is a run's, the one the marks' places gave included; the answer keeps its
+        // members, and only a run records what the sweep had placed.
+        let (page, point, widened) = match first.decision {
             CalibrationDecision::Candidate {
                 page,
                 point,

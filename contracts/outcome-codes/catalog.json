@@ -2107,7 +2107,7 @@
     },
     "factor_milli": {
       "type": "integer",
-      "description": "A factor in thousandths, at least 1000: a pacing factor (Workflow #385 P-m), or, on display_map_unresolved, the display scale a calibration's candidate was measured at (contracts/display-adapter.md section 15, since 0.12.197)."
+      "description": "A factor in thousandths, at least 1000: a pacing factor (Workflow #385 P-m), or, on display_map_unresolved, display_calibration_refined and display_calibration_refinement_refused, the display scale a calibration's candidate was measured at (contracts/display-adapter.md section 15, since 0.12.197)."
     },
     "pacing_cause": {
       "type": "vocab:pacing_cause",
@@ -2594,6 +2594,14 @@
     "misplaced_px": {
       "type": "integer",
       "description": "How far, in scale-frame pixels, never negative, the farthest mark of a display calibration's candidate was found from where the map moves its base place, the larger of both axes; target_id beside it names that mark (contracts/display-adapter.md section 15, since 0.12.197)."
+    },
+    "refined_factor_milli": {
+      "type": "integer",
+      "description": "The display scale, in thousandths, the places of a display calibration's marks gave beside the candidate factor_milli names (contracts/display-adapter.md section 15, since 0.12.198)."
+    },
+    "refined_misplaced_px": {
+      "type": "integer",
+      "description": "What misplaced_px is, under refined_factor_milli in place of factor_milli; absent where a mark was not found under it, or not once (contracts/display-adapter.md section 15, since 0.12.198)."
     },
     "memory_priority_requested": {
       "type": "integer",

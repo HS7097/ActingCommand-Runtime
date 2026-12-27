@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #522, since 0.12.198 (the coordinator's rulings of 12-28 on the factor the marks'
+//! places give; `contracts/display-adapter.md` section 15, "The factor the marks' places give"):
+//! the comparison of a template says less exactly how large a page is drawn than where its marks
+//! lie. Once a calibration's sweep has placed a candidate every mark of which matched, within the
+//! tolerance or beyond it, the marks' places give the factor once more.
+//!
+//! - **A place.** On the device a mark's middle lies at its anchor plus the factor times its base
+//!   offset from the anchor: across and down, the start, the middle or the end of the anchor area,
+//!   by the mark's declared anchor, else the one of the three the placed candidate's position
+//!   difference was taken from. The middle of the template, not its corner: a template compared at
+//!   a factor a little off still lies over the middle of what it matches.
+//! - **The factor.** Of every qualifying candidate of the finest step, the least squares over all
+//!   its marks and all axes whose base place is known; the mean of those factors, to the nearest
+//!   thousandth. Each candidate rounds the places to another grid, so the mean loses most of what
+//!   one rounding costs, and nothing is searched again.
+//! - **None is given** where a mark one scale-frame pixel off along one axis would move the factor
+//!   by more than [`CALIBRATION_LEVER_MILLI`] (every mark lies near its anchor), where the factor
+//!   lies more than [`CALIBRATION_REFINE_REACH_MILLI`] from the placed candidate's (the matches are
+//!   not to be trusted), outside the widest range of the plan, or is the placed candidate's own,
+//!   and on a display that is the base's or a pure scale of it.
+//! - **It is measured as any candidate**, on the same frame, and stands only by that measure
+//!   ([`CalibrationRefinement::refused`]) and the page's own check, which the caller makes. Once:
+//!   nothing is given from the refined candidate again.
+//!
+//! Integer arithmetic only, so the same places give the same factor on every host.
+
+use super::{
+    CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationMark, CalibrationMatching,
+    CalibrationPlacement, CalibrationPlan, CalibrationPoint, CalibrationScoreError,
+    CalibrationSweep, nearest_zone, sweep_calibration,
+};
+use crate::LabBaseScene;
+use actingcommand_contract::DisplayMapKind;
+use actingcommand_display_adapter::{Anchor, DisplayMap, DisplayProblem, Zone};
+use std::collections::BTreeMap;
+
+/// The most, in thousandths, the factor the marks' places give may move when one mark lies one
+/// scale-frame pixel off along one axis: half the sweep's middle step.
+pub const CALIBRATION_LEVER_MILLI: u32 = CALIBRATION_STEPS_MILLI[1] / 2;
+/// The farthest, in thousandths, that factor may lie from the placed candidate's: the sweep's
+/// coarsest step.
+pub const CALIBRATION_REFINE_REACH_MILLI: u32 = CALIBRATION_STEPS_MILLI[0];
+
+/// A calibration's sweep of one page's marks, the placement it gives within the tolerance, and the
+/// factor the marks' places gave beside it, measured; `None` where they gave none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibrationMeasurement {
+    pub sweep: CalibrationSweep,
+    pub placement: CalibrationPlacement,
+    pub refinement: Option<CalibrationRefinement>,
+}
+
+/// The candidate the sweep placed (within the tolerance or beyond it) and the one of the factor
+/// the marks' places gave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CalibrationRefinement {
+    pub scored: CalibrationPoint,
+    pub refined: CalibrationPoint,
+}
+
+impl CalibrationRefinement {
+    /// Why the refined candidate does not stand by its own measure: a mark not found, or not once
+    /// (`calibration_unmatched`), or its farthest mark beyond the tolerance or farther than the
+    /// placed candidate's (`calibration_misplaced`). `None`: only the page's check is left.
+    pub fn refused(&self) -> Option<DisplayProblem> {
+        if !self.refined.qualified {
+            return Some(DisplayProblem::CalibrationUnmatched);
+        }
+        let stands = match (self.refined.misplaced_px, self.scored.misplaced_px) {
+            (Some(refined), Some(scored)) => refined <= CALIBRATION_TOLERANCE_PX.min(scored),
+            (Some(refined), None) => refined <= CALIBRATION_TOLERANCE_PX,
+            (None, _) => false,
+        };
+        (!stands).then_some(DisplayProblem::CalibrationMisplaced)
+    }
+}
+
+/// Where one candidate's marks were found: the first corner of each one's template on the scale
+/// frame of `map`, in the marks' order.
+struct FoundMarks {
+    map: DisplayMap,
+    places: Vec<(i32, i32)>,
+}
+
+impl CalibrationMatching<'_> {
+    /// The calibration of one frame by these marks: the sweep of `plan`, its placement, and the
+    /// factor the marks' places give, measured as one more candidate unless the sweep measured it.
+    /// `scale` brings the frame under the rule of a factor; it is asked for each candidate, the
+    /// refined one too, and says by its error when the time is up, which ends the whole.
+    pub fn calibrate<E>(
+        &self,
+        plan: &CalibrationPlan,
+        mut scale: impl FnMut(u32) -> Result<LabBaseScene, E>,
+        unscored: impl Fn(CalibrationScoreError) -> E,
+    ) -> Result<CalibrationMeasurement, E> {
+        let mut found = BTreeMap::new();
+        let sweep = sweep_calibration(
+            plan,
+            |factor| -> Result<CalibrationPoint, E> {
+                let frame = scale(factor)?;
+                let measured = self
+                    .measure(factor, &frame.map, &frame.scene)
+                    .map_err(&unscored)?;
+                found.insert(
+                    factor,
+                    FoundMarks {
+                        map: frame.map,
+                        places: measured.places,
+                    },
+                );
+                Ok(measured.point)
+            },
+            || Ok(false),
+        )?;
+        let placement = sweep.placement(CALIBRATION_TOLERANCE_PX);
+        let scored = match placement {
+            CalibrationPlacement::Placed(point) | CalibrationPlacement::Misplaced(point) => point,
+            CalibrationPlacement::Unmatched | CalibrationPlacement::Unfinished => {
+                return Ok(CalibrationMeasurement {
+                    sweep,
+                    placement,
+                    refinement: None,
+                });
+            }
+        };
+        let refinement = match factor_by_places(self.marks, plan, &sweep, &scored, &found) {
+            None => None,
+            Some(factor) => {
+                let swept = sweep
+                    .curve
+                    .iter()
+                    .copied()
+                    .find(|point| point.factor_milli == factor);
+                let refined = match swept {
+                    Some(point) => point,
+                    None => {
+                        let frame = scale(factor)?;
+                        self.score(factor, &frame.map, &frame.scene)
+                            .map_err(&unscored)?
+                    }
+                };
+                Some(CalibrationRefinement { scored, refined })
+            }
+        };
+        Ok(CalibrationMeasurement {
+            sweep,
+            placement,
+            refinement,
+        })
+    }
+}
+
+/// The factor, in thousandths, the places of `marks` give (see the module header) beside `scored`,
+/// the candidate `sweep` placed; `None` where they give none.
+fn factor_by_places(
+    marks: &[CalibrationMark<'_>],
+    plan: &CalibrationPlan,
+    sweep: &CalibrationSweep,
+    scored: &CalibrationPoint,
+    found: &BTreeMap<u32, FoundMarks>,
+) -> Option<u32> {
+    let placed = found.get(&scored.factor_milli)?;
+    if placed.map.kind() != DisplayMapKind::Translate {
+        return None;
+    }
+    let offsets = marks
+        .iter()
+        .zip(&placed.places)
+        .enumerate()
+        .flat_map(|(mark, (declared, place))| mark_offsets(mark, declared, &placed.map, *place))
+        .collect::<Vec<_>>();
+    if !levered(&offsets, scored.factor_milli) {
+        return None;
+    }
+    let solved = sweep
+        .finest
+        .iter()
+        .filter(|point| point.qualified)
+        .filter_map(|point| found.get(&point.factor_milli))
+        .filter_map(|candidate| solved_millionths(marks, &offsets, candidate))
+        .collect::<Vec<_>>();
+    let count = i128::try_from(solved.len())
+        .ok()
+        .filter(|count| *count > 0)?;
+    let factor = u32::try_from(nearest(solved.iter().sum(), count * 1_000)).ok()?;
+    let (from, to) = plan.wide().unwrap_or(plan.range());
+    let taken = factor != scored.factor_milli
+        && factor.abs_diff(scored.factor_milli) <= CALIBRATION_REFINE_REACH_MILLI
+        && (from..=to).contains(&factor);
+    taken.then_some(factor)
+}
+
+/// One of the two axes of a frame.
+#[derive(Debug, Clone, Copy)]
+enum Axis {
+    Across,
+    Down,
+}
+
+/// How a mark lies in the base along one axis: which mark, along which axis, by which third of the
+/// anchor area, and twice the offset of its template's middle from that anchor in base pixels
+/// (twice, so that a middle on a half pixel stays whole).
+struct MarkOffset {
+    mark: usize,
+    axis: Axis,
+    zone: Zone,
+    doubled: i64,
+}
+
+/// One axis of a map: where the anchor area starts on the scale frame and how long it is, the
+/// base's length, and how many device pixels the scale frame's length shows.
+struct AxisSpan {
+    start: i64,
+    length: i64,
+    base: i64,
+    device: i64,
+    scaled: i64,
+}
+
+impl AxisSpan {
+    fn of(map: &DisplayMap, axis: Axis) -> Self {
+        let (area, frame, base) = (map.anchor_area(), map.frame_area(), map.base());
+        // The frame as the scale frame shows it: a quarter turn swaps the delivered sides.
+        let (across, down) = match map.turn() {
+            Some(_) => (map.frame().height(), map.frame().width()),
+            None => (map.frame().width(), map.frame().height()),
+        };
+        match axis {
+            Axis::Across => Self {
+                start: area.x - frame.x,
+                length: area.width,
+                base: i64::from(base.width()),
+                device: i64::from(across),
+                scaled: frame.width,
+            },
+            Axis::Down => Self {
+                start: area.y - frame.y,
+                length: area.height,
+                base: i64::from(base.height()),
+                device: i64::from(down),
+                scaled: frame.height,
+            },
+        }
+    }
+}
+
+/// Where a third's anchor lies along a length, in halves of it.
+const fn halves(zone: Zone) -> i64 {
+    match zone {
+        Zone::Start => 0,
+        Zone::Middle => 1,
+        Zone::End => 2,
+    }
+}
+
+/// The offsets of the mark `mark`, declared as `declared` and found at `place` of the scale frame
+/// of `map`, along each axis its base place is known on.
+fn mark_offsets(
+    mark: usize,
+    declared: &CalibrationMark<'_>,
+    map: &DisplayMap,
+    place: (i32, i32),
+) -> impl Iterator<Item = MarkOffset> {
+    let zones = declared.anchor.map(|anchor| Anchor::from(anchor).zones());
+    let offset = |axis: Axis, at: i64, found: i32, side: u32, zone: Option<Zone>| {
+        let span = AxisSpan::of(map, axis);
+        let zone = zone.unwrap_or_else(|| {
+            nearest_zone(i64::from(found) - at, span.start, span.length - span.base)
+        });
+        MarkOffset {
+            mark,
+            axis,
+            zone,
+            doubled: 2 * at + i64::from(side) - halves(zone) * span.base,
+        }
+    };
+    let across = declared.base_place.0.map(|at| {
+        let zone = zones.map(|(zone, _)| zone);
+        offset(Axis::Across, at, place.0, declared.template.0, zone)
+    });
+    let down = declared.base_place.1.map(|at| {
+        let zone = zones.map(|(_, zone)| zone);
+        offset(Axis::Down, at, place.1, declared.template.1, zone)
+    });
+    across.into_iter().chain(down)
+}
+
+/// Whether the marks lie far enough from their anchors. By least squares the factor `f` is the sum
+/// of place times offset over the sum of the offsets' squares, so one place a scale-frame pixel
+/// off (`f` device pixels) moves it by `f` times its offset over that sum: by no more than
+/// [`CALIBRATION_LEVER_MILLI`] thousandths for the largest offset, or the marks give no factor.
+fn levered(offsets: &[MarkOffset], factor_milli: u32) -> bool {
+    let doubled = |offset: &MarkOffset| i128::from(offset.doubled);
+    let largest = offsets
+        .iter()
+        .map(|offset| doubled(offset).abs())
+        .max()
+        .unwrap_or(0);
+    let squares = offsets
+        .iter()
+        .map(|offset| doubled(offset) * doubled(offset))
+        .sum::<i128>();
+    // Both sides four times the real one: the offsets are doubled, and so their squares fourfold.
+    largest > 0
+        && 2 * i128::from(factor_milli) * largest <= i128::from(CALIBRATION_LEVER_MILLI) * squares
+}
+
+/// The factor, in millionths, by which the marks of one candidate lie nearest to where they were
+/// found on the device, by least squares; `None` where it is out of any measure.
+fn solved_millionths(
+    marks: &[CalibrationMark<'_>],
+    offsets: &[MarkOffset],
+    found: &FoundMarks,
+) -> Option<i128> {
+    let (across, down) = (
+        AxisSpan::of(&found.map, Axis::Across),
+        AxisSpan::of(&found.map, Axis::Down),
+    );
+    let (mut sum_across, mut sum_down, mut squares) = (0_i128, 0_i128, 0_i128);
+    for offset in offsets {
+        let (mark, place) = (marks.get(offset.mark)?, found.places.get(offset.mark)?);
+        let (at, side, span, sum) = match offset.axis {
+            Axis::Across => (place.0, mark.template.0, &across, &mut sum_across),
+            Axis::Down => (place.1, mark.template.1, &down, &mut sum_down),
+        };
+        let middle = 2 * i64::from(at) + i64::from(side);
+        let anchor = 2 * span.start + halves(offset.zone) * span.length;
+        let doubled = i128::from(offset.doubled);
+        *sum += i128::from(middle - anchor) * doubled;
+        squares += doubled * doubled;
+    }
+    // A scale-frame pixel is `device / scaled` device pixels of its axis, which the rounding of
+    // the scale frame's size leaves a little off the candidate's factor and off the other axis's.
+    let product = |left: i64, right: i64| i128::from(left) * i128::from(right);
+    let above = sum_across * product(across.device, down.scaled)
+        + sum_down * product(down.device, across.scaled);
+    let below = squares * product(across.scaled, down.scaled);
+    (below > 0).then(|| nearest(above * 1_000_000, below))
+}
+
+/// `above / below` to the nearest whole number, halves up, for a positive `below`.
+fn nearest(above: i128, below: i128) -> i128 {
+    (2 * above + below).div_euclid(2 * below)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Marks at `offsets` base pixels from their anchors along one axis each.
+    fn at(offsets: &[i64]) -> Vec<MarkOffset> {
+        offsets
+            .iter()
+            .enumerate()
+            .map(|(mark, offset)| MarkOffset {
+                mark,
+                axis: Axis::Across,
+                zone: Zone::Middle,
+                doubled: 2 * offset,
+            })
+            .collect()
+    }
+
+    /// The bound the contract states: a pixel may move the factor by 0.005. One mark alone needs an
+    /// offset of 200 times the factor, two as far apart half of it each, on either side of their
+    /// anchors, four a quarter; near marks beside a far one add little.
+    #[test]
+    fn a_mark_alone_needs_two_hundred_times_the_factor() {
+        let cases: [(u32, &[i64], bool); 13] = [
+            (2_000, &[400], true),
+            (2_000, &[399], false),
+            (1_500, &[-300], true),
+            (1_500, &[-299], false),
+            (2_000, &[200, -200], true),
+            (2_000, &[199, 199], false),
+            (2_000, &[100, 100, -100, -100], true),
+            (2_000, &[99, 99, -99, -99], false),
+            (2_000, &[400, 30], true),
+            (2_000, &[380, 90], true),
+            (2_000, &[380, 80], false),
+            (2_000, &[0, 0], false),
+            (2_000, &[], false),
+        ];
+        for (factor, offsets, enough) in cases {
+            assert_eq!(
+                levered(&at(offsets), factor),
+                enough,
+                "{factor} {offsets:?}"
+            );
+        }
+    }
+}
