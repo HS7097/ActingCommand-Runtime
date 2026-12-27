@@ -1830,7 +1830,7 @@ The rescue face:
   released, so neither wait of `place` waits for it: an instance with no lease and a queued request
   counts as idle before the first item, and is asked in the release, while the pause it shows is
   the placement's own (the hold's reason, on an instance its pause step paused) at stage
-  `released`, once its status has shown no lease and no request more than before for 60 s without a
+  `released`, once its status has shown no lease and no request more than before for 75 s without a
   break; a lease or one more request starts that time again (fix round 1). Under any other pause or
   none, and while the device is in its takeover cooldown or held for another instance's unconfirmed
   close (a person's request waits there too, and the status names no request's kind), a queued
@@ -1842,12 +1842,12 @@ The rescue face:
   holds the device's admission guard; while the Runtime has no business capacity; while performance
   control asks for the instance's suspension; and while its grant's records wait for a slow ledger,
   the lease shown only after them. It waits there at most 60 s before it is refused
-  `lease_queue_expired`, a routine request without a limit, so what is left after 60 quiet seconds is
-  what the pause holds back. The module takes the time from `install.lock_wait_ms`, the configured
-  wait equal to that limit (never less than its shipped `60000`: a shorter one leaves it as it is, a
-  longer one lengthens it). A placement that does not see it within `install.hot.idle_wait_ms` ends
-  as any whose instances are not idle: refused before the first item with nothing placed, or its
-  release owed.
+  `lease_queue_expired` (the contract constant `DIRECT_TASK_RUN_CLAIM_WAIT_MS`, counted from once the
+  two records of its queueing are written, so somewhat longer on a slow ledger), a routine request
+  without a limit, so what is left after 75 quiet seconds, that limit and a margin of 15 s, is what
+  the pause holds back. No configuration key moves that time. A placement that does not see it within
+  `install.hot.idle_wait_ms` ends as any whose instances are not idle: refused before the first item
+  with nothing placed, or its release owed.
 - **A hand-back the Runtime answers by holding the instance again** (Workflow #453 S3, since
   0.12.60; register §1.365; the coordinator's ruling 4 on board #453). From 0.12.60 the Runtime
   answers the resume of an instance whose entry declares `start_paused` and that its start left
