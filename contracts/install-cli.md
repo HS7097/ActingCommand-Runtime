@@ -1440,13 +1440,24 @@ restore` ([lab-operations.json](lab-operations.json)).
     `apply_change` (`change: true`), checked by the alias still registered (`bindings`),
     `config.selection` the new file's hash (`config`) and the instance's run-time instructions as
     they were (`instructions`, below). No instance is paused, unless a changed member needs the
-    instance quiet (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
+    instance quiet (`application_id`, `recognition_package`, `startup_package` and, since 0.12.197,
+    `touch_backend` and `capture_backend`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
     held), `apply`; the answer's `changed` is the journal's input. A handset's entry takes this path too
-    (since 0.12.196) while its `device`, its two backends and its row of the private binding file are as
-    they were: every member taken so may change but its `application_id`, which takes the restart; the
-    handset alone is held, no other member of its device. **The instructions** compared
+    (since 0.12.196) while its `device` and its row of the private binding file are as they were: every
+    member taken so may change but its `application_id`, which takes the restart; the handset alone is
+    held, no other member of its device. **The backends** (since 0.12.197). The Runtime takes changed
+    backends without opening them, so the emulator may be stopped, and whether they open is known only
+    when the instance's pause ends and its device is prepared, the file in place by then. The answer's
+    `backends` says it: `alias`, `members` and `opened`, as the release's own resume found it. `true`:
+    they opened and passed their self-check. `false`: they did not (`cause`, its code); the command ends
+    `post_check_failed` with that cause, `failed_checks` naming `selfcheck`, the file in place, the hold
+    handed back, the instance unavailable until its file names backends that open, and `next` the
+    `config restore` of the file before. `null`: not known yet, since the device was not prepared for
+    another reason (`cause`, `instance_not_running` with the emulator stopped) or another party's pause
+    stays; the command is done, `note` says so, and `change_back`, never in `next`, is that same
+    `config restore`, for when they then do not open. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that
     S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
     instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is

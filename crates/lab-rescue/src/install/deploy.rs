@@ -1927,6 +1927,7 @@ fn release_hold(
                     global_resumed: false,
                     held_again: None,
                     handed_back: None,
+                    backends: None,
                 }
                 .value(),
             )));
@@ -2002,17 +2003,44 @@ fn release_hold(
         plan_after.as_ref(),
         released_at,
     );
-    Ok(StepEnd::Done(Some(
-        ReleaseEvidence {
+    // Workflow #513 hot slice 4 (`contracts/install-cli.md`, "Replacing the configuration without a
+    // restart"): the resume opened the backends a changed entry names for the first time. Ones that do
+    // not open end the operation refused, its hold handed back and the file in place: never done.
+    let backends = super::instance_change::BackendsSaid::of(operation.journal(), &released);
+    let evidence = ReleaseEvidence {
+        reason: &reason,
+        skipped: None,
+        resumed: Some(&released.resumed),
+        global_resumed: released.global,
+        held_again: (!released.held_again.is_empty()).then_some(released.held_again.as_slice()),
+        handed_back: Some(&handed_back),
+        backends: backends.as_ref().map(|said| &said.value),
+    }
+    .value();
+    let Some((alias, failed)) = backends.and_then(|said| Some((said.alias, said.failed?))) else {
+        return Ok(StepEnd::Done(Some(evidence)));
+    };
+    let mut members = Map::new();
+    members.insert(
+        "hold".to_owned(),
+        HoldReport {
             reason: &reason,
-            skipped: None,
-            resumed: Some(&released.resumed),
-            global_resumed: released.global,
-            held_again: (!released.held_again.is_empty()).then_some(released.held_again.as_slice()),
-            handed_back: Some(&handed_back),
+            kept: false,
+            release: Some(&evidence),
         }
         .value(),
-    )))
+    );
+    super::instance_change::say_backends(operation.journal(), Some(&evidence), &mut members);
+    members.insert(
+        "failed_checks".to_owned(),
+        json!([super::instance_change::SELF_CHECK]),
+    );
+    operation.close_with_end(n, evidence);
+    let refusal = super::refusal(command, InstallRefusal::PostCheckFailed)
+        .alias(alias)
+        .count(1_u32)
+        .caused_by(failed);
+    Ok(StepEnd::Ends(refusal, members))
 }
 
 /// Whether `notes` already carry the caveat `caveat`.
@@ -2483,6 +2511,7 @@ pub(crate) fn finish(
             .value(),
         );
     }
+    super::instance_change::say_backends(&journal, releases.last(), &mut members);
     let outcome = plan::with_notes(outcome, &notes);
     operation.finish(&outcome)?;
     Ok(Answer {

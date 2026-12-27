@@ -102,10 +102,13 @@
 //!   (`config_swap::base_changed`): another hand's change since is never swapped over. Fix round 1: an
 //!   `op resume` that finds no Runtime reads the live files before it says done ([`changed_since`]):
 //!   another hand's in place of the operation's ends it refused ([`ended_by_hand`]).
+//! - Hot slice 4: a changed entry that names other backends ([`BackendsSaid`]): the Runtime takes them
+//!   without opening them, so whether they open is what the resume that ends the operation's hold says.
 
 use super::config_swap::{self, BY_HAND, Candidate};
 use super::deploy::StepEnd;
 use super::files;
+use super::hold::OwnRelease;
 use super::host::Host;
 use super::journal::{Journal, Operation, PlannedStep, StepKind, StepState};
 use super::manifest::{self, Half};
@@ -114,10 +117,11 @@ use super::postcheck::INSTRUCTIONS;
 use super::runtime::{ChangeFailed, ConfigSeen, PauseFailed};
 use super::state::{KindLocation, Paths};
 use crate::codes::{InstallLocation, InstallRefusal};
-use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
+    BACKEND_MEMBERS, DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange,
+    InstanceChangeKind,
 };
 use actingcommand_lab_ops::takeover::{HANDBACK, TakeoverId};
 use actingcommand_runtime_client::ClientCode;
@@ -163,7 +167,7 @@ const LINK: &str = "link";
 const DEVICE_MEMBER: &str = "device";
 /// Workflow #513 B1-H2 (ruling 61): the `next` form that names the self-check of an instance (the
 /// Lab's row `emu selfcheck`).
-const SELF_CHECK: &str = "selfcheck";
+pub(crate) const SELF_CHECK: &str = "selfcheck";
 /// Workflow #513 B1-3b: the intent member of a removal's step (`true`; absent for an addition), the
 /// member of its checks' record that says whether the fact snapshot's pauses hold a row of the alias,
 /// and the member of a resumed run's record that says it held the target again.
@@ -194,6 +198,14 @@ const OPTIONAL_REVERT_NOTE: &str = "optional, no step of this change: the change
                                     run-time instructions, and this command sets their old values \
                                     again over the ones the new file gives; run it only to have \
                                     the old values back";
+/// Workflow #513 hot slice 4: the member of an answer, and of its release step's evidence, that says
+/// whether the backends a changed entry names opened ([`BackendsSaid`]), and what it says of itself
+/// while they are not known to.
+pub(crate) const BACKENDS: &str = "backends";
+const BACKENDS_NOTE: &str = "the new backends are opened for the first time when the instance's \
+                             pause ends and its device is prepared, and the file is in place by \
+                             then: ones that do not open leave the instance unavailable until the \
+                             file is changed back, or to others, the same way";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
 /// Runtime takes only with a restart, and the member that holds a change it answered.
 const RESTART_KEYS: &str = "restart_keys";
@@ -1091,6 +1103,95 @@ fn set_again(compared: &Value) -> Option<Value> {
     Some(Value::Array(words))
 }
 
+/// Workflow #513 hot slice 4 (`contracts/install-cli.md`, "Replacing the configuration without a
+/// restart"): what the release of a change that names other backends for `alias` says of them, the
+/// answer's [`BACKENDS`]: `{alias, members, opened, cause?, note?, change_back?}`. `opened` is `true`
+/// when the self-check of the resume's reconnect passed; `false` when it failed at the backends
+/// themselves ([`backend_failure`]), whose code is `failed`; `null` when it says nothing of them: the
+/// device could not be prepared for another reason (`cause`: an emulator that does not run, for one),
+/// or no resume of the operation's own ran one (another party's pause stays).
+pub(crate) struct BackendsSaid {
+    pub(crate) alias: String,
+    pub(crate) value: Value,
+    pub(crate) failed: Option<Outcome>,
+}
+
+impl BackendsSaid {
+    /// What `released` says of the backends the `config_replace` `journal` changed; `None` for an
+    /// operation that changed none without a restart.
+    pub(crate) fn of(journal: &Journal, released: &OwnRelease) -> Option<Self> {
+        let record = journal.inputs.get(config_swap::CHANGED_INPUT)?;
+        let alias = record.get("alias")?.as_str()?.to_owned();
+        let changed = record.get("changed_members")?.as_array()?;
+        let members = BACKEND_MEMBERS
+            .into_iter()
+            .filter(|member| changed.iter().any(|name| name.as_str() == Some(*member)))
+            .collect::<Vec<_>>();
+        if members.is_empty() {
+            return None;
+        }
+        let check = released.selfchecks.get(&alias);
+        let cause = check.and_then(|check| check.failure_code.as_deref());
+        let failed = cause.filter(|code| backend_failure(code));
+        let passed =
+            check.is_some_and(|check| cause.is_none() && check.capture.ok && check.touch.ok);
+        let opened = if failed.is_some() {
+            Some(false)
+        } else {
+            passed.then_some(true)
+        };
+        let mut value = json!({"alias": alias, "members": members, "opened": opened});
+        if let Some(cause) = cause {
+            value["cause"] = json!(cause);
+        }
+        if !passed {
+            value["note"] = json!(BACKENDS_NOTE);
+            if let Some(words) = restore_words(journal) {
+                value["change_back"] = words;
+            }
+        }
+        Some(Self {
+            failed: failed.map(Outcome::relayed),
+            alias,
+            value,
+        })
+    }
+}
+
+/// Whether the failure `code` of a reconnect's self-check is of the backends it opened: an open or a
+/// check that failed, or the capture of its first frame.
+fn backend_failure(code: &str) -> bool {
+    code == SharedCode::CaptureBackendOperationFailed.as_str()
+        || DeviceSelfCheckFailure::ALL
+            .iter()
+            .any(|failure| failure.as_str() == code)
+}
+
+/// `config restore` of the file the `config_replace` `journal` replaced.
+fn restore_words(journal: &Journal) -> Option<Value> {
+    let backup = journal.inputs.get(config_swap::BACKUP_INPUT)?.as_str()?;
+    Some(json!(["config", "restore", backup]))
+}
+
+/// Workflow #513 hot slice 4: what the release step of `journal` recorded of the backends its change
+/// named (`release`, that step's evidence) as the answer's member [`BACKENDS`]; ones that do not open
+/// have their way back in `next` too, being what is left to do. Nothing for any other operation.
+pub(crate) fn say_backends(
+    journal: &Journal,
+    release: Option<&Value>,
+    members: &mut Map<String, Value>,
+) {
+    let Some(said) = release.and_then(|release| release.get(BACKENDS)) else {
+        return;
+    };
+    members.insert(BACKENDS.to_owned(), said.clone());
+    if said.get("opened").and_then(Value::as_bool) == Some(false)
+        && let Some(words) = restore_words(journal)
+    {
+        next_form(members, CONFIG_RESTORE, words);
+    }
+}
+
 /// Rulings 28, 35, 36 and 37: the apply refused (`refused`, which `evidence` records on disk
 /// already), so the Runtime wrote nothing. The Runtime answering with the new file in use is the
 /// change applied ([`verify`]); with none answering, the stopped rule first (`resuming`: as `op
@@ -1476,11 +1577,8 @@ pub(crate) fn way_back(operation: &Operation<'_>, refusal: &Outcome) -> Option<V
         return Some(json!({"resume": ["op", "resume", operation.id()]}));
     }
     if change {
-        let backup = journal
-            .inputs
-            .get(config_swap::BACKUP_INPUT)
-            .and_then(Value::as_str)?;
-        return Some(json!({ CONFIG_RESTORE: ["config", "restore", backup] }));
+        let words = restore_words(journal)?;
+        return Some(json!({ CONFIG_RESTORE: words }));
     }
     let record = journal.inputs.get(config_swap::REMOVED_INPUT)?;
     Some(json!({"instance_add": add_again(record)}))

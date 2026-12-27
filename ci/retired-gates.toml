@@ -4857,3 +4857,17 @@ test = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::io
 ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
 reason = "Renamed: a foreground gate is no longer one of the things scheduling needs, so they are three; that lacking any one of the three keeps a handset inert is asserted as before."
 covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_three_needs, in the same host.toml row."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::handset::hot3_h4_a_handsets_application_device_and_backend_and_an_unbound_one_take_the_restart"
+ruling = "The coordinator's ruling of 12-27 on Workflow #513 hot slice 4 (a changed touch or capture backend is applied without a restart; contracts/runtime-interface.md, \"A change of an entry\")"
+reason = "Renamed: a handset's backend no longer takes the restart; its application and its device still do, a backend beside them not named."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::handset::hot3_h4_a_handsets_application_and_device_and_an_unbound_one_take_the_restart, in the same host.toml row, and hot4_h1 and hot4_h2 of the same module, in the row after it."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_device_and_backends_take_the_restart"
+ruling = "The coordinator's ruling of 12-27 on Workflow #513 hot slice 4 (a changed touch or capture backend is applied without a restart; contracts/runtime-interface.md, \"A change of an entry\")"
+reason = "Renamed: a handset's two backends no longer take the restart; its application, its device and its Android user still do, a backend beside them not named."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_and_device_take_the_restart, in the same apps.toml row; the two backends taken are in hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so of that row."

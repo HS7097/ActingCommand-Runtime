@@ -2774,6 +2774,7 @@ fn earlier_release(evidence: Option<&Value>) -> super::hold::OwnRelease {
         left: names("left"),
         global: false,
         held_again,
+        ..super::hold::OwnRelease::default()
     }
 }
 

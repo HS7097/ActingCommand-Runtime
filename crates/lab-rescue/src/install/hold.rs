@@ -51,7 +51,9 @@ use super::runtime::{
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
-use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
+use actingcommand_contract::{
+    MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason, SchedulingResumeSelfCheck,
+};
 use actingcommand_lab_ops::takeover::TakeoverId;
 use actingcommand_runtime_config::idle::NEVER_CLOSING_TOKENS;
 use serde::{Deserialize, Serialize};
@@ -470,6 +472,10 @@ pub(crate) struct ReleaseEvidence<'a> {
     pub(crate) held_again: Option<&'a [HeldAgain]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) handed_back: Option<&'a Value>,
+    /// Workflow #513 hot slice 4: what the resume said of the backends the operation's change put in
+    /// place (`super::instance_change::BackendsSaid`); absent for every other operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) backends: Option<&'a Value>,
 }
 
 impl ReleaseEvidence<'_> {
@@ -1194,6 +1200,10 @@ pub(crate) struct OwnRelease {
     pub(crate) global: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) held_again: Vec<HeldAgain>,
+    /// Workflow #513 hot slice 4: the self-check of each resumed instance's reconnect, by alias, as
+    /// the resume answered it; read by the release step alone (`super::instance_change::BackendsSaid`).
+    #[serde(skip)]
+    pub(crate) selfchecks: BTreeMap<String, SchedulingResumeSelfCheck>,
 }
 
 /// Workflow #434 LAB-3 fix 1 and 2: the release of the rescue module's own hold `reason`, in the
@@ -1244,7 +1254,14 @@ pub(crate) fn release_own(
             &seen.owner_epoch,
             pause.revision,
         ) {
-            Ok(Resumed::Lifted) => released.resumed.push(instance.alias.clone()),
+            Ok(Resumed::Lifted(selfcheck)) => {
+                released.resumed.push(instance.alias.clone());
+                if let Some(selfcheck) = selfcheck {
+                    released
+                        .selfchecks
+                        .insert(instance.alias.clone(), selfcheck);
+                }
+            }
             Ok(Resumed::HeldAgain { revision }) => released.held_again.push(HeldAgain {
                 alias: instance.alias.clone(),
                 reason: super::instance_add::pause_reason().map_err(ReleaseFailed::before_any)?,
@@ -1391,7 +1408,7 @@ pub(crate) fn release_own_pass(
             &seen.owner_epoch,
             pause.revision,
         ) {
-            Ok(Resumed::Lifted) => pass.released.resumed.push(instance.alias.clone()),
+            Ok(Resumed::Lifted(_)) => pass.released.resumed.push(instance.alias.clone()),
             Ok(Resumed::HeldAgain { revision }) => pass.released.held_again.push(HeldAgain {
                 alias: instance.alias.clone(),
                 reason: super::instance_add::pause_reason()?,
