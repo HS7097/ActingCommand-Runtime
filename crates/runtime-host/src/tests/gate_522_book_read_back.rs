@@ -368,7 +368,10 @@ fn presses_twice(operations: &[&str]) -> Vec<u8> {
 // stands for the change; the device never shows `done`, so the run ends well on `home` once it ran out.
 fn waits() -> Vec<u8> {
     let mut parts = leaves("neutral.book.waits", "home", &["rest"]);
-    as_graph(&mut parts);
+    parts.control["execution_mode"] = json!("navigable_route");
+    parts.control["max_steps"] = json!(2);
+    let task = parts.task.as_object_mut().expect("a task");
+    task.remove("max_steps");
     parts.task["operations"] = json!([{
         "id": "rest", "from": "home",
         "wait": {"max_ms": 3_000, "on_timeout": "still_busy"},
