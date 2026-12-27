@@ -435,12 +435,23 @@ the start log's terminal outcome, else its last line (developer text).
 Since 0.12.195, and only while the configuration gives the adb server a port of its own
 (`adb_gate.server_port` other than 5037; [runtime-config.md](runtime-config.md), "The adb gate"): a
 tick looks after the adb gate once it has observed the root and before it decides on the Runtime. It
-asks the gate that stands, two seconds at most, and starts one where none answers or the one there is
-outdated, for which it waits ten seconds at most. Both count within the time a tick waits for a start,
-which begins with the tick. What came of it changes nothing of the decision and counts against no
+asks the gate that stands, two seconds at most.
+
+**While a process holds the owner lock** (what the tick observed already, whether it answers or not) that
+is all: a gate that is started ends the adb server on 5037, and the port in the file may be one the
+Runtime that runs does not use yet, since it reads it at its start alone. That Runtime keeps the gate
+itself, by its own port. A gate that is missing then is said (`absent`) at every tick; after a change of
+the port that lasts until the Runtime is restarted.
+
+**Without one** the tick starts a gate where none answers or the one there is outdated. It waits ten
+seconds for it and asks once more at their end, so all of it takes about fourteen seconds at the worst.
+That counts within the time a tick waits for a start, which begins with the tick.
+
+What came of it changes nothing of the decision and counts against no
 budget; the Runtime is started without a gate too. The log gets one line for a gate that was started
-(`adb_gate_started`, INFO) and, at every tick for as long as it lasts, one for whatever keeps the gate
-from standing or its adb server from its port (`adb_gate_not_standing`, `adb_gate_server_unready`,
+(`adb_gate_started`, INFO), one, once, for the adb server the gate ended last
+(`adb_gate_server_closed`, WARN) and, at every tick for as long as it lasts, one for whatever keeps the
+gate from standing or its adb server from its port (`adb_gate_not_standing`, `adb_gate_server_unready`,
 WARN). The report has the member `adb_gate` (`server_port`, `status` the gate's own answer or null,
 `said` these outcomes); `status` asks the gate too, starts nothing and gives them as attention
 outcomes. While the port is 5037, the default, a tick does and says nothing of a gate, and the
@@ -557,7 +568,7 @@ Without the product, a registered task fails every minute (the launcher is gone,
 |---|---|
 | `watchdog.log` | UTF-8 lines `<RFC3339 UTC> <unix_ms> <LEVEL> <code> key=value…`, written on a decision change, a start, an error; a decision line's fields are its outcome's values and one `cause` field per link, then developer fields (Workflow #378 A5). The launcher's own failures and the tick's stderr land here too; a task tick prints no per-tick summary there, and repeats a misconfiguration only when the last structured line is a different one; a tick whose process probe failed (`watchdog_start_failed` caused by `process_probe_failed`) writes its line every time (#503 HALT-1). A quiet day writes nothing. |
 | `adb-gate.log`, `adb-gate.log.1` | What the adb gate says, since 0.12.195 ("The adb gate" above): every gate of the installation appends to the first, which the next start puts aside as the second once it is longer than 1 MiB |
-| `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms` and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until a tick has seen the start end, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`), each of a start that spawned a process (#503 HALT-1: a start that spawned none leaves no record once its tick ends). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
+| `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms`, `adb_server_closed_at_unix_ms` (since 0.12.195: when the adb gate ended the server the log's last `adb_gate_server_closed` line names; absent until there is one) and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until a tick has seen the start end, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`), each of a start that spawned a process (#503 HALT-1: a start that spawned none leaves no record once its tick ends). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
 | `actingd-<unix_ms>.log` | stdout and stderr of each start; created before the spawn (a start whose method then spawned no process leaves it empty). |
 | `run.lock` | Held exclusively by a tick; a second concurrent tick answers `watchdog_run_in_progress` (exit 0). The manual start (the Lab's `restart`, and `up` on an A/B root) holds it through its start (Workflow #389 MCP-10). |
 | `task.xml` | The definition `install` registered last. |
