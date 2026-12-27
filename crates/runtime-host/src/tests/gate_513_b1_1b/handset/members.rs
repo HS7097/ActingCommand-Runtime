@@ -24,9 +24,17 @@
 // - hot5_h7: a phone somebody has (a run, a lease, a realtime takeover of either member) refuses both
 //   changes `instance_not_quiet`, whoever has it named, nothing changed; a normal takeover does not.
 // - hot5_h8: an iOS handset comes in with its two facts and no watch, and goes.
+// - hot5_h9: C leaves while a sample taken for it waits to be written: nothing of C is written, no
+//   decision of C's availability is one any more, and nothing stops.
+// - hot5_h10: a pump of C right after it left the table, with B's entry held by B's pause: no grant.
+// - hot5_h11: the registered set is held while a lease's end resolves the instances in it, and C goes
+//   after it.
+// - hot5_h12: C joins and leaves B on an iOS phone: one device for the table and for the scheduler.
 
 use super::super::super::gate_369_s6c::pause;
+use super::super::super::gate_479_f3a::bound_ios;
 use super::*;
+use crate::codes::DeviceStateHostCode;
 use actingcommand_contract::{
     DeviceBoundVia, SchedulingPauseMode, SchedulingPauseReason, Sha256Fingerprint,
 };
@@ -77,11 +85,12 @@ const C_AGAIN: File = File {
     paused: &[2],
 };
 
-/// The phone of B and C: its watches and what answers for its device state.
+/// The phone of B and C: its watches, what answers for its device state, and whether it is an iOS one.
 #[derive(Default)]
 struct Phone {
     watches: Arc<FakeLinkWatches>,
     handset: Arc<FakeHandset>,
+    ios: bool,
 }
 
 impl Phone {
@@ -186,11 +195,13 @@ fn phone_provider_of(
     .with_inventory(file.present.iter().map(|at| ALL[*at].to_owned()))
     .with_link_watch(Arc::clone(&phone.watches));
     for (alias, id) in [(B, ids[1]), (C, ids[2])] {
+        let endpoint = if phone.ios {
+            bound_ios()
+        } else {
+            bound(alias, SERIAL_PHONE)
+        };
         provider = provider
-            .with_resolved_for(
-                alias,
-                resolved_handset(alias, id, bound(alias, SERIAL_PHONE)),
-            )
+            .with_resolved_for(alias, resolved_handset(alias, id, endpoint))
             .with_handset(alias, Arc::clone(&phone.handset));
     }
     provider
@@ -239,10 +250,20 @@ fn restarted_state(
     states: &[Arc<FakeState>; 3],
     file: File,
 ) -> InstanceStateSummary {
-    let phone = Phone::default();
+    restarted_on(root, ids, states, &Phone::default(), file)
+}
+
+/// [`restarted_state`] with `phone` the phone of B and C.
+fn restarted_on(
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    phone: &Phone,
+    file: File,
+) -> InstanceStateSummary {
     let host = RuntimeHost::start(
         file_of(config(root), ids, file),
-        Arc::new(phone_provider_of(ids, states, &phone, file)),
+        Arc::new(phone_provider_of(ids, states, phone, file)),
     )
     .expect("the restart of the applied file");
     let state = same_state(summary(&host));
@@ -439,13 +460,17 @@ fn stopped_after(bench: Bench, sha256: &str, step: ApplyStep) {
 }
 
 // (2) C joined B's phone, then the host closed and the same root started with the applied file: the two
-// leave one state. The join stopped after each of its steps from its first record on, then the same
+// leave one state, who shares a device by the scheduler's own map in it. The join stopped after each of its steps from its first record on, then the same
 // start: the state of the restart after the completed join.
 #[test]
 fn hot5_h2_a_restart_after_a_join_leaves_the_state_the_join_left() {
     let ids = ordered();
     let (joined, reference) = joined_and_restarted(ids);
     assert_eq!(joined.link_handsets, aliases(&[B, C]));
+    assert_eq!(
+        joined.scheduler_shared_devices,
+        BTreeMap::from([(ids[2], ids[1])])
+    );
     assert_eq!(reference, joined);
     for step in [
         ApplyStep::Paused,
@@ -533,7 +558,7 @@ fn hot5_h3_an_application_leaves_its_phone_and_the_other_goes_on() {
 }
 
 // (4) C left the phone, then the host closed and the same root started with the applied file: the two
-// leave one state. The removal stopped after each of its steps from its door on, then the same start: the
+// leave one state, nobody sharing a device by the scheduler's own map. The removal stopped after each of its steps from its door on, then the same start: the
 // state of the restart after the completed removal.
 #[test]
 fn hot5_h4_a_restart_after_an_application_left_leaves_the_state_the_removal_left() {
@@ -555,6 +580,7 @@ fn hot5_h4_a_restart_after_an_application_left_leaves_the_state_the_removal_left
     bench.host.close().expect("close the host");
     let reference = restarted_state(&root, ids, &states, C_LEFT);
     assert_eq!(left.link_handsets, aliases(&[B]));
+    assert!(left.scheduler_shared_devices.is_empty(), "{left:?}");
     assert_eq!(reference, left);
     for step in [
         ApplyStep::DoorClosed,
@@ -699,8 +725,8 @@ const TAKEOVER_ENDS: u64 = 3_601_000;
 
 /// The change `bench`'s reader answers for the file whose hash is `sha256`, of C joining or leaving B's
 /// phone, is refused while somebody has the phone through B: a contained run, a policy run, a client's
-/// lease, and B's takeover while it is realtime; the refusal names B, and the takeover's hold. Once the
-/// takeover is normal the change is made, and the takeover stands.
+/// lease, and B's takeover while it is realtime; the refusal names B, and the takeover's hold with its
+/// deadline. Once the takeover is normal the change is made, and the takeover stands.
 fn waits_for_the_phone(bench: &Bench, ids: [InstanceId; 3], sha256: &str) {
     let host = &bench.host;
     let not_quiet = |label: &str| {
@@ -765,6 +791,10 @@ fn waits_for_the_phone(bench: &Bench, ids: [InstanceId; 3], sha256: &str) {
         .expect("the takeover is realtime");
     let realtime = not_quiet("a realtime takeover");
     assert_eq!(outcome_str(&realtime, "hold_reason"), Some(TAKEOVER));
+    assert_eq!(
+        realtime.value("due_at_unix_ms").and_then(Value::as_u64),
+        Some(TAKEOVER_ENDS)
+    );
     host.write_realtime_takeover_for_test(B, &hold, false)
         .expect("the takeover is normal");
     applied(host, sha256);
@@ -887,4 +917,247 @@ fn hot5_h8_an_ios_handset_comes_in_with_its_facts_and_no_watch_and_goes() {
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+}
+
+/// The next thread that reaches `point` waits there: what tells that one did, and what lets it go on.
+fn stop_at(host: &RuntimeHost, point: MembershipPoint) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (reached, there) = mpsc::channel();
+    let (go_on, gone_on) = mpsc::channel::<()>();
+    host.run_at_membership_point_for_test(
+        point,
+        Box::new(move || {
+            reached.send(()).expect("the point is reached");
+            gone_on.recv_timeout(GATE_WAIT).expect("the thread goes on");
+        }),
+    )
+    .expect("arm the point");
+    (there, go_on)
+}
+
+// (9) B and C on their phone, C paused, the phone hot. A sample read the phone and entered both members'
+// thermal hold, and before it writes any of that C leaves. The sample then writes B's facts and hold and
+// nothing of C, and ends well. The three decisions of an availability a step may still ask for C, whose
+// instance is gone, are none: nothing of C is kept for them and the Runtime goes on.
+#[test]
+fn hot5_h9_a_sample_in_hand_while_an_application_leaves_writes_nothing_of_it_and_stops_nothing() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = ordered();
+    let states = applications();
+    let phone = Phone::default();
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let bench = start_file(&root, ids, &states, &phone, TWO, Some(clock));
+    let host = &bench.host;
+    pause_released(host, C, 5461);
+    bench
+        .reader
+        .answer(answer(InstanceChangeKind::Remove, 2, C_LEFT, &root, ids));
+    phone.handset.script(|state| state.thermal_status = 3);
+    let (taken, go_on) = stop_at(host, MembershipPoint::SampleTaken);
+    let (sampled, at_removal) = thread::scope(|scope| {
+        let sampling = scope.spawn(|| host.device_state_sample_for_test());
+        taken.recv_timeout(GATE_WAIT).expect("the sample was taken");
+        applied(host, LEFT);
+        let at_removal = instance_facts(host, ids[2]);
+        go_on.send(()).expect("let the sample go on");
+        (sampling.join().expect("the sampling thread"), at_removal)
+    });
+    sampled.expect("the sample ends well");
+    assert_eq!(fact(&at_removal, "device.thermal"), None);
+    assert_eq!(instance_facts(host, ids[2]), at_removal, "nothing of C");
+    assert_eq!(
+        fact(&instance_facts(host, ids[1]), "device.thermal"),
+        Some(ContractFactValue::String("severe".to_owned()))
+    );
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("ledger events");
+    let held = phases(&events)
+        .into_iter()
+        .filter_map(|(_, phase)| match phase {
+            RuntimeLifecyclePhase::DeviceStateObserved { outcome }
+                if outcome.is(DeviceStateHostCode::ThermalHold) =>
+            {
+                outcome_str(&outcome, "device_label").map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(held, [handset_label(B)]);
+
+    host.decide_availability_for_test(ids[2])
+        .expect("an instance that is gone has no availability to decide");
+    assert_eq!(
+        host.instance_leftovers_for_test(ids[2], C)
+            .expect("what the stores keep of C"),
+        Vec::<&str>::new()
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (10) B and C on their phone, both paused, B's ladder claim waiting behind B's pause; C leaves. Right
+// after C left the registered set and the table, a pump of C, as the sweep makes one that listed its
+// instances before: it grants nothing, B's claim still waiting, and so once the removal ended.
+#[test]
+fn hot5_h10_a_pump_of_an_application_that_just_left_grants_nothing_of_the_other() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = ordered();
+    let states = applications();
+    let bench = start_file(&root, ids, &states, &Phone::default(), TWO, None);
+    let host = &bench.host;
+    pause_released(host, B, 5471);
+    pause_released(host, C, 5472);
+    let ladder = host
+        .request_host_claim_for_test(B, ClaimKind::Ladder)
+        .expect("B's ladder claim");
+    assert!(ladder.queued.is_some(), "B's pause holds it: {ladder:?}");
+    let waiting = (None, vec![ClaimKind::Ladder]);
+    assert_eq!(
+        host.instance_claims_for_test(B).expect("B's claims"),
+        waiting
+    );
+    bench
+        .reader
+        .answer(answer(InstanceChangeKind::Remove, 2, C_LEFT, &root, ids));
+    let (left, go_on) = stop_at(host, MembershipPoint::LeftTheTable);
+    let (pumped, during) = thread::scope(|scope| {
+        let removing = scope.spawn(|| applied(host, LEFT));
+        left.recv_timeout(GATE_WAIT).expect("C left the table");
+        let pumped = host.pump_for_test(ids[2]);
+        let during = host.instance_claims_for_test(B);
+        go_on.send(()).expect("let the removal go on");
+        removing.join().expect("the removal's thread");
+        (pumped, during)
+    });
+    pumped.expect("a pump of an instance that is gone");
+    assert_eq!(during.expect("B's claims"), waiting);
+    assert_eq!(
+        host.instance_claims_for_test(B).expect("B's claims"),
+        waiting
+    );
+    assert!(summary(host).instance_pauses.contains_key(B));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (11) A's lease is released, and its end asks whether A's session is kept, which resolves every
+// registered instance: the set is held there, so C, whose removal is asked meanwhile, is retired from no
+// backend table yet. Let go, the release completes, then C's removal does, and nothing stops.
+#[test]
+fn hot5_h11_no_instance_goes_while_a_leases_end_resolves_the_registered_ones() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = ordered();
+    let states = applications();
+    let bench = start_file(&root, ids, &states, &Phone::default(), TWO, None);
+    let host = &bench.host;
+    pause_released(host, C, 5481);
+    bench
+        .reader
+        .answer(answer(InstanceChangeKind::Remove, 2, C_LEFT, &root, ids));
+    let issuer = IdentifierIssuer::new().expect("identifier issuer");
+    let connection = ConnectionId::new(5482).expect("connection");
+    let acquire = runtime_request(
+        &issuer,
+        RuntimeOperation::acquire_lease(A, issuer.mint_holder_id().expect("holder")),
+    );
+    let held = host
+        .process_request_for_test(&acquire, connection)
+        .expect("A's lease");
+    let Some(RuntimeResult::LeaseGranted { token }) = held.result() else {
+        panic!("A's lease: {held:?}");
+    };
+    let release = runtime_request(
+        &issuer,
+        RuntimeOperation::ReleaseLease {
+            token: token.clone(),
+        },
+    );
+    let (asked, go_on) = stop_at(host, MembershipPoint::SessionKeptAsked);
+    let (released, set_held, retired) = thread::scope(|scope| {
+        let releasing = scope.spawn(|| host.process_request_for_test(&release, connection));
+        asked.recv_timeout(GATE_WAIT).expect("the lease's end asks");
+        let removing = scope.spawn(|| applied(host, LEFT));
+        let set_held = host.registered_set_is_held_for_test();
+        let retired = bench.table.registered.lock().expect("the table").clone();
+        go_on.send(()).expect("let the lease's end go on");
+        removing.join().expect("the removal's thread");
+        (
+            releasing.join().expect("the releasing thread"),
+            set_held,
+            retired,
+        )
+    });
+    assert!(set_held.expect("the registered set"), "held while resolved");
+    assert!(retired.is_empty(), "C still has its backend: {retired:?}");
+    let released = released.expect("the release");
+    assert_eq!(
+        released.state(),
+        RuntimeReceiptState::Completed,
+        "{released:?}"
+    );
+    assert!(!summary(host).registered.contains_key(C));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (12) B on an iOS phone; C joins it, then leaves. In between C is keyed to B's device by the table and by
+// the scheduler alike, held by its first-start pause, with the two facts of an iOS handset; no watch, no
+// sampler and neither machine has either. Then nothing of C is kept, B is not paused, and a restart of the
+// applied file has the same table and the same map.
+#[test]
+fn hot5_h12_an_application_joins_and_leaves_the_other_of_an_ios_phone() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = ordered();
+    let states = applications();
+    let phone = Phone {
+        ios: true,
+        ..Phone::default()
+    };
+    let bench = start_file(&root, ids, &states, &phone, ONE, None);
+    let host = &bench.host;
+    applied(host, APPLIED);
+    let joined = summary(host);
+    assert_eq!(joined.instance_table[&ids[1]].device_key, ids[1]);
+    assert_eq!(joined.instance_table[&ids[2]].device_key, ids[1]);
+    assert_eq!(
+        joined.scheduler_shared_devices,
+        BTreeMap::from([(ids[2], ids[1])])
+    );
+    assert_eq!(joined.instance_pauses[C].0, INSTANCE_ADDED_PAUSE_REASON);
+    assert!(!joined.instance_pauses.contains_key(B), "{joined:?}");
+    assert!(joined.link_handsets.is_empty(), "{joined:?}");
+    assert!(joined.state_handsets.is_empty(), "{joined:?}");
+    let facts = instance_facts(host, ids[2]);
+    assert_eq!(
+        fact(&facts, "device.system"),
+        Some(ContractFactValue::String("ios".to_owned()))
+    );
+    assert_eq!(
+        fact(&facts, "device.bound"),
+        Some(ContractFactValue::Boolean(true))
+    );
+
+    bench
+        .reader
+        .answer(answer(InstanceChangeKind::Remove, 2, C_LEFT, &root, ids));
+    applied(host, LEFT);
+    let left = summary(host);
+    assert!(!left.registered.contains_key(C), "{left:?}");
+    assert!(left.scheduler_shared_devices.is_empty(), "{left:?}");
+    assert!(left.instance_pauses.is_empty(), "{left:?}");
+    assert_eq!(
+        host.instance_leftovers_for_test(ids[2], C)
+            .expect("what the stores keep of C"),
+        Vec::<&str>::new()
+    );
+    assert!(sampler(host).is_none());
+    assert_eq!(phone.opened(), (0, 0));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+    let again = restarted_on(&root, ids, &states, &phone, C_LEFT);
+    assert_eq!(again.instance_table, left.instance_table);
+    assert_eq!(
+        again.scheduler_shared_devices,
+        left.scheduler_shared_devices
+    );
 }

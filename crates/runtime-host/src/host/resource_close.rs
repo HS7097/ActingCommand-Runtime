@@ -215,6 +215,10 @@ impl HostShared {
         let mut nemu_instances = 0usize;
         let mut uses_nemu = false;
         for (registered_id, instance) in registered.iter() {
+            #[cfg(test)]
+            self.run_membership_hook_for_test(
+                super::device_membership::MembershipPoint::SessionKeptAsked,
+            )?;
             let resolved = self
                 .execution()?
                 .resolve(&instance.instance_alias)

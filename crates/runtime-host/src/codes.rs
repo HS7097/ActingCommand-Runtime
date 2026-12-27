@@ -1138,7 +1138,8 @@ actingcommand_contract::outcome_codes! {
         BackendSwitchRefused => "backend_switch_refused": error / none,
         // Workflow #513 B1-1a: an `ApplyInstanceChange` was refused (keys
         // `instance_change_problem`, and `alias`, `keys`, `aliases` or (Workflow #513 B1-4)
-        // `hold_reason` as the problem names them; the refusal behind it is its `caused_by`).
+        // `hold_reason`, since 0.12.197 with its deadline `due_at_unix_ms`, as the problem names
+        // them; the refusal behind it is its `caused_by`).
         // Nothing was recorded or changed.
         InstanceChangeRefused => "instance_change_refused": error / none,
         NonfatalErrorMarkedFatal => "nonfatal_error_marked_fatal": error / none,

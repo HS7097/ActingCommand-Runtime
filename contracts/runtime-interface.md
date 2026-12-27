@@ -1313,7 +1313,8 @@ of the removed one, a fence included, comes with it.
 **The applications of one phone** (Workflow #513, since 0.12.197; no revision changes, no record kind
 is new). A handset is added beside the applications already on its phone, in their `device_group`, and
 a bound handset is removed, whether it is alone on its phone or not, each as "The apply and the dry
-run" and "A removal" say and with this besides. No other application is paused, stopped or waited for.
+run" and "A removal" say and with this besides. No other application is paused, stopped or waited for,
+but one alone on its phone may be fenced when another is to join it ("What it does to the others").
 
 - **The device key stays.** A group is keyed by its smallest instance id, and a change moves no other
   member's key. A new id smaller than the others' is `other_instances_affected` (`keys`
@@ -1323,20 +1324,26 @@ run" and "A removal" say and with this besides. No other application is paused, 
   and takes the restart path; alone on its phone it is removed as any other.
 - **Nobody has the phone.** Both changes are made only while no application of the phone runs, holds
   or is lent its device, and none is under a realtime takeover or runs its battle out after one
-  (`hold_reason`): else `instance_not_quiet`, `aliases` the application that has it (every other one of
-  the phone when it cannot be told; none when it is the instance's own). A normal takeover of another
-  application that does nothing at that moment stands in no change's way and stays. Nor is the phone
-  held for a close not confirmed yet, of an application a handset joins or of the one removed while
-  others stay (`instance_resources_fenced` the cause). The instance removed is itself paused at
-  `released`, as for any removal. A dry run judges none of this.
+  (`hold_reason`, with that hold's deadline `due_at_unix_ms`): else `instance_not_quiet`, `aliases` the
+  application that has it (every other one of the phone when it cannot be told; none when it is the
+  instance's own). A realtime takeover is handed back or declared normal by whoever holds it. Under
+  `takeover.running_out` nobody holds one any more: the battle is let run out (the Runtime lifts the
+  hold once it sees it over), its deadline is waited for, or a person resumes that application. A normal
+  takeover of another application that does nothing at that moment stands in no change's way and stays.
+  Nor is the phone held for a close not confirmed yet, of an application a handset joins or of the one
+  removed while others stay (`instance_resources_fenced` the cause). The instance removed is itself
+  paused at `released`, as for any removal. A dry run judges none of this.
 - **The private binding file.** A dry run reads it as it stands and supposes what the change's own swap
   will leave there: a handset joining its phone bound to that phone, a removed one's row gone. An apply
   supposes nothing: a joining handset without its row, and a removed one's row left beside others of its
   phone, are what a start refuses (`candidate_invalid`); the row of one alone on its phone may stay.
 - **What it does to the others.** An application alone on its phone keeps its session past its runs, one
   of several does not: before another joins, that session is closed, the one step of a join that
-  reaches the device. The device-link watch is relisted for a handset added, as before; a removal stops
-  or starts no watch while a handset is left, and no other link moves; the last one removed ends it.
+  reaches the device. A close that leaves its resources unconfirmed refuses the join
+  (`instance_not_quiet`, `aliases` that application, the close's failure the cause) and fences that
+  application, as any such close does, until a self-check of it passes: the one thing a refused join may
+  change. The device-link watch is relisted for a handset added, as before; a removal stops or starts no
+  watch while a handset is left, and no other link moves; the last one removed ends it.
 
 **A change of an entry** (Workflow #513 B1-4, since 0.12.192; no revision changes, no record kind
 is new). An apply whose file differs from the configuration in use by members of one instance's

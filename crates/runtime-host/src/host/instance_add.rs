@@ -233,25 +233,23 @@ impl HostShared {
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
         // Since 0.12.197 (module documentation): the admission guard of the device a handset joins,
-        // never waited for; none for an instance alone on its device.
+        // never waited for; none for an instance alone on its device. Let go, it pumps the device's
+        // queue: what an application there asked meanwhile waits no tick.
         let device_guard = if plan.device == plan.instance_id {
             None
         } else {
             Some(self.instance_guard(plan.device)?)
         };
-        let admission = match device_guard.as_ref().map(|guard| guard.try_lock()) {
+        let admission = match &device_guard {
             None => None,
-            Some(Ok(admission)) => Some(admission),
-            Some(Err(std::sync::TryLockError::WouldBlock)) => {
-                let members = self.members_on_device(plan.device)?;
-                let refused = super::instance_remove::not_quiet(&plan.alias)
-                    .with_aliases(members.into_iter().map(|(_, alias)| alias));
-                return Err(self.refuse_instance_change(links, refused));
-            }
-            Some(Err(std::sync::TryLockError::Poisoned(_))) => {
-                return Err(RequestFailure::poison_without_terminal(lock_poison_error(
-                    HostLocation::LockInstanceAdmission,
-                )));
+            Some(guard) => {
+                let Some(admission) = self.try_lock_admission(guard, plan.device)? else {
+                    let members = self.members_on_device(plan.device)?;
+                    let refused = super::instance_remove::not_quiet(&plan.alias)
+                        .with_aliases(members.into_iter().map(|(_, alias)| alias));
+                    return Err(self.refuse_instance_change(links, refused));
+                };
+                Some(admission)
             }
         };
         // Held to the end: no instruction commits between the checks and the configuration in

@@ -3369,6 +3369,17 @@ impl SeedScheduler {
         Ok(())
     }
 
+    /// Workflow #513 (since 0.12.197): each instance on the device of another member, with that
+    /// device's key; one that keys its own device is not named. A change of who shares a device while
+    /// the Runtime runs leaves the map a start of the applied file has.
+    pub fn shared_devices(&self) -> BTreeMap<InstanceId, InstanceId> {
+        self.device_keys
+            .iter()
+            .filter(|(member, device)| member != device)
+            .map(|(member, device)| (*member, *device))
+            .collect()
+    }
+
     /// Workflow #513 B1-3a: whether the scheduler holds a state of the device `device_key` (its
     /// lease, last release, cooldown or queue).
     pub fn holds_device(&self, device_key: InstanceId) -> bool {

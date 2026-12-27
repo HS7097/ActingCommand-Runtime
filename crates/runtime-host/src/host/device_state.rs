@@ -54,9 +54,11 @@
 //!   its runs passes its own start gate.
 //! - **A handset removed while the Runtime runs** (since 0.12.197; [`forget_handset`]). It leaves the
 //!   machine as soon as its removal's door closed, so no sample reads for it any more; the device's
-//!   other members are sampled as before. A sample or a gate that had it in hand then writes nothing
-//!   more of it, and a failure met for want of it is no failure. The sampler goes on without a handset,
-//!   where a start without one has none: it reads nothing, and the next handset added finds it running.
+//!   other members are sampled as before. A sample that had it in hand looks once more before it writes
+//!   its facts and records, and writes none of it then; a step that fails for want of its instance is
+//!   observed (`device_state_observed` with that failure's code) and is no failure, while any other
+//!   failure goes its usual way. The sampler goes on without a handset, where a start without one has
+//!   none: it reads nothing, and the next handset added finds it running.
 //! - **By convention** (Workflow #515 ACIPB-WIRE, the owner's ruling: a phone that runs ACIPB is
 //!   unlocked and on its home screen at all times): a handset whose touch backend in effect is
 //!   `acipb` has its power and its keyguard taken as satisfied. Neither the start gate, the check
@@ -1142,8 +1144,9 @@ impl HostShared {
 
     /// A failure of a handset's step that leaves the Runtime running is recorded under the
     /// handset's links (`instance_id`); a fatal one is returned. A handset removed while its step ran
-    /// fails nothing: it left the machine before its registration went, so a step that fails for want
-    /// of that registration finds it gone here, and such a failure would otherwise stop the Runtime.
+    /// left the machine before its registration went, so a step that fails for want of that
+    /// registration (`for_want_of_instance`) finds it gone here: observed, and no failure, where it
+    /// would otherwise stop the Runtime. Any other failure of such a step goes its usual way.
     fn contain_handset_failure(
         &self,
         instance_id: InstanceId,
@@ -1151,7 +1154,12 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         match result {
             Ok(()) => Ok(()),
-            Err(_) if !self.device_state_watches(instance_id)? => Ok(()),
+            Err(error)
+                if super::device_membership::for_want_of_instance(&error)
+                    && !self.device_state_watches(instance_id)? =>
+            {
+                self.record_device_state_observed(instance_id, error.outcome())
+            }
             Err(error) if error.is_fatal() => Err(error),
             Err(error) => self.append_lifecycle_failure(
                 RuntimeLifecycleFailureStage::OperationCleanup,
@@ -1307,7 +1315,13 @@ impl HostShared {
                 })
                 .collect::<Vec<_>>()
         };
+        #[cfg(test)]
+        self.run_membership_hook_for_test(super::device_membership::MembershipPoint::SampleTaken)?;
         for (member, alias, (changes, newly_unreadable)) in taken {
+            // Removed since the sample was taken for it: nothing of it is written any more.
+            if !self.device_state_watches(member)? {
+                continue;
+            }
             self.contain_handset_failure(
                 member,
                 self.apply_sample(

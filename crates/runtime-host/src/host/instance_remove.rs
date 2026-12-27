@@ -78,13 +78,19 @@
 //!   forgotten. No record kind is new.
 //! - **Memory.** Under the policy's lock, which every evaluation reads its inputs
 //!   under, so an evaluation sees all of the instance or none of it: the configuration over the
-//!   file in effect, the backend table's entry, the registration, the instance table's record (the
-//!   places of the others numbered again by the file's order) and the policy inputs replaced, the
-//!   remedy table and its variable table marked to be built again. Then, each by its own lock: the
-//!   pause table's and the first-start rule's memory of it, the idle planner's (`host.idle_state`
-//!   recorded when what it keeps changed), the recognition binding, the worker (its sender dropped,
-//!   its thread joined at the shutdown), the scheduler's state of its device, and every map of the
-//!   host that holds it by id or alias (a person's wait, a fence, an unavailability, an entry block,
+//!   file in effect; the start's preparation it owes and the scheduler's state of its device, or, of a
+//!   handset others stay beside, its key there; then the backend table's entry, the registration, the
+//!   instance table's record (the places of the others numbered again by the file's order) and the
+//!   policy inputs replaced, the remedy table and its variable table marked to be built again. The
+//!   scheduler comes before the table (since 0.12.197), the reverse of an add: once the table holds the
+//!   instance no more, the host reads it as alone on its device, under a guard and a gate of its own,
+//!   and a scheduler that still led it to the others' queue would have the sweep's pump of it grant an
+//!   entry of theirs that their own pause holds. The door, the session's close and its lease's end came
+//!   before, and the scheduler refuses every request of a retired instance whether it keys it or not.
+//!   Then, each by its own lock: the pause table's and the first-start rule's memory of it, the idle
+//!   planner's (`host.idle_state` recorded when what it keeps changed), the recognition binding, the
+//!   worker (its sender dropped, its thread joined at the shutdown), and every map of the host that
+//!   holds it by id or alias (a person's wait, a fence, an unavailability, an entry block,
 //!   the failure pairs, the ladder windows and their counter, the emulator watch's counts, the
 //!   observe marks, the touch history, a stopped run, the routine summary, the fact refresh
 //!   recorder, the performance measurement and the performance control's level and rank of it
@@ -105,8 +111,9 @@
 //!   (the pause table, the contained runs, the policy runs, each alone; the scheduler; the queued
 //!   contexts and the ledger of the routine entries it ends) -> (the close's own locks; the pause
 //!   persist gate -> the pause table; the monitor registry and the ledger; `policy`
-//!   -> `policy_inputs` -> `registered_instances` -> the instance table and the backend table's
-//!   map; then each leaf alone). No path takes the instance's guard under the policy's lock
+//!   -> (the start's preparations owed, the scheduler, each alone; `policy_inputs` ->
+//!   `registered_instances` -> the instance table and the backend table's
+//!   map); then each leaf alone). No path takes the instance's guard under the policy's lock
 //!   blocking: an evaluation dispatches only an instance that is not paused and asks a guard
 //!   without waiting.
 
@@ -214,21 +221,14 @@ impl HostShared {
             Ok(plan) => plan,
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
-        // The coordinator's ruling: the instance's admission guard, never waited for.
+        // The coordinator's ruling: the instance's admission guard, never waited for. Let go, it pumps
+        // the device's queue: what another application of the phone asked meanwhile waits no tick.
         let instance_guard = self.instance_guard(plan.instance_id)?;
-        let admission = match instance_guard.try_lock() {
-            Ok(admission) => admission,
-            Err(std::sync::TryLockError::WouldBlock) => {
-                // Of a handset others share the device with, whichever of them it is held for.
-                let refused = not_quiet(&plan.alias)
-                    .with_aliases(plan.others.iter().map(|(_, other)| other.clone()));
-                return Err(self.refuse_instance_change(links, refused));
-            }
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                return Err(RequestFailure::poison_without_terminal(lock_poison_error(
-                    HostLocation::LockInstanceAdmission,
-                )));
-            }
+        let Some(admission) = self.try_lock_admission(&instance_guard, plan.device)? else {
+            // Of a handset others share the device with, whichever of them it is held for.
+            let refused = not_quiet(&plan.alias)
+                .with_aliases(plan.others.iter().map(|(_, other)| other.clone()));
+            return Err(self.refuse_instance_change(links, refused));
         };
         // Held to the end: no instruction commits between the checks and the configuration in
         // effect over the file.
@@ -651,9 +651,14 @@ impl HostShared {
             ..
         } = plan;
         {
+            let at = HostLocation::ApplyInstanceChange;
             // The coordinator's ruling: an evaluation sees all of the instance or none of it.
-            let mut policy = lock(self.policy()?, HostLocation::ApplyInstanceChange)?;
+            let mut policy = lock(self.policy()?, at)?;
             self.take_applied_config(checked.over, &alias)?;
+            // Module documentation ("Memory"): before the instance leaves the registered set and the
+            // table, the reverse of an add.
+            lock(&self.start_preparations_held, at)?.remove(&instance_id);
+            lock(&self.scheduler, at)?.forget_idle_device(instance_id);
             self.retire_instance_live(
                 &mut policy,
                 instance_id,
@@ -666,6 +671,8 @@ impl HostShared {
             )?;
             self.forget_order_of_member(&mut policy, device, (instance_id, &alias), &others)?;
         }
+        #[cfg(test)]
+        self.run_membership_hook_for_test(super::device_membership::MembershipPoint::LeftTheTable)?;
         self.forget_removed_instance(instance_id, &alias, device == instance_id)?;
         // The coordinator's ruling 78: the packages of a game no instance plays any more.
         self.pack_admission.forget_removed(&left_packages, &alias)?;
@@ -702,7 +709,6 @@ impl HostShared {
         if keyed_device {
             super::host_claims::retire_instance_worker(self, instance_id)?;
         }
-        lock(&self.scheduler, at)?.forget_idle_device(instance_id);
         lock(&self.person_waits, at)?.remove(&instance_id);
         lock(&self.resource_fences, at)?.remove(&instance_id);
         lock(&self.unavailable_instances, at)?.remove(&instance_id);
@@ -715,7 +721,6 @@ impl HostShared {
         lock(&self.switch_cooldowns, at)?.remove(&instance_id);
         lock(&self.switch_failing, at)?.remove(&instance_id);
         lock(&self.device_fronts, at)?.remove(&instance_id);
-        lock(&self.start_preparations_held, at)?.remove(&instance_id);
         lock(&self.expired_lease_closes, at)?.retain(|_, owed| {
             owed.remove(&instance_id);
             !owed.is_empty()

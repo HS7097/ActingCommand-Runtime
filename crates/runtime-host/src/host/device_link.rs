@@ -56,14 +56,16 @@
 //!   whose reconnect another member sent sends none for it.
 //! - **A handset removed while the Runtime runs** (since 0.12.197; [`forget_handset`]). It leaves the
 //!   machine as soon as its removal's door closed: from then on nothing the watch reports of it is
-//!   read, no restore of it is asked, and a step already under way for it ends without a word. The
-//!   watch is one process that reads the adb server's whole device list, and the machine is the list of
-//!   whose states are read from it, so the running watch goes on untouched for the other handsets,
-//!   another application of the same phone among them: no process is stopped or started, and no link of
-//!   theirs moves. Its next opening lists the handsets registered then. The last handset removed ends
-//!   the watch, as a start without one opens none ([`end_watch_without_handsets`]); the next one added
-//!   opens it again. A running watch still names a handset removed by the serial it had, so of an alias
-//!   added again it is not read until a watch that lists it runs ([`LinkMachine::on_links`]).
+//!   read, no restore of it is asked, and of a step already under way for it a failure for want of its
+//!   instance is observed (`device_link_observed` with that failure's code) and is no failure, while any
+//!   other failure goes its usual way. The watch is one process that reads the adb server's whole
+//!   device list, and the machine is the list of whose states are read from it, so the running watch
+//!   goes on untouched for the other handsets, another application of the same phone among them: no
+//!   process is stopped or started, and no link of theirs moves. Its next opening lists the handsets
+//!   registered then. The last handset removed ends the watch, as a start without one opens none
+//!   ([`end_watch_without_handsets`]); the next one added opens it again. A running watch still names a
+//!   handset removed by the serial it had, so of an alias added again it is not read until a watch that
+//!   lists it runs ([`LinkMachine::on_links`]).
 //!
 //! No record names a device serial: a handset is its label `handset:<alias>`.
 
@@ -1173,8 +1175,9 @@ impl HostShared {
 
     /// Carries out the handsets' actions in order. A failure that leaves the Runtime running
     /// is recorded under the handset's links and the next action goes on; a fatal one is
-    /// returned. A step of a handset removed while it ran is moot, and so is its failure: the machine
-    /// lost the handset before anything else of it went.
+    /// returned. A step of a handset removed while it ran is moot, and so is its failure for want of the
+    /// instance (`for_want_of_instance`), which is observed alone: the machine lost the handset before
+    /// anything else of it went. Any other failure of such a step goes its usual way.
     fn apply_link_actions(&self, actions: &[LinkAction]) -> RuntimeHostResult<()> {
         for action in actions {
             let instance_id = match *action {
@@ -1225,7 +1228,12 @@ impl HostShared {
             };
             match result {
                 Ok(()) => {}
-                Err(_) if !self.device_link_watches(instance_id)? => {}
+                Err(error)
+                    if super::device_membership::for_want_of_instance(&error)
+                        && !self.device_link_watches(instance_id)? =>
+                {
+                    self.record_device_link_observed(links, error.outcome())?;
+                }
                 // ISO-M (#419) R0.5, ISO-2 (row E22): one handset's step of this pass. A failure
                 // that would stop the Runtime goes to the one decision point against the
                 // handset: a `Global` one latches and ends the pass; an `Instance` one fences that
@@ -1454,7 +1462,9 @@ impl HostShared {
     }
 
     /// Queues the handset's preparation on a self-check claim of its queue (§4.3; no new claim
-    /// kind). A claim the queue refuses is recorded and counts as a failed preparation.
+    /// kind). A claim the queue refuses is recorded and counts as a failed preparation; one of a
+    /// handset removed meanwhile, whose every request is refused, is the step's failure
+    /// (`apply_link_actions`), no failed preparation of an application that is gone.
     fn queue_link_restore(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
         let resolved = self
             .resolve_instance(alias)
@@ -1522,6 +1532,7 @@ impl HostShared {
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
                 Err(*failure.error)
             }
+            Err(failure) if !self.device_link_watches(instance_id)? => Err(*failure.error),
             Err(failure) => {
                 self.append_lifecycle_failure(
                     RuntimeLifecycleFailureStage::OperationCleanup,

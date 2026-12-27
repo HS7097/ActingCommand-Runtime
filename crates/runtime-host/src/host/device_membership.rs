@@ -20,22 +20,42 @@
 //! - **One session at a time.** A member of several keeps no session past its lease, an instance alone
 //!   does. Before a handset joins one that was alone, the session that one kept is closed on a
 //!   dedicated lease of its own ([`HostShared::close_kept_sessions`]), the one step of a join that
-//!   reaches the device; it opens again at that member's next turn, as in every group.
+//!   reaches the device; it opens again at that member's next turn, as in every group. A close that
+//!   leaves its resources unconfirmed refuses the join and fences that member, as any such close does:
+//!   the one thing a refused change may leave behind.
 
 use super::failure_scope::Contained;
 use super::instance_remove::not_quiet;
 use super::resource_close::RetainedClose;
 use super::switch::DeviceFront;
 use super::*;
+use crate::error::spelled;
+use actingcommand_execution_kernel::ExecutionKernelCode;
+
+/// Whether `error` is met for want of its instance: the registered set or the backend table holds it no
+/// more. A step of a handset removed while the step ran fails so, and that alone is no failure of it
+/// (`device_link.rs`, `device_state.rs`): any other, a ledger that takes no record among them, goes its
+/// usual way.
+pub(super) fn for_want_of_instance(error: &RuntimeHostError) -> bool {
+    spelled(
+        error.code(),
+        &[
+            RuntimeErrorCode::InstanceUnknown.code(),
+            HostCode::BackendSelfcheckInstanceUnregistered.code(),
+            ExecutionKernelCode::ExecutionInstanceUnknown.code(),
+        ],
+    )
+}
 
 impl HostShared {
     /// Module documentation ("When"): why the device of `members` is not free for a change of
     /// `alias`, one of them or about to be: a member under a realtime takeover, or whose battle runs
-    /// out after one (`hold_reason` that hold), a policy run or a contained run registered on a member,
-    /// or a lease of the device, whoever's it is and lapsed or not. The refusal names the other member
-    /// it met (`aliases`), or none when it is `alias`'s own. `None`: nothing has the device, and
-    /// nothing gets it while the caller holds the device's admission guard (`_admission`). An entry
-    /// waiting in the device's queue holds nothing back: it keeps its place and its member.
+    /// out after one (`hold_reason` that hold, `due_at_unix_ms` its deadline), a policy run or a
+    /// contained run registered on a member, or a lease of the device, whoever's it is and lapsed or
+    /// not. The refusal names the other member it met (`aliases`), or none when it is `alias`'s own.
+    /// `None`: nothing has the device, and nothing gets it while the caller holds the device's
+    /// admission guard (`_admission`). An entry waiting in the device's queue holds nothing back: it
+    /// keeps its place and its member.
     pub(super) fn device_in_use(
         &self,
         alias: &str,
@@ -52,8 +72,8 @@ impl HostShared {
             )
         };
         for (member, member_alias) in members {
-            if let Some(hold) = self.realtime_takeover(member_alias)? {
-                return Ok(Some(met(*member).held_by(hold)));
+            if let Some((hold, due_unix_ms)) = self.realtime_takeover_until(member_alias)? {
+                return Ok(Some(met(*member).held_until(hold, due_unix_ms)));
             }
         }
         let ids = members
@@ -215,5 +235,83 @@ impl HostShared {
             fronts.remove(&device);
         }
         Ok(())
+    }
+}
+
+/// Tests only: a point where a removal meets another thread, at which a test's hook runs once.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MembershipPoint {
+    /// A device was sampled and its members' changes made, none of them written yet.
+    SampleTaken,
+    /// The instance removed left the registered set and the instance table; its pause, its fence and the
+    /// other maps still hold it.
+    LeftTheTable,
+    /// A lease's end asks whether its session is kept (`HostShared::keeps_device_session`), about to
+    /// resolve a registered instance.
+    SessionKeptAsked,
+}
+
+/// Tests only: the hook armed for each point.
+#[cfg(test)]
+pub(super) type MembershipHooks = BTreeMap<MembershipPoint, Box<dyn FnOnce() + Send>>;
+
+#[cfg(test)]
+impl HostShared {
+    /// Runs the hook armed for `point`, once; nothing when none is.
+    pub(super) fn run_membership_hook_for_test(
+        &self,
+        point: MembershipPoint,
+    ) -> RuntimeHostResult<()> {
+        let hook = lock(
+            &self.membership_hooks_for_test,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .remove(&point);
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl RuntimeHost {
+    /// `hook` runs once, when a thread next reaches `point`.
+    pub(crate) fn run_at_membership_point_for_test(
+        &self,
+        point: MembershipPoint,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::ApplyInstanceChange;
+        lock(&self.shared_ref(at)?.membership_hooks_for_test, at)?.insert(point, hook);
+        Ok(())
+    }
+
+    /// The sweep's pump of `instance_id` alone, registered or not.
+    pub(crate) fn pump_for_test(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::PumpInstanceQueue)?
+            .pump(instance_id)
+    }
+
+    /// Whether some thread holds the registered set, so that no instance comes or goes now.
+    pub(crate) fn registered_set_is_held_for_test(&self) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(HostLocation::ReadInstanceRegistry)?;
+        Ok(matches!(
+            shared.registered_instances.try_lock(),
+            Err(TryLockError::WouldBlock)
+        ))
+    }
+
+    /// The three decisions of the availability of `instance_id` a step may still ask for once its
+    /// instance is gone: made again, withheld, and its self-check's facts dropped.
+    pub(crate) fn decide_availability_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::ApplyInstanceChange)?;
+        shared.regate_policy_instance_availability(instance_id)?;
+        shared.withhold_policy_instance_availability(instance_id)?;
+        shared.invalidate_backend_selfcheck_facts(instance_id)
     }
 }
