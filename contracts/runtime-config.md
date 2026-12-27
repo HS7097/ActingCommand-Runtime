@@ -2595,8 +2595,11 @@ which an adb prints and ends at.
   which lasts until its ledger is read and its devices are open, it tells the gate nothing yet: a gate
   goes by the file's or by what it was told last. **So a mode or a list that `config set` alone set does
   not hold while the Runtime is restarted or a version is installed: the file's do, and a program they do
-  not let pass is refused meanwhile, with its warning. What is to hold for good belongs in the
-  configuration file.**
+  not let pass is refused meanwhile, with its warning. The same goes for `off`: a gate that goes by a
+  file that says `enforce` or `observe` ends another program's adb server on 5037 as those modes do,
+  though an instruction had set `off`, each time the Runtime is restarted, a version is installed, no
+  Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to hold for good
+  belongs in the configuration file.**
 - **The real server** is the one on the configured port. The gate takes it on where the protected adb
   listens there, whoever started it, and has the protected adb start one (`start-server`, with the port
   and the switch above) where nobody listens, at most once a minute and after it saw to 5037. It starts
