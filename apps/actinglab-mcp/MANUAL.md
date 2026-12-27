@@ -1184,7 +1184,11 @@ naming this file.
   operation takes the change back, in the running Runtime too, while no other operation followed.
   Tasks that only waited because the program was missing run again by themselves; `paused_tasks` in the
   answer (0.12.192) names those their own rule keeps paused over it: tell the person, who may have them
-  lifted with `ac_task_lift`.
+  lifted with `ac_task_lift`. A change that got no answer and was finished by `ac_op_resume` names them
+  too (0.12.195), but `null` there means they are not known, not that there are none: read
+  `ac_schedule` for tasks of that application held `policy_task_paused`. In an undo's answer `applied`
+  `null` is the same: whether the running Runtime had taken the change is not known, only that the file
+  is the one from before.
 
 ## 9 Deploy and rollback
 
