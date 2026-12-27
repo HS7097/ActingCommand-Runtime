@@ -694,6 +694,10 @@ actingcommand_contract::outcome_vocabulary! {
         // Workflow #434 LAB-5G5b (since 0.12.57): the rescue module's `mcp plan` finds no
         // `actinglab-mcp.exe` in the manifests of the installed build (`commit_sha`, `path`).
         McpServerNotInBuild => "mcp_server_not_in_build",
+        // MCP-OPTIONAL (since 0.12.195): the rescue module's `mcp plan` on a root that does without
+        // the MCP programs by the choice `new` or `adopt` was given (`--mcp false`): the
+        // installation is whole and its build may carry them (`commit_sha`, `path`).
+        McpNotInstalled => "mcp_not_installed",
         // Workflow #453 S10 (since 0.12.59): the rescue module's `emulators` got no completed
         // discovery from the live build's `actingd discover` (its outcome, or the child's failure,
         // is the cause; fix 1: a child ended at the row's bound has `timeout_ms` and no cause).

@@ -5,6 +5,7 @@
 //! (`actingcommand.install-state.v1`) and `current.json`, the one unfinished operation.
 
 use super::files;
+use super::manifest::OptionalPart;
 use crate::codes::InstallLocation;
 use actingcommand_contract::outcome::{IoOp, Outcome};
 use serde::{Deserialize, Serialize};
@@ -112,6 +113,12 @@ pub(crate) struct InstallState {
     pub(crate) builds: Vec<KeptBuild>,
     pub(crate) packs: Vec<PackEntry>,
     pub(crate) config_sha256: Option<String>,
+    /// MCP-OPTIONAL (since 0.12.195): the parts of a build this root does without (`["mcp"]`),
+    /// chosen when it was built or adopted (`--mcp false`). Written only when there is one, so the
+    /// file of every other root is what it was; a value that is not a list of known parts makes
+    /// the file unreadable, as every other member does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) without: Vec<OptionalPart>,
 }
 
 impl Default for InstallState {
@@ -122,6 +129,7 @@ impl Default for InstallState {
             builds: Vec::new(),
             packs: Vec::new(),
             config_sha256: None,
+            without: Vec::new(),
         }
     }
 }

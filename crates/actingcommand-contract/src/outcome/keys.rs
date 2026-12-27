@@ -1161,4 +1161,8 @@ outcome_keys! {
     last_press_changed: boolean,
     close_words_shown: integer,
     choice_words_shown: integer,
+    // ---- A ledger dump with a record closing a prior owner (since 0.12.195;
+    // contracts/ledger-observer.md §9.4): why such a record was refused, beside `path` the dump
+    // (`prior_epoch_close_admission_conflict`). ----
+    prior_epoch_refusal: vocab(prior_epoch_refusal),
 }
