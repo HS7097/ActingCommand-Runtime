@@ -31,7 +31,14 @@
 //!   decision is recorded already, and in its read of the position after its intent;
 //! - H12: the same admission's read of its approvals, which it can do without, still ends at the
 //!   limit: only that admission is refused, nothing is recorded of its dispatch, and it is granted when
-//!   it is asked again.
+//!   it is asked again;
+//! - H13, H14, H15: a client's request with the writer held in one of its reads past the limit is
+//!   answered `failed` with `writer_response_timeout`, not fatal; nothing latches, no stop is
+//!   requested, and the same request is answered when it is asked again: a cancel's read of the ended
+//!   run's lease (H13), a projection's two reads of the facts at an earlier position (H14) and a
+//!   maintenance assessment's two reads (H15);
+//! - H16: with the writer stuck in such a read the Runtime is stopped as before, once the probe judged
+//!   the writer, and once the writer ended the same request's failure is fatal.
 //!
 //! In H8, H10 and H11 another thread's read, sent behind the held one, ends at the limit.
 //!
@@ -39,14 +46,18 @@
 //! releases. No test waits for time to pass: where a wait must outlast the reply limit, another
 //! read's, which ends at that limit, is what passes it.
 
+use super::gate_369s5::direct_run_package;
 use super::gate_ln_ws_f::hold_next_read;
 use super::*;
 use crate::PolicyCycle;
+use crate::codes::{HostCode, HostLocation};
 use crate::host::{
     AROUND_ADMISSION_POSITION_READ, AROUND_APPROVAL_READ, AROUND_COMPLETED_RUN_READ,
     AROUND_START_CONFIGURE, AROUND_START_SETTLEMENT, AroundReadForTest,
 };
+use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{ContainedTaskCancellationStatus, RuntimeMaintenanceQuery};
 use actingcommand_ledger::{
     LedgerCode, LedgerFailureSink, LedgerLocation, LedgerStatementRun, LedgerWriteFaultGate,
     WriterReadHoldGate, WriterStallGate, WriterStatementRecorder,
@@ -1040,4 +1051,264 @@ fn i1227_h12_an_admissions_read_of_its_approvals_keeps_the_reply_limit() {
         "{admitted:?}"
     );
     host.close().expect("close host");
+}
+
+/// The receipt of a client's request of `operation`.
+fn asked(host: &RuntimeHost, operation: &RuntimeOperation) -> RuntimeReceipt {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    host.process_request_for_test(
+        &runtime_request(&ids, operation.clone()),
+        ConnectionId::new(1).expect("connection"),
+    )
+    .expect("a receipt")
+}
+
+/// `receipt` fails its request alone: the ledger's code for a read not answered in time, at the read
+/// `read_at` names.
+fn assert_unanswered(receipt: &RuntimeReceipt, read_at: &str) {
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(
+        receipt.outcome().code().as_str(),
+        LedgerCode::WriterResponseTimeout.as_str(),
+        "{receipt:?}"
+    );
+    assert_eq!(
+        serde_json::Value::Object(receipt.outcome().values().clone()),
+        serde_json::json!({
+            "operation": read_at,
+            "runtime_code": "runtime_unavailable",
+            "host_halted": false
+        }),
+        "{receipt:?}"
+    );
+}
+
+/// Asks `operation` with the ledger's writer held in the request's read after `passing` others, the
+/// one `read_at` names, until that read ended at the reply limit: the request fails alone. Its
+/// receipt when it is asked again, the writer free.
+fn unanswered_then_asked_again(
+    host: &RuntimeHost,
+    state_root: &Path,
+    operation: &RuntimeOperation,
+    passing: usize,
+    read_at: &str,
+) -> RuntimeReceipt {
+    let hold = WriterReadHoldGate::arm_after(state_root, passing).expect("read hold");
+    let unanswered = asked(host, operation);
+    let held = hold.wait_held(Duration::ZERO);
+    hold.release();
+    assert!(
+        held,
+        "the writer is held in the read after {passing}: {unanswered:?}"
+    );
+    assert_unanswered(&unanswered, read_at);
+    assert_running(host, read_at);
+    let again = asked(host, operation);
+    assert_eq!(
+        again.state(),
+        RuntimeReceiptState::Completed,
+        "asked again: {again:?}"
+    );
+    assert_running(host, read_at);
+    again
+}
+
+#[test]
+fn i1227_h13_a_cancel_whose_lease_read_is_not_answered_in_time_fails_alone() {
+    const ALIAS: &str = "neutral.instance";
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let package = direct_run_package(&root, &state);
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_frame_cleaner_held_for_test()
+            .with_ledger_reply_timeout(REPLY_TIMEOUT),
+        Arc::new(FakeProvider::one(ALIAS, instance_id(), state)),
+    )
+    .expect("runtime host");
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &ids,
+        RuntimeOperation::run_contained_task(
+            ALIAS,
+            ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package).expect("task request"),
+        ),
+    );
+    let ended = host
+        .process_request_for_test(&run, ConnectionId::new(2).expect("connection"))
+        .expect("the run's receipt");
+    assert!(
+        matches!(
+            ended.result(),
+            Some(RuntimeResult::ContainedTaskCompleted { .. })
+        ),
+        "the run ended: {ended:?}"
+    );
+
+    // Its first read is of the run's records, its second of the lease its terminal names.
+    let cancelled = unanswered_then_asked_again(
+        &host,
+        root.path(),
+        &RuntimeOperation::CancelContainedTask {
+            task_request_id: run.request_id(),
+        },
+        1,
+        HostLocation::QueryContainedTaskLeaseTerminal.as_str(),
+    );
+    assert!(
+        matches!(
+            cancelled.result(),
+            Some(RuntimeResult::ContainedTaskCancellation {
+                status: ContainedTaskCancellationStatus::Terminal { .. },
+                ..
+            })
+        ),
+        "{cancelled:?}"
+    );
+    host.close().expect("close host");
+}
+
+#[test]
+fn i1227_h14_a_projection_whose_fact_read_is_not_answered_in_time_fails_alone() {
+    let fixture = Fixture::new();
+    let host = fixture.start(POLICY_NOW_UNIX_MS);
+    host.activate_policy_catalog(&sources())
+        .expect("activate the catalog");
+    dispatch_each(&host, POLICY_NOW_UNIX_MS);
+    let page = |cursor| {
+        ProjectInterfaceRequest::current()
+            .with_decision_page(ProjectDecisionPageRequest::new(1, cursor).expect("page request"))
+            .expect("a paged project request")
+    };
+    let first = project_snapshot(&host, page(None));
+    let cursor = first.decision_page.next_cursor().cloned();
+    assert!(cursor.is_some(), "the first page has a next one: {first:?}");
+    // The live fact store follows this record past the first page's position, so the next page reads
+    // the facts at that position from the ledger.
+    append_approval(&host).expect("a record after the first page");
+    let next = RuntimeOperation::ProjectInterface {
+        request: page(cursor),
+    };
+    // The request's first read is of the head; the facts' are the head again and the records.
+    for passing in [1, 2] {
+        let projected = unanswered_then_asked_again(
+            &host,
+            fixture.root.path(),
+            &next,
+            passing,
+            HostLocation::ProjectFactHistory.as_str(),
+        );
+        assert!(
+            matches!(
+                projected.result(),
+                Some(RuntimeResult::ProjectInterface { .. })
+            ),
+            "{projected:?}"
+        );
+    }
+    host.close().expect("close host");
+}
+
+/// H15, H16: a client's assessment of a trend the ledger holds nothing of.
+fn assessment() -> RuntimeOperation {
+    RuntimeOperation::AssessPredictiveMaintenance {
+        query: Box::new(
+            RuntimeMaintenanceQuery::new(
+                POLICY_INSTANCE_ALIAS,
+                "fixture.observe",
+                FactScope::Instance {
+                    instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+                },
+                "resource.primary",
+                1,
+                POLICY_NOW_UNIX_MS,
+                RuntimePlanningDocument::encode(
+                    RuntimePlanningDocumentKind::MaintenanceTrendPolicy,
+                    &MaintenanceTrendPolicy::default(),
+                )
+                .expect("the trend policy"),
+            )
+            .expect("maintenance query"),
+        ),
+    }
+}
+
+#[test]
+fn i1227_h15_an_assessment_whose_read_is_not_answered_in_time_fails_alone() {
+    let Driven {
+        host, stops, root, ..
+    } = driven();
+    // Its reads are of the head and of the records.
+    for passing in [0, 1] {
+        let assessed = unanswered_then_asked_again(
+            &host,
+            root.path(),
+            &assessment(),
+            passing,
+            ContractLocation::AssessPredictiveMaintenance.as_str(),
+        );
+        assert!(
+            matches!(
+                assessed.result(),
+                Some(RuntimeResult::PredictiveMaintenanceAssessed { .. })
+            ),
+            "{assessed:?}"
+        );
+    }
+    assert!(stops.try_recv().is_err(), "the ledger stops nothing");
+    host.close().expect("close host");
+}
+
+#[test]
+fn i1227_h16_a_client_request_read_of_a_stuck_writer_stops_the_runtime() {
+    let Driven {
+        host,
+        clock,
+        stalls,
+        stops,
+        root,
+        ..
+    } = driven();
+    let hold = WriterReadHoldGate::arm_after(root.path(), 1).expect("read hold");
+    let unanswered = asked(&host, &assessment());
+    let held = hold.wait_held(Duration::ZERO);
+    let early = stalls.try_recv();
+    clock.store(STALL_MS + 1, Ordering::SeqCst);
+    let stall = stalls.recv_timeout(GATE_WAIT);
+    hold.release();
+    // The sealed writer ends once its read does.
+    let refused = asked(&host, &assessment());
+    let stop = stops.recv_timeout(GATE_WAIT);
+    assert!(held, "the writer is held in the assessment's read");
+    assert_unanswered(
+        &unanswered,
+        ContractLocation::AssessPredictiveMaintenance.as_str(),
+    );
+    assert!(
+        early.is_err(),
+        "a read not answered in time is no stuck writer: {early:?}"
+    );
+    for told in [stall, stop] {
+        assert_stuck_in_a_read(&told.expect("the verdict, and the stop of the Runtime"));
+    }
+    assert_eq!(
+        refused.outcome().code().as_str(),
+        HostCode::MaintenanceLedgerPositionQueryFailed.as_str(),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .error_projection()
+            .expect("the request's failure")
+            .fatal,
+        "{refused:?}"
+    );
+    assert!(
+        host.is_shutdown_requested().expect("shutdown flag"),
+        "the latch stops the Runtime"
+    );
+    host.close()
+        .expect_err("the Runtime ended with its ledger failure");
 }

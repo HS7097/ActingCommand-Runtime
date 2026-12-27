@@ -1279,7 +1279,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The ledger was closing and a deferred record it had accepted still had no reply from the writer. Whether that record was committed is not known. The writer is still asked to write out its queue and close after this, so the record may be in the ledger all the same. In this build the only deferred record is the device diagnostic summary, which a stop or an aborted start writes last.",
-      "common_causes": "The writer thread was busy for longer than ledger_observer.writer_reply_timeout_ms, for example with a slow disk, a write it was trying again or a long read ahead of the record.",
+      "common_causes": "The writer thread ended, or was found stuck, before it answered. Since 0.12.197 a slow writer is no cause by itself: the close waits for the reply within ledger_observer.close_timeout_ms, and a writer still busy then ends the close as ledger_close_timeout, whose developer text names this code. Before, a writer busy for longer than ledger_observer.writer_reply_timeout_ms was enough, for example with a slow disk, a write it was trying again or a long read ahead of the record.",
       "handling": "Do not write the record again. After the next start look in the ledger for the stopped owner's last runtime.lifecycle_observed with phase device_diagnostic_summary: when it is there nothing was lost, when it is not only that summary is missing. actingd reports such a stop as ledger_failure with operation close_global_ledger; this code itself shows only in the panic text of an aborted start. If it comes back, check the state root's disk and what kept the ledger writer busy."
     },
     "deferred_replies_poisoned": {
@@ -6096,7 +6096,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a few client requests' reads can still halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written. Since 0.12.195 neither does a read the running Runtime cannot go on without: it waits until the writer answers or is judged stuck.",
+      "description": "The ledger did not answer a read within the reply policy. An optional read fails alone, and so does a client request: since 0.12.197 also a run's cancel, a project projection and a maintenance assessment. An evidence export whose export failed can still halt the host when the read of that failure's record ends so. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written. Since 0.12.195 neither does a read the running Runtime cannot go on without: it waits until the writer answers or is judged stuck.",
       "common_causes": "A response wait expired, or the reader pool refused queued work because it was full, out of time or out of workers.",
       "handling": "Check the operation and service capacity. Retry an unanswered read only when service is available. If host_halted is true, verify the ledger after restart. Reconcile any writes and artifact effects before resubmitting changes."
     },

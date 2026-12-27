@@ -42,11 +42,19 @@
 //   another thread's reads of the same ledger end at the limit; it stays waived until the thread's
 //   last waiver is dropped, and a waiver of another ledger waives nothing of this one;
 // - L14: a thread's dropped waiver takes out one entry of its own and none of another thread's,
-//   whichever came first, and a thread that unwinds leaves none.
+//   whichever came first, and a thread that unwinds leaves none;
+// - L15: a close whose writer is held past the reply limit, two deferred appends behind it, waits for
+//   them within its own bound and ends well, both written once; one the ledger refused still fails
+//   the close with its own code;
+// - L16: a close whose writer is still held at the close's bound ends there, whatever the reply limit
+//   is: `ledger_close_timeout` naming what the writer is in, the missing reply in its detail;
+// - L17: a close without a bound whose writer ended without answering a deferred append ends too, as
+//   `deferred_append_unconfirmed`.
 //
 // The writer is held by the ledger's stall, read hold and write fault gates, which the test
 // releases; the probe reads a clock the test drives. No test waits for time to pass: where a wait
-// must outlast the reply limit, another caller's wait, which ends at that limit, is what passes it.
+// must outlast the reply limit, another caller's wait, which ends at that limit, is what passes it, or
+// in L15 the close's own, of which each `CLOSE_POLL` is a look at its clock.
 
 use super::*;
 use crate::global::history::HistorySelection;
@@ -54,9 +62,9 @@ use crate::global::sqlite::SqliteLedgerStore;
 use crate::global::storage::unique_lease_end;
 use crate::global::write_failure::WriteFailureState;
 use crate::global::{
-    GlobalLedger, GlobalLedgerConfig, LedgerCapturePolicy, LedgerFailurePlan, LedgerFailureSink,
-    LedgerTransactionWork, LedgerWritePolicy, LedgerWriterCommandKind, Sha256SecretFingerprinter,
-    TransactionStateObservation, TransactionWorkError, WaivedThreads,
+    CLOSE_POLL, GlobalLedger, GlobalLedgerConfig, LedgerCapturePolicy, LedgerFailurePlan,
+    LedgerFailureSink, LedgerTransactionWork, LedgerWritePolicy, LedgerWriterCommandKind,
+    Sha256SecretFingerprinter, TransactionStateObservation, TransactionWorkError, WaivedThreads,
 };
 use crate::{
     LedgerCode, LedgerLocation, LedgerWriteFaultGate, PersistedEvent, WriterReadHoldGate,
@@ -99,10 +107,16 @@ const STEP_MS: u64 = 80_000;
 // finding that it is busy, taken at the 60th.
 const BUFFER_RECORDS: u64 = 100;
 const RECORDS_TO_A_SPILL: usize = 74;
-// L10, L12: the close's bound, and how far each look at the writer's clock moves it once the spill
-// holds the writer (L10) or the dump (L12).
+// L10, L12, L15, L16: the close's bound, and how far each look at the writer's clock moves it once the
+// spill holds the writer (L10) or the dump (L12), and throughout (L16).
 const CLOSE_BOUND: Duration = Duration::from_secs(5);
 const LOOK_MS: u64 = 500;
+// L15: the close's looks at the clock, one as it begins to wait and one after each `CLOSE_POLL`
+// without an answer, by which two reply limits have passed.
+const LOOKS_PAST_THE_LIMIT: u64 =
+    1 + 2 * (REPLY_TIMEOUT.as_millis() / CLOSE_POLL.as_millis()) as u64;
+// L16: a reply limit that ends no wait of the test.
+const NO_REPLY_LIMIT: Duration = Duration::from_secs(600);
 // L11: the records of the history the read walks, one a page.
 const PAGES: usize = 3;
 // L12: the clock's time at which the spill ends: the close begins just past the stall limit, and its
@@ -1335,4 +1349,167 @@ fn i1227_l14_a_dropped_waiver_takes_out_one_entry_of_its_own_thread() {
     drop(waives);
     assert!(!ledger.reply_limit_waived(), "the limit is back");
     writer.ledger.close().expect("close");
+}
+
+/// L15, L16: a writer without a failure plan, so without a probe: while the writer is held, only the
+/// close looks at its clock, and each look moves it by `step_ms`.
+fn writer_timed_by_its_close(
+    root: &TempDir,
+    reply_limit: Duration,
+    step_ms: u64,
+) -> (GlobalLedger, Arc<AtomicU64>) {
+    let clock = Arc::new(AtomicU64::new(0));
+    let reading = Arc::clone(&clock);
+    let ledger = sqlite_contract::open(
+        config(root, OWNER)
+            .with_reply_timeout(reply_limit)
+            .with_close_timeout(CLOSE_BOUND)
+            .with_clock(Arc::new(move || {
+                reading.fetch_add(step_ms, Ordering::SeqCst)
+            })),
+    )
+    .expect("a SQLite ledger");
+    (ledger, clock)
+}
+
+/// The close of `ledger` on a thread of its own; its end.
+fn closing(ledger: GlobalLedger) -> mpsc::Receiver<GlobalLedgerResult<()>> {
+    let (ended, end) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = ended.send(ledger.close());
+    });
+    end
+}
+
+#[test]
+fn i1227_l15_a_close_behind_a_writer_held_past_the_reply_limit_waits_for_its_deferred_appends() {
+    for refused in [false, true] {
+        let root = TempDir::new().expect("candidate root");
+        let (ledger, clock) = writer_timed_by_its_close(&root, REPLY_TIMEOUT, 1);
+        let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
+        let read = ledger
+            .query_unawaited_for_test(EventQuery::default())
+            .expect("a read queued");
+        let held = hold.wait_held(GATE_WAIT);
+        // The ledger refuses the second of two records with one event id.
+        let first = event("first");
+        let second = if refused {
+            first.clone()
+        } else {
+            event("second")
+        };
+        let mut accepted = vec![*first.event_id(), *second.event_id()];
+        for draft in [first, second] {
+            ledger.append_deferred(draft).expect("accepted");
+        }
+        let before = clock.load(Ordering::SeqCst);
+        let end = closing(ledger);
+        let waited = wait_until(|| clock.load(Ordering::SeqCst) >= before + LOOKS_PAST_THE_LIMIT);
+        let early = end.try_recv();
+        hold.release();
+        assert!(held, "the writer is held in the read");
+        assert!(waited, "two reply limits passed while the close waited");
+        assert!(
+            early.is_err(),
+            "the close ended while the writer was held: {early:?}"
+        );
+        let closed = end
+            .recv_timeout(GATE_WAIT)
+            .expect("the close ends once the writer goes on");
+        drop(read);
+        if refused {
+            let error = closed.expect_err("a refused deferred append fails the close");
+            assert_eq!(
+                error.code(),
+                LedgerCode::DuplicateEventId.as_str(),
+                "{error:?}"
+            );
+            accepted.truncate(1);
+        } else {
+            closed.expect("a slow writer is no failure of the close");
+        }
+
+        let reopened = sqlite_contract::open(config(&root, "ledger-incident-1227-reopened"))
+            .expect("the closed ledger opens");
+        let written = reopened
+            .query(EventQuery::default())
+            .expect("the records")
+            .iter()
+            .map(|record| *record.event_id())
+            .filter(|event_id| accepted.contains(event_id))
+            .collect::<Vec<_>>();
+        assert_eq!(written, accepted, "each accepted record is written once");
+        reopened.close().expect("close the reopened writer");
+    }
+}
+
+#[test]
+fn i1227_l16_a_close_whose_writer_outlasts_its_bound_names_the_missing_reply() {
+    let root = TempDir::new().expect("candidate root");
+    let (ledger, _clock) = writer_timed_by_its_close(&root, NO_REPLY_LIMIT, LOOK_MS);
+    let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
+    let read = ledger
+        .query_unawaited_for_test(EventQuery::default())
+        .expect("a read queued");
+    let held = hold.wait_held(GATE_WAIT);
+    ledger
+        .append_deferred(event("held back"))
+        .expect("accepted");
+    let closed = closing(ledger).recv_timeout(GATE_WAIT);
+    hold.release();
+    assert!(held, "the writer is held in the read");
+    let error = closed
+        .expect("the close ends at its bound while the writer is held")
+        .expect_err("the writer is left behind");
+    drop(read);
+    assert_eq!(
+        error.code(),
+        LedgerCode::LedgerCloseTimeout.as_str(),
+        "{error:?}"
+    );
+    assert!(error.is_fatal(), "{error:?}");
+    assert_eq!(
+        error
+            .outcome_values()
+            .and_then(|outcome| outcome.value("stage")),
+        Some(&serde_json::json!(LedgerLocation::QueryEvents.as_str())),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .detail()
+            .is_some_and(|detail| detail.contains(LedgerCode::DeferredAppendUnconfirmed.as_str())),
+        "the record is not taken for written: {error:?}"
+    );
+}
+
+#[test]
+fn i1227_l17_a_close_whose_writer_ended_without_answering_a_deferred_append_ends() {
+    let RuntimeWriter { ledger, root, .. } = runtime_writer();
+    ledger
+        .append_deferred(event("unanswered"))
+        .expect("accepted");
+    // As in L3, a reply nobody sends and nobody drops.
+    let (kept, unanswered) = mpsc::sync_channel(1);
+    ledger.deferred.lock().expect("the deferred appends")[0].receiver = unanswered;
+    ledger
+        .sender
+        .as_ref()
+        .expect("writer sender")
+        .send(WriterCommand::TestTerminalFailure {
+            error: GlobalLedgerError::fatal_untyped("test_terminal", "test_writer_failure"),
+        })
+        .expect("inject a terminal failure");
+    let error = closing(ledger)
+        .recv_timeout(GATE_WAIT)
+        .expect("the close ends with its writer")
+        .expect_err("a reply is missing");
+    assert_eq!(
+        error.code(),
+        LedgerCode::DeferredAppendUnconfirmed.as_str(),
+        "{error:?}"
+    );
+    assert!(error.is_fatal(), "{error:?}");
+    drop(kept);
+    drop(root);
 }

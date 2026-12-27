@@ -389,8 +389,10 @@ its budget except the drain-only tick. A boundary that finds a failure fails
 through its existing error path, as a synchronous append failure does; no latch
 refuses the later appends (Workflow #383 AO-1).
 
-Writer shutdown confirms deferred appends first, with the writer reply wait as its
-budget. A failed reply fails the close with that error; a reply still pending is the
+Writer shutdown confirms deferred appends first, since 0.12.197 within the close's own
+bound (`close_timeout_ms`), which its wait for the writer shares, and no longer with the
+writer reply wait as its budget. A failed reply fails the close with that error; a reply
+still pending as the close ends is the
 fatal `deferred_append_unconfirmed`, never a silent drop. A close that also leaves the
 writer or the dump behind ends with `ledger_close_timeout` first and names the other in
 its developer text ([ledger-observer.md §8.2](ledger-observer.md#82-shutdown)). The event
