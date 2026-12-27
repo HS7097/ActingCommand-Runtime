@@ -1301,10 +1301,19 @@ the Runtime's own:
   again. The pauses then end by the same step, claim and reconnect as at a deadline, one record
   `realtime_battle_left` each. A package without a page that follows the battle leaves it to the
   deadline.
+- **Under the global pause no look comes at all**, so nothing sees the battle over and nothing presses
+  its resume again: while the global pause is held the application stays marked as being operated
+  until its deadline, however soon the battle ended. Neither pause ends the other. Once the global one
+  is lifted the looks go on.
+- **A row that was not written.** The looks go by the battle's row of `host.realtime_holds`. Where the
+  hand-over could not write it (`realtime_hand_over_unwatched`, the answer's `run_out.watched` false)
+  nothing looks at the battle, and the pause ends at its deadline.
 - **A battle found paused** is resumed again by a look, one press on the frame it took, while the
   rounds that pressed, the hand-over's own among them, are fewer than
   `scheduling.realtime.resume_rounds` (3) and the battle was never seen running: once it was, only a
-  person can have paused it. What the looks saw is in memory only: after a restart they go on, press
+  person can have paused it. The look after such a press comes the set's `confirm_within_ms` after it,
+  where that is sooner than the interval, so that a battle that took it is seen running before a
+  person pauses it again. What the looks saw is in memory only: after a restart they go on, press
   nothing, and count anew.
 - **A look that fails** is said once per pause and code in the daemon's log and changes nothing else.
 

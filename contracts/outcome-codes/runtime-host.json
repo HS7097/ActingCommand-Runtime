@@ -27348,6 +27348,40 @@
       "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed).",
       "handling": "Do not hand the takeover over again: it is over. The Runtime looks at the game every scheduling.realtime.look_interval_ms and presses the resume of a paused battle again while rounds of scheduling.realtime.resume_rounds are left. To end it sooner, bring the game out of the battle by hand or resume the application's scheduling. If the linked cause repeats, correct the package's pages or the game's realtime.json."
     },
+    "realtime_hand_over_unwatched": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written.",
+      "common_causes": "The fact store refused the row, or the stored host.realtime_holds is not a record this version writes (invalid_runtime_state_fact).",
+      "handling": "Do not hand the takeover over again: it is over. Nothing has to be done for the application to come back; it does at due_at_unix_ms. To have it back sooner, make sure the battle is over and resume the application's scheduling. Settle the linked cause before the next realtime takeover, whose declaration writes the same fact."
+    },
+    "realtime_hand_over_unrecorded": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. Only the request's terminal record could not be written, so the ledger does not hold what the hand-over saw and pressed, and the receipt names no terminal; its answer does say it. It is the cause of the request's success code, or stands beside an earlier warning of the hand-over as its secondary link, and is one line in the daemon's log; the linked cause says why the record was not written.",
+      "common_causes": "The artifact store refused the record, for example for want of room.",
+      "handling": "Do not hand the takeover over again: it is over, and the looks at its battle go on unless realtime_hand_over_unwatched stands beside this code. Keep the receipt's answer if what was seen and pressed matters, and settle the linked cause: other requests' records meet it too."
+    },
     "realtime_battle_left": {
       "category": "info",
       "ladder_class": "none",

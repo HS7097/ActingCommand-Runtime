@@ -38,9 +38,9 @@
 //! the coordinator's rulings of 12-27 on it): [`RealtimeAction::HandOver`], sent before a realtime
 //! takeover's holds are released, resumes a paused battle and replaces those holds by the Runtime's
 //! own pause until a deadline ([`TAKEOVER_RUNNING_OUT_PAUSE_REASON`], [`RealtimeRunOut`]), under
-//! which the battle runs out. A resume that fell short does not fail that request: it is completed,
-//! a warning saying so. Where no battle is on, nothing is replaced and the holds are released as
-//! before.
+//! which the battle runs out. A resume that fell short does not fail that request, nor does a row or a
+//! terminal record that could not be written once the holds were replaced: it is completed, a warning
+//! saying so. Where no battle is on, nothing is replaced and the holds are released as before.
 
 use super::{
     InputAction, LabOperationFrame, RuntimeContractError, RuntimeContractResult,
@@ -315,6 +315,10 @@ pub struct RealtimeRunOut {
     pub expires_at_unix_ms: u64,
     /// The applications it holds, the one of the battle first.
     pub instance_aliases: Vec<String>,
+    /// Whether the Runtime looks at the battle until then, so that the pause ends sooner once the
+    /// battle is seen over. `false` where the row those looks go by could not be written: the pause
+    /// then ends at that time and no sooner ([`RealtimeControlAnswer::handed_over_unwatched`]).
+    pub watched: bool,
 }
 
 impl RealtimeRunOut {
@@ -465,6 +469,15 @@ impl RealtimeControlAnswer {
                 .judgement
                 .as_deref()
                 .is_some_and(RealtimeJudgement::fell_short)
+    }
+
+    /// Since 0.12.195 (`runtime-client` 44): whether a hand-over replaced the takeover's holds and
+    /// nothing looks at the battle ([`RealtimeRunOut::watched`]): the request is completed all the
+    /// same, its receipt carrying why as the success code's cause.
+    pub fn handed_over_unwatched(&self) -> bool {
+        self.run_out
+            .as_ref()
+            .is_some_and(|run_out| !run_out.watched)
     }
 
     /// Since 0.12.195: whether the agent's own input of a press fell short

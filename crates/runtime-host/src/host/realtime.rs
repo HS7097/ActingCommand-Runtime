@@ -1090,6 +1090,13 @@ impl HostShared {
         if next == rows {
             return Ok(());
         }
+        #[cfg(test)]
+        if self
+            .realtime_row_refusal_for_test
+            .swap(false, Ordering::AcqRel)
+        {
+            return Err(refused_write_for_test());
+        }
         let now = self.clock.sample()?.unix_ms;
         let previous = lock(&self.runtime_facts, OPERATION)?
             .get(&RuntimeFactScope::Runtime, REALTIME_HOLDS_FACT_KEY)
@@ -1152,8 +1159,9 @@ impl HostShared {
 
     /// The end of a request that judged: `answer` written as its terminal record, with the application
     /// and the package it judged by, under the lease it judged under; `failure_outcome` tops its
-    /// receipt where the answer fell short, and since 0.12.195 is the warning of a hand-over whose
-    /// resume did. A press in one action whose record cannot be written answers all the same
+    /// receipt where the answer fell short, and since 0.12.195 is the warning of a hand-over that
+    /// replaced the holds with something short of it. A press in one action whose record cannot be
+    /// written answers all the same, and so does such a hand-over, which the daemon's log then says too
     /// ([`unrecorded`]).
     fn recorded(
         &self,
@@ -1177,6 +1185,9 @@ impl HostShared {
             Ok(recorded) => Some(recorded),
             Err(unwritten) => {
                 let (kept, failed) = unrecorded(action, answer, failure_outcome, unwritten)?;
+                if kept.run_out.is_some() {
+                    self.fatal.report_warning(&failed);
+                }
                 answer = kept;
                 failure_outcome = Some(failed);
                 None
@@ -1209,15 +1220,7 @@ impl HostShared {
             .realtime_record_refusal_for_test
             .swap(false, Ordering::AcqRel)
         {
-            return Err(RequestFailure::request(
-                RuntimeHostError::request(
-                    SharedCode::CapacityAdmissionRefused,
-                    OPERATION,
-                    RuntimeErrorCode::InvalidRequest,
-                ),
-                RuntimeReceiptState::Failed,
-                None,
-            ));
+            return Err(refused_write_for_test());
         }
         let bytes = serde_json::to_vec(record)
             .map_err(|_| observation_integrity_failure(HostCode::LabTerminalEncodeFailed))?;
@@ -1401,24 +1404,36 @@ fn followed_by(mut first: RequestFailure, later: &RequestFailure) -> RequestFail
 /// saying why, with the failure it then ends on, `failure` where it fell short already. What a press
 /// in one action sent is never lost: its answer goes out without the record, a shortfall it had kept
 /// with `unwritten` beside it, else its last press ended unconfirmed by `unwritten`, as by a lease
-/// that could not be let go. A press that pressed nothing, and every other action, fails with
-/// `unwritten` itself; a hand-over, which may have pressed and replaced the holds, always Failed
-/// ([`unanswered`]).
+/// that could not be let go. A hand-over that replaced the holds has done all it does: its answer goes
+/// out too, completed, with the warning `realtime_hand_over_unrecorded` caused by `unwritten`, beside
+/// the one it had. A press that pressed nothing, and every other action, fails with `unwritten`
+/// itself; a hand-over that replaced nothing, which may have pressed, always Failed ([`unanswered`]).
 fn unrecorded(
     action: &RealtimeAction,
     answer: RealtimeControlAnswer,
     failure: Option<Outcome>,
     unwritten: RequestFailure,
 ) -> Result<(RealtimeControlAnswer, Outcome), RequestFailure> {
-    match action {
-        RealtimeAction::Press { .. } => {}
-        RealtimeAction::HandOver => return Err(unanswered(unwritten)),
+    match (action, &answer.run_out) {
+        (RealtimeAction::Press { .. }, _) | (RealtimeAction::HandOver, Some(_)) => {}
+        (RealtimeAction::HandOver, None) => return Err(unanswered(unwritten)),
         _ => return Err(unwritten),
     }
     if ends_request(action, &unwritten) {
         return Err(unanswered(unwritten));
     }
     let cause = unwritten.error.outcome();
+    if let Some(run_out) = &answer.run_out {
+        let warning = Outcome::new(RealtimeCode::HandOverUnrecorded)
+            .alias(answer.instance_alias.as_str())
+            .due_at_unix_ms(run_out.expires_at_unix_ms)
+            .caused_by(cause);
+        let warning = match failure {
+            Some(first) => first.link(CauseRelation::Secondary, warning),
+            None => warning,
+        };
+        return Ok((answer, warning));
+    }
     if let Some(failure) = failure {
         return Ok((answer, failure.link(CauseRelation::Secondary, cause)));
     }
@@ -2515,6 +2530,20 @@ impl Judging<'_> {
     }
 }
 
+/// Since 0.12.195, tests only: a write refused for want of room, which leaves the Runtime running.
+#[cfg(test)]
+fn refused_write_for_test() -> RequestFailure {
+    RequestFailure::request(
+        RuntimeHostError::request(
+            SharedCode::CapacityAdmissionRefused,
+            OPERATION,
+            RuntimeErrorCode::InvalidRequest,
+        ),
+        RuntimeReceiptState::Failed,
+        None,
+    )
+}
+
 /// Workflow #513 B1-4 fix round 1, tests only.
 #[cfg(test)]
 impl RuntimeHost {
@@ -2548,6 +2577,14 @@ impl RuntimeHost {
     pub(crate) fn refuse_realtime_record_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(OPERATION)?
             .realtime_record_refusal_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Since 0.12.195: the fact store refuses the next change of `host.realtime_holds`.
+    pub(crate) fn refuse_realtime_row_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(OPERATION)?
+            .realtime_row_refusal_for_test
             .store(true, Ordering::Release);
         Ok(())
     }

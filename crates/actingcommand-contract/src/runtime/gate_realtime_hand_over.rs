@@ -15,13 +15,14 @@ const A: &str = "fixture-instance-a";
 const C: &str = "fixture-instance-c";
 const DUE: u64 = 1_200_000;
 
-/// The pause that replaced the holds of `aliases`.
+/// The pause that replaced the holds of `aliases`, its battle looked at.
 fn run_out(aliases: &[&str]) -> RealtimeRunOut {
     RealtimeRunOut {
         pause_reason: SchedulingPauseReason::new(TAKEOVER_RUNNING_OUT_PAUSE_REASON)
             .expect("a pause reason"),
         expires_at_unix_ms: DUE,
         instance_aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+        watched: true,
     }
 }
 
@@ -84,7 +85,8 @@ fn realtime_hand_over_h1_the_action_is_one_word_and_judges_one_judgement() {
 // h2. An answer without `run_out` is written as before. With it, the answer holds together only beside
 // the one judgement of a resume that did not find the battle over before it pressed, of the reason of
 // the Runtime's own pause, the battle's application first and each once; it reads back, and never falls
-// short: a resume that did is said by `handed_over_unresumed`.
+// short: a resume that did is said by `handed_over_unresumed`, a battle nothing looks at by
+// `handed_over_unwatched`.
 #[test]
 fn realtime_hand_over_h2_an_answer_says_what_replaced_the_holds_and_never_falls_short() {
     let stands = answer(resume(Some(RealtimeVerdict::NotInBattle), None, 0), None);
@@ -112,14 +114,22 @@ fn realtime_hand_over_h2_an_answer_says_what_replaced_the_holds_and_never_falls_
         (unpressed, true),
         (unconfirmed(), true),
     ] {
-        let replaced = answer(judgement, Some(run_out(&[A, C])));
-        replaced.validate().expect("an answer that holds together");
-        assert!(!replaced.fell_short(), "{replaced:?}");
-        assert_eq!(replaced.handed_over_unresumed(), unresumed, "{replaced:?}");
-        let text = serde_json::to_string(&replaced).expect("an answer");
-        let read: RealtimeControlAnswer = serde_json::from_str(&text).expect("it reads back");
-        assert_eq!(read, replaced);
+        for watched in [true, false] {
+            let run_out = RealtimeRunOut {
+                watched,
+                ..run_out(&[A, C])
+            };
+            let replaced = answer(judgement.clone(), Some(run_out));
+            replaced.validate().expect("an answer that holds together");
+            assert!(!replaced.fell_short(), "{replaced:?}");
+            assert_eq!(replaced.handed_over_unresumed(), unresumed, "{replaced:?}");
+            assert_eq!(replaced.handed_over_unwatched(), !watched, "{replaced:?}");
+            let text = serde_json::to_string(&replaced).expect("an answer");
+            let read: RealtimeControlAnswer = serde_json::from_str(&text).expect("it reads back");
+            assert_eq!(read, replaced);
+        }
     }
+    assert!(!stands.handed_over_unwatched(), "nothing was replaced");
 
     let mut other_reason = run_out(&[A]);
     other_reason.pause_reason = SchedulingPauseReason::new("neutral.hold").expect("a reason");
@@ -150,9 +160,10 @@ fn realtime_hand_over_h2_an_answer_says_what_replaced_the_holds_and_never_falls_
 }
 
 // h3. The receipt of a hand-over that replaced the holds is completed: with the kind's success code
-// alone where the battle was seen running, and with the host's warning as that code's cause where the
-// resume fell short, never without it; a resume that fell short with the holds standing fails its
-// request, as a resume's does.
+// alone where the battle was seen running and is looked at, and with the host's warning as that code's
+// cause where the resume fell short or nothing looks at the battle, never without it; it may carry one
+// its answer does not say (a terminal record not written), which a hand-over that replaced nothing
+// may not. A resume that fell short with the holds standing fails its request, as a resume's does.
 #[test]
 fn realtime_hand_over_h3_a_hand_over_that_fell_short_is_completed_with_its_warning() {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
@@ -171,14 +182,17 @@ fn realtime_hand_over_h3_a_hand_over_that_fell_short_is_completed_with_its_warni
         },
     )
     .expect("a request");
+    let receipt =
+        |resume: RealtimeJudgement, run_out: Option<RealtimeRunOut>, outcome: Option<Outcome>| {
+            RuntimeReceipt::realtime_controlled(
+                &request,
+                None,
+                Box::new(answer(resume, run_out)),
+                outcome,
+            )
+        };
     let controlled = |resume: RealtimeJudgement, replaced: bool, outcome: Option<Outcome>| {
-        let run_out = replaced.then(|| run_out(&[A]));
-        RuntimeReceipt::realtime_controlled(
-            &request,
-            None,
-            Box::new(answer(resume, run_out)),
-            outcome,
-        )
+        receipt(resume, replaced.then(|| run_out(&[A])), outcome)
     };
     // Any warning the host makes; the receipt reads none of its values.
     let warning = || Outcome::new(RuntimeErrorCode::RecognitionFailed);
@@ -189,21 +203,40 @@ fn realtime_hand_over_h3_a_hand_over_that_fell_short_is_completed_with_its_warni
     assert_eq!(seen.outcome().code().as_str(), completed);
     assert!(seen.outcome().causes().is_empty(), "{seen:?}");
 
-    let unseen = controlled(unconfirmed(), true, Some(warning())).expect("a receipt");
-    assert_eq!(unseen.state(), RuntimeReceiptState::Completed);
-    assert_eq!(unseen.outcome().code().as_str(), completed);
-    assert_eq!(
-        unseen
-            .outcome()
-            .causes()
-            .iter()
-            .map(|link| link.outcome().code().as_str().to_owned())
-            .collect::<Vec<_>>(),
-        [RuntimeErrorCode::RecognitionFailed.as_str()]
-    );
+    let unwatched = || {
+        Some(RealtimeRunOut {
+            watched: false,
+            ..run_out(&[A])
+        })
+    };
+    for warned in [
+        controlled(unconfirmed(), true, Some(warning())),
+        receipt(resumed(), unwatched(), Some(warning())),
+        // What the answer does not say: a terminal record that was not written.
+        controlled(resumed(), true, Some(warning())),
+    ] {
+        let warned = warned.expect("a receipt");
+        assert_eq!(warned.state(), RuntimeReceiptState::Completed);
+        assert_eq!(warned.outcome().code().as_str(), completed);
+        assert_eq!(
+            warned
+                .outcome()
+                .causes()
+                .iter()
+                .map(|link| link.outcome().code().as_str().to_owned())
+                .collect::<Vec<_>>(),
+            [RuntimeErrorCode::RecognitionFailed.as_str()]
+        );
+    }
 
     controlled(unconfirmed(), true, None).expect_err("a shortfall nobody says");
-    controlled(resumed(), true, Some(warning())).expect_err("a warning of nothing");
+    receipt(resumed(), unwatched(), None).expect_err("a battle nothing looks at, and nobody says");
+    controlled(
+        resume(Some(RealtimeVerdict::NotInBattle), None, 0),
+        false,
+        Some(warning()),
+    )
+    .expect_err("a warning of a hand-over that replaced nothing");
     controlled(unconfirmed(), false, None).expect_err("a failure without its code");
     assert_eq!(
         controlled(

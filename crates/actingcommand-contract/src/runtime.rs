@@ -6915,9 +6915,12 @@ impl RuntimeReceipt {
     /// and the answer beside it, as a contained Lab operation's failed receipt carries its record;
     /// any other answer is completed and carries none. Since 0.12.195 the answer of a press whose
     /// own input fell short is such a failure too, and a hand-over that replaced the takeover's holds
-    /// is completed though its resume fell short: it carries `failure_outcome`, the host's warning, as
-    /// the success code's cause ([`RealtimeControlAnswer::handed_over_unresumed`]), as
-    /// [`Self::scheduling_paused`] carries its causes.
+    /// is completed whatever fell short of it: it may carry `failure_outcome`, the host's warning, as
+    /// the success code's cause, as [`Self::scheduling_paused`] carries its causes, and carries one
+    /// where its answer says that its resume fell short
+    /// ([`RealtimeControlAnswer::handed_over_unresumed`]) or that nothing looks at the battle
+    /// ([`RealtimeControlAnswer::handed_over_unwatched`]). A terminal record that could not be written
+    /// is in the receipt alone.
     pub fn realtime_controlled(
         request: &RuntimeRequest,
         terminal: Option<TerminalEvent>,
@@ -6926,14 +6929,16 @@ impl RuntimeReceipt {
     ) -> RuntimeContractResult<Self> {
         let (state, outcome) = match (answer.fell_short(), failure_outcome) {
             (true, Some(outcome)) => (RuntimeReceiptState::Failed, outcome),
-            (false, Some(warning)) if answer.handed_over_unresumed() => (
+            (false, Some(warning)) if answer.run_out.is_some() => (
                 RuntimeReceiptState::Completed,
                 receipt_state_outcome(request, RuntimeReceiptState::Completed)?.caused_by(warning),
             ),
-            (false, None) if !answer.handed_over_unresumed() => (
-                RuntimeReceiptState::Completed,
-                receipt_state_outcome(request, RuntimeReceiptState::Completed)?,
-            ),
+            (false, None) if !answer.handed_over_unresumed() && !answer.handed_over_unwatched() => {
+                (
+                    RuntimeReceiptState::Completed,
+                    receipt_state_outcome(request, RuntimeReceiptState::Completed)?,
+                )
+            }
             _ => {
                 return Err(RuntimeContractError::new(
                     RuntimeContractCode::InvalidReceiptOutcome,

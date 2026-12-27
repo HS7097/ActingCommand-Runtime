@@ -25,7 +25,7 @@ fn a_failure_after_the_input_was_handed_over_is_failed_whatever_it_was() {
     assert!(!after.poison_runtime, "nothing else of it changes");
 
     // The terminal record of a press refused by a failure that poisons, which leaves no answer to
-    // say what was sent; a hand-over's by any failure.
+    // say what was sent; that of a hand-over that replaced nothing, by any failure.
     let press = RealtimeAction::Press {
         input: InputAction::Tap { x: 5, y: 4 },
         run_ms: 0,

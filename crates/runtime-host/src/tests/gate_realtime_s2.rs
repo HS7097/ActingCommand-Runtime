@@ -39,9 +39,11 @@
 //! the template target `pause_icon`, a 4x4 icon of four flat quadrants searched at (8, 4), which the
 //! sound set's pause follows; the frames show it swapped (never matched) unless a test draws it,
 //! and a click that follows a colour probe, which gives no box to press, is `target_boxless` (d).
-//! Since 0.12.195 the harness also starts with A and C on one device (`gate_realtime_hand_over`).
+//! Since 0.12.195 the harness also starts with A and C on one device, and keeps the warnings handed to
+//! the daemon's log (`gate_realtime_hand_over`).
 
 use super::gate_369_s6c::of_request;
+use super::gate_run_scope::DaemonLog;
 use super::*;
 use crate::codes::{HostCode, RealtimeCode};
 use crate::host::reference_problem;
@@ -401,6 +403,8 @@ pub(super) struct Realtime {
     pub(super) host: RuntimeHost,
     pub(super) clock: Arc<ManualRuntimeClock>,
     pub(super) states: BTreeMap<&'static str, Arc<FakeState>>,
+    /// The daemon's log, a restart's the same one.
+    pub(super) log: Arc<DaemonLog>,
     ids: BTreeMap<&'static str, InstanceId>,
     root: TempDir,
     packs: TempDir,
@@ -440,11 +444,13 @@ impl Realtime {
             ));
         }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
-        let host = Self::host(&root, &packs, &clock, &ids, &states, one_device);
+        let log = Arc::new(DaemonLog::default());
+        let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, one_device);
         Self {
             host,
             clock,
             states,
+            log,
             ids,
             root,
             packs,
@@ -456,12 +462,13 @@ impl Realtime {
     fn host(
         root: &TempDir,
         packs: &TempDir,
-        clock: &Arc<ManualRuntimeClock>,
+        (clock, log): (&Arc<ManualRuntimeClock>, &Arc<DaemonLog>),
         ids: &BTreeMap<&'static str, InstanceId>,
         states: &BTreeMap<&'static str, Arc<FakeState>>,
         one_device: bool,
     ) -> RuntimeHost {
         let mut config = config(root)
+            .with_daemon_reporter(log.clone())
             .with_policy_inputs(identities())
             // Realtime S3 fix round 1: a judgement may run to its request's bound (40 s and more on
             // the manual clock, `gate_realtime_s3`'s t) under one lease, so the leases last the
@@ -518,6 +525,7 @@ impl Realtime {
             host,
             clock,
             states,
+            log,
             ids,
             root,
             packs,
@@ -529,11 +537,12 @@ impl Realtime {
             "the Runtime ran before its restart"
         );
         host.close().expect("close the host");
-        let host = Self::host(&root, &packs, &clock, &ids, &states, one_device);
+        let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, one_device);
         Self {
             host,
             clock,
             states,
+            log,
             ids,
             root,
             packs,

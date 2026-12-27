@@ -27,9 +27,13 @@
 //! the game from the front meanwhile. The rows of `host.scheduling_pause` are recorded first; then the
 //! live table changes under one lock, so no application is without a pause in between and nothing is
 //! dispatched to it (the precedent is `start_pause.rs`). The row of `host.realtime_holds` follows with the
-//! new reason and deadline and no new member; a start that finds the pause without it only waits for the
-//! deadline. A hold whose own request still hands the device back (not yet `released`) refuses the
-//! hand-over before anything is pressed, with the code a resume of it is refused with.
+//! new reason and deadline and no new member. A row that cannot be written changes nothing of the
+//! pauses: the request is completed, `realtime_hand_over_unwatched` its warning and the answer's
+//! `run_out.watched` false, and the battle has only the deadline; a start that finds the pause without
+//! its row waits for the deadline too. A terminal record that cannot be written is the warning
+//! `realtime_hand_over_unrecorded`, and the looks go on. Either is said in the daemon's log. A hold
+//! whose own request still hands the device back (not yet `released`) refuses the hand-over before
+//! anything is pressed, with the code a resume of it is refused with.
 //!
 //! What the new pause is: an instance pause like any other. The scheduler, the idle planner, the
 //! ladder and the probes leave the application alone, a person's resume lifts it, a person's pause
@@ -39,9 +43,12 @@
 //! **The looks** ([`HostShared::look_at_run_outs`], [`HostShared::run_run_out_look`]). The lease sweep
 //! queues a look at the battle every `scheduling.realtime.look_interval_ms` on a self-check claim (no
 //! new claim kind), only while nothing holds or waits for the device, no blackout covers the
-//! application, no fence and no global pause holds it. A look is one frame (the package's own capture
-//! transaction) and one evaluation, and at most one press on that frame, whose effect the next look
-//! sees; the package is loaded, after a restart, with the device let go:
+//! application, no fence and no global pause holds it; one that finds the device in use is none, and
+//! stays due. A look is one frame (the package's own capture transaction) and one evaluation, and at
+//! most one press on that frame, whose effect the next look sees. That look comes the set's
+//! `confirm_within_ms` after the press, where the interval is longer, so that a battle that took the
+//! resume is seen running before a person could pause it again. The package is loaded, after a restart,
+//! with the device let go:
 //!
 //! | the frame shows | what follows |
 //! |---|---|
@@ -275,8 +282,10 @@ impl HostShared {
     /// description). Its holds are read before anything is looked at and again under the persist gate
     /// that replaces them; a hold gone meanwhile (a person's pause, its deadline) replaces nothing, and
     /// after a press the request is then the resume's `realtime_unconfirmed` with that its `caused_by`.
-    /// A failure once the holds were replaced is always Failed and carries no answer: the reason of the
-    /// application's pause says that it was handed over.
+    /// Once the holds were replaced the request is completed: a row or a terminal record that could not
+    /// be written is a warning of it, said in the daemon's log too. Only a failure that stops the
+    /// Runtime ends it then, Failed and without an answer: the reason of the application's pause says
+    /// that it was handed over.
     pub(super) fn hand_over_realtime(
         &self,
         context: RealtimeRequest<'_>,
@@ -285,7 +294,7 @@ impl HostShared {
     ) -> Result<OperationSuccess, RequestFailure> {
         let action = RealtimeAction::HandOver;
         let config = self.realtime_run_out_config()?;
-        let device = self.device_aliases(alias)?;
+        let device = self.aliases_on_device_of(alias)?;
         {
             let table = lock(&self.scheduling_pause, OPERATION)?;
             takeover_holds(&table, alias, &device, hold)?;
@@ -302,19 +311,36 @@ impl HostShared {
             ran,
         } = judged?;
         let mut run_out = None;
+        let mut unwatched = None;
         if !judgements.found_no_battle() {
             let pressed = judgements.pressed();
             let _persist = lock(&self.scheduling_pause_persist_gate, OPERATION)?;
             match self.replace_takeover_holds((alias, hold), &device, config.run_out_within_ms) {
-                Ok(begun) => {
+                Ok(mut begun) => {
                     // Seen running once, the battle's resume is never pressed again.
                     let rounds_left = if ran {
                         0
                     } else {
                         config.resume_rounds.saturating_sub(u32::from(pressed))
                     };
-                    self.watch_running_battle(row, &begun, (config.look_interval_ms, rounds_left))
-                        .map_err(unanswered)?;
+                    let watching = (config.look_interval_ms, rounds_left);
+                    match self.watch_running_battle(row, &begun, watching) {
+                        Ok(()) => {}
+                        Err(failure) if ends_request(&action, &failure) => {
+                            return Err(unanswered(failure));
+                        }
+                        // The holds are replaced all the same: the deadline ends that pause, and no
+                        // look does before it.
+                        Err(failure) => {
+                            begun.watched = false;
+                            let warning = Outcome::new(RealtimeCode::HandOverUnwatched)
+                                .alias(alias)
+                                .due_at_unix_ms(begun.expires_at_unix_ms)
+                                .caused_by(failure.error.outcome());
+                            self.fatal.report_warning(&warning);
+                            unwatched = Some(warning);
+                        }
+                    }
                     run_out = Some(begun);
                 }
                 Err(failure) if !pressed || ends_request(&action, &failure) => return Err(failure),
@@ -339,6 +365,11 @@ impl HostShared {
             (Some(shortfall), None) => Some(shortfall.receipt_outcome()),
             (None, _) => None,
         };
+        // The receipt's one warning: the resume's leads.
+        let outcome = match (outcome, unwatched) {
+            (Some(first), Some(unwatched)) => Some(first.link(CauseRelation::Secondary, unwatched)),
+            (first, unwatched) => first.or(unwatched),
+        };
         self.recorded(
             context,
             (instance_id, lease_id, package_id),
@@ -349,15 +380,9 @@ impl HostShared {
     }
 
     /// The aliases of the applications of `alias`'s device, itself among them.
-    fn device_aliases(&self, alias: &str) -> Result<Vec<String>, RequestFailure> {
+    fn aliases_on_device_of(&self, alias: &str) -> Result<Vec<String>, RequestFailure> {
         let instance_id = self.resolve_instance(alias)?.instance_id();
-        let members = self.device_members(instance_id);
-        let registered = lock(&self.registered_instances, OPERATION)?;
-        Ok(members
-            .iter()
-            .filter_map(|member| registered.get(member))
-            .map(|instance| instance.instance_alias.clone())
-            .collect())
+        Ok(self.device_aliases(instance_id)?)
     }
 
     /// The holds of the takeover `hold` on `device`, `alias`'s among them, replaced by the pause under
@@ -388,6 +413,7 @@ impl HostShared {
             pause_reason: pause.reason,
             expires_at_unix_ms: pause.expires_at_unix_ms,
             instance_aliases: held,
+            watched: true,
         })
     }
 
@@ -395,8 +421,8 @@ impl HostShared {
     /// place of its holds, in the same hold of the persist gate: its row of `host.realtime_holds`
     /// written for that pause, the package kept for the takeover, with its last press, kept for the
     /// looks, and the first look due `look_interval_ms` from now, `rounds_left` rounds left to press the
-    /// resume in. A row that cannot be written leaves the pause to its deadline, and nothing looks at
-    /// the battle.
+    /// resume in. A row that cannot be written is the failure answered: it leaves the pause to its
+    /// deadline, and nothing looks at the battle.
     fn watch_running_battle(
         &self,
         row: &HoldRow,
@@ -666,7 +692,8 @@ impl HostShared {
 
     /// One look under `key`: one frame, one evaluation of the package and, on a set's paused page while
     /// a round is left, one press of its resume on that frame, under every rule a judgement presses by.
-    /// The round is taken before the press is sent, so a press that failed counts too.
+    /// The round is taken before the press is sent, so a press that failed counts too. Once it was sent
+    /// the next look is due when the set's own time to confirm it is over, the interval at the latest.
     fn look_once(
         &self,
         pending: &PendingRunOutLook,
@@ -712,7 +739,12 @@ impl HostShared {
                 .with_run_out_watch(alias, hold.due_unix_ms, RunOutWatch::take_round)?
                 .unwrap_or(false);
             if round_taken {
-                judging.press(&round, set, RealtimePress::Resume, click)?;
+                let returned = judging.press(&round, set, RealtimePress::Resume, click)?;
+                let confirmed_by =
+                    returned.saturating_add(judging.declared.entry.sets[set].confirm_within_ms);
+                self.with_run_out_watch(alias, hold.due_unix_ms, |watch| {
+                    watch.next_look_monotonic_ms = watch.next_look_monotonic_ms.min(confirmed_by);
+                })?;
             }
         }
         Ok(Sight::Paused)
@@ -721,7 +753,7 @@ impl HostShared {
     /// The battle of `alias` is over: the pauses it kept on its device are lifted from the next tick
     /// on, before their deadline.
     fn end_run_out(&self, alias: &str, due_unix_ms: u64) -> RuntimeHostResult<()> {
-        let device = self.device_aliases(alias).map_err(sweep_error)?;
+        let device = self.aliases_on_device_of(alias).map_err(sweep_error)?;
         let kept = {
             let table = lock(&self.scheduling_pause, HostLocation::RunRealtimeLook)?;
             running_out(&table)
@@ -816,5 +848,21 @@ impl RuntimeHost {
                 .get(alias)
                 .map(|watch| (watch.rounds_left, watch.clear_looks, watch.in_flight)),
         )
+    }
+
+    /// When the next look at the battle of `alias` that runs out is due, on the Runtime's monotonic
+    /// clock: a look queued moves it on; `None` when no battle of it runs out.
+    pub(crate) fn run_out_next_look_for_test(&self, alias: &str) -> RuntimeHostResult<Option<u64>> {
+        Ok(
+            lock(&self.shared_ref(OPERATION)?.realtime_run_outs, OPERATION)?
+                .get(alias)
+                .map(|watch| watch.next_look_monotonic_ms),
+        )
+    }
+
+    /// One tick of the looks at the battles that run out, as the lease sweep runs it (the sweep's own
+    /// ticks go on beside it): a look that is due and has nothing in its way is queued when it returns.
+    pub(crate) fn run_out_look_tick_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(OPERATION)?.look_at_run_outs()
     }
 }

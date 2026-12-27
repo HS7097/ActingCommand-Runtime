@@ -642,8 +642,8 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 **A realtime takeover handed over (since 0.12.195; `actingd-config` revision 76;
 [scheduling-pause.md](scheduling-pause.md), "A battle that runs out").** `run_out_within_ms` is how
 long at most a battle handed over runs out under the Runtime's own pause, `look_interval_ms` how far
-apart the Runtime looks at it, and `resume_rounds` in how many rounds it presses the resume of one it
-finds paused, the hand-over's own among them. The first and the last are read at the hand-over, the
+apart the Runtime looks at it at most (sooner after a look that pressed), and `resume_rounds` in how
+many rounds it presses the resume of one it finds paused, the hand-over's own among them. The first and the last are read at the hand-over, the
 interval at every look, so an instruction applies from the next; a deadline already set stays. None
 has a per-instance form.
 
