@@ -32,16 +32,17 @@ use super::*;
 use crate::error::spelled;
 use actingcommand_execution_kernel::ExecutionKernelCode;
 
-/// Whether `error` is met for want of its instance: the registered set or the backend table holds it no
-/// more. A step of a handset removed while the step ran fails so, and that alone is no failure of it
-/// (`device_link.rs`, `device_state.rs`): any other, a ledger that takes no record among them, goes its
-/// usual way.
+/// Whether `error` is met for want of its instance: the registered set, the backend table or the fact
+/// store holds it no more (the last is what a fact written late for it meets first). A step of a
+/// handset removed while the step ran fails so, and that alone is no failure of it (`device_link.rs`,
+/// `device_state.rs`): any other, a ledger that takes no record among them, goes its usual way.
 pub(super) fn for_want_of_instance(error: &RuntimeHostError) -> bool {
     spelled(
         error.code(),
         &[
             RuntimeErrorCode::InstanceUnknown.code(),
             HostCode::BackendSelfcheckInstanceUnregistered.code(),
+            HostCode::RuntimeFactInstanceUnknown.code(),
             ExecutionKernelCode::ExecutionInstanceUnknown.code(),
         ],
     )
