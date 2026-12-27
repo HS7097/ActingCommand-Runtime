@@ -246,6 +246,10 @@ mod gate_454_postcheck;
 // Test-only: Workflow #453 S4, the rescue row `new` on the release fixture and temporary roots.
 #[cfg(test)]
 mod gate_453_s4;
+// Test-only: MCP-OPTIONAL, a root built or adopted without the two MCP programs, and every later
+// check, update, rollback and undo of it.
+#[cfg(test)]
+mod gate_mcp_optional;
 // Test-only: Workflow #453 S9, the rescue row `vision place` on the fake host's actingd.
 #[cfg(test)]
 mod gate_453_s9;
