@@ -2233,19 +2233,84 @@ pub fn stage_unbinding(
     alias: &str,
     ms: u64,
 ) -> Result<Option<StagedBindings>, Outcome> {
+    stage_unbinding_all(config, &[alias.to_owned()], ms)
+}
+
+/// Workflow #513 hot slice 5 (since 0.12.198): [`stage_unbinding`] of every alias of `aliases`, in one
+/// part; `None` when the file holds a row of none of them.
+pub fn stage_unbinding_all(
+    config: &Path,
+    aliases: &[String],
+    ms: u64,
+) -> Result<Option<StagedBindings>, Outcome> {
     let candidate = read_candidate(config)?;
     // Fix round 1: the file as read before its rows, which the swap holds it to.
     let read_sha256 = live_sha256(&candidate.state_root)?;
     let bindings = bindings(&candidate.state_root)?;
-    if bindings.get(alias).is_none() {
+    let (gone, kept): (Vec<_>, Vec<_>) = bindings
+        .iter()
+        .cloned()
+        .partition(|binding| aliases.contains(&binding.alias));
+    if gone.is_empty() {
         return Ok(None);
     }
-    let kept = bindings
-        .iter()
-        .filter(|binding| binding.alias != alias)
-        .cloned()
-        .collect();
     stage(&candidate.state_root, kept, ms, read_sha256).map(Some)
+}
+
+/// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
+/// phone"): the aliases whose rows in the private file of the candidate `config`'s state root no start
+/// of `config` takes: no handset of it has the alias, and the row's device is bound to a handset of it
+/// too (`duplicate_serial`; such a row of a device of its own only is noted, `device_binding_unused`).
+/// Read only; none, in the usual case.
+pub fn rows_left_beside(config: &Path) -> Result<Vec<String>, Outcome> {
+    let candidate = read_candidate(config)?;
+    let bindings = bindings(&candidate.state_root)?;
+    let configured = |alias: &str| {
+        candidate.instances.iter().any(|instance| {
+            instance.alias == alias
+                && instance
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.kind == InstanceDeviceKind::Handset)
+        })
+    };
+    Ok(bindings
+        .iter()
+        .filter(|row| !configured(&row.alias))
+        .filter(|row| {
+            bindings
+                .iter()
+                .any(|other| configured(&other.alias) && other.bound_device() == row.bound_device())
+        })
+        .map(|row| row.alias.clone())
+        .collect())
+}
+
+/// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
+/// phone"): the aliases the private file of the configuration `config`'s state root binds to the phone
+/// `devices` lists by `device_key` under `salt` (none: the installation's own secret), in the file's
+/// order. An iOS row holds the phone's key under that secret alone, so under another salt none of its
+/// rows is told. Read only: no device is asked, and nothing is shown of the file but the aliases.
+pub fn aliases_of_phone(
+    config: &Path,
+    device_key: &str,
+    salt: Option<&KeySalt>,
+) -> Result<Vec<String>, Outcome> {
+    let candidate = read_candidate(config)?;
+    let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
+    let (keyer, _) = key_maker(salt, &secret)?;
+    let bindings = bindings(&candidate.state_root)?;
+    let mut aliases = Vec::new();
+    for binding in bindings.iter() {
+        let same = match binding.serial() {
+            Some(serial) => keyer.device_key(serial)? == device_key,
+            None => salt.is_none() && binding.device_key() == Some(device_key),
+        };
+        if same {
+            aliases.push(binding.alias.clone());
+        }
+    }
+    Ok(aliases)
 }
 
 /// Workflow #479 INST-H: `bindings` checked by the file's rules ([`checked_bytes`]) and written as

@@ -107,6 +107,11 @@
 //!   Fix round 1: a `release-hold` of the hold such a change kept says it as the change would have; the
 //!   way back to dropped backend instructions is a command of its own ([`set_again`]); and a change
 //!   refused for a resource fence names the way out of it ([`WAY_OUT`]).
+//! - Hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one phone"): a handset
+//!   is removed as any instance, its binding file's swap after the configuration's and put back before
+//!   it ([`ApplyIntent::put_back_order`]); and an addition or a removal the Runtime refuses because the
+//!   instance or its phone is not free now never restarts it: the answer says who has the phone and until
+//!   when ([`waits_for`]).
 
 use super::config_swap::{self, BY_HAND, Candidate};
 use super::deploy::StepEnd;
@@ -124,7 +129,7 @@ use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     BACKEND_MEMBERS, DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange,
-    InstanceChangeKind, SchedulingResumeSelfCheck,
+    InstanceChangeKind, SchedulingResumeSelfCheck, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 use actingcommand_lab_ops::takeover::{HANDBACK, TakeoverId};
 use actingcommand_runtime_client::ClientCode;
@@ -137,8 +142,9 @@ pub(crate) const APPLY_REVISION: u64 = 21;
 /// The interface whose declaration says which revisions a Runtime serves.
 const CLIENT_INTERFACE: &str = "runtime-client";
 /// The problems of a refused dry run that the restart path answers (ruling 27): a change of more
-/// than one instance, of the subsystems, or one this Runtime does not apply (an iOS handset added, a
-/// handset removed, a member of an entry only a restart takes, an installed Runtime, a Runtime that
+/// than one instance (hot slice 5: an addition that gives another entry its device group among them), of
+/// the subsystems, or one this Runtime does not apply (the handset whose id keys the others of its phone
+/// removed, a member of an entry only a restart takes, an installed Runtime, a Runtime that
 /// serves the dry run alone).
 pub(crate) const RESTART_PROBLEMS: [&str; 3] = [
     "not_single_instance",
@@ -191,6 +197,28 @@ const QUIET_MEMBER: &str = "quiet";
 const CONFIG_RESTORE: &str = "config_restore";
 /// Workflow #513 hot slice 1: the `next` form of a removal whose candidate is gone.
 const INSTANCE_REMOVE: &str = "instance_remove";
+/// The `next` form of `instance add` again.
+const INSTANCE_ADD: &str = "instance_add";
+/// Workflow #513 hot slice 5: the problem of an apply refused because its instance, or its phone, is
+/// not free now: no restart is the answer to it.
+const NOT_QUIET_PROBLEM: &str = "instance_not_quiet";
+/// Workflow #513 hot slice 5: the member of an answer that says what an addition or a removal waits for
+/// ([`waits_for`]), and what it says of itself in words.
+const WAITING_FOR: &str = "waiting_for";
+const BUSY_NOTE: &str = "these applications have the phone now, and it was not taken from them: run the \
+                         command again once what they run is over; nothing was changed and the Runtime \
+                         was not restarted";
+const HELD_NOTE: &str = "these applications are held until due_at_unix_ms: have whoever holds them hand \
+                         them back (or declare a realtime takeover normal), or wait for that time, then \
+                         run the command again; nothing was changed and the Runtime was not restarted";
+const RUNNING_OUT_NOTE: &str = "a battle runs out after its takeover was handed back: nobody holds these \
+                                applications any more, so there is nothing to hand back. It is over when \
+                                the battle is, at due_at_unix_ms at the latest, or once a person resumes \
+                                the application; then run the command again. Nothing was changed and the \
+                                Runtime was not restarted";
+const FENCED_NOTE: &str = "a close of these applications' session is not confirmed, which keeps the phone: \
+                           a self-check of theirs that passes ends that; then run the command again. The \
+                           configuration was not changed and the Runtime was not restarted";
 /// Workflow #513 hot slice 1 fix round 1 (the coordinator's ruling): the member of an answer, beside
 /// `next`, that holds the way back to the instructions an applied file dropped, for who wants their
 /// old values: `config set` of them ([`set_again`]) and what it says of itself. `next` names only what
@@ -436,6 +464,13 @@ fn refused_keys(outcome: &Outcome) -> Option<&Value> {
         .find_map(|link| refused_keys(link.outcome()))
 }
 
+/// Workflow #513 hot slice 5: what the step `dry_run` of an addition its refusal `refused` sends to the
+/// restart path says beside it, as `config replace`'s says it: the keys that need the restart
+/// ([`RESTART_KEYS`]); nothing when the refusal names none.
+pub(crate) fn restart_result(refused: &Outcome) -> Value {
+    refused_keys(refused).map_or(Value::Null, |keys| json!({ RESTART_KEYS: keys }))
+}
+
 /// Workflow #513 B1-4: the dry run of `candidate`, staged as `part` beside the configuration file, for
 /// `config replace` or `config restore`. Only a change of one instance's entry takes the hot path. An
 /// instance added or removed so, the external runners alone (which this command applies only with a
@@ -534,12 +569,24 @@ impl ApplyIntent {
         self.remove || self.quiet
     }
 
-    /// Workflow #513 B1-H2 (ruling 51): the swaps a refused apply puts back, in that order: the
-    /// configuration's, then the binding file's.
+    /// Workflow #513 B1-H2 (ruling 51): the operation's swaps: the configuration's, then the binding
+    /// file's.
     fn swaps(&self) -> Vec<usize> {
         std::iter::once(self.swap)
             .chain(self.bindings_swap)
             .collect()
+    }
+
+    /// Workflow #513 B1-H2 (ruling 51): the swaps in the order a refused apply puts them back, the
+    /// reverse of the one they went in: the configuration's first. Hot slice 5: a removal's the other way
+    /// round, its binding file having gone in last: a stop between the two leaves a row of an alias no
+    /// handset has, never a handset the file does not bind.
+    fn put_back_order(&self) -> Vec<usize> {
+        let mut swaps = self.swaps();
+        if self.remove {
+            swaps.reverse();
+        }
+        swaps
     }
 }
 
@@ -768,14 +815,17 @@ struct FilesBack {
 /// the configuration's first, then an Android handset's binding file ([`ApplyIntent::swaps`]). One
 /// another hand replaced since its swap is left as it is, and a configuration so replaced leaves
 /// both; a swap recorded undone by an earlier run is not put back again. One that cannot be put back
-/// is the caller's failure, caused by `refused` too, the Runtime's refusal, when there is one.
+/// is the caller's failure, caused by `refused` too, the Runtime's refusal, when there is one. Hot
+/// slice 5: a removal's in its own order ([`ApplyIntent::put_back_order`]), and either of its files
+/// replaced by another hand leaves both: the configuration put back beside a binding file that hand
+/// wrote from the one without the row would hold a handset that file does not bind.
 fn files_back(
     operation: &mut Operation<'_>,
     intent: &ApplyIntent,
     refused: Option<&Outcome>,
 ) -> Result<FilesBack, Outcome> {
     let host = operation.host();
-    let swaps = intent.swaps();
+    let swaps = intent.put_back_order();
     let mut replaced = Vec::new();
     for &swap in &swaps {
         if let Some(found) = config_swap::replaced(operation, swap)? {
@@ -784,8 +834,11 @@ fn files_back(
     }
     // Fix round 1 (ruling 62): a configuration another hand replaced keeps both files as they are;
     // otherwise each swap still the operation's own is put back, the configuration's first.
-    let configuration_replaced = replaced.iter().any(|(swap, _)| *swap == intent.swap);
-    if !configuration_replaced {
+    // Hot slice 5: a removal keeps both once either was replaced.
+    let keep_both = replaced
+        .iter()
+        .any(|(swap, _)| intent.remove || *swap == intent.swap);
+    if !keep_both {
         for &swap in &swaps {
             let left = replaced.iter().any(|(other, _)| *other == swap);
             let undone = operation
@@ -1384,7 +1437,7 @@ fn refused_apply(
         && problem(&refused) == Some(APPLY_RESTART_PROBLEM)
         && let Some(record) = operation.journal().inputs.get(config_swap::ADDED_INPUT)
     {
-        next_form(&mut members, "instance_add", add_again(record));
+        next_form(&mut members, INSTANCE_ADD, add_again(record));
     }
     if again
         && intent.change
@@ -1425,16 +1478,106 @@ fn refused_apply(
         // Workflow #513 hot slice 1: put back by another hand, the candidate is gone: the removal
         // again composes another and names it.
         if by_hand {
-            next_form(
-                &mut members,
-                INSTANCE_REMOVE,
-                json!(["instance", "remove", intent.alias]),
-            );
+            let (name, words) = remove_again(&intent.alias);
+            next_form(&mut members, name, words);
         } else if let Some(file) = replaced_with(operation.journal()) {
             next_form(&mut members, CONFIG_REPLACE, file);
         }
     }
+    // Workflow #513 hot slice 5: not free now, which no restart is the answer to: who has the instance,
+    // or its phone, and until when.
+    if !intent.change && problem(&refused) == Some(NOT_QUIET_PROBLEM) {
+        let again = again_words(operation.journal(), intent);
+        waits_for(&mut members, &refused, again);
+    }
     Ok(StepEnd::Ends(refusal, members))
+}
+
+/// Workflow #513 hot slice 5: the command of an addition's or a removal's `journal` again, as a `next`
+/// form's name and its words.
+fn again_words(journal: &Journal, intent: &ApplyIntent) -> (&'static str, Value) {
+    match journal.inputs.get(config_swap::ADDED_INPUT) {
+        Some(record) => (INSTANCE_ADD, add_again(record)),
+        None => remove_again(&intent.alias),
+    }
+}
+
+/// Workflow #513 hot slice 5: `instance remove` of `alias` again, as [`again_words`] gives it.
+pub(crate) fn remove_again(alias: &str) -> (&'static str, Value) {
+    (INSTANCE_REMOVE, json!(["instance", "remove", alias]))
+}
+
+/// Workflow #513 hot slice 5: what `outcome`, or a cause below it, says stands in a change's way for a
+/// while: the Runtime's refusal of an apply its instance, or its phone, is not free for
+/// ([`NOT_QUIET_PROBLEM`]), or a pause with a deadline the operation's hold does not take
+/// (`scheduling_pause_held_until_deadline`).
+fn in_the_way(outcome: &Outcome) -> Option<&Outcome> {
+    let refused = outcome.value(CHANGE_PROBLEM).and_then(Value::as_str) == Some(NOT_QUIET_PROBLEM);
+    if refused || outcome.is(SharedCode::SchedulingPauseHeldUntilDeadline) {
+        return Some(outcome);
+    }
+    outcome
+        .causes()
+        .iter()
+        .find_map(|link| in_the_way(link.outcome()))
+}
+
+/// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
+/// phone"): what an addition or a removal refused with `refusal` waits for, as the member
+/// [`WAITING_FOR`] of the answer's `members`: `aliases`, the applications that have the phone (the
+/// instance's own when the Runtime names no other), and of a hold its `hold_reason` and its deadline
+/// `due_at_unix_ms`, each as the refusal names it, with a `note` in words. `next` names the ways on that
+/// are the caller's: the hand-back of a takeover, by its id (never of `takeover.running_out`, which
+/// nobody holds any more), the self-check that ends a fence, and `again`, the command, for once the
+/// phone is free. Whether the refusal names anyone; nothing is said otherwise.
+pub(crate) fn waits_for(
+    members: &mut Map<String, Value>,
+    refusal: &Outcome,
+    again: (&'static str, Value),
+) -> bool {
+    let Some(refused) = in_the_way(refusal) else {
+        return false;
+    };
+    let text = |key: &str| refused.value(key).and_then(Value::as_str);
+    let aliases = match refused.value("aliases").and_then(Value::as_array) {
+        Some(aliases) if !aliases.is_empty() => aliases.clone(),
+        _ => text("alias")
+            .map(|alias| json!(alias))
+            .into_iter()
+            .collect(),
+    };
+    let Some(first) = aliases.first().cloned() else {
+        return false;
+    };
+    let hold = text("hold_reason").or_else(|| text("pause_reason"));
+    let mut waiting = Map::new();
+    waiting.insert("aliases".to_owned(), Value::Array(aliases));
+    let note = match hold {
+        Some(TAKEOVER_RUNNING_OUT_PAUSE_REASON) => RUNNING_OUT_NOTE,
+        Some(_) => HELD_NOTE,
+        None if fenced(refused) => FENCED_NOTE,
+        None => BUSY_NOTE,
+    };
+    if let Some(hold) = hold {
+        waiting.insert("hold_reason".to_owned(), json!(hold));
+        if TakeoverId::parse(hold).is_some() {
+            next_form(
+                members,
+                HANDBACK,
+                json!([HANDBACK, first, "--takeover", hold]),
+            );
+        }
+    } else if fenced(refused) {
+        next_form(members, SELF_CHECK, json!(["emu", "selfcheck", first]));
+    }
+    if let Some(due) = refused.value("due_at_unix_ms") {
+        waiting.insert("due_at_unix_ms".to_owned(), due.clone());
+    }
+    waiting.insert("note".to_owned(), json!(note));
+    members.insert(WAITING_FOR.to_owned(), Value::Object(waiting));
+    let (name, words) = again;
+    next_form(members, name, words);
+    true
 }
 
 /// `config replace` of the file a journal's operation puts in place (its input `file`), as the

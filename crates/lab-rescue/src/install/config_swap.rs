@@ -255,7 +255,9 @@ pub(crate) fn candidate(
 /// Workflow #479 INST-H: or [`DEVICE_INPUT`]). Workflow #479 INST-H: `bindings`, the private
 /// binding file the command staged beside the live one, swapped in by the same operation. Workflow
 /// #513 B1-2: `apply`, the running Runtime is asked to apply the added instance after the swap (the
-/// step `apply_change`, `super::instance_change`), with no hold. Workflow #513 B1-H2: an Android
+/// step `apply_change`, `super::instance_change`), with no hold. Hot slice 5: `bindings` also for the
+/// part of a file `config replace` puts in place without a handset whose row no start would take
+/// (`crate::rescue`). Workflow #513 B1-H2: an Android
 /// handset's apply comes after both swaps, the binding file's first ([`BindingsSwap`]). Workflow
 /// #513 B1-3b: `instance remove`'s, its input [`REMOVED_INPUT`] and `added` the removed instance's
 /// record, applied after the pause step of its hold (no close, no start). Workflow #513 B1-4: a
@@ -282,7 +284,9 @@ pub(crate) struct Staged {
 /// first, so that a stop between the two swaps leaves a row of an alias no handset has yet (a
 /// start notes it, `device_binding_unused`, and binds nothing) and never a handset the file does
 /// not bind, which a Runtime started in between would hold unbound until its next start; `op
-/// resume` then swaps the configuration in and asks the apply of both.
+/// resume` then swaps the configuration in and asks the apply of both. Workflow #513 hot slice 5: a
+/// handset removed without a restart is the same the other way round, for the same reason: the
+/// configuration first, then the file without its row.
 #[derive(Clone)]
 pub(crate) struct BindingsSwap {
     pub(crate) live: PathBuf,
@@ -359,6 +363,10 @@ pub(crate) fn base_moved(operation: &Operation<'_>) -> Option<Outcome> {
 /// renames (no file there, the kept one beside it); any other file, or none, is `config_base_changed`
 /// of the operation's command naming the configuration. A file that is there and cannot be read says
 /// neither: the read's failure, the operation left for `op resume`. `None` for any other operation.
+/// Workflow #513 hot slice 5: of a handset's removal, whose binding file is swapped in after the
+/// configuration, that file is looked at with it: one that is no longer the version its part was staged
+/// against is `bindings_changed` naming it, before the first of the two is swapped, so that nothing is
+/// to be put back.
 pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>, Outcome> {
     let journal = operation.journal();
     let composed = [ADDED_INPUT, REMOVED_INPUT, CHANGED_INPUT]
@@ -387,9 +395,25 @@ pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>,
             .is_some_and(|old| paths.step(old).exists()),
         Err(error) => return Err(files::os_failure(&live, &error, IoOp::Read)),
     };
-    Ok((!goes_on).then(|| {
-        super::refusal(journal.kind.location(), InstallRefusal::ConfigBaseChanged).path(&live)
-    }))
+    let command = journal.kind.location();
+    if !goes_on {
+        return Ok(Some(
+            super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&live),
+        ));
+    }
+    // Hot slice 5: a handset removed, whose binding file goes in after the configuration.
+    if journal.inputs.get(REMOVED_INPUT).is_none() {
+        return Ok(None);
+    }
+    let Some(bindings) = journal.steps.iter().find(|step| {
+        step.kind == StepKind::SwapFile
+            && step.target != CONFIG_FILE
+            && matches!(step.state, StepState::Planned | StepState::Started)
+    }) else {
+        return Ok(None);
+    };
+    let intent = operation.intent::<SwapIntent>(bindings.n)?;
+    Ok(bindings_changed(operation, &intent, command))
 }
 
 /// Workflow #513 hot slice 1: what is left to do before `operation` ends with `refusal`, its

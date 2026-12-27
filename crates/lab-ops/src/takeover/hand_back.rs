@@ -35,6 +35,13 @@
 //! the application, asks again, for [`HAND_OVER_BUSY_WAIT_MS`] from the first such refusal; what else
 //! the status shows is one of the rows above. Refused so to the end, the row fails with it and every
 //! hold is kept.
+//!
+//! Since 0.12.198 an application may be gone when its takeover is handed back: a running Runtime takes
+//! one out of the applications of a phone while the others are held (Workflow #513;
+//! `contracts/runtime-interface.md`, "The applications of one phone"). It has no hold left, so its
+//! hand-back is done, not failed. One gone after the row's first status read shows no pause any more and
+//! is `already_gone`. One gone before it, when it is the application named, is that too, its row
+//! `registered` `false`, and the device is the one the takeover still holds, by its id.
 
 use super::*;
 use crate::live_view_probe::ProbeClock;
@@ -59,6 +66,8 @@ pub const HAND_OVER_RETRY_PAUSE_MS: u64 = 1_500;
 const RUN_OUT: &str = "run_out";
 const RESULT_UNKNOWN: &str = "result_unknown";
 const NEXT: &str = "next";
+/// Since 0.12.198: `false` in the row of an application named that the Runtime holds no more.
+const REGISTERED: &str = "registered";
 
 /// How the row connects again: one more connection to the same Runtime, of its own.
 pub type ConnectAgain<'a> = dyn Fn() -> Result<RuntimeClient, RuntimeClientError> + 'a;
@@ -70,7 +79,9 @@ pub type ConnectAgain<'a> = dyn Fn() -> Result<RuntimeClient, RuntimeClientError
 /// `{instance, members}`, each member `{alias, release, resumed?, pause_reason?, outcome?,
 /// realtime?}`, and after a hand-over `run_out` and `warnings` where there are any. A resume the
 /// Runtime denies while the member still shows the takeover's pause, refuses otherwise or does not
-/// answer, fails the row after every member was asked, the members beside the first such failure.
+/// answer, fails the row after every member was asked, the members beside the first such failure. Since
+/// 0.12.198 an application named that the Runtime holds no more is `already_gone` with `registered`
+/// `false`, a `note` saying so, beside the members of the device the takeover still holds.
 pub fn hand_back(
     client: &RuntimeClient,
     selector: &str,
@@ -80,25 +91,51 @@ pub fn hand_back(
     clock: &dyn ProbeClock,
 ) -> Result<Map<String, Value>, Refusal> {
     let status = client.status().map_err(|error| Refusal::runtime(&error))?;
-    let named = select(&status, selector)?;
+    let (named, unknown) = match select(&status, selector) {
+        Ok(named) => (Some(named), None),
+        Err(refusal) if refusal.outcome.is(RuntimeErrorCode::InstanceUnknown) => {
+            (None, Some(refusal))
+        }
+        Err(refusal) => return Err(refusal),
+    };
     let keys = [
         CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX,
         REALTIME_HOLDS_FACT_KEY,
     ];
     let facts = facts_of(client, &keys, root)?;
+    // Since 0.12.198: with the application named gone, its device is the one the takeover still holds.
+    let held = status
+        .instances()
+        .iter()
+        .filter(|member| member.pause().is_some_and(|pause| id.holds(pause)))
+        .collect::<Vec<_>>();
+    let members = match named.or(held.first().copied()) {
+        Some(member) => members_in(&status, member, &facts)?,
+        None => Vec::new(),
+    };
     let device = Device {
-        named: named.instance_alias(),
-        members: members_in(&status, named, &facts)?,
+        named: named.map_or(selector, |named| named.instance_alias()),
+        registered: named.is_some(),
+        members,
         id,
     };
+    // An id is a deadline, which two takeovers of two devices may share: nothing says then which of the
+    // two was the gone application's, so neither is handed back.
+    if let Some(unknown) = unknown
+        && held.iter().any(|held| !device.holds_member(held))
+    {
+        return Err(unknown);
+    }
     let handed = device.hand_over(client, &facts, root, (connect_again, clock))?;
     device.release(handed)
 }
 
 /// The device a takeover hands back: the application named, every member of it as the row's first
-/// status read shows them, the one named first, and the takeover id.
+/// status read shows them, the one named first, and the takeover id. Since 0.12.198 the application
+/// named may be `registered` no more: it is then no member.
 struct Device<'s> {
     named: &'s str,
+    registered: bool,
     members: Vec<&'s RuntimeInstanceStatus>,
     id: &'s TakeoverId,
 }
@@ -132,6 +169,22 @@ impl HandedOver {
 }
 
 impl Device<'_> {
+    /// Whether `member` is one of the device's.
+    fn holds_member(&self, member: &RuntimeInstanceStatus) -> bool {
+        self.members
+            .iter()
+            .any(|own| own.instance_alias() == member.instance_alias())
+    }
+
+    /// The row of the application named when the Runtime holds it no more: it has no hold left.
+    fn unregistered(&self) -> Option<Value> {
+        (!self.registered).then(|| {
+            let mut row = released(self.named, ALREADY_GONE);
+            row.insert(REGISTERED.to_owned(), Value::Bool(false));
+            Value::Object(row)
+        })
+    }
+
     /// `hand_over` sent to each application of the device that this takeover holds and declared
     /// realtime by `facts`, one after another, until one of them is answered with the pause that took
     /// the holds' place: before any hold of the device is released. None declared: nothing is sent.
@@ -278,7 +331,7 @@ impl Device<'_> {
     /// it is (`running_out`), every other one's hold of this takeover is resumed by the pause the
     /// status shows then. The row's answer, or its first failure with it.
     fn release(&self, mut handed: HandedOver) -> Result<Map<String, Value>, Refusal> {
-        let mut rows = Vec::new();
+        let mut rows = Vec::from_iter(self.unregistered());
         let mut failed = None;
         for member in &self.members {
             let alias = member.instance_alias();
@@ -307,6 +360,9 @@ impl Device<'_> {
         }
         if !handed.warnings.is_empty() {
             answer.insert(WARNINGS.to_owned(), Value::Array(handed.warnings));
+        }
+        if !self.registered {
+            answer.insert(NOTE.to_owned(), json!(NOTE_UNREGISTERED));
         }
         match failed {
             None => Ok(answer),
@@ -367,6 +423,7 @@ impl Device<'_> {
             }
             Value::Object(row)
         });
+        let rows = self.unregistered().into_iter().chain(rows);
         let rows = rows.collect::<Vec<_>>();
         let mode = |mode: RealtimeMode| {
             json!([
@@ -456,6 +513,11 @@ const NOTE_UNSERVED: &str = "nothing was sent and nothing released: the takeover
 const NOTE_NOT_KNOWN: &str = "whether the takeover was handed over is not known, and nothing was \
      released. Read the application's pause in status: takeover.running_out, it was handed over and \
      nothing is left to do; the takeover id, hand back again.";
+
+/// What a hand-back whose application the Runtime holds no more says of it (`note`).
+const NOTE_UNREGISTERED: &str = "the Runtime holds no application of this name now: it was removed since \
+     the takeover, or the name is another. Nothing of it is left to hand back; what the takeover still \
+     held of its device was handed back by its id.";
 
 /// Whether the Runtime of the install root `root` takes a hand-over: its manifest declares
 /// `runtime-client` [`REALTIME_HAND_OVER_REVISION`] or later. Any other root is refused as
