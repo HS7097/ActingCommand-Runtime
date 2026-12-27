@@ -615,7 +615,7 @@ fn hot3_h7_an_ios_handsets_application_and_device_and_an_unbound_one_take_the_re
 
 /// The backends of A and B in the file in use, and those the changed file gives A.
 const PHONE_OLD: [&str; 2] = ["maatouch", "scrcpy"];
-const PHONE_NEW: [&str; 2] = ["acipb", "acipb"];
+const PHONE_NEW: [&str; 2] = ["adb_shell_input", "adb"];
 
 /// The file that gives A's entry the backends [`PHONE_NEW`], and the one that gives it back its own.
 fn phone_backends_changed() -> Edit {

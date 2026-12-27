@@ -1115,9 +1115,8 @@ fn assert_answer_takes_the_restart(bench: &EditBench, keys: &[String]) {
 
 // (8) What only a restart takes is `unsupported_change` naming A and the keys, in a dry run and in an
 // apply alike, nothing changed: members no running Runtime takes beside ones it does (a backend among
-// them since hot slice 4), the policy's
-// row, `start_paused` named `true` while no start applied it (a start of the file would pause A), and
-// the application of a member of a device group.
+// them since hot slice 4), the policy's row, `start_paused` named `true` while no start applied it (a
+// start of the file would pause A), and the application of a member of a device group.
 #[test]
 fn b1_4_8_what_only_a_restart_takes_is_unsupported_and_names_its_keys() {
     let member = |name: &str| format!("instances[{A}].{name}");
@@ -1194,9 +1193,11 @@ fn compared(summary: InstanceStateSummary) -> InstanceStateSummary {
     summary
 }
 
-/// Hot slice 4: the two backends of A's entry, the touch backend first, as rows of its section.
+/// Hot slice 4: the two backends of A's entry, the touch backend first, as rows of its section, and its
+/// stuck recovery off: a preparation that fails starts no ladder, which would hold A's device.
 fn backend_rows([touch, capture]: [&str; 2]) -> Rows {
     vec![
+        (STUCK_RECOVERY, FactScalar::Boolean(false)),
         (TOUCH_BACKEND, FactScalar::String(touch.to_owned())),
         (CAPTURE_BACKEND, FactScalar::String(capture.to_owned())),
     ]

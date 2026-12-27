@@ -4,9 +4,9 @@
 // contracts/runtime-interface.md, "A change of an entry"): the touch and the capture backend of an
 // emulator's entry changed in the file, on the bench of `gate_513_b1_1b::edit`. A is registered with the
 // backends its entry names, B with none; both are bound to an endpoint (A by discovery in (3)) and
-// prepared at the start, so A's session is open when its pause hands the device back. A fake open says
-// which backends were registered when it was made; one a test names does not open. Nothing reaches a
-// device; the emulator's status is scripted.
+// prepared at the start, and A's pause keeps the session that opened. A touch backend a test names does
+// not open. A's stuck recovery is off (`backend_rows`), so no failed preparation starts a ladder. Nothing
+// reaches a device; the emulator's status is scripted.
 
 use super::super::super::emulator_controller::{
     FAKE_EMULATOR_PORT, FakeEmulatorController, running_state, stopped_state,
