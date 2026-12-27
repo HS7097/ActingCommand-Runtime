@@ -328,10 +328,17 @@ fn capacity_closed_the_opening_wakes_the_policy_once_and_the_next_round_dispatch
         .release_policy_dispatch_lease_for_test(&context)
         .expect("end the dispatch's lease");
 
+    // Each record's severity is its event type's category (`record_severity`): none of them carries
+    // an outcome, so none is an error, however little space is free.
     assert_eq!(disk.gate_history(), [false, true, false]);
+    assert!(
+        disk.severities(EventType::PerformanceSummary)
+            .iter()
+            .all(|severity| *severity == EventSeverity::Info)
+    );
     assert_eq!(
         disk.severities(EventType::PerformancePressureStarted),
-        [EventSeverity::Error]
+        [EventSeverity::Warning]
     );
     assert_eq!(
         disk.severities(EventType::PerformancePressureEnded),

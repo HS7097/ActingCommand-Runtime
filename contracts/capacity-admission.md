@@ -107,10 +107,12 @@ until the gate opens; so does an emulator that memory relief stops meanwhile, as
 again at the next check. Neither is new in 0.12.198.
 The sample that closes the gate and the one that opens it are each one `perf.summary`,
 recorded at once and waking the policy driver, so the next evaluation after the opening
-dispatches as usual; while the gate stays closed the summaries of the interval go on as ever
-(of severity error under hard pressure). The evaluation judges neither the sample's age nor
-its volumes' bindings; the admission does, by the rules above, and still refuses a dispatch
-that the closing met between its evaluation and its admission. What a client asks for is
+dispatches as usual; while the gate stays closed the summaries of the interval go on as ever.
+None of them is an error: a `perf.summary` is of severity info whatever its volumes hold, and
+the pressure's start (`perf.pressure_started`, once below `soft_bytes`) a warning. The
+evaluation judges neither the sample's age nor its volumes' bindings; the admission does, by
+the rules above, and still refuses a dispatch that the closing met between its evaluation and
+its admission. What a client asks for is
 answered as before: a run, a lease or a capture is refused `capacity_admission_refused` at
 once, with its records.
 
