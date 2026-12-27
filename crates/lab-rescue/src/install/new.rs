@@ -2,8 +2,9 @@
 
 //! Workflow #453 S4 (`contracts/install-cli.md`, "Fresh root"; register, "Slice #453 S4"): the
 //! rescue row `new <new_root> --build <dir> [--new-state-root <dir>] [--mumu-root <dir>]
-//! [--lab-authoring true|false] [--mcp true|false] [--watchdog]`, a fresh installation root built from a verified
-//! release or kept build, with its first configuration. `actingctl install` has no `new`.
+//! [--lab-authoring true|false] [--mcp true|false] [--watchdog]`, a fresh installation root built
+//! from a verified release or kept build, with its first configuration. `actingctl install` has no
+//! `new`.
 //!
 //! - **Where.** The row acts on the root it names, not on the root of the program that runs it:
 //!   it is the one rescue row served without a located root (`crate::rescue`, `answer_here`), so
