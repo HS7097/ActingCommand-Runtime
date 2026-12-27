@@ -327,6 +327,68 @@ fn rd2_t3_a_handset_back_at_device_is_prepared_after_the_settle_wait_and_restore
     run.host.close().expect("close host");
 }
 
+// Since 0.12.198 the applications of one phone each come back with it (`gate_437_ag1`); a handset alone
+// on its device goes through the steps it had. Its start prepared it, so its first list, at `device`,
+// queues nothing however long the link stays, and records no wait and no restore. Gone and back, it is
+// prepared once, after its settle wait: one `device_link_waiting`, one `device_link_restored` and
+// nothing else of the link. Until then its availability names the self-check it needs, no more the
+// state it left.
+#[test]
+fn rd2_t3_a_handset_alone_is_prepared_by_its_start_and_once_by_its_links_return() {
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let on_clock = Arc::clone(&clock);
+    let run = handset_host_with(|_, settings| settings.with_runtime_clock(on_clock));
+    let host = &run.host;
+    let preparations = || {
+        phases(&all_events(host))
+            .into_iter()
+            .filter(|(event, phase)| {
+                event.links().instance_id() == Some(&run.handset)
+                    && matches!(
+                        phase,
+                        RuntimeLifecyclePhase::InstancePreparationFinished { outcome: None, .. }
+                    )
+            })
+            .count()
+    };
+    list(host, DeviceLinkState::Device);
+    clock.advance(10_000);
+    host.device_link_tick_for_test().expect("tick");
+    assert_eq!(preparations(), 1, "its start's");
+    assert!(link_records(&all_events(host)).is_empty());
+    assert!(last_availability(&all_events(host), POLICY_INSTANCE_ALIAS).0);
+
+    list(host, DeviceLinkState::Absent);
+    list(host, DeviceLinkState::Device);
+    assert_eq!(preparations(), 1, "not before the settle wait");
+    assert_eq!(
+        last_availability(&all_events(host), POLICY_INSTANCE_ALIAS),
+        (false, "backend_selfcheck:unchecked".to_owned())
+    );
+    clock.advance(3_000);
+    host.device_link_tick_for_test().expect("tick");
+    wait_until(GATE_WAIT, || {
+        !records_of(&all_events(host), HostCode::DeviceLinkRestored).is_empty()
+    });
+    let events = all_events(host);
+    assert_eq!(preparations(), 2, "one more, its link's");
+    let steps = link_records(&events)
+        .iter()
+        .map(|outcome| outcome.code().as_str().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        steps,
+        [
+            HostCode::DeviceLinkWaiting.as_str(),
+            HostCode::DeviceLinkRestored.as_str()
+        ]
+    );
+    assert!(last_availability(&events, POLICY_INSTANCE_ALIAS).0);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    assert_no_serial(&events);
+    run.host.close().expect("close host");
+}
+
 // Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): the watch runs and
 // gives no list for the time its adb has for one command (12 s here, on a manual clock). It is told
 // as a failed watch, once in the ledger and once in the daemon's log, and the handset is `unwatched`

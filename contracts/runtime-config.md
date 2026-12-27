@@ -1203,6 +1203,20 @@ link change, restore or timer. The values are starting points the real-device ch
 - A handset back at `device` for `settle_ms` gets its preparation on a self-check claim; a failed
   one is tried again after each wait of `restore_retry_ms`, and when they are used up the Runtime
   waits for the next link change or a person's self-check.
+- Since 0.12.198 every application of one phone comes back with it, each by its own preparation, one
+  after the other on the phone's queue; one whose self-check fails is unavailable alone. The first
+  list finds a handset prepared only when this start prepared it: one the start passed over (a
+  `released` pause of its own) is prepared after `settle_ms` as one that came back, still paused,
+  whatever a self-check kept by a clean restart says (until 0.12.197 it was taken for prepared, and
+  stayed unavailable until a person's self-check or resume). While the phone is held for another
+  member's unconfirmed close ([device-group.md](device-group.md), "A failure stays where it
+  belongs") a member's preparation stays due and spends no wait of `restore_retry_ms`.
+- Since 0.12.198 a handset's availability names a link state (`device_link:<state>`) only while its
+  link is in it. At a start, back at `device`, and once a person's self-check started the watch
+  again, the handset is withheld by the self-check gate instead (`backend_selfcheck:unchecked`,
+  `availability_source` `self_check`) until its preparation passes. One that fails is then the
+  reason, and the handset is probed as any instance its self-check made unavailable
+  ([scheduling/README.md](scheduling/README.md), "An unavailable instance is probed again").
 - `kick_once` sends one `adb -s <serial> reconnect` per `offline` episode (only that transport);
   `wait` sends nothing. No value makes the Runtime run `kill-server`, `reboot`, `usb` or `tcpip`.
   Workflow #437 AG-1 (since 0.12.135): the members of a device group bound to one serial share

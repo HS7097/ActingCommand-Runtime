@@ -24,6 +24,16 @@
 //!   failure (its backend codes start the ladder by `preparation_backend`), then the next try
 //!   after each wait of `device_link.restore_retry_ms`; used up, the Runtime waits for the next
 //!   link change or a person's self-check (§4.3).
+//! - **Every application of a phone comes back** (since 0.12.198). The restore is each handset's own,
+//!   the members of one device's too, whose preparations take turns in the device's queue. The first
+//!   list takes a handset for prepared, and queues nothing for it, only while nothing withholds it: one
+//!   whose preparation the start passed over (its scheduling paused) is withheld, whatever a self-check
+//!   stored before a clean restart says, and is prepared as one that came back. While the device is
+//!   held for another member's unconfirmed close (Workflow #437 G1), which would refuse the
+//!   preparation's claim, the preparation stays due and no try is spent
+//!   ([`LinkMachine::on_device_held`]). A handset's availability follows its link into each state it
+//!   is in, `device` and "not yet listed" too ([`HostShared::follow_device_link`]), so no withdrawal
+//!   names a state the handset left, and a self-check that fails is the reason itself.
 //! - **Offline.** `device_link.offline_action = kick_once` sends one `adb -s <serial> reconnect`
 //!   per `offline` episode; `wait` sends nothing. `unauthorized` only waits. Nothing here runs
 //!   `kill-server`, `reboot`, `usb` or `tcpip`. Workflow #437 AG-1 (the coordinator's rulings of
@@ -180,7 +190,8 @@ pub(super) enum LinkAction {
         instance_id: InstanceId,
         state: DeviceLinkState,
     },
-    /// Only `device.link` (and `device.connected = false` for a state adb reports) changes.
+    /// Only `device.link` (and `device.connected = false` for a state adb reports) changes, and the
+    /// availability follows it.
     LinkState {
         instance_id: InstanceId,
         state: DeviceLinkState,
@@ -464,7 +475,8 @@ impl LinkMachine {
     }
 
     /// One list of the watch: each handset's link state by its alias. `prepared` names the
-    /// handsets whose stored self-check passes, read for a handset's first list only. Workflow
+    /// handsets whose stored self-check passes and that nothing withholds until a preparation, read
+    /// for a handset's first list only. Workflow
     /// #437 AG-1 (the coordinator's ruling 5): a reconnect is sent once per device and `offline`
     /// episode; a member whose device's reconnect another member sent counts it as its own. A handset
     /// the running watch does not list (added since it opened) is not read from its list, which may
@@ -634,6 +646,19 @@ impl LinkMachine {
         actions
     }
 
+    /// The handset's preparation is due and its device is held for another member's unconfirmed close:
+    /// it stays due, asked again `settle_ms` later, and no wait of `restore_retry_ms` is spent on it.
+    fn on_device_held(&mut self, now_ms: u64, config: &DeviceLinkConfig, instance_id: InstanceId) {
+        if let Some(handset) = self.handsets.get_mut(&instance_id)
+            && let Restore::Preparing { attempt } = handset.restore
+        {
+            handset.restore = Restore::Retrying {
+                attempt,
+                due_ms: now_ms.saturating_add(config.settle_ms),
+            };
+        }
+    }
+
     /// The watch ended with `problem` at `now_ms`: started again after its wait while the
     /// restarts within the window stay within the limit; failed otherwise, and at once for an
     /// output of unknown shape (§4.1, §4.3).
@@ -671,10 +696,12 @@ impl LinkMachine {
 
     /// A person's self-check of a handset (§4.3 end): a failed watch, or one whose first list is
     /// overdue, is started again at the next tick with a fresh restart budget, and every
-    /// `unwatched` handset waits for the watch's first list.
-    pub(super) fn rewatch(&mut self, now_ms: u64) {
+    /// `unwatched` handset waits for the watch's first list: those handsets, whose availability
+    /// names that state no more; none when the watch goes on as it is.
+    pub(super) fn rewatch(&mut self, now_ms: u64) -> Vec<InstanceId> {
+        let mut awaiting = Vec::new();
         if self.watch != Some(WatchState::Failed) && self.first_list != FirstList::Overdue {
-            return;
+            return awaiting;
         }
         self.first_list = FirstList::Settled;
         self.restarts.clear();
@@ -682,11 +709,13 @@ impl LinkMachine {
             due_ms: now_ms,
             problem: DeviceWatchProblem::RestartBudgetSpent,
         });
-        for handset in self.handsets.values_mut() {
+        for (instance_id, handset) in &mut self.handsets {
             if handset.state == Some(DeviceLinkState::Unwatched) {
                 handset.state = None;
+                awaiting.push(*instance_id);
             }
         }
+        awaiting
     }
 
     /// The watch is failed: `device_watch_failed`, then every handset `unwatched`. Workflow #513
@@ -1152,7 +1181,11 @@ impl HostShared {
         let mut prepared = BTreeSet::new();
         if matches!(event, DeviceLinkWatchEvent::Links(_)) {
             for instance_id in handsets {
-                if self.backend_selfcheck_passed(instance_id)? {
+                // Since 0.12.198: a self-check a clean restart kept stands for no preparation of
+                // this start, which withheld the handset and passed it over.
+                if self.backend_selfcheck_passed(instance_id)?
+                    && self.selfcheck_withdrawal(instance_id)?.is_none()
+                {
                     prepared.insert(instance_id);
                 }
             }
@@ -1269,13 +1302,22 @@ impl HostShared {
 
     /// A person's self-check of the handset `instance_id` starts a failed watch again (§4.3).
     /// Workflow #513 B1-H1 (the coordinator's ruling 45): and asks a running watch that does not
-    /// list it for one that does, at the next tick.
+    /// list it for one that does, at the next tick. Since 0.12.198 the availability of every handset
+    /// that waits for that watch's first list, the phone's other applications among them, follows it
+    /// out of `unwatched`: each is withheld until its own preparation passes.
     pub(super) fn device_link_rewatch(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let now_ms = self.monotonic_ms()?;
-        let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
-        if links.machine.alias(instance_id).is_some() {
-            links.machine.rewatch(now_ms);
+        let awaiting = {
+            let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
+            if links.machine.alias(instance_id).is_none() {
+                return Ok(());
+            }
+            let awaiting = links.machine.rewatch(now_ms);
             links.machine.relist(instance_id);
+            awaiting
+        };
+        for handset in awaiting {
+            self.follow_device_link(handset)?;
         }
         Ok(())
     }
@@ -1323,7 +1365,9 @@ impl HostShared {
                 LinkAction::Waiting { state, .. } => {
                     self.device_link_waiting(instance_id, &alias, state, &links)
                 }
-                LinkAction::LinkState { state, .. } => self.record_link_facts(instance_id, state),
+                LinkAction::LinkState { state, .. } => self
+                    .record_link_facts(instance_id, state)
+                    .and_then(|()| self.follow_device_link(instance_id)),
                 LinkAction::Linked { .. } => self
                     .record_link_facts(instance_id, DeviceLinkState::Device)
                     .and_then(|()| self.record_link_connected(instance_id, true)),
@@ -1601,8 +1645,19 @@ impl HostShared {
     /// Queues the handset's preparation on a self-check claim of its queue (§4.3; no new claim
     /// kind). A claim the queue refuses is recorded and counts as a failed preparation; one of a
     /// handset removed meanwhile, whose every request is refused, is the step's failure
-    /// (`apply_link_actions`), no failed preparation of an application that is gone.
+    /// (`apply_link_actions`), no failed preparation of an application that is gone. Since 0.12.198
+    /// nothing is asked, and nothing counted, while the device is held for another member's
+    /// unconfirmed close (`contracts/device-group.md`, "A failure stays where it belongs"), as a
+    /// start's preparation of a member waits for that hold's end.
     fn queue_link_restore(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
+        if self.device_held_for(instance_id)?.is_some() {
+            let now_ms = self.monotonic_ms()?;
+            let config = self.device_link_config()?;
+            lock(&self.device_links, HostLocation::DeviceLinkApply)?
+                .machine
+                .on_device_held(now_ms, &config, instance_id);
+            return Ok(());
+        }
         let resolved = self
             .resolve_instance(alias)
             .map_err(|failure| *failure.error)?;
@@ -1741,6 +1796,28 @@ impl HostShared {
         };
         released?;
         self.device_link_prepared(pending.instance_id, selfcheck.failure_code.is_none())
+    }
+}
+
+/// Since 0.12.198, tests only.
+#[cfg(test)]
+impl RuntimeHost {
+    /// When the restore of the handset `instance_id` asks for its next preparation, on the host's
+    /// clock, after a try that failed or while its device was held for another member; `None` else.
+    pub(crate) fn device_link_retry_due_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared = self.shared_ref(HostLocation::DeviceLinkRead)?;
+        let links = lock(&shared.device_links, HostLocation::DeviceLinkRead)?;
+        Ok(links
+            .machine
+            .handsets
+            .get(&instance_id)
+            .and_then(|handset| match handset.restore {
+                Restore::Retrying { due_ms, .. } => Some(due_ms),
+                Restore::Idle | Restore::Settling { .. } | Restore::Preparing { .. } => None,
+            }))
     }
 }
 

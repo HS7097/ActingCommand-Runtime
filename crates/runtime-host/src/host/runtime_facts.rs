@@ -601,8 +601,12 @@ impl HostShared {
                 return self.withdraw_unbound_handset(&instance_alias, active.as_ref());
             }
             // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote gives way
-            // to the withholding of an instance not checked yet.
-            if active_value != Some(false) || Self::withdrawn_by_device_system(active.as_ref()) {
+            // to the withholding of an instance not checked yet; since 0.12.198 so does a hold of
+            // the handset's link or state that does not stand (at a start, the last Runtime's).
+            if active_value != Some(false)
+                || Self::withdrawn_by_device_system(active.as_ref())
+                || self.withdrawn_by_past_hold(instance_id, active.as_ref())?
+            {
                 self.publish_backend_selfcheck_unavailable(
                     &instance_alias,
                     BACKEND_SELFCHECK_UNCHECKED_CAUSE,
@@ -638,6 +642,40 @@ impl HostShared {
             self.fatal.mark(error.clone())?;
         }
         result
+    }
+
+    /// Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): the policy
+    /// availability of the handset `instance_id` follows its device link into the state it is in now:
+    /// withdrawn under that state, or, at `device`, no longer under a state it left. Back at
+    /// `device`, or not yet listed, a handset still withdrawn drops a stored self-check that passes:
+    /// it was made before the link was lost, or by the Runtime before this one, and only the
+    /// preparation of the link's restore (or a person's self-check) gives the availability back. One
+    /// a person's self-check made available meanwhile stays so.
+    pub(super) fn follow_device_link(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        if self.device_link_hold(instance_id)?.is_none()
+            && self.backend_selfcheck_passed(instance_id)?
+            && let Some((instance_alias, _)) = self.gated_policy_instance(instance_id)?
+            && self.active_policy_instance_availability(&instance_alias)?.1 == Some(false)
+        {
+            return self.invalidate_backend_selfcheck_facts(instance_id);
+        }
+        self.regate_policy_instance_availability(instance_id)
+    }
+
+    /// Since 0.12.198: whether `active` withdraws the handset `instance_id` under a state of its
+    /// device link or a device-state hold while neither holds it: the record outlives its hold at a
+    /// start, which finds the last Runtime's, and at a link back at `device` before its restore's
+    /// preparation ended.
+    fn withdrawn_by_past_hold(
+        &self,
+        instance_id: InstanceId,
+        active: Option<&FactRecord>,
+    ) -> RuntimeHostResult<bool> {
+        Ok(
+            (Self::withdrawn_by_device_link(active) || Self::withdrawn_by_device_state(active))
+                && self.device_link_hold(instance_id)?.is_none()
+                && self.device_state_hold(instance_id)?.is_none(),
+        )
     }
 
     /// Workflow #317 sc3 (the strict reading of #316 goal 5, replacing sc2's bounded one):
@@ -718,9 +756,13 @@ impl HostShared {
             if withdrawn_by_selfcheck && active_value != Some(true) {
                 self.restore_policy_instance_availability(&instance_alias, seed_available)?;
             }
-        } else if active_value != Some(false) || Self::withdrawn_by_device_system(active.as_ref()) {
+        } else if active_value != Some(false)
+            || Self::withdrawn_by_device_system(active.as_ref())
+            || self.withdrawn_by_past_hold(instance_id, active.as_ref())?
+        {
             // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote no longer
-            // says why: the failing self-check's does.
+            // says why: the failing self-check's does. Since 0.12.198 nor does a hold of the
+            // handset's link or state that does not stand.
             let cause = recorded.map_or_else(
                 || BACKEND_SELFCHECK_UNCHECKED_CAUSE.to_owned(),
                 |(entry, generation)| format!("{entry}:{generation}"),

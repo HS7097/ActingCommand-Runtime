@@ -1432,7 +1432,10 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
   by hand is not told apart (the in-use gate is off by default).
 - **The link** ([runtime-config.md](runtime-config.md), "The `device_link` section"): under
   `kick_once` one `offline` episode of the device sends one reconnect, the first member's in id
-  order; each member still waits, records and is prepared again as its own handset.
+  order; each member still waits, records and is prepared again as its own handset. Since 0.12.198
+  that holds of every member whenever the device is listed at `device`, also of one the start
+  passed over for its pause, and a member's preparation that is due while the device is held for
+  another member's unconfirmed close waits for that hold's end, refused nothing.
 - **A member added or removed** while the Runtime runs (since 0.12.197, Workflow #513; before, both
   took the restart path): a handset joins the members of its phone and leaves them without a restart,
   while nobody has the phone and without moving the key of another

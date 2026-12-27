@@ -8875,3 +8875,18 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_479_person::person_a_run_meeting_the_page_on_a_handset_the_watch_sees_gone_still_waits_for_the_person",
 ]
 incident = ["12-28 handsets unwatched"]
+
+# Every application of a phone comes back with it (since 0.12.198; contracts/runtime-config.md, "The device_link section"; contracts/device-group.md, Handsets of one Android device; production, 2026-12-28: after a start one of a phone's two applications stayed unavailable under unwatched, a state its link was not in, with no link record of it). Through the host, A and B two members on one made-up serial: a first list with the phone at device finds both available, nothing prepared again and no wait (h8); after a start that passed B over, whose stored self-check still passes, B's availability names the self-check and not the last Runtime's link state, and the first list has B alone prepared and restored (h9); a member whose self-check fails is the only one unavailable, for that self-check, is taken up by the probes and comes back by the restore's next try (h10); the phone gone and back, both wait and both are restored, each prepared once (h11); a late first list restores both with nobody asked (h12); a person's self-check of one makes it available and takes the other out of unwatched, and the watch started again restores both (h13); while the phone is held for an unconfirmed close of A's, B's restore stays due, no claim refused and no try spent, and follows once A's fence is lifted (h14). A handset alone goes through the steps it had: its start's preparation, and one more, one wait and one restore for its link's return (rd2_t3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h8_a_start_that_finds_the_phone_listed_has_both_members_available",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h9_a_member_the_start_passed_over_comes_back_once_the_phone_is_listed",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h10_a_member_whose_self_check_fails_is_the_only_one_unavailable_and_for_that",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h11_a_phone_that_leaves_and_comes_back_brings_both_members_back",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h12_a_late_first_list_brings_both_members_back",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h13_a_persons_self_check_of_one_member_brings_both_back",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h14_a_member_waits_for_the_other_ones_hold_of_the_phone_and_comes_back_after_it",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t3_a_handset_alone_is_prepared_by_its_start_and_once_by_its_links_return",
+]
+incident = ["12-28 one of two applications back"]
