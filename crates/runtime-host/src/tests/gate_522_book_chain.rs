@@ -22,7 +22,9 @@ use super::super::gate_522_book_b2::{
     PolicyPackageParts, policy_package_booking, policy_package_parts, written_policy_package,
 };
 use super::*;
-use crate::resource_booking::{BookBase, RunPlan, RunProof, always_one_turn, book_run, row_state};
+use crate::resource_booking::{
+    BookBase, HandedOn, RunPlan, RunProof, always_one_turn, book_run, row_state,
+};
 use actingcommand_contract::outcome::Record;
 use actingcommand_execution_kernel::{PackageTurns, TurnUse};
 use actingcommand_policy::{
@@ -92,10 +94,24 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
             Some(by),
         )
     };
+    // Workflow #522 BOOK-B4b-4a: what it left or opened is told beside the plan, nothing booked.
+    let left = |first_run: Option<&str>, opened: bool| RunPlan {
+        proof: RunProof {
+            handed_on: vec![(
+                KEY_A.to_owned(),
+                HandedOn {
+                    first_run: first_run.map(str::to_owned),
+                    opened,
+                },
+            )],
+            ..RunProof::default()
+        },
+        ..RunPlan::default()
+    };
     let mut book = book_of(&[(KEY_A, live.clone())]);
     assert_eq!(
         end(&mut book, &head(plain(), true), &record),
-        RunPlan::default()
+        left(Some("run-1"), false)
     );
     assert_eq!(book.row(KEY_A), Some(&live), "as it was");
     end(&mut book, &head(plain(), false), &record);
@@ -108,7 +124,7 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
     let empty = in_force("event-a", 100, START_MS + 10, 0, 0, 0, ("", ""), NOW_MS);
     let mut book = ResourceBook::default();
     let opened = end(&mut book, &head(plain(), true), &record);
-    assert_eq!(opened.proof, RunProof::default(), "nothing booked");
+    assert_eq!(opened.proof, left(None, true).proof, "nothing booked");
     assert_eq!(
         opened.write.and_then(|written| written.write),
         Some(ResourceBookWrite::Opened)
@@ -137,8 +153,8 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
         panic!("one key booked: {:?}", booked.proof);
     };
     assert_eq!(
-        (first.opened, first.least),
-        (true, Some(30)),
+        (first.opened, first.after_head, first.least),
+        (true, true, Some(30)),
         "the first on it: {first:?}"
     );
     assert_eq!(
@@ -912,11 +928,11 @@ fn book_chain_e2_the_row_a_step_leaves_covers_its_head() {
 }
 
 // A head that reads the key on its way. The second round's reading (80) is what the first booked: it
-// proves the step's package, and the row opens again on it for the next step. The third round's (35)
-// is 15 below the 50 booked, as when a head took some of the key and its package did not say so: one
-// Warning `resource_book_drift` by 15, the row ended on that reading by that run, and what was proved
-// is taken back. The step after it books nothing on that reading, and the next head's reading (5) opens
-// a row again.
+// proves the step's package and the head's, and the row opens again on it for the next step. The third
+// round's (35) is 15 below the 50 booked, as when a head took some of the key and its package did not
+// say so: one Warning `resource_book_drift` by 15, the row ended on that reading by that run, and what
+// was proved is taken back. The step after it books nothing on that reading, and the next head's
+// reading (5) opens a row again.
 #[test]
 fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
     let bench = ChainBench::new(
@@ -936,7 +952,8 @@ fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
 
     bench.run(HEAD, 80);
     assert_eq!(bench.booked(), in_force_at(80, 0), "on the next reading");
-    assert_eq!(bench.proved(), 1, "matched");
+    // Workflow #522 BOOK-B4b-4a: and that of the head which ran before the step on that row.
+    assert_eq!(bench.proved(), 2, "matched");
     assert!(warnings_of(&bench.host, DRIFT).is_empty());
     bench.run(STEP, 0);
     assert_eq!(bench.booked(), in_force_at(50, 1));

@@ -4256,7 +4256,8 @@ actingcommand_contract::outcome_locations! {
         /// gate its terminal is committed in (`HostShared::book_run_under_gate`).
         BookRun => "write_run_resource_book",
         /// Workflow #522 BOOK-B2: an instance's book stopped outside a run: at the start, by a
-        /// takeover or by an input no run sent (`HostShared::stop_resource_book`).
+        /// takeover or by an input no run sent (`HostShared::stop_resource_book`); BOOK-B4b-4a: or by a
+        /// run that ended without its terminal.
         Stop => "stop_resource_book",
     }
 }

@@ -130,6 +130,26 @@
 //!   of those operations and its readings of those keys stand among the frames it handed to recognition.
 //! - **At its end** (`crate::resource_booking`, "Read back"): a row on its last reading, when that came
 //!   after its last press and the run did not end `busy`; on an instance that holds no book too.
+//!
+//! Workflow #522 BOOK-B4b-4a (since 0.12.198; `contracts/resource-readings.md`, "Bookings"): two ends that
+//! left a row in force though the run may have changed its key unbooked. **Both write only where the
+//! instance's switch is on**, read as the run ends: off, the book is written as it was without them, and
+//! what it holds is doubted in memory instead ([`BookDoubt`]), so a switch turned on later finds no such
+//! row to go by.
+//!
+//! - **An end without a terminal** ([`BookUntilTerminal`]). The book is written beside the run's
+//!   terminal, so a run whose main package had started and which ends without one (its lease gone, a
+//!   failure that writes none, a panic) would write nothing of what it did. Every row in force of the
+//!   instance ends then (`run_unbooked`, by the run), once: before the run's lease ends, where the run
+//!   ends it itself ([`HostShared::stop_book_of_unended_run`]), so that the next run on the instance is
+//!   judged by rows that ended; else as its execution is left, whichever way that is.
+//! - **A press no page confirmed** ([`RunBookCell::note_attempt`], [`RunBookCell::note_press`],
+//!   [`RunBookCell::note_went_again`]): the attempts of the run's own steps, from which its end tells the
+//!   keys whose changes it cannot count (`crate::resource_booking`, "Not confirmed").
+//!
+//! And what a run's end tells the memory of the proofs (`crate::book_proof`) says more: whether the
+//! package has a select step, the catalog in force the end was judged by, and the keys a chain's head
+//! handed on.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
@@ -138,14 +158,15 @@ use crate::book_proof::BookProofs;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
     BookBase, BookDrift, BookReading, BookRule, CountedTurns, KeyRegeneration, KeyTrail, ReadBack,
-    RunBooking, RunProof, RunTrails, TrailRoot, always_one_turn, awaits_reading, book_run,
-    catalog_book_changes, catalog_book_keys, chain_step, fact_capacity, key_regeneration,
+    RunBooking, RunPresses, RunProof, RunTrails, TrailRoot, always_one_turn, awaits_reading,
+    book_run, catalog_book_changes, catalog_book_keys, chain_step, fact_capacity, key_regeneration,
     read_back_keys, row_state, stop_book,
 };
 use actingcommand_contract::{
     PoolBookState, PoolBookStop, PoolViewBook, RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY,
-    ResourceBook, ResourceBookDefect, ResourceBookEndReason, ResourceBookProblem, ResourceBookRow,
-    ResourceBookState, ResourceBookWrite, ResourceBookingDeclaration, resource_book_snapshot_id,
+    ResourceAdjustmentDeclaration, ResourceBook, ResourceBookDefect, ResourceBookEndReason,
+    ResourceBookProblem, ResourceBookRow, ResourceBookState, ResourceBookWrite,
+    ResourceBookingDeclaration, resource_book_snapshot_id,
 };
 use actingcommand_policy::{
     GivenBook, GivenBookState, GivenBooks, PoolBooked, chain_head_hands_on,
@@ -258,7 +279,9 @@ impl BookUse {
 struct BookDoubt {
     /// A write of the book, or a part of one, failed then (`resource_book_unwritten`): a row still in
     /// force may be one that write would have stopped or booked on. Every row based on a reading
-    /// observed by then counts as stopped.
+    /// observed by then counts as stopped. Workflow #522 BOOK-B4b-4a: or a run ended then, the instance's
+    /// switch off, whose end leaves its rows in force only so that the book is written as it was
+    /// ([`HostShared::doubt_rows_until_now`]).
     unwritten_unix_ms: Option<u64>,
     /// The book itself could not be read (`resource_book_record_unreadable`): which keys it had
     /// booked is not known.
@@ -416,7 +439,7 @@ impl BookUse {
     /// its write. A thread that ended while it held the notes may have left a drift half taken back:
     /// nothing is proved then until it is proved again.
     fn note_proof(&self, alias: &str, content: Option<&str>, proof: &RunProof, refused: bool) {
-        if *proof == RunProof::default() {
+        if proof.is_empty() {
             return;
         }
         let mut proofs = self.proofs.lock().unwrap_or_else(|poisoned| {
@@ -487,9 +510,15 @@ pub(super) type GivenBookIdentities = BTreeMap<String, String>;
 struct BookPackage {
     /// The run's registered instance alias, the book's scope.
     alias: String,
+    /// Workflow #522 BOOK-B4b-4a: the run's identifier's text; `None` when it has none.
+    run: Option<String>,
     /// Workflow #522 BOOK-B4b-1: its content, as its preparation measured it; `None` when it did not.
     content: Option<String>,
+    /// Workflow #522 BOOK-B4b-4a: it has a select step (`PreparedContainedTask::chooses`).
+    chooses: bool,
     bookings: Vec<ResourceBookingDeclaration>,
+    /// Workflow #522 BOOK-B4b-4a: its adjustments by the amount shown.
+    amounts: Vec<ResourceAdjustmentDeclaration>,
     /// Workflow #522 BOOK-B4b-1: what of the run's turns its bookings count.
     turns: CountedTurns,
     /// Workflow #522 BOOK-B4b, the chain's head: each of its runs is one turn, told so or not
@@ -546,6 +575,12 @@ pub(super) struct RunBookCell {
     read_back: OnceLock<ReadBackKeys>,
     /// By key, where its presses and readings stand.
     read_back_noted: Mutex<BTreeMap<String, ReadBack>>,
+    /// Workflow #522 BOOK-B4b-4a: the attempts of the run's own steps, of a package that books a key or
+    /// adjusts one by the amount shown; empty for any other.
+    presses: Mutex<RunPresses>,
+    /// Workflow #522 BOOK-B4b-4a: set once the run has its terminal, beside which its book was written, or
+    /// once its end without one was seen to.
+    ended: OnceLock<()>,
 }
 
 impl RunBookCell {
@@ -559,7 +594,75 @@ impl RunBookCell {
             uncounted: OnceLock::new(),
             read_back: OnceLock::new(),
             read_back_noted: Mutex::new(BTreeMap::new()),
+            presses: Mutex::new(RunPresses::new()),
+            ended: OnceLock::new(),
         }
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: notes that an attempt of the run's own step `step_index`, of the
+    /// operation `operation_id`, started (no layer's: a layer books nothing).
+    pub(super) fn note_attempt(&self, step_index: u32, operation_id: &str) {
+        let Some(package) = self.counting_package() else {
+            return;
+        };
+        let told = package
+            .bookings
+            .iter()
+            .any(|booking| booking.operation_id() == Some(operation_id))
+            || package
+                .amounts
+                .iter()
+                .any(|adjustment| adjustment.operation_id == operation_id);
+        self.presses().start(step_index, operation_id, told);
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: notes that the attempt that goes on, of the operation `operation_id`, was
+    /// confirmed, as an adjustment of it is told.
+    pub(super) fn note_adjusted(&self, operation_id: &str) {
+        self.presses().confirm(operation_id);
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: notes that the run's own attempt that goes on pressed: an effect of it
+    /// completed, the last frame before it captured at `after_unix_ms` (0 when none was, or its instant is
+    /// no Unix time).
+    pub(super) fn note_press(&self, after_unix_ms: u64) {
+        if self.counting_package().is_some() {
+            self.presses().press(after_unix_ms);
+        }
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: notes that a round of the run's `again` did not take.
+    pub(super) fn note_went_again(&self) {
+        if self.counting_package().is_some() {
+            self.presses().go_again();
+        }
+    }
+
+    /// The run's package when what it presses is counted: it books a key, or adjusts one by the amount
+    /// shown.
+    fn counting_package(&self) -> Option<&BookPackage> {
+        self.package
+            .get()
+            .filter(|package| !package.bookings.is_empty() || !package.amounts.is_empty())
+    }
+
+    fn presses(&self) -> std::sync::MutexGuard<'_, RunPresses> {
+        self.presses
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: notes that the run has its terminal, beside which its book was written.
+    fn note_terminal(&self) {
+        let _ = self.ended.set(());
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: the instance's alias and the run's identifier's text (`None` when it has
+    /// none), for a run that noted a package and has no terminal: answered once.
+    pub(super) fn end_without_terminal(&self) -> Option<(String, Option<String>)> {
+        let package = self.package.get()?;
+        self.ended.set(()).ok()?;
+        Some((package.alias.clone(), package.run.clone()))
     }
 
     /// Workflow #522 BOOK-RB: notes that an effect of the operation `operation_id` completed (an input or
@@ -618,8 +721,9 @@ impl RunBookCell {
     }
 
     /// Notes one confirmation of the operation `operation_id`, which a booking counts, at its
-    /// frame's capture instant in Unix ms.
+    /// frame's capture instant in Unix ms. Workflow #522 BOOK-B4b-4a: the attempt it ends was confirmed.
     pub(super) fn note_confirmation(&self, at_unix_ms: u64, operation_id: &str) {
+        self.presses().confirm(operation_id);
         self.confirmations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -636,6 +740,9 @@ impl RunBookCell {
     /// says the run failed at its entry, `any_key` that it is no dispatch of a catalog task.
     pub(super) fn take(&self, at_entry: bool, any_key: bool) -> Option<RunBookNotes> {
         let package = self.package.get()?.clone();
+        let unconfirmed = self
+            .presses()
+            .uncounted_keys(&package.bookings, &package.amounts);
         let confirmations = std::mem::take(
             &mut *self
                 .confirmations
@@ -654,12 +761,15 @@ impl RunBookCell {
                 confirmations,
                 uncounted: self.uncounted.get().is_some(),
                 turns: package.turns,
+                unconfirmed,
+                chooses: package.chooses,
                 adjusts: package.adjusts,
                 any_key,
                 read_back: std::mem::take(&mut *self.read_back_noted()),
                 ..RunBooking::default()
             },
             reads_back: false,
+            doubts_rows: false,
         })
     }
 }
@@ -677,6 +787,9 @@ pub(super) struct RunBookNotes {
     /// Workflow #522 BOOK-RB: the run read a key back ([`RunBooking::reads_any_back`]), judged with what
     /// it published, before its terminal says how it ended (nor whether `busy`).
     reads_back: bool,
+    /// Workflow #522 BOOK-B4b-4a: it went on from a press no page confirmed with the instance's switch
+    /// off: its end is written as without that, and the rows it leaves are doubted.
+    doubts_rows: bool,
 }
 
 /// How the readings of one run's end are compared ([`HostShared::book_rules`]), read in one hold of
@@ -687,6 +800,31 @@ pub(super) struct RunBookNotes {
 struct ReadingRules {
     rules: BTreeMap<String, BookRule>,
     resets: BTreeMap<String, u64>,
+    /// Workflow #522 BOOK-B4b-4a: the hash of the catalog in force they were read from; `None` while none
+    /// is.
+    catalog_hash: Option<String>,
+}
+
+/// Workflow #522 BOOK-B4b-4a: held while a run executes, from when it noted its package on: however its
+/// execution is left (every return, one written later included, and a panic), a run whose main package
+/// had started and which has no terminal then ends every row in force of its instance
+/// ([`HostShared::stop_book_without_terminal`]).
+#[must_use]
+pub(super) struct BookUntilTerminal<'a> {
+    host: &'a HostShared,
+    control: Arc<ContainedRunControl>,
+}
+
+impl<'a> BookUntilTerminal<'a> {
+    pub(super) const fn of(host: &'a HostShared, control: Arc<ContainedRunControl>) -> Self {
+        Self { host, control }
+    }
+}
+
+impl Drop for BookUntilTerminal<'_> {
+    fn drop(&mut self) {
+        self.host.stop_book_without_terminal(&self.control);
+    }
 }
 
 /// What one edit of a book reads beside the book: each key's active record, and whether the
@@ -1030,11 +1168,14 @@ impl HostShared {
     /// nothing while they are not in use. Workflow #522 BOOK-B4b-1: with its content as its
     /// preparation measured it, and what of the turns the run makes its bookings count, `one_turn`
     /// whether a policy dispatch told it to make one. Workflow #522 BOOK-B4b, the chain's head: and
-    /// whether each of its runs is one turn, whatever it is told. Nothing fails here.
+    /// whether each of its runs is one turn, whatever it is told. Workflow #522 BOOK-B4b-4a: with the run
+    /// `run_id` it is, its adjustments by the amount shown and whether it has a select step. Nothing fails
+    /// here.
     pub(super) fn note_book_package(
         &self,
         control: &ContainedRunControl,
         alias: &str,
+        run_id: &impl serde::Serialize,
         prepared: &actingcommand_execution_kernel::PreparedContainedTask,
         one_turn: bool,
     ) {
@@ -1060,10 +1201,18 @@ impl HostShared {
         let turns = prepared.turns();
         let _ = control.run_book().package.set(BookPackage {
             alias: alias.to_owned(),
+            run: book_identifier_text(run_id),
             content: control
                 .package_load()
                 .and_then(|load| load.content_hash.clone()),
+            chooses: prepared.chooses(),
             bookings: bookings.to_vec(),
+            amounts: prepared
+                .resource_adjustments()
+                .iter()
+                .filter(|adjustment| adjustment.amount.is_some())
+                .cloned()
+                .collect(),
             turns: CountedTurns::of(&turns, one_turn),
             always_one_turn: always_one_turn(&turns),
             adjusts: prepared.adjustment_keys().into_iter().collect(),
@@ -1087,7 +1236,10 @@ impl HostShared {
     /// run began; what cannot be read books no regeneration. A key it only hands on needs no such rule:
     /// nothing is booked on its row. Workflow #522 BOOK-RB: a run whose own last reading of a key came
     /// after everything it did to it ([`RunBooking::reads_back`]) goes on as one that books does, on an
-    /// instance that holds no book too.
+    /// instance that holds no book too. Workflow #522 BOOK-B4b-4a: a run that went on from a press no page
+    /// confirmed stops the rows of the keys it may have changed only where the instance's switch is on,
+    /// read here and for such a run alone; off, its end is written as without that and its rows are
+    /// doubted ([`Self::book_run_under_gate`]). And the catalog in force its end is judged by is noted.
     /// Nothing fails here: what could not be read is told once and books nothing.
     pub(super) fn run_book_before_gate(
         &self,
@@ -1152,6 +1304,22 @@ impl HostShared {
                 }
             }
         }
+        if !notes.booking.unconfirmed.is_empty() {
+            match self.scheduler_reads_book(&alias, ResourceBookLocation::BookRun) {
+                Ok(true) => {}
+                Ok(false) => {
+                    notes.booking.unconfirmed.clear();
+                    notes.doubts_rows = true;
+                }
+                Err(error) => failed(error),
+            }
+        }
+        // Workflow #522 BOOK-B4b-4a: a key is handed on by the very catalog the dispatch was judged by.
+        let handed_on_by = notes
+            .dispatched
+            .as_ref()
+            .filter(|_| !notes.booking.hands_on.is_empty())
+            .and_then(|dispatched| dispatched.catalog_hash.clone());
         // Workflow #522 BOOK-B4b-2: a run that books or adjusts a key books what it regenerated too.
         let changes_keys = !notes.booking.bookings.is_empty() || !notes.booking.adjusts.is_empty();
         if !trails.readings.is_empty() || changes_keys {
@@ -1159,9 +1327,17 @@ impl HostShared {
                 Ok(read) => {
                     notes.booking.rules = read.rules;
                     notes.booking.resets = read.resets;
+                    // Another catalog since the keys were handed on: no one of the two judged it all.
+                    notes.booking.catalog_hash = read.catalog_hash.filter(|judged_by| {
+                        handed_on_by
+                            .as_ref()
+                            .is_none_or(|handed_on_by| handed_on_by == judged_by)
+                    });
                 }
                 Err(error) => failed(error),
             }
+        } else {
+            notes.booking.catalog_hash = handed_on_by;
         }
         match self.book_resets(&alias, &notes.booking) {
             Ok(cleared) => notes.booking.cleared = cleared,
@@ -1381,7 +1557,10 @@ impl HostShared {
         };
         let pools = &catalog.compiled().catalog().pools.pools;
         let events = &catalog.compiled().catalog().timeline.events;
-        let mut read = ReadingRules::default();
+        let mut read = ReadingRules {
+            catalog_hash: Some(catalog.generation().catalog_hash().to_owned()),
+            ..ReadingRules::default()
+        };
         let mut now = None;
         for (fact_key, reading) in readings {
             self.book_use.note_reconciliation_read();
@@ -1619,8 +1798,10 @@ impl HostShared {
     /// did not hands no key on after all: the row of each such key stops, and the run's own reading of
     /// it is kept from opening one, on an instance that holds no book too, as for a run whose package
     /// books the key and that did not book it. BOOK-RB: `busy` whether that outcome is one the package
-    /// marks so: such a run read no key back ([`RunBooking::busy`]). What the write met is answered for
-    /// [`Self::record_book_notes`]; nothing of it changes the terminal.
+    /// marks so: such a run read no key back ([`RunBooking::busy`]). BOOK-B4b-4a: a run that went on from a
+    /// press no page confirmed with the instance's switch off has its rows doubted in the same hold of the
+    /// gate. What the write met is answered for [`Self::record_book_notes`]; nothing of it changes the
+    /// terminal.
     pub(super) fn book_run_under_gate(
         &self,
         notes: Option<RunBookNotes>,
@@ -1690,12 +1871,16 @@ impl HostShared {
         // Workflow #522 BOOK-B4a-3: before the gate is released, so that no evaluation reads the
         // rows this write left as they were.
         self.doubt_book(&mut edited);
+        if notes.doubts_rows {
+            self.doubt_rows_until_now(&notes.alias);
+        }
         Some(edited)
     }
 
     /// Workflow #522 BOOK-B2 (rulings 7 and 8): stops the instance `alias`'s book outside a run,
     /// in its own hold of the fact write gate: each row in force ends with `reason` (by `by`, a
     /// request's identifier's text). The write's subject is `subject`, which names it alone.
+    /// BOOK-B4b-4a: and at the end of a run without a terminal, by that run.
     /// Nothing to stop writes nothing, and (the coordinator's rulings of 12-20, the second fix
     /// round's ruling 16) a book that holds no row in force reads no key. Nothing fails here: what
     /// went wrong is told once.
@@ -1755,6 +1940,12 @@ impl HostShared {
         if self.fact_write_gate.try_lock().is_ok() {
             self.book_use.late_doubts.fetch_add(1, Ordering::AcqRel);
         }
+        self.doubt_rows_until_now(&notes.alias);
+    }
+
+    /// Every row of the instance `alias` based on a reading observed by now counts as stopped from here
+    /// on, whatever the store holds of it ([`Self::doubt_book`]); in memory alone, nothing is written.
+    fn doubt_rows_until_now(&self, alias: &str) {
         let at_unix_ms = match self.clock.sample() {
             Ok(sample) => sample.unix_ms,
             Err(error) => {
@@ -1762,7 +1953,95 @@ impl HostShared {
                 u64::MAX
             }
         };
-        self.book_use.note_unwritten(&notes.alias, at_unix_ms);
+        self.book_use.note_unwritten(alias, at_unix_ms);
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: whether the scheduler reads the book of the instance `alias`: its
+    /// `scheduling.resource_book.enabled` in effect now.
+    fn scheduler_reads_book(
+        &self,
+        alias: &str,
+        operation: ResourceBookLocation,
+    ) -> RuntimeHostResult<bool> {
+        let switches = self.resource_book_context(&[alias], operation)?;
+        Ok(switches.get(alias) == Some(&true))
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: notes that the run of the request `request_id` has its terminal, beside
+    /// which its book was written, so that nothing more of it ends its instance's rows. Read only while
+    /// books are in use. A registry that cannot be read leaves the run as one without a terminal: its rows
+    /// end, and the paths after this one tell the failure.
+    pub(super) fn note_run_terminal(&self, request_id: RequestId) {
+        if self.book_use.since().is_none() {
+            return;
+        }
+        if let Ok(runs) = lock(&self.contained_runs, ResourceBookLocation::BookRun)
+            && let Some(control) = runs.get(&request_id)
+        {
+            control.run_book().note_terminal();
+        }
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: [`Self::stop_book_without_terminal`] of the run of the request
+    /// `request_id`, called before its lease ends, so that the rows it leaves have ended when the next run
+    /// on the instance is judged. A run no registry names, and a registry that cannot be read, leave it to
+    /// the run's own exit ([`BookUntilTerminal`]).
+    pub(super) fn stop_book_of_unended_run(&self, request_id: RequestId) {
+        if self.book_use.since().is_none() {
+            return;
+        }
+        let control = match lock(&self.contained_runs, ResourceBookLocation::Stop) {
+            Ok(runs) => runs.get(&request_id).cloned(),
+            Err(_) => None,
+        };
+        if let Some(control) = control {
+            self.stop_book_without_terminal(&control);
+        }
+    }
+
+    /// Workflow #522 BOOK-B4b-4a: the end of the run of `control` without a terminal, once its main package
+    /// had started ([`ContainedRunControl::end_book_without_terminal`]): what it did to its instance's keys
+    /// is in no booking, so every row in force of the instance ends (`run_unbooked`, by the run). Where the
+    /// instance's switch is off nothing is written and its rows are doubted, in one hold of the fact write
+    /// gate with the read of the switch, so that no evaluation that finds the switch turned on reads them
+    /// before. Unwinding from a panic writes nothing either: the rows are doubted. Seen to once for a run;
+    /// nothing for one that has its terminal. Nothing fails here: what went wrong is told once, and doubts
+    /// the rows.
+    fn stop_book_without_terminal(&self, control: &ContainedRunControl) {
+        let Some((alias, run)) = control.end_book_without_terminal() else {
+            return;
+        };
+        if thread::panicking() {
+            self.doubt_rows_until_now(&alias);
+            return;
+        }
+        let operation = ResourceBookLocation::Stop;
+        let read = lock(&self.fact_write_gate, operation).and_then(|_gate| {
+            let read = self.scheduler_reads_book(&alias, operation)?;
+            if !read {
+                self.doubt_rows_until_now(&alias);
+            }
+            Ok(read)
+        });
+        match (read, run) {
+            (Ok(true), Some(run)) => {
+                self.stop_resource_book(
+                    &alias,
+                    ResourceBookEndReason::RunUnbooked,
+                    Some(&run),
+                    &run,
+                );
+            }
+            (Ok(true), None) => self.record_book_notes(BookNotes::failed(
+                &alias,
+                operation,
+                identifier_untold(operation),
+            )),
+            (Ok(false), _) => {}
+            (Err(error), _) => {
+                self.record_book_notes(BookNotes::failed(&alias, operation, error));
+            }
+        }
     }
 
     /// Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; `contracts/instance-fact-store.md`,

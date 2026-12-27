@@ -270,6 +270,9 @@ impl HostShared {
         // failed end takes its path unchanged, its release included, and the poison is
         // reported where that path reads the run table (the ladder's trigger, the lapsed close).
         let borrowed = matches!(self.run_borrows_key(request.request_id()), Ok(true));
+        // Workflow #522 BOOK-B4b-4a: a run that wrote no terminal ends its instance's rows here, before the
+        // key goes to the next run; nothing for every other.
+        self.stop_book_of_unended_run(request.request_id());
         let failure = match self.settle_failure_resources(&token, failure) {
             Ok(failure) => failure,
             Err(failure) => return failure,
