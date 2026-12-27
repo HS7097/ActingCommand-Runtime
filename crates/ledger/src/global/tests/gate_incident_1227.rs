@@ -40,7 +40,9 @@
 //   it, for what a writer that ended has left of its bound: the dump is whole when the close ends;
 // - L13: with the reply limit waived on one thread, that thread's read waits out a held writer while
 //   another thread's reads of the same ledger end at the limit; it stays waived until the thread's
-//   last waiver is dropped, and a waiver of another ledger waives nothing of this one.
+//   last waiver is dropped, and a waiver of another ledger waives nothing of this one;
+// - L14: a thread's dropped waiver takes out one entry of its own and none of another thread's,
+//   whichever came first, and a thread that unwinds leaves none.
 //
 // The writer is held by the ledger's stall, read hold and write fault gates, which the test
 // releases; the probe reads a clock the test drives. No test waits for time to pass: where a wait
@@ -54,7 +56,7 @@ use crate::global::write_failure::WriteFailureState;
 use crate::global::{
     GlobalLedger, GlobalLedgerConfig, LedgerCapturePolicy, LedgerFailurePlan, LedgerFailureSink,
     LedgerTransactionWork, LedgerWritePolicy, LedgerWriterCommandKind, Sha256SecretFingerprinter,
-    TransactionStateObservation, TransactionWorkError,
+    TransactionStateObservation, TransactionWorkError, WaivedThreads,
 };
 use crate::{
     LedgerCode, LedgerLocation, LedgerWriteFaultGate, PersistedEvent, WriterReadHoldGate,
@@ -1289,4 +1291,48 @@ fn i1227_l13_a_reply_limit_waived_on_one_thread_is_waived_for_its_reads_alone() 
     );
     writer.ledger.close().expect("close");
     other.ledger.close().expect("close the other ledger");
+}
+
+#[test]
+fn i1227_l14_a_dropped_waiver_takes_out_one_entry_of_its_own_thread() {
+    let here = thread::current().id();
+    let ended = thread::spawn(|| {});
+    let there = ended.thread().id();
+    ended.join().expect("the other thread");
+    let waived = WaivedThreads::default();
+    let both = || [waived.contains(here), waived.contains(there)];
+    waived.add(here);
+    waived.add(there);
+    waived.add(here);
+    assert_eq!(both(), [true, true]);
+    waived.remove(there);
+    assert_eq!(both(), [true, false], "the other thread's entry alone");
+    waived.remove(here);
+    assert_eq!(both(), [true, false], "this thread has another");
+    waived.remove(here);
+    assert_eq!(both(), [false, false], "and that was its last");
+
+    let writer = runtime_writer();
+    let ledger = &writer.ledger;
+    let waives = ledger.waive_reply_limit_on_this_thread();
+    let (unwound, end) = thread::scope(|scope| {
+        let unwinding: thread::ScopedJoinHandle<'_, ()> = scope.spawn(|| {
+            let _waives = ledger.waive_reply_limit_on_this_thread();
+            std::panic::resume_unwind(Box::new(ledger.reply_limit_waived()));
+        });
+        (unwinding.thread().id(), unwinding.join())
+    });
+    let waived_there = end
+        .expect_err("the thread unwinds")
+        .downcast::<bool>()
+        .expect("what it saw");
+    assert!(*waived_there, "the limit was waived on that thread");
+    assert!(
+        !ledger.waived_threads.contains(unwound),
+        "the unwound thread left its entry"
+    );
+    assert!(ledger.reply_limit_waived(), "this thread's waiver holds");
+    drop(waives);
+    assert!(!ledger.reply_limit_waived(), "the limit is back");
+    writer.ledger.close().expect("close");
 }
