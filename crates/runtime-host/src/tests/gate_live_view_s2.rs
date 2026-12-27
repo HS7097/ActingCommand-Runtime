@@ -13,9 +13,9 @@
 //   around the run) and one without: the host without one holds no record of a view, the other the
 //   view's own two and no third (since S5: its open and its end, both under the open's request;
 //   none names the renew, the read or the close); those two left aside, each host's whole ledger,
-//   every record's whole content with its ids, times, positions and temporary root normalised, is
-//   the same record by record; the device took the same frames and inputs (the rulings on S2, item
-//   2).
+//   every record's whole content with its ids, times, positions (a diagnostic artifact's size
+//   counts without the digits of those it holds) and temporary root normalised, is the same record
+//   by record; the device took the same frames and inputs (the rulings on S2, item 2).
 // - s2_g3: the connection that opened a view ends: the view ends `connection_closed`.
 // - s2_g4: the manual clock past a view's lease ends it `expired`; renewed, it does not end.
 // - s2_g5: views open up to `live_view.max_streams`; one more is refused; a connection that did
@@ -525,6 +525,23 @@ fn json_shard(text: String) -> String {
     }
 }
 
+/// The size of the diagnostic JSON artifact `artifact` under `root` without the digits of the ledger
+/// positions it holds (`source_sequence`: a run's diagnostic names every artifact of the run by the
+/// position of its record). One record more before the run, as a view's open is (S5), moves those
+/// positions up, and the one that goes from 99 to 100 makes the file a byte longer with the run's
+/// own content the same. Every other byte still counts.
+fn size_without_positions(root: &TempDir, artifact: &ProjectedArtifactReference) -> usize {
+    let content =
+        read_projected_verified(root.path(), artifact).expect("a verified diagnostic artifact");
+    let content = String::from_utf8(content).expect("a diagnostic JSON artifact");
+    let digits = content
+        .split(r#""source_sequence":"#)
+        .skip(1)
+        .map(|after| after.bytes().take_while(u8::is_ascii_digit).count())
+        .sum::<usize>();
+    content.len() - digits
+}
+
 /// Whether `event` is one of a view's two records (S5), its open or its end.
 pub(super) fn of_a_view(event: &PersistedEvent) -> bool {
     event.payload().action() == EventAction::RuntimeLiveView
@@ -545,7 +562,8 @@ pub(super) struct RunTrace {
 
 /// Every record of `host`'s whole ledger, whole and normalised ([`Normaliser`]), its temporary root
 /// `root`, but a view's own two (S5; the caller looks at those) and the frame cleaner's retention
-/// records, which it writes on its own time.
+/// records, which it writes on its own time. Neither left aside moves what is compared: positions
+/// are normalised, those in a diagnostic artifact by its size ([`size_without_positions`]).
 pub(super) fn normalised_ledger(host: &RuntimeHost, root: &TempDir) -> Vec<Value> {
     let mut normaliser = Normaliser {
         roots: root_texts(root),
@@ -563,6 +581,12 @@ pub(super) fn normalised_ledger(host: &RuntimeHost, root: &TempDir) -> Vec<Value
                 &[]
             };
             let mut record = serde_json::to_value(event).expect("a record encodes");
+            for (index, artifact) in event.artifacts().iter().enumerate() {
+                if artifact.kind() == ArtifactKind::DiagnosticJson {
+                    record["artifacts"][index]["byte_count"] =
+                        json!(size_without_positions(root, &artifact.project(true)));
+                }
+            }
             normaliser.value(&mut record, machine);
             record
         })

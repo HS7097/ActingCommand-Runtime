@@ -7922,6 +7922,15 @@ impl RuntimeContainedTask<'_> {
                 }
                 self.last_frame_sequence = None;
                 self.pending_input_floor = Some(Instant::now());
+                // Since 0.12.194: the lend closed the session the run's task geometry was bound to,
+                // and the program may have changed the display. The run binds to its next frame's
+                // session as it did to its first frame's: the display's geometry is read and
+                // recorded (`initial`) and its map built anew, and no input goes before that. Any
+                // other change of the session under a run stays a refusal (`retain_task_geometry`).
+                self.geometry_session = None;
+                self.geometry_current = None;
+                self.geometry_basis = None;
+                self.geometry_map = None;
             }
             (run, tree_fence, adb_end)
         };

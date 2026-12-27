@@ -14,7 +14,7 @@ it by hand. The [summary](README.md) says what each column means. 22 codes.
 | `candidate_samples_unavailable` | error | none | 0.12.0 | active | settled | written | Candidate projection refused a layout because the number of frames given is not the number the layout requires. |
 | `candidate_search_incomplete` | error | budget_or_permission | 0.12.0 | active | settled | written | The repeated-anchor search reached its time limit before producing a complete list of matches. |
 | `ocr_region_unresolved` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The evaluator could not place the OCR region from its template anchors. |
-| `recognition_pack_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A recognition pack's package or target declaration is invalid, or a recognition evaluation failed without a more specific code. |
+| `recognition_pack_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The evaluation of a recognition target failed and the recognition pack has no narrower code for the reason, so the target neither matched nor missed. |
 | `recognition_pack_provider_failed` | error | environment_fault | 0.12.0 | active | settled | written | The configured vision provider failed during model admission or an OCR or classification request. |
 | `recognition_pack_provider_missing` | error | declaration_error | 0.12.0 | active | settled | written | The evaluator lacked the vision provider needed for this OCR or neural network request. |
 | `recognition_pack_provider_response_invalid` | error | environment_fault | 0.12.0 | active | settled | written | The vision provider reported an invalid response or returned data or execution evidence that failed validation. |

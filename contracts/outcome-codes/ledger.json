@@ -2169,12 +2169,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The oldest unflushed record became older than flush_lag_warn_ms (started) or the lag fell back (ended) (Workflow #383 AO-8).",
-      "common_causes": "A slow disk or long reads that delay the writer.",
-      "handling": "None while it ends soon; check the disk if it recurs."
+      "description": "Meant as the ledger's report that its oldest unflushed record became older than the lag limit, or that the lag fell back (segment_edge). No code path of this build produces it: flush lag is not measured.",
+      "common_causes": "None in this build. ledger_observer.flush_lag_warn_ms is read and checked with the configuration, but nothing uses it. Pressure on the capture queue is reported as ledger_capture_buffer_busy, ledger_capture_spilled or ledger_capture_buffer_overloaded, and a stalled write attempt as ledger_write_failed, or ledger_dump_failed when the dump cannot be written either.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with segment_edge, elapsed_ms and any timeout_ms, and the build id, and report a defect. Retry nothing on account of it, and do not conclude that the disk is slow or that records are missing. Changing ledger_observer.flush_lag_warn_ms has no effect in this build."
     },
     "ledger_format_marker_mismatch": {
       "category": "error",
@@ -2474,12 +2474,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's consistency probe ran and found nothing; shown in the status only, never written to the ledger (Workflow #383 AO-8).",
-      "common_causes": "The periodic probe.",
-      "handling": "None."
+      "description": "Meant for the status display only, never as a ledger record: the ledger's timed consistency probe ran at at_unix_ms and found nothing. No code path of this build produces it: that probe is not built.",
+      "common_causes": "None in this build. Nothing compares the memory stores with the ledger on a timer, and ledger_observer.probe_interval_ms is read and checked with the configuration but not used. The ledger's probe thread that does run looks only for a stalled write attempt and reports no clean pass.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome and the build id, and report a defect. Do not read it as proof that the ledger and the memory stores agree. Its absence is normal in this build and does not mean that a probe failed."
     },
     "ledger_read_budget_exceeded": {
       "category": "error",
@@ -2698,12 +2698,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger sqlite failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite returned an error while the ledger was being opened, read, written or committed. The code alone does not say whether a commit that was in progress took effect.",
+      "common_causes": "The disk is full or failing, the database file is locked, read-only or not accessible, or the file is damaged. The SQLite extended code, where the detail carries it, tells these apart.",
+      "handling": "At start the Runtime does not come up: fix what the SQLite code points to, then start again. On a running Runtime the writer itself reads back and retries a write that failed for the disk, a lock or file access; when it gives up, the daemon writes a dump and exits under ledger_write_failed with this code as the cause. When the Runtime meets it in reading its own ledger, for a request or in the background check, the whole Runtime stops as well: host_halted is true, and ledger_failure may be on top. After the restart, check the dump's import and the committed records before you repeat any write. The statements by which the frame cleaner chooses what to remove or move, and an index build, fail alone and the Runtime goes on; but a failed read of the single records it needs to remove or move a chosen object stops the Runtime. As a warning in the answer of evidence read, the Runtime goes on: the read confirmation is recorded and only the count of the frames it covers is missing, so do not send it again. An offline command, or a request that reads another state root (signatures match, recognize-artifact), fails alone; after a failed ledger-maintenance import, commit_readback in the detail says whether it was committed."
     },
     "ledger_statistics_identity_failed": {
       "category": "error",
@@ -2764,12 +2764,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A sampled key's current value in a memory store (actual) differs from the latest committed record of that key in the ledger index (expected), at a revision already committed; neither side is changed and each stretch is reported once (Workflow #383 AO-8).",
-      "common_causes": "A Runtime bug: a store change that was not captured, or a capture that does not match the change.",
-      "handling": "Report it as a Runtime bug with the key and both revisions."
+      "description": "Meant for a probe that finds a memory store (ledger_source) holding another value of a key (fact_key) than its latest committed record in the ledger. No code path of this build produces it: the probe is not built.",
+      "common_causes": "None in this build. No code compares the stores' current values with the ledger index while the Runtime runs. At a start, an index row that does not agree with the record it names is ledger_tag_index_mismatch, and the Runtime refuses to start.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with ledger_source, fact_key and the revisions and hashes it carries (expected is the ledger index's side, actual the store's), leave the state root unchanged, and report a defect. Do not publish the fact again or edit either side to make them agree, and do not retry on account of it."
     },
     "ledger_store_revision_skipped": {
       "category": "error",
@@ -2878,12 +2878,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start the memory stores were loaded from the ledger index and the records it points to: count keys, event_count records read, per source in source_counts (Workflow #383 AO-6).",
-      "common_causes": "Every start.",
-      "handling": "None."
+      "description": "Meant as a start's report that it restored its memory stores from the records the ledger index names, with the keys loaded (count) and the time taken (elapsed_ms). This build does that load, but no code path reports it with this code.",
+      "common_causes": "None in this build. A start whose ledger holds the enablement marker loads the policy and monitor state without writing this code; the start report says load or seed and carries none of these counts. Only a start that seeds the records and writes the marker reports it, as ledger_tagged_state_seeded. An index row that does not agree with its record refuses the start with ledger_tag_index_mismatch.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome, the record that carries it and the build id, and report a defect. Do not judge a start by this code: its absence is normal in this build and does not mean that state was not restored. There is nothing to retry."
     },
     "ledger_tagged_state_seeded": {
       "category": "info",
@@ -4845,12 +4845,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery refused for test.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A test hook's refusal: the ledger refused, once, to settle a scheduled decision that a test had named in advance. It is compiled only into test builds, so no code path of a released build produces it.",
+      "common_causes": "A test called the hook for that decision. The hook and its refusal exist only in test builds and under the ledger's test-hooks feature, which only development dependencies turn on; the released Runtime and Lab executables are built without it.",
+      "handling": "In a test run it is the refusal the test asked for, and nothing needs repair. On an installed Runtime it means that the executable was built with the test hooks or that an internal invariant is broken: keep the outcome, the dispatch's records and the build id, and report a defect. Do not retry the settlement or dispatch the decision again, and conclude nothing about the dispatch's own records from it."
     },
     "scheduled_execution_recovery_release_invalid": {
       "category": "error",
@@ -6987,10 +6987,10 @@
     "prepare_ledger_view_query": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: prepare ledger view query."
+      "description": "Preparing the SQL statement that picks the sequences of one ledger view page, before it runs. No result of this build is reported here: a page selects its event rows through the ledger's shared row reader, whose statement preparation is prepare_sqlite_read."
     },
     "prepare_migration": {
       "owner": "ledger",
@@ -7155,10 +7155,10 @@
     "read_ledger_view_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read ledger view sequence."
+      "description": "Reading the sequence column of a row that a ledger view page's selection returned. No result of this build is reported here: the selection now returns whole event rows, and their sequence column is checked under recover_sqlite_sequence."
     },
     "read_locked_writer_metadata": {
       "owner": "ledger",
@@ -7899,10 +7899,10 @@
     "verify_ledger_prefix": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify ledger prefix."
+      "description": "Checking that the ledger prefix the writer kept authenticated in memory still matched the store, together with the rows after it, before a Runtime read used them. No result of this build is reported here: no such prefix is kept, and a ledger view page checks the stored head under verify_sqlite_head."
     },
     "verify_ledger_views": {
       "owner": "ledger",

@@ -1884,7 +1884,10 @@ the `proxy` form (item 9):
    and dropped. At level `off` nothing is kept and no summary written.
 7. The device comes back: its `application.foreground` and `task.page` facts are dropped
    (`device_closed`), not its `device.connected`; the next capture opens a new session and must show
-   a frame newer than the step's end. Then the kernel's answer: an exit with 0 goes on to the
+   a frame newer than the step's end. Since 0.12.194 the run takes that frame's session for its own
+   and reads the display's geometry anew, one more `task.geometry_observed` of phase `initial`;
+   before, it refused the new session (`contained_task_geometry_producer_binding_mismatch`), so no
+   run went on past a `lent` step. Then the kernel's answer: an exit with 0 goes on to the
    step's arrival, another code fails the step with the code in its identity.
 8. The records (ledger revision 14, [ledger-store.md](ledger-store.md)): the step's `StepStarted`
    carries its tag `external` (`runner`, `device_access`); only an external step of the run's own

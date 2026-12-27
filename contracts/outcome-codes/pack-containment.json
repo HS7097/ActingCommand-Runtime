@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory locator is not an absolute path.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package reader refused a package locator that is not an absolute path. It opened nothing and loaded no package.",
+      "common_causes": "The locator is empty, relative, or lacks a drive or share root. Runtime requests and most tools check or complete the path first, so this code mainly comes from the configuration: an instance's recognition package path that is empty, or a relative recognition package path or standard_packs.root when the configuration file itself was named by a relative path, as in check-config --config with a bare file name.",
+      "handling": "Supply the full path of the intended package; the same locator will be refused again. If the code is the cause of an invalid or ignored fact reader binding, look at that instance's recognition package path: fill in an empty one, or remove the binding. A relative path there is allowed, and so is a relative standard_packs.root when the code is the cause of standard_pack_package_unreadable: name the configuration file by its full path, or write the setting in full. Run check-config again before the next start. The Runtime itself starts without a recognition binding it cannot read."
     },
     "content_directory_missing": {
       "category": "error",

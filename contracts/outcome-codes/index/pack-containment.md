@@ -15,7 +15,7 @@ it by hand. The [summary](README.md) says what each column means. 41 codes.
 | `content_directory_entry_limit` | error | declaration_error | 0.12.0 | active | settled | written | The package reader met another file after it had already accepted 4096, the built-in limit for one package. |
 | `content_directory_lfs_pointer` | error | declaration_error | 0.12.0 | active | settled | written | A package entry started with the Git LFS pointer signature instead of being accepted as file content. |
 | `content_directory_link_or_type` | error | declaration_error | 0.12.0 | active | settled | written | The content reader rejected a link, reparse point or unsupported entry type while inspecting the package. |
-| `content_directory_locator_not_absolute` | error | declaration_error | 0.12.0 | active | pending | TBD | A content directory locator is not an absolute path. |
+| `content_directory_locator_not_absolute` | error | declaration_error | 0.12.0 | active | settled | written | The package reader refused a package locator that is not an absolute path. |
 | `content_directory_missing` | error | declaration_error | 0.12.0 | active | settled | written | The reader could not resolve the package locator or inspect the resolved root. |
 | `content_directory_not_directory` | error | declaration_error | 0.12.0 | active | settled | written | The package locator resolved to something that is neither a directory nor a regular file. |
 | `content_directory_open_failed` | error | declaration_error | 0.12.0 | active | settled | written | The reader could not open a regular package entry or container for reading. |

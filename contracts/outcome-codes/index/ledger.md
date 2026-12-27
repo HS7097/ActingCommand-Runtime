@@ -111,7 +111,7 @@ means. 298 codes.
 | `ledger_dump_incomplete` | warning | none | 0.12.0 | active | settled | written | Dump recovery marked a gap because the file ended without a complete, verified ending. |
 | `ledger_dump_invalid` | error | none | 0.12.0 | active | settled | written | A start found damage in a ledger dump that an earlier run had left. |
 | `ledger_dump_unsupported` | fatal | none | 0.12.0 | active | settled | written | The Runtime refused to start because a ledger dump that an earlier run left declares a dump_version newer than this build reads. |
-| `ledger_flush_delayed` | warning | none | 0.12.0 | active | pending | written | The oldest unflushed record became older than flush_lag_warn_ms (started) or the lag fell back (ended) (Workflow #383 AO-8). |
+| `ledger_flush_delayed` | warning | none | 0.12.0 | active | settled | written | Meant as the ledger's report that its oldest unflushed record became older than the lag limit, or that the lag fell back (segment_edge). |
 | `ledger_format_marker_mismatch` | error | none | 0.12.0 | active | settled | written | The SQLite ledger format disagrees with its cutover marker. |
 | `ledger_format_unsupported` | fatal | none | 0.12.0 | active | settled | written | The state root's database holds a format-1 ledger (ledger revision 2), which v0.11 wrote; this build reads only revision 3 (SQLite format 2). |
 | `ledger_index_mismatch` | error | none | 0.12.0 | active | settled | written | An index kept beside the ledger records does not match them or does not cover them. |
@@ -126,7 +126,7 @@ means. 298 codes.
 | `ledger_prefix_beyond_head` | error | none | 0.12.0 | active | settled | written | The evidence request extended beyond the authenticated head of the ledger. |
 | `ledger_prefix_incomplete` | error | none | 0.12.0 | active | settled | written | The verified SQLite records did not end at the effective prefix boundary, which can extend to the migration cutover. |
 | `ledger_prefix_unsupported` | error | none | 0.12.0 | active | settled | written | A metadata-only opening of the ledger was asked to stop at a fixed ledger position, which that opening does not support. |
-| `ledger_probe_done` | info | none | 0.12.0 | active | pending | written | The ledger's consistency probe ran and found nothing; shown in the status only, never written to the ledger (Workflow #383 AO-8). |
+| `ledger_probe_done` | info | none | 0.12.0 | active | settled | written | Meant for the status display only, never as a ledger record: the ledger's timed consistency probe ran at at_unix_ms and found nothing. |
 | `ledger_read_budget_exceeded` | error | none | 0.12.0 | active | settled | written | A ledger read or check stopped at its limit of time, bytes or records before it finished, so it gave no complete answer. |
 | `ledger_record_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger could not match a stored event row, sequence or hash to the record being verified. |
 | `ledger_record_missing` | error | none | 0.12.0 | active | settled | written | A ledger record that a check or an index build needed, or the record right before it, was not among the stored records, or a stored reference pointed past the… |
@@ -138,15 +138,15 @@ means. 298 codes.
 | `ledger_snapshot_overflow` | error | none | 0.12.0 | active | settled | written | The ledger could not represent a snapshot size, count or boundary within the reader's numeric limits. |
 | `ledger_source_incomplete` | error | none | 0.12.0 | active | settled | written | The ledger refused to resolve an artifact from an incomplete source read. |
 | `ledger_sql_selection_mismatch` | error | none | 0.12.0 | active | settled | written | A supplied SQL sequence list was inconsistent with the requested event page. |
-| `ledger_sqlite_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger sqlite failed. |
+| `ledger_sqlite_failed` | error | none | 0.12.0 | active | settled | written | SQLite returned an error while the ledger was being opened, read, written or committed. |
 | `ledger_statistics_identity_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not assign an identity to its commit statistics, so writer initialization failed. |
 | `ledger_statistics_poisoned` | error | none | 0.12.0 | active | settled | written | A poisoned statistics lock prevented a commit count update or sample. |
-| `ledger_store_mismatch` | error | none | 0.12.0 | active | pending | written | A sampled key's current value in a memory store (actual) differs from the latest committed record of that key in the ledger index (expected), at a revision… |
+| `ledger_store_mismatch` | error | none | 0.12.0 | active | settled | written | Meant for a probe that finds a memory store (ledger_source) holding another value of a key (fact_key) than its latest committed record in the ledger. |
 | `ledger_store_revision_skipped` | error | none | 0.12.0 | active | settled | written | The ledger's finding that a store's record arrived with source_revision above expected_revision and no gap record covered the revisions between. |
 | `ledger_tag_index_mismatch` | fatal | none | 0.12.0 | active | settled | written | A start found a row of the ledger's index table that does not agree with the record it names, and the Runtime refuses to start. |
 | `ledger_tag_key_unclassified` | warning | none | 0.12.0 | active | settled | written | Configuration checking found a start pause whose application fact was not covered by the workbench tag patterns. |
 | `ledger_tagged_entries_dropped` | info | none | 0.12.0 | active | pending | written | At start count tagged entries of instances that are no longer in the configuration were not loaded (Workflow #383 AO-6). |
-| `ledger_tagged_state_loaded` | info | none | 0.12.0 | active | pending | written | At start the memory stores were loaded from the ledger index and the records it points to: count keys, event_count records read, per source in source_counts… |
+| `ledger_tagged_state_loaded` | info | none | 0.12.0 | active | settled | written | Meant as a start's report that it restored its memory stores from the records the ledger index names, with the keys loaded (count) and the time taken… |
 | `ledger_tagged_state_seeded` | info | none | 0.12.0 | active | settled | written | Startup recorded the tagged-state enablement marker after seeding policy and monitor values for a ledger with prior startup history. |
 | `ledger_tail_unconfirmed` | warning | none | 0.12.0 | active | settled | written | Startup marked an unconfirmed interval after a stale writer owner because dump recovery did not establish a complete ending. |
 | `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger refused to check an event or a release source because the transaction it was given belongs to another open database. |
@@ -243,7 +243,7 @@ means. 298 codes.
 | `scheduled_execution_recovery_order_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused settlement because the dispatch intent, grant, admission and selected source were not in strict sequence order. |
 | `scheduled_execution_recovery_outcome_conflict` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled dispatch because its decision already has more than one completion, or a completion with no execution record. |
 | `scheduled_execution_recovery_payload_conflict` | error | none | 0.12.0 | active | settled | written | The ledger could not match the dispatch intent, admission and proposed scheduled execution to one decision definition. |
-| `scheduled_execution_recovery_refused_for_test` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery refused for test. |
+| `scheduled_execution_recovery_refused_for_test` | error | none | 0.12.0 | active | settled | written | A test hook's refusal: the ledger refused, once, to settle a scheduled decision that a test had named in advance. |
 | `scheduled_execution_recovery_release_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused the run's lease release as settlement evidence because its recorded form or effect was invalid. |
 | `scheduled_execution_recovery_release_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled run because its records give no single end of its lease: two or more run-linked releases, or none and no one transfer,… |
 | `scheduled_execution_recovery_severity_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused a scheduled settlement because the execution record it had just built had a severity other than the one its payload gives. |

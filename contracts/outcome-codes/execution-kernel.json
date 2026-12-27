@@ -2743,12 +2743,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A recognition observation (capture, multi-frame sampling and recognition) did not finish within its window, and every observe-only retry (attempts: the configured base plus the pacing curve's extra retries) ran out too; stage names the observation. A retry never repeats an input. A scheduled run that ends with it settles as a condition termination and is rerun after the condition lifts (contracts/policy-suspension.md). Not a recovery ladder trigger. Workflow #469 V0: the condition termination is by name (the default scheduling.rerun.condition_codes lists it); no default trigger item reads its class.",
-      "common_causes": "A slow or stalled emulator under host load; a page whose consensus needs more frames than its window allows at the current pacing.",
-      "handling": "Nothing to repair for one occurrence; the rerun follows. Repeated occurrences at stage s0 mean the package's sampling or timeouts are too tight."
+      "description": "A reading of the screen, for a page the run waits for or for a step's guard, did not finish within its time window, and no retry was left for it. Most readings are retried on fresh frames without repeating any input: then attempts is the number of retries made, timeout_ms the window of each reading, and stage which reading it was. Three readings are never retried and carry neither attempts nor timeout_ms: those of a scan (a select over a scrolled list, or a list reading) and the check of the chosen entry after its tap. Of these only the list reading carries a stage, read_list. A recognition.failed record can also hold this code for a reading that was cut short and then retried.",
+      "common_causes": "The emulator or the host was slow, so capture, sampling and recognition took longer than the window. Or the window is too short for the frames the package asks for: only a package whose recognition compares several frames (consensus) can end with this code.",
+      "handling": "One occurrence needs no repair: by default a scheduled run that ends with it is run again, unless its task is marked sensitive, and no recovery ladder starts. Before starting a run again by hand, check the current screen. With stage observation_after_input the step had already acted: its input was sent, or its application action or external program had run. Only a wait step, which sends nothing, reports this stage without having acted. With read_list, or without a stage, a scan may have moved the list or the tap may have been sent. Do not repeat an input because of this code. If it repeats, lower the host load, or give the step more time (compare timeout_ms when present) or fewer sample frames in the package."
     },
     "recognition_sample_deadline_or_permission_lost": {
       "category": "error",
@@ -4455,12 +4455,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A run recognised a page (page_id) that its task's feature_locks declaration names as the sign of a locked feature, and stopped there with no input. The host publishes the instance fact fact_key (a session.feature. key) as false for the configured time. Not a failure streak and not a recovery ladder trigger.",
-      "common_causes": "The account has not unlocked the feature the task needs.",
-      "handling": "Nothing to repair: the task is not scheduled on the instance while the fact says locked. Publish true for the key once the feature is unlocked."
+      "description": "Meant for a run that recognised a page (page_id) its task declares as the sign of a locked feature (fact_key) and stopped there with no input. No code path of this build produces it: the feature lock is not built.",
+      "common_causes": "None in this build. Package loading refuses a task that declares feature_locks as an unknown field, no run compares a page with such a declaration, and nothing reads scheduling.feature_lock.codes or scheduling.feature_lock.locked_valid_for_ms. The default of scheduling.feature_lock.codes names this code, but that emits nothing.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with fact_key and page_id, the run's records and the build id, and report a defect. Do not retry on account of it, do not conclude that the feature is locked or that the run sent no input, and publish no fact because of it. Do not add feature_locks to a task: this build refuses the package."
     },
     "cost_commit_time_insufficient": {
       "category": "warning",
@@ -4478,12 +4478,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Before the input of the step its cost_commit declaration names (step_id), the run had less task budget or wall-clock time left (remaining_ms) than the declared time to finish plus the margin (required_ms), so it stopped with nothing spent. Settles as a condition termination with a rerun. Not a recovery ladder trigger.",
-      "common_causes": "Earlier steps or host load used up the time; the declaration's after_ms is larger than the time left in the task.",
-      "handling": "Nothing to repair for one occurrence; the rerun follows. Frequent occurrences mean after_ms or the task timeout needs another look (contracts/cost-commit.md)."
+      "description": "Meant for a run that stops before the input of its declared entry-cost step (step_id) because less time is left (remaining_ms) than it needs to finish (required_ms). No code path of this build produces it: the check is not built.",
+      "common_causes": "None in this build. Package loading refuses a task that declares cost_commit as an unknown field, the kernel makes no such check before a step, and nothing reads scheduling.cost_commit.margin_ms. The default of scheduling.rerun.condition_codes names this code, which only says how a run ending with it would be rerun. A run that exhausts its task time ends with another code, for example contained_task_timeout.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with step_id, required_ms and remaining_ms, the run's records and the build id, and report a defect. Do not run the task again on account of it, and do not conclude from it that nothing was spent: check the inputs the run recorded. Changing scheduling.cost_commit.margin_ms has no effect in this build."
     },
     "cost_commit_declaration_invalid": {
       "category": "error",
@@ -4500,12 +4500,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A task package's cost_commit declaration breaks a rule (field points at the member): step_id is not a step of the task, after_ms is 0 or longer than the task timeout, or the package's maintenance use is recognition. check-config reports it.",
-      "common_causes": "A typo in step_id; an after_ms copied from another task; a recognition maintenance package that declares cost_commit.",
-      "handling": "Fix the declaration in the resource repository and replace the package."
+      "description": "Meant for a configuration check that finds a task package's (package_id) cost_commit declaration breaking a rule at the member field. No code path of this build produces it: no check of such a declaration is built.",
+      "common_causes": "None in this build. The declaration check of package loading does not know the member cost_commit, so it refuses any task that writes it, rightly or wrongly formed, as an unknown field with resource_declaration_invalid.",
+      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with package_id and field and the build id, and report a defect. Do not retry, and infer nothing about the package from it. Do not correct a cost_commit declaration to satisfy it: a package for this build must not declare the member at all."
     },
     "contained_task_guard_skipped": {
       "category": "info",
