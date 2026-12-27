@@ -2,16 +2,15 @@
 
 This repository does not commit DroidCast_raw APK files or MuMu/Nemu IPC DLL files.
 
-The Rust capture backend can use optional local tools named by environment variables:
+The Rust capture backend can use optional local tools named in `actingd`'s configuration (`contracts/actingd-check-config.md`, "Performance and device paths"):
 
-- `ACTINGCOMMAND_ADB_PATH`: local path to an adb executable, read by `actinglab` only (`actingd` has no reader for it, see "ADB version boundary").
-- `ACTINGCOMMAND_DROIDCAST_RAW_APK`: local path to a reviewed DroidCast_raw APK.
-- `ACTINGCOMMAND_NEMU_FOLDER`: local MuMu Player folder.
-- `ACTINGCOMMAND_NEMU_IPC_DLL`: local path to `external_renderer_ipc.dll`.
+- `device_paths.droidcast_apk`: local path to a reviewed DroidCast_raw APK.
+- `device_paths.nemu_folder`: local MuMu Player folder.
+- `device_paths.nemu_ipc_dll`: local path to `external_renderer_ipc.dll`.
 
-The device crate never reads these variables itself; the calling program injects them (`EnvOverrides`, Workflow #318 cfg3). `actingd` does so only when its configuration sets `allow_env_overrides: true` and otherwise reports each set variable as `env_override_ignored:<VAR>` (`contracts/actingd-check-config.md`, "Environment overrides"); prefer the `device_paths` section there. `actinglab` passes them through unconditionally.
+Since 0.12.196 (`actingd-config` revision 74) `actingd` reads no `ACTINGCOMMAND_*` variable for them. `actinglab` reads two when it resolves its own adb: `ACTINGCOMMAND_ADB_PATH`, local path to an adb executable, and `ACTINGCOMMAND_NEMU_FOLDER`, local MuMu Player folder (see "ADB version boundary"). The device crate never reads the environment itself; the calling program injects the values (`EnvOverrides`, Workflow #318 cfg3).
 
-When one MuMu installation has several kernel versions (`nx_device\<version>`) and capture uses the shared `nx_main\adb.exe`, Runtime picks `external_renderer_ipc.dll` from the version the target instance's running `MuMuNxDevice.exe` belongs to. `ACTINGCOMMAND_NEMU_IPC_DLL` and an explicit Nemu DLL configuration still take priority. If no running process matches the target instance, capture keeps failing with the `shared_adb_multiple_dll_versions` ambiguity error.
+When one MuMu installation has several kernel versions (`nx_device\<version>`) and capture uses the shared `nx_main\adb.exe`, Runtime picks `external_renderer_ipc.dll` from the version the target instance's running `MuMuNxDevice.exe` belongs to. An explicit Nemu DLL configuration still takes priority. If no running process matches the target instance, capture keeps failing with the `shared_adb_multiple_dll_versions` ambiguity error.
 
 These files are host-local runtime tools. Keep their license review, source location, and version evidence outside the committed binary path unless a later milestone explicitly approves vendoring.
 

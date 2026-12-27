@@ -151,20 +151,36 @@ fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
 
 /// A 2 x 1 8-bit sRGB PNG of `samples` (six), its data one stored deflate block.
 pub(super) fn picture(samples: [u8; 6]) -> Vec<u8> {
+    let mut row = vec![0];
+    row.extend_from_slice(&samples);
+    png(2, 1, &row)
+}
+
+/// Since 0.12.196: a 1 x 2 PNG of `samples` as [`picture`] makes one, a portrait picture.
+pub(super) fn portrait_picture(samples: [u8; 6]) -> Vec<u8> {
+    let mut rows = Vec::new();
+    for pixel in samples.chunks(3) {
+        rows.push(0);
+        rows.extend_from_slice(pixel);
+    }
+    png(1, 2, &rows)
+}
+
+/// An 8-bit sRGB PNG of `width` x `height`, its data the rows `raw` in one stored deflate block.
+fn png(width: u8, height: u8, raw: &[u8]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    out.extend(chunk(b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+    let header = [0, 0, 0, width, 0, 0, 0, height, 8, 2, 0, 0, 0];
+    out.extend(chunk(b"IHDR", &header));
     out.extend(chunk(b"sRGB", &[0]));
-    let mut raw = vec![0];
-    raw.extend_from_slice(&samples);
     let (mut a, mut b) = (1_u32, 0_u32);
-    for byte in &raw {
+    for byte in raw {
         a = (a + u32::from(*byte)) % 65_521;
         b = (b + a) % 65_521;
     }
     let mut zlib = vec![0x78, 0x01, 1];
     zlib.extend_from_slice(&(raw.len() as u16).to_le_bytes());
     zlib.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
-    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(raw);
     zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
     out.extend(chunk(b"IDAT", &zlib));
     out.extend(chunk(b"IEND", &[]));
@@ -211,6 +227,10 @@ pub(super) struct ScriptedAcib {
     /// Workflow #479 IOS-RUN fix round 2: the answers of the input's probes, in turn, before the
     /// probe the scripted `acib` answers itself (`probed`).
     probes: Mutex<VecDeque<Child>>,
+    /// Since 0.12.196: the commands that have answers of their own, in turn ([`Self::by_verb`]); a
+    /// launch of one of them past its answers fails the test. Every other command takes `children`,
+    /// then `fallback`.
+    by_verb: Mutex<Vec<(&'static str, VecDeque<Child>)>>,
     /// Fix round 2: the child of every launch past `children` (none: such a launch fails the test).
     fallback: Option<Child>,
     /// Fix round 2: the verb and the own time of each child the Runtime ended, when it ended it.
@@ -244,6 +264,22 @@ impl ScriptedAcib {
         })
     }
 
+    /// Since 0.12.196: each command `answers` names answered by its own children in turn, wherever its
+    /// launches come among the others; every other one, however often it is launched, by `others` (the
+    /// input's probes found, as `with`'s).
+    pub(super) fn by_verb(answers: Vec<(&'static str, Vec<Child>)>, others: Child) -> Arc<Self> {
+        Arc::new(Self {
+            by_verb: Mutex::new(
+                answers
+                    .into_iter()
+                    .map(|(verb, children)| (verb, children.into()))
+                    .collect(),
+            ),
+            fallback: Some(others),
+            ..Self::default()
+        })
+    }
+
     pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
     }
@@ -272,10 +308,22 @@ impl AcibLauncher for ScriptedAcib {
                 .pop_front()
                 .unwrap_or_else(probed)
         } else {
-            let next = self.children.lock().expect("children").pop_front();
-            match next {
-                Some(child) => child,
-                None => self.fallback.clone().expect("a child for every launch"),
+            let own = self
+                .by_verb
+                .lock()
+                .expect("verbs")
+                .iter_mut()
+                .find(|(name, _)| *name == verb)
+                .map(|(_, children)| children.pop_front());
+            match own {
+                Some(own) => own.unwrap_or_else(|| panic!("an answer for every acib {verb}")),
+                None => {
+                    let next = self.children.lock().expect("children").pop_front();
+                    match next {
+                        Some(child) => child,
+                        None => self.fallback.clone().expect("a child for every launch"),
+                    }
+                }
             }
         };
         Ok(Box::new(Running {

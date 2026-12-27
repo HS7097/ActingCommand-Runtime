@@ -2159,7 +2159,7 @@
     },
     "acib_problem": {
       "type": "vocab:acib_problem",
-      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or a service inside it (Workflow #479 IOS-APPSVC-RT: the application service of a launch, the instruments server of a stop) for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front)."
+      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or a service inside it (Workflow #479 IOS-APPSVC-RT: the application service of a launch, the instruments server of a stop) for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front). Since 0.12.196 beside input_ios_failed with ios_front_unread it is acib orientation's word."
     },
     "acib_stage": {
       "type": "vocab:acib_stage",
@@ -2179,11 +2179,11 @@
     },
     "ios_front_mismatch": {
       "type": "vocab:ios_front_mismatch",
-      "description": "What acib front read that disagrees with the configured application in front of an iOS handset, beside application_not_foreground (Workflow #479 IOS-RUN)."
+      "description": "What acib read of an iOS handset's screen that disagrees: since 0.12.196 ios_orientation_differs alone, beside the capture_frame_stale of an input whose frame is of the other shape than the interface; until then what acib front read beside application_not_foreground (Workflow #479 IOS-RUN)."
     },
     "ios_front_problem": {
       "type": "vocab:ios_front_problem",
-      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN)."
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN); since 0.12.196 also why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread."
     },
     "acib_probe_part": {
       "type": "token",
@@ -3370,9 +3370,53 @@
       "type": "integer",
       "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
+    "adb_gate_trouble": {
+      "type": "vocab:adb_gate_trouble",
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196)."
+    },
     "prior_epoch_refusal": {
       "type": "vocab:prior_epoch_refusal",
       "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
+    },
+    "check_position": {
+      "type": "integer",
+      "description": "The ledger sequence of the last record the background check's pass had read and authenticated when this was written; 0 before its first. The next open of the ledger authenticates that record again and goes on after it, unless check_phase is waiting (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_phase": {
+      "type": "vocab:ledger_check_phase",
+      "description": "What the ledger's background check does from here on (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "checked_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When the latest round of the ledger's background check ended with the ledger found sound: a pass over every record and the check of the whole database file after it. Absent while no round has ended (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "unchecked_since_unix_ms": {
+      "type": "unix_ms",
+      "description": "While no round of the ledger's background check has ended: when the first Runtime that keeps these times opened the ledger, from which the interval of the whole-file check and an overdue round are counted. Absent once a round has ended (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "rows_checked_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When a pass of the ledger's background check last ended: it had read and authenticated every record, whatever became of the check of the whole database file after it. Absent while none has (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_tail_only": {
+      "type": "boolean",
+      "description": "True from the end of a pass of the ledger's background check, at rows_checked_at_unix_ms, until the check of the whole database file after it has ended; absent otherwise. An open that finds it reads only the records written since, which does not change rows_checked_at_unix_ms (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_missing": {
+      "type": "vocab:ledger_check_part",
+      "description": "Which part of a round of the ledger's background check has been missing for longer than limit_ms (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "overdue_said_unix_ms": {
+      "type": "unix_ms",
+      "description": "When ledger_check_overdue was last said for the round that is still missing; absent when it was not (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "interrupted_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When the latest whole-file check that did not run to its end was ended, or, for one the end of the Runtime cut off, when the next open of the ledger found it so; absent when none was (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "interrupted_by": {
+      "type": "vocab:ledger_check_interruption",
+      "description": "What ended that whole-file check; there whenever interrupted_at_unix_ms is (contracts/ledger-observer.md §15, since 0.12.196)."
     }
   },
   "vocabularies": {
@@ -6895,7 +6939,7 @@
           "description": "The configuration names it."
         },
         "env": {
-          "description": "The folder environment variable names it."
+          "description": "The folder environment variable names it. Not answered since 0.12.196, which reads no such variable."
         },
         "running_process": {
           "description": "A running MuMu process."
@@ -7808,6 +7852,60 @@
         }
       }
     },
+    "ledger_check_phase": {
+      "description": "What the ledger's background check does from the record or the daemon line that carries it on.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/performance_status.rs",
+        "enum": "LedgerCheckPhase"
+      },
+      "tokens": {
+        "searching": {
+          "description": "The ledger was just opened, and the check looks among its health records for the newest one it wrote of itself. In the daemon log and the performance status alone; no record of the ledger carries it."
+        },
+        "rows": {
+          "description": "The pass goes on with the record after check_position."
+        },
+        "whole_file": {
+          "description": "The pass has read every record, and the check of the whole database file starts. An open that finds this as the latest word knows that the Runtime ended while that check ran."
+        },
+        "waiting": {
+          "description": "Nothing is under way. The next pass reads from the first record."
+        }
+      }
+    },
+    "ledger_check_part": {
+      "description": "Which part of a round of the ledger's background check is missing.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/outcome/vocabulary.rs",
+        "enum": "LedgerCheckPart"
+      },
+      "tokens": {
+        "rows": {
+          "description": "No pass has read every record within the limit, and so no check of the whole database file followed one."
+        },
+        "whole_file": {
+          "description": "A pass has read every record within the limit; only the check of the whole database file after it has not run to its end."
+        }
+      }
+    },
+    "ledger_check_interruption": {
+      "description": "What ended a check of the whole database file before it had read all of it.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/performance_status.rs",
+        "enum": "LedgerCheckInterruption"
+      },
+      "tokens": {
+        "log_over_limit": {
+          "description": "The write-ahead log passed ledger_observer.wal_limit_bytes, so the check gave its read snapshot back."
+        },
+        "runtime_ended": {
+          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger runs that check again, from its beginning, once the records written since are read and the ledger has been open for ten minutes."
+        }
+      }
+    },
     "segment_edge": {
       "description": "Which boundary of a reported interval this record marks.",
       "review": "settled",
@@ -8515,7 +8613,7 @@
           "description": "An earlier gesture of this handset ended without an answer saying its press was lifted: nothing is sent until its application was stopped and launched again."
         },
         "ios_front_unread": {
-          "description": "No reading of acib front was taken for this input's frame before it (the foreground gate reads one before every coordinate input); nothing was sent."
+          "description": "The interface's orientation was not read for this input's frame before it: since 0.12.196 acib orientation is asked before every coordinate input, and one it cannot be read for is denied, ios_front_problem beside it saying why (until then acib front read it); nothing was sent."
         },
         "ios_gesture_too_long": {
           "description": "The gesture is longer than acib takes in all (60 s); nothing was sent."
@@ -8562,7 +8660,7 @@
       }
     },
     "ios_front_mismatch": {
-      "description": "What acib front read that disagrees with the configured application in front of an iOS handset, beside application_not_foreground (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The foreground gate).",
+      "description": "What acib read of an iOS handset's screen that disagrees (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The orientation before an input): since 0.12.196 ios_orientation_differs alone is given, beside the capture_frame_stale of an input whose frame is of the other shape than the interface; until then each word was acib front's, beside application_not_foreground.",
       "tokens": {
         "ios_not_installed": {
           "description": "The bundle is not installed (acib: not_installed)."
@@ -8574,12 +8672,12 @@
           "description": "The phone says it suspended the application: another is in front (acib: suspended)."
         },
         "ios_orientation_differs": {
-          "description": "The interface's orientation is of the other shape than the frame's (acib: orientation_differs)."
+          "description": "The interface's orientation is of the other shape than the frame's (acib front: orientation_differs; acib orientation: the orientation it read)."
         }
       }
     },
     "ios_front_problem": {
-      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown: a word of acib's of the device or the tunnel mapped to the cause its step names (the word kept in acib_problem), a word of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The foreground gate).",
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown, or (since 0.12.196) why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread: a word of acib's of the device or the tunnel mapped to the cause its step names (the word kept in acib_problem), a word of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The orientation before an input).",
       "tokens": {
         "ios_device_not_listed": {
           "description": "No phone usbmuxd lists has the handset's key (acib: device_key_unknown, device_not_listed)."
@@ -8606,10 +8704,10 @@
           "description": "The application's own state was not heard from the phone's notifications (acib: state_not_heard, state_unrecognized, channel_refused, notifications_enable_failed, notifications_read_failed)."
         },
         "ios_orientation_unread": {
-          "description": "The interface's orientation could not be read or was reported unknown (acib: orientation_failed, orientation_unknown)."
+          "description": "The interface's orientation could not be read or was reported unknown (acib: orientation_failed, orientation_unknown; of acib orientation also service_unreachable, the interface's own service)."
         },
         "ios_orientation_unsupported": {
-          "description": "The application is in front upside down, an orientation acib's touch does not take; nothing is pressed on it."
+          "description": "The interface is upside down, an orientation acib's touch does not take; nothing is pressed on it."
         },
         "acib_deadline_passed": {
           "description": "acib's own deadline passed (acib: deadline_passed)."
@@ -8624,7 +8722,7 @@
           "description": "acib ended without its whole answer (ended by another party, or no line end)."
         },
         "acib_answer_unreadable": {
-          "description": "The output is not one of acib front's answers (an in_front of the other shape among them)."
+          "description": "The output is not one of the command's answers (an in_front of the other shape of acib front among them)."
         },
         "acib_errors_unreadable": {
           "description": "The Runtime could not read the child's standard error to its end; the answer is not taken."
@@ -8821,7 +8919,7 @@
           "description": "The candidate's subsystems (config.subsystems) are not those in use: a subsystem on one side only, or one on or off, or for a reason (its outcome's code), otherwise; the counts and notes a subsystem's outcome carries are not compared, nor (Workflow #501 E1) whether external_runners is on, which follows the programs' files on disk. keys names the subsystems. The first instance bound by discovery, which turns mumu_discovery and emulator_control on, is such a change: it takes the restart."
         },
         "unsupported_change": {
-          "description": "A change this Runtime does not make: a change of a handset's entry, a private binding row that differs, a changed instance_id (keys names it), or a Runtime started without the daemon's configuration reader. Workflow #513 B1-1b: in an apply (dry_run false), a change that is neither one instance added nor (Workflow #513 B1-3a) one removed nor (Workflow #513 B1-4) one entry changed (no change), and an added entry the first-start rule does not hold (keys names its start_paused); and, in a dry run and an apply alike, a Runtime started from an installation's selection, its configuration a generation's file whose hash the selection pins (generation names that generation): a later slice sets how a change is applied there. Workflow #437 AG-1, in a dry run and an apply alike: an instance added whose entry names a device_group another entry names too (alias the added instance, keys its entry's device_group, aliases the group's other members), judged before the file's assembly; it takes the restart path. Workflow #513 B1-3a, in a dry run and an apply alike: an instance removed whose entry names a device_group (alias it, keys its entry's device_group, aliases the group's other members), judged before the file's assembly; a handset removed (alias it); an instance removed that the Runtime does not hold under its alias; each takes the restart path. Workflow #513 B1-4, in a dry run and an apply alike: an entry changed in a member only a restart takes, start_paused named true that no start applied, the application_id of a member of a device group, or a file over which the instance's backends in effect would be others (alias it, keys those members)."
+          "description": "A change this Runtime does not make: a private binding row that differs, a changed instance_id (keys names it), or a Runtime started without the daemon's configuration reader. Workflow #513 B1-1b: in an apply (dry_run false), a change that is neither one instance added nor (Workflow #513 B1-3a) one removed nor (Workflow #513 B1-4) one entry changed (no change), and an added entry the first-start rule does not hold (keys names its start_paused); and, in a dry run and an apply alike, a Runtime started from an installation's selection, its configuration a generation's file whose hash the selection pins (generation names that generation): a later slice sets how a change is applied there. Workflow #437 AG-1, in a dry run and an apply alike: an instance added whose entry names a device_group another entry names too (alias the added instance, keys its entry's device_group, aliases the group's other members), judged before the file's assembly; it takes the restart path. Workflow #513 B1-3a, in a dry run and an apply alike: an instance removed whose entry names a device_group (alias it, keys its entry's device_group, aliases the group's other members), judged before the file's assembly; a handset removed (alias it); an instance removed that the Runtime does not hold under its alias; each takes the restart path. Workflow #513 B1-4, in a dry run and an apply alike: an entry changed in a member only a restart takes, start_paused named true that no start applied, the application_id of a handset or of a member of a device group, any member of a handset the private binding file binds no device to (since 0.12.196; before, any member of a handset's entry), or a file over which the instance's backends in effect would be others (alias it, keys those members)."
         },
         "instance_not_quiet": {
           "description": "Workflow #513 B1-3a: the apply of a removal found the instance not quiet: its admission guard, which the apply takes without waiting, held; or, at the removal's door (the coordinator's ruling 77: the quiet judged and the device's door closed in one step, under the device's queue-order lock, the last refusal), the instance not paused at stage released, a client's reset owed, a contained run or a policy run registered (held by its worker or left for the reconciliation), a lease of its device, an entry waiting in its device's queue other than the Runtime's own routine ones its pause holds back (a person's or a client's request; ruling 83: a ladder or a startup package held back goes with the removal), or, with a session open, its device in the takeover cool-down. alias names it. Nothing was written or closed, the door stays open, and nothing waited; a dry run never answers this. Workflow #513 B1-4: also the apply of an entry changed in application_id, recognition_package or startup_package on an instance that is not quiet, the same quiet (an entry its pause holds back does not count and stays where it waits); or whose session, to be closed for a changed application_id, was refused its close lease (nothing closed, no fence) or left its resources unconfirmed by its close (the instance is then fenced), that failure the cause; or the apply of an entry changed in execution, display_layout or display_safe_area while the instance's takeover is realtime, which judges by the package it loaded with the settings of before: keys names those members, hold_reason the takeover's hold."
@@ -10474,13 +10572,13 @@
           "description": "The configuration's install section breaks its rules (config_value_invalid is the link)."
         },
         "config_refused_by_target": {
-          "description": "check-config of the build that will run refused the configuration: the live one for an update or rollback, the candidate for a configuration commit (INST-3); its outcome is the link. The rescue module's instance add, instance remove and (External runners E3, since 0.12.191) external-runner add, update and remove, and the undo of such a change, answer it too when the running Runtime refuses the change (instance_change_refused the link, its instance_change_problem why; aliases the instances whose runs use the runner): the file is back as it was, and an undo refused leaves the change standing. Operation: end or wait for the runs named and run the command again; where next names config replace, only a restart takes the change."
+          "description": "check-config of the build that will run refused the configuration: the live one for an update or rollback, the candidate for a configuration commit (INST-3); its outcome is the link. The rescue module's instance add, instance remove and (External runners E3, since 0.12.191) external-runner add, update and remove, and the undo of such a change, answer it too when the running Runtime refuses the change (instance_change_refused the link, its instance_change_problem why; aliases the instances whose runs use the runner): the file is back as it was, and an undo refused leaves the change standing. Operation: end or wait for the runs named and run the command again; where next names config replace, only a restart takes the change. Workflow #513 hot slice 1 (since 0.12.196): so ends a refused instance add, instance remove or change of one entry whose file from before another hand put back already (up to 0.12.194 swap_not_reversed at every op resume); no restart follows then, and next names the command again."
         },
         "check_config_unanswered": {
           "description": "check-config of a build could not be run or answered no report, or was still running at install.child.check_config_timeout_ms: then it is left running (pid, config_key the key) and has no cause link."
         },
         "config_base_changed": {
-          "description": "The configuration candidate was built on a live file that has changed since (INST-3). Workflow #513 B1-2 fix round 1 (since 0.12.132): also the rescue module's instance add, under the writer lock before any operation opens, when the live file (path) is no longer the one its candidate was composed from. Result: nothing held, swapped or journalled; the candidate stays. Operation: run instance add again. Workflow #513 B1-3b (since 0.12.139): also the rescue module's instance remove, in the pause step of its operation once its one instance is held, before any file moves (operation install_config_replace): its pause handed back, nothing swapped, the operation ended; run instance remove again. Fix round 1: and instance remove refused for a removal that needs a restart, where it would name config replace of its candidate, when the live file is no longer the one the candidate was composed from: the refusal it would have given is the related link, and no way out is named (the candidate holds only for that file); run instance remove again. External runners E3 (since 0.12.191): also external-runner add, update and remove, before any operation opens or, with --config, when the candidate changed while it was composed (run the command again), and the undo of such a change when the live file is neither the change's nor the one from before it: nothing moved; another hand's file is that hand's to keep or to put back, then undo again."
+          "description": "The configuration candidate was built on a live file that has changed since (INST-3). Workflow #513 B1-2 fix round 1 (since 0.12.132): also the rescue module's instance add, under the writer lock before any operation opens, when the live file (path) is no longer the one its candidate was composed from. Result: nothing held, swapped or journalled; the candidate stays. Operation: run instance add again. Workflow #513 B1-3b (since 0.12.139): also the rescue module's instance remove, in the pause step of its operation once its one instance is held, before any file moves (operation install_config_replace): its pause handed back, nothing swapped, the operation ended; run instance remove again. Fix round 1: and instance remove refused for a removal that needs a restart, where it would name config replace of its candidate, when the live file is no longer the one the candidate was composed from: the refusal it would have given is the related link, and no way out is named (the candidate holds only for that file); run instance remove again. External runners E3 (since 0.12.191): also external-runner add, update and remove, before any operation opens or, with --config, when the candidate changed while it was composed (run the command again), and the undo of such a change when the live file is neither the change's nor the one from before it: nothing moved; another hand's file is that hand's to keep or to put back, then undo again. Workflow #513 hot slice 1 (since 0.12.196): also an operation of instance add, instance remove or a change of one entry without a restart (operation install_config_replace), in the command's own run or by op resume, before each close, stage and swap until the configuration is swapped in, when another hand changed the live file (path) since the candidate was composed. Result: that file stays, nothing is swapped, a handset's binding file is back, the operation's own pauses are handed back (after its close, with no Runtime running, they stay and next names start and release_hold), the operation ended. Operation: run instance add or instance remove again; make the file of a config replace anew from the live one. Its fix round 1: also op resume of such an operation whose apply got no answer, with no Runtime running, when the live file is no longer the one the operation swapped in (another hand put the file from before back, or another one there: swap_not_reversed with files is then a related link). Result: the change is not done, since the next start reads that file, which stays; a handset's binding file is back unless the file there is that other one; a pause the operation set on its instance waits for the next start (hold, kept true); the operation ended. Operation: next names start, then release_hold of that pause; run the command again if the change is still wanted."
         },
         "lab_options_locked": {
           "description": "config set may not write a Lab option (config_key); only config lab-options writes them (INST-3)."
@@ -10534,7 +10632,7 @@
           "description": "A hot placement found the affected instances not idle in time (aliases); they stay paused (INST-4). The Lab's rescue module's place hands its own pauses back at once, since nothing changed on disk yet (Workflow #434 LAB-3 fix 1, since 0.12.48). C3 (the coordinator's ruling of 12-08 on the Lab's gaps): after its items are placed and checked, the release of its own hold that still owes instances when install.hot.idle_wait_ms has passed (their status showed a lease or a queued request, or the Runtime refused their resume): aliases and count the instances owed, hold_reason the hold, the last refusal (or the status read that failed) the caused_by link; it is then the cause of install_operation_interrupted, the operation unfinished for op resume, the instances still paused. INSTALL-BUSY: also release-hold, a composite's release and the hand-back after a refusal, when an answering Runtime refused the resume of an instance lease_queue_expired (a run held the device and the reconnect's turn did not come within the Runtime's own wait): aliases and count those instances, hold_reason the hold, the last such refusal the caused_by link; every other instance was still asked, and the hold's release names what was handed back (resumed) and what was not (unreleased). Result: those instances stay paused with the hold's reason. Operation: release-hold again once the device is free."
         },
         "instance_invalid": {
-          "description": "An instance add or remove was refused (alias; INST-5). External runners L1 (since 0.12.194): so is an external-runner add or external-runner update that names an application the configuration does not have (alias: give one it has), and an instance remove of an application external runners are attached to (alias, config_key external_runners, external_runner the first of them: remove or move each one next names, then the instance). Result: nothing written."
+          "description": "An instance add or remove was refused (alias; INST-5). External runners L1 (since 0.12.194): so is an external-runner add, external-runner update or (External runners L2, since 0.12.196) external-runner inspect that names an application the configuration does not have (alias: give one it has), and an instance remove of an application external runners are attached to (alias, config_key external_runners, external_runner the first of them: remove or move each one next names, then the instance). Result: nothing written."
         },
         "runtime_not_running": {
           "description": "No Runtime answers on the root's state root where the command needs one: update apply --stop (the hold and its S0 are taken from the running Runtime), release-hold, or the release of a composite's hold (INST-2). INSTALL-BUSY: only when no Runtime answers: the status a release reads first finds none or cannot be read (the read's failure the caused_by link), or a resume got no receipt back (no connection, the wait for the receipt ended: alias the instance, the client's failure the caused_by link; every other instance was still asked). A resume an answering Runtime refused is instances_not_idle (lease_queue_expired) or hold_release_refused, never this. The release of the rescue module's place answers it only when no Runtime answers (C3). Result: the hold stays. Operation: start the Runtime (or wait for it), then release-hold."
@@ -10594,7 +10692,7 @@
           "description": "The Lab's rescue module's instance add with a handset, or instance device, swaps the configuration and the private binding file one after the other in one operation; the second swap failed and a file could not be put back as it was before the operation (contracts/install-cli.md, \"A handset\"). files names, for each of the two swaps, the file as it is now against its version from before the operation (expected_sha256; state ok when it holds it, sha256_mismatch with actual_sha256 when it holds another, missing when it is not there, without expected_sha256 where there was none before), then the copy of that version kept as .prev-<ms> and the part holding the operation's version, each against the version it should hold. Workflow #479 INST-H fix round 1: a put-back never leaves a live path without a file (the kept file is renamed over the operation's version in one replacing rename, a copy of that version kept as its part first). Its causes are the second swap's failure and what kept each file from being put back. Result: the cause of install_operation_interrupted; the operation stays unfinished, the two files may disagree. Operation: install undo of the operation (it reverses each swap from the kept files), or op resume once the cause is gone; put a kept copy back by hand only if neither can. (Workflow #479 INST-H, since 0.12.117) Workflow #515 START-ROLLBACK fix round 2: install undo (the rescue module's undo) answers it too, before it moves or writes anything, when a swap it would reverse replaced a file whose kept copy is gone while the swapped path still holds the operation's version (files as above; caused by build_invalid naming the copy): reversed, that path would be left without a file. Result: nothing moved, the operation as it was. Operation: put the copy back, then undo again."
         },
         "bindings_changed": {
-          "description": "The Lab's rescue module's instance add with a handset, or instance device: the private binding file is no longer the version the command's part of it was staged against (another hand changed it since, a devices bind or a person); path names the file (contracts/install-cli.md, \"A handset\"). Result: before the operation opens, refused with nothing written, paused or held; at the binding file's swap, the cause of install_operation_interrupted, nothing of the file replaced and the configuration's swap, when it came first, put back. Operation: run the command again, which stages its part against the file as it is now; an interrupted operation is undone first (install undo). (Workflow #479 INST-H fix round 1, since 0.12.117)"
+          "description": "The Lab's rescue module's instance add with a handset, or instance device: the private binding file is no longer the version the command's part of it was staged against (another hand changed it since, a devices bind or a person); path names the file (contracts/install-cli.md, \"A handset\"). Result: before the operation opens, refused with nothing written, paused or held; at the binding file's swap, the cause of install_operation_interrupted, nothing of the file replaced and the configuration's swap, when it came first, put back. Operation: run the command again, which stages its part against the file as it is now; an interrupted operation is undone first (install undo). (Workflow #479 INST-H fix round 1, since 0.12.117) Workflow #513 hot slice 1 fix round 1 (since 0.12.196): also op resume of an Android handset's instance add without a restart whose apply got no answer, with no Runtime running, when this file alone is no longer the one the operation swapped in. Result: the addition is not done: the configuration is put back, another hand's binding file stays, the operation ended. Operation: next names start; run instance add again if the handset is still wanted."
         },
         "device_change_unrecorded": {
           "description": "The Lab's rescue module's instance device --restore: no journal of the root records an operation that made the instance a handset from an emulator (a config_replace with the input instance_device of to handset for the alias, its configuration swapped, not undone, whose kept copy holds an emulator's entry of it); alias names the instance (contracts/install-cli.md, \"What device drives an instance\"). Result: refused before anything is written. Operation: name the emulator's members with the explicit form (--mumu-index, --touch-backend, --capture-backend), which writes only those. (Workflow #479 INST-H fix round 1, since 0.12.117)"
@@ -10615,7 +10713,7 @@
           "description": "A release of an installer's hold (release-hold, a composite's release, the hand-back after a refusal; the Lab's rescue module's alike) asked every instance paused with the hold's reason, and an answering Runtime refused a resume otherwise than lease_queue_expired (its expected pause no longer the one it shows, the pause releasing, or another refusal of its own): alias names the instance (none for the hold's global pause), the Runtime's refusal is the caused_by link (contracts/install-cli.md, \"Formal stop, start and the hold\"). A resume no Runtime answered is runtime_not_running, a busy device instances_not_idle; another instance not handed back is a related link. Result: the instance stays paused with the hold's reason; every other instance was still asked, and the hold's release names what was handed back (resumed) and what was not (unreleased). Operation: read the cause; release-hold again once it is gone. (INSTALL-BUSY)"
         },
         "config_rolled_back": {
-          "description": "A config_replace operation with a hold (the Lab's rescue module's config replace and config restore, and instance add and instance device on their restart path) returned by itself to the configuration it replaced (contracts/install-cli.md, \"The return to the replaced configuration\"): the new file's start ended without readiness (not start_timeout, whose process is left running), the swapped files were put back in the reverse of the order they were swapped in and the Runtime started on the replaced file; the build is the same, so no rollback gate was judged. install_operation_id names the operation; the caused_by link is the new start's runtime_start_failed (path its log, the start path's own code its cause). Result: the replaced files in place and a Runtime started on them; when the return's checks passed its hold was released and scheduling resumed, otherwise the hold stays (post_check_mismatch noted, next names release-hold); the result's rollback says where it stands; the command still reports this refusal. Operation: read the new start's log and fix the configuration, then run the command again. A return whose own start ends too answers that start's runtime_start_failed, and one with a file that cannot be put back install_operation_interrupted caused by swap_not_reversed. (Workflow #515 START-ROLLBACK fix round 1)"
+          "description": "A config_replace operation with a hold (the Lab's rescue module's config replace and config restore, and instance add and instance device on their restart path) returned by itself to the configuration it replaced (contracts/install-cli.md, \"The return to the replaced configuration\"): the new file's start ended without readiness (not start_timeout, whose process is left running), the swapped files were put back in the reverse of the order they were swapped in and the Runtime started on the replaced file; the build is the same, so no rollback gate was judged. install_operation_id names the operation; the caused_by link is the new start's runtime_start_failed (path its log, the start path's own code its cause). Result: the replaced files in place and a Runtime started on them; when the return's checks passed its hold was released and scheduling resumed, otherwise the hold stays (post_check_mismatch noted, next names release-hold); the result's rollback says where it stands; the command still reports this refusal. Operation: read the new start's log and fix the configuration, then run the command again. A return whose own start ends too answers that start's runtime_start_failed, and one with a file that cannot be put back install_operation_interrupted caused by swap_not_reversed. (Workflow #515 START-ROLLBACK fix round 1) Since 0.12.196 (Workflow #513 hot slice 1 fix round 1) a replaced file another hand copied back before the return did is that put-back, and the return goes on to its start."
         },
         "runner_not_registered": {
           "description": "The Lab's rescue module's external-runner check, and (External runners E3) its external-runner remove and external-runner update, name a runner the configuration it reads (path: the root's own file, or the candidate --config names) does not register (contracts/install-cli.md, \"The external runners of a configuration\"). external_runner is the name asked for, left out when it is not of an identifier's form (1 to 32 of a-z, 0-9 and _). Nothing was checked or written; external-runner lists the names there are. (External runners E2, since 0.12.190)"
@@ -10642,13 +10740,22 @@
           "description": "The application external-runner add or external-runner update would attach a runner to (alias) has one of that kind already (external_runner), and one is the most: nothing else would say which of two a package's external step runs (contracts/install-cli.md, \"Changing one external runner\", Attached to an application). Result: nothing written. Operation: external-runner update of the runner named, with --home for another copy of the program; or remove it first. (External runners L1, since 0.12.194)"
         },
         "runner_home_unrelated": {
-          "description": "The folder external-runner add or external-runner update would attach a runner by (path) is not one that runner (external_runner) uses: its program does not lie in it and no argument names it or a place in it, so comparing it with the other runners' folders would say nothing of what the program loads (contracts/install-cli.md, \"Changing one external runner\", Attached to an application). So is a folder the program lies in that no argument names while one names another folder (json_pointer, /args/<n> counted from 0): the program registered is a host of its own, and what it loads is in the other. Result: nothing written. Operation: give the folder the program itself is in, as the runner's arguments name it; for a program that was moved, the declaration and its folders again too. (External runners L1, since 0.12.194)"
+          "description": "The folder external-runner add or external-runner update would attach a runner by (path) is not one that runner (external_runner) uses: its program does not lie in it and no argument names it or a place in it, so comparing it with the other runners' folders would say nothing of what the program loads (contracts/install-cli.md, \"Changing one external runner\", Attached to an application). So is a folder the program lies in that no argument names while one names another folder (json_pointer, /args/<n> counted from 0): the program registered is a host of its own, and what it loads is in the other; not from a declaration of the second version, which says which folder is the program's own (External runners L2, since 0.12.196). Result: nothing written. Operation: give the folder the program itself is in, as the runner's arguments name it; for a program that was moved, the declaration and its folders again too. (External runners L1, since 0.12.194)"
         },
         "runner_file_changed": {
           "description": "An external-runner update with --home and without a declaration follows a program (external_runner) that was moved, and a file at its place of the folder given (path) is not the one registered: its SHA-256 is actual_sha256, the entry's expected_sha256 (contracts/install-cli.md, \"Changing one external runner\"). The digests hold the program to the files a person looked at, so only a declaration computes them again. Result: nothing written. Operation: put the file registered there; or, for another version of the program, give the update its declaration and its folders, and see in changes which files are others. (External runners L1, since 0.12.194)"
         },
         "runner_home_left_named": {
           "description": "An external-runner update with --home and without a declaration follows a program (external_runner) that was moved, and an argument of its entry (json_pointer, /args/<n> counted from 0) still names the folder the program was in (path), in a spelling the Lab does not write {home} for because it would not fill back to the same text (contracts/install-cli.md, \"Changing one external runner\", Attached to an application): the program would be told of two folders. Result: nothing written. Operation: give the update the declaration and its folders, which writes every argument again. (External runners L1, since 0.12.194)"
+        },
+        "runner_not_recognised": {
+          "description": "No declaration that was looked at knows the program in the folder given (path): one of the second version knows it by the files its detect names, and none has all of them there; one of the first version does not say how to (contracts/external-runner-declaration.md, \"The second version\"). count is how many were looked at: the one the caller named, with json_pointer the item of its detect that is not there, or, without one, every declaration in the places contracts/install-cli.md names (\"Knowing a program by its folder\"), 0 when there is none; each that does not read is a related link. Asked by external-runner inspect, by external-runner add, and by external-runner update with a declaration of the second version. Result: nothing written, and nothing guessed. Operation: give the program's own folder, not the one its host or its resources are in; or put the host with its declaration beside it, or name the declaration (--declaration). (External runners L2, since 0.12.196)"
+        },
+        "runner_kind_ambiguous": {
+          "description": "More than one declaration (count) knows the program in the folder given (path), and none was named, so nothing says which host is to run it (contracts/install-cli.md, \"Knowing a program by its folder\"): two kinds that ask for the same files, or one kind's host there twice. Asked by external-runner inspect, whose declarations names each, and by external-runner add. Result: nothing written, and nothing guessed. Operation: name the one meant (--declaration). (External runners L2, since 0.12.196)"
+        },
+        "runner_home_of_host": {
+          "description": "The folder a declaration of the second version takes for the program's own (path) is the folder the declaration itself is in, which is its host's, or one of the two lies in the other, however each is written or linked (contracts/external-runner-declaration.md, \"The second version\"); json_pointer is the declaration's home. One copy of a program is compared by that folder, so by its host's folder one program could be given to two applications, each by a host of its own, and the host's files would be taken for files that are updated freely. Answered by external-runner add and external-runner update, and by external-runner inspect as its add_refused. Result: nothing written. Operation: give the program's own folder; keep the host and its declaration in a folder beside it, never in it or around it; and correct a declaration whose home names its host's folder. (External runners L2 fix round 1, since 0.12.196)"
         }
       }
     },
@@ -13488,7 +13595,7 @@
           "description": "Evaluating the pages of the running package or of the feature package failed on a frame, so whether a page is shown is not known; the evaluation's outcome is the cause. After one that only ran out of its provider's time a later frame may be judged again while time is left."
         },
         "press_refused": {
-          "description": "An iOS handset's check right before a tap refused it: the application was not in front or its interface was turned the other way, the check could not tell, or an earlier press is not known to have ended. That tap was not sent; the refusal is the cause. No other device's input is refused so."
+          "description": "On an iOS handset a tap was not sent; why is the cause. Since 0.12.196 it is not asked for when the read of what is in front gave no answer (application_foreground_unknown) or was not made because an earlier press is not known to have ended (input_ios_press_unsettled). Otherwise the check right before the tap refused it: the interface was turned the other way than the frame (capture_frame_stale) or its orientation could not be read (input_ios_failed); until 0.12.196 also an application not in front. On every other device a read without an answer keeps no tap back and no input is refused so."
         },
         "frame_unusable": {
           "description": "After a press the device gave a frame the run cannot use, turned the other way than its package's or of a display not calibrated yet, and the instance's application was in front or the read of what is in front gave no answer. The frame's refusal is the cause, and the run ends with contained_task_page_unknown. Before any press such a frame is not recorded here."
@@ -13532,6 +13639,76 @@
         },
         "not_applicable": {
           "description": "The file is a candidate named by --config; no Runtime was asked."
+        }
+      }
+    },
+    "adb_gate_trouble": {
+      "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.196).",
+      "review": "pending",
+      "source": {
+        "file": "crates/adb-gate-link/src/codes.rs",
+        "enum": "AdbGateTrouble"
+      },
+      "tokens": {
+        "absent": {
+          "description": "No gate answers on its control channel, as a read-only look found it."
+        },
+        "gate_unready": {
+          "description": "The gate's program is missing in the installed Tools, cannot be read or is not the file their manifest lists (state); none was started."
+        },
+        "adb_unready": {
+          "description": "The protected adb is missing in the installed Tools, cannot be read or is not the file their manifest lists (state where the starter says it); no gate was started, or the gate that stands started no server with it."
+        },
+        "start_refused": {
+          "description": "The system did not start the gate (os_error)."
+        },
+        "silent": {
+          "description": "The gate that was started, or the one that stands, did not answer in time."
+        },
+        "channel_refused": {
+          "description": "The system does not open the gate's control channel to this user (os_error): another account, or a process with more rights, holds it. Nothing was started."
+        },
+        "other_installation": {
+          "description": "The gate that stands was started from another installation of this machine (program); it was left alone."
+        },
+        "not_replaced": {
+          "description": "The gate that stands is an earlier one, or has other settings, and still stood after another was started in its place."
+        },
+        "port_other_program": {
+          "description": "A program that is no adb listens on adb's own port (pid, program). It is never ended."
+        },
+        "port_the_server": {
+          "description": "The process that listens on adb's own port (pid, program) is the one that listens on the port configured for the adb server too: the real server itself, which was given a forward of adb's own port while no gate stood there. It is never ended."
+        },
+        "port_server_untold": {
+          "description": "An adb server listens on adb's own port (pid, program), and nobody can say whether it is the real one: who listens on the port configured for the adb server cannot be told, or is a program that is not the protected adb. Nothing was ended."
+        },
+        "port_other_installation": {
+          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb is the installation's own, tools\\platform-tools\\adb.exe with the bytes that installation's Tools manifest lists. It is never ended. An adb that only has the protected one's bytes, or lies anywhere else in an installation, is another program's and ended."
+        },
+        "port_keeps_coming": {
+          "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
+        },
+        "port_untold": {
+          "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."
+        },
+        "port_close_refused": {
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and the system did not let the gate end it (os_error), as one that runs with more rights."
+        },
+        "port_refused": {
+          "description": "The system does not give adb's own port to the gate (os_error), though no process is found to listen on it."
+        },
+        "server_other_program": {
+          "description": "Another program than the protected adb listens on the port configured for the adb server (pid, program), so no server was started there."
+        },
+        "server_untold": {
+          "description": "Nobody can say for sure which program listens on the port configured for the adb server, so no server was started there."
+        },
+        "server_not_started": {
+          "description": "The protected adb was told to start its server and none listens on the configured port afterwards."
+        },
+        "server_withheld": {
+          "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
         }
       }
     },
@@ -16523,6 +16700,9 @@
     ],
     "package_list_check_": [
       "actinglab"
+    ],
+    "adb_gate_": [
+      "adb-gate-link"
     ]
   },
   "fragments": {
@@ -16533,6 +16713,7 @@
     "actinglab-mcp": "apps/actinglab-mcp",
     "adb-guard": "apps/adb-guard",
     "adb-gate": "apps/adb-gate",
+    "adb-gate-link": "crates/adb-gate-link",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",

@@ -66,7 +66,8 @@ fn manifest() -> RuntimeConfigManifest {
     }
 }
 
-/// The daemon's log, as actingd's reporter writes it: what the ledger's storage threads said.
+/// The daemon's log, as actingd's reporter writes it: what the ledger's storage threads said, but for
+/// the lines of each open about the scrub's progress, which are another gate's (`gate_scrub_1227`).
 #[derive(Default)]
 struct DaemonLog {
     storage: Mutex<Vec<(Outcome, String)>>,
@@ -80,6 +81,9 @@ impl RuntimeDaemonReporter for DaemonLog {
     fn warning_recorded(&self, _outcome: &Outcome) {}
 
     fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
+        if outcome.is(LedgerCode::LedgerCheckProgress) {
+            return;
+        }
         self.storage
             .lock()
             .expect("daemon log")

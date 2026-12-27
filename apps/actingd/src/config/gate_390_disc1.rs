@@ -532,8 +532,8 @@ fn noise_b_a_start_whose_listing_runs_past_its_bound_is_retried_then_ends_in_the
     assert_listing_past_its_bound(&failure.outcome, Some("protocol"));
 }
 
-// Workflow #503 NOISE-B, check-config (study test of change 3): with no `mumu_root` and no
-// environment folder, a process listing past its bound leaves the installation unresolved:
+// Workflow #503 NOISE-B, check-config (study test of change 3): with no `mumu_root`, a process
+// listing past its bound leaves the installation unresolved:
 // `mumu_root` `null` and the note, the failed listing (no `device_category`: check-config's
 // resolver adds none), its text saying it ran out of time and its bound. The listing is asked
 // once and the vendor tool never (check-config never runs it).
@@ -541,7 +541,7 @@ fn noise_b_a_start_whose_listing_runs_past_its_bound_is_retried_then_ends_in_the
 fn noise_b_check_config_reports_a_listing_past_its_bound_as_an_unresolved_root() {
     let mut reads = ListingPastItsBound::default();
 
-    let (mumu_root, note) = crate::check_config::mumu_root_report(None, None, &mut reads);
+    let (mumu_root, note) = crate::check_config::mumu_root_report(None, &mut reads);
 
     assert_eq!(mumu_root, Value::Null);
     let note = note.expect("the unresolved installation's note");

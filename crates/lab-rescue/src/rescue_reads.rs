@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 29] = [
+pub static READ_HERE: [Reads; 30] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -127,9 +127,16 @@ pub static READ_HERE: [Reads; 29] = [
     // to check.
     reads("external-runner", &["config"]),
     reads("external-runner check", &["runner", "config"]),
+    // External runners L2: the program's own folder, the declaration that may know it with the folders
+    // it leaves to the caller, and the application it is looked at for.
+    reads(
+        "external-runner inspect",
+        &["home", "instance", "declaration", "dir", "kind", "config"],
+    ),
     // External runners E3: a declaration with its folders, or the runner itself; the plan and the
     // digest it answers. External runners L1: and the application it is attached to, the program's
-    // own folder and what packages name it by.
+    // own folder and what packages name it by. External runners L2: an `add` may leave the declaration
+    // out.
     reads(
         "external-runner add",
         &[

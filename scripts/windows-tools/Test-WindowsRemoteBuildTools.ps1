@@ -214,8 +214,8 @@ function New-ArtifactFixture {
         # Workflow #434 LAB-5G6: the MCP programs a Tools fixture's build carries, one payload its
         # archive holds and its manifest does not list, and one its manifest lists and its archive
         # does not hold.
-        # Since 0.12.194: and the adb guard of external steps.
-        [ValidateSet('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe')][string[]] $McpPrograms = @(),
+        # Since 0.12.194: and the adb guard of external steps. Since 0.12.196: and the adb gate.
+        [ValidateSet('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe', 'actingcommand-adb-gate.exe')][string[]] $McpPrograms = @(),
         # Workflow #479 (since 0.12.111): acib and its third-party notices a Tools fixture carries.
         [ValidateSet('acib.exe', 'acib-third-party-notices.md')][string[]] $AcibFiles = @(),
         [string] $UnlistedPayload,
@@ -426,8 +426,9 @@ try {
     # Workflow #479 (since 0.12.111): the Tools artifact carries acib.exe and, beside it, its
     # third-party notices, which the manifest lists with the Tools files. Workflow #434 LAB-7: the
     # first MCP entry actingcommand-mcp-entry.exe and actingctl.exe left the two lists. Since
-    # 0.12.194: the adb guard of external steps, actingcommand-adb-guard.exe.
-    $toolsSplit = '\$toolFiles\s*=\s*@\(\s*''actinglab\.exe'',\s*''actingledger\.exe'',\s*''actingcommand-vision-provider-check\.exe'',\s*''actingwatch\.exe'',\s*''actinglab-mcp\.exe'',\s*''actingcommand-mcp-entry-g2\.exe'',\s*''actingcommand-adb-guard\.exe'',\s*''acib\.exe''\s*\)'
+    # 0.12.194: the adb guard of external steps, actingcommand-adb-guard.exe. Since 0.12.196: the adb
+    # gate, actingcommand-adb-gate.exe.
+    $toolsSplit = '\$toolFiles\s*=\s*@\(\s*''actinglab\.exe'',\s*''actingledger\.exe'',\s*''actingcommand-vision-provider-check\.exe'',\s*''actingwatch\.exe'',\s*''actinglab-mcp\.exe'',\s*''actingcommand-mcp-entry-g2\.exe'',\s*''actingcommand-adb-guard\.exe'',\s*''actingcommand-adb-gate\.exe'',\s*''acib\.exe''\s*\)'
     Assert-True -Condition ([regex]::IsMatch($workflowText, $runtimeSplit)) -Message 'workflow Runtime artifact split is not exact'
     Assert-True -Condition ([regex]::IsMatch($workflowText, $toolsSplit)) -Message 'workflow Tools artifact split is not exact'
     Assert-True -Condition ($workflowText.Contains('$acibNoticeFiles = @(''acib-third-party-notices.md'')') -and $workflowText.Contains('-Names ($toolFiles + $acibNoticeFiles + $platformToolsFiles)')) -Message 'workflow Tools manifest does not list acib''s third-party notices'
@@ -567,11 +568,12 @@ try {
 
     # Workflow #434 LAB-5G6: a platform-tools-v3 Tools artifact verifies each MCP program its
     # manifest declares: the Lab's MCP server and the entry's second generation, and since 0.12.194
-    # the adb guard of external steps, which is judged as they are (twelve payloads;
+    # the adb guard of external steps and since 0.12.196 the adb gate, which are judged as they are
+    # (thirteen payloads;
     # Workflow #434 LAB-7: the first entry is no longer one of them). The nine-payload artifact
     # above, built without them, still passes. A program the archive holds and the manifest does
     # not list, or one the manifest lists and the archive does not hold, fails.
-    $mcpPrograms = @('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe')
+    $mcpPrograms = @('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe', 'actingcommand-adb-gate.exe')
     $script:CurrentCase = 'artifact-tools-v3-mcp-programs'
     New-ArtifactFixture -Root $fixtureRoot -Mode 'tools-mcp' -ArtifactName $toolsArtifactName -ArtifactKind Tools -Repository $repository -CommitSha $sourceSha -TreeSha $treeSha -CargoLockSha256 $lockSha -CorruptPayload $false -McpPrograms $mcpPrograms
     New-ArtifactFixture -Root $fixtureRoot -Mode 'tools-mcp-unlisted' -ArtifactName $toolsArtifactName -ArtifactKind Tools -Repository $repository -CommitSha $sourceSha -TreeSha $treeSha -CargoLockSha256 $lockSha -CorruptPayload $false -McpPrograms $mcpPrograms -UnlistedPayload 'actinglab-mcp.exe'
@@ -579,7 +581,7 @@ try {
     $env:ACTINGCOMMAND_FAKE_GH_MODE = 'tools-mcp'
     $toolsMcpOutput = Join-Path $testRootFull 'downloads/tools-mcp'
     $toolsMcp = (& $downloader -Repository $repository -SourceSha $sourceSha -ArtifactKind Tools -TaskRoot $testRootFull -OutputPath $toolsMcpOutput -GhExecutable $fakeGh) | ConvertFrom-Json -Depth 20
-    Assert-True -Condition ($toolsMcp.status -ceq 'PASS' -and @($toolsMcp.verified_files).Count -eq 12) -Message 'a platform-tools-v3 Tools artifact with the two MCP programs and the adb guard did not verify exactly twelve payloads'
+    Assert-True -Condition ($toolsMcp.status -ceq 'PASS' -and @($toolsMcp.verified_files).Count -eq 13) -Message 'a platform-tools-v3 Tools artifact with the two MCP programs, the adb guard and the adb gate did not verify exactly thirteen payloads'
     foreach ($program in $mcpPrograms) {
         Assert-True -Condition ((@($toolsMcp.verified_files) -ccontains $program) -and (Test-Path -LiteralPath (Join-Path $toolsMcpOutput $program) -PathType Leaf)) -Message "the Tools artifact verifier did not verify and publish $program"
     }
@@ -596,8 +598,8 @@ try {
     $env:ACTINGCOMMAND_FAKE_GH_MODE = 'success'
 
     # Workflow #479 (since 0.12.111): a platform-tools-v3 Tools artifact whose manifest declares
-    # acib.exe or its third-party notices requires both (fourteen payloads with the adb guard, beside the two MCP
-    # programs; fourteen before Workflow #434 LAB-7 took the first MCP entry out); the artifacts
+    # acib.exe or its third-party notices requires both (fifteen payloads with the adb guard and the adb
+    # gate, beside the two MCP programs; fourteen before Workflow #434 LAB-7 took the first MCP entry out); the artifacts
     # above, which declare neither, still pass. One that declares acib.exe without its notices
     # fails.
     $acibFiles = @('acib.exe', 'acib-third-party-notices.md')
@@ -607,7 +609,7 @@ try {
     $env:ACTINGCOMMAND_FAKE_GH_MODE = 'tools-acib'
     $toolsAcibOutput = Join-Path $testRootFull 'downloads/tools-acib'
     $toolsAcib = (& $downloader -Repository $repository -SourceSha $sourceSha -ArtifactKind Tools -TaskRoot $testRootFull -OutputPath $toolsAcibOutput -GhExecutable $fakeGh) | ConvertFrom-Json -Depth 20
-    Assert-True -Condition ($toolsAcib.status -ceq 'PASS' -and @($toolsAcib.verified_files).Count -eq 14) -Message 'a platform-tools-v3 Tools artifact with acib and its notices did not verify exactly fourteen payloads'
+    Assert-True -Condition ($toolsAcib.status -ceq 'PASS' -and @($toolsAcib.verified_files).Count -eq 15) -Message 'a platform-tools-v3 Tools artifact with acib and its notices did not verify exactly fifteen payloads'
     foreach ($acibFile in $acibFiles) {
         Assert-True -Condition ((@($toolsAcib.verified_files) -ccontains $acibFile) -and (Test-Path -LiteralPath (Join-Path $toolsAcibOutput $acibFile) -PathType Leaf)) -Message "the Tools artifact verifier did not verify and publish $acibFile"
     }

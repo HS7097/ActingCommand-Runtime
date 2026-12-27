@@ -167,8 +167,8 @@ pub use execution::{
 pub use external_runners::{
     DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, OneCopy,
     ProbeLevel, RunnerDescription, RunnerFile, RunnerPart, RunnerProbe, RunnerRefusal,
-    VerifiedRunner, adb_guard, home_in_text, names_another_folder, names_folder_left, path_in_home,
-    runner_home_valid,
+    VerifiedRunner, adb_guard, home_in_text, listed_sha256, listed_tool, names_another_folder,
+    names_folder_left, path_in_home, runner_home_valid,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};
@@ -193,8 +193,8 @@ pub use scheduling::{
     BlackoutConfig, BlackoutEntry, BlackoutListKey, BlackoutWindow, CostCommitConfig,
     EvaluationRetryConfig, ExpectedRuntimeConfig, FactRefreshConfig, FeatureLockConfig,
     InstancePoolLineSet, InstanceSchedulingFile, PacingStage, PackAdmissionConfig, PoolLineValue,
-    QuietHorizon, RandomDelay, RemedyChoiceRow, RemedyConfig, RerunConfig, RerunExpiry,
-    SchedulingConfig, SchedulingFile, TaskHeldConfig, UnavailableProbeConfig,
+    QuietHorizon, RandomDelay, RealtimeRunOutConfig, RemedyChoiceRow, RemedyConfig, RerunConfig,
+    RerunExpiry, SchedulingConfig, SchedulingFile, TaskHeldConfig, UnavailableProbeConfig,
 };
 pub use standard_packs::{
     CACHED_GENERATIONS as STANDARD_PACKS_CACHED_GENERATIONS,
@@ -378,6 +378,11 @@ mod gate_ss4;
 // Workflow #522 BOOK-B4a-3: the resource book switch, off by default and per instance.
 #[cfg(test)]
 mod gate_522_book_b4a;
+
+// A realtime takeover handed over: how long its battle runs out, the looks at it and the rounds that
+// press its resume.
+#[cfg(test)]
+mod gate_realtime_hand_over;
 
 // Workflow #432 AGT-1a: the `agent_wake` section's checks and settable keys.
 #[cfg(test)]

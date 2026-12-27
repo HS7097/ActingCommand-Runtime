@@ -38,7 +38,7 @@ fn a6a_each_outcome_is_one_developer_line_and_one_outcome_line_by_its_category()
             0,
         ),
         (
-            Outcome::new(ActingdCode::EnvOverrideIgnored).variable("ACTINGCOMMAND_ADB_PATH"),
+            Outcome::new(ActingdCode::HostStdioInheritanceFailed),
             "WARN",
             Category::Warning,
             0,

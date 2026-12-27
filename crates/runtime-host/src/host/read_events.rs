@@ -75,7 +75,9 @@ impl HostShared {
     /// in order, each to the daemon's log: a whole-file check that gave its read snapshot back
     /// (`ledger_whole_file_check_stopped`), and the edges of a write-ahead log that is not copied
     /// (`ledger_wal_checkpoint_failed`) or stays too long (`ledger_wal_over_limit`), which are
-    /// records of the ledger too. Nothing is latched: the Runtime keeps running.
+    /// records of the ledger too. Since 0.12.196 also where the scrub stood at the open
+    /// (`ledger_check_progress`), a round's end (`ledger_check_round_ended`) and a round missing for
+    /// too long (`ledger_check_overdue`). Nothing is latched: the Runtime keeps running.
     pub(super) fn report_ledger_storage(&self) {
         for report in self.ledger.take_storage_reports() {
             self.fatal.report_ledger_storage(&report);

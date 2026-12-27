@@ -2095,7 +2095,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The host could not establish the foreground application required by a check. This does not show that a different application was in front.",
-      "common_causes": "The read of the application in front failed or, where a check needs a name, named none: an adb query, or acib front on an iOS handset. The backend may also lack the required read, or fail while checking window focus or the current frame.",
+      "common_causes": "The read of the application in front failed or, where a check needs a name, named none: an adb query, or acib front on an iOS handset. The backend may also lack the required read, or fail while reading window focus. No input is refused with it since 0.12.196; on an iOS handset a run then leaves an unknown screen without pressing, with this as the cause of contained_task_unknown_screen_left.",
       "handling": "Use operation to tell which check failed. On an iOS handset read ios_front_problem and acib_problem when present; if the device could not be reached, restore its connection first. Check the foreground diagnostics and any resource fence. If host_halted is true, reconcile retained ownership before restart and verify the current foreground afterward. Check earlier input effects; do not repeat blindly."
     },
     "application_lifecycle_action_id_missing": {
@@ -2216,9 +2216,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The foreground check found a mismatch with the application or display context required for the operation. The refused input was not sent, or the external step's program was not started.",
-      "common_causes": "On an iOS handset, the check before a coordinate input found the application not installed, not running or suspended, or the interface in another orientation than the frame. Before an external step's program starts, the application or Android user in front differed from the assigned one.",
-      "handling": "For an iOS input, ios_front_mismatch names which mismatch it was. Check the expected application, user and frame orientation against a fresh observation. Verify any previous input separately before continuing. Only older records show refused emulator or Android inputs (before 0.12.185) or acipb_problem (before 0.12.175)."
+      "description": "The check before an external step's program starts found another application or Android user in front than the instance's assigned one. The program was not started and the device was not lent to it. In older records it is also a refused input, which was not sent.",
+      "common_causes": "The game closed or was sent to the background before the step, or another application, a store or a system dialog came to the front. In records from before 0.12.196 an iOS handset's application was not installed, not running or suspended, or its interface was in another orientation than the frame of the input.",
+      "handling": "See with a fresh observation what is in front, bring the assigned application to the front and start the task again. If it comes back, let the package return to its own application before the external step. Only older records show a refused input: of an iOS handset before 0.12.196, where ios_front_mismatch names the mismatch, of an emulator or an Android handset before 0.12.185, and with acipb_problem before 0.12.175."
     },
     "application_store_not_allowed": {
       "category": "error",
@@ -9057,11 +9057,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Host validation rejected an invalid governance client identifier. The daemon normally checks configured names before constructing the host policy.",
+      "retired_in": "0.12.196",
+      "description": "Retired in 0.12.196 with the configuration's governance section (actingd-config revision 74) and the host's policy made from it. Was: host validation rejected an invalid governance client identifier.",
       "common_causes": "A host policy supplied an empty or oversized client name or a character other than ASCII letters, digits, period, underscore or hyphen.",
-      "handling": "Compare the assembled allowlist with the caller's policy and validation result. If normal daemon assembly passed, report the discrepancy before starting."
+      "handling": "None in 0.12.196 and later: the code is no longer emitted."
     },
     "invalid_monitor_instance_registry": {
       "category": "error",
@@ -10794,7 +10795,7 @@
       "status": "active",
       "since": "0.12.131",
       "description": "An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem says why, alias names the instance a refusal is about, keys the key paths or configuration keys that differ or would be dropped (or, for subsystems_changed, the subsystems that differ), aliases the other instances a change would reach (Workflow #513 B1-H1, unsupported_change: or whose private binding rows are not those in use; Workflow #501 E1, external_runner_in_use: or whose runs use an external runner the change removes or replaces, keys those runners), generation (Workflow #513 B1-1b, unsupported_change) the installation's generation an installed Runtime runs from, hold_reason (Workflow #513 B1-4, instance_not_quiet) the hold of the realtime takeover in the way of the members keys names, and a refusal behind it (the candidate's read, the start's refusal of it, the discovery's) is its caused_by. Denied. Nothing changed: the instances, their pauses and the configuration in effect as they were; a dry run's refusal records nothing, and (Workflow #513 B1-1b) an apply's records its command and its command.rejected alone (Workflow #513 B1-3a: and a removal refused closed no session). Workflow #513 B1-4: but for a changed application_id whose session's close left its resources unconfirmed: the configuration and the application stay as they were, and that close, its failure and the instance's fence are recorded as any such close's. A failure of the Runtime's own while it judges (its configuration's lock, its own instruction rows) is not this refusal: it fails the request as any request's own failure does, and so does any failure once an apply began to record (a removal: once it began to close the instance's session).",
-      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery, or the last one removed); another instance's device group or instruction value would change; a handset, a changed instance_id or a member of an entry only a restart takes, which this Runtime does not apply (it applies one emulator or fixture instance added whose entry declares start_paused, Workflow #513 B1-3a, one emulator or fixture instance in no device group removed and, Workflow #513 B1-4, one such instance's entry changed in the members contracts/runtime-interface.md lists; the removal of a handset or of a group's member is unsupported_change); a Runtime started from an installation's selection, which applies no change of an instance yet (unsupported_change with generation); an added entry bound by discovery that the discovery does not find, or whose discovered name or version a record does not take (discovery_failed); an instance removed, or changed in a member that needs it quiet, that is not quiet, or one changed in a setting its realtime takeover judges by (instance_not_quiet); Workflow #501 E1: an external runner removed or replaced while a run whose package names it is registered (external_runner_in_use), or changed beside anything else of the file (not_single_instance).",
+      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery, or the last one removed); another instance's device group or instruction value would change; an iOS handset added, a handset removed, a changed instance_id or a member of an entry only a restart takes (a handset's application_id among them), which this Runtime does not apply (it applies one emulator or fixture instance added whose entry declares start_paused, Workflow #513 B1-3a, one emulator or fixture instance in no device group removed and, Workflow #513 B1-4, one instance's entry changed in the members contracts/runtime-interface.md lists; the removal of a handset or of a group's member is unsupported_change); a Runtime started from an installation's selection, which applies no change of an instance yet (unsupported_change with generation); an added entry bound by discovery that the discovery does not find, or whose discovered name or version a record does not take (discovery_failed); an instance removed, or changed in a member that needs it quiet, that is not quiet, or one changed in a setting its realtime takeover judges by (instance_not_quiet); Workflow #501 E1: an external runner removed or replaced while a run whose package names it is registered (external_runner_in_use), or changed beside anything else of the file (not_single_instance).",
       "handling": "Take the restart path for a change that is not one instance's (the keys say what else differs) and on an installed Runtime (generation); write the candidate again and send its new hash after config_changed; fix what the cause names after candidate_unreadable or candidate_invalid; after instance_not_quiet, pause the instance (until its pause is released), let what runs on it end and let what a person or a client asked of it be answered or withdrawn, then apply again; the Runtime's own routine claims its pause holds back (a ladder, a startup package) do not stand in the way: they go with a removal and (Workflow #513 B1-4) stay for a changed entry, by which they run after the pause; with hold_reason, have the realtime takeover handed back or declared normal, or wait for its deadline, then apply again; with the cause a close that left its resources unconfirmed, let the instance's fence be lifted first (a self-check that passes); after external_runner_in_use, let the runs on the instances aliases names end, or stop them, then apply again; caused by instance_resources_fenced, no run is in the way but what a program left running may be: end its processes on the host and let the instance's fence be lifted (a self-check that passes), then apply again."
     },
     "nemu_input_task_deadline_missing": {
@@ -19660,7 +19661,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Resume was denied while a non-standing instance pause was still draining runs. The host did not lift the pause at this check.",
+      "description": "Resume was denied while a non-standing instance pause was still draining runs. The host did not lift the pause at this check. Since 0.12.196 a realtime hand-over is denied so too, before anything is looked at or pressed.",
       "common_causes": "The current instance hold is in its draining stage under quiet-or-lift mode.",
       "handling": "Wait for the pause attempt to finish, then refresh the stage and revision. Request resume only if the hold remains and allows it."
     },
@@ -19840,7 +19841,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Resume found a non-standing instance pause still in the hand-back stage. It denied the lift before release completed.",
+      "description": "Resume found a non-standing instance pause still in the hand-back stage. It denied the lift before release completed. Since 0.12.196 a realtime hand-over is denied so too, before anything is looked at or pressed.",
       "common_causes": "The hold has reached the paused stage but is not yet marked released.",
       "handling": "Refresh the stage and revision after hand-back. If the hold remains, resume only when its mode and stage allow it."
     },
@@ -26161,6 +26162,7 @@
       "uncertain": true,
       "values": {
         "ios_input_problem": "required",
+        "ios_front_problem": "optional",
         "acib_problem": "optional",
         "acib_probe_part": "optional",
         "operation": "optional",
@@ -26172,9 +26174,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.116",
-      "description": "An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. A gesture can fail after it touched the screen, so the press may have landed and may even still be held. The same code covers the read-only probe that opens the input and the release sent by a reset, which press nothing. It is the linked cause of input_backend_operation_failed or input_backend_open_failed; as a cleanup link it is the release that followed an unconfirmed gesture and failed too.",
-      "common_causes": "The phone is unplugged, not trusted by this host, or its tunnel, touch service or screen stream did not answer. acib.exe is missing from the install root's tools folder. acib was ended, crashed or gave no readable answer during a gesture.",
-      "handling": "Read ios_input_problem on the link that is not the cleanup link. For a gesture, ios_release_failed, acib_no_answer_in_time, acib_answer_incomplete, acib_answer_unreadable, acib_answer_too_long, acib_errors_unreadable, acib_state_unreadable, acib_readers_not_started and acib_not_ended leave the result unknown; ios_gesture_cut may have touched the screen, and ios_stream_stop_failed follows a complete gesture. In all these cases do not send the gesture again before a fresh frame shows what happened. While a press may still be held, the Runtime refuses further gestures (input_ios_press_unsettled) until the handset's application is stopped and launched again, for example with actinglab app restart; restarting the Runtime forgets that guard but lifts no finger. acib_not_ended also fences the instance. The other problems pressed nothing, and the Runtime already repeated what it could: fix the step they name, with acib_problem or acib_probe_part as detail, then ask again."
+      "description": "An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. A gesture can fail after it touched the screen, so the press may have landed and may even still be held. The same code covers the read-only probe that opens the input and the release sent by a reset, which press nothing. It is the linked cause of input_backend_operation_failed or input_backend_open_failed; as a cleanup link it is the release that followed an unconfirmed gesture and failed too. As a result of its own (since 0.12.196), with ios_input_problem ios_front_unread, it is a coordinate input denied before anything was sent, because the Runtime could not read which way the phone's interface is turned.",
+      "common_causes": "The phone is unplugged, not trusted by this host, or its tunnel, touch service or screen stream did not answer. acib.exe is missing from the install root's tools folder. acib was ended, crashed or gave no readable answer during a gesture. With ios_front_unread, acib orientation failed or gave no readable answer, or the interface is upside down, which the touch does not take.",
+      "handling": "Read ios_input_problem on the link that is not the cleanup link. For a gesture, ios_release_failed, acib_no_answer_in_time, acib_answer_incomplete, acib_answer_unreadable, acib_answer_too_long, acib_errors_unreadable, acib_state_unreadable, acib_readers_not_started and acib_not_ended leave the result unknown; ios_gesture_cut may have touched the screen, and ios_stream_stop_failed follows a complete gesture. In all these cases do not send the gesture again before a fresh frame shows what happened. While a press may still be held, the Runtime refuses further gestures (input_ios_press_unsettled) until the handset's application is stopped and launched again, for example with actinglab app restart; restarting the Runtime forgets that guard but lifts no finger. acib_not_ended also fences the instance. The other problems pressed nothing, and the Runtime already repeated what it could: fix the step they name, with acib_problem or acib_probe_part as detail, then ask again. For ios_front_unread, ios_front_problem names the step: with ios_orientation_unsupported turn the phone the right way up, otherwise restore its connection; then take a new frame and ask again."
     },
     "input_ios_frame_required": {
       "category": "error",
@@ -26212,8 +26214,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.116",
-      "description": "The iOS foreground gate refused new input because an earlier press had not been confirmed released.",
-      "common_causes": "The touch backend still tracks an unsettled press after the previous gesture or cleanup.",
+      "description": "The host refused a new coordinate input of an iOS handset before anything was read or sent, because an earlier press had not been confirmed released.",
+      "common_causes": "The touch backend still tracks an unsettled press after the previous gesture or cleanup. As the cause of contained_task_unknown_screen_left it says that a run did not ask what is in front for the same reason, and asked for no press.",
       "handling": "Reconcile the prior gesture and current application state. The Runtime must observe a successful application stop followed by launch to clear this gate; an input reset does not clear it. Verify a fresh frame before new input and do not replay the old gesture."
     },
     "input_acipb_frame_required": {
@@ -26994,7 +26996,7 @@
       "status": "active",
       "since": "0.12.181",
       "description": "Real-time control could not verify the required timed instance pause. The pause may have changed since control began.",
-      "common_causes": "The pause is absent, untimed or under another reason, or its deadline changed before a recheck.",
+      "common_causes": "The pause is absent, untimed or under another reason, or its deadline changed before a recheck. Since 0.12.196 also: the takeover was handed over already (pause_reason takeover.running_out), or the request named that pause, which is nobody's takeover.",
       "handling": "Compare hold_reason with any pause_reason and due_at_unix_ms. Verify the current pause and any earlier input before attempting further control."
     },
     "realtime_declaration_absent": {
@@ -27351,6 +27353,75 @@
       "description": "A realtime takeover pressed the game's pause or resume control but could not confirm the result, so the game may be paused or running. realtime_press names the control and presses counts the presses that were sent. The request failed; its answer, with the last frames read, is on the receipt. If the same request declared the takeover realtime, that declaration still stands. With realtime_press agent (since 0.12.195) it is the agent's own input that was sent (presses 1) with no pause judged after it, or that failed at its device and may have been sent (presses 0).",
       "common_causes": "The expected page did not appear within confirm_within_ms of the set (realtime_limit confirm) or within the request's own bound (total), for example because of a slow menu, a countdown or a page the package does not recognise. Without realtime_limit, either a step still saw the pause page after its resume, or a capture, an input, the lease or the hold failed after the press and is linked as the cause; for a press in one action (since 0.12.195) also its terminal record that could not be written, where the pause itself may have been seen.",
       "handling": "Do not press the control again on the strength of this code. Look at the answer's last frames and any linked cause, then take a fresh frame to see whether the game is paused or running; an input linked as the cause is not counted in presses and may have landed as well. After that, act by hand or ask for a new realtime pause or resume, which reads the screen first and presses only on the page that press belongs to. If the right page was on screen but was not recognised or came late, correct the package's page or the confirm_within_ms of realtime_set in the game's realtime.json."
+    },
+    "realtime_hand_over_unresumed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": true,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.196",
+      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed.",
+      "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed).",
+      "handling": "Do not hand the takeover over again: it is over. The Runtime looks at the game every scheduling.realtime.look_interval_ms and presses the resume of a paused battle again while rounds of scheduling.realtime.resume_rounds are left. To end it sooner, bring the game out of the battle by hand or resume the application's scheduling. If the linked cause repeats, correct the package's pages or the game's realtime.json."
+    },
+    "realtime_hand_over_unwatched": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.196",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written.",
+      "common_causes": "The fact store refused the row, or the stored host.realtime_holds is not a record this version writes (invalid_runtime_state_fact).",
+      "handling": "Do not hand the takeover over again: it is over. Nothing has to be done for the application to come back; it does at due_at_unix_ms. To have it back sooner, make sure the battle is over and resume the application's scheduling. Settle the linked cause before the next realtime takeover, whose declaration writes the same fact."
+    },
+    "realtime_hand_over_unrecorded": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.196",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. Only the request's terminal record could not be written, so the ledger does not hold what the hand-over saw and pressed, and the receipt names no terminal; its answer does say it. It is the cause of the request's success code, or stands beside an earlier warning of the hand-over as its secondary link, and is one line in the daemon's log; the linked cause says why the record was not written.",
+      "common_causes": "The artifact store refused the record, for example for want of room.",
+      "handling": "Do not hand the takeover over again: it is over, and the looks at its battle go on unless realtime_hand_over_unwatched stands beside this code. Keep the receipt's answer if what was seen and pressed matters, and settle the linked cause: other requests' records meet it too."
+    },
+    "realtime_battle_left": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.196",
+      "description": "The battle a handed-over application was left in is over: two looks one after another showed a page outside it, and the pause it ran out under (pause_reason takeover.running_out) was lifted before its deadline due_at_unix_ms. Every application of the device the takeover had held writes one, whether or not the battle was its own. Other holds may remain.",
+      "common_causes": "The battle ended by itself, or somebody left it, and the declaration's package recognised the page that followed.",
+      "handling": "Nothing to do: the application is back with the scheduler after its reconnect. If the game was still in its battle, a page that also shows during a battle stands in the declaration's package outside its sets; move it into the set or out of the package."
     },
     "contained_task_unknown_screen_pressed": {
       "category": "warning",
@@ -32581,7 +32652,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking which application is in front before allowing guarded input or an external step."
+      "description": "Checking what must hold before an iOS handset's coordinate input is sent (no earlier press unsettled, the interface turned as the frame) or an external step's program starts (the assigned application in front)."
     },
     "require_physical_execution_backend": {
       "owner": "runtime-host",
@@ -33633,7 +33704,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Validating host configuration before startup, including scheduler settings, capacity thresholds, startup work and governance policy."
+      "description": "Validating host configuration before startup, including scheduler settings, capacity thresholds and startup work."
     },
     "validate_runtime_lease": {
       "owner": "runtime-host",
@@ -34906,6 +34977,22 @@
       "status": "active",
       "since": "0.12.169",
       "description": "Running a granted pause expiry claim and preparing a reconnect after the matching pause is lifted."
+    },
+    "queue_realtime_looks": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.196",
+      "description": "Finding the battles handed over that still run out under the Runtime's own pause and queueing the look at each that is due."
+    },
+    "run_realtime_look": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.196",
+      "description": "Running a granted look at a battle that runs out: one frame, one evaluation and at most one press of its resume, and counting what it saw."
     }
   }
 }

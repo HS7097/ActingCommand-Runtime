@@ -16,9 +16,7 @@
 //! `api` subcommand and every other mutating subcommand (`setting`, `launch`, `shutdown`,
 //! `restart`, ...) are never used. No vendor-private file is read.
 
-use crate::adb::{
-    ACTINGCOMMAND_NEMU_FOLDER_ENV, CommandProgram, decode_adb_text, run_raw_with_timeout,
-};
+use crate::adb::{CommandProgram, decode_adb_text, run_raw_with_timeout};
 use crate::discovery::{DeviceDiscoveryProcess, is_mumu_device_process, mumu_instance_id};
 use crate::emulator::{
     EmulatorCapability, EmulatorCapabilityAvailability, EmulatorCapabilityBackend,
@@ -96,7 +94,6 @@ const MUMU_MANAGER_PROGRAM: CommandProgram = CommandProgram {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MumuManagerSource {
     ExplicitRoot,
-    FolderEnvironment,
     RunningProcess,
     RegistryUninstall,
     VendorEnumeration,
@@ -106,7 +103,6 @@ impl MumuManagerSource {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ExplicitRoot => "explicit_root",
-            Self::FolderEnvironment => "env:ACTINGCOMMAND_NEMU_FOLDER",
             Self::RunningProcess => "mumu_running_process",
             Self::RegistryUninstall => "mumu_registry_uninstall",
             Self::VendorEnumeration => "mumu_vendor_enumeration",
@@ -115,7 +111,7 @@ impl MumuManagerSource {
 
     const fn install_source(self) -> MumuInstallSource {
         match self {
-            Self::ExplicitRoot | Self::FolderEnvironment => MumuInstallSource::ExplicitFolder,
+            Self::ExplicitRoot => MumuInstallSource::ExplicitFolder,
             Self::RunningProcess => MumuInstallSource::RunningProcess,
             Self::RegistryUninstall => MumuInstallSource::RegistryUninstall,
             Self::VendorEnumeration => MumuInstallSource::VendorEnumeration,
@@ -281,13 +277,9 @@ pub struct MumuInstallationDiscovery {
     pub report: MumuDiscoveryReport,
 }
 
-/// The single discovery entry, used by the daemon. `env_folder` is
-/// the caller-injected `ACTINGCOMMAND_NEMU_FOLDER` value (see [`resolve_mumu_manager`]).
-pub fn discover_mumu_instances(
-    explicit_root: Option<&Path>,
-    env_folder: Option<&Path>,
-) -> DeviceResult<MumuDiscoveryReport> {
-    discover_mumu_installation(explicit_root, env_folder, &mut SystemMumuManagerReads)
+/// The single discovery entry, used by the daemon.
+pub fn discover_mumu_instances(explicit_root: Option<&Path>) -> DeviceResult<MumuDiscoveryReport> {
+    discover_mumu_installation(explicit_root, &mut SystemMumuManagerReads)
         .map(|discovered| discovered.report)
 }
 
@@ -298,19 +290,17 @@ pub fn discover_mumu_instances(
 /// those of [`discover_mumu_instances`].
 pub fn discover_mumu_installation(
     explicit_root: Option<&Path>,
-    env_folder: Option<&Path>,
     reads: &mut dyn MumuManagerReads,
 ) -> DeviceResult<MumuInstallationDiscovery> {
-    discover_mumu_installation_inner(explicit_root, env_folder, reads)
+    discover_mumu_installation_inner(explicit_root, reads)
         .map_err(with_mumu_manager_discovery_detail)
 }
 
 fn discover_mumu_installation_inner(
     explicit_root: Option<&Path>,
-    env_folder: Option<&Path>,
     reads: &mut dyn MumuManagerReads,
 ) -> DeviceResult<MumuInstallationDiscovery> {
-    let manager = resolve_mumu_manager_with(explicit_root, env_folder, reads)?;
+    let manager = resolve_mumu_manager_with(explicit_root, reads)?;
     let version = query_version_with(&manager.mumu_manager_path, reads)?;
     let instances = query_instances_with(&manager, version, reads)?;
     Ok(MumuInstallationDiscovery {
@@ -414,11 +404,8 @@ impl MumuEmulatorCapabilityBackend {
     }
 
     /// Runs `discover_mumu_instances` once (`version` and `info -v all` only) and keeps the report.
-    pub fn from_discovery(
-        explicit_root: Option<&Path>,
-        env_folder: Option<&Path>,
-    ) -> DeviceResult<Self> {
-        discover_mumu_instances(explicit_root, env_folder).map(Self::new)
+    pub fn from_discovery(explicit_root: Option<&Path>) -> DeviceResult<Self> {
+        discover_mumu_instances(explicit_root).map(Self::new)
     }
 
     pub const fn report(&self) -> &MumuDiscoveryReport {
@@ -452,15 +439,11 @@ fn with_mumu_manager_discovery_detail(error: DeviceError) -> DeviceError {
     }
 }
 
-/// Resolves `MuMuManager.exe` in priority order: explicit root, the caller-injected
-/// `ACTINGCOMMAND_NEMU_FOLDER` value (`env_folder`; the `FolderEnvironment` rung takes part
-/// only when it is `Some`), a running MuMu process, the Windows uninstall registry entry,
-/// then vendor folder enumeration. The environment itself is never read here.
-pub fn resolve_mumu_manager(
-    explicit_root: Option<&Path>,
-    env_folder: Option<&Path>,
-) -> DeviceResult<ResolvedMumuManager> {
-    resolve_mumu_manager_with(explicit_root, env_folder, &mut SystemMumuManagerReads)
+/// Resolves `MuMuManager.exe` in priority order: explicit root, a running MuMu process, the
+/// Windows uninstall registry entry, then vendor folder enumeration. The environment is never
+/// read here.
+pub fn resolve_mumu_manager(explicit_root: Option<&Path>) -> DeviceResult<ResolvedMumuManager> {
+    resolve_mumu_manager_with(explicit_root, &mut SystemMumuManagerReads)
 }
 
 /// [`resolve_mumu_manager`] with the running-process rung's listing through `reads`' `processes`
@@ -469,14 +452,10 @@ pub fn resolve_mumu_manager(
 /// reads as discovery does (a test injects its own).
 pub fn resolve_mumu_manager_with(
     explicit_root: Option<&Path>,
-    env_folder: Option<&Path>,
     reads: &mut dyn MumuManagerReads,
 ) -> DeviceResult<ResolvedMumuManager> {
     if let Some(root) = explicit_root {
         return manager_in_root(root, MumuManagerSource::ExplicitRoot, None);
-    }
-    if let Some(root) = env_folder {
-        return manager_in_root(root, MumuManagerSource::FolderEnvironment, None);
     }
     let running = crate::discovery::mumu_executable_paths(reads.processes()?);
     if let Some(installation) = resolve_mumu_installation_from_sources(None, &running, &[])? {
@@ -524,9 +503,9 @@ pub fn resolve_mumu_manager_with(
     let vendor_parents = known_vendor_parent_dirs();
     let Some(installation) = resolve_mumu_installation_from_sources(None, &[], &vendor_parents)?
     else {
-        return Err(DeviceError::fatal(format!(
-            "no MuMu installation was found: configure mumu_root, set {ACTINGCOMMAND_NEMU_FOLDER_ENV}, start MuMu, or install it at a registered or vendor path"
-        ))
+        return Err(DeviceError::fatal(
+            "no MuMu installation was found: configure mumu_root, start MuMu, or install it at a registered or vendor path",
+        )
         .with_nemu_resolution_context_if_absent(
             NemuResolutionContext::new(NemuResolutionReason::InstallationAbsent)
                 .with_count(NemuResolutionCountKind::InstallationRoots, 0, false)

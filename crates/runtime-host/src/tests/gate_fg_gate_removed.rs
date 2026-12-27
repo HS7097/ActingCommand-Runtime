@@ -23,8 +23,9 @@
 //   throughout and its window holding the focus completes, its store step's tap sent, nothing in
 //   front asked for; with no store allowed the run is refused at its start, before any capture.
 // The Lab's half (a tap while the application does not run is sent and its record says performed)
-// is `gate_hs5`'s. An iOS handset's own check, `acib front` before each coordinate input, stays:
-// `gate_479_ios_run`. The packages are made up, the serial is a neutral fake; nothing sleeps but
+// is `gate_hs5`'s. An iOS handset's coordinate input reads its orientation alone since 0.12.196
+// (`gate_479_ios_run`); s1, s2, s5 and s7 count that nobody else's does. The packages are made up, the
+// serial is a neutral fake; nothing sleeps but
 // bounded waits (s7's run waits on the system clock as STORE-FG-2's T9 does).
 
 use super::gate_369_s6c::send;
@@ -211,11 +212,13 @@ fn foreground_records(events: &[PersistedEvent]) -> Vec<ContractFactValue> {
 }
 
 impl Fixture {
-    /// How many foreground and how many window focus queries of the instance were asked.
-    fn reads(&self) -> (usize, usize) {
+    /// How many foreground and how many window focus queries of the instance were asked, and (since
+    /// 0.12.196) how many reads of an iOS handset's orientation.
+    fn reads(&self) -> (usize, usize, usize) {
         (
             self.state.foreground_reads.load(Ordering::Acquire),
             self.state.window_focus_reads.load(Ordering::Acquire),
+            self.state.ios_orientation_reads.load(Ordering::Acquire),
         )
     }
 
@@ -493,6 +496,11 @@ fn fg_gate_gone_s5_a_tap_that_leaves_an_unknown_screen_ends_at_the_arrival_wait_
         ),
         (1, 0),
         "the run's one tap was sent"
+    );
+    assert_eq!(
+        state.ios_orientation_reads.load(Ordering::Acquire),
+        0,
+        "on the frame it was decided on, no orientation read"
     );
     let ladders = phases(&events)
         .into_iter()

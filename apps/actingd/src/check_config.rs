@@ -123,7 +123,6 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         config_selection,
         resource_packages,
         recognition_packages,
-        ignored_env_overrides,
         adb_requirement,
         unbound_handsets,
         unused_device_bindings,
@@ -195,7 +194,6 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     let modes = provider.modes();
     let deferred = provider.deferred_bindings();
     let mumu_root = provider.mumu_root().map(Path::to_path_buf);
-    let env_nemu_folder = provider.env_nemu_folder().map(Path::to_path_buf);
     // Registered exactly as startup registers, short of discovery: the registry's own
     // refusals (duplicate aliases or instance ids) carry the code startup would report.
     let registry = provider.into_registry().map_err(|error| {
@@ -269,11 +267,9 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         modes,
         deferred,
         mumu_root,
-        env_nemu_folder,
         policy_configured: policy.is_some(),
         manifest,
         config_selection,
-        ignored_env_overrides,
         adb_default,
         vision,
         unused_device_bindings,
@@ -757,14 +753,10 @@ struct CheckedAssembly {
     modes: BTreeMap<String, ScheduledExecutionMode>,
     deferred: BTreeMap<String, InstanceBindingKey>,
     mumu_root: Option<PathBuf>,
-    /// The injected `ACTINGCOMMAND_NEMU_FOLDER` (`None` unless `allow_env_overrides`).
-    env_nemu_folder: Option<PathBuf>,
     policy_configured: bool,
     manifest: RuntimeConfigManifest,
     /// Workflow #387 D1b: the configuration layers read, as startup records `config.selection`.
     config_selection: Option<actingcommand_contract::ConfigSelection>,
-    /// Set `ACTINGCOMMAND_*` variables ignored because `allow_env_overrides` is off.
-    ignored_env_overrides: Vec<&'static str>,
     /// Workflow #337: the install root's adb and its state; `None` outside an install root.
     adb_default: Option<config::ac_adb::AdbDefault>,
     /// Workflow #360: the listed vision root; `None` when `vision` is absent.
@@ -1097,14 +1089,9 @@ fn summarize(
     // Workflow #336 PKG-S1: every `resource_package` directory is admitted in full by its path,
     // so none is left unchecked.
     let mut not_checked = NOT_CHECKED.to_vec();
-    // Workflow #318 (cfg3): one `env_override_ignored` per set variable that
-    // `allow_env_overrides` off leaves unread.
-    let mut notes = config::env_override_warnings(&checked.ignored_env_overrides);
-    let (mumu_root, mumu_root_unresolved) = mumu_root_report(
-        checked.mumu_root.as_deref(),
-        checked.env_nemu_folder.as_deref(),
-        &mut SystemMumuManagerReads,
-    );
+    let mut notes = Vec::new();
+    let (mumu_root, mumu_root_unresolved) =
+        mumu_root_report(checked.mumu_root.as_deref(), &mut SystemMumuManagerReads);
     if let Some(unresolved) = mumu_root_unresolved {
         not_checked.push(MUMU_DISCOVERY_NOT_CHECKED);
         notes.push(unresolved);
@@ -1339,18 +1326,16 @@ fn manifest_integer(
 }
 
 /// The MuMu install root the daemon would use: the configured `mumu_root`, else one
-/// read-only `resolve_mumu_manager_with(None, env_folder, reads)` run (the injected
-/// `ACTINGCOMMAND_NEMU_FOLDER` only under `allow_env_overrides`, running process, uninstall
-/// registry, vendor folders). `MuMuManager.exe` is never run; no instance is started or
-/// stopped. A failed resolution is reported as `null` plus its outcome, a note of the passed
-/// check, never refused: the Nemu resolution reason, else `provider_native_failed` with the
-/// device failure's category, as provider startup records it (Workflow #378 A6a: was v1's
+/// read-only `resolve_mumu_manager_with(None, reads)` run (running process, uninstall registry,
+/// vendor folders). `MuMuManager.exe` is never run; no instance is started or stopped. A failed
+/// resolution is reported as `null` plus its outcome, a note of the passed check, never
+/// refused: the Nemu resolution reason, else `provider_native_failed` with the device failure's
+/// category, as provider startup records it (Workflow #378 A6a: was v1's
 /// `mumu_root_unresolved`). Workflow #503 NOISE-B: the resolver's process listing is `reads`'
 /// (the program's [`SystemMumuManagerReads`], bounded at 60 s; a test injects its own), and a
 /// listing past its bound is such a failed resolution.
 pub(crate) fn mumu_root_report(
     configured: Option<&Path>,
-    env_folder: Option<&Path>,
     reads: &mut dyn MumuManagerReads,
 ) -> (serde_json::Value, Option<Outcome>) {
     if let Some(root) = configured {
@@ -1359,7 +1344,7 @@ pub(crate) fn mumu_root_report(
             None,
         );
     }
-    match resolve_mumu_manager_with(None, env_folder, reads) {
+    match resolve_mumu_manager_with(None, reads) {
         Ok(resolved) => (
             json!({
                 "path": resolved.install_root.to_string_lossy(),
@@ -1379,7 +1364,6 @@ pub(crate) fn mumu_root_report(
 pub(super) fn mumu_root_source(source: MumuManagerSource) -> &'static str {
     match source {
         MumuManagerSource::ExplicitRoot => "config",
-        MumuManagerSource::FolderEnvironment => "env",
         MumuManagerSource::RunningProcess => MumuInstallSource::RunningProcess.as_str(),
         MumuManagerSource::RegistryUninstall => MumuInstallSource::RegistryUninstall.as_str(),
         MumuManagerSource::VendorEnumeration => MumuInstallSource::VendorEnumeration.as_str(),

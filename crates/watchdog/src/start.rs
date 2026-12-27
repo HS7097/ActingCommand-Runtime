@@ -33,6 +33,7 @@ use super::powershell::{self, CREATE_NO_WINDOW};
 use super::{io_failure, json_failure};
 use crate::codes::ActingctlCode;
 use crate::process_probe::pid_alive;
+use actingcommand_adb_gate_link::Kept;
 use actingcommand_contract::outcome::{IoOp, Outcome};
 use actingcommand_contract::{INSTALL_ROOT_ENV, INSTALL_SELECTION_ENV};
 use actingcommand_lab_ops::initiator::Initiator;
@@ -94,6 +95,18 @@ pub trait TickSeams {
     /// seams say otherwise.
     fn initiator(&self) -> Option<Initiator> {
         None
+    }
+    /// Since 0.12.196 (`contracts/runtime-watchdog.md`, "The adb gate"): looks after the adb gate of
+    /// the installation at `root_plain`, whose adb server is on `server_port`, and starts it where it
+    /// does not stand. A tick calls it only while that is not adb's own port and no Runtime holds the
+    /// owner lock; seams without a gate say nothing of one.
+    fn keep_adb_gate(&self, _root_plain: &Path, _server_port: u16) -> Kept {
+        Kept::default()
+    }
+    /// How that gate stands, asked and nothing done: what a tick calls while a Runtime holds the owner
+    /// lock.
+    fn look_at_adb_gate(&self, _root_plain: &Path, _server_port: u16) -> Kept {
+        Kept::default()
     }
 }
 
@@ -197,6 +210,14 @@ impl TickSeams for System {
 
     fn initiator(&self) -> Option<Initiator> {
         self.initiator
+    }
+
+    fn keep_adb_gate(&self, root_plain: &Path, server_port: u16) -> Kept {
+        actingcommand_adb_gate_link::keep(root_plain.to_owned(), server_port)
+    }
+
+    fn look_at_adb_gate(&self, root_plain: &Path, server_port: u16) -> Kept {
+        actingcommand_adb_gate_link::look(root_plain.to_owned(), server_port)
     }
 }
 

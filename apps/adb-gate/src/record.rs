@@ -8,7 +8,8 @@
 //! Neither table grows for ever ([`KEPT`]): what is new to full rows is counted in one row for all of
 //! it, a first refusal that is new to a full table is not said, and that a table is full is said once.
 //!
-//! Nothing here is written anywhere: a gate that ends loses it. Handing it on is the next slice's.
+//! Nothing here is written anywhere: a gate that ends loses it. Who asks over the control channel is
+//! given it (`control.rs`).
 
 use crate::judge::{Judgment, Refusal};
 use crate::peer::Program;
@@ -22,7 +23,6 @@ use std::fmt;
 pub(crate) const KEPT: usize = 1000;
 
 /// What one row counts.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Judged {
     pub(crate) program: Program,
@@ -33,7 +33,6 @@ pub(crate) struct Judged {
 }
 
 /// How often, and when first and last, in milliseconds of the Unix time.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Times {
     pub(crate) count: u64,
@@ -50,7 +49,6 @@ impl Times {
 
 /// The first refusal of one program for one reason: who, what it asked and why it was refused.
 /// `advice` says what lets it through, where something does.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FirstRefusal {
     pub(crate) program: Program,
@@ -164,7 +162,6 @@ impl Records {
     }
 
     /// Every row counted so far.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rows(&self) -> Vec<(Judged, Times)> {
         self.rows
             .iter()
@@ -173,13 +170,11 @@ impl Records {
     }
 
     /// What was judged and has no row of its own; `None` while everything has one.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rest(&self) -> Option<Times> {
         self.rest
     }
 
     /// The first refusal of every program for every reason so far.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.refused.values().cloned().collect()
     }

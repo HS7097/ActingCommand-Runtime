@@ -35,7 +35,8 @@
 //!   after the completion scripts' callback, which starts nothing and writes nothing on stderr),
 //!   actinglab-mcp and actingcommand-mcp-entry-g2 (and actingctl and actingcommand-mcp-entry until
 //!   Workflow #434 LAB-7 deleted them) at the top of `main`, and actingwatch at the start of the task's tick and of a subcommand (after it
-//!   attached to its parent's console, whose handles are then its own).
+//!   attached to its parent's console, whose handles are then its own); since 0.12.196
+//!   actingcommand-adb-gate too, whose child starts the adb server, which outlives the gate.
 //!
 //! actingledger, acib, vision-provider-check, selection-eval and outcome-guard start no child and
 //! call neither. A refused call is one developer line, on stderr (the tick's: its log), and the

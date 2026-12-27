@@ -41,14 +41,20 @@
 //!   their lists; a removed instance's may be anywhere. Otherwise the candidate is no one
 //!   instance's change either (`not_single_instance`, the key `instances` or
 //!   `policy.facts.instances`): moved, or moved and changed.
-//! - **What is not made** (`unsupported_change`): a change of a handset's entry, a changed
-//!   `instance_id`, and a private binding row that differs. Workflow #513 B1-4: of a changed
+//! - **What is not made** (`unsupported_change`): a changed `instance_id`, and a private binding row
+//!   that differs. Workflow #513 B1-4: of a changed
 //!   instance, any member a running Runtime does not take
 //!   (`actingcommand_contract::instance_member_change`: its id, its device and its emulator, its
 //!   device group, its two backends, its adb and tool settings, its policy row), all of them named by
-//!   path (`keys`), so the file takes the restart path. Workflow #513 B1-H1 (the coordinator's
-//!   rulings of 12-05): but an Android handset added is made (an iOS handset's add, and a
-//!   handset's change or removal, are not), and the rows are compared by alias, outside the one
+//!   path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's ruling of
+//!   12-27, in place of his ruling 40 of 12-05 for a handset's change): of a handset's entry the same
+//!   members are taken but its `application_id`
+//!   (`actingcommand_contract::handset_member_change`), when both files name a handset of one device
+//!   system and the row the start bound it by is in the private binding file as it was; a handset bound
+//!   by no row in use, or by a row of the other device system, takes the restart path whatever of it
+//!   changed. Workflow #513 B1-H1 (the coordinator's
+//!   rulings of 12-05): an Android handset added is made (an iOS handset's add, and a
+//!   handset's removal, are not), and the rows are compared by alias, outside the one
 //!   instance's alias: each other alias's row equal (a file not read, without a handset, binds
 //!   nothing); that instance's row the same, or one more on the file's side. A dry run reads the
 //!   private binding file as it stands, which need not hold the added handset's row yet: its row is
@@ -105,7 +111,7 @@ use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose,
-    InstanceChangeKind, InstanceId, instance_member_change,
+    InstanceChangeKind, InstanceId, handset_member_change, instance_member_change,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -190,6 +196,17 @@ struct ConfigInUse {
     device_bindings: Option<DeviceBindings>,
     /// Each entry's device key, by alias.
     device_keys: BTreeMap<String, InstanceId>,
+}
+
+impl ConfigInUse {
+    /// Since 0.12.196: whether the private binding rows in use bind the handset `alias` of the device
+    /// system `system`: a row of its alias and of that system, as the assembly binds one.
+    fn binds(&self, alias: &str, system: DeviceSystem) -> bool {
+        self.device_bindings
+            .as_ref()
+            .and_then(|rows| rows.get(alias))
+            .is_some_and(|row| row.system() == system)
+    }
 }
 
 /// The daemon's reader of its own configuration file (module documentation).
@@ -328,11 +345,18 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     let instance = match &change.alias {
         None => None,
         Some(alias) => {
-            // Workflow #513 B1-H1 (the coordinator's ruling 40): of a handset's entry only an
-            // Android handset added is made.
-            let made = match (in_use.handsets.get(alias), candidate.handsets.get(alias)) {
+            // Workflow #513 B1-H1 (the coordinator's ruling 40): of a handset's entry an Android
+            // handset added is made; since 0.12.196 (module documentation) a change of the entry of
+            // one the start bound too. That its row is the same now is `rows_differing`'s below.
+            let handset = in_use.handsets.get(alias);
+            let made = match (handset, candidate.handsets.get(alias)) {
                 (None, None) => true,
                 (None, Some(DeviceSystem::Android)) => change.kind == InstanceChangeKind::Add,
+                (Some(was), Some(is)) => {
+                    change.kind == InstanceChangeKind::Change
+                        && was == is
+                        && in_use.binds(alias, *was)
+                }
                 _ => false,
             };
             if !made {
@@ -341,11 +365,15 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
                     .with_keys(member_paths(alias, &change.changed_members)));
             }
             // Workflow #513 B1-4 (module documentation): the members only a restart takes, the
-            // `instance_id` among them.
+            // `instance_id` among them, and of a handset's entry its device and its application.
+            let member_change = match handset {
+                Some(_) => handset_member_change,
+                None => instance_member_change,
+            };
             let restart = change
                 .changed_members
                 .iter()
-                .filter(|member| instance_member_change(member).is_none())
+                .filter(|member| member_change(member).is_none())
                 .cloned()
                 .collect::<Vec<_>>();
             if !restart.is_empty() {

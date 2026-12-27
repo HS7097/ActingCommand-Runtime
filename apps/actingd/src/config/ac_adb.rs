@@ -198,6 +198,12 @@ impl AdbRequirement {
         }
     }
 
+    /// Since 0.12.196: the install root the program runs from, whose adb gate the Runtime looks after;
+    /// `None` when it runs from anywhere else.
+    pub(crate) fn install_root(&self) -> Option<&Path> {
+        self.installed.as_ref().map(InstalledAdb::root)
+    }
+
     /// Records an instance that uses the install root's adb.
     pub(super) fn add_user(&mut self, alias: &str) {
         self.users.push(alias.to_owned());

@@ -1,0 +1,726 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): the gate's post, with the gate
+//! itself and, for every adb, a program of the test's own copied under adb's name
+//! (`src/fake_adb.rs`): that the server the gate starts, and the gate's port, outlive it; that a later
+//! gate takes both on, though a client holds on to its connection or many have come and gone; whose
+//! server is ended on the gate's port and whose is not, and that there are never two of the gate's
+//! making; and what the control channel answers, the end of the gate by it among that. The ports are
+//! free ones of the machine, never adb's own. No adb runs, and no device and no adb server is reached.
+
+#![cfg(windows)]
+
+use actingcommand_adb_gate_link::{
+    AdbGateTrouble, Answer, Ask, Counts, Line, Mode, Place, Status, Trouble,
+};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+/// How long a test waits at most for what has to come.
+const WAIT: Duration = Duration::from_secs(60);
+const LOOK: Duration = Duration::from_millis(20);
+
+/// The version the fake server answers.
+const VERSION: &[u8] = b"OKAY00040029";
+
+/// What each half of a build has.
+const MANIFEST: &str = "BUILD-MANIFEST.json";
+
+/// The gate's own program.
+fn gate_program() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate"))
+}
+
+/// Tries `look` until it gives something; `None` when it did not in time.
+fn within_the_wait<T>(mut look: impl FnMut() -> Option<T>) -> Option<T> {
+    let until = Instant::now() + WAIT;
+    loop {
+        let seen = look();
+        if seen.is_some() || Instant::now() >= until {
+            return seen;
+        }
+        thread::sleep(LOOK);
+    }
+}
+
+/// A port nobody listens on.
+fn free_port() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port()
+}
+
+/// What a test's programs share: a folder, and the listener the fake servers end with.
+struct Bench {
+    folder: TempDir,
+    leash: TcpListener,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self {
+            folder: tempfile::tempdir().expect("a folder"),
+            leash: TcpListener::bind(("127.0.0.1", 0)).expect("a leash"),
+        }
+    }
+
+    /// An adb of the test's own at a place named `place`.
+    fn adb(&self, place: &str) -> PathBuf {
+        let folder = self.folder.path().join(place);
+        fs::create_dir_all(&folder).expect("a folder for it");
+        let adb = folder.join("adb.exe");
+        fs::copy(env!("CARGO_BIN_EXE_actingcommand-adb-gate-fake-adb"), &adb).expect("an adb");
+        adb
+    }
+
+    /// Another build's: the same program with other bytes at its end, which it never looks at.
+    fn other_adb(&self, place: &str) -> PathBuf {
+        let adb = self.adb(place);
+        with_other_bytes(&adb, &adb);
+        adb
+    }
+
+    /// Makes the folder `name` an installation whose Tools list an adb of the digest `listed`.
+    fn installation(&self, name: &str, listed: &str) {
+        let root = self.folder.path().join(name);
+        let tools = serde_json::json!({
+            "files": [{ "path": "platform-tools/adb.exe", "sha256": listed }],
+        });
+        for (half, manifest) in [("runtime", "{}".to_owned()), ("tools", tools.to_string())] {
+            let half = root.join(half);
+            fs::create_dir_all(&half).expect("a folder of the installation");
+            fs::write(half.join(MANIFEST), manifest).expect("its manifest");
+        }
+    }
+
+    fn command(&self, program: &Path) -> Command {
+        let leash = self.leash.local_addr().expect("the leash").port();
+        let mut command = Command::new(program);
+        command
+            .env("FAKE_ADB_NOTES", self.folder.path().join("notes.txt"))
+            .env("FAKE_ADB_LEASH", leash.to_string())
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// `adb`'s server on `port`, started by nobody of the gate's, once it answers.
+    fn server(&self, adb: &Path, port: u16) -> Running {
+        self.server_also_on(adb, port, None)
+    }
+
+    /// [`Self::server`], which listens on the port `also` too, as adb's does for a forward.
+    fn server_also_on(&self, adb: &Path, port: u16, also: Option<u16>) -> Running {
+        let server = self
+            .command(adb)
+            .envs(also.map(|port| ("FAKE_ADB_ALSO", port.to_string())))
+            .args(["-L", &format!("tcp:localhost:{port}"), "nodaemon", "server"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the server starts");
+        let server = Running(server);
+        within_the_wait(|| TcpStream::connect(("127.0.0.1", port)).ok()).expect("it listens");
+        server
+    }
+
+    /// How an adb was told to start a server, each time.
+    fn starts(&self) -> Vec<String> {
+        self.noted("start-server")
+    }
+
+    /// Whether a server ever began while another of this bench ran.
+    fn had_two(&self) -> bool {
+        !self.noted("a server beside another").is_empty()
+    }
+
+    fn noted(&self, words: &str) -> Vec<String> {
+        fs::read_to_string(self.folder.path().join("notes.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains(words))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// Writes the program at `from` to `to` with other bytes at its end, which it never looks at.
+fn with_other_bytes(from: &Path, to: &Path) {
+    let mut bytes = fs::read(from).expect("a program");
+    bytes.extend_from_slice(b"another build");
+    fs::write(to, bytes).expect("another build of it");
+}
+
+/// A gate of a later build than [`gate_program`].
+fn later_gate(bench: &Bench) -> PathBuf {
+    let later = bench.folder.path().join("later-gate.exe");
+    with_other_bytes(gate_program(), &later);
+    later
+}
+
+/// A process of the test's, ended with it.
+struct Running(Child);
+
+impl Running {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().expect("its state").is_none()
+    }
+
+    /// How it ended by itself, or by another program.
+    fn ended(&mut self) -> ExitStatus {
+        within_the_wait(|| self.0.try_wait().expect("its state")).expect("it ends")
+    }
+
+    fn end(&mut self) {
+        self.0.kill().expect("it is ended");
+        self.0.wait().expect("it is gone");
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Gate {
+    process: Running,
+    port: u16,
+    /// What it says on standard error.
+    said: PathBuf,
+}
+
+impl Gate {
+    /// The gate `program` on `port`, 0 for one of the system's choice, before the server of `adb` on
+    /// `server_port`.
+    fn start(
+        bench: &Bench,
+        program: &Path,
+        port: u16,
+        (adb, server_port): (&Path, u16),
+        more: &[&str],
+    ) -> Self {
+        let said = bench
+            .folder
+            .path()
+            .join(format!("said-{}.txt", free_port()));
+        let mut gate = bench
+            .command(program)
+            .args(["--port", &port.to_string()])
+            .args(["--server-port", &server_port.to_string()])
+            .arg("--protected-adb")
+            .arg(adb)
+            .args(["--protected-sha256", &sha256(adb)])
+            .args(more)
+            .stdout(if port == 0 {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stderr(File::create(&said).expect("a file for what it says"))
+            .spawn()
+            .expect("the gate starts");
+        let output = gate.stdout.take();
+        let mut gate = Self {
+            process: Running(gate),
+            port,
+            said,
+        };
+        if let Some(output) = output {
+            let mut line = String::new();
+            BufReader::new(output)
+                .read_line(&mut line)
+                .expect("the gate's first line");
+            gate.port = line
+                .split_once("listening on 127.0.0.1:")
+                .and_then(|(_, rest)| rest.split_once(','))
+                .and_then(|(port, _)| port.parse().ok())
+                .unwrap_or_else(|| panic!("no port in {line:?}; {}", gate.said()));
+        }
+        gate
+    }
+
+    fn said(&self) -> String {
+        fs::read_to_string(&self.said).unwrap_or_default()
+    }
+
+    /// What the gate itself, not another on its port, says of itself once `done` is.
+    #[track_caller]
+    fn once(&self, done: impl Fn(&Status) -> bool) -> Status {
+        let mut last = None;
+        let seen = within_the_wait(|| {
+            last = status(self.port);
+            last.clone()
+                .filter(|status| status.process_id == self.process.id() && done(status))
+        });
+        seen.unwrap_or_else(|| panic!("the last answer was {last:?}; it said {}", self.said()))
+    }
+
+    /// [`Self::once`] it has its port and the server is there.
+    #[track_caller]
+    fn once_it_stands(&self) -> Status {
+        self.once(|status| {
+            matches!(status.stand, Place::Held { .. })
+                && matches!(status.server, Place::Held { .. })
+        })
+    }
+}
+
+fn sha256(file: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(fs::read(file).expect("a file")))
+}
+
+fn channel(port: u16) -> Option<Line> {
+    Line::open(port, Instant::now() + LOOK).ok()
+}
+
+fn status(port: u16) -> Option<Status> {
+    match channel(port)?.ask(Ask::Status, Instant::now() + WAIT) {
+        Ok(Answer::Status(status)) => Some(*status),
+        _ => None,
+    }
+}
+
+/// `request` as adb sends it.
+fn framed(request: &str) -> Vec<u8> {
+    format!("{:04x}{request}", request.len()).into_bytes()
+}
+
+fn connect(port: u16) -> TcpStream {
+    let stream = TcpStream::connect(("127.0.0.1", port)).expect("somebody listens");
+    stream
+        .set_read_timeout(Some(WAIT))
+        .expect("a bound for its reads");
+    stream
+}
+
+/// Everything that is answered to `request` on `port`.
+fn answer(port: u16, request: &str) -> Vec<u8> {
+    let mut stream = connect(port);
+    stream.write_all(&framed(request)).expect("it is taken");
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).expect("the answer ends");
+    answer
+}
+
+/// A client that has a service of a device through the gate on `port` and holds on to it.
+fn held_connection(port: u16) -> TcpStream {
+    let mut stream = connect(port);
+    for request in ["host:transport-any", "exec:made-up"] {
+        stream.write_all(&framed(request)).expect("it is taken");
+        let mut okay = [0; 4];
+        stream.read_exact(&mut okay).expect("an answer");
+        assert_eq!(&okay, b"OKAY");
+    }
+    stream
+}
+
+// A gate that is ended, here by force and with a client that holds on to its connection, takes neither
+// the server it started with it nor its port: the server still answers, and the next gate has the port
+// and takes on that very server without starting another. The server was started once, as an adb is
+// told to: on its port by the name of this machine, with the port and the switch in its environment.
+#[test]
+fn the_server_and_the_port_outlive_the_gate_and_the_next_one_takes_them_on() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let server_port = free_port();
+    let behind = (adb.as_path(), server_port);
+    let mut first = Gate::start(&bench, gate_program(), 0, behind, &["--mode", "off"]);
+    let stood = first.once_it_stands();
+    assert_eq!(
+        bench.starts(),
+        [format!(
+            "-L tcp:localhost:{server_port} start-server | {server_port} 1"
+        )]
+    );
+    let held = held_connection(first.port);
+
+    first.process.end();
+    assert_eq!(answer(server_port, "host:version"), VERSION);
+    let next = Gate::start(&bench, gate_program(), first.port, behind, &[]);
+    assert_eq!(next.once_it_stands().server, stood.server);
+    assert_eq!(bench.starts().len(), 1);
+    drop(held);
+}
+
+// A later build takes the place of the gate that stands while a client of that one holds on to its
+// connection and never lets go: it has the port, judges by the mode the earlier one was told, and
+// takes on the same server; the earlier one ends and the client's connection with it. The same gate
+// started once more leaves the one that stands alone and ends.
+#[test]
+fn a_later_gate_takes_the_port_from_one_whose_client_holds_on() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let behind = (adb.as_path(), free_port());
+    let mut earlier = Gate::start(&bench, gate_program(), 0, behind, &["--mode", "off"]);
+    let stood = earlier.once_it_stands();
+    let mut held = held_connection(earlier.port);
+
+    let later_program = later_gate(&bench);
+    let later = Gate::start(&bench, &later_program, earlier.port, behind, &[]);
+    let stands = later.once_it_stands();
+    assert_eq!(stands.mode, Mode::Off);
+    assert_eq!(stands.server, stood.server);
+    assert_eq!(stands.program_sha256, sha256(&later_program));
+    assert!(earlier.process.ended().success(), "{}", earlier.said());
+    assert!(matches!(held.read(&mut [0; 1]), Ok(0) | Err(_)));
+    assert_eq!(bench.starts().len(), 1);
+
+    let mut again = Gate::start(&bench, &later_program, earlier.port, behind, &[]);
+    assert!(again.process.ended().success(), "{}", again.said());
+    assert_eq!(later.once_it_stands().process_id, stands.process_id);
+}
+
+// The same with clients that are no trouble: many connections have ended in good order, as each command
+// of an adb leaves one, and the one there still is lets go the moment it is cut. What the system keeps
+// of a connection that ended does not keep the port from the later gate, which tries for no longer than
+// its two seconds and goes away when it does not get it.
+#[test]
+fn a_later_gate_takes_the_port_though_many_connections_have_ended_on_it() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let behind = (adb.as_path(), free_port());
+    let mut earlier = Gate::start(&bench, gate_program(), 0, behind, &["--mode", "off"]);
+    earlier.once_it_stands();
+    for _ in 0..50 {
+        assert_eq!(answer(earlier.port, "host:version"), VERSION);
+    }
+    let mut connection = held_connection(earlier.port);
+    let client = thread::spawn(move || {
+        let read = connection.read(&mut [0; 1]);
+        drop(connection);
+        read
+    });
+
+    let later_program = later_gate(&bench);
+    let later = Gate::start(&bench, &later_program, earlier.port, behind, &[]);
+    later.once_it_stands();
+    assert!(earlier.process.ended().success(), "{}", earlier.said());
+    let read = client.join().expect("the client");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    assert_eq!(answer(earlier.port, "host:version"), VERSION);
+}
+
+// A gate that was asked for its port leaves it free, connections held on to or not, and tells whoever
+// else asks that it is being taken; when the one that asked goes away without having taken it, the
+// gate stands again.
+#[test]
+fn a_gate_whose_port_is_not_taken_after_all_stands_again() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let gate = Gate::start(
+        &bench,
+        gate_program(),
+        0,
+        (adb.as_path(), free_port()),
+        &["--mode", "off"],
+    );
+    gate.once_it_stands();
+    let _held = held_connection(gate.port);
+
+    let soon = || Instant::now() + WAIT;
+    let mut asking = channel(gate.port).expect("the gate's channel");
+    assert_eq!(
+        asking.ask(Ask::HandOver, soon()),
+        Ok(Answer::HandedOver {
+            mode: Mode::Off,
+            stood: true
+        })
+    );
+    let mut other = channel(gate.port).expect("the gate's channel");
+    assert_eq!(other.ask(Ask::HandOver, soon()), Ok(Answer::Busy));
+    let taken = within_the_wait(|| TcpListener::bind(("127.0.0.1", gate.port)).ok());
+    assert!(taken.is_some(), "the port is free; {}", gate.said());
+    drop(taken);
+    drop(asking);
+    gate.once_it_stands();
+    assert_eq!(answer(gate.port, "host:version"), VERSION);
+}
+
+/// What is in the way at a place, and which process it is about.
+fn in_the_way(place: &Place) -> Option<(AdbGateTrouble, Option<u32>)> {
+    match place {
+        Place::Trouble(Trouble {
+            kind, process_id, ..
+        }) => Some((*kind, *process_id)),
+        Place::Pending | Place::Held { .. } => None,
+    }
+}
+
+// Whoever stands on the gate's port before it, while the real server is there: another adb's server is
+// ended, and so is one the protected adb itself runs there; a program that is no adb is left as it is
+// and said, and the gate takes the port once it is free.
+#[test]
+fn another_adbs_server_is_ended_on_the_port_and_nobody_elses() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let server_port = free_port();
+    let behind = (adb.as_path(), server_port);
+    let mut real = bench.server(adb.as_path(), server_port);
+    for beside in [bench.other_adb("other"), adb.clone()] {
+        let port = free_port();
+        let mut beside = bench.server(&beside, port);
+        let gate = Gate::start(&bench, gate_program(), port, behind, &[]);
+        let stands = gate.once_it_stands();
+        beside.ended();
+        assert_eq!(stands.closed.count, 1);
+        assert_eq!(
+            stands.closed.last.map(|server| server.process_id),
+            Some(beside.id())
+        );
+    }
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a program that is no adb");
+    let port = listener.local_addr().expect("its address").port();
+    let gate = Gate::start(&bench, gate_program(), port, behind, &[]);
+    let expected = (AdbGateTrouble::PortOtherProgram, Some(std::process::id()));
+    let blocked = gate.once(|status| in_the_way(&status.stand) == Some(expected));
+    assert_eq!(blocked.closed.count, 0);
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
+    drop(listener);
+    gate.once_it_stands();
+    assert!(real.runs());
+    assert_eq!(bench.starts(), Vec::<String>::new());
+}
+
+// The server's port was changed: the server from before still stands on the gate's port, and nobody
+// listens on the new one. It is ended and the port taken before another is started, once, so that there
+// are never two.
+#[test]
+fn the_server_from_before_the_port_was_changed_is_ended_before_another_is_started() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let (port, server_port) = (free_port(), free_port());
+    let mut before = bench.server(&adb, port);
+    let gate = Gate::start(
+        &bench,
+        gate_program(),
+        port,
+        (adb.as_path(), server_port),
+        &[],
+    );
+    let stands = gate.once_it_stands();
+    before.ended();
+    assert_ne!(
+        stands.server,
+        Place::Held {
+            process_id: before.id()
+        }
+    );
+    assert_eq!(answer(server_port, "host:version"), VERSION);
+    assert_eq!(bench.starts().len(), 1);
+    assert!(!bench.had_two(), "{}", gate.said());
+}
+
+// The real server itself has the gate's port beside its own, as a forward gives it: it is left running
+// and said to be that, and it is the server the gate stands for.
+#[test]
+fn the_real_server_is_never_ended_though_it_has_the_gates_port_too() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let (port, server_port) = (free_port(), free_port());
+    let mut real = bench.server_also_on(&adb, server_port, Some(port));
+    let gate = Gate::start(
+        &bench,
+        gate_program(),
+        port,
+        (adb.as_path(), server_port),
+        &[],
+    );
+    let expected = (AdbGateTrouble::PortTheServer, Some(real.id()));
+    let process_id = real.id();
+    let status = gate.once(|status| {
+        in_the_way(&status.stand) == Some(expected) && status.server == Place::Held { process_id }
+    });
+    assert_eq!(status.closed.count, 0);
+    assert!(real.runs());
+    assert_eq!(bench.starts(), Vec::<String>::new());
+}
+
+// The adb server of another installation of this software on the gate's port, told by its adb, which lies
+// at its place there with the bytes that installation lists, is left running and said, be it of the
+// protected adb's version or of another; and while it is there the gate starts none of its own beside
+// it, which it does once the other is gone.
+#[test]
+fn another_installations_server_is_left_and_none_is_started_beside_it() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let same_version = bench.adb(r"twin\tools\platform-tools");
+    bench.installation("twin", &sha256(&same_version));
+    let other_version = bench.other_adb(r"installation\tools\platform-tools");
+    bench.installation("installation", &sha256(&other_version));
+    for (starts, theirs) in [(1, same_version), (2, other_version)] {
+        let (port, server_port) = (free_port(), free_port());
+        let mut there = bench.server(&theirs, port);
+        let gate = Gate::start(
+            &bench,
+            gate_program(),
+            port,
+            (adb.as_path(), server_port),
+            &[],
+        );
+        let its_id = Some(there.id());
+        let status = gate.once(|status| {
+            in_the_way(&status.stand) == Some((AdbGateTrouble::PortOtherInstallation, its_id))
+                && in_the_way(&status.server) == Some((AdbGateTrouble::ServerWithheld, its_id))
+        });
+        assert_eq!(status.closed.count, 0);
+        assert!(there.runs());
+        assert_eq!(bench.starts().len(), starts - 1);
+
+        there.end();
+        gate.once_it_stands();
+        assert_eq!(bench.starts().len(), starts);
+    }
+}
+
+// An adb that only looks like another installation's is another program's, and its server is ended: one
+// with the protected adb's bytes at a place of its own, one put elsewhere below the gate's own
+// installation, one below folders that have a build's manifests, which list its very bytes, and one at
+// an installation's place where the manifest lists other bytes or cannot be read.
+#[test]
+fn an_adb_that_only_looks_like_an_installations_is_ended() {
+    let bench = Bench::new();
+    let adb = bench.adb(r"ours\tools\platform-tools");
+    bench.installation("ours", &sha256(&adb));
+    let server_port = free_port();
+    let mut real = bench.server(&adb, server_port);
+
+    let below_manifests = bench.other_adb(r"program\bin");
+    bench.installation("program", &sha256(&below_manifests));
+    fs::write(bench.folder.path().join("program").join(MANIFEST), "{}").expect("one more");
+    let not_as_listed = bench.other_adb(r"changed\tools\platform-tools");
+    bench.installation("changed", &sha256(&adb));
+    let without_a_list = bench.other_adb(r"spoiled\tools\platform-tools");
+    bench.installation("spoiled", &sha256(&without_a_list));
+    let list = bench.folder.path().join("spoiled").join("tools");
+    fs::write(list.join(MANIFEST), "no manifest").expect("a spoiled one");
+    for theirs in [
+        bench.adb("elsewhere"),
+        bench.other_adb(r"ours\runner"),
+        below_manifests,
+        not_as_listed,
+        without_a_list,
+    ] {
+        let port = free_port();
+        let mut beside = bench.server(&theirs, port);
+        let behind = (adb.as_path(), server_port);
+        let gate = Gate::start(&bench, gate_program(), port, behind, &[]);
+        let stands = gate.once_it_stands();
+        beside.ended();
+        assert_eq!(stands.closed.count, 1, "{}", theirs.display());
+        assert_eq!(
+            stands.closed.last.map(|server| server.process_id),
+            Some(beside.id())
+        );
+    }
+    assert!(real.runs());
+    assert_eq!(bench.starts(), Vec::<String>::new());
+}
+
+// A gate that is told to leave ends and gives its port free, says which process the server is, and
+// leaves that one running; the command that tells it says the same to a person, and says so where no
+// gate stands.
+#[test]
+fn a_gate_that_is_told_to_leave_ends_and_its_server_runs_on() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let server_port = free_port();
+    let behind = (adb.as_path(), server_port);
+    let mut gate = Gate::start(&bench, gate_program(), 0, behind, &[]);
+    let stood = gate.once_it_stands();
+    let mut line = channel(gate.port).expect("the gate's channel");
+    let Ok(Answer::Leaving(last)) = line.ask(Ask::Leave, Instant::now() + WAIT) else {
+        panic!("it leaves; {}", gate.said());
+    };
+    assert_eq!(last.server, stood.server);
+    assert!(gate.process.ended().success(), "{}", gate.said());
+    assert_eq!(answer(server_port, "host:version"), VERSION);
+    assert!(channel(gate.port).is_none());
+
+    let mut gate = Gate::start(&bench, gate_program(), gate.port, behind, &[]);
+    assert_eq!(gate.once_it_stands().server, stood.server);
+    let leave = || {
+        let port = gate.port.to_string();
+        let mut leave = bench.command(gate_program());
+        let output = leave.args(["--leave", &port]).output().expect("it runs");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let Place::Held { process_id } = stood.server else {
+        panic!("{stood:?}");
+    };
+    let told = leave();
+    assert!(
+        told.contains(&format!("127.0.0.1:{server_port} is process {process_id} ")),
+        "{told}"
+    );
+    let told = leave();
+    assert!(told.contains("no gate stands on"), "{told}");
+    assert!(gate.process.ended().success(), "{}", gate.said());
+    assert_eq!(answer(server_port, "host:version"), VERSION);
+    assert_eq!(bench.starts().len(), 1);
+}
+
+// Over the control channel: what was judged is read, the mode is set and goes from the next request on,
+// and what is no ask, or is one out of its turn, is answered as that and changes nothing.
+#[test]
+fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let gate = Gate::start(&bench, gate_program(), 0, (adb.as_path(), free_port()), &[]);
+    assert_eq!(gate.once_it_stands().mode, Mode::Enforce);
+    assert!(answer(gate.port, "host:version").starts_with(b"FAIL"));
+
+    let soon = || Instant::now() + WAIT;
+    let mut line = channel(gate.port).expect("the gate's channel");
+    let mut counts = || match line.ask(Ask::Counts, soon()) {
+        Ok(Answer::Counts(counts)) => *counts,
+        answer => panic!("{answer:?}"),
+    };
+    let Counts { rows, refused, .. } = counts();
+    let this = std::env::current_exe().expect("this test program");
+    let [row] = rows.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(
+        (row.refusal.as_deref(), row.passed, row.count),
+        (Some("not_listed"), false, 1)
+    );
+    assert_eq!(
+        row.program.as_deref().and_then(Path::file_name),
+        this.file_name()
+    );
+    assert!(
+        refused.len() == 1 && refused[0].advice.is_some(),
+        "{refused:?}"
+    );
+
+    let mode = Mode::Observe;
+    let Ok(Answer::Status(told)) = line.ask(Ask::SetMode { mode }, soon()) else {
+        panic!("the mode is set");
+    };
+    assert_eq!(told.mode, mode);
+    assert_eq!(answer(gate.port, "host:version"), VERSION);
+
+    line.say(&"no ask").expect("the gate takes it");
+    let answered = line.line(Some(soon())).expect("an answer").expect("a line");
+    assert_eq!(
+        serde_json::from_str::<Answer>(&answered).expect("an answer"),
+        Answer::NotUnderstood
+    );
+    assert_eq!(line.ask(Ask::Taken, soon()), Ok(Answer::NotUnderstood));
+    gate.once_it_stands();
+}

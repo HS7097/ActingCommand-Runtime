@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #479 IOS-RUN (contracts/device-binding.md, "An iOS handset", "The foreground gate" and
-// "The input"; the coordinator's work order rd-1123/brief-479-ios-input.md): `acib` is scripted as
+// Workflow #479 IOS-RUN (contracts/device-binding.md, "An iOS handset", "The orientation before an
+// input" and "The input"; the coordinator's work order rd-1123/brief-479-ios-input.md; since 0.12.196
+// the read before an input is `acib orientation`, not `acib front`): `acib` is scripted as
 // a child behind the launcher, as the gates of the capture and of the application commands script
 // it; the scripted child's time is its own (`pause` adds to `elapsed`, and a child ends by itself
 // once its own time reaches its end), so no clock is read here. The coordinator's fixed rules each
@@ -16,8 +17,8 @@ use crate::{
     AcibKeySalt, AcibProbePart, AcibProcess, DeviceResourceCloseOutcome, DeviceResourceClosePhase,
     DeviceResourceKind, DeviceResourceQuiescence, DragWithPauseAndBrakeAction, IosFront,
     IosFrontMismatch, IosFrontProblem, IosFrontUnknown, PathDragAction,
-    observe_acib_application_front, observe_acib_front, prepare_drag_with_pause_and_brake,
-    prepare_path_drag,
+    observe_acib_application_front, observe_acib_front, observe_acib_orientation,
+    prepare_drag_with_pause_and_brake, prepare_path_drag,
 };
 use actingcommand_contract::outcome::Category;
 use serde_json::json;
@@ -33,11 +34,11 @@ const BUNDLE: &str = "com.example.neutral";
 const LANDSCAPE: (u32, u32) = (1334, 750);
 const PORTRAIT: (u32, u32) = (750, 1334);
 
-/// The commands a touch, its open and its foreground gate ever start: none of them presses a
-/// button, types or turns the phone.
+/// The commands a touch, its open and the read before it ever start: none of them presses a button,
+/// types or turns the phone, and none asks what is in front.
 const TOUCH_VERBS: [&str; 7] = [
     "hid-probe",
-    "front",
+    "orientation",
     "tap",
     "long-tap",
     "swipe",
@@ -394,7 +395,26 @@ fn released() -> Script {
     )
 }
 
-/// The foreground gate on a frame of `frame`, through `launcher`.
+/// Since 0.12.196: `acib orientation --via springboard`'s answer, the interface in `orientation`.
+fn turned(orientation: &str) -> Script {
+    Script::answering(
+        &format!(
+            "{{\"command\":\"orientation\",\"device\":3,\"candidates\":[{{\"via\":\"springboard\",\"orientation\":\"{orientation}\"}}]}}"
+        ),
+        true,
+    )
+}
+
+/// The host's read before a coordinate input on a frame of `frame`, through `launcher`.
+fn orientation_of(
+    launcher: &Arc<ScriptedLauncher>,
+    touch: &AcibTouchState,
+    frame: (u32, u32),
+) -> DeviceResult<IosFrameOrientation> {
+    observe_acib_orientation(&source(launcher), KEY, frame, touch)
+}
+
+/// What is in front, asked for a frame of `frame`, through `launcher`.
 fn front_of(
     launcher: &Arc<ScriptedLauncher>,
     touch: &AcibTouchState,
@@ -418,8 +438,9 @@ fn problem_of(error: &DeviceError) -> IosInputProblem {
         .problem
 }
 
-/// Each gesture is one child on the frame and the orientation its foreground gate read: `front
-/// --expect landscape` for a landscape frame, then `tap`, `long-tap`, `swipe` and `drag` with
+/// Each gesture is one child on the frame and the orientation read right before it: one
+/// `orientation --via springboard --timeout-ms 8000`, that one reader and no application named, then
+/// `tap`, `long-tap`, `swipe` and `drag` with
 /// `--frame 1334x750 --orientation landscape_right`, the handset's key and the gesture's own
 /// flags; the drag of a path drag passes its points with its corner hold at each inner point, the
 /// drag with a pause and a brake its three points; each `--timeout-ms` is `acib`'s own deadline for
@@ -428,15 +449,15 @@ fn problem_of(error: &DeviceError) -> IosInputProblem {
 #[test]
 fn ios_run_t1_each_gesture_is_one_child_on_the_frame_and_orientation_its_gate_read() {
     let launcher = ScriptedLauncher::with(vec![
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
     ]);
     let touch = Arc::new(AcibTouchState::new());
@@ -460,8 +481,8 @@ fn ios_run_t1_each_gesture_is_one_child_on_the_frame_and_orientation_its_gate_re
         .enumerate()
     {
         assert_eq!(
-            front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read"),
-            IosFront::InFront(IosOrientation::LandscapeRight)
+            orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read"),
+            IosFrameOrientation::Fits(IosOrientation::LandscapeRight)
         );
         let done = match index {
             0 => input.tap(&witness, 10, 20),
@@ -475,9 +496,20 @@ fn ios_run_t1_each_gesture_is_one_child_on_the_frame_and_orientation_its_gate_re
     let arguments = launcher.arguments();
     assert_eq!(arguments.len(), 10, "{arguments:?}");
     for pair in arguments.chunks(2) {
-        assert_eq!(pair[0][0], "front");
-        assert_eq!(value_of(&pair[0], "--expect"), Some("landscape"));
-        assert_eq!(value_of(&pair[0], "--bundle"), Some(BUNDLE));
+        assert_eq!(
+            pair[0],
+            [
+                "orientation",
+                "--device-key",
+                KEY,
+                "--key-salt-env",
+                ACIB_KEY_SALT_VARIABLE,
+                "--via",
+                "springboard",
+                "--timeout-ms",
+                "8000",
+            ]
+        );
         assert_eq!(value_of(&pair[1], "--frame"), Some("1334x750"));
         assert_eq!(value_of(&pair[1], "--orientation"), Some("landscape_right"));
         for command in pair {
@@ -559,13 +591,13 @@ fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
     assert!(deadline < wait);
     let late = wait - Duration::from_millis(100);
     let launcher = ScriptedLauncher::with(vec![
-        in_front("landscape_left"),
+        turned("landscape_left"),
         Script::ending_at(
             "{\"command\":\"long-tap\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":1,\"ended\":\"completed\",\"released\":true}}",
             true,
             late,
         ),
-        in_front("landscape_left"),
+        turned("landscape_left"),
         Script::hanging(true),
         released(),
     ]);
@@ -573,13 +605,13 @@ fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
     let mut input = backend(&launcher, &touch);
     let witness = witness();
 
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     input
         .long_tap(&witness, 30, 40, hold_ms)
         .expect("a child that ends by itself before the wait is waited for");
     assert!(launcher.ended_at().is_empty(), "it was never ended");
 
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     let error = input
         .long_tap(&witness, 30, 40, hold_ms)
         .expect_err("a child past its wait");
@@ -602,7 +634,13 @@ fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
     );
     assert_eq!(
         launcher.verbs(),
-        ["front", "long-tap", "front", "long-tap", "release"],
+        [
+            "orientation",
+            "long-tap",
+            "orientation",
+            "long-tap",
+            "release"
+        ],
         "one release follows the child the Runtime ended"
     );
     assert_eq!(
@@ -621,18 +659,18 @@ fn ios_run_t2_the_runtime_never_ends_a_touching_child_before_its_wait() {
 #[test]
 fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restart() {
     let launcher = ScriptedLauncher::with(vec![
-        in_front("landscape_right"),
+        turned("landscape_right"),
         Script::gone(),
         released(),
         released(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let mut input = backend(&launcher, &touch);
     let witness = witness();
 
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     let error = input.tap(&witness, 10, 20).expect_err("the child is gone");
     assert_eq!(problem_of(&error), IosInputProblem::AcibAnswerIncomplete);
     assert_eq!(
@@ -641,12 +679,12 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
         "the release was done"
     );
     assert!(touch.press_unsettled(), "the release settles nothing");
-    assert_eq!(launcher.verbs(), ["front", "tap", "release"]);
+    assert_eq!(launcher.verbs(), ["orientation", "tap", "release"]);
 
     let launched = launcher.launches.load(Ordering::Acquire);
     assert_eq!(
-        front_of(&launcher, &touch, LANDSCAPE).expect("the gate"),
-        IosFront::PressUnsettled
+        orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate"),
+        IosFrameOrientation::PressUnsettled
     );
     let refused = input.tap(&witness, 10, 20).expect_err("refused");
     assert_eq!(problem_of(&refused), IosInputProblem::IosPressUnsettled);
@@ -671,11 +709,18 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
         "a stop, then a launch, settles it"
     );
 
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     input.tap(&witness, 10, 20).expect("the next tap");
     assert_eq!(
         launcher.verbs(),
-        ["front", "tap", "release", "release", "front", "tap"]
+        [
+            "orientation",
+            "tap",
+            "release",
+            "release",
+            "orientation",
+            "tap"
+        ]
     );
 }
 
@@ -688,7 +733,7 @@ fn ios_run_t3_a_child_that_is_gone_refuses_every_coordinate_input_until_a_restar
 /// the child that may still run. Workflow #479 IOS-INPUT (the coordinator's rulings of 12-05): the
 /// refusal before any gesture pressed nothing, so its tap is asked three times, each answered the
 /// same, and ends with that cause as before; every other input here is one child. Fix round 1
-/// (ruling 6): each ask again follows one more `acib front` that answers in front.
+/// (ruling 6): each ask again follows one more read of the orientation that answers the same.
 #[test]
 fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     let refused_by_the_phone = || {
@@ -698,18 +743,18 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
         )
     };
     let launcher = ScriptedLauncher::with(vec![
-        in_front("portrait"),
+        turned("portrait"),
         refused_by_the_phone(),
-        in_front("portrait"),
+        turned("portrait"),
         refused_by_the_phone(),
-        in_front("portrait"),
+        turned("portrait"),
         refused_by_the_phone(),
-        in_front("portrait"),
+        turned("portrait"),
         Script::answering(
             "{\"command\":\"swipe\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":3,\"ended\":\"deadline_reached\",\"released\":true},\"problem\":\"gesture_deadline_reached\"}",
             false,
         ),
-        in_front("portrait"),
+        turned("portrait"),
         Script::answering(
             "{\"command\":\"tap\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":1,\"ended\":\"completed\",\"released\":false},\"problem\":\"release_failed\"}",
             false,
@@ -720,7 +765,7 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     let mut input = backend(&launcher, &touch);
     let witness = witness();
 
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let refused = input
         .tap(&witness, 10, 20)
         .expect_err("refused by the phone");
@@ -729,14 +774,14 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     assert_eq!(failure.acib_problem, Some(AcibProblem::ServiceUnreachable));
     assert!(!touch.press_unsettled());
 
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let cut = input
         .swipe(&witness, 10, 20, 10, 900, 300)
         .expect_err("cut by its deadline");
     assert_eq!(problem_of(&cut), IosInputProblem::IosGestureCut);
     assert!(!touch.press_unsettled(), "its lift was sent");
 
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let held = input.tap(&witness, 10, 20).expect_err("not lifted");
     assert_eq!(problem_of(&held), IosInputProblem::IosReleaseFailed);
     assert!(
@@ -746,7 +791,16 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     assert_eq!(
         launcher.verbs(),
         [
-            "front", "tap", "front", "tap", "front", "tap", "front", "swipe", "front", "tap",
+            "orientation",
+            "tap",
+            "orientation",
+            "tap",
+            "orientation",
+            "tap",
+            "orientation",
+            "swipe",
+            "orientation",
+            "tap",
             "release"
         ],
         "the refusal asked three times; a release follows the unsettled press alone"
@@ -757,10 +811,10 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
         "the waits between the refusal's asks alone"
     );
 
-    let stuck = ScriptedLauncher::with(vec![in_front("portrait"), Script::hanging(false)]);
+    let stuck = ScriptedLauncher::with(vec![turned("portrait"), Script::hanging(false)]);
     let stuck_touch = Arc::new(AcibTouchState::new());
     let mut stuck_input = backend(&stuck, &stuck_touch);
-    front_of(&stuck, &stuck_touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&stuck, &stuck_touch, PORTRAIT).expect("the gate's read");
     let error = stuck_input
         .tap(&witness, 10, 20)
         .expect_err("a child that cannot be ended");
@@ -772,7 +826,7 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
     assert!(stuck_touch.press_unsettled());
     assert_eq!(
         stuck.verbs(),
-        ["front", "tap"],
+        ["orientation", "tap"],
         "no release while the child may still run"
     );
 }
@@ -784,10 +838,8 @@ fn ios_run_t4_only_an_answer_that_says_the_press_was_lifted_settles_it() {
 /// started in this file's tests is one of the touch's own verbs.
 #[test]
 fn ios_run_t5_no_key_no_text_and_no_command_but_the_touchs_own() {
-    let launcher = ScriptedLauncher::with(vec![
-        in_front("landscape_right"),
-        in_front("landscape_right"),
-    ]);
+    let launcher =
+        ScriptedLauncher::with(vec![turned("landscape_right"), turned("landscape_right")]);
     let touch = Arc::new(AcibTouchState::new());
     let mut input = backend(&launcher, &touch);
     let witness = witness();
@@ -798,12 +850,12 @@ fn ios_run_t5_no_key_no_text_and_no_command_but_the_touchs_own() {
     assert!(text.input_unsupported());
     let unread = input.tap(&witness, 10, 20).expect_err("no reading");
     assert_eq!(problem_of(&unread), IosInputProblem::IosFrontUnread);
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     let outside = input
         .tap(&witness, 1334, 20)
         .expect_err("outside the frame");
     assert_eq!(problem_of(&outside), IosInputProblem::IosPointOutsideFrame);
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     let long = prepare_path_drag(PathDragAction {
         points: vec![(10, 10), (20, 20), (30, 30)],
         segment_duration_ms: vec![40_000, 40_000],
@@ -814,20 +866,26 @@ fn ios_run_t5_no_key_no_text_and_no_command_but_the_touchs_own() {
         .segmented_swipe_prepared(&witness, &long)
         .expect_err("longer than acib takes");
     assert_eq!(problem_of(&too_long), IosInputProblem::IosGestureTooLong);
-    assert_eq!(launcher.verbs(), ["front", "front"], "no gesture child");
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "orientation"],
+        "no gesture child"
+    );
     assert!(!touch.press_unsettled());
     for verb in launcher.verbs() {
         assert!(TOUCH_VERBS.contains(&verb.as_str()), "{verb}");
     }
 }
 
-/// The gate answers each word: `in_front` portrait on a portrait frame (`--expect portrait`);
+/// `acib front`'s words for a frame are answered each as it is: `in_front` portrait on a portrait
+/// frame (`--expect portrait`);
 /// `not_in_front` with `suspended`; `unknown` with `state_not_heard`; a refusal of the whole
 /// command, `not_paired`, with `acib`'s word beside its cause; `in_front` upside down,
 /// `ios_orientation_unsupported`; `in_front` of the other shape, unreadable; a child that cannot be
-/// ended, an error whose resources are unconfirmed. Only an `in_front` leaves a reading.
+/// ended, an error whose resources are unconfirmed. Since 0.12.196 no answer leaves a reading: no
+/// input asks what is in front.
 #[test]
-fn ios_run_t6_the_gate_answers_each_word_of_acib_front() {
+fn ios_run_t6_each_word_of_acib_front_is_answered_and_leaves_no_reading() {
     let launcher = ScriptedLauncher::with(vec![
         in_front("portrait"),
         Script::answering(
@@ -852,10 +910,7 @@ fn ios_run_t6_the_gate_answers_each_word_of_acib_front() {
         front_of(&launcher, &touch, PORTRAIT).expect("in front"),
         IosFront::InFront(IosOrientation::Portrait)
     );
-    assert!(
-        touch.take_front().is_some(),
-        "an in_front leaves its reading"
-    );
+    assert!(touch.take_reading().is_none(), "in_front leaves none");
     assert_eq!(
         front_of(&launcher, &touch, PORTRAIT).expect("not in front"),
         IosFront::NotInFront(IosFrontMismatch::IosSuspended)
@@ -881,10 +936,7 @@ fn ios_run_t6_the_gate_answers_each_word_of_acib_front() {
         front_of(&launcher, &touch, PORTRAIT).expect("the other shape"),
         IosFront::Unknown(IosFrontUnknown::of(IosFrontProblem::AcibAnswerUnreadable))
     );
-    assert!(
-        touch.take_front().is_none(),
-        "only an in_front leaves a reading"
-    );
+    assert!(touch.take_reading().is_none(), "nor does another answer");
     let error = front_of(&launcher, &touch, PORTRAIT).expect_err("a child not ended");
     assert_eq!(
         error.resource_quiescence(),
@@ -894,6 +946,178 @@ fn ios_run_t6_the_gate_answers_each_word_of_acib_front() {
         assert_eq!(value_of(&arguments, "--expect"), Some("portrait"));
         assert_eq!(value_of(&arguments, "--bundle"), Some(BUNDLE));
     }
+}
+
+/// Since 0.12.196: `acib orientation`'s answer whose one reader could not read the orientation.
+fn orientation_failed() -> Script {
+    Script::answering(
+        "{\"command\":\"orientation\",\"device\":3,\"candidates\":[{\"via\":\"springboard\",\"problem\":\"orientation_failed\",\"error\":\"unexpected response from device: missing interfaceOrientation in response\"}]}",
+        false,
+    )
+}
+
+/// Since 0.12.196 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
+/// foreground gate, ruling 2): the read before an input answers whether the interface is turned as
+/// the input's frame. Of the frame's shape it is the input's (each of the three `acib`'s touch
+/// takes) and leaves its reading once; of the other shape, either way round and upside down for a
+/// landscape frame, the frame is stale. It is not read, with why: `unknown`, `orientation_failed`,
+/// the reader's `service_unreachable` and a refusal of the whole command, `not_paired`, each with
+/// `acib`'s word where it is one of the device's; upside down for a portrait frame, which the touch
+/// does not take; another reader's answer, no reader's, and an `acib front`'s are unreadable; a child
+/// that ended without its answer, by the status alone too; no `acib` at all. None of those leaves a
+/// reading. A child that cannot be ended is an error whose resources are unconfirmed, and a press not
+/// known to have ended asks nothing.
+#[test]
+fn ios_front_gate_t1_the_orientation_is_the_frames_or_the_frame_is_stale_or_it_is_unread() {
+    let one = |answer: &str| {
+        format!("{{\"command\":\"orientation\",\"device\":3,\"candidates\":[{answer}]}}")
+    };
+    let unread = |problem| IosFrameOrientation::Unread(IosFrontUnknown::of(problem));
+    let worded = |problem, word| {
+        IosFrameOrientation::Unread(IosFrontUnknown {
+            problem,
+            acib_problem: Some(word),
+        })
+    };
+    let cases = [
+        (
+            LANDSCAPE,
+            turned("landscape_right"),
+            IosFrameOrientation::Fits(IosOrientation::LandscapeRight),
+        ),
+        (
+            LANDSCAPE,
+            turned("landscape_left"),
+            IosFrameOrientation::Fits(IosOrientation::LandscapeLeft),
+        ),
+        (
+            PORTRAIT,
+            turned("portrait"),
+            IosFrameOrientation::Fits(IosOrientation::Portrait),
+        ),
+        (LANDSCAPE, turned("portrait"), IosFrameOrientation::Differs),
+        (
+            LANDSCAPE,
+            turned("portrait_upside_down"),
+            IosFrameOrientation::Differs,
+        ),
+        (
+            PORTRAIT,
+            turned("landscape_right"),
+            IosFrameOrientation::Differs,
+        ),
+        (
+            PORTRAIT,
+            turned("landscape_left"),
+            IosFrameOrientation::Differs,
+        ),
+        (
+            PORTRAIT,
+            turned("portrait_upside_down"),
+            unread(IosFrontProblem::IosOrientationUnsupported),
+        ),
+        (
+            LANDSCAPE,
+            turned("unknown"),
+            unread(IosFrontProblem::IosOrientationUnread),
+        ),
+        (
+            LANDSCAPE,
+            orientation_failed(),
+            unread(IosFrontProblem::IosOrientationUnread),
+        ),
+        (
+            LANDSCAPE,
+            Script::answering(
+                &one("{\"via\":\"springboard\",\"problem\":\"service_unreachable\"}"),
+                false,
+            ),
+            worded(
+                IosFrontProblem::IosOrientationUnread,
+                AcibProblem::ServiceUnreachable,
+            ),
+        ),
+        (
+            LANDSCAPE,
+            Script::answering(
+                "{\"command\":\"orientation\",\"device\":3,\"problem\":\"not_paired\"}",
+                false,
+            ),
+            worded(IosFrontProblem::IosNotPaired, AcibProblem::NotPaired),
+        ),
+        (
+            LANDSCAPE,
+            Script::answering(
+                &one("{\"via\":\"springboard_shim\",\"orientation\":\"landscape_right\"}"),
+                true,
+            ),
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            LANDSCAPE,
+            Script::answering(&one(""), true),
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            LANDSCAPE,
+            in_front("landscape_right"),
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            LANDSCAPE,
+            Script::gone(),
+            unread(IosFrontProblem::AcibAnswerIncomplete),
+        ),
+        (
+            LANDSCAPE,
+            Script::answering(
+                &one("{\"via\":\"springboard\",\"orientation\":\"landscape_right\"}"),
+                false,
+            ),
+            unread(IosFrontProblem::AcibAnswerIncomplete),
+        ),
+    ];
+    let touch = AcibTouchState::new();
+    for (index, (frame, script, expected)) in cases.into_iter().enumerate() {
+        let launcher = ScriptedLauncher::with(vec![script]);
+        let answer = orientation_of(&launcher, &touch, frame).expect("an answer");
+        assert_eq!(answer, expected, "case {index}");
+        assert_eq!(launcher.verbs(), ["orientation"], "case {index}");
+        assert_eq!(
+            touch.take_reading().map(|reading| reading.orientation),
+            match expected {
+                IosFrameOrientation::Fits(orientation) => Some(orientation),
+                _ => None,
+            },
+            "case {index}"
+        );
+        assert!(touch.take_reading().is_none(), "case {index}: taken once");
+    }
+
+    let nowhere = AcibCaptureSource::new(None, AcibKeySalt::new(SALT));
+    assert_eq!(
+        observe_acib_orientation(&nowhere, KEY, LANDSCAPE, &touch).expect("no acib"),
+        unread(IosFrontProblem::AcibMissing)
+    );
+
+    let stuck = ScriptedLauncher::with(vec![Script::hanging(false)]);
+    let error = orientation_of(&stuck, &touch, LANDSCAPE).expect_err("a child not ended");
+    assert_eq!(
+        error.resource_quiescence(),
+        Some(DeviceResourceQuiescence::Unconfirmed)
+    );
+    assert_eq!(
+        stuck.ended_at(),
+        [Duration::from_millis(crate::ACIB_FRONT_WAIT_MS)]
+    );
+
+    touch.mark_unsettled();
+    let silent = ScriptedLauncher::with(Vec::new());
+    assert_eq!(
+        orientation_of(&silent, &touch, LANDSCAPE).expect("nothing asked"),
+        IosFrameOrientation::PressUnsettled
+    );
+    assert!(silent.verbs().is_empty());
 }
 
 /// Workflow #479 IOS-PROBE (0.12.118): one line `acib hid-probe` answered on a phone, whole as it
@@ -1009,7 +1233,7 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
     let witness = witness();
 
     let launcher = ScriptedLauncher::with(vec![
-        in_front("portrait"),
+        turned("portrait"),
         Script::gone(),
         Script::answering(
             "{\"command\":\"release\",\"device\":3,\"cleared\":true,\"stream\":{\"start_sent\":true,\"stopped\":false},\"problem\":\"stream_stop_unanswered\"}",
@@ -1018,7 +1242,7 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let mut input = backend(&launcher, &touch);
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let error = input.tap(&witness, 10, 20).expect_err("the child is gone");
     assert_eq!(problem_of(&error), IosInputProblem::AcibAnswerIncomplete);
     assert_eq!(
@@ -1032,7 +1256,7 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
         Some(DeviceResourceQuiescence::Unconfirmed)
     );
     assert!(touch.press_unsettled(), "the release settles nothing");
-    assert_eq!(launcher.verbs(), ["front", "tap", "release"]);
+    assert_eq!(launcher.verbs(), ["orientation", "tap", "release"]);
     let release = launcher.arguments().last().cloned().expect("the release");
     assert_eq!(value_of(&release, "--device-key"), Some(KEY));
     assert_eq!(
@@ -1043,13 +1267,13 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
 
     // The release's own child cannot be ended.
     let stuck = ScriptedLauncher::with(vec![
-        in_front("portrait"),
+        turned("portrait"),
         Script::gone(),
         Script::hanging(false),
     ]);
     let stuck_touch = Arc::new(AcibTouchState::new());
     let mut stuck_input = backend(&stuck, &stuck_touch);
-    front_of(&stuck, &stuck_touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&stuck, &stuck_touch, PORTRAIT).expect("the gate's read");
     let error = stuck_input
         .tap(&witness, 10, 20)
         .expect_err("the child is gone");
@@ -1069,11 +1293,10 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
     // A gesture's child whose state no look could read.
     let hold_ms = 1_000;
     let wait = Duration::from_millis(acib_touch_wait_ms(hold_ms));
-    let unread =
-        ScriptedLauncher::with(vec![in_front("portrait"), Script::unreadable(), released()]);
+    let unread = ScriptedLauncher::with(vec![turned("portrait"), Script::unreadable(), released()]);
     let unread_touch = Arc::new(AcibTouchState::new());
     let mut unread_input = backend(&unread, &unread_touch);
-    front_of(&unread, &unread_touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&unread, &unread_touch, PORTRAIT).expect("the gate's read");
     let error = unread_input
         .long_tap(&witness, 10, 20, hold_ms)
         .expect_err("its state was never read");
@@ -1085,7 +1308,7 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
         "{ended_at:?} ended before the wait {wait:?}"
     );
     assert!(unread_touch.press_unsettled());
-    assert_eq!(unread.verbs(), ["front", "long-tap", "release"]);
+    assert_eq!(unread.verbs(), ["orientation", "long-tap", "release"]);
     assert_eq!(
         error.ios_input_release_failure(),
         None,
@@ -1097,7 +1320,7 @@ fn ios_run_t9_a_release_follows_an_unsettled_press_and_an_unread_state_is_its_ow
 /// of them, its corner hold at each of the 30 inner points and 0 at the last.
 #[test]
 fn ios_run_t10_a_path_drag_of_thirty_two_points_is_one_drag() {
-    let launcher = ScriptedLauncher::with(vec![in_front("landscape_right"), touched()]);
+    let launcher = ScriptedLauncher::with(vec![turned("landscape_right"), touched()]);
     let touch = Arc::new(AcibTouchState::new());
     let mut input = backend(&launcher, &touch);
     let witness = witness();
@@ -1109,7 +1332,7 @@ fn ios_run_t10_a_path_drag_of_thirty_two_points_is_one_drag() {
         corner_hold_ms: 10,
     })
     .expect("a path drag of 32 points");
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     input
         .segmented_swipe_prepared(&witness, &path)
         .expect("one drag");
@@ -1123,7 +1346,7 @@ fn ios_run_t10_a_path_drag_of_thirty_two_points_is_one_drag() {
     pauses.push("0");
     let pauses = pauses.join(",");
     assert_eq!(value_of(&drag, "--pauses-ms"), Some(pauses.as_str()));
-    assert_eq!(launcher.verbs(), ["front", "drag"]);
+    assert_eq!(launcher.verbs(), ["orientation", "drag"]);
     assert!(!touch.press_unsettled());
 }
 
@@ -1243,7 +1466,7 @@ fn g3_t1_the_application_in_front_is_asked_of_either_shape_and_leaves_no_reading
         ask().expect("in front, portrait"),
         IosFront::InFront(IosOrientation::Portrait)
     );
-    assert!(touch.take_front().is_none(), "no reading is left");
+    assert!(touch.take_reading().is_none(), "no reading is left");
     assert_eq!(
         ask().expect("behind"),
         IosFront::NotInFront(IosFrontMismatch::IosSuspended)
@@ -1314,26 +1537,29 @@ const PROBE_UNANSWERED: &str = "{\"command\":\"hid_probe\",\"device\":3,\"wait_m
 /// warning, `input_ios_retried` with `attempts` 2 and its cause and nothing else, naming no key, no
 /// salt and nothing of the child's errors. A child the system could not start (`acib_not_started`)
 /// pressed nothing either, and is asked again the same way. Fix round 1 (ruling 6): each ask again
-/// follows one more `acib front`, which answers the application in front as the gate read it.
+/// follows one more read of the orientation, which answers the one read before.
 #[test]
 fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done() {
     let launcher = ScriptedLauncher::with(vec![
-        in_front("landscape_right"),
+        turned("landscape_right"),
         Script::answering(&before_the_press("stream_start_failed"), false),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         Script::not_started(),
-        in_front("landscape_right"),
+        turned("landscape_right"),
         touched(),
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let (mut input, warnings) = warning_backend(&launcher, &touch);
     let witness = witness();
 
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     input.tap(&witness, 10, 20).expect("the second ask presses");
-    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "tap", "orientation", "tap"]
+    );
     let arguments = launcher.arguments();
     assert_eq!(
         arguments[1], arguments[3],
@@ -1365,14 +1591,21 @@ fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done
         }
     }
 
-    front_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the gate's read");
     input
         .tap(&witness, 10, 20)
         .expect("the child after the one not started presses");
     assert_eq!(
         launcher.verbs(),
         [
-            "front", "tap", "front", "tap", "front", "tap", "front", "tap"
+            "orientation",
+            "tap",
+            "orientation",
+            "tap",
+            "orientation",
+            "tap",
+            "orientation",
+            "tap"
         ]
     );
     assert_eq!(
@@ -1396,24 +1629,25 @@ fn ios_input_t1_an_ask_that_pressed_nothing_is_asked_again_and_the_input_is_done
 /// clearing not sent (`release_all_failed`, a gesture not pressed): `ios_clearing_failed`, its text
 /// as before, the press settled, nothing unconfirmed, no release; three children and no fourth, 200
 /// and then 400 ms apart; two lines, `attempts` 2 and 3, each with the failed ask's cause and word.
-/// Fix round 1 (ruling 6): each ask again follows one more `acib front` that answers in front.
+/// Fix round 1 (ruling 6): each ask again follows one more read of the orientation that answers the
+/// same.
 #[test]
 fn ios_input_t2_three_asks_that_pressed_nothing_end_with_the_last_asks_cause() {
     let launcher = ScriptedLauncher::with(vec![
-        in_front("portrait"),
+        turned("portrait"),
         Script::ending_at(
             &before_the_press("no_time_left"),
             false,
             Duration::from_secs(3),
         ),
-        in_front("portrait"),
+        turned("portrait"),
         Script::answering(&before_the_press("service_unreachable"), false),
-        in_front("portrait"),
+        turned("portrait"),
         Script::answering(CLEARING_NOT_SENT, false),
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let (mut input, warnings) = warning_backend(&launcher, &touch);
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let error = input
         .tap(&witness(), 10, 20)
         .expect_err("three asks that pressed nothing");
@@ -1430,7 +1664,14 @@ fn ios_input_t2_three_asks_that_pressed_nothing_end_with_the_last_asks_cause() {
     assert!(!touch.press_unsettled());
     assert_eq!(
         launcher.verbs(),
-        ["front", "tap", "front", "tap", "front", "tap"],
+        [
+            "orientation",
+            "tap",
+            "orientation",
+            "tap",
+            "orientation",
+            "tap"
+        ],
         "no fourth ask and no release"
     );
     assert_eq!(
@@ -1502,23 +1743,23 @@ fn ios_input_t3_an_ask_whose_press_is_not_known_or_was_made_is_never_asked_again
         ),
     ];
     for (script, problem, unsettled) in cases {
-        let mut scripts = vec![in_front("portrait"), script];
+        let mut scripts = vec![turned("portrait"), script];
         if unsettled {
             scripts.push(released());
         }
         let launcher = ScriptedLauncher::with(scripts);
         let touch = Arc::new(AcibTouchState::new());
         let (mut input, warnings) = warning_backend(&launcher, &touch);
-        front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+        orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
         let error = input
             .tap(&witness(), 10, 20)
             .expect_err("one ask that failed");
         assert_eq!(problem_of(&error), problem);
         assert_eq!(touch.press_unsettled(), unsettled, "{problem:?}");
         let expected: &[&str] = if unsettled {
-            &["front", "tap", "release"]
+            &["orientation", "tap", "release"]
         } else {
-            &["front", "tap"]
+            &["orientation", "tap"]
         };
         assert_eq!(launcher.verbs(), expected, "{problem:?}");
         assert_eq!(error.ios_input_release_failure(), None, "{problem:?}");
@@ -1534,25 +1775,28 @@ fn ios_input_t3_an_ask_whose_press_is_not_known_or_was_made_is_never_asked_again
 /// same answer at 6.5 s (13.2 s in all) ends the input with its cause: two children, one wait, one
 /// line. A long tap of 1.5 s whose first child answered `no_time_left` at 11.5 s, within its own
 /// wait, is not asked again: one child, no wait, no line. Fix round 1 (rulings 6 and 7): the second
-/// ask follows one more `acib front` that answers in front; past 11 s the foreground is not read
-/// again either.
+/// ask follows one more read of the orientation that answers the same; past 11 s it is not read again
+/// either.
 #[test]
 fn ios_input_t4_an_input_that_used_more_than_eleven_seconds_asks_no_more() {
     let slow = |at: Duration| Script::ending_at(&before_the_press("no_time_left"), false, at);
     let launcher = ScriptedLauncher::with(vec![
-        in_front("portrait"),
+        turned("portrait"),
         slow(Duration::from_millis(6_500)),
-        in_front("portrait"),
+        turned("portrait"),
         slow(Duration::from_millis(6_500)),
     ]);
     let touch = Arc::new(AcibTouchState::new());
     let (mut input, warnings) = warning_backend(&launcher, &touch);
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let error = input
         .tap(&witness(), 10, 20)
         .expect_err("two slow asks that pressed nothing");
     assert_eq!(problem_of(&error), IosInputProblem::IosNoTimeLeft);
-    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "tap", "orientation", "tap"]
+    );
     assert_eq!(launcher.pauses(), [Duration::from_millis(200)]);
     assert_eq!(warnings.lock().expect("warnings").len(), 1);
     assert!(!touch.press_unsettled());
@@ -1560,15 +1804,15 @@ fn ios_input_t4_an_input_that_used_more_than_eleven_seconds_asks_no_more() {
     let hold_ms = 1_500;
     let late = Duration::from_millis(11_500);
     assert!(late < Duration::from_millis(acib_touch_wait_ms(hold_ms)));
-    let launcher = ScriptedLauncher::with(vec![in_front("portrait"), slow(late)]);
+    let launcher = ScriptedLauncher::with(vec![turned("portrait"), slow(late)]);
     let touch = Arc::new(AcibTouchState::new());
     let (mut input, warnings) = warning_backend(&launcher, &touch);
-    front_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
+    orientation_of(&launcher, &touch, PORTRAIT).expect("the gate's read");
     let error = input
         .long_tap(&witness(), 10, 20, hold_ms)
         .expect_err("one ask past 11 s");
     assert_eq!(problem_of(&error), IosInputProblem::IosNoTimeLeft);
-    assert_eq!(launcher.verbs(), ["front", "long-tap"]);
+    assert_eq!(launcher.verbs(), ["orientation", "long-tap"]);
     assert!(launcher.pauses().is_empty());
     assert!(warnings.lock().expect("warnings").is_empty());
     assert!(!touch.press_unsettled());
@@ -1674,14 +1918,14 @@ fn tap_after_the_gate(
 ) -> (DeviceResult<()>, Arc<AcibTouchState>, Warnings) {
     let touch = Arc::new(AcibTouchState::new());
     let (mut input, warnings) = warning_backend(launcher, &touch);
-    front_of(launcher, &touch, LANDSCAPE).expect("the gate's read");
+    orientation_of(launcher, &touch, LANDSCAPE).expect("the gate's read");
     let tapped = input.tap(&witness(), 10, 20);
     (tapped, touch, warnings)
 }
 
 /// Workflow #479 IOS-INPUT fix round 1: `tapped` ended with its first ask's failure,
 /// `stream_start_failed`, as an input of one ask that failed so ends (its text, the press settled,
-/// no release), after one wait and one read again of the foreground, with no second gesture child
+/// no release), after one wait and one read again of the orientation, with no second gesture child
 /// and no line. The error, for what the case asserts beside it.
 fn asked_no_more(
     launcher: &ScriptedLauncher,
@@ -1703,7 +1947,11 @@ fn asked_no_more(
     );
     assert_eq!(error.ios_input_release_failure(), None, "{case}");
     assert!(!touch.press_unsettled(), "{case}");
-    assert_eq!(launcher.verbs(), ["front", "tap", "front"], "{case}");
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "tap", "orientation"],
+        "{case}"
+    );
     assert_eq!(launcher.pauses(), [Duration::from_millis(200)], "{case}");
     assert!(warnings.lock().expect("warnings").is_empty(), "{case}");
     error
@@ -1711,31 +1959,32 @@ fn asked_no_more(
 
 /// Workflow #479 IOS-INPUT fix round 1, the coordinator's rulings 6 and 7 of 12-05; the launcher
 /// answers each verb from that verb's own answers. A tap whose first child answered
-/// `stream_start_failed` (no gesture: nothing pressed) reads the foreground again after the 200 ms
-/// wait and before its second ask: one `acib front` the same as the gate's (the key, the
-/// application's `--bundle`, the frame's shape `--expect landscape`), which answers the
-/// application in front, `landscape_right` as the gate read; so the second ask, the same command,
-/// presses and the input is done: two taps and one press, the press settled, nothing ended, one
-/// line (`attempts` 2), and no reading left for another input. The read again's time is the
-/// input's: a tap whose first ask failed at 3 s of its child's own time and whose read again
-/// answered in front at 7.5 s of its own asks a second time, and that ask's failure at 1 s (11.7 s
+/// `stream_start_failed` (no gesture: nothing pressed) reads the orientation again after the 200 ms
+/// wait and before its second ask: one `acib orientation` the same as the one before the input (the
+/// key, `--via springboard`), which answers `landscape_right` as that one did; so the second ask, the
+/// same command, presses and the input is done: two taps and one press, the press settled, nothing
+/// ended, one line (`attempts` 2), and no reading left for another input. The read again's time is
+/// the input's: a tap whose first ask failed at 3 s of its child's own time and whose read again
+/// answered the same at 7.5 s of its own asks a second time, and that ask's failure at 1 s (11.7 s
 /// in all, past 11 s) is the last: two taps, one read after the gate's, one line, that ask's cause.
 #[test]
-fn ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_front() {
+fn ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_same_orientation() {
     let launcher = ScriptedLauncher::by_verb(vec![
         (
-            "front",
-            vec![in_front("landscape_right"), in_front("landscape_right")],
+            "orientation",
+            vec![turned("landscape_right"), turned("landscape_right")],
         ),
         ("tap", vec![stream_not_started(), touched()]),
     ]);
     let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
     tapped.expect("the second ask presses");
-    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "tap", "orientation", "tap"]
+    );
     let arguments = launcher.arguments();
     assert_eq!(arguments[0], arguments[2], "the gate's read, asked again");
-    assert_eq!(value_of(&arguments[2], "--bundle"), Some(BUNDLE));
-    assert_eq!(value_of(&arguments[2], "--expect"), Some("landscape"));
+    assert_eq!(value_of(&arguments[2], "--via"), Some("springboard"));
     assert_eq!(value_of(&arguments[2], "--device-key"), Some(KEY));
     assert_eq!(
         arguments[1], arguments[3],
@@ -1754,18 +2003,18 @@ fn ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_
         );
     }
     assert!(
-        touch.take_front().is_none(),
+        touch.take_reading().is_none(),
         "the read again leaves no reading"
     );
 
     let launcher = ScriptedLauncher::by_verb(vec![
         (
-            "front",
+            "orientation",
             vec![
-                in_front("landscape_right"),
+                turned("landscape_right"),
                 Script {
                     ends: Some((Duration::from_millis(7_500), true)),
-                    ..in_front("landscape_right")
+                    ..turned("landscape_right")
                 },
             ],
         ),
@@ -1788,30 +2037,29 @@ fn ios_input_t6_an_ask_again_follows_a_read_again_that_finds_the_application_in_
     let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
     let error = tapped.expect_err("the second ask ends past 11 s");
     assert_eq!(problem_of(&error), IosInputProblem::IosNoTimeLeft);
-    assert_eq!(launcher.verbs(), ["front", "tap", "front", "tap"]);
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "tap", "orientation", "tap"]
+    );
     assert_eq!(launcher.pauses(), [Duration::from_millis(200)]);
     assert_eq!(warnings.lock().expect("warnings").len(), 1);
     assert!(!touch.press_unsettled());
 }
 
 /// Workflow #479 IOS-INPUT fix round 1, the coordinator's rulings 6 and 9 of 12-05: a tap whose
-/// first child answered `stream_start_failed` reads the foreground again before a second ask, and
-/// that read answers the application not in front (`not_in_front` with `suspended`: the phone went
-/// to its home screen) or in front and turned (`landscape_left` where the gate read
-/// `landscape_right`): no second ask and no second gesture child; the input ends with the first
-/// ask's failure as an input of one ask that failed so ends, nothing unconfirmed, and no line.
+/// first child answered `stream_start_failed` reads the orientation again before a second ask, and
+/// that read answers the other shape (`portrait`: the phone went to its home screen) or the other
+/// side (`landscape_left` where the read before was `landscape_right`): no second ask and no second
+/// gesture child; the input ends with the first ask's failure as an input of one ask that failed so
+/// ends, nothing unconfirmed, and no line.
 #[test]
-fn ios_input_t7_a_read_again_not_in_front_or_turned_asks_no_more() {
-    let suspended = Script::answering(
-        "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"suspended\"}",
-        true,
-    );
+fn ios_input_t7_a_read_again_of_another_orientation_asks_no_more() {
     for (case, read_again) in [
-        ("not in front", suspended),
-        ("turned", in_front("landscape_left")),
+        ("the other shape", turned("portrait")),
+        ("the other side", turned("landscape_left")),
     ] {
         let launcher = ScriptedLauncher::by_verb(vec![
-            ("front", vec![in_front("landscape_right"), read_again]),
+            ("orientation", vec![turned("landscape_right"), read_again]),
             ("tap", vec![stream_not_started()]),
         ]);
         let (tapped, touch, warnings) = tap_after_the_gate(&launcher);
@@ -1826,20 +2074,22 @@ fn ios_input_t7_a_read_again_not_in_front_or_turned_asks_no_more() {
 }
 
 /// Workflow #479 IOS-INPUT fix round 1, the coordinator's ruling 6 of 12-05: a read again that
-/// tells nothing asks no more either. Its child ended with no answer (to the gate,
-/// `acib_answer_incomplete`): the input ends with the first ask's failure as in t7, nothing
-/// unconfirmed. Its child answers nothing and cannot be ended past its 10 s wait (to the gate, an
-/// error whose resources are unconfirmed, which fences the instance): the input ends with the same
-/// failure and those resources unconfirmed beside it, not swallowed, so the host fences the
-/// instance as for the gate's own read; the press was settled, so no release follows.
+/// tells nothing asks no more either. It answers that the orientation could not be read
+/// (`orientation_failed`), or its child ended with no answer (`acib_answer_incomplete`): the input
+/// ends with the first ask's failure as in t7, nothing unconfirmed. Its child answers nothing and
+/// cannot be ended past its 10 s wait (for the read before the input, an error whose resources are
+/// unconfirmed, which fences the instance): the input ends with the same failure and those resources
+/// unconfirmed beside it, not swallowed, so the host fences the instance as for its own read; the
+/// press was settled, so no release follows.
 #[test]
 fn ios_input_t8_a_read_again_that_tells_nothing_asks_no_more_and_keeps_a_child_not_ended() {
     for (case, read_again, unconfirmed) in [
+        ("not read", orientation_failed(), false),
         ("no answer", Script::gone(), false),
         ("not ended", Script::hanging(false), true),
     ] {
         let launcher = ScriptedLauncher::by_verb(vec![
-            ("front", vec![in_front("landscape_right"), read_again]),
+            ("orientation", vec![turned("landscape_right"), read_again]),
             ("tap", vec![stream_not_started()]),
         ]);
         let (tapped, touch, warnings) = tap_after_the_gate(&launcher);

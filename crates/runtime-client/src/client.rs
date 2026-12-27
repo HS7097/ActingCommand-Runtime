@@ -1609,11 +1609,16 @@ impl RuntimeClient {
     /// Reads the shadow measurement's status (`PerformanceStatus`, Workflow #385 P-m, PERF §4.6;
     /// register §1.61 W15): the host row, one row per registered instance, both views and the
     /// stage that takes effect. Read-only: the Runtime reads and records nothing in the ledger.
+    /// Since 0.12.196 it asks how far the ledger's background check is too (`ledger_check`); a
+    /// Runtime of `runtime-client` 41 or lower passes over that and answers without it.
     pub fn performance_status(
         &self,
     ) -> RuntimeClientResult<actingcommand_contract::RuntimePerformanceStatus> {
         const OPERATION: Location = ClientLocation::RuntimePerformanceStatus.location();
-        match self.execute(OPERATION, RuntimeOperation::PerformanceStatus)? {
+        match self.execute(
+            OPERATION,
+            RuntimeOperation::performance_status_with_ledger_check(),
+        )? {
             RuntimeResult::PerformanceStatus { status } => Ok(*status),
             _ => Err(self.unexpected_result(OPERATION)),
         }
@@ -2325,7 +2330,10 @@ impl RuntimeClient {
     /// error's received receipt; the receipt is waited for as long as the action judges at most
     /// (`actingcommand_contract::realtime_control_receipt_wait`). Send it only to a Runtime whose
     /// manifest declares `runtime-client` 33 or later (35 or later for a realtime takeover's
-    /// judgement, 42 or later for the action `press`): one that does not know the request or the
+    /// judgement, 42 or later for the action `press`, 44 or later for `hand_over`, whose answer says
+    /// itself where it is completed with a warning, `RealtimeControlAnswer::handed_over_unresumed` and
+    /// `handed_over_unwatched`; that its terminal record was not written is in the receipt and the
+    /// daemon's log alone, not in what this call answers): one that does not know the request or the
     /// action drops the connection, which this call reports as `runtime_operation_unsupported`.
     pub fn realtime_control(
         &self,

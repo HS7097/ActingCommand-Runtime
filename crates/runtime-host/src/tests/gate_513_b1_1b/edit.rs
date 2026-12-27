@@ -9,7 +9,8 @@
 // whose paired Nemu open is a fake that records what it is asked and opens nothing. Which members of
 // a file a Runtime takes, by their names in the file, is the daemon's reader's gate too
 // (`gate_513_b1_1a` and `gate_513_b1_4` of actingd). Pauses are compared without their revision (the
-// coordinator's shape). No test reaches a device or reads a clock.
+// coordinator's shape). No test reaches a device or reads a clock. The entry of a handset changed is
+// `handset`, on this bench.
 
 use super::super::gate_369_s6c::pause;
 use super::super::gate_403::status_fence;
@@ -26,6 +27,9 @@ use actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI;
 use actingcommand_runtime_config::recovery_ladder::RULE_DIRECT_RUNS;
 use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_EMULATOR, START_PAUSED};
 use actingcommand_scheduler::ClaimKind;
+
+// Since 0.12.196: the entry of a handset changed, on a phone of two applications.
+mod handset;
 
 /// The hash of the file that changes A's entry, and the candidate a dry run names.
 const CHANGED: &str = "sha256:6666666666666666666666666666666666666666666666666666666666666666";
@@ -189,7 +193,15 @@ fn quiet() -> Vec<Edit> {
 /// The manifest of A and B with `rows` of A over their defaults, and the subsystem row of the
 /// recognition packages when A names one.
 fn manifest_with(ids: [InstanceId; 3], rows: Rows) -> RuntimeConfigManifest {
-    let mut manifest = manifest(&ids[..2]);
+    manifest_over(manifest(&ids[..2]), ids, rows)
+}
+
+/// `manifest` with `rows` of A as [`manifest_with`] says.
+fn manifest_over(
+    mut manifest: RuntimeConfigManifest,
+    ids: [InstanceId; 3],
+    rows: Rows,
+) -> RuntimeConfigManifest {
     for (member, value) in rows {
         if member == RECOGNITION_PACKAGE {
             manifest.subsystems.push(ConfigSubsystem {
@@ -278,25 +290,29 @@ impl ChangedFile {
     }
 }
 
+/// What the daemon's reader hands the host for the file a test set, at each read.
+type ReadFile = Box<dyn Fn() -> AppliedConfiguration + Send + Sync>;
+
 /// A reader that answers a dry run and an apply alike with the file the test sets, and notes the
 /// hashes it adopted.
 struct Editor {
-    file: Mutex<Option<ChangedFile>>,
+    file: Mutex<Option<ReadFile>>,
     adopted: Mutex<Vec<String>>,
 }
 
 impl Editor {
     fn answer(&self, file: ChangedFile) {
+        self.answer_with(Box::new(move || file.read()));
+    }
+
+    fn answer_with(&self, file: ReadFile) {
         *self.file.lock().expect("the file") = Some(file);
     }
 
     fn read(&self) -> AppliedConfiguration {
-        self.file
-            .lock()
-            .expect("the file")
-            .as_ref()
-            .expect("a file the test set")
-            .read()
+        let file = self.file.lock().expect("the file");
+        let read = file.as_ref().expect("a file the test set");
+        read()
     }
 
     fn adopted(&self) -> Vec<String> {
@@ -472,16 +488,26 @@ fn start_edit(
     states: &[Arc<FakeState>; 3],
     settings: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> EditBench {
-    let provider = Arc::new(provider(ids, states, false));
+    start_on(
+        provider(ids, states, false),
+        ids[0],
+        settings(file_settings(config(root), root.path(), ids, false)),
+    )
+}
+
+/// A start with `settings` on `provider`, which holds A as `a`, with a reader and a table of these
+/// tests.
+fn start_on(provider: FakeProvider, a: InstanceId, settings: RuntimeHostConfig) -> EditBench {
+    let provider = Arc::new(provider);
     let reader = Arc::new(Editor {
         file: Mutex::new(None),
         adopted: Mutex::new(Vec::new()),
     });
-    let table = Arc::new(Applications::new(Arc::clone(&provider), ids[0]));
+    let table = Arc::new(Applications::new(Arc::clone(&provider), a));
     let offered: Arc<dyn InstanceRegistry> = Arc::clone(&table) as Arc<dyn InstanceRegistry>;
     let provider: Arc<dyn ExecutionBackendProvider> = provider;
-    let settings = settings(file_settings(config(root), root.path(), ids, false))
-        .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>);
+    let settings =
+        settings.with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>);
     let host = RuntimeHost::start_with_provider(settings, move |startup| {
         startup.offer_instance_registry(offered);
         Ok(provider)
@@ -567,8 +593,17 @@ fn assert_refused(
     expected: InstanceChangeProblem,
     label: &str,
 ) -> Outcome {
-    let host = &bench.host;
     bench.reader.answer(file);
+    assert_answer_refused(bench, expected, label)
+}
+
+/// [`assert_refused`] of the file `bench`'s reader answers with.
+fn assert_answer_refused(
+    bench: &EditBench,
+    expected: InstanceChangeProblem,
+    label: &str,
+) -> Outcome {
+    let host = &bench.host;
     let before = summary(host);
     let facts = host.runtime_fact_snapshot().expect("the facts").records;
     let (receipt, outcome, request_id) = apply(host, CHANGED, None);
@@ -1053,6 +1088,11 @@ fn b1_4_7_a_close_that_stays_unconfirmed_refuses_the_change_and_fences_the_insta
 /// nothing changed.
 fn assert_takes_the_restart(bench: &EditBench, file: &ChangedFile, keys: &[String]) {
     bench.reader.answer(file.clone());
+    assert_answer_takes_the_restart(bench, keys);
+}
+
+/// [`assert_takes_the_restart`] of the file `bench`'s reader answers with.
+fn assert_answer_takes_the_restart(bench: &EditBench, keys: &[String]) {
     let (checked, outcome, _) = dry_run(&bench.host);
     assert_eq!(checked.state(), RuntimeReceiptState::Denied, "{checked:?}");
     let outcome = outcome.expect("the dry run's refusal");
@@ -1061,9 +1101,8 @@ fn assert_takes_the_restart(bench: &EditBench, file: &ChangedFile, keys: &[Strin
         problem(Some(outcome)),
         InstanceChangeProblem::UnsupportedChange.as_str()
     );
-    let outcome = assert_refused(
+    let outcome = assert_answer_refused(
         bench,
-        file.clone(),
         InstanceChangeProblem::UnsupportedChange,
         &format!("{keys:?}"),
     );

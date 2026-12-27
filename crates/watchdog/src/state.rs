@@ -92,6 +92,10 @@ pub struct WatchdogState {
     pub formal_start_at_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub process_present_since_unix_ms: Option<u64>,
+    /// Since 0.12.196: when the last adb server was ended that the adb gate said it ended and the log
+    /// has a line of; absent until there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adb_server_closed_at_unix_ms: Option<u64>,
     pub starts: Vec<StartRecord>,
 }
 

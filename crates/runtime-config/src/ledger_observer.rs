@@ -117,6 +117,12 @@ pub const SCRUB_PASS_INTERVAL_MS: &str = "ledger_observer.scrub_pass_interval_ms
 /// from the ledger's open to the first, in milliseconds. A due check runs at the end of a pass.
 pub const SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS: &str =
     "ledger_observer.scrub_whole_file_check_interval_ms";
+/// Since 0.12.196: how often at most the background scrub records how far its pass is, in
+/// milliseconds: what the next open of the ledger may read twice.
+pub const SCRUB_PROGRESS_INTERVAL_MS: &str = "ledger_observer.scrub_progress_interval_ms";
+/// Since 0.12.196: after how many days without a round of the background scrub, a pass over every
+/// record and the whole-file check at its end, `ledger_check_overdue` says so, once a day.
+pub const SCRUB_OVERDUE_DAYS: &str = "ledger_observer.scrub_overdue_days";
 /// Since 0.12.193: the time from one background copy of the database's write-ahead log into the
 /// database file to the next, in milliseconds; no commit of the ledger copies it.
 pub const WAL_CHECKPOINT_INTERVAL_MS: &str = "ledger_observer.wal_checkpoint_interval_ms";
@@ -185,6 +191,15 @@ const SCRUB_WHOLE_FILE_CHECK_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
     min: 3_600_000,
     max: 2_592_000_000,
 };
+
+/// Since 0.12.196: the scrub records its progress at most once a minute and at least once a day.
+const SCRUB_PROGRESS_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 60_000,
+    max: 86_400_000,
+};
+
+/// Since 0.12.196: a missing round is said after a day at the earliest and a year at the latest.
+const SCRUB_OVERDUE_DAYS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 365 };
 
 /// Since 0.12.193: the write-ahead log is copied ten times a second at most and once a minute at
 /// least.
@@ -342,6 +357,13 @@ pub struct LedgerObserverFile {
     wal_limit_bytes: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wal_over_limit_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 73 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.196 refuses a file that names one, because the section denies unknown members; a
+    // file that names none keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_progress_interval_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_overdue_days: Option<Value>,
 }
 
 /// The `buffer` member: the capture queue's tiers.
@@ -688,6 +710,23 @@ pub(crate) static ROWS: &[KeyRow] = &[
         "WAL-1227",
         "0.12.193",
     ),
+    // Since 0.12.196: read when the ledger opens, as the scrub's other limits are.
+    row_since(
+        SCRUB_PROGRESS_INTERVAL_MS,
+        SCRUB_PROGRESS_INTERVAL_RANGE,
+        "SCRUB-1227",
+        "0.12.196",
+    ),
+    KeyRow {
+        name: KeyName::Exact(SCRUB_OVERDUE_DAYS),
+        file_path: FilePath::Key,
+        value_type: ValueType::Integer,
+        range: SCRUB_OVERDUE_DAYS_RANGE,
+        default: DefaultSource::File,
+        settable: AT_OPEN,
+        reader: "SCRUB-1227",
+        since: "0.12.196",
+    },
 ];
 
 /// A milliseconds key read when the ledger opens, with the release that added its row.
@@ -776,6 +815,10 @@ pub struct LedgerObserverConfig {
     pub wal_limit_bytes: u64,
     /// Since 0.12.193: how long the log may stay over its limit before it is reported.
     pub wal_over_limit_ms: u64,
+    /// Since 0.12.196: how often at most the scrub records its progress.
+    pub scrub_progress_interval_ms: u64,
+    /// Since 0.12.196: after how many days a missing round of the scrub is said.
+    pub scrub_overdue_days: u64,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -952,6 +995,8 @@ impl LedgerObserverConfig {
             wal_checkpoint_interval_ms: reader.duration(WAL_CHECKPOINT_INTERVAL_MS)?,
             wal_limit_bytes: reader.count(WAL_LIMIT_BYTES)?,
             wal_over_limit_ms: reader.duration(WAL_OVER_LIMIT_MS)?,
+            scrub_progress_interval_ms: reader.duration(SCRUB_PROGRESS_INTERVAL_MS)?,
+            scrub_overdue_days: reader.count(SCRUB_OVERDUE_DAYS)?,
         })
     }
 }

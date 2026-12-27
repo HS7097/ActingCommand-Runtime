@@ -356,6 +356,7 @@ pub(super) fn judged(judgement: RealtimeJudgement) -> RealtimeControlAnswer {
         resumed: None,
         ran_ms: None,
         agent_press: None,
+        run_out: None,
     }
 }
 
@@ -365,6 +366,7 @@ fn stepped() -> RealtimeControlAnswer {
         resumed: Some(Box::new(resumed_once())),
         ran_ms: Some(480),
         agent_press: None,
+        run_out: None,
         ..judged(paused_once())
     }
 }
@@ -379,6 +381,7 @@ fn normal() -> RealtimeControlAnswer {
         resumed: None,
         ran_ms: None,
         agent_press: None,
+        run_out: None,
     }
 }
 

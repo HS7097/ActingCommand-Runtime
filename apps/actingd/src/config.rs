@@ -13,9 +13,8 @@ use actingcommand_contract::{
 };
 use actingcommand_device::{
     AcibCaptureSource, AcibKeySalt, AdbConfig, CaptureBackendChoice, CaptureBackendConfig,
-    CaptureBackendName, DeviceKind, DeviceSerial, DeviceTarget, EnvOverrides, Frame,
-    HandsetApplication, MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice,
-    TouchBackendConfig,
+    CaptureBackendName, DeviceKind, DeviceSerial, DeviceTarget, Frame, HandsetApplication,
+    MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice, TouchBackendConfig,
 };
 use actingcommand_execution_kernel::PreparedContainedTask;
 use actingcommand_policy::{
@@ -25,11 +24,10 @@ use actingcommand_policy::{
 use actingcommand_runtime_config::performance::{monitor, pacing};
 use actingcommand_runtime_host::{
     AddedInstance, CatalogTransitionRequest, DiscoverySpec, ExecutionBackendProvider,
-    ExecutionBackendRegistration, ExecutionBackendRegistry, FixtureInstanceSpec, GovernancePolicy,
-    HandsetEndpoint, InstanceMode, InstanceSpec, PerformanceControlConfig,
-    PerformanceMonitorConfig, PolicyCadence, PolicyInputSnapshot, ProcedureBinding,
-    ProcedureManifest, ProviderAssembly, RecognitionVisionProvider, RuntimeHostConfig,
-    RuntimeHostError, VisionFfiProvider, VisionSpec,
+    ExecutionBackendRegistration, ExecutionBackendRegistry, FixtureInstanceSpec, HandsetEndpoint,
+    InstanceMode, InstanceSpec, PerformanceControlConfig, PerformanceMonitorConfig, PolicyCadence,
+    PolicyInputSnapshot, ProcedureBinding, ProcedureManifest, ProviderAssembly,
+    RecognitionVisionProvider, RuntimeHostConfig, RuntimeHostError, VisionFfiProvider, VisionSpec,
 };
 use actingcommand_vision_ffi::{
     AdapterSource, CudaDeviceSelector, DIRECTML_RUNTIME_PIN, DirectmlAdapterResolution,
@@ -38,8 +36,9 @@ use actingcommand_vision_ffi::{
     VISION_RUNTIME_DIRECTORY, VisionGpuCode, VisionListingCode, VisionModelListing,
     VisionRuntimeSpec, list_vision_models, resolve_directml_adapter,
 };
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::ffi::OsString;
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
@@ -59,8 +58,6 @@ pub(crate) use device_binding::DeviceRefusal;
 #[cfg(test)]
 pub(crate) use device_binding::write_private_file_for_test;
 mod manifest;
-#[cfg(test)]
-pub(crate) use manifest::env_overrides_subsystem;
 mod provider_startup;
 pub(crate) use provider_startup::device_failure_outcome;
 // Test-only: Workflow #382 A-6 (test plan v2.2 §4 #13), the start's configuration refusals.
@@ -188,16 +185,11 @@ const MAX_FIXTURE_FRAMES: usize = 32;
 const MAX_FIXTURE_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FIXTURE_RESIDENT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_FIXTURE_INPUTS: u16 = 32;
-/// Workflow #318 cfg4: the most `governance.allowed_clients` entries a file may name.
-const MAX_GOVERNANCE_ALLOWED_CLIENTS: usize = 32;
 /// Workflow #288: the admission deadline of one digest-named `resource_package` directory.
 const RESOURCE_PACKAGE_DIRECTORY_DEADLINE: Duration = Duration::from_secs(60);
 /// Workflow #360: the vision root's default name under the install root or the configuration
 /// file's directory.
 const DEFAULT_VISION_ROOT: &str = "vision";
-/// The governance identity card `client` of the daemon's own policy driver connection; it is
-/// always allowed, whatever `governance.allowed_clients` names.
-pub(super) const GOVERNANCE_POLICY_DRIVER_CLIENT: &str = "actingd-policy-driver";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -253,35 +245,17 @@ pub(super) struct ActingdConfigFile {
     lab_module_authoring: Option<bool>,
     #[serde(default)]
     lab_module_debugging: Option<bool>,
-    /// Workflow #318 cfg4: the retired shared governance secret. Kept only so a file that
-    /// still names the key, whatever its value, is refused with the precise
-    /// `governance_capability_retired` instead of the generic decode failure.
-    #[serde(
-        default,
-        rename = "governance_capability",
-        deserialize_with = "retired_key_present"
-    )]
-    governance_capability_retired: bool,
-    /// Workflow #318 cfg4: which governance identity cards the daemon accepts.
-    #[serde(default)]
-    governance: Option<GovernanceConfigFile>,
     // Workflow #513 A3 (`actingd-config` revision 46): the section `agent_dispatcher`
     // (`max_attempts`, `max_session_ms`, `max_projection_events`) is retired with the agent
     // dispatcher; a file that still names it is refused as an unknown member.
+    // Workflow #513 (`actingd-config` revision 74): so are the section `governance`
+    // (`allowed_clients`), `allow_env_overrides`, and the two keys only read to refuse them by a
+    // code of their own, `governance_capability` and `vision_provider_manifest`.
     #[serde(default)]
     policy: Option<PolicyConfigFile>,
-    /// Workflow #360: the retired v0.3 provider manifest. Kept only so a file that still
-    /// names the key, whatever its value, is refused with `vision_provider_manifest_retired`;
-    /// the `vision` section replaces it.
+    /// Workflow #360: the vision root and execution provider; absent means no vision.
     // Interface anchor `actingd-config` (contracts/component-interfaces.md): raise its revision
     // in distribution/windows/component-interfaces.json when older writers' files are refused.
-    #[serde(
-        default,
-        rename = "vision_provider_manifest",
-        deserialize_with = "retired_key_present"
-    )]
-    vision_provider_manifest_retired: bool,
-    /// Workflow #360: the vision root and execution provider; absent means no vision.
     #[serde(default)]
     vision: Option<VisionConfigFile>,
     /// Explicit MuMu install root: the highest-priority `MuMuManager.exe` discovery source.
@@ -293,15 +267,10 @@ pub(super) struct ActingdConfigFile {
     #[serde(default)]
     performance: Option<actingcommand_runtime_config::PerformanceFile>,
     /// Workflow #318 (cfg2): daemon-level device tool paths, applied to every device
-    /// instance's backend configuration; absent fields keep today's env / discovery /
+    /// instance's backend configuration; absent fields keep today's discovery /
     /// bundled-tool behaviour.
     #[serde(default)]
     device_paths: Option<DevicePathsConfigFile>,
-    /// Workflow #318 (cfg3): whether the `ACTINGCOMMAND_*` environment fallbacks
-    /// (`EnvOverrides::VARIABLES`) are read at all (default `false`). Off, a set variable is
-    /// ignored and named as `env_override_ignored:<VAR>`, never silently used.
-    #[serde(default)]
-    allow_env_overrides: Option<bool>,
     /// Workflow #373 NAV-6: the installed standard packs (`standard_packs.root`), read at
     /// startup. Workflow #387 D1c: the section's file is `crates/runtime-config`'s, and the key
     /// is reported in `config.parameters.standard_packs`. Workflow #373 NAV-3a (M-373 §4.3):
@@ -621,42 +590,6 @@ impl DevicePathsConfigFile {
         }
         Ok(())
     }
-}
-
-/// `governance { allowed_clients }` (Workflow #318 cfg4): the identity card `client` names
-/// the daemon accepts, each following the card's rule (`1..=64` bytes of `[A-Za-z0-9._-]`),
-/// at most 32, no duplicates. Without the section any well-formed card is accepted.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GovernanceConfigFile {
-    allowed_clients: Vec<String>,
-}
-
-impl GovernanceConfigFile {
-    /// The host policy: the named clients plus the daemon's own policy driver.
-    fn policy(&self) -> Result<GovernancePolicy, Code> {
-        let mut allowed = BTreeSet::new();
-        if self.allowed_clients.len() > MAX_GOVERNANCE_ALLOWED_CLIENTS {
-            return Err(ActingdCode::GovernanceAllowedClientsInvalid.code());
-        }
-        for client in &self.allowed_clients {
-            if actingcommand_contract::validate_governance_client(client).is_err()
-                || !allowed.insert(client.clone())
-            {
-                return Err(ActingdCode::GovernanceAllowedClientsInvalid.code());
-            }
-        }
-        allowed.insert(GOVERNANCE_POLICY_DRIVER_CLIENT.to_owned());
-        Ok(GovernancePolicy {
-            allowed_clients: Some(allowed),
-        })
-    }
-}
-
-/// Present whatever the value: only called by serde when the key is in the file.
-fn retired_key_present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    serde::de::IgnoredAny::deserialize(deserializer)?;
-    Ok(true)
 }
 
 /// Workflow #360: the `vision` section. The vision root holds `ort\` (ONNX Runtime) and
@@ -1301,10 +1234,6 @@ struct InstanceConfig {
     /// registered after discovery applies the same paths as an explicit one.
     #[serde(skip)]
     device_paths: DevicePathsConfigFile,
-    /// The injected environment fallbacks (empty unless `allow_env_overrides`), copied in by
-    /// `assemble` like `device_paths`.
-    #[serde(skip)]
-    env_overrides: EnvOverrides,
     /// Workflow #337: the install root's adb and whether this instance uses it (`adb_path`
     /// absent or naming that file), resolved once by `assemble` like `device_paths`.
     #[serde(skip)]
@@ -1381,9 +1310,6 @@ pub(super) struct RuntimeAssembly {
     /// Workflow #384 D2-S2: per instance alias, the configured `recognition_package` location,
     /// resolved but not opened.
     pub(super) recognition_packages: BTreeMap<String, PathBuf>,
-    /// The `ACTINGCOMMAND_*` variables that are set but ignored because
-    /// `allow_env_overrides` is off, in `EnvOverrides::VARIABLES` order.
-    pub(super) ignored_env_overrides: Vec<&'static str>,
     /// Workflow #337: the install root's adb and the instances that use it, checked by
     /// `ac_adb::require` before any side effect. Internal; never a configuration field.
     pub(super) adb_requirement: ac_adb::AdbRequirement,
@@ -1563,7 +1489,6 @@ struct InstanceAssemblyContext<'a> {
     /// The configuration file's directory, against which a relative package path resolves.
     source_root: &'a Path,
     device_paths: &'a DevicePathsConfigFile,
-    env_overrides: &'a EnvOverrides,
     /// Workflow #337: the install root's adb, resolved once for every entry.
     installed_adb: Option<&'a ac_adb::InstalledAdb>,
 }
@@ -1595,7 +1520,7 @@ struct AssembledInstance {
 /// Workflow #513 B1-0 (the coordinator's shape): the assembly of one `instances[]` entry, the body
 /// of the assembly's loop over the entries, with its checks in the same order and its refusals
 /// the same; the loop gathers what each entry gives in configuration order. `instance` takes the
-/// daemon-level device paths, environment fallbacks and adb, and gives up its packages.
+/// daemon-level device paths and adb, and gives up its packages.
 fn assemble_instance(
     instance: &mut InstanceConfig,
     context: &InstanceAssemblyContext<'_>,
@@ -1608,7 +1533,6 @@ fn assemble_instance(
     // Workflow #479 F-2: an iOS handset reaches no adb, so it uses none.
     let system = device_binding::device_system(instance);
     instance.device_paths = context.device_paths.clone();
-    instance.env_overrides = context.env_overrides.clone();
     let mut uses_installed_adb = false;
     if instance.fixture_backend.is_none() && system != DeviceSystem::Ios {
         instance.adb =
@@ -1831,8 +1755,6 @@ pub(super) struct ConfiguredProvider {
     /// The `vision` section, listed at startup (Workflow #360).
     vision: Option<ConfiguredVision>,
     mumu_root: Option<PathBuf>,
-    /// The injected environment fallbacks for discovery and the vision provider.
-    env_overrides: EnvOverrides,
     /// Workflow #437 MAPP-1: the device groups, which the start's discovery checks for undeclared
     /// sharing and whose groups of several get their daemon line once the registry is built.
     device_groups: DeviceGroups,
@@ -2103,24 +2025,12 @@ impl ActingdConfigFile {
     /// Assembles the configuration; a refusal whose check gives values notes its outcome in
     /// `refused` (Workflow #378 A6a).
     fn assemble_noting(self, refused: &mut Option<Outcome>) -> Result<RuntimeAssembly, Code> {
-        if self.governance_capability_retired {
-            return Err(ActingdCode::GovernanceCapabilityRetired.code());
-        }
-        if self.vision_provider_manifest_retired {
-            return Err(ActingdCode::VisionProviderManifestRetired.code());
-        }
         if self.schema_version != CONFIG_SCHEMA_VERSION
             || self.state_root.as_os_str().is_empty()
             || !(16..=1024).contains(&self.secret_fingerprint_salt.len())
         {
             return Err(ActingdCode::ConfigInvalid.code());
         }
-        let governance_policy = self
-            .governance
-            .as_ref()
-            .map(GovernanceConfigFile::policy)
-            .transpose()?
-            .unwrap_or_default();
         let bind_host = self
             .bind_host
             .parse::<IpAddr>()
@@ -2157,10 +2067,6 @@ impl ActingdConfigFile {
         }
         let device_paths = self.device_paths.unwrap_or_default();
         device_paths.validate()?;
-        let (env_overrides, ignored_env_overrides) =
-            env_overrides(self.allow_env_overrides.unwrap_or(false), |name| {
-                std::env::var_os(name)
-            });
         // Workflow #337: resolved once; every device instance carries the result. Workflow #421
         // INST-1: check-config's `--install-root` names the install root instead.
         let installed_adb = match &self.install_root_override {
@@ -2201,7 +2107,6 @@ impl ActingdConfigFile {
         let instance_context = InstanceAssemblyContext {
             source_root: &self.source_root,
             device_paths: &device_paths,
-            env_overrides: &env_overrides,
             installed_adb: installed_adb.as_ref(),
         };
         for instance in &mut instances {
@@ -2314,13 +2219,8 @@ impl ActingdConfigFile {
             .transpose()?;
         // Workflow #437 MAPP-1: derived from the entries, never stored.
         let device_groups = DeviceGroups::new(group_entries);
-        let provider = ConfiguredProvider::new(
-            instances,
-            self.mumu_root,
-            vision,
-            env_overrides,
-            device_groups.clone(),
-        );
+        let provider =
+            ConfiguredProvider::new(instances, self.mumu_root, vision, device_groups.clone());
         let policy = self
             .policy
             .map(|policy| policy.assemble(&self.source_root))
@@ -2342,8 +2242,7 @@ impl ActingdConfigFile {
                     bind_host,
                     self.bind_port.unwrap_or_default(),
                 ))
-                .with_policy_cadence(policy_cadence.clone())
-                .with_governance_policy(governance_policy);
+                .with_policy_cadence(policy_cadence.clone());
         let instances_startup_package_count = startup_packages.len();
         // Workflow #501 S2 fix round 2: a file that names `external_runners`, even `{}`, has the
         // subsystem row of it.
@@ -2500,9 +2399,6 @@ impl ActingdConfigFile {
             secret_fingerprint_salt_bytes: self.secret_fingerprint_salt.len(),
             mumu_root: provider.mumu_root(),
             device_paths: device_paths.entries(),
-            allow_env_overrides: self.allow_env_overrides,
-            ignored_env_overrides: &ignored_env_overrides,
-            governance_allowed_clients_explicit: self.governance.is_some(),
             policy_configured: policy.is_some(),
             catalog_transition: policy
                 .as_ref()
@@ -2673,7 +2569,6 @@ impl ActingdConfigFile {
             config_selection,
             resource_packages,
             recognition_packages,
-            ignored_env_overrides,
             adb_requirement,
             unbound_handsets,
             unused_device_bindings,
@@ -2743,11 +2638,10 @@ impl ActingdConfigFile {
     /// Workflow #453 S10: what `actingd discover` reads of the file, each member by the rule
     /// `assemble` applies to it, without assembling: no other file is read and nothing under the
     /// state root (the private binding file of a handset included). The configured `mumu_root`
-    /// (`mumu_root_invalid` when it is empty or not absolute), the injected
-    /// `ACTINGCOMMAND_NEMU_FOLDER` (only under `allow_env_overrides`, as `assemble` injects it),
-    /// and the binding key of every entry a start binds by discovery (neither a fixture nor a
-    /// handset; `device_config_invalid` and `instance_binding_key_invalid` as `assemble` refuses),
-    /// with its alias and instance id, in file order.
+    /// (`mumu_root_invalid` when it is empty or not absolute), and the binding key of every entry a
+    /// start binds by discovery (neither a fixture nor a handset; `device_config_invalid` and
+    /// `instance_binding_key_invalid` as `assemble` refuses), with its alias and instance id, in
+    /// file order.
     pub(super) fn discovery_inputs(&self) -> Result<DiscoveryInputs, Code> {
         if self
             .mumu_root
@@ -2756,10 +2650,6 @@ impl ActingdConfigFile {
         {
             return Err(ActingdCode::MumuRootInvalid.code());
         }
-        let (env_overrides, _ignored) =
-            env_overrides(self.allow_env_overrides.unwrap_or(false), |name| {
-                std::env::var_os(name)
-            });
         let mut bindings = Vec::new();
         for instance in &self.instances {
             if instance.fixture_backend.is_some()
@@ -2779,7 +2669,6 @@ impl ActingdConfigFile {
         }
         Ok(DiscoveryInputs {
             mumu_root: self.mumu_root.clone(),
-            env_nemu_folder: env_overrides.nemu_folder,
             bindings,
         })
     }
@@ -2807,8 +2696,6 @@ impl ActingdConfigFile {
 pub(super) struct DiscoveryInputs {
     /// The configured `mumu_root`, absolute.
     pub(super) mumu_root: Option<PathBuf>,
-    /// The injected `ACTINGCOMMAND_NEMU_FOLDER`; `None` unless `allow_env_overrides`.
-    pub(super) env_nemu_folder: Option<PathBuf>,
     /// Each discovery-bound entry, in file order.
     pub(super) bindings: Vec<DiscoveryBinding>,
 }
@@ -2819,16 +2706,6 @@ pub(super) struct DiscoveryBinding {
     pub(super) instance_id: InstanceId,
     pub(super) alias: String,
     pub(super) key: InstanceBindingKey,
-}
-
-/// The warnings the set but ignored `ACTINGCOMMAND_*` variables produce (Workflow #318 cfg3):
-/// one `env_override_ignored` with the variable's name as `variable` per variable (Workflow #378
-/// D6).
-pub(super) fn env_override_warnings(ignored: &[&str]) -> Vec<Outcome> {
-    ignored
-        .iter()
-        .map(|variable| Outcome::new(ActingdCode::EnvOverrideIgnored).variable(*variable))
-        .collect()
 }
 
 /// Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): the start's
@@ -2847,24 +2724,6 @@ pub(super) fn binding_mismatch_warnings(mismatched: &[String]) -> Vec<Outcome> {
                 )
         })
         .collect()
-}
-
-/// Workflow #318 (cfg3): the environment fallbacks `assemble` injects. Allowed, every
-/// `EnvOverrides::VARIABLES` entry is read through `lookup`; otherwise nothing is injected
-/// and every variable that is set is returned as ignored, so it is reported, not dropped.
-pub(super) fn env_overrides(
-    allowed: bool,
-    lookup: impl Fn(&str) -> Option<OsString>,
-) -> (EnvOverrides, Vec<&'static str>) {
-    if allowed {
-        (EnvOverrides::from_lookup(lookup), Vec::new())
-    } else {
-        let ignored = EnvOverrides::VARIABLES
-            .into_iter()
-            .filter(|name| lookup(name).is_some())
-            .collect();
-        (EnvOverrides::default(), ignored)
-    }
 }
 
 struct PolicyAssembly {
@@ -3439,9 +3298,7 @@ impl InstanceConfig {
             },
         };
         let mut maatouch = MaaTouchConfig::default();
-        // The injected `ACTINGCOMMAND_MINITOUCH_PATH` (only under `allow_env_overrides`)
-        // replaces the bundled path; every configured path below keeps precedence over it.
-        let mut minitouch = MinitouchConfig::from_env_overrides(&self.env_overrides);
+        let mut minitouch = MinitouchConfig::default();
         // Daemon-level `device_paths` first; the per-instance path keeps precedence.
         if let Some(path) = &self.device_paths.maatouch_path {
             maatouch.local_path = path.clone();
@@ -3471,11 +3328,9 @@ impl InstanceConfig {
             maatouch.tap_hold = hold;
             minitouch.tap_hold = hold;
         }
-        // The injected environment fallbacks (empty unless `allow_env_overrides`) apply only
-        // where a daemon-level path below is absent; otherwise discovery applies.
+        // Where a daemon-level path below is absent, discovery applies.
         let mut capture = CaptureBackendConfig::new(adb.clone(), target.clone())
-            .with_requested(capture_requested)
-            .with_env_overrides(&self.env_overrides);
+            .with_requested(capture_requested);
         if let Some(path) = &self.device_paths.droidcast_apk {
             capture.droidcast.local_apk = Some(path.clone());
         }
@@ -3642,7 +3497,6 @@ impl ConfiguredProvider {
         instances: Vec<ConfiguredInstance>,
         mumu_root: Option<PathBuf>,
         vision: Option<ConfiguredVision>,
-        env_overrides: EnvOverrides,
         device_groups: DeviceGroups,
     ) -> Self {
         let mut specs = Vec::new();
@@ -3658,7 +3512,6 @@ impl ConfiguredProvider {
             deferred,
             vision,
             mumu_root,
-            env_overrides,
             device_groups,
         }
     }
@@ -3722,17 +3575,10 @@ impl ConfiguredProvider {
         self.mumu_root.as_deref()
     }
 
-    /// The injected `ACTINGCOMMAND_NEMU_FOLDER` value (`None` unless `allow_env_overrides`),
-    /// the resolver's environment rung (`check-config` reporting, discovery).
-    pub(super) fn env_nemu_folder(&self) -> Option<&Path> {
-        self.env_overrides.nemu_folder.as_deref()
-    }
-
-    /// The discovery surface startup and `check-config` register: the configured
-    /// `mumu_root` plus the injected environment rung.
+    /// The discovery surface startup and `check-config` register, from the configured
+    /// `mumu_root`.
     fn discovery_spec(&self) -> DiscoverySpec {
         DiscoverySpec::new(self.mumu_root.clone())
-            .with_env_nemu_folder(self.env_overrides.nemu_folder.clone())
     }
 
     fn instance_count(&self) -> usize {
@@ -5172,6 +5018,70 @@ mod tests {
             "agent_dispatcher.max_session_ms",
             "agent_dispatcher.max_projection_events",
         ] {
+            assert!(
+                actingcommand_runtime_config::find_row(key).is_none(),
+                "{key} has no key table row"
+            );
+        }
+    }
+
+    // Workflow #513 (`actingd-config` revision 74): the section `governance`, `allow_env_overrides`
+    // and the two keys that were read only to refuse them, `governance_capability` and
+    // `vision_provider_manifest`, are retired with no compatibility path. A configuration that still
+    // names one, at a value it once accepted or not, is refused as an unknown member when it is
+    // loaded, by a start and by check-config alike; the same configuration without them loads, and
+    // the key table has no row for the two that had one.
+    #[test]
+    fn retire1_a_configuration_naming_a_retired_member_is_refused_as_unknown() {
+        let root = TempDir::new().expect("tempdir");
+        let path = root.path().join("actingd.config.json");
+        let base = json!({
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "state_root": "state",
+            "bind_host": "127.0.0.1",
+            "secret_fingerprint_salt": "0123456789abcdef",
+            "instances": []
+        });
+        let purposes = [
+            actingcommand_contract::InstallConfigPurpose::Running,
+            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
+        ];
+        fs::write(
+            &path,
+            serde_json::to_vec(&base).expect("configuration JSON"),
+        )
+        .expect("write the configuration");
+        for purpose in purposes {
+            assert!(
+                load_for(&path, purpose).is_ok(),
+                "{purpose:?}: the configuration without the retired members loads"
+            );
+        }
+        for (member, value) in [
+            ("governance", json!({"allowed_clients": []})),
+            ("governance", json!({"allowed_clients": ["console"]})),
+            ("allow_env_overrides", json!(false)),
+            ("allow_env_overrides", json!(true)),
+            ("governance_capability", json!("0123456789abcdef")),
+            ("vision_provider_manifest", json!("provider.json")),
+            ("vision_provider_manifest", json!(null)),
+        ] {
+            let mut named = base.clone();
+            named[member] = value.clone();
+            fs::write(
+                &path,
+                serde_json::to_vec(&named).expect("configuration JSON"),
+            )
+            .expect("write the configuration");
+            for purpose in purposes {
+                assert_eq!(
+                    load_for(&path, purpose).err(),
+                    Some(SharedCode::ConfigDecodeFailed.code()),
+                    "{purpose:?}: {member} {value}"
+                );
+            }
+        }
+        for key in ["governance.allowed_clients", "allow_env_overrides"] {
             assert!(
                 actingcommand_runtime_config::find_row(key).is_none(),
                 "{key} has no key table row"

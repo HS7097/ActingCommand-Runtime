@@ -813,7 +813,11 @@ judges against.
   the close, the rest put back, the start, its checks and the release); and an `op resume` that
   stops again answers the same members. Fix round 2: never `undo` there: with a kept copy gone it
   would leave the path without a file, with an actingd running it would move files under it. Clear
-  the cause first (put the kept copy back, let the actingd end), then `op resume`. A failed
+  the cause first (put the kept copy back, let the actingd end), then `op resume`. Since 0.12.196 a
+  replaced file another hand put back already (`.prev-<ms>` copied over the live file, as a person
+  does whose Runtime does not come up) is the put-back, its swap recorded `by_hand`: the return, the
+  command's own or `op resume`'s, goes on to the start on that file, and ends as above (before,
+  `swap_not_reversed` at every `op resume`, no Runtime running). A failed
   post-start check after a start that came ready returns nothing by itself (`post_check_failed`,
   the hold kept), as before. The `install_refusal` word `config_rolled_back` is new; no key or
   location is.
@@ -1316,7 +1320,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     (a connection dropped before its receipt included) stays for `op resume`, which keeps what the
     first run recorded and adds its own run to `resumed`: a refusal recorded, the refused apply's
     end above (`unsupported_change` then names `instance add` again in `next`); none answering,
-    the stopped rule, then done unchecked (its answer's `post_check` is the step's record, with no
+    the stopped rule, then, while the live file is the new one ("The base, looked at again"), done
+    unchecked (its answer's `post_check` is the step's record, with no
     `verified`, and `next` names `up`, then `undo` should the Runtime not come up); the new file
     in use, checked; the old one, applied again. `undo` is refused `change_applied` once the apply
     was sent (answered or not, the operation ended or not) while a Runtime answers; it puts the
@@ -1414,8 +1419,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     before the pause is asked, so `release-hold instance.removing` hands it back as the module's
     own), then the apply sent;
     with no Runtime, a recorded refusal puts the file back (the pause kept, `release-hold` named),
-    else the step is done unchecked (`next` names `up`). `undo` before the apply is sent puts the
-    file back, then hands the pause back, then records the pause step undone; with no Runtime to
+    else, while the live file is the new one, the step is done unchecked (`next` names `up`).
+    `undo` before the apply is sent puts the file back, then hands the pause back, then records the pause step undone; with no Runtime to
     take the hand-back the pause step stays as it was, the answer says the hold stays (`hold`
     `kept: true`, `next` its `release-hold`), and `release-hold instance.removing` once a Runtime
     runs hands it back. It is refused `change_applied` once the apply was sent, answered or not,
@@ -1438,7 +1443,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     instance quiet (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
-    held), `apply`; the answer's `changed` is the journal's input. **The instructions** compared
+    held), `apply`; the answer's `changed` is the journal's input. A handset's entry takes this path too
+    (since 0.12.196) while its `device`, its two backends and its row of the private binding file are as
+    they were: every member taken so may change but its `application_id`, which takes the restart; the
+    handset alone is held, no other member of its device. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that
     S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
     instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is
@@ -1448,7 +1456,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
     and in place and the command's own hold kept (`next` its `release-hold`), as after a restart. The
     file's value of such a key is in use then: nothing is left to do unless the instruction is wanted
-    again (`config set` of the key).
+    again. Since 0.12.196 the answer has the way back to it beside `next`, never in it, since it is no
+    step of the change: `optional_revert` `{config_set, note}`, `config_set` one `config set` of the
+    dropped keys with the values the instructions had, `note` saying that it is optional and sets
+    those old values over the file's. With no hold to release there is no `next`.
     **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
     refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
     `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an
@@ -1473,6 +1484,35 @@ restore` ([lab-operations.json](lab-operations.json)).
     `undo` puts the file back before the apply is sent, or once no Runtime runs; while the Runtime
     runs on the new file, or the apply was sent, it is `change_applied`, `next` naming `op resume` of
     an unfinished operation and `config restore` of the kept file of an ended one.
+  - **The base, looked at again** (Workflow #513 hot slice 1, since 0.12.196), of `instance add` on
+    every path, `instance remove` and a change of one entry without a restart, in the command's own run
+    and in `op resume`. Until the configuration is swapped in, the live file is looked at before each
+    close, stage and swap: one that is no longer the file the candidate was composed from ends the
+    operation `config_base_changed` (`path` the live file), so that another hand's change is never
+    swapped over. That file stays as it is; a handset's binding file swapped in already is put back;
+    the operation's own pauses are handed back (after a close, with no Runtime running, they stay,
+    `next` naming `start` and `release_hold`; a close begun and not recorded done, the Runtime still
+    answering, hands them back and names `start`, since that Runtime may go down yet; the watchdog
+    starts none after a formal close, so `up` is a person's to run); nothing is unfinished:
+    `instance add` and `instance remove` run again compose from the file as it is now, and the file of a `config replace` is to be
+    made anew from it. A live file that cannot be read says nothing: the operation stays, for `op
+    resume`.
+    **A file put back by hand.** When the Runtime refuses the apply of one of these three and another
+    hand put the file from before back already (`.prev-<ms>` copied over the live file; a first binding
+    file taken away), that is the put-back: the operation ends with the refusal and nothing unfinished
+    (before, `swap_not_reversed` at every `op resume`), the swap recorded `by_hand`. The candidate went
+    with the file it replaced, so no restart follows even for `unsupported_change`; `next` then names
+    the command again (`instance_add`, `instance_remove`, `config_replace` of the file given).
+    **With no Runtime running**, `op resume` of one of these three whose apply got no answer reads the
+    live files before it says done: the next start reads what is there. Another hand's configuration
+    in place of the operation's, the one from before put back included, ends it `config_base_changed`
+    (`path` the live file; for a handset whose binding file alone was changed, `bindings_changed`
+    naming that one), nothing unfinished. That file stays; a handset's other file is put back as after
+    a refused apply; a file neither the operation's nor the one from before is named by a related
+    `swap_not_reversed` (`files`). The pause a removal or a change set on its instance waits for the
+    next start, which restores it: `hold` says so (`reason`, `kept: true`), and `next` names `start`,
+    then `release_hold`. Before, it answered done whatever file was there, and said nothing of that
+    pause.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -2679,11 +2719,41 @@ The rescue face:
     application the file has, in its order, `runners` each `{runner, kind}` it may use, `[]` for none.
     `last_run` is a run of the runner's kind on its own application; of a runner attached to none, on
     any.
+- **Knowing a program by its folder** (External runners L2, since 0.12.196;
+  [external-runner-declaration.md](external-runner-declaration.md), "The second version"). One row,
+  `writes` false, `runtime` `optional`: `external-runner inspect <folder> [--instance <alias>]
+  [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--config <file>]` says which
+  program is in a folder before anything is registered. It runs nothing.
+  - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it
+    every `external-runner.json` in a folder of the folder `runner-hosts` beside the program's own
+    (`<around>\runner-hosts\<any name>\external-runner.json` for `<around>\<program>`, once links are
+    resolved). `declarations` lists each one looked at, `{path, source, id, state, missing?, cause?}`:
+    `source` `given` or `beside_program`; `state` `recognised`, `file_missing` (`missing` the file of its
+    `detect` that is not there), `no_detect` (one of the first version, which does not say how to know
+    its program) or `unread` (`cause`). `searched` lists the folders looked through.
+  - **Nothing is guessed.** No declaration that knows the program is `runner_not_recognised` (`path`,
+    `count` how many were looked at, `json_pointer` for one that was named); more than one
+    `runner_kind_ambiguous` (`path`, `count`): name the one meant. One that does not read refuses
+    nothing by itself and is linked to such a refusal.
+  - **`in_use`** `{path, external_runner, alias}`, beside a refusal too: the folder is a copy that runner
+    has already, for that application (`null` for a runner attached to none); another application takes
+    a copy in another folder. `null` when it is nobody's.
+  - **What is found**: `kind`, `label`, `declaration` `{path, source}`, `version` `{min, max, file,
+    version, read, in_range, cause?}` (`null` for a declaration without `versions`; `in_range` `null` when
+    it cannot be told, `false` shown and never refused), `adb_server` as the declaration writes it, and
+    `folders`, the declaration's others, `{name, from, optional, path}`, `path` `null` for one the caller
+    has not given.
+  - **`registration`**: what `external-runner add --plan` of the same words answers of the entry, `null`
+    when none can be composed. With `--instance` its `entry_sha256` is what the `add`'s `--expect` takes.
+    **`add_refused`** is the outcome that `add` would be refused with over the entry, or `null`; the
+    root's Runtime and check-config judge only the `add`. Without `--instance` a `null` does not say
+    that an `add` would pass: which application has a runner of the kind already, and whether another
+    runner has a folder the arguments name, is judged only with the application. Ask again with it.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
   `irreversible`, `runtime` `optional`: `external-runner add --instance <alias> --home <absolute path>
-  --declaration <file> --dir <name>=<absolute path>... [--kind <kind>] [--id <id>]`, `external-runner
+  [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--id <id>]`, `external-runner
   update <runner> [--instance <alias>] [--home <absolute path>] [--declaration <file> --dir ...]` and
   `external-runner remove <runner>`. Each makes one change of `external_runners` in
   the live file, every other value and the members' order as they were. Nothing is downloaded.
@@ -2701,7 +2771,9 @@ The rescue face:
       declaration goes on naming its folders by `--dir`. A `--home` the program does not lie in and no
       argument names is `runner_home_unrelated` (`path`, `external_runner`); so is one the program
       lies in that no argument names while one names another folder (`json_pointer` that argument): the
-      program registered is a host of its own then, and what it loads is in the other folder.
+      program registered is a host of its own then, and what it loads is in the other folder. An `update`
+      without a declaration that leaves an attached runner its folder and its arguments is not asked it
+      again.
     - **One copy, one application.** An entry that would be a copy another runner has already is
       `runner_home_in_use`: `path` the folder in use, `external_runner` that runner, `alias` the
       application it is attached to (left out for one attached to none). Folders are compared as a
@@ -2736,6 +2808,18 @@ The rescue face:
       `external_runner_remove` names the removal of each.
     - Changing where a runner belongs needs no restart, whatever the application's device is: only
       `external_runners` changes, never the application's own entry.
+  - **From the program's folder alone** (External runners L2, since 0.12.196). Without `--declaration` an
+    `add` takes the one declaration that knows the program in `--home`, looked for and refused as
+    `external-runner inspect` does; an `update` looks for none, and without one keeps the entry's files as
+    before. A declaration of the second version says which folder is the program's own, so a `--home` that
+    is not is `runner_not_recognised`, one that is the declaration's own, in it or around it
+    `runner_home_of_host`, and two applications are never given one engine by two wrong folders; one of
+    the first version still needs its `--dir`. An `update` from one of the second needs neither: the
+    folder the runner has is taken. Their answers have `declaration`, `version`, `adb_server` and
+    `folders` too, and no digest is written for the program's own files but `program`. So an `update
+    --home` without the declaration cannot tell whether the folder is that program's: of a file without
+    a digest it asks only that one is at its place there. Give the declaration with it, which knows the
+    program by its `detect`.
   - **The entry.** `add` composes it from the declaration and its folders and registers it by `--id`,
     where one that is registered already is `runner_exists`, or without it by its kind, or by
     `<kind>_<n>` with the first free number from 2 on, which the answer's `runner` says. `update`
@@ -3106,7 +3190,10 @@ gesture's at most its length and a margin), so the old image ends by itself. Onl
 on the list; every other image, `adb.exe` above all, is judged as before, and the plan document and
 its id do not change. Since 0.12.194 the adb guard `actingcommand-adb-guard.exe`
 ([linear-steps.md](linear-steps.md), "The adb guard") is on the list too: an external program starts
-one per adb command, and the process tree of its step, which has a limit, holds each.
+one per adb command, and the process tree of its step, which has a limit, holds each. Since 0.12.196
+the adb gate `actingcommand-adb-gate.exe` ([runtime-config.md](runtime-config.md), "The adb gate") is
+on it as well: it runs on, through the Runtime's stop too, until the gate of the new build, which the
+Runtime or the watchdog's next tick starts, takes its place.
 
 ### The rollback gate
 
@@ -3217,7 +3304,7 @@ A failed gate leaves a forward fix only.
 | `blocked_window` | retired: never evaluated. Decision 75 of 10-27 has no allowed or blocked deploy time span (the hold records and hands back the deferred work instead); `install.guard.blocked_windows` is retired in `actingd-config` revision 18 (accepted when it is a list, no effect, the caveat `config_key_retired`), and the Mon/Thu restart is no longer data in it | `install.guard.blocked_windows` (retired) | — |
 | `foreign_pauses` | no global pause; no unnamed pause of another party on an affected instance; neither is passed by an acknowledgment (a pause is allowed only when `--known-pause` names it) | — | stop, hot place |
 | `ladder_holding` | no affected instance in a ladder busy hold | — | hot place |
-| `adb` | each configured instance with a known port answers `shell echo ok` through an adb server already running from `<root>\tools\platform-tools\` (a probe that does not answer is tried once more; one still running at its deadline is left running and not tried again); no server is `not_evaluated`; Tools never starts, connects or kills one. Since 0.12.195 the server is the one on the configuration's `adb_gate.server_port` ([runtime-config.md](runtime-config.md), "The `adb_gate` section"), which every probe asks: on 5037, the default, it is there while an `adb.exe` of that folder runs, as before; on another port, only when the process that listens on it is one (else `server` `not_running` with `port`) | `install.guard.adb_timeout_ms` | stop, start, hot place |
+| `adb` | each configured instance with a known port answers `shell echo ok` through an adb server already running from `<root>\tools\platform-tools\` (a probe that does not answer is tried once more; one still running at its deadline is left running and not tried again); no server is `not_evaluated`; Tools never starts, connects or kills one. Since 0.12.195 the server is the one on the configuration's `adb_gate.server_port` ([runtime-config.md](runtime-config.md), "The `adb_gate` section"), which every probe asks: on 5037, the default, it is there while an `adb.exe` of that folder runs, as before; on another port, only when the one process a connection to it on 127.0.0.1 reaches is one, whatever listens on that number at another address (else `server` `not_running` with `port` and, where a process has it, `listener`: its `pid` and `program`, the latter absent when the system does not say it) | `install.guard.adb_timeout_ms` | stop, start, hot place |
 
 The person's notice before a change (D0) is no guard; every plan prints the facts it needs.
 
@@ -3491,7 +3578,7 @@ table says, and its postconditions are unchanged.
 | `create_state_root` | Workflow #453 S4 (`new`): the state root's folder is there | create it | the folder → `<folder>.rolledback-<ms2>` when the operation made it |
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
-| `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, done unchecked; the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
+| `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
 
 Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
@@ -3499,7 +3586,10 @@ is absolute (the private binding file of `instance add --handset` and `instance 
 the root) names that path as it is; a relative one is below the root, as before. Workflow #513
 B1-H2 (since 0.12.134): the `apply_change` of an Android handset added without a restart names
 the binding file's swap too (`bindings_swap`, before the configuration's), which a refused apply
-puts back after the configuration's ("An Android handset without a restart").
+puts back after the configuration's ("An Android handset without a restart"). Workflow #513 hot slice
+1 (since 0.12.196): a `close`, `stage_file` or `swap_file` of `instance add`, `instance remove` or a
+change of one entry runs, resumed or not, only while the live configuration is the one its candidate
+was composed from ("The base, looked at again").
 
 `<ms2>` is the undo's own Unix milliseconds. Crash points: before the first swap the live tree is
 untouched (resume restages, undo abandons the parts); between swaps every file is old or new,
@@ -3904,6 +3994,13 @@ the fragment registers, names the command.
   the existing `files` (each file of the two swaps as it is now, its `.prev-<ms>` and its part)
   beside the `swap_not_reversed` link of each such file, and the existing `next` with `undo`; no
   code or key is new.
+- **Workflow #513 hot slice 1** (since 0.12.196; "The base, looked at again"): the existing
+  `config_base_changed` (`path`) also ends an operation of `instance add`, `instance remove` or a
+  change of one entry before its swap, `op resume`'s run too, and, like the existing
+  `bindings_changed` (`path`), an `op resume` that finds no Runtime and another hand's file in place
+  of the operation's; `next` has the form `instance_remove`, and the answer of a change that dropped
+  an instruction the member `optional_revert` (`config_set`, `note`) beside `next`; no code, location
+  or key is new.
 - **#503 INST-DISK** (since 0.12.132; "The state disk before a restart"): `install_refusal`
   `state_disk_low` (`path`, `free_bytes`, `limit_bytes`) and `state_disk_unreadable` (`path`,
   `limit_bytes`, the read's failure as the cause), of `install_update_plan`,
@@ -3970,6 +4067,12 @@ the fragment registers, names the command.
   `runner_home_left_named` (`path`, `external_runner`, `json_pointer`), each before anything is written;
   the existing `instance_invalid` of `add`, `update` and `instance remove`, and `interface_edge` with
   the edge `runtime_reads_attachment` of `actingd-config`; no code, location or key is new.
+- **External runners L2** (since 0.12.196; "Knowing a program by its folder"): the location
+  `install_external_runner_inspect`; `install_refusal` `runner_not_recognised` (`path`, `count`,
+  `json_pointer`) and `runner_kind_ambiguous` (`path`, `count`), of `external-runner inspect` and `add`,
+  the first of `update` too, and `runner_home_of_host` (`path`, `json_pointer`) of `add` and `update`,
+  which an `inspect` shows as `add_refused`; a version's file that is too large is the existing
+  `mcp_file_too_large` (`path`, `limit_bytes`) as the `cause` of `version`; no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

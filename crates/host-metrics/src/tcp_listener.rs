@@ -6,10 +6,16 @@
 //! device crate until 0.12.195), and the deploy check the one on the configured port
 //! (`contracts/install-cli.md`, "Guards").
 //!
+//! A port alone does not say who a client reaches: another program may listen on the same number at
+//! another of this machine's addresses. [`loopback_listener`] therefore tells who listens where a
+//! connection to 127.0.0.1 arrives, as adb's clients connect; the adb gate and, once the adb server
+//! is on a port of its own, the deploy check and the Runtime go by it.
+//!
 //! And which process holds the client's end of a connection within this machine, by the system's
 //! table of connections: the adb gate tells by it who asks (`contracts/runtime-config.md`, "The adb
 //! gate").
 
+use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// The words of one row of the system's table: how many there are, and which hold the port and the
@@ -39,6 +45,12 @@ const IPV6_ROW: TableRow = TableRow {
     owner: 13,
 };
 
+/// Where a row of either table holds its local address: one word of IPv4, four of IPv6.
+#[cfg_attr(not(windows), allow(dead_code))]
+const IPV4_ADDRESS: usize = 1;
+#[cfg_attr(not(windows), allow(dead_code))]
+const IPV6_ADDRESS: usize = 0;
+
 /// The port a word of the table holds, in network byte order in its low half.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn table_port(word: u32) -> u16 {
@@ -55,6 +67,69 @@ fn owner_of_port(table: &[u32], row: TableRow, port: u16) -> Option<u32> {
         .take(usize::try_from(*count).unwrap_or(usize::MAX))
         .find(|words| table_port(words[row.port]) == port)
         .map(|words| words[row.owner])
+}
+
+/// The owners of the rows of `table` whose local port is `port` and whose local address is
+/// `address`, which stands in a row from the word `at` on.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn owners_at(table: &[u32], row: TableRow, port: u16, at: usize, address: &[u32]) -> BTreeSet<u32> {
+    let Some((count, rows)) = table.split_first() else {
+        return BTreeSet::new();
+    };
+    rows.chunks_exact(row.words)
+        .take(usize::try_from(*count).unwrap_or(usize::MAX))
+        .filter(|words| table_port(words[row.port]) == port && words[at..].starts_with(address))
+        .map(|words| words[row.owner])
+        .collect()
+}
+
+/// Who listens where a connection to one port of 127.0.0.1 arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopbackListener {
+    /// No process does.
+    Nobody,
+    /// The process of this id, and no other.
+    Process(u32),
+    /// More than one process shares the place, so nobody can say which one a client reaches.
+    Several,
+}
+
+/// The listener `ipv4` and, where that names none, `ipv6` give for `port`: a socket bound to
+/// 127.0.0.1 itself goes before one bound to every address, and one bound to another address of the
+/// machine is none.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn at_loopback(
+    ipv4: &[u32],
+    ipv6: impl FnOnce() -> Result<Vec<u32>, u32>,
+    port: u16,
+) -> Result<LoopbackListener, u32> {
+    let told = |owners: &BTreeSet<u32>| match (owners.len(), owners.first()) {
+        (1, Some(owner)) => Some(LoopbackListener::Process(*owner)),
+        (0, _) => None,
+        _ => Some(LoopbackListener::Several),
+    };
+    let loopback = u32::from_ne_bytes(Ipv4Addr::LOCALHOST.octets());
+    for address in [loopback, 0] {
+        if let Some(listener) = told(&owners_at(ipv4, IPV4_ROW, port, IPV4_ADDRESS, &[address])) {
+            return Ok(listener);
+        }
+    }
+    let every_address = owners_at(&ipv6()?, IPV6_ROW, port, IPV6_ADDRESS, &[0; 4]);
+    Ok(told(&every_address).unwrap_or(LoopbackListener::Nobody))
+}
+
+/// Since 0.12.196: who listens where a connection to 127.0.0.1:`port` arrives now; nobody on an
+/// operating system other than Windows. The error is the system's number.
+pub fn loopback_listener(port: u16) -> Result<LoopbackListener, u32> {
+    #[cfg(windows)]
+    {
+        at_loopback(&os::listeners(os::IPV4)?, || os::listeners(os::IPV6), port)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = port;
+        Ok(LoopbackListener::Nobody)
+    }
 }
 
 /// The owner of the row of `table`, the system's IPv4 connections, that goes from `client` to
@@ -77,8 +152,9 @@ fn owner_of_connection(table: &[u32], client: SocketAddrV4, server: SocketAddrV4
         .filter(|owner| *owner != 0)
 }
 
-/// The id of the process that listens on `port` of this machine now; `None` when none does, and on
-/// an operating system other than Windows. The error is the system's number.
+/// The id of the process that listens on `port` of this machine now, at whatever address, the first
+/// the system names; `None` when none does, and on an operating system other than Windows. The error
+/// is the system's number. Whom a client on this machine reaches is [`loopback_listener`]'s.
 pub fn listening_process(port: u16) -> Result<Option<u32>, u32> {
     #[cfg(windows)]
     {
@@ -175,7 +251,11 @@ mod os {
 
 #[cfg(test)]
 mod tests {
-    use super::{IPV4_ROW, IPV6_ROW, TableRow, owner_of_port};
+    use super::{
+        IPV4_ADDRESS, IPV4_ROW, IPV6_ADDRESS, IPV6_ROW, LoopbackListener, TableRow, at_loopback,
+        owner_of_port,
+    };
+    use std::net::Ipv4Addr;
 
     /// `port` as the system's table writes it.
     fn table_port(port: u16) -> u32 {
@@ -207,5 +287,77 @@ mod tests {
             assert_eq!(owner_of_port(&listeners, row, 0), None);
         }
         assert_eq!(owner_of_port(&[], IPV4_ROW, 5037), None);
+    }
+
+    /// One listener of the port 5037, of the process `owner`, at an address of IPv4.
+    fn ipv4_table(listeners: &[(Ipv4Addr, u32)]) -> Vec<u32> {
+        let mut table = vec![u32::try_from(listeners.len()).expect("a small count")];
+        for (address, owner) in listeners {
+            let mut words = [0; IPV4_ROW.words];
+            words[IPV4_ADDRESS] = u32::from_ne_bytes(address.octets());
+            words[IPV4_ROW.port] = table_port(5037);
+            words[IPV4_ROW.owner] = *owner;
+            table.extend(words);
+        }
+        table
+    }
+
+    fn ipv6_table(address: [u32; 4], owner: u32) -> Vec<u32> {
+        let mut words = [0; IPV6_ROW.words];
+        words[IPV6_ADDRESS..][..4].copy_from_slice(&address);
+        words[IPV6_ROW.port] = table_port(5037);
+        words[IPV6_ROW.owner] = owner;
+        [&[1][..], &words].concat()
+    }
+
+    // Who a client of 127.0.0.1 reaches: the socket bound to that very address, whatever listens on
+    // the same port at another address and whichever row comes first; without one the socket bound to
+    // every address, of IPv4 before IPv6; never one bound to another address alone. Two processes at
+    // one place are told as that, and a table that cannot be read is an error.
+    #[test]
+    fn the_listener_of_the_loopback_address_is_told_from_others_of_its_port() {
+        let elsewhere = Ipv4Addr::new(192, 168, 1, 5);
+        let every = Ipv4Addr::UNSPECIFIED;
+        let here = Ipv4Addr::LOCALHOST;
+        let no_ipv6 = || Ok(vec![0]);
+        for (listeners, expected) in [
+            (
+                &[(elsewhere, 1), (here, 2)][..],
+                LoopbackListener::Process(2),
+            ),
+            (&[(every, 3), (here, 2)][..], LoopbackListener::Process(2)),
+            (
+                &[(elsewhere, 1), (every, 3)][..],
+                LoopbackListener::Process(3),
+            ),
+            (&[(elsewhere, 1)][..], LoopbackListener::Nobody),
+            (&[(here, 2), (here, 2)][..], LoopbackListener::Process(2)),
+            (&[(here, 2), (here, 4)][..], LoopbackListener::Several),
+            (&[][..], LoopbackListener::Nobody),
+        ] {
+            assert_eq!(
+                at_loopback(&ipv4_table(listeners), no_ipv6, 5037),
+                Ok(expected),
+                "{listeners:?}"
+            );
+        }
+        assert_eq!(
+            at_loopback(&ipv4_table(&[(here, 2)]), no_ipv6, 5038),
+            Ok(LoopbackListener::Nobody)
+        );
+        for (address, expected) in [
+            ([0; 4], LoopbackListener::Process(9)),
+            ([0, 0, 0, 1_u32.to_be()], LoopbackListener::Nobody),
+        ] {
+            assert_eq!(
+                at_loopback(
+                    &ipv4_table(&[(elsewhere, 1)]),
+                    || Ok(ipv6_table(address, 9)),
+                    5037
+                ),
+                Ok(expected)
+            );
+        }
+        assert_eq!(at_loopback(&ipv4_table(&[]), || Err(5), 5037), Err(5));
     }
 }

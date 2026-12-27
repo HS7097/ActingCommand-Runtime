@@ -30,6 +30,10 @@
 //! running Runtime takes: one `config_replace` operation with no close or start ([`CHANGED_INPUT`]):
 //! the files, then the apply; with a member that needs the instance quiet, the hold of that one
 //! instance first and its release after the apply.
+//!
+//! Workflow #513 hot slice 1: an operation of `instance add`, `instance remove` or one changed entry
+//! looks at the live file again before each step until its configuration is swapped in, whoever runs
+//! it ([`base_changed`]), and ends there when another hand changed it since ([`end_on_changed_base`]).
 
 use super::deploy::HoldStart;
 use super::files;
@@ -46,8 +50,9 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_config::ConfigCode;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// The configuration file of a single-location root.
@@ -341,6 +346,95 @@ pub(crate) fn base_moved(operation: &Operation<'_>) -> Option<Outcome> {
     (!file_is(&live, Some(replaced))).then(|| {
         super::refusal(journal.kind.location(), InstallRefusal::ConfigBaseChanged).path(&live)
     })
+}
+
+/// Workflow #513 hot slice 1 (since 0.12.196; `contracts/install-cli.md`, "The base, looked at again"):
+/// whether the live configuration of the `config_replace` `operation` of `instance add`, `instance
+/// remove` or one changed entry is still the file its candidate was composed from, asked before each
+/// step that closes the Runtime, stages a file or swaps one in while the configuration's own swap is
+/// not recorded done. The command looked at it before it opened the operation (a removal in its pause
+/// step too), and `op resume` of one stopped before the swap would put the candidate over what
+/// another hand wrote since, as a drain that took long would in the first run. The swap goes on over
+/// that file (`old_sha256`), over the operation's own version already there, and from between its two
+/// renames (no file there, the kept one beside it); any other file, or none, is `config_base_changed`
+/// of the operation's command naming the configuration. A file that is there and cannot be read says
+/// neither: the read's failure, the operation left for `op resume`. `None` for any other operation.
+pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>, Outcome> {
+    let journal = operation.journal();
+    let composed = [ADDED_INPUT, REMOVED_INPUT, CHANGED_INPUT]
+        .iter()
+        .any(|input| journal.inputs.get(*input).is_some());
+    if journal.kind != OperationKind::ConfigReplace || !composed {
+        return Ok(None);
+    }
+    let Some(swap) = journal.steps.iter().find(|step| {
+        step.kind == StepKind::SwapFile
+            && step.target == CONFIG_FILE
+            && matches!(step.state, StepState::Planned | StepState::Started)
+    }) else {
+        return Ok(None);
+    };
+    let intent = operation.intent::<SwapIntent>(swap.n)?;
+    let paths = operation.paths();
+    let live = paths.step(&intent.dst);
+    let goes_on = match files::sha256_file(&live) {
+        Ok((actual, _)) => {
+            actual == intent.sha256 || intent.old_sha256.as_deref() == Some(actual.as_str())
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => intent
+            .old
+            .as_deref()
+            .is_some_and(|old| paths.step(old).exists()),
+        Err(error) => return Err(files::os_failure(&live, &error, IoOp::Read)),
+    };
+    Ok((!goes_on).then(|| {
+        super::refusal(journal.kind.location(), InstallRefusal::ConfigBaseChanged).path(&live)
+    }))
+}
+
+/// Workflow #513 hot slice 1: what is left to do before `operation` ends with `refusal`, its
+/// configuration's base changed ([`base_changed`]), so that it leaves nothing unfinished: the binding
+/// file of an Android handset, which goes in before the configuration, is put back when it was swapped
+/// in (one another hand replaced since stays and is named, [`replaced`]), then the operation's own
+/// pauses are handed back, as [`base_moved`]'s caller does. The refusal and the members of the answer;
+/// a Runtime the operation closed and that does not run, or (fix round 1) one whose close began and is
+/// not recorded done, has `next` name the start, beside the `release-hold` of the pauses that stay.
+/// The other hand's configuration is not touched.
+pub(crate) fn end_on_changed_base(
+    operation: &mut Operation<'_>,
+    state_root: &Path,
+    mut refusal: Outcome,
+    notes: &mut Vec<Outcome>,
+) -> Result<(Outcome, Map<String, Value>), Outcome> {
+    let host = operation.host();
+    let steps = operation.journal().steps.clone();
+    for n in put_back_order(&steps) {
+        if steps[n - 1].target == CONFIG_FILE {
+            continue;
+        }
+        if let Some(found) = replaced(operation, n)? {
+            refusal = refusal.joined(CauseRelation::Related, found);
+            continue;
+        }
+        let by_hand = back_already(operation, n)?;
+        if !by_hand {
+            put_back(operation, n)?;
+        }
+        operation.undone(n, Some(put_back_record(by_hand)))?;
+        host.after_undone(operation.id(), n)?;
+    }
+    // Fix round 1: a close begun and not recorded done may have asked the Runtime to stop, which then
+    // still answers while it goes down, so the start is named whatever answers now, as the close
+    // step's own refusal names it (`install start` refuses a Runtime still running).
+    let close = |state: StepState| {
+        steps
+            .iter()
+            .any(|step| step.kind == StepKind::Close && step.state == state)
+    };
+    let down = close(StepState::Started)
+        || (close(StepState::Done) && !matches!(host.runtime().status(state_root), Ok(Some(_))));
+    let members = super::deploy::hand_back_own_at(operation, state_root, notes, down)?;
+    Ok((refusal, members))
 }
 
 /// Whether the file at `path` holds `sha256` (lowercase hex), or is not there when that is none.
@@ -1022,15 +1116,60 @@ pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
 /// file is that version, and the operation's own is nowhere (its part went in with the swap).
 /// [`put_back`] keeps the operation's version in its part and fails without one, whatever is run
 /// after it, so its callers ask this first; there is then nothing to put back, and nothing for
-/// [`swap_again`] to swap in.
+/// [`swap_again`] to swap in. Workflow #513 hot slice 1: of a swap that added a file where there was
+/// none (the first binding file), the version from before is no file there. Fix round 1: the automatic
+/// return of a `config_replace` whose new file did not start asks it too
+/// (`super::deploy::reverse_config`).
 pub(crate) fn back_already(operation: &Operation<'_>, n: usize) -> Result<bool, Outcome> {
     let paths = operation.paths();
     let intent = operation.intent::<SwapIntent>(n)?;
     Ok(!paths.step(&intent.part).exists()
-        && intent
-            .old_sha256
-            .as_deref()
-            .is_some_and(|old| file_is(&paths.step(&intent.dst), Some(old))))
+        && file_is(&paths.step(&intent.dst), intent.old_sha256.as_deref()))
+}
+
+/// Workflow #513 hot slice 1 fix round 1: the file of the swap step `n` of `operation` when it is not
+/// the version the operation swapped in: another hand put the one from before back, put another there
+/// or took it away. `None` while it is that version; a file that is there and cannot be read says
+/// neither, the read's failure.
+pub(crate) fn not_in_place(
+    operation: &Operation<'_>,
+    n: usize,
+) -> Result<Option<PathBuf>, Outcome> {
+    let intent = operation.intent::<SwapIntent>(n)?;
+    let dst = operation.paths().step(&intent.dst);
+    match files::sha256_file(&dst) {
+        Ok((actual, _)) if actual == intent.sha256 => Ok(None),
+        Ok(_) => Ok(Some(dst)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Some(dst)),
+        Err(error) => Err(files::os_failure(&dst, &error, IoOp::Read)),
+    }
+}
+
+/// Workflow #513 hot slice 1: the member of a swap step's record, and of the record of the apply it
+/// was for, that says another hand had put the file from before back ([`back_already`]), so that the
+/// operation's own version is nowhere any more.
+pub(crate) const BY_HAND: &str = "by_hand";
+
+/// Workflow #513 hot slice 1: what a swap step put back is recorded undone with: `put_back`, and
+/// [`BY_HAND`] when another hand did it.
+pub(crate) fn put_back_record(by_hand: bool) -> Value {
+    let mut record = json!({"put_back": true});
+    if by_hand {
+        record[BY_HAND] = Value::Bool(true);
+    }
+    record
+}
+
+/// Workflow #513 hot slice 1: whether the swap step `n` of `journal` was recorded put back by another
+/// hand ([`put_back_record`]), by this run or an earlier one.
+pub(crate) fn put_back_by_hand(journal: &journal::Journal, n: usize) -> bool {
+    journal
+        .steps
+        .get(n.saturating_sub(1))
+        .and_then(|step| step.evidence.as_ref())
+        .and_then(|evidence| evidence.get(BY_HAND))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 /// External runners E3: the configuration's swap step `n` of the `config_replace` `operation` done

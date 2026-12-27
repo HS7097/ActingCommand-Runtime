@@ -425,6 +425,11 @@
       "factor": 2,
       "max_interval_ms": 1800000,
       "attention_after_ms": 3600000
+    },
+    "realtime": {
+      "run_out_within_ms": 1200000,
+      "look_interval_ms": 20000,
+      "resume_rounds": 3
     }
   },
   "ledger_observer": {
@@ -463,6 +468,8 @@
     "wal_checkpoint_interval_ms": 1000,
     "wal_limit_bytes": 1073741824,
     "wal_over_limit_ms": 300000,
+    "scrub_progress_interval_ms": 600000,
+    "scrub_overdue_days": 7,
     "read_check_vm_steps": 10000,
     "history_scan_rows": 65536,
     "frame_query_steps_per_second": 500000,

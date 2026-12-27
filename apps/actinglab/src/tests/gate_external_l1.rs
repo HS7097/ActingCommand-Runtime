@@ -8,6 +8,8 @@
 //   read as exactly those, by the names and in the order the table declares them, which are the MCP
 //   tool's (actinglab-mcp's gate of the same name has the same lists); an `add` that leaves out the
 //   application or the program's folder is refused by that flag, and an `update` needs neither.
+//   External runners L2: `external-runner inspect` takes that folder in its place, and neither row
+//   needs a declaration.
 
 use crate::cli_module::{self, words};
 use serde_json::{Value, json};
@@ -24,7 +26,28 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
     };
     let zeros = "0".repeat(64);
     let digest = zeros.as_str();
-    let rows: [(&str, &str, Vec<&str>, Value); 3] = [
+    let rows: [(&str, &str, Vec<&str>, Value); 4] = [
+        (
+            "external-runner inspect",
+            "ac_external_runner_inspect",
+            vec![
+                "engine",
+                "--instance",
+                "neutral.a",
+                "--declaration",
+                "declaration.json",
+                "--dir",
+                "overlay=one",
+                "--kind",
+                "engine_a",
+                "--config",
+                "candidate.json",
+            ],
+            json!({
+                "home": "engine", "instance": "neutral.a", "declaration": "declaration.json",
+                "dir": ["overlay=one"], "kind": "engine_a", "config": "candidate.json",
+            }),
+        ),
         (
             "external-runner add",
             "ac_external_runner_add",
@@ -117,8 +140,6 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
         "neutral.a",
         "--home",
         "engine",
-        "--declaration",
-        "declaration.json",
     ];
     assert!(read(&whole).is_ok());
     for flag in ["--instance", "--home"] {
@@ -136,4 +157,11 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
         );
     }
     assert!(read(&["external-runner", "update", "engine_b"]).is_ok());
+    assert!(read(&["external-runner", "inspect", "engine"]).is_ok());
+    let refused = read(&["external-runner", "inspect"]).expect_err("no folder");
+    assert_eq!(
+        refused.value("argument_problem"),
+        Some(&json!("required")),
+        "{refused:?}"
+    );
 }

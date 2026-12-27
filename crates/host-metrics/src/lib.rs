@@ -29,7 +29,7 @@ mod tcp_listener;
 mod gate_382_h5;
 pub use capacity::{CapacitySample, CapacityTarget, CapacityUnavailable, sample_capacity};
 pub use codes::{ConnectivityReason, HostMetricsCode, HostMetricsLocation};
-pub use tcp_listener::{connection_owner, listening_process};
+pub use tcp_listener::{LoopbackListener, connection_owner, listening_process, loopback_listener};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalMemorySample {

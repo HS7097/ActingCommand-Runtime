@@ -31,8 +31,32 @@
 //! - **What it does not say** (External runners L1): which folder is the program's own and which
 //!   application the runner is attached to. The row asks both beside the declaration and writes them,
 //!   and `{home}` for that folder in the arguments, into the entry (`super::runner_edit`).
+//!
+//! External runners L2: **the second version** ([`SCHEMA_SECOND`], [`Second`]). One of the first reads
+//! as before. One of the second says where each of its folders is from, so that a person gives the
+//! program's own folder and nothing else:
+//! - `home` names the folder that is the program's own: the entry's `home`, which the caller gives by
+//!   `--home` (or `--dir <that name>`, the same folder), and [`Second::missing_in`] says whether
+//!   it is one: every file of `detect` is in it. A folder that is no such program is
+//!   `runner_not_recognised`, whatever row asks. Fix round 1: the folder the declaration is in is the
+//!   host's, so a program's own folder that is that one, lies in it or holds it is
+//!   `runner_home_of_host`: attached by the folders of two hosts, two applications would be told of
+//!   one program.
+//! - `folders` names every other one: `caller`, given by `--dir`, which an `optional` one may be left
+//!   out of; or `declaration`, the folder the declaration itself is in, where its host is.
+//! - With an optional folder nobody gave, what names it goes: an item of `files` and of `exclude`,
+//!   `describe`, and an argument with the group it is written in (an item of `args` may be a list of
+//!   texts, which stay or go together).
+//! - The digests are of what is not in the program's own folder by its place: that folder is updated
+//!   freely, so its files are only registered to be there. Fix round 1: `program`, and every file of
+//!   the folder the declaration is in, by its place or where a link leads, have theirs whatever the
+//!   declaration calls their folder and whatever `digests` says ([`Filed`]).
+//! - `versions` ([`Versions`]) and `adb_server`, which every one of the second version answers: whether
+//!   the program has a switch or a command that stops or restarts this computer's adb server, and how
+//!   its host keeps it from doing so. A person is shown the answer as it is written; no code reads it.
 
 use super::files;
+use super::runner_version::Versions;
 use crate::cli_line;
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::canonical;
@@ -40,22 +64,30 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::external_runner_id_valid;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
 use actingcommand_lab_ops::core_reads::Params;
-use actingcommand_runtime_config::ExternalRunners;
+use actingcommand_runtime_config::{
+    ExternalRunners, home_in_text, path_in_home, runner_home_valid,
+};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The schema a declaration names.
+/// The schema a declaration of the first version names.
 pub(crate) const SCHEMA: &str = "actingcommand.external-runner-declaration.v1";
+/// External runners L2: the schema one of the second names.
+pub(crate) const SCHEMA_SECOND: &str = "actingcommand.external-runner-declaration.v2";
 /// The most files a declaration may match, its program not counted: a declaration lists what the
 /// program reads as code or configuration, never its resources.
 pub(crate) const MAX_FILES: usize = 512;
 /// The parameter that names the folders, and its flag.
 pub(crate) const DIR: &str = "dir";
 const DIR_FLAG: &str = "--dir";
+/// The option that gives the program's own folder.
+const HOME_FLAG: &str = "--home";
 /// The longest member name a refusal's pointer names.
 const MAX_SHOWN_MEMBER_BYTES: usize = 64;
+/// External runners L2: the longest answer of `adb_server`, in bytes.
+const MAX_ADB_SERVER_BYTES: usize = 2_048;
 
 /// The declaration's members.
 const SCHEMA_VERSION: &str = "schema_version";
@@ -66,6 +98,18 @@ const EXCLUDE: &str = "exclude";
 const ARGS: &str = "args";
 const DIGESTS: &str = "digests";
 const DESCRIBE: &str = "describe";
+/// External runners L2: the members only a declaration of the second version has.
+const HOME: &str = "home";
+const DETECT: &str = "detect";
+const VERSIONS: &str = "versions";
+const ADB_SERVER: &str = "adb_server";
+const FOLDERS: &str = "folders";
+const OF_THE_SECOND: [&str; 5] = [HOME, DETECT, VERSIONS, ADB_SERVER, FOLDERS];
+/// The members of one of `folders`, and the words of `from`.
+const FROM: &str = "from";
+const OPTIONAL: &str = "optional";
+const FROM_CALLER: &str = "caller";
+const FROM_DECLARATION: &str = "declaration";
 /// The member of `describe` that names a place.
 const DESCRIBE_FILE: &str = "file";
 /// The members the entry takes as the declaration writes them, in the entry's order.
@@ -120,22 +164,372 @@ impl Folders {
     pub(crate) fn is_empty(&self) -> bool {
         self.by_name.is_empty()
     }
+}
 
-    /// The one folder's name, when one alone was given.
-    fn only(&self) -> Option<&str> {
-        match self.by_name.len() {
-            1 => self.by_name.keys().next().map(String::as_str),
+/// External runners L2: the program's own folder as a row knows it: the one it was given, resolved, and
+/// the one the runner it changes is registered with.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct KnownHome<'a> {
+    pub(crate) given: Option<&'a Path>,
+    pub(crate) registered: Option<&'a Path>,
+}
+
+/// The folders of a declaration, by name, each resolved; `None` one that was left out.
+type Held = BTreeMap<String, Option<PathBuf>>;
+
+/// A declaration file as it is written.
+#[derive(Debug, Clone)]
+pub(crate) struct Declaration {
+    command: InstallLocation,
+    pub(crate) path: PathBuf,
+    /// The identifier it declares.
+    pub(crate) id: String,
+    /// External runners L2: what only one of the second version says; `None` for one of the first.
+    pub(crate) second: Option<Second>,
+    document: Map<String, Value>,
+}
+
+/// External runners L2: what only a declaration of the second version says (module documentation).
+#[derive(Debug, Clone)]
+pub(crate) struct Second {
+    /// The name of the folder that is the program's own.
+    home: String,
+    /// The relative paths of the files by which that folder is known, one at least.
+    detect: Vec<String>,
+    pub(crate) versions: Option<Versions>,
+    pub(crate) adb_server: String,
+    /// Where every other folder is from.
+    folders: BTreeMap<String, FolderFrom>,
+}
+
+/// External runners L2: where a folder of a declaration is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderFrom {
+    /// The caller gives it, or, when it is optional, may leave it out.
+    Caller { optional: bool },
+    /// It is the folder the declaration is in.
+    Declaration,
+}
+
+impl FolderFrom {
+    /// What `value`, one of `folders`, says; `None` when it is not of the format.
+    fn of(value: &Value) -> Option<Self> {
+        let members = value.as_object()?;
+        if members
+            .keys()
+            .any(|name| ![FROM, OPTIONAL].contains(&name.as_str()))
+        {
+            return None;
+        }
+        let optional = match members.get(OPTIONAL) {
+            None => false,
+            Some(optional) => optional.as_bool()?,
+        };
+        match (members.get(FROM)?.as_str()?, optional) {
+            (FROM_CALLER, optional) => Some(Self::Caller { optional }),
+            (FROM_DECLARATION, false) => Some(Self::Declaration),
             _ => None,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Caller { .. } => FROM_CALLER,
+            Self::Declaration => FROM_DECLARATION,
         }
     }
 }
 
-/// A declaration read against its folders: the runner's identifier as it declares it, the entry it
-/// registers, and what a person is told beside it.
+impl Second {
+    /// What `document` says; `invalid` is the declaration's refusal at a JSON pointer.
+    fn of(
+        document: &Map<String, Value>,
+        invalid: &dyn Fn(&str) -> Outcome,
+    ) -> Result<Self, Outcome> {
+        let at = |name: &str| invalid(&format!("/{name}"));
+        let text = |name: &str| {
+            let text = document.get(name).and_then(Value::as_str);
+            text.ok_or_else(|| at(name))
+        };
+        let home = text(HOME)?;
+        if !external_runner_id_valid(home) {
+            return Err(at(HOME));
+        }
+        let detect = document
+            .get(DETECT)
+            .and_then(Value::as_array)
+            .filter(|items| !items.is_empty())
+            .ok_or_else(|| at(DETECT))?
+            .iter()
+            .enumerate()
+            .map(|(item, file)| {
+                file.as_str()
+                    .filter(|file| names_a_file(file))
+                    .map(str::to_owned)
+                    .ok_or_else(|| at(&format!("{DETECT}/{item}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let versions = document
+            .get(VERSIONS)
+            .map(|versions| Versions::of(versions, invalid))
+            .transpose()?;
+        let adb_server = text(ADB_SERVER)?;
+        let answers = !adb_server.trim().is_empty()
+            && adb_server.len() <= MAX_ADB_SERVER_BYTES
+            && !adb_server
+                .chars()
+                .any(|letter| letter.is_control() && letter != '\n');
+        if !answers {
+            return Err(at(ADB_SERVER));
+        }
+        let mut folders = BTreeMap::new();
+        if let Some(said) = document.get(FOLDERS) {
+            for (name, said) in said.as_object().ok_or_else(|| at(FOLDERS))? {
+                let from = FolderFrom::of(said)
+                    .filter(|_| external_runner_id_valid(name) && name != home)
+                    .ok_or_else(|| invalid(&format!("/{FOLDERS}{}", member_pointer(name))))?;
+                folders.insert(name.clone(), from);
+            }
+        }
+        let of_the_program = text(PROGRAM)?
+            .split_once(':')
+            .and_then(|(folder, _)| folders.get(folder));
+        if of_the_program == Some(&FolderFrom::Caller { optional: true }) {
+            return Err(at(PROGRAM));
+        }
+        Ok(Self {
+            home: home.to_owned(),
+            detect,
+            versions,
+            adb_server: adb_server.to_owned(),
+            folders,
+        })
+    }
+
+    /// The place in `detect` of the first file that is not in the folder `home`; `None` when every one
+    /// is, and the folder is one of this program.
+    pub(crate) fn missing_in(&self, home: &Path) -> Result<Option<usize>, Outcome> {
+        for (at, file) in self.detect.iter().enumerate() {
+            let path = files::join_relative(home, file);
+            match std::fs::metadata(&path) {
+                Ok(found) if found.is_file() => {}
+                Ok(_) => return Ok(Some(at)),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return Ok(Some(at));
+                }
+                Err(error) => return Err(files::os_failure(&path, &error, IoOp::Metadata)),
+            }
+        }
+        Ok(None)
+    }
+
+    /// The file of `detect` at `at`.
+    pub(crate) fn detected(&self, at: usize) -> Option<&str> {
+        self.detect.get(at).map(String::as_str)
+    }
+}
+
+/// External runners L2: `runner_not_recognised` of the row `command`: the folder `home` is none of a
+/// program `count` declarations say how to know.
+pub(crate) fn not_recognised(command: InstallLocation, home: &Path, count: usize) -> Outcome {
+    super::refusal(command, InstallRefusal::RunnerNotRecognised)
+        .path(files::plain(home))
+        .count(count)
+}
+
+/// `runner_declaration_invalid` of the declaration at `path` for the row `command`, at `pointer`.
+fn invalid(command: InstallLocation, path: &Path, pointer: &str) -> Outcome {
+    super::refusal(command, InstallRefusal::RunnerDeclarationInvalid)
+        .path(path)
+        .json_pointer(pointer.to_owned())
+}
+
+impl Declaration {
+    /// Reads the declaration at `path` for the row `command`: refused `runner_declaration_invalid`
+    /// (`path`, `json_pointer` the member at fault, the reader's failure as the cause where there is
+    /// one).
+    pub(crate) fn read(command: InstallLocation, path: &Path) -> Result<Self, Outcome> {
+        let (document, of_the_second) = document(command, path)?;
+        let invalid = |pointer: &str| invalid(command, path, pointer);
+        let id = document
+            .get(ID)
+            .and_then(Value::as_str)
+            .filter(|id| external_runner_id_valid(id))
+            .ok_or_else(|| invalid("/id"))?
+            .to_owned();
+        let second = of_the_second
+            .then(|| Second::of(&document, &invalid))
+            .transpose()?;
+        Ok(Self {
+            command,
+            path: path.to_path_buf(),
+            id,
+            second,
+            document,
+        })
+    }
+
+    /// The name a person is shown, when it writes one.
+    pub(crate) fn label(&self) -> Option<&str> {
+        self.document.get("label").and_then(Value::as_str)
+    }
+
+    /// Reads it against the folders `given` and, one of the second version, the program's own folder
+    /// `home`. Refused `runner_file_unmatched` (`path` the place looked at, `json_pointer` the item that
+    /// names it), `runner_files_too_many` (`count`, `limit_count`), `runner_declaration_invalid`, and one
+    /// of the second version `runner_not_recognised` and, fix round 1, `runner_home_of_host`.
+    pub(crate) fn expand(&self, given: &Folders, home: KnownHome<'_>) -> Result<Expanded, Outcome> {
+        let (folders, home, host) = match &self.second {
+            None => {
+                let given = given.by_name.iter();
+                let folders = given.map(|(name, folder)| (name.clone(), Some(folder.clone())));
+                (folders.collect::<Held>(), None, None)
+            }
+            Some(second) => {
+                let host = self.folder()?;
+                let home = self.home_of(second, given, home, &host)?;
+                let folders = self.folders_of(second, given, &home, &host)?;
+                (folders, Some(home), Some(host))
+            }
+        };
+        Reading {
+            declaration: self,
+            folders: &folders,
+            home: home.as_deref(),
+            host: host.as_deref(),
+            used: RefCell::new(BTreeSet::new()),
+            passed_over: RefCell::new(BTreeSet::new()),
+            outside: RefCell::new(BTreeSet::new()),
+        }
+        .expand()
+    }
+
+    /// External runners L2: the program's own folder: the one the row was given, as `--home` or under
+    /// the name the declaration has for it, which are one folder (`--home` `conflicting`); else the one
+    /// the runner is registered with. One that is not the program's is refused ([`not_recognised`]).
+    /// Fix round 1: so is one that is `host`, the folder the declaration is in, lies in it or holds it
+    /// (`runner_home_of_host`: `path` that home, `json_pointer` the declaration's `home`), by the
+    /// comparison of two homes; both are resolved.
+    fn home_of(
+        &self,
+        second: &Second,
+        given: &Folders,
+        known: KnownHome<'_>,
+        host: &Path,
+    ) -> Result<PathBuf, Outcome> {
+        let named = given.by_name.get(&second.home).map(PathBuf::as_path);
+        let home = match (known.given, named) {
+            (Some(home), Some(named)) if identity(home) != identity(named) => {
+                return Err(cli_line::usage_invalid(
+                    Some(HOME_FLAG),
+                    ArgumentProblem::Conflicting,
+                ));
+            }
+            (Some(home), _) => home.to_path_buf(),
+            (None, Some(named)) if runner_home_valid(named) => named.to_path_buf(),
+            (None, Some(_)) => return Err(folder_refused(&second.home, ArgumentProblem::Unusable)),
+            (None, None) => match known.registered {
+                Some(registered) => folder_given(HOME_FLAG, registered)?,
+                None => {
+                    return Err(cli_line::usage_invalid(
+                        Some(HOME_FLAG),
+                        ArgumentProblem::Required,
+                    ));
+                }
+            },
+        };
+        if let Some(at) = second.missing_in(&home)? {
+            return Err(
+                not_recognised(self.command, &home, 1).json_pointer(format!("/{DETECT}/{at}"))
+            );
+        }
+        if path_in_home(&home, host).is_some() || path_in_home(host, &home).is_some() {
+            return Err(
+                super::refusal(self.command, InstallRefusal::RunnerHomeOfHost)
+                    .path(files::plain(&home))
+                    .json_pointer(format!("/{HOME}")),
+            );
+        }
+        Ok(home)
+    }
+
+    /// External runners L2: every folder of the declaration, `home` the program's own and `host` the one
+    /// it is in. One the caller is to give and did not is refused by name (`required`), and so is one
+    /// given that is not the caller's to give (`unusable`).
+    fn folders_of(
+        &self,
+        second: &Second,
+        given: &Folders,
+        home: &Path,
+        host: &Path,
+    ) -> Result<Held, Outcome> {
+        let of_the_caller = |name: &String| {
+            *name == second.home
+                || matches!(second.folders.get(name), Some(FolderFrom::Caller { .. }))
+        };
+        if let Some(name) = given.by_name.keys().find(|name| !of_the_caller(name)) {
+            return Err(folder_refused(name, ArgumentProblem::Unusable));
+        }
+        let mut folders = Held::from([(second.home.clone(), Some(home.to_path_buf()))]);
+        for (name, from) in &second.folders {
+            let folder = match (from, given.by_name.get(name)) {
+                (FolderFrom::Declaration, _) => Some(host.to_path_buf()),
+                (FolderFrom::Caller { optional: false }, None) => {
+                    return Err(folder_refused(name, ArgumentProblem::Required));
+                }
+                (FolderFrom::Caller { .. }, folder) => folder.cloned(),
+            };
+            folders.insert(name.clone(), folder);
+        }
+        Ok(folders)
+    }
+
+    /// The folder the declaration is in, resolved.
+    fn folder(&self) -> Result<PathBuf, Outcome> {
+        let around = self.path.parent().unwrap_or(Path::new(""));
+        if around.as_os_str().is_empty() {
+            return resolved(Path::new("."));
+        }
+        resolved(around)
+    }
+
+    /// External runners L2: what an answer says of the folders beside the program's own: a row `{name,
+    /// from, optional, path}` for each, in name order, `path` `null` for one the caller gives and has not
+    /// `given`. None for a declaration of the first version, which does not say.
+    pub(crate) fn folder_rows(&self, given: &Folders) -> Result<Value, Outcome> {
+        let mut rows = Vec::new();
+        for (name, from) in self.second.iter().flat_map(|second| &second.folders) {
+            let path = match from {
+                FolderFrom::Declaration => Some(self.folder()?),
+                FolderFrom::Caller { .. } => given.by_name.get(name).cloned(),
+            };
+            rows.push(json!({
+                "name": name,
+                FROM: from.as_str(),
+                OPTIONAL: *from == FolderFrom::Caller { optional: true },
+                "path": path.as_deref().map(files::plain),
+            }));
+        }
+        Ok(Value::Array(rows))
+    }
+}
+
+/// The refusal of the folder `name` of the command's words.
+fn folder_refused(name: &str, problem: ArgumentProblem) -> Outcome {
+    cli_line::usage_invalid(Some(format!("{DIR_FLAG} {name}").as_str()), problem)
+}
+
+/// A declaration read against its folders: the entry it registers, and what a person is told beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Expanded {
-    pub(crate) declared_id: String,
     pub(crate) entry: Value,
+    /// External runners L2: the program's own folder, when the declaration says which that is.
+    pub(crate) home: Option<PathBuf>,
     /// The bytes of the program and of every file.
     pub(crate) bytes: u64,
     /// `{files, exclude}`, each a row `{item, count}` for each of its items in the declaration's
@@ -151,9 +545,21 @@ pub(crate) struct Expanded {
     pub(crate) outside: Vec<Value>,
 }
 
+/// A file an entry registers, resolved.
+struct Filed {
+    path: PathBuf,
+    /// Whether its digest is the entry's too when `digests` asks for them, which that of a file of the
+    /// program's own folder is not (External runners L2).
+    held: bool,
+    /// Fix round 1 of L2: whether it is the host's, whose digest is the entry's whatever the declaration
+    /// says: a file of the folder a declaration of the second version is in, by its place or where a
+    /// link leads.
+    of_the_host: bool,
+}
+
 /// The files a declaration lists, and what is said of its items.
 struct Listed {
-    files: Vec<PathBuf>,
+    files: Vec<Filed>,
     matched: Value,
     exclude_unmatched: Vec<String>,
 }
@@ -172,50 +578,60 @@ struct Found {
     path: PathBuf,
 }
 
-/// The reading of one declaration.
+/// The reading of one declaration against its folders.
 struct Reading<'a> {
-    command: InstallLocation,
-    path: &'a Path,
-    folders: &'a Folders,
+    declaration: &'a Declaration,
+    folders: &'a Held,
+    /// External runners L2: the program's own folder, when the declaration says which that is.
+    home: Option<&'a Path>,
+    /// Fix round 1 of L2: the folder a declaration of the second version is in, its host's.
+    host: Option<&'a Path>,
     used: RefCell<BTreeSet<String>>,
     passed_over: RefCell<BTreeSet<(String, &'static str)>>,
     /// The item, the place and the path of what leads out of its folder.
     outside: RefCell<BTreeSet<(String, String, String)>>,
 }
 
-/// Reads the declaration at `path` for the command `command` against `folders`. Refused
-/// `runner_declaration_invalid` (`path`, `json_pointer` the member at fault, the reader's failure as
-/// the cause where there is one), `runner_file_unmatched` (`path` the place looked at,
-/// `json_pointer` the item that names it) or `runner_files_too_many` (`count`, `limit_count`).
-pub(crate) fn expand(
-    command: InstallLocation,
-    path: &Path,
-    folders: &Folders,
-) -> Result<Expanded, Outcome> {
-    Reading {
-        command,
-        path,
-        folders,
-        used: RefCell::new(BTreeSet::new()),
-        passed_over: RefCell::new(BTreeSet::new()),
-        outside: RefCell::new(BTreeSet::new()),
-    }
-    .expand()
-}
-
 impl<'a> Reading<'a> {
     /// `runner_declaration_invalid` of this declaration at `pointer`.
     fn invalid(&self, pointer: &str) -> Outcome {
-        super::refusal(self.command, InstallRefusal::RunnerDeclarationInvalid)
-            .path(self.path)
-            .json_pointer(pointer.to_owned())
+        invalid(self.declaration.command, &self.declaration.path, pointer)
+    }
+
+    /// External runners L2: whether the folder named `folder` is the program's own.
+    fn own(&self, folder: &str) -> bool {
+        let second = self.declaration.second.as_ref();
+        second.is_some_and(|second| second.home == folder)
+    }
+
+    /// The file found at `found` below the folder named `folder`, resolved at `path`.
+    fn filed(&self, folder: &str, found: &Path, path: PathBuf) -> Filed {
+        let in_the_hosts = |at: &Path| {
+            self.host
+                .is_some_and(|host| path_in_home(at, host).is_some())
+        };
+        Filed {
+            held: !self.own(folder),
+            of_the_host: in_the_hosts(found) || in_the_hosts(&path),
+            path,
+        }
+    }
+
+    /// The one folder's name, when a declaration of the first version was given one alone.
+    fn only(&self) -> Option<&'a str> {
+        let alone = self.declaration.second.is_none() && self.folders.len() == 1;
+        let name = self.folders.keys().next().filter(|_| alone);
+        name.map(String::as_str)
     }
 
     /// `runner_file_unmatched`: nothing at `place`, which the item at `pointer` names.
     fn unmatched(&self, pointer: &str, place: &Place<'_>) -> Outcome {
-        super::refusal(self.command, InstallRefusal::RunnerFileUnmatched)
-            .path(files::join_relative(place.base, &place.parts.join("/")))
-            .json_pointer(pointer.to_owned())
+        super::refusal(
+            self.declaration.command,
+            InstallRefusal::RunnerFileUnmatched,
+        )
+        .path(files::join_relative(place.base, &place.parts.join("/")))
+        .json_pointer(pointer.to_owned())
     }
 
     /// Names `path`, the resolved file or folder at `relative` below the folder of `place`, which the
@@ -231,78 +647,84 @@ impl<'a> Reading<'a> {
     }
 
     fn expand(self) -> Result<Expanded, Outcome> {
-        let document = self.document()?;
-        let declared_id = self.required_text(&document, ID).and_then(|id| {
-            external_runner_id_valid(id)
-                .then(|| id.to_owned())
-                .ok_or_else(|| self.invalid("/id"))
-        })?;
+        let document = &self.declaration.document;
         let digests = match document.get(DIGESTS) {
             None => true,
             Some(Value::String(word)) if word == DIGESTS_FILES => true,
             Some(Value::String(word)) if word == DIGESTS_NONE => false,
             Some(_) => return Err(self.invalid("/digests")),
         };
-        let program = self.file(self.required_text(&document, PROGRAM)?, "/program")?;
-        let listed = self.listed(&document, &program)?;
+        // Its folder is never left out ([`Second::of`]).
+        let program = document
+            .get(PROGRAM)
+            .and_then(Value::as_str)
+            .and_then(|program| self.file(program, "/program").transpose())
+            .ok_or_else(|| self.invalid("/program"))??;
+        let listed = self.listed(document, &program.path)?;
         let registered = std::iter::once(&program)
             .chain(&listed.files)
-            .map(|path| identity(path))
+            .map(|file| identity(&file.path))
             .collect::<BTreeSet<_>>();
 
         let mut entry = Map::new();
         let mut bytes = 0_u64;
-        let mut measured = |path: &Path| -> Result<Option<String>, Outcome> {
-            let (sha256, size) = measure(path, digests)?;
+        let mut measured = |file: &Filed, always: bool| -> Result<Option<String>, Outcome> {
+            let held = always || file.of_the_host || (digests && file.held);
+            let (sha256, size) = measure(&file.path, held)?;
             bytes += size;
             Ok(sha256)
         };
-        entry.insert(PROGRAM.to_owned(), json!(files::plain(&program)));
-        if let Some(sha256) = measured(&program)? {
+        entry.insert(PROGRAM.to_owned(), json!(files::plain(&program.path)));
+        // Fix round 1 of L2: what is started is what a person looked at, whichever folder it is in.
+        if let Some(sha256) = measured(&program, self.declaration.second.is_some())? {
             entry.insert("sha256".to_owned(), Value::String(sha256));
         }
         let mut rows = Vec::with_capacity(listed.files.len());
-        for path in &listed.files {
-            let mut row = json!({"path": files::plain(path)});
-            if let Some(sha256) = measured(path)? {
+        for file in &listed.files {
+            let mut row = json!({"path": files::plain(&file.path)});
+            if let Some(sha256) = measured(file, false)? {
                 row["sha256"] = Value::String(sha256);
             }
             rows.push(row);
         }
         entry.insert(FILES.to_owned(), Value::Array(rows));
-        let args = self
-            .texts(&document, ARGS)?
-            .into_iter()
-            .enumerate()
-            .map(|(at, argument)| self.argument(argument, &format!("/args/{at}"), &registered))
-            .collect::<Result<Vec<_>, _>>()?;
+        let args = self.arguments(document, &registered)?;
+        // External runners L2: of the folder a declaration calls the program's own the program is told,
+        // or it lies in it: else nothing ties that folder to what runs.
+        if let Some(home) = self.home {
+            let told = args.iter().any(|text| home_in_text(text, home).is_some());
+            if !told && path_in_home(&program.path, home).is_none() {
+                return Err(self.invalid("/home"));
+            }
+        }
         entry.insert(ARGS.to_owned(), json!(args));
         for member in COPIED {
             if let Some(value) = document.get(member) {
                 entry.insert(member.to_owned(), value.clone());
             }
         }
-        if let Some(describe) = document.get(DESCRIBE) {
-            entry.insert(DESCRIBE.to_owned(), self.describe(describe)?);
+        if let Some(describe) = document.get(DESCRIBE)
+            && let Some(described) = self.describe(describe)?
+        {
+            entry.insert(DESCRIBE.to_owned(), described);
         }
         let entry = Value::Object(entry);
         // The entry's shape is the start's reader's to judge.
-        ExternalRunners::parse(&json!({ declared_id.as_str(): entry }))
+        ExternalRunners::parse(&json!({ self.declaration.id.as_str(): entry }))
             .map_err(|failure| self.invalid("").caused_by(failure.outcome()))?;
         if let Some(unused) = self
             .folders
-            .by_name
             .keys()
             .find(|name| !self.used.borrow().contains(*name))
         {
-            return Err(cli_line::usage_invalid(
-                Some(format!("{DIR_FLAG} {unused}").as_str()),
-                ArgumentProblem::Unusable,
-            ));
+            return Err(match self.declaration.second {
+                None => folder_refused(unused, ArgumentProblem::Unusable),
+                Some(_) => self.invalid(&format!("/{FOLDERS}/{unused}")),
+            });
         }
         Ok(Expanded {
-            declared_id,
             entry,
+            home: self.home.map(Path::to_path_buf),
             bytes,
             matched: listed.matched,
             exclude_unmatched: listed.exclude_unmatched,
@@ -321,60 +743,41 @@ impl<'a> Reading<'a> {
         })
     }
 
-    /// The declaration's members: a JSON object without a member twice or a number that is no
-    /// integer, of [`SCHEMA`], with no member the format does not have.
-    fn document(&self) -> Result<Map<String, Value>, Outcome> {
-        let unread = |cause: Outcome| {
-            super::refusal(self.command, InstallRefusal::RunnerDeclarationInvalid)
-                .path(self.path)
-                .caused_by(cause)
-        };
-        let bytes = files::read_all(self.path).map_err(unread)?;
-        let bytes = files::without_bom(&bytes);
-        canonical::parse_canonical_json(bytes).map_err(|error| {
-            unread(
-                Outcome::new(ContractCode::ForeignDataError)
-                    .raw_source(RawSource::Json)
-                    .raw_text(error.to_string()),
-            )
-        })?;
-        let document = serde_json::from_slice::<Value>(bytes)
-            .map_err(|error| unread(files::json_failure(&error)))?;
-        let Value::Object(document) = document else {
-            return Err(self.invalid(""));
-        };
-        if document.get(SCHEMA_VERSION).and_then(Value::as_str) != Some(SCHEMA) {
-            return Err(self.invalid("/schema_version"));
-        }
-        let known = [
-            SCHEMA_VERSION,
-            ID,
-            PROGRAM,
-            FILES,
-            EXCLUDE,
-            ARGS,
-            DIGESTS,
-            DESCRIBE,
-        ];
-        if let Some(unknown) = document
-            .keys()
-            .find(|name| !known.contains(&name.as_str()) && !COPIED.contains(&name.as_str()))
-        {
-            return Err(self.invalid(&member_pointer(unknown)));
-        }
-        Ok(document)
-    }
-
-    /// The text member `name`, which the format requires.
-    fn required_text<'d>(
+    /// The arguments of `document` with every placeholder filled in; `registered` are the files the
+    /// entry names. External runners L2: an item of a declaration of the second version may be a list of
+    /// texts, and one that names a folder that was left out is left out whole.
+    fn arguments(
         &self,
-        document: &'d Map<String, Value>,
-        name: &str,
-    ) -> Result<&'d str, Outcome> {
-        document
-            .get(name)
-            .and_then(Value::as_str)
-            .ok_or_else(|| self.invalid(&format!("/{name}")))
+        document: &Map<String, Value>,
+        registered: &BTreeSet<String>,
+    ) -> Result<Vec<String>, Outcome> {
+        let items = match document.get(ARGS) {
+            None => return Ok(Vec::new()),
+            Some(items) => items.as_array().ok_or_else(|| self.invalid("/args"))?,
+        };
+        let mut arguments = Vec::new();
+        for (at, item) in items.iter().enumerate() {
+            let pointer = format!("/{ARGS}/{at}");
+            let group = match item {
+                Value::String(text) => vec![self.argument(text, &pointer, registered)?],
+                Value::Array(texts) if self.declaration.second.is_some() && !texts.is_empty() => {
+                    let texts = texts.iter().enumerate().map(|(within, text)| {
+                        let pointer = format!("{pointer}/{within}");
+                        let text = text.as_str().ok_or_else(|| self.invalid(&pointer))?;
+                        self.argument(text, &pointer, registered)
+                    });
+                    texts.collect::<Result<Vec<_>, _>>()?
+                }
+                _ => return Err(self.invalid(&pointer)),
+            };
+            arguments.extend(
+                group
+                    .into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default(),
+            );
+        }
+        Ok(arguments)
     }
 
     /// The optional member `name`, a list of texts: empty when it is left out.
@@ -397,22 +800,24 @@ impl<'a> Reading<'a> {
         }
     }
 
-    /// The folder named `name`, which the declaration uses; one nobody gave refuses the command's
-    /// words (`required`), naming it.
-    fn folder(&self, name: &str) -> Result<&'a Path, Outcome> {
-        let folder = self.folders.by_name.get(name).ok_or_else(|| {
-            cli_line::usage_invalid(
-                Some(format!("{DIR_FLAG} {name}").as_str()),
-                ArgumentProblem::Required,
-            )
-        })?;
+    /// The folder named `name`, which the item at `pointer` uses; `None` for one that was left out. One
+    /// nobody gave a declaration of the first version refuses the command's words (`required`), naming
+    /// it; one that one of the second does not declare is a mistake of the item.
+    fn folder(&self, name: &str, pointer: &str) -> Result<Option<&'a Path>, Outcome> {
+        let folder = self
+            .folders
+            .get(name)
+            .ok_or_else(|| match self.declaration.second {
+                None => folder_refused(name, ArgumentProblem::Required),
+                Some(_) => self.invalid(pointer),
+            })?;
         self.used.borrow_mut().insert(name.to_owned());
-        Ok(folder)
+        Ok(folder.as_deref())
     }
 
-    /// The place `text` names, for the item at `pointer`.
-    fn place(&self, text: &str, pointer: &str) -> Result<Place<'a>, Outcome> {
-        let (name, relative) = match (text.split_once(':'), self.folders.only()) {
+    /// The place `text` names, for the item at `pointer`; `None` for one of a folder that was left out.
+    fn place(&self, text: &str, pointer: &str) -> Result<Option<Place<'a>>, Outcome> {
+        let (name, relative) = match (text.split_once(':'), self.only()) {
             (Some(split), _) => split,
             (None, Some(only)) => (only, text),
             (None, None) => return Err(self.invalid(pointer)),
@@ -421,16 +826,18 @@ impl<'a> Reading<'a> {
         if !external_runner_id_valid(name) || !parts.iter().all(|part| component_valid(part)) {
             return Err(self.invalid(pointer));
         }
-        Ok(Place {
+        Ok(self.folder(name, pointer)?.map(|base| Place {
             folder: name.to_owned(),
-            base: self.folder(name)?,
+            base,
             parts,
-        })
+        }))
     }
 
     /// The place of a pattern: at most one `**`, not its last component, and `*` in the last alone.
-    fn pattern(&self, text: &str, pointer: &str) -> Result<Place<'a>, Outcome> {
-        let place = self.place(text, pointer)?;
+    fn pattern(&self, text: &str, pointer: &str) -> Result<Option<Place<'a>>, Outcome> {
+        let Some(place) = self.place(text, pointer)? else {
+            return Ok(None);
+        };
         let (last, folders) = place
             .parts
             .split_last()
@@ -444,12 +851,15 @@ impl<'a> Reading<'a> {
         {
             return Err(self.invalid(pointer));
         }
-        Ok(place)
+        Ok(Some(place))
     }
 
-    /// The one file `text` names, resolved: a place without `*`.
-    fn file(&self, text: &str, pointer: &str) -> Result<PathBuf, Outcome> {
-        let place = self.place(text, pointer)?;
+    /// The one file `text` names, resolved: a place without `*`; `None` for one of a folder that was
+    /// left out.
+    fn file(&self, text: &str, pointer: &str) -> Result<Option<Filed>, Outcome> {
+        let Some(place) = self.place(text, pointer)? else {
+            return Ok(None);
+        };
         if place.parts.iter().any(|part| part.contains('*')) {
             return Err(self.invalid(pointer));
         }
@@ -459,7 +869,7 @@ impl<'a> Reading<'a> {
             Some(found) => {
                 let path = resolved(&found.path)?;
                 self.note_outside(pointer, &place, &found.relative, &path);
-                Ok(path)
+                Ok(Some(self.filed(&place.folder, &found.path, path)))
             }
             None => Err(self.unmatched(pointer, &place)),
         }
@@ -467,7 +877,7 @@ impl<'a> Reading<'a> {
 
     /// The files `files` matches less those `exclude` does and `program`, resolved, in their order
     /// (module documentation), each once; how many each item matched or took out, and the items of
-    /// `exclude` that took none out.
+    /// `exclude` that took none out. An item of a folder that was left out is none of them.
     fn listed(&self, document: &Map<String, Value>, program: &Path) -> Result<Listed, Outcome> {
         // Each file with the place in `places` of the item that matched it.
         let mut places = Vec::new();
@@ -475,20 +885,24 @@ impl<'a> Reading<'a> {
         let mut matches = Vec::new();
         for (at, item) in self.texts(document, FILES)?.into_iter().enumerate() {
             let pointer = format!("/{FILES}/{at}");
-            let place = self.pattern(item, &pointer)?;
+            let Some(place) = self.pattern(item, &pointer)? else {
+                continue;
+            };
             let mut found = Vec::new();
             self.find(&place, place.base, String::new(), &place.parts, &mut found)?;
             if found.is_empty() {
                 return Err(self.unmatched(&pointer, &place));
             }
             matches.push(json!({"item": item, "count": found.len()}));
-            matched.extend(found.into_iter().map(|file| (at, file)));
+            matched.extend(found.into_iter().map(|file| (places.len(), file)));
             places.push((pointer, place));
         }
         let mut excludes = Vec::new();
         let mut unmatched = Vec::new();
         for (at, item) in self.texts(document, EXCLUDE)?.into_iter().enumerate() {
-            let place = self.pattern(item, &format!("/{EXCLUDE}/{at}"))?;
+            let Some(place) = self.pattern(item, &format!("/{EXCLUDE}/{at}"))? else {
+                continue;
+            };
             let before = matched.len();
             matched.retain(|(at, file)| {
                 let parts = file.relative.split('/').collect::<Vec<_>>();
@@ -503,23 +917,34 @@ impl<'a> Reading<'a> {
         matched.sort_by_cached_key(|(at, file)| {
             (file.relative.to_lowercase(), places[*at].1.folder.clone())
         });
-        let mut seen = BTreeSet::from([identity(program)]);
-        let mut listed = Vec::new();
+        // Where each file listed is in `listed`; the program is not in it.
+        let mut seen = BTreeMap::from([(identity(program), None::<usize>)]);
+        let mut listed = Vec::<Filed>::new();
         for (at, file) in matched {
-            let path = resolved(&file.path)?;
-            if seen.insert(identity(&path)) {
-                let (pointer, place) = &places[at];
-                self.note_outside(pointer, place, &file.relative, &path);
-                listed.push(path);
+            let (pointer, place) = &places[at];
+            let filed = self.filed(&place.folder, &file.path, resolved(&file.path)?);
+            match seen.get(&identity(&filed.path)) {
+                Some(None) => {}
+                // A file of the program's own folder that is one of another folder too is held.
+                Some(Some(at)) => {
+                    listed[*at].held |= filed.held;
+                    listed[*at].of_the_host |= filed.of_the_host;
+                }
+                None => {
+                    seen.insert(identity(&filed.path), Some(listed.len()));
+                    self.note_outside(pointer, place, &file.relative, &filed.path);
+                    listed.push(filed);
+                }
             }
         }
         if listed.len() > MAX_FILES {
-            return Err(
-                super::refusal(self.command, InstallRefusal::RunnerFilesTooMany)
-                    .path(self.path)
-                    .count(listed.len())
-                    .limit_count(MAX_FILES),
-            );
+            return Err(super::refusal(
+                self.declaration.command,
+                InstallRefusal::RunnerFilesTooMany,
+            )
+            .path(&self.declaration.path)
+            .count(listed.len())
+            .limit_count(MAX_FILES));
         }
         Ok(Listed {
             files: listed,
@@ -617,13 +1042,14 @@ impl<'a> Reading<'a> {
     }
 
     /// The argument `text` at `pointer` with every placeholder filled in; `registered` are the
-    /// files the entry names.
+    /// files the entry names. `None` when one names a folder that was left out.
     fn argument(
         &self,
         text: &str,
         pointer: &str,
         registered: &BTreeSet<String>,
-    ) -> Result<String, Outcome> {
+    ) -> Result<Option<String>, Outcome> {
+        let mut left_out = false;
         let mut filled = String::new();
         let mut rest = text;
         while let Some(at) = rest.find(['{', '}']) {
@@ -632,26 +1058,30 @@ impl<'a> Reading<'a> {
                 .strip_prefix('{')
                 .and_then(|open| open.split_once('}'))
                 .ok_or_else(|| self.invalid(pointer))?;
-            filled.push_str(&self.placeholder(body, pointer, registered)?);
+            match self.placeholder(body, pointer, registered)? {
+                Some(path) => filled.push_str(&path),
+                None => left_out = true,
+            }
             rest = after;
         }
         filled.push_str(rest);
-        Ok(filled)
+        Ok((!left_out).then_some(filled))
     }
 
-    /// What the placeholder `{body}` stands for.
+    /// What the placeholder `{body}` stands for; `None` for one of a folder that was left out.
     fn placeholder(
         &self,
         body: &str,
         pointer: &str,
         registered: &BTreeSet<String>,
-    ) -> Result<String, Outcome> {
+    ) -> Result<Option<String>, Outcome> {
         if let Some(named) = body.strip_prefix("file:") {
-            let path = self.file(named, pointer)?;
-            return if registered.contains(&identity(&path)) {
-                Ok(files::plain(&path))
-            } else {
-                Err(self.invalid(pointer))
+            return match self.file(named, pointer)? {
+                None => Ok(None),
+                Some(file) if registered.contains(&identity(&file.path)) => {
+                    Ok(Some(files::plain(&file.path)))
+                }
+                Some(_) => Err(self.invalid(pointer)),
             };
         }
         let Some(named) = body.strip_prefix("dir:") else {
@@ -661,9 +1091,11 @@ impl<'a> Reading<'a> {
             if !external_runner_id_valid(named) {
                 return Err(self.invalid(pointer));
             }
-            return Ok(files::plain(self.folder(named)?));
+            return Ok(self.folder(named, pointer)?.map(files::plain));
         }
-        let place = self.place(named, pointer)?;
+        let Some(place) = self.place(named, pointer)? else {
+            return Ok(None);
+        };
         if place.parts.iter().any(|part| part.contains('*')) {
             return Err(self.invalid(pointer));
         }
@@ -672,7 +1104,7 @@ impl<'a> Reading<'a> {
         match std::fs::canonicalize(&path) {
             Ok(folder) if folder.is_dir() => {
                 self.note_outside(pointer, &place, &relative, &folder);
-                Ok(files::plain(&folder))
+                Ok(Some(files::plain(&folder)))
             }
             Ok(_) => Err(self.unmatched(pointer, &place)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -683,16 +1115,69 @@ impl<'a> Reading<'a> {
     }
 
     /// `describe` as the entry takes it: its file's place as its path, every other member as
-    /// written.
-    fn describe(&self, describe: &Value) -> Result<Value, Outcome> {
+    /// written; `None` when that place is in a folder that was left out.
+    fn describe(&self, describe: &Value) -> Result<Option<Value>, Outcome> {
         let mut described = describe.clone();
         let file = describe
             .get(DESCRIBE_FILE)
             .and_then(Value::as_str)
             .ok_or_else(|| self.invalid("/describe/file"))?;
-        described[DESCRIBE_FILE] = json!(files::plain(&self.file(file, "/describe/file")?));
-        Ok(described)
+        let Some(file) = self.file(file, "/describe/file")? else {
+            return Ok(None);
+        };
+        described[DESCRIBE_FILE] = json!(files::plain(&file.path));
+        Ok(Some(described))
     }
+}
+
+/// The members of the declaration at `path`, for the row `command`: a JSON object without a member
+/// twice or a number that is no integer, of a schema this build reads, with no member that version of
+/// the format does not have; and whether it is of the second version.
+fn document(command: InstallLocation, path: &Path) -> Result<(Map<String, Value>, bool), Outcome> {
+    let unread = |cause: Outcome| {
+        super::refusal(command, InstallRefusal::RunnerDeclarationInvalid)
+            .path(path)
+            .caused_by(cause)
+    };
+    let invalid = |pointer: &str| invalid(command, path, pointer);
+    let bytes = files::read_all(path).map_err(unread)?;
+    let bytes = files::without_bom(&bytes);
+    canonical::parse_canonical_json(bytes).map_err(|error| {
+        unread(
+            Outcome::new(ContractCode::ForeignDataError)
+                .raw_source(RawSource::Json)
+                .raw_text(error.to_string()),
+        )
+    })?;
+    let document = serde_json::from_slice::<Value>(bytes)
+        .map_err(|error| unread(files::json_failure(&error)))?;
+    let Value::Object(document) = document else {
+        return Err(invalid(""));
+    };
+    let of_the_second = match document.get(SCHEMA_VERSION).and_then(Value::as_str) {
+        Some(SCHEMA) => false,
+        Some(SCHEMA_SECOND) => true,
+        _ => return Err(invalid("/schema_version")),
+    };
+    let known = [
+        SCHEMA_VERSION,
+        ID,
+        PROGRAM,
+        FILES,
+        EXCLUDE,
+        ARGS,
+        DIGESTS,
+        DESCRIBE,
+    ];
+    if let Some(unknown) = document.keys().find(|name| {
+        let name = name.as_str();
+        !known.contains(&name)
+            && !COPIED.contains(&name)
+            && !(of_the_second && OF_THE_SECOND.contains(&name))
+    }) {
+        return Err(invalid(&member_pointer(unknown)));
+    }
+    Ok((document, of_the_second))
 }
 
 /// The JSON pointer of the member `name` of the document; the document's own for a name too long to
@@ -712,6 +1197,14 @@ fn component_valid(part: &str) -> bool {
         && part != ".."
         && !part.contains(['\\', ':', '?', '"', '<', '>', '|'])
         && !part.chars().any(char::is_control)
+}
+
+/// External runners L2: whether `relative` is the relative path of one file: components with `/` between
+/// them ([`component_valid`]), none with a `*`.
+pub(crate) fn names_a_file(relative: &str) -> bool {
+    relative
+        .split('/')
+        .all(|part| component_valid(part) && !part.contains('*'))
 }
 
 /// Whether the file or folder name `name` is one `pattern` names, whatever the case: `*` stands for

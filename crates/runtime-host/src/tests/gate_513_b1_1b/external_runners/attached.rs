@@ -18,8 +18,8 @@
 use super::super::super::gate_403::status_fence;
 use super::*;
 use actingcommand_device::{
-    ProcessTreeChannelPipes, ProcessTreeStart, ProcessTreeStartError, ProcessTreeStartFailure,
-    ProcessTreeStartStep, ProcessTreeSystem, StartedProcessTree,
+    DeviceResourceQuiescence, ProcessTreeChannelPipes, ProcessTreeStart, ProcessTreeStartError,
+    ProcessTreeStartFailure, ProcessTreeStartStep, ProcessTreeSystem, StartedProcessTree,
 };
 use actingcommand_execution_kernel::ExecutionKernelCode;
 use actingcommand_runtime_config::DEVICE_KIND;
@@ -677,6 +677,121 @@ fn r2_8_a_fenced_application_does_not_start_its_copy_again_until_the_fence_is_li
             "{access}: {after:?}"
         );
         assert_eq!(processes.started().len(), 2, "{access}: started once more");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+// (9) Since 0.12.196 (the review of the removed foreground gate): what is in front is read once right
+// before a step's program starts, and that program is handed the device only with the application of
+// its instance there. It is no input's check, so the tap of the step before it is sent all the same.
+// Its own application in front: the run comes to the start of the program. Another one ends the run
+// `application_not_foreground`; none, or a query that fails, `application_foreground_unknown`; a query
+// whose child is not confirmed gone, `instance_resources_fenced`, the application fenced over it. None
+// of those starts a program or lends the device.
+#[test]
+fn r2_9_a_program_starts_only_with_its_own_application_in_front() {
+    /// What the one read before the program meets: the package in front, or the query's error; and
+    /// the code the run ends with.
+    struct Case {
+        name: &'static str,
+        front: Option<&'static str>,
+        error: Option<DeviceError>,
+        code: &'static str,
+    }
+    let unknown = HostCode::ApplicationForegroundUnknown.as_str();
+    let fenced = HostCode::InstanceResourcesFenced.as_str();
+    let cases = [
+        Case {
+            name: "its own",
+            front: Some("neutral.application"),
+            error: None,
+            code: SPAWN_FAILED,
+        },
+        Case {
+            name: "another",
+            front: Some("neutral.other"),
+            error: None,
+            code: HostCode::ApplicationNotForeground.as_str(),
+        },
+        Case {
+            name: "none",
+            front: None,
+            error: None,
+            code: unknown,
+        },
+        Case {
+            name: "no answer",
+            front: None,
+            error: Some(DeviceError::fatal("synthetic foreground query failed")),
+            code: unknown,
+        },
+        Case {
+            name: "not confirmed gone",
+            front: None,
+            error: Some(
+                DeviceError::fatal("synthetic foreground query left its child unconfirmed")
+                    .with_resource_summary(DeviceResourceQuiescence::Unconfirmed, 1),
+            ),
+            code: fenced,
+        },
+    ];
+    for Case {
+        name,
+        front,
+        error,
+        code,
+    } in cases
+    {
+        let root = TempDir::new().expect("tempdir");
+        let programs = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+        let state = &states[0];
+        turns_to_list(state);
+        let package = external_package(&root);
+        let in_use = json!({ONE: copy(&programs, "one", A, "lent")});
+        let (bench, processes) = start_attached(&root, ids, &states, Some(&in_use), None);
+        let host = &bench.host;
+        *state.foreground_script.lock().expect("foreground script") =
+            Some(Arc::new(move |_: usize, _: usize| front.map(str::to_owned)));
+        *state
+            .foreground_error_once
+            .lock()
+            .expect("one-shot foreground error") = error;
+        let read_before = state.foreground_reads.load(Ordering::Acquire);
+
+        let (ran, _) = run_on(host, A, &package);
+
+        assert_eq!(ran.state(), RuntimeReceiptState::Failed, "{name}: {ran:?}");
+        assert_eq!(ran.outcome().code().as_str(), code, "{name}: {ran:?}");
+        assert_eq!(
+            state.foreground_reads.load(Ordering::Acquire),
+            read_before + 1,
+            "{name}: one read, before the program"
+        );
+        let taps = state
+            .input_actions
+            .lock()
+            .expect("input actions")
+            .iter()
+            .filter(|action| matches!(action, InputAction::Tap { .. }))
+            .count();
+        assert_eq!(taps, 1, "{name}: the tap of the step before was sent");
+        assert_eq!(
+            processes.started().len(),
+            usize::from(code == SPAWN_FAILED),
+            "{name}"
+        );
+        assert!(
+            !host.instance_lent_for_test(A).expect("the lent mark"),
+            "{name}: nothing stays lent"
+        );
+        assert_eq!(
+            status_fence(host, A).map(|fence| fence.cause.as_str().to_owned()),
+            (code == fenced).then(|| unknown.to_owned()),
+            "{name}"
+        );
         assert!(host.fatal_error().expect("runtime health").is_none());
         bench.host.close().expect("close the host");
     }

@@ -181,23 +181,11 @@ impl VisionSpec {
 /// install root or, without one, from the resolver's own sources.
 pub struct DiscoverySpec {
     mumu_root: Option<PathBuf>,
-    /// The caller-injected `ACTINGCOMMAND_NEMU_FOLDER` value (Workflow #318 cfg3); the
-    /// resolver's environment rung takes part only when it is set.
-    env_nemu_folder: Option<PathBuf>,
 }
 
 impl DiscoverySpec {
     pub fn new(mumu_root: Option<PathBuf>) -> Self {
-        Self {
-            mumu_root,
-            env_nemu_folder: None,
-        }
-    }
-
-    /// Injects the `ACTINGCOMMAND_NEMU_FOLDER` fallback; `None` leaves that rung out.
-    pub fn with_env_nemu_folder(mut self, env_nemu_folder: Option<PathBuf>) -> Self {
-        self.env_nemu_folder = env_nemu_folder;
-        self
+        Self { mumu_root }
     }
 
     pub fn mumu_root(&self) -> Option<&Path> {
@@ -221,8 +209,7 @@ impl DiscoverySpec {
         &self,
         reads: &mut dyn MumuManagerReads,
     ) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
-        let env_nemu_folder = self.env_nemu_folder.as_deref();
-        discover_mumu_installation(self.mumu_root.as_deref(), env_nemu_folder, reads)
+        discover_mumu_installation(self.mumu_root.as_deref(), reads)
             .map(|discovered| discovered.report)
             .map_err(|error| {
                 let code = if matches!(
@@ -497,10 +484,10 @@ struct ExecutionBackendEntry {
     endpoint: Mutex<EntryEndpoint>,
     /// Workflow #479 F-3a: where an iOS handset's frames are taken from (the registration's).
     ios_capture: Option<AcibCaptureSource>,
-    /// Workflow #479 IOS-RUN: what an iOS handset's foreground gate, input and application
-    /// commands share, in memory: the gate's reading for the next coordinate input, and whether a
-    /// gesture's press is not known to have ended. Every entry has one; only an iOS handset's is
-    /// ever read.
+    /// Workflow #479 IOS-RUN: what the reads of an iOS handset's screen, its input and its
+    /// application commands share, in memory: the interface's orientation read for the next
+    /// coordinate input, and whether a gesture's press is not known to have ended. Every entry has
+    /// one; only an iOS handset's is ever read.
     ios_touch: Arc<actingcommand_device::AcibTouchState>,
     /// Workflow #515 S2b: what the ACIPB touch's answers tell of an Android handset's clock, in
     /// memory only; nothing reads it yet: the capture tells its frames' times by its own stream
@@ -581,7 +568,7 @@ impl EntryEndpoint {
     /// (`open_ios_capture`) before this is asked; Workflow #479 IOS-APP: and its application
     /// commands run through `acib` (`control_ios_application`) before this is asked; Workflow #479
     /// IOS-RUN: and so do its input (`open_ios_input`), its ADB baseline (none) and its foreground
-    /// observation (Workflow #479 G3: `acib front` of its application, as its gate asks).
+    /// observation (Workflow #479 G3: `acib front` of its application).
     fn require_bound(&self, operation: impl Into<Location>) -> DeviceResult<()> {
         let operation: Location = operation.into();
         if self
@@ -1020,25 +1007,55 @@ impl ExecutionBackendEntry {
         )
     }
 
-    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
-    /// gate"): whether the configured application is in front of this iOS handset for a frame of
-    /// `width` x `height`, by one read-only `acib front`, its reading kept for that frame's input.
-    /// Any other entry is refused; an unbound handset as every unbound handset is.
+    /// The key of this iOS handset, for a read of its screen. Any other entry is refused; an
+    /// unbound handset as every unbound handset is.
+    fn ios_screen_binding(&self) -> DeviceResult<KeyedHandsetBinding> {
+        let Some(binding) = self.endpoint().ios_binding() else {
+            return Err(DeviceError::transient(
+                "only an iOS handset has a screen acib reads",
+            ));
+        };
+        binding
+            .ok_or_else(|| unbound_handset_refusal(ContractLocation::ObserveForegroundApplication))
+    }
+
+    /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
+    /// input"): the orientation of this iOS handset's interface for a frame of `width` x `height`,
+    /// by one read-only `acib orientation`, its reading kept for that frame's input. Refused as
+    /// [`Self::ios_screen_binding`].
+    fn observe_ios_orientation(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
+        let binding = self.ios_screen_binding()?;
+        let Some(source) = self.ios_capture.as_ref() else {
+            // No reading is left for an input, and none was before: nothing was read.
+            return Ok(actingcommand_device::IosFrameOrientation::Unread(
+                actingcommand_device::IosFrontUnknown::of(
+                    actingcommand_device::IosFrontProblem::AcibMissing,
+                ),
+            ));
+        };
+        actingcommand_device::observe_acib_orientation(
+            source,
+            binding.device_key().as_str(),
+            (width, height),
+            &self.ios_touch,
+        )
+    }
+
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The application in
+    /// front"): whether the configured application is in front of this iOS handset for a frame of
+    /// `width` x `height`, by one read-only `acib front`; since 0.12.196 no input asks it and it
+    /// leaves no reading for one. Refused as [`Self::ios_screen_binding`].
     fn observe_ios_front(
         &self,
         width: u32,
         height: u32,
     ) -> DeviceResult<actingcommand_device::IosFront> {
-        let Some(binding) = self.endpoint().ios_binding() else {
-            return Err(DeviceError::transient(
-                "only an iOS handset has an iOS foreground gate",
-            ));
-        };
-        let binding = binding.ok_or_else(|| {
-            unbound_handset_refusal(ContractLocation::ObserveForegroundApplication)
-        })?;
+        let binding = self.ios_screen_binding()?;
         let Some(source) = self.ios_capture.as_ref() else {
-            // No reading is left for an input, and none was before: the gate answers unknown.
             return Ok(actingcommand_device::IosFront::Unknown(
                 actingcommand_device::IosFrontUnknown::of(
                     actingcommand_device::IosFrontProblem::AcibMissing,
@@ -2225,7 +2242,7 @@ fn device_system_capability_profile(
                 return EmulatorCapabilityEvidence::new(
                     capability,
                     EmulatorCapabilityAvailability::Unverified,
-                    "Implementation selected: one acib child per input from the install root's tools\\acib.exe (tap, long-tap, swipe, drag; the reset release), on the frame and orientation acib front read at the foreground gate; opened by a read-only acib hid-probe; no key or text. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                    "Implementation selected: one acib child per input from the install root's tools\\acib.exe (tap, long-tap, swipe, drag; the reset release), on the frame and the interface orientation acib orientation read right before it; opened by a read-only acib hid-probe; no key or text. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
                     actingcommand_contract::ACIB_TOUCH_BACKEND,
                 )?
                 .with_implementation(EmulatorCapabilityImplementation::Supported);
@@ -2623,6 +2640,21 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
     }
 
+    fn observe_ios_orientation(
+        &self,
+        instance_alias: &str,
+        width: u32,
+        height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS screen",
+            )),
+        }
+    }
+
     fn observe_ios_front(
         &self,
         instance_alias: &str,
@@ -2633,7 +2665,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             RegistryEntry::Real(entry) => entry.observe_ios_front(width, height),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
-                "a fixture simulation instance has no iOS foreground gate",
+                "a fixture simulation instance has no iOS screen",
             )),
         }
     }

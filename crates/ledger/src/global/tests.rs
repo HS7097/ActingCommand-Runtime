@@ -3366,3 +3366,7 @@ mod gate_run_lease_end;
 // snapshot back once the log passes its limit.
 #[path = "tests/gate_wal_1227.rs"]
 mod gate_wal_1227;
+// Since 0.12.196: how far the scrub is lies in the ledger, a restart goes on there, and a round
+// missing for too long is said.
+#[path = "tests/gate_scrub_1227.rs"]
+mod gate_scrub_1227;

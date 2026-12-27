@@ -181,6 +181,12 @@ Workflow #513 A3 (since 0.12.137, `actingd-config` revision 46) retires three mo
 `agent_dispatcher` is refused as an unknown member (`config_decode_failed`).
 0.12.185 (`actingd-config` revision 64) retires Workflow #515 NAMED-TAP's one row,
 `named_tap.allowed_application_ids`, with its section ("The `named_tap` section" below).
+Workflow #513 (since 0.12.196, `actingd-config` revision 74) retires two more of D1b's rows,
+`allow_env_overrides` and `governance.allowed_clients`: neither has a row or a parameter, and a
+file that names `allow_env_overrides` or `governance` is refused as an unknown member
+(`config_decode_failed`), as is one that names `governance_capability` or
+`vision_provider_manifest`, two older keys that had codes of their own
+([actingd-check-config.md](actingd-check-config.md), "Retired members").
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,
@@ -635,6 +641,17 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.unavailable_probe.factor` (Workflow #489 AVAIL-1, since 0.12.76) | integer `1..=16` | `2` |
 | `scheduling.unavailable_probe.max_interval_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `10000..=86400000` | `1800000` |
 | `scheduling.unavailable_probe.attention_after_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `60000..=604800000` | `3600000` |
+| `scheduling.realtime.run_out_within_ms` (a realtime takeover handed over, since 0.12.196) | milliseconds `60000..=86400000` | `1200000` |
+| `scheduling.realtime.look_interval_ms` (a realtime takeover handed over, since 0.12.196) | milliseconds `1000..=3600000` | `20000` |
+| `scheduling.realtime.resume_rounds` (a realtime takeover handed over, since 0.12.196) | integer `1..=10` | `3` |
+
+**A realtime takeover handed over (since 0.12.196; `actingd-config` revision 75;
+[scheduling-pause.md](scheduling-pause.md), "A battle that runs out").** `run_out_within_ms` is how
+long at most a battle handed over runs out under the Runtime's own pause, `look_interval_ms` how far
+apart the Runtime looks at it at most (sooner after a look that pressed), and `resume_rounds` in how
+many rounds it presses the resume of one it finds paused, the hand-over's own among them. The first and the last are read at the hand-over, the
+interval at every look, so an instruction applies from the next; a deadline already set stays. None
+has a per-instance form.
 
 **The probes of an unavailable instance (Workflow #489 AVAIL-1, since 0.12.76; `actingd-config`
 revision 35; [scheduling/README.md](scheduling/README.md), "An unavailable instance is probed
@@ -953,6 +970,8 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.wal_checkpoint_interval_ms` (0.12.193) | milliseconds `100..=60000` | `1000` | no |
 | `ledger_observer.wal_limit_bytes` (0.12.193) | integer `16777216..=17179869184` (bytes) | `1073741824` | no |
 | `ledger_observer.wal_over_limit_ms` (0.12.193) | milliseconds `1000..=86400000` | `300000` | no |
+| `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
+| `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1040,8 +1059,8 @@ start (not settable). A value outside its range is `config_value_invalid` (`out_
 0.12.193 (`actingd-config` revision 69; the production stop of 2026-12-27,
 [ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
 `scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
-checks, and from the ledger's open to the first; a due check runs at the end of a pass, so a
-Runtime that never runs that long never runs one, and on a busy one the check does not end
+checks (until 0.12.196 also from each open of the ledger to the first; since then a restart does not
+start it again); a due check runs at the end of a pass, and on a busy Runtime it does not end
 (`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
 `wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
 database file in the background; no commit copies it. `wal_limit_bytes` is the length above which
@@ -1049,6 +1068,16 @@ the whole-file check gives its read snapshot back, and `wal_over_limit_ms` how l
 stay longer than that before `ledger_wal_over_limit` says so (again each time it doubled). All four
 are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`).
+
+0.12.196 (`actingd-config` revision 73;
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
+`scrub_progress_interval_ms` is how often at most the scrub records how far its pass is, so that a
+restart goes on there; a shorter one lets a restart read less twice and writes more records.
+`scrub_overdue_days` is after how many days without a round, a pass over every record and the
+whole-file check at its end, the warning `ledger_check_overdue` is written, then once a day until one
+ends; it is written no earlier than a day after a whole-file check fell due
+(`scrub_whole_file_check_interval_ms`), whatever number of days is set. Both are read when the
+ledger opens (not settable); a value outside its range is `config_value_invalid` (`out_of_range`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,
@@ -2506,7 +2535,8 @@ said in one place, and every adb the Runtime starts is started in one way.
 - **A server that does not end on request.** An adb client that finds no server starts one, which
   keeps the client's environment. With `ADB_REJECT_KILL_SERVER` set such a server does not end when
   a client asks it to, so any adb of this workspace may be the one that starts it. The switch is
-  adb's own; whether the pinned adb honours it has not been measured. It takes effect with the next
+  adb's own; the pinned adb honours it (measured on a spare port: the request is answered with a
+  failure and the server goes on). It takes effect with the next
   server that starts, never on one that runs. Such a server ends with its process alone: neither
   `adb kill-server` nor an adb of another version ends it, one the Runtime itself is configured with
   (`adb_path`) included, whose commands then fail and say so.
@@ -2519,7 +2549,7 @@ said in one place, and every adb the Runtime starts is started in one way.
   the selected configuration or the candidate it is given (adb's own port where neither is there or
   can be read); the guard `adb` of a deploy ([install-cli.md](install-cli.md), "Guards"). Changing
   the port moves no server: the next adb command starts one on the new port, and the old one keeps
-  running until its process ends.
+  running until its process ends, which "Changing the port" below says who does.
 - **Refusal.** A value that is no integer is `config_value_invalid` (`wrong_type`), 0 or a number no
   port has `config_value_invalid` (`out_of_range`, with `range_min` and `range_max`), each naming
   the key, at start, in `check-config` and by the Lab's `devices`. `actingd-config` revision 72
@@ -2528,13 +2558,91 @@ said in one place, and every adb the Runtime starts is started in one way.
 
 ### The adb gate
 
-Since 0.12.195, `apps/adb-gate`, the program `actingcommand-adb-gate`. **Nothing starts it yet**, no
-archive holds it and no member of this section names it; its start's own options do. It is made to
-stand on the port every adb of the machine looks for its server on, while the real server listens on
-another: it tells which program connects, judges each request, hands an allowed one to the real
+Since 0.12.195, `apps/adb-gate`, the program `<install root>\tools\actingcommand-adb-gate.exe`. **While
+`adb_gate.server_port` is 5037, the default, there is none**: nothing asks for one or starts one, and
+the adb server, the watchdog and the deploy check are as they were. On another port it stands on
+5037, the port every adb of the machine looks for its server on, while the real server listens on the
+configured one: it tells which program connects, judges each request, hands an allowed one to the real
 server byte for byte and its answer back, and answers a refused one in adb's own form of a failure,
 which an adb prints and ends at.
 
+- **Who starts it.** The Runtime, at its start and the moment the gate it knew ends, on a thread of
+  its own with growing rests (0, 1, 5, 30, 60 s) for one that ends again and again, by the port it
+  started with; and the watchdog's tick, by the configuration's, while no Runtime holds its owner lock
+  ([runtime-watchdog.md](runtime-watchdog.md), "The adb gate"). So a file that was changed under a
+  running Runtime starts no gate, neither by a tick nor by a second Runtime: a start looks after the
+  gate once it holds the owner lock and its ledger is open, before its devices, and one that finds the
+  lock held ends without a look. Either asks the gate over its control channel, two seconds at most,
+  and starts one where none answers, or where the one that does is this installation's with another
+  build, adb or port. The program and the protected adb have to be the files the Tools'
+  `BUILD-MANIFEST.json` lists, else none is started. The gate of another installation is left alone.
+  It runs outside its starter's job, without a window, and writes `watchdog\adb-gate.log`. A gate that
+  cannot be had stops nothing: `adb_gate_not_standing` says why, `adb_gate_trouble` in one word.
+- **The real server** is the one on the configured port. The gate takes it on where the protected adb
+  listens there, whoever started it, and has the protected adb start one (`start-server`, with the port
+  and the switch above) where nobody listens, at most once a minute and after it saw to 5037. It starts
+  none where another program listens, and none beside an adb server that stands on 5037 and that it does
+  not end, or beside a process there it cannot tell (`adb_gate_server_unready`): two servers would take
+  the phones on USB from each other. It cannot keep the Runtime's own adb from starting one then. The
+  server outlives the gate.
+- **Whose server is ended.** Another program's adb may not push the shared server out (the owner's
+  ruling of 12-27), and an adb server on 5037 that is not the real one keeps the gate from its port,
+  the protected adb's own too; whoever uses the protected adb reaches the real server through the gate.
+  So where the gate finds its port taken, it ends the process there, and only when all of this is
+  known, twice, the second time while it holds the process:
+  - one process listens where a client of 127.0.0.1:5037 arrives, and its file is the protected adb or
+    goes by adb's own name;
+  - on the configured port nobody listens, or another process that runs the protected adb. The same
+    process on both is the real server, which was given a forward of 5037 (`port_the_server`): take the
+    forward away, `adb -P <adb_gate.server_port> forward --remove tcp:5037` with the protected adb;
+  - its adb is not the one another installation of this software has: `tools\platform-tools\adb.exe`
+    of a folder with a `runtime\BUILD-MANIFEST.json`, with the SHA-256 that folder's
+    `tools\BUILD-MANIFEST.json` lists for it, and not below the gate's own installation. Such a one is
+    only said (`port_other_installation`): it may be the server of a Runtime that runs. Every other adb
+    is another program's, whatever its version: also one with the protected adb's bytes at another
+    place, one anywhere else in an installation, the gate's own among them, and one whose manifest
+    cannot be read or lists other bytes.
+
+  In every other case nothing is ended; it is said and tried again every five seconds. A program whose
+  server was ended three times within ten minutes is left too (`port_keeps_coming`) until the first of
+  them is ten minutes ago: something starts it again, which ending it does not stop. Every server ended
+  is a line of `adb-gate.log`, and the last one of the watchdog's log (`adb_gate_server_closed`). No key
+  turns this off, and no mode.
+- **An update** replaces the gate's file while it runs ([install-cli.md](install-cli.md), "the
+  short-lived helpers"). The gate of the new build then takes the earlier one's place: that one stops
+  listening and ends every connection it has, and ends itself once the new one has the port; when the
+  new one does not have it within two seconds, the earlier one goes on. The mode is kept; the adb
+  server and the Runtime's own connections are not touched.
+- **The control channel** is a named pipe only the current user can open. Over it a program asks how the
+  gate stands, sets the mode, reads what was judged, hands the port over and tells the gate to leave
+  (`crates/adb-gate-link`). The gate keeps nothing across its end.
+- **Telling it to leave.** `tools\actingcommand-adb-gate.exe --leave 5037` ends the gate that stands,
+  which starts no adb server any more, and prints the process id of the one behind it, which runs on.
+  Exit 0 once no gate stands, 1 with the reason else. Whoever keeps a gate starts another, so this is
+  for when neither the Runtime nor the watchdog's task does.
+- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the server on
+  a port other than 5037; it does not end on request (above), only with its process.
+  - *From 5037 to a port of its own.* The gate ends the server on 5037 itself, takes the port and then
+    starts one on the new port; only a server it leaves (`port_other_installation`) has to be ended by
+    hand. So that there are never two servers: see that nobody listens on the new port and that the
+    system does not reserve it (`netsh interface ipv4 show excludedportrange protocol=tcp`); `down`;
+    `config replace` with the port; wait for the watchdog's next tick, until `actingwatch status` shows
+    `stand` and `server` of `adb_gate.status` as `held`; `up`. A `config replace` while the Runtime runs
+    comes to the same, except that the Runtime's first adb command may start the new server a moment
+    before the gate ends the old one.
+  - *From such a port to another one, or back to 5037*: `watchdog uninstall`; `down`; `--leave 5037`; end
+    the process it names, once its file is seen to be the installation's `tools\platform-tools\adb.exe`;
+    `config replace`; `watchdog install`; `up`. Without this the old server stays beside the new one,
+    and back on 5037 the gate stays too, which nobody keeps then.
+  - *An update with another `adb.exe`*, which cannot be replaced while it runs: the same up to the end of
+    that process, then the update, `watchdog install` and `up`.
+  - *Removing the installation*: the same up to the end of that process, then the folder.
+  - *What `up` says at the end of the second and the third.* No adb server runs then, so its answer has
+    `install_caveat_noted` with `install_caveat` `guard_failed` and the guard `adb`. That is expected
+    and holds nothing up: the Runtime starts, and with it the gate and its server, or on 5037 the server
+    alone, with the Runtime's first adb command, and the guard finds a server from then on. `actingctl
+    install start` refuses there instead and takes `--ack-guard adb`. On another port than 5037, waiting
+    for `stand` and `server` to be `held` before `up`, as in the first, avoids it.
 - **What it goes by: the program that connects, not who started it.** The system's table of
   connections names the process, and the process its file. The one protected adb (its path, with
   every link followed, and its file's SHA-256) passes, whatever program started it. Any other adb, at
@@ -2567,7 +2675,8 @@ which an adb prints and ends at.
   what is new to full rows is counted together in one, a first refusal past them is not said, and
   that a table is full is one line.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
-  device without an adb server, and one that ends processes. It is no sandbox.
+  device without an adb server, a server another adb is told to start on a third port, and one that
+  ends processes. It is no sandbox.
 
 ## The `store_foreground` section (STORE-FG-2)
 
@@ -3329,7 +3438,9 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 The Lab writes an entry from a declaration and changes one without a restart (`external-runner add`,
 `remove` and `update`, External runners E3; [install-cli.md](install-cli.md), "Changing one external
 runner"; [external-runner-declaration.md](external-runner-declaration.md)); a person may write one by
-hand all the same.
+hand all the same. From a declaration of the second version (External runners L2, since 0.12.196) no
+digest is written for a file of the program's own folder, which is updated freely: it is only checked
+to be there. `program` always has its digest from such a declaration, whichever folder it is in.
 
 - **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
   defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
@@ -3481,8 +3592,8 @@ hand all the same.
   runner, for its first file that does not pass, with `external_runner` the runner,
   `external_runner_file` the file by its place (never its path) and `state`; the start writes it
   as a warning daemon line, and `check-config` passes with it as a `note`. A file that names the
-  member, even `{}`, has the subsystem row `external_runners` in `config.subsystems`, right after
-  `env_overrides`: `config_subsystem_configured`, enabled when at least one runner passed, and each
+  member, even `{}`, has the subsystem row `external_runners` in `config.subsystems`, after the
+  rows every start has: `config_subsystem_configured`, enabled when at least one runner passed, and each
   `external_runner_unavailable` a `note` link of it (as a program a channel of `agent_wake` names
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
   start, or (Workflow #501 E1) the latest apply of a file, found; nothing reads it to hold a run

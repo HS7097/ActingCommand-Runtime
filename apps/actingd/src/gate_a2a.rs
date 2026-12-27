@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #378 A2a, part 2 (brief-a2a.md, tests T1 and T4): every refusal of actingd's
+//! Workflow #378 A2a, part 2 (brief-a2a.md, test T1): every refusal of actingd's
 //! `ledger-maintenance` arguments carries an active registered code of category `error` (test
-//! plan A-1, the registry half), and an ignored environment override is warned about as the fixed
-//! code `env_override_ignored` with the variable as a value (decision D6). Workflow #434 LAB-6S4a
-//! (0.12.63): the `--install-held` input is gone, and with it its half of T1.
+//! plan A-1, the registry half). Workflow #434 LAB-6S4a (0.12.63): the `--install-held` input is
+//! gone, and with it its half of T1. Workflow #513 (`actingd-config` revision 74): the ignored
+//! environment override is gone, and with it T4.
 
-use super::{ActingdError, config, ledger_maintenance};
-use actingcommand_contract::outcome::Category;
-use actingcommand_device::EnvOverrides;
-use std::ffi::{OsStr, OsString};
+use super::{ActingdError, ledger_maintenance};
+use std::ffi::OsString;
 
 fn arguments(values: &[&str]) -> Vec<OsString> {
     values.iter().map(OsString::from).collect()
@@ -60,57 +58,4 @@ fn gate_ledger_maintenance_refusals_carry_registered_error_codes() {
             &refusal_code(&refused),
         );
     }
-}
-
-/// #378 A2a T4 (brief-a2a.md; M378:81, SPEC:54, decision D6).
-#[test]
-fn gate_an_ignored_env_override_is_warned_as_the_fixed_code_with_the_variable() {
-    let set = [EnvOverrides::VARIABLES[0], EnvOverrides::VARIABLES[3]];
-    let (_, ignored) = config::env_overrides(false, |name| {
-        set.contains(&name)
-            .then(|| OsStr::new("configured").to_owned())
-    });
-    let warnings = config::env_override_warnings(&ignored);
-    assert_eq!(
-        warnings.len(),
-        set.len(),
-        "one warning per set and ignored variable"
-    );
-    let catalog =
-        actingcommand_contract::outcome::catalog_json().expect("the embedded catalog parses");
-    let entry = &catalog["codes"]["env_override_ignored"];
-    assert_eq!(entry["category"], "warning", "{entry}");
-    assert_eq!(entry["values"]["variable"], "required", "{entry}");
-    for (warning, variable) in warnings.iter().zip(set) {
-        assert_eq!(warning.code().as_str(), "env_override_ignored");
-        assert_eq!(warning.category(), Category::Warning);
-        assert_eq!(
-            warning
-                .value("variable")
-                .and_then(serde_json::Value::as_str),
-            Some(variable)
-        );
-        assert!(
-            !warning.code().as_str().contains(variable),
-            "the code spelling carries no variable"
-        );
-    }
-    // #378 A3 (Fail Loud, coordinator ruling 11): the startup record names every ignored
-    // variable in the `env_overrides` row of `config.subsystems`.
-    let manifest = actingcommand_contract::RuntimeConfigManifest {
-        subsystems: vec![config::env_overrides_subsystem(Some(false), &ignored)],
-        parameters: Vec::new(),
-    };
-    let subsystems =
-        manifest.subsystems_fact_record(0, actingcommand_contract::OriginModule::Runtime);
-    assert!(
-        matches!(
-            &subsystems.value,
-            actingcommand_contract::FactValue::RecordList(rows)
-                if rows[0].get(actingcommand_contract::CONFIG_SUBSYSTEM_IGNORED_VARIABLES_FIELD)
-                    == Some(&actingcommand_contract::FactScalar::String(set.join(",")))
-        ),
-        "the env_overrides row names the ignored variables: {:?}",
-        subsystems.value
-    );
 }

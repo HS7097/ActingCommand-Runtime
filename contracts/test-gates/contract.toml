@@ -95,7 +95,6 @@ tests = [
     "actingcommand-contract::gate::c1::outcome_budget::gate_a_list_value_keeps_64_items_and_records_its_total",
     "actingcommand-contract::gate::c1::outcome_budget::gate_an_oversized_chain_loses_raw_text_from_the_deepest_link_first",
     "actingcommand-contract::gate::c1::outcome_budget::gate_an_oversized_tree_drops_its_deepest_links_after_every_raw_text_is_cut",
-    "actingcommand-actingd::bin:actingcommand-actingd::gate_a2a::gate_an_ignored_env_override_is_warned_as_the_fixed_code_with_the_variable",
 ]
 incident = ["#382 C-1", "#378 A2a"]
 
@@ -1274,6 +1273,25 @@ tests = [
 ]
 incident = ["Realtime press"]
 
+# How far the ledger's background check is, the contract's half (since 0.12.196; runtime-client 43; contracts/performance-control.md, "Status read"), no sleep and no device. A PerformanceStatus that does not ask is the text of revision 41, and a reader of 41 passes over with_ledger_check of one that does (k1). An answer without ledger_check is the one of 41; one with it reads back as it was, and is refused with both of its times, with neither, and with more records read than there are; one whose phase is searching holds together with neither time and is refused with one (k2). Adapted, the requirement raising ledger's max to 21, actingd-config's to 73 and runtime-client's to 43: sh1's l2_l3_probe_findings_and_dump_imports_read_back (a health record that is an info reads back, a success and a fatal one are refused) and actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([3, 21], [5, 73], [18, 43])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_ledger_check::ledger_check_k1_a_request_that_does_not_ask_is_revision_41s_and_one_that_does_is_read_as_it",
+    "actingcommand-contract::lib::runtime::gate_ledger_check::ledger_check_k2_the_answer_carries_it_only_when_it_is_there_and_it_holds_together",
+]
+incident = ["12-27 stop"]
+
+# A realtime takeover handed over (0.12.196; runtime-client 44; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action hand_over is one word, reads back and judges one judgement of 40 000 ms (h1); an answer without run_out is written as before, one with it holds together only beside the one judgement of a resume that did not find the battle over before it pressed, of the reason takeover.running_out, a deadline and the battle's application first, reads back and never falls short, handed_over_unresumed saying where the resume did and handed_over_unwatched where nothing looks at the battle (h2); its receipt is completed with the success code alone, or with the host's warning as that code's cause, always where the resume fell short or nothing looks at the battle and never where nothing was replaced, and a resume that fell short with the holds standing fails its request (h3). Adapted: every answer a test writes out names run_out none (gate_realtime_press, the host's gate_realtime_s2, actinglab's gate_realtime_s4 and gate_realtime_s5), asserting what it did
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_realtime_hand_over::realtime_hand_over_h1_the_action_is_one_word_and_judges_one_judgement",
+    "actingcommand-contract::lib::runtime::gate_realtime_hand_over::realtime_hand_over_h2_an_answer_says_what_replaced_the_holds_and_never_falls_short",
+    "actingcommand-contract::lib::runtime::gate_realtime_hand_over::realtime_hand_over_h3_a_hand_over_that_fell_short_is_completed_with_its_warning",
+]
+incident = ["Realtime hand-over"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"
@@ -1502,3 +1520,24 @@ tests = [
     "actingcommand-contract::lib::event::tests::gate_live_view_s5::live_view_s5_c4_a_public_page_says_the_action_and_nothing_else_of_either_record",
 ]
 incident = ["live view S5"]
+
+# The adb gate, S2 (since 0.12.196; contracts/runtime-config.md, "The adb gate"), what the gate and its keepers share. While the server port is 5037 keeping a gate and looking at it ask, read and start nothing and say nothing. On another port a gate is started where none answers, or none in time or in words this build knows, and where the one there is of the same place with another build, adb or port; the right one and another installation's are left, a channel the system refuses starts nothing; files that are not as the Tools' manifest lists them, a refused start, a silent gate, an earlier one that still stands and what the gate says of its two ports are each said by their own word, the gate that stands staying as it was; of two starters at once the second says nothing of a start. The start is the gate and the adb the manifest lists, each checked, a path in the system's own spelling the same place
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::on_adbs_own_port_there_is_no_gate_and_nothing_is_touched",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::a_gate_is_started_where_none_answers_or_the_one_there_is_outdated",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::what_keeps_the_gate_from_standing_is_said",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::a_start_goes_by_the_files_the_installed_tools_list",
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::a_gate_that_was_started_is_named_by_its_process_and_its_file",
+]
+incident = ["another program's adb stops the shared server"]
+
+# The adb gate, S2 (since 0.12.196), its control channel on real pipes of the test's own ports: one holder at a time, a line each way, a wait that ends, the end of the gate seen by its client; the access list the system keeps for both ends holds one entry, full access for the current user's SID, and nobody else
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::pipe::tests::a_channel_has_one_gate_and_answers_line_by_line",
+    "actingcommand-adb-gate-link::lib::pipe::tests::the_channel_opens_to_the_current_user_alone",
+]
+incident = ["another program's adb stops the shared server"]

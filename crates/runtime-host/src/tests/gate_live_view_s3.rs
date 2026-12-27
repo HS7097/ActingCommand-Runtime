@@ -28,13 +28,15 @@
 //   the larger of the two since S6's fix round 1); a
 //   larger picture ends it `geometry_outgrew`.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock, and the fake
-// stream's wait blocks on its condition variable at most as long as the writer asks. The fake
-// stream and what is marked `pub(super)` serve the S6 gate too (`gate_live_view_s6`).
+// stream's wait blocks on its condition variable at most as long as the writer asks. The view's
+// writer thread may be the one that ends it, so s3_h10 waits, within a bound, for the header to say
+// so (`gate_live_view_s2::ended_header_of`). The fake stream and what is marked `pub(super)` serve
+// the S6 gate too (`gate_live_view_s6`).
 
 use super::gate_live_view_s2::{
-    ALIAS, FRAME, assert_same_run, configured_state, connection, header_of, latest_frame,
-    lone_host, longest_lease, manual_clock, observe, open_of, reader_of, run_task, status_of,
-    traced_run_on,
+    ALIAS, FRAME, assert_same_run, configured_state, connection, ended_header_of, header_of,
+    latest_frame, lone_host, longest_lease, manual_clock, observe, open_of, reader_of, run_task,
+    status_of, traced_run_on,
 };
 use super::*;
 use actingcommand_contract::{
@@ -651,7 +653,7 @@ fn s3_h10_an_original_view_takes_the_streams_video_size_and_a_larger_picture_out
         (LiveViewState::Ended, Some(LiveViewEnd::GeometryOutgrew))
     );
     assert_eq!(
-        header_of(&reader).status.state,
+        ended_header_of(&reader).status.state,
         SurfaceState::Ended {
             end: EndWord::GeometryOutgrew
         }

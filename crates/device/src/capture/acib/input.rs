@@ -10,10 +10,11 @@
 //!   names [`ACIB_TOUCH_BACKEND`] with its input check passed.
 //! - **A tap, a long tap, a swipe and a drag** (the drags of a prepared plan: the vertical brake,
 //!   the pause and the brake, the path) are each one `acib tap`, `long-tap`, `swipe` or `drag`
-//!   with `--frame <W>x<H> --orientation <o>`: the frame and the interface orientation the host's
-//!   foreground gate read with `acib front` for this very input ([`AcibTouchState`]), which is
-//!   taken once; an input with no such reading sends nothing (`ios_front_unread`), and neither does
-//!   a point outside the frame or a gesture longer than `acib` takes.
+//!   with `--frame <W>x<H> --orientation <o>`: the frame and the interface orientation the host
+//!   read with `acib orientation` for this very input ([`AcibTouchState`]; until 0.12.196 with
+//!   `acib front`), which is taken once; an input with no such reading sends nothing
+//!   (`ios_front_unread`), and neither does a point outside the frame or a gesture longer than
+//!   `acib` takes.
 //! - **The reset** is one `acib release`: the stream started and stopped, every contact lifted at
 //!   the centre of the screen. It presses nothing.
 //! - **A key and a text** are refused before anything is sent: `acib` has no command for either,
@@ -44,17 +45,17 @@
 //! whose child the system could not start, is asked again by a new child within the same input, on
 //! the same reading of its frame: three asks at most, [`ACIB_TOUCH_ASK_WAITS`] apart, and not once
 //! the input has used more than [`ACIB_TOUCH_ASK_AGAIN_WITHIN`]. Fix round 1 (the coordinator's
-//! rulings of 12-05, 6 and 7): the reading was the gate's for that input, so before each ask again
-//! the foreground is read once more as the gate reads it, of the application and the frame's shape
-//! of that reading, and leaves no reading for another input; only an application still in front in
-//! the reading's orientation is asked again, and any other answer, or any mishap of the read, ends
-//! the input with its last ask's failure. The open's probe asks again only
+//! rulings of 12-05, 6 and 7): the reading was the host's for that input, so before each ask again
+//! the interface's orientation is read once more as the host reads it (since 0.12.196 the
+//! orientation alone, not what is in front), and leaves no reading for another input; only an
+//! interface still in the reading's orientation is asked again, and any other answer, or any mishap
+//! of the read, ends the input with its last ask's failure. The open's probe asks again only
 //! when it built its tunnel and a service in it did not answer (`ios_touch_service_failed` with no
 //! `acib` word), and not once it has used more than [`ACIB_PROBE_ASK_AGAIN_WITHIN`]. Each ask again
 //! is one warning (`input_ios_retried`, where the source's warnings go); the kernel and the host
 //! see one input and one result. A press not known to have ended is never asked again.
 
-use super::front::{IosFront, IosOrientation, ask_acib_front};
+use super::front::{IosFrameOrientation, IosOrientation, ask_acib_orientation};
 use super::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_KEY_SALT_VARIABLE, ACIB_POLL, AcibCaptureSource,
     AcibCommand, AcibLauncher, ChildEnded, ChildProblem, ChildRefused, Readers, StreamRead,
@@ -131,11 +132,11 @@ const ACIB_TOUCH_ASK_WAITS: [Duration; 2] =
 /// Workflow #479 IOS-INPUT: an input that has used more than this when an ask fails asks no more:
 /// the wait of a gesture of no length (11 s). `acib` answers a tap by its own deadline (9.05 s),
 /// within it, so a tap's first ask that pressed nothing is asked again. Fix round 1: it is judged
-/// before the foreground is read again, and that read's time is the input's; so a tap with its
-/// asks ends within 32.45 s (this, the 400 ms wait, the wait of the `acib front` read again before
-/// the last ask, 10 s, and the last ask's own wait, 11.05 s), and the release after a last ask
-/// whose press is not known adds its own wait (11 s) as before: 43.45 s, after the gate's own read
-/// (10 s), far within a client's wait for a tap (125 s with its defaults).
+/// before the orientation is read again, and that read's time is the input's; so a tap with its
+/// asks ends within 32.45 s (this, the 400 ms wait, the wait of the `acib orientation` read again
+/// before the last ask, 10 s, and the last ask's own wait, 11.05 s), and the release after a last
+/// ask whose press is not known adds its own wait (11 s) as before: 43.45 s, after the host's own
+/// read (10 s), far within a client's wait for a tap (125 s with its defaults).
 const ACIB_TOUCH_ASK_AGAIN_WITHIN: Duration = Duration::from_millis(acib_touch_wait_ms(0));
 /// Workflow #479 IOS-INPUT: the open's probe that has used more than this when it fails asks no
 /// more, so that a handset's preparation, its probe with its asks again and its first frame with
@@ -152,15 +153,15 @@ const _: () = assert!(
         <= actingcommand_contract::CONNECTION_PREPARATION_WAIT_MS as u128
 );
 
-/// The frame and the interface orientation `acib front` read for one coordinate input.
+/// The frame of one coordinate input and the interface orientation `acib orientation` read for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FrontReading {
+pub(super) struct OrientationReading {
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) orientation: IosOrientation,
 }
 
-impl FrontReading {
+impl OrientationReading {
     /// Whether the pixel `(x, y)` lies in the frame.
     fn holds(&self, (x, y): (i32, i32)) -> bool {
         u32::try_from(x).is_ok_and(|x| x < self.width)
@@ -182,17 +183,14 @@ enum PressState {
 
 #[derive(Debug, Default)]
 struct TouchState {
-    /// The reading for the next coordinate input, beside the application it was read of (Workflow
-    /// #479 IOS-INPUT fix round 1: the input reads the foreground of that application again before
-    /// an ask again).
-    front: Option<(FrontReading, String)>,
+    /// The reading for the next coordinate input.
+    reading: Option<OrientationReading>,
     press: PressState,
 }
 
-/// Workflow #479 IOS-RUN: what an iOS handset's foreground check, its input and its application
-/// commands share, the registration's own, in memory: the reading of `acib front` for the next
-/// coordinate input (with the application it was read of), and whether a gesture's press is not
-/// known to have ended.
+/// Workflow #479 IOS-RUN: what the reads of an iOS handset's screen, its input and its application
+/// commands share, the registration's own, in memory: the reading of `acib orientation` for the next
+/// coordinate input, and whether a gesture's press is not known to have ended.
 #[derive(Debug, Default)]
 pub struct AcibTouchState {
     state: Mutex<TouchState>,
@@ -217,7 +215,7 @@ impl AcibTouchState {
     fn mark_unsettled(&self) {
         let mut state = self.lock();
         state.press = PressState::Unsettled;
-        state.front = None;
+        state.reading = None;
     }
 
     /// The application was stopped: after a press not known to have ended, its next launch
@@ -238,18 +236,18 @@ impl AcibTouchState {
         }
     }
 
-    /// The gate's reading for the next coordinate input, of the application `bundle`.
-    pub(super) fn note_front(&self, reading: FrontReading, bundle: &str) {
-        self.lock().front = Some((reading, bundle.to_owned()));
+    /// The host's reading for the next coordinate input.
+    pub(super) fn note_reading(&self, reading: OrientationReading) {
+        self.lock().reading = Some(reading);
     }
 
-    pub(super) fn forget_front(&self) {
-        self.lock().front = None;
+    pub(super) fn forget_reading(&self) {
+        self.lock().reading = None;
     }
 
-    /// The reading for this coordinate input and the application it was read of, taken once.
-    fn take_front(&self) -> Option<(FrontReading, String)> {
-        self.lock().front.take()
+    /// The reading for this coordinate input, taken once.
+    fn take_reading(&self) -> Option<OrientationReading> {
+        self.lock().reading.take()
     }
 }
 
@@ -453,7 +451,7 @@ pub fn open_acib_touch(
 
 /// The base of a command of the phone whose key is `device_key`: the verb, the key on the command
 /// line, the salt in the child's environment alone.
-fn command_base(
+pub(super) fn command_base(
     source: &AcibCaptureSource,
     program: &Path,
     verb: &str,
@@ -1085,7 +1083,7 @@ pub struct AcibInputBackend {
 }
 
 impl AcibInputBackend {
-    /// One gesture on the frame the foreground gate read for it. Workflow #479 IOS-INPUT (the
+    /// One gesture on the frame the host read the orientation for. Workflow #479 IOS-INPUT (the
     /// coordinator's rulings of 12-05, 1 and 2): an ask that is known to have pressed nothing
     /// ([`TouchEnd::asks_again`]) is asked again by a new child of the same command, on the same
     /// reading of the frame, after the waits of [`ACIB_TOUCH_ASK_WAITS`] on the launcher's time,
@@ -1093,24 +1091,24 @@ impl AcibInputBackend {
     /// [`ACIB_TOUCH_ASK_AGAIN_WITHIN`]; each ask again is one warning (`input_ios_retried`). The
     /// last ask's end is the input's, handled as before: an ask whose press is not known to have
     /// ended is the last one. Fix round 1 (the coordinator's rulings of 12-05, 6, 7 and 9): after
-    /// that judgement and the wait, and before the warning and the ask again, the foreground is
-    /// read once more ([`Self::still_in_front`]); an answer other than the application in front
-    /// in the reading's orientation, or any mishap of that read, makes the ask that failed the last
-    /// one, with nothing more given; a read whose child's end could not be confirmed leaves its
-    /// resources unconfirmed beside that ask's failure.
+    /// that judgement and the wait, and before the warning and the ask again, the interface's
+    /// orientation is read once more ([`Self::still_turned_so`]); an answer other than the reading's
+    /// orientation, or any mishap of that read, makes the ask that failed the last one, with nothing
+    /// more given; a read whose child's end could not be confirmed leaves its resources unconfirmed
+    /// beside that ask's failure.
     fn gesture(&mut self, gesture: &Gesture) -> DeviceResult<()> {
         let verb = gesture.verb();
         if self.touch.press_unsettled() {
             return Err(refused(verb, IosInputProblem::IosPressUnsettled));
         }
-        let Some((front, bundle)) = self.touch.take_front() else {
+        let Some(reading) = self.touch.take_reading() else {
             return Err(refused(verb, IosInputProblem::IosFrontUnread));
         };
         let planned_ms = gesture.planned_ms();
         if planned_ms > ACIB_GESTURE_LIMIT_MS {
             return Err(refused(verb, IosInputProblem::IosGestureTooLong));
         }
-        if !gesture.points().into_iter().all(|at| front.holds(at)) {
+        if !gesture.points().into_iter().all(|at| reading.holds(at)) {
             return Err(refused(verb, IosInputProblem::IosPointOutsideFrame));
         }
         let Some(program) = self.source.program().filter(|program| program.is_file()) else {
@@ -1119,9 +1117,9 @@ impl AcibInputBackend {
         let mut command = command_base(&self.source, program, verb, &self.device_key);
         command.arguments.extend([
             "--frame".to_owned(),
-            format!("{}x{}", front.width, front.height),
+            format!("{}x{}", reading.width, reading.height),
             "--orientation".to_owned(),
-            front.orientation.as_str().to_owned(),
+            reading.orientation.as_str().to_owned(),
         ]);
         command.arguments.extend(gesture.flags());
         command.arguments.extend([
@@ -1139,7 +1137,7 @@ impl AcibInputBackend {
             match (waits.next(), end.failure) {
                 (Some(wait), Some(failure)) if again => {
                     launcher.pause(*wait);
-                    match self.still_in_front(&bundle, front) {
+                    match self.still_turned_so(reading) {
                         Ok(true) => {
                             asks += 1;
                             self.source.warn(&retried(asks, failure));
@@ -1191,24 +1189,16 @@ impl AcibInputBackend {
     }
 
     /// Workflow #479 IOS-INPUT fix round 1 (the coordinator's rulings of 12-05, 6): before an ask
-    /// again, one `acib front` as the gate reads one for an input ([`ask_acib_front`]), of the
-    /// application `bundle` the input's reading `front` was read of and of that frame's shape; it
-    /// leaves no reading for another input. `Ok(true)` only when it answers the application in
-    /// front in the reading's orientation; `Ok(false)` for every other answer (not in front, not
-    /// known, another orientation) and every error of the read itself; the read's error when its
-    /// child's end could not be confirmed, which carries its unconfirmed resources (the gate's
-    /// fence).
-    fn still_in_front(&self, bundle: &str, front: FrontReading) -> Result<bool, DeviceError> {
-        let landscape = front.width > front.height;
-        match ask_acib_front(
-            &self.source,
-            &self.device_key,
-            bundle,
-            landscape,
-            &self.touch,
-        ) {
-            Ok(IosFront::InFront(orientation)) => Ok(orientation == front.orientation),
-            Ok(_) => Ok(false),
+    /// again, one read as the host makes one for an input ([`ask_acib_orientation`], since 0.12.196
+    /// the orientation alone), of the shape of the frame of the input's reading `reading`; it leaves
+    /// no reading for another input. `Ok(true)` only when it answers the reading's orientation;
+    /// `Ok(false)` for every other answer (the other shape, the other side, not read) and every
+    /// error of the read itself; the read's error when its child's end could not be confirmed,
+    /// which carries its unconfirmed resources (the fence of the host's own read).
+    fn still_turned_so(&self, reading: OrientationReading) -> Result<bool, DeviceError> {
+        let landscape = reading.width > reading.height;
+        match ask_acib_orientation(&self.source, &self.device_key, landscape, &self.touch) {
+            Ok(answer) => Ok(answer == IosFrameOrientation::Fits(reading.orientation)),
             Err(error)
                 if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) =>
             {

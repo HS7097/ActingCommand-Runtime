@@ -3,7 +3,7 @@
 // Test-only: the neutral builds, release folders and roots of the INST-1 gates, and the fake host
 // they run `actingctl install` on. Every name is neutral; no file is a real program.
 
-use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
+use super::host::{Host, Installer, Listener, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
     ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen, PauseFailed,
@@ -1229,12 +1229,21 @@ impl Host for FakeHost {
         })
     }
 
-    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome> {
+    /// The process a test says listens there, with the image of `processes` it has, if any.
+    fn listening_process(&self, port: u16) -> Result<Option<Listener>, Outcome> {
         self.ports_asked.borrow_mut().push(port);
         if self.listeners_unread.get() {
             return Err(Outcome::new(ActingctlCode::ProcessProbeFailed));
         }
-        Ok(self.listeners.borrow().get(&port).copied())
+        Ok(self.listeners.borrow().get(&port).map(|&pid| Listener {
+            pid,
+            program: self
+                .processes
+                .borrow()
+                .iter()
+                .find(|image| image.pid == pid)
+                .map(|image| image.path.clone()),
+        }))
     }
 }
 

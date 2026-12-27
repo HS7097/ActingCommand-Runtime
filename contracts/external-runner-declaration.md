@@ -1,7 +1,10 @@
 # The declaration of an external runner
 
 External runners E3, since 0.12.191; the coordinator's rulings of 2026-12-26 on adding and removing
-external runners. Code: `crates/lab-rescue/src/install/runner_declaration.rs`.
+external runners. Code: `crates/lab-rescue/src/install/runner_declaration.rs`. This page describes the
+first version of the format, which is read as before; "The second version" below says what the second
+(External runners L2, since 0.12.196) has more and has otherwise. A new declaration is written in the
+second.
 
 An external runner is a program an external step of a package may run on this machine
 ([runtime-config.md](runtime-config.md), "External runners"). Its entry in the configuration holds
@@ -110,12 +113,60 @@ Three placeholders are filled in, anywhere in an argument, each with a canonical
 External runners L1 (since 0.12.194): the entry an `add` or an `update` writes has `{home}` in place of
 the program's own folder (`--home`) wherever an argument so filled in names it or a place in it, and
 the Runtime fills that in at each start ([install-cli.md](install-cli.md), "Changing one external
-runner", *Attached to an application*). A declaration does not write it: it does not say which of its
-folders is the program's own, nor which application the runner is for; the caller does.
+runner", *Attached to an application*). A declaration does not write it: one of the first version does
+not say which of its folders is the program's own, and none says which application the runner is for;
+the caller does.
 
 Every other `{` or `}` is refused; there is no way to write one. The placeholders a package's own
 arguments use ([linear-steps.md](linear-steps.md), "External steps") are filled in by the Runtime at
 each run and have no place here.
+
+## The second version
+
+External runners L2 (since 0.12.196; the owner's direction of 2026-12-27): a person gives the program's
+own folder, and the declaration says the rest. The program's host and its declaration are kept together,
+in a folder of their own beside the program's
+([install-cli.md](install-cli.md), "Knowing a program by its folder").
+
+```json
+{
+  "schema_version": "actingcommand.external-runner-declaration.v2",
+  "id": "engine_a",
+  "label": "Engine A",
+  "home": "engine",
+  "detect": ["lib/engine.dll", "about.json"],
+  "versions": {"file": "lib/engine.dll", "min": "1.2", "max": "1.4"},
+  "adb_server": "It can stop the adb server when it ends. Its host sets that off and takes no argument for it.",
+  "folders": {
+    "host": {"from": "declaration"},
+    "overlay": {"from": "caller", "optional": true}
+  },
+  "program": "host:runner.exe",
+  "files": ["host:parts/**/*", "engine:lib/engine.dll"],
+  "args": ["--engine", "{dir:engine}", ["--overlay", "{dir:overlay}"]],
+  "max_ms": 900000,
+  "device_access": "lent"
+}
+```
+
+| Member | | What it is |
+|---|---|---|
+| `home` | required | the name of the folder that is the program's own: the entry's `home`, the copy an application gets. The caller gives it (`--home`); `--dir <that name>` is the same folder, and another one is refused (`--home`, `conflicting`). The program lies in it, or an argument names it. The folder the declaration is in is its host's, never the program's own: one that is that folder, lies in it or holds it is `runner_home_of_host` |
+| `detect` | required | the relative paths, one at least and without `*`, of files that are all in that folder when it is this program's. One that lacks a file is `runner_not_recognised`, whichever command is given it |
+| `adb_server` | required | the answer, in up to 2048 bytes, to one question: does the program have a switch or a command that stops, restarts or replaces this computer's adb server, and how does its host keep it from doing so? Every application shares that server. A person is shown the answer as it is written |
+| `versions` | optional | `min` and `max`, one of them at least: the versions the host serves, numbers parted by `.`, both included and compared on the numbers each writes (`max` `1.4` takes 1.4.9). `file`, a relative path in the program's folder, is where the version is read: with `pointer` the text that JSON pointer leads to, without it the file version of a program's or a library's version resource. Without `file`, or when it says none or has more than 64 MiB, the version is not read, never guessed. One outside the range is shown and refuses nothing |
+| `folders` | optional | every other folder the declaration names, each used: `{"from": "declaration"}` is the folder the declaration is in, `{"from": "caller"}` one the caller gives by `--dir`, which `"optional": true` lets it leave out |
+
+- **A folder left out** takes what names it along: an item of `files` or `exclude`, `describe`, and an
+  argument. An item of `args` may be a list of texts, which stay or go together, so an option and its
+  folder are written in one list. The program's folder may not be optional.
+- **Digests** (`digests` `files`) are written of what is not in the program's own folder: the host's
+  program and files, and a caller's. The program itself is updated freely, so its files are registered
+  to be there and no more: one that is another file now keeps nothing from starting, one that is gone
+  does. List in `files` those of the program a start may not be without. `program`, and every file in
+  the folder the declaration is in, always have their digest, whatever name their folder is given and
+  with `digests` `none` too, which leaves out only a caller's files.
+- Every place names its folder; the name is never left out.
 
 ## Label and description
 
@@ -134,6 +185,8 @@ Each before anything is written, `install_command_refused` with its `install_ref
 | `runner_declaration_invalid` | the file does not read or is not of this format: `path`, `json_pointer` the member at fault. The entry's own shape is judged by the reader a start uses: then the pointer is empty and the cause is its `config_value_invalid` |
 | `runner_file_unmatched` | nothing is where an item names a file or a folder: `path` the place looked at, `json_pointer` the item |
 | `runner_files_too_many` | more than 512 files: `count`, `limit_count` |
+| `runner_not_recognised` | (the second version) the folder given is not the program's: `path` the folder, `json_pointer` the item of `detect` that is not there |
+| `runner_home_of_host` | (the second version) the folder taken for the program's own (`path`) is the one the declaration is in, lies in it or holds it, however it is written or linked; `json_pointer` `/home`. Attached by its host's folder, one program could be given to two applications, each by a host of its own. Keep the host and its declaration in a folder beside the program's, and have `home` name the program's |
 
 A folder that cannot be listed or a file that cannot be read is the operating system's failure, with
 its `path`.

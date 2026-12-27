@@ -37,7 +37,7 @@ column means. 158 codes.
 | `config_subsystem_configured_off` | info | none | 0.12.0 | active | settled | written | The manifest reports an explicitly disabled subsystem. |
 | `config_subsystem_discovery_bound` | info | none | 0.12.0 | active | settled | written | The manifest reports configured instance bindings for discovery. |
 | `config_subsystem_discovery_unbound` | info | none | 0.12.0 | active | settled | written | The manifest reports no configured instance discovery binding. |
-| `config_subsystem_flag_absent` | info | none | 0.12.0 | active | settled | written | The manifest reports that the subsystem's controlling flag is absent. |
+| `config_subsystem_flag_absent` | info | none | 0.12.0 | retired | settled | written | Retired in 0.12.196 with allow_env_overrides (actingd-config revision 74), whose subsystem row env_overrides was the last to say it. |
 | `config_subsystem_section_absent` | info | none | 0.12.0 | active | settled | written | The manifest reports the subsystem as off because its configuration section is absent. |
 | `config_unavailable` | error | none | 0.12.0 | active | settled | written | actingd cannot read the metadata of its configuration file: the path given with --config (or the configuration the install selection names) does not exist or… |
 | `device_acib_missing` | warning | none | 0.12.75 | active | settled | written | Configuration checking could not find the required iOS bridge program for the declared handset configuration. |
@@ -50,7 +50,7 @@ column means. 158 codes.
 | `device_group_config_invalid` | error | none | 0.12.56 | active | settled | written | The configuration violates a device-group declaration or sharing rule. |
 | `device_path_invalid` | error | none | 0.12.0 | active | settled | written | A device_paths entry (nemu_folder, nemu_ipc_dll, droidcast_apk, minitouch_path or maatouch_path) is empty, not absolute, or names no existing file or folder. |
 | `emulator_capability_admission_refused` | error | none | 0.12.0 | active | settled | written | Provider startup refused the emulator capability profile built from MuMuManager discovery: the inventory or status read the Runtime needs is not available. |
-| `env_override_ignored` | warning | none | 0.12.0 | active | settled | written | An ACTINGCOMMAND_* environment variable (variable names it) is set but not read, because allow_env_overrides is off. |
+| `env_override_ignored` | warning | none | 0.12.0 | retired | settled | written | Retired in 0.12.196 with allow_env_overrides (actingd-config revision 74): actingd reads none of the ACTINGCOMMAND_* fallback variables, so none is ignored. |
 | `external_adb_guard_unready` | warning | none | 0.12.194 | active | pending | written | The configuration names external runners, and the adb guard the Runtime hands every external program in place of adb is missing at its place in the installed… |
 | `fixture_backend_invalid` | error | none | 0.12.0 | active | settled | written | A fixture instance's fixture_backend breaks its rules: the alias is invalid, it lists no frame or too many, or max_inputs is above its bound. |
 | `fixture_backend_missing` | error | none | 0.12.0 | active | settled | written | An instance is treated as a fixture but has no fixture_backend member. |
@@ -58,8 +58,8 @@ column means. 158 codes.
 | `fixture_frame_invalid` | error | none | 0.12.0 | active | settled | written | A fixture frame of a valid size cannot be built into a frame. |
 | `fixture_frame_size_invalid` | error | none | 0.12.0 | active | settled | written | A fixture frame's width and height give no valid RGB size, exceed the per-frame bound, or do not match the length of its pixel data. |
 | `fixture_resident_size_invalid` | error | none | 0.12.0 | active | settled | written | The fixture frames of one instance are larger together than the resident bound. |
-| `governance_allowed_clients_invalid` | error | none | 0.12.0 | active | settled | written | actingd rejected governance.allowed_clients while constructing its governance policy. |
-| `governance_capability_retired` | error | none | 0.12.0 | active | settled | written | actingd's configuration names the retired governance capability member, which this build no longer accepts. |
+| `governance_allowed_clients_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.196 with the configuration's governance section (actingd-config revision 74), which had decided nothing since 0.12.63. |
+| `governance_capability_retired` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.196 with the check of its own (actingd-config revision 74): a configuration that names governance_capability is refused as one with an unknown… |
 | `host_conflict` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance's declared host differs from the host discovery reports:… |
 | `host_process_priority_applied` | info | none | 0.12.28 | active | settled | written | The daemon reported that the requested process priority settings were applied without a detected error or readback mismatch. |
 | `host_process_priority_failed` | warning | none | 0.12.28 | active | settled | written | Setting or reading back the daemon's memory or I/O priority encountered an error or a mismatch. |
@@ -159,7 +159,7 @@ column means. 158 codes.
 | `vision_check_completed` | success | none | 0.12.60 | active | settled | written | The daemon completed its vision check and returned the comparison report. |
 | `vision_config_invalid` | error | none | 0.12.0 | active | settled | written | The vision section breaks its rules: execution_provider cuda without a valid cuda_device, cpu with a cuda_device, or an empty root. |
 | `vision_manifest_reported` | success | none | 0.12.60 | active | settled | written | The vision manifest command returned the expected file requirements for the selected provider. |
-| `vision_provider_manifest_retired` | error | none | 0.12.0 | active | settled | written | actingd's configuration names the retired vision provider manifest, which the vision root replaced (Workflow #360). |
+| `vision_provider_manifest_retired` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.196 with the check of its own (actingd-config revision 74): a configuration that names vision_provider_manifest is refused as one with an… |
 | `vision_provider_path_encoding_invalid` | error | none | 0.12.0 | active | settled | written | Provider startup refused a vision path (the root, a model or runtime file) that is not valid UTF-8 before recording it; the recorded failure is… |
 | `vision_provider_unavailable` | error | none | 0.12.0 | active | settled | written | Provider startup could not build the vision provider from the models the vision root lists; the vision provider's refusal is the caused_by link (relayed). |
 | `vision_root_in_program_slot` | error | none | 0.12.0 | active | settled | written | The vision root resolves inside a program slot (A or B) of the install root, which the installer replaces on an upgrade. |

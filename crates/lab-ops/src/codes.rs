@@ -641,6 +641,9 @@ actingcommand_contract::outcome_locations! {
         ExternalRunnerAdd => "install_external_runner_add",
         ExternalRunnerRemove => "install_external_runner_remove",
         ExternalRunnerUpdate => "install_external_runner_update",
+        // External runners L2 (since 0.12.196): the rescue module's `external-runner inspect`, which
+        // program is in a folder and what an `external-runner add` of it would register; read only.
+        ExternalRunnerInspect => "install_external_runner_inspect",
     }
 }
 
@@ -816,6 +819,18 @@ actingcommand_contract::outcome_vocabulary! {
         // naming the folder it had (`path`), in a spelling `{home}` does not stand for.
         RunnerFileChanged => "runner_file_changed",
         RunnerHomeLeftNamed => "runner_home_left_named",
+        // External runners L2 (since 0.12.196; contracts/external-runner-declaration.md, "The second
+        // version"), of `external-runner inspect`, `external-runner add` and `external-runner update`,
+        // before anything is written: no declaration looked at (`count`) knows the program in the
+        // folder given (`path`; `json_pointer` the file the one the caller named asks for that is not
+        // there), and more than one does (`count`). A declaration that does not read is a related link.
+        RunnerNotRecognised => "runner_not_recognised",
+        RunnerKindAmbiguous => "runner_kind_ambiguous",
+        // External runners L2 fix round 1 (since 0.12.196), of the same three rows and before anything
+        // is written: the folder a declaration of the second version takes for the program's own
+        // (`path`) is the one the declaration is in, its host's, lies in it or holds it (`json_pointer`
+        // the declaration's `home`).
+        RunnerHomeOfHost => "runner_home_of_host",
     }
 }
 

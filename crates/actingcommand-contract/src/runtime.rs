@@ -241,6 +241,15 @@ pub use task_pause_lift::*;
 // the answer member `RealtimeControlAnswer.agent_press` (`realtime.rs`), which no client of 41 sends or
 // gets (every other action and its answer are byte for byte those of 41); `min` stays 18, declared
 // [18, 42].
+// Revision 43 (how far the ledger's background check is, since 0.12.196): the request member
+// `PerformanceStatus.with_ledger_check` and the answer member `ledger_check`
+// (`performance_status.rs`), which only a request that asks for the ledger's background check sends
+// and gets (a request without it is byte for byte that of 41, its answer too); `min` stays 18,
+// declared [18, 43].
+// Revision 44 (a realtime takeover handed over, since 0.12.196): the action `hand_over` of
+// `RealtimeControl` with the answer member `RealtimeControlAnswer.run_out` (`realtime.rs`), which no
+// client of 43 sends or gets (every other action and its answer are byte for byte those of 43); `min`
+// stays 18, declared [18, 44].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4463,7 +4472,16 @@ pub enum RuntimeOperation {
     /// Reads the shadow measurement's state (Workflow #385 P-m, PERF §4.6; register §1.61 W15):
     /// a general read from memory that reads and records nothing in the ledger. The answer is
     /// `RuntimeResult::PerformanceStatus`.
-    PerformanceStatus,
+    ///
+    /// Since 0.12.196 (`runtime-client` 43): `with_ledger_check` asks how far the ledger's background
+    /// check is too ([`LedgerCheckStatus`], the answer's `ledger_check`). Absent (false), the request
+    /// serializes, and is answered, byte for byte as under revision 41. A Runtime of 41 or lower does
+    /// not know the member and answers as if it were absent (an internally tagged unit variant
+    /// passes over the members it does not name), so a client may send it to any Runtime.
+    PerformanceStatus {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_ledger_check: bool,
+    },
     /// Reads what the scheduler's fact refresh waits for now (Workflow #384 D2-S5, D2 model
     /// §6 S5; register §1.68): a general read from memory that reads and records nothing in the
     /// ledger. The answer is `RuntimeResult::FactRefreshStatus`.
@@ -4973,11 +4991,11 @@ pub enum RuntimeOperation {
     // takeover's realtime state, a request no client of revision 32 sends.
     /// Declares the takeover of the application `instance_alias` realtime or normal, or asks what
     /// a realtime takeover does after a press, to resume, to step or, since revision 42, to press
-    /// under a paused battle in one action (`RealtimeControl`), under the
-    /// hold whose pause reason is `hold_reason`: the application's own pause, that reason and a
-    /// deadline, or the request is refused before anything is read or written. `holder_id` is the
-    /// holder the request's own lease takes where an action judges and presses (Realtime S3). A
-    /// debugging operation; not on the UI list.
+    /// under a paused battle in one action, or, since revision 44, hands it over with its battle on
+    /// (`RealtimeControl`), under the hold whose pause reason is `hold_reason`: the application's own
+    /// pause, that reason and a deadline, or the request is refused before anything is read or
+    /// written. `holder_id` is the holder the request's own lease takes where an action judges and
+    /// presses (Realtime S3). A debugging operation; not on the UI list.
     RealtimeControl {
         instance_alias: String,
         holder_id: HolderId,
@@ -5038,6 +5056,22 @@ impl RuntimeOperation {
     pub const fn status_with_pending_move() -> Self {
         Self::Status {
             with_pending_move: true,
+        }
+    }
+
+    /// The performance status, as every revision sends it (`PerformanceStatus` without
+    /// `with_ledger_check`).
+    pub const fn performance_status() -> Self {
+        Self::PerformanceStatus {
+            with_ledger_check: false,
+        }
+    }
+
+    /// Since 0.12.196 (`runtime-client` 43): the performance status with how far the ledger's
+    /// background check is.
+    pub const fn performance_status_with_ledger_check() -> Self {
+        Self::PerformanceStatus {
+            with_ledger_check: true,
         }
     }
 
@@ -5117,7 +5151,7 @@ impl RuntimeOperation {
             | Self::Status { .. }
             | Self::MonitorStatus
             | Self::RuntimeFactSnapshot { key_prefixes: None }
-            | Self::PerformanceStatus
+            | Self::PerformanceStatus { .. }
             | Self::FactRefreshStatus
             | Self::StartReport
             | Self::DiscoverInstances
@@ -5580,7 +5614,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::InstanceFactSnapshot { .. } => {
                 "RuntimeOperation::InstanceFactSnapshot(<redacted>)"
             }
-            Self::PerformanceStatus => "RuntimeOperation::PerformanceStatus",
+            Self::PerformanceStatus { .. } => "RuntimeOperation::PerformanceStatus",
             Self::FactRefreshStatus => "RuntimeOperation::FactRefreshStatus",
             Self::ScheduleExplanation { .. } => "RuntimeOperation::ScheduleExplanation(<redacted>)",
             Self::StartReport => "RuntimeOperation::StartReport",
@@ -6911,7 +6945,13 @@ impl RuntimeReceipt {
     /// failure: it carries `failure_outcome`, the host's failure as the receipt outcome, on top,
     /// and the answer beside it, as a contained Lab operation's failed receipt carries its record;
     /// any other answer is completed and carries none. Since 0.12.195 the answer of a press whose
-    /// own input fell short is such a failure too.
+    /// own input fell short is such a failure too, and a hand-over that replaced the takeover's holds
+    /// is completed whatever fell short of it: it may carry `failure_outcome`, the host's warning, as
+    /// the success code's cause, as [`Self::scheduling_paused`] carries its causes, and carries one
+    /// where its answer says that its resume fell short
+    /// ([`RealtimeControlAnswer::handed_over_unresumed`]) or that nothing looks at the battle
+    /// ([`RealtimeControlAnswer::handed_over_unwatched`]). A terminal record that could not be written
+    /// is in the receipt alone.
     pub fn realtime_controlled(
         request: &RuntimeRequest,
         terminal: Option<TerminalEvent>,
@@ -6920,10 +6960,16 @@ impl RuntimeReceipt {
     ) -> RuntimeContractResult<Self> {
         let (state, outcome) = match (answer.fell_short(), failure_outcome) {
             (true, Some(outcome)) => (RuntimeReceiptState::Failed, outcome),
-            (false, None) => (
+            (false, Some(warning)) if answer.run_out.is_some() => (
                 RuntimeReceiptState::Completed,
-                receipt_state_outcome(request, RuntimeReceiptState::Completed)?,
+                receipt_state_outcome(request, RuntimeReceiptState::Completed)?.caused_by(warning),
             ),
+            (false, None) if !answer.handed_over_unresumed() && !answer.handed_over_unwatched() => {
+                (
+                    RuntimeReceiptState::Completed,
+                    receipt_state_outcome(request, RuntimeReceiptState::Completed)?,
+                )
+            }
             _ => {
                 return Err(RuntimeContractError::new(
                     RuntimeContractCode::InvalidReceiptOutcome,
@@ -7938,7 +7984,7 @@ impl GovernanceIdentityCard {
     }
 }
 
-/// The card's client-name rule, shared with governance policy allow-lists.
+/// The card's client-name rule.
 pub fn validate_governance_client(client: &str) -> RuntimeContractResult<()> {
     if client.is_empty()
         || client.len() > MAX_GOVERNANCE_CLIENT_BYTES
@@ -8026,10 +8072,20 @@ mod gate_goal_page_book;
 #[cfg(test)]
 mod gate_realtime_press;
 
+// A realtime takeover handed over: the action `hand_over` of `RealtimeControl` and its answer's
+// member `run_out` (`runtime-client` 44).
+#[cfg(test)]
+mod gate_realtime_hand_over;
+
 // FACT-PREFIX: the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
 // `records_total` (`runtime-client` 27).
 #[cfg(test)]
 mod gate_fact_prefix;
+
+// Since 0.12.196: the request member `PerformanceStatus.with_ledger_check` and the answer member
+// `ledger_check` (`runtime-client` 43).
+#[cfg(test)]
+mod gate_ledger_check;
 
 // PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).

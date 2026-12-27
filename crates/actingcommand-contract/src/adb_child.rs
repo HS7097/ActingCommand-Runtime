@@ -27,6 +27,10 @@ use std::process::Command;
 /// `adb_gate.server_port` in `actingd.defaults.json` is the same.
 pub const DEFAULT_ADB_SERVER_PORT: u16 = 5037;
 
+/// Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): the file name of the program that
+/// stands on adb's own port once the server is on another, in the install root's `tools\`.
+pub const ADB_GATE_FILE: &str = "actingcommand-adb-gate.exe";
+
 /// The variable adb reads its server's port from.
 pub const ADB_SERVER_PORT_VARIABLE: &str = "ANDROID_ADB_SERVER_PORT";
 

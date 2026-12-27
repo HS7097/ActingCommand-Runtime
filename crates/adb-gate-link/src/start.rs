@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the gate of an installation is started with, and its start. A gate reads no configuration, so
+//! everything it goes by is said here: the port every adb looks for its server on, the port the real
+//! server has, and the one adb that passes, the file the installed Tools list.
+//!
+//! It is started as the watchdog starts the Runtime: without a window, outside the job of whoever
+//! starts it, so that it outlives the tick or the Runtime that did, and with its output in a log.
+
+use crate::codes::AdbGateTrouble;
+use crate::words::{Status, Trouble};
+use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
+use actingcommand_contract::process_start::process_start_lock;
+use actingcommand_contract::{INSTALL_ROOT_ENV, INSTALL_SELECTION_ENV};
+use actingcommand_runtime_config::{listed_sha256, listed_tool};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The log every gate of an installation writes, in `<install root>\watchdog\`.
+pub const LOG_FILE: &str = "adb-gate.log";
+/// The one before it.
+const LOG_BEFORE: &str = "adb-gate.log.1";
+/// How long the log may get before the next start begins a new one.
+const LOG_BYTES: u64 = 1024 * 1024;
+
+/// The protected adb by its name in the Tools' manifest.
+const PROTECTED_ADB: &str = "platform-tools/adb.exe";
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+/// Everything the gate of an installation is started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateStart {
+    pub program: PathBuf,
+    /// In lowercase hexadecimal digits, as every SHA-256 here.
+    pub program_sha256: String,
+    /// The port the gate stands on.
+    pub port: u16,
+    /// The port of the adb server behind it.
+    pub server_port: u16,
+    pub protected_adb: PathBuf,
+    pub protected_sha256: String,
+}
+
+impl GateStart {
+    /// The start of the gate of the installation at `install_root` whose adb server is on
+    /// `server_port`: its program and its adb as the installed Tools list them, each checked now.
+    pub fn of(install_root: &Path, server_port: u16) -> Result<Self, Trouble> {
+        let install_root = plain(install_root);
+        let tool = |listed: &str, unready| {
+            listed_tool(&install_root, listed).map_err(|state| {
+                Trouble::of(unready)
+                    .with_program(&install_root.join("tools").join(listed.replace('/', "\\")))
+                    .with_state(state)
+            })
+        };
+        let (program, program_sha256) = tool(ADB_GATE_FILE, AdbGateTrouble::GateUnready)?;
+        let (protected_adb, protected_sha256) = tool(PROTECTED_ADB, AdbGateTrouble::AdbUnready)?;
+        Ok(Self {
+            program,
+            program_sha256,
+            port: DEFAULT_ADB_SERVER_PORT,
+            server_port,
+            protected_adb,
+            protected_sha256,
+        })
+    }
+
+    /// Whether the gate that answered `status` was started with this.
+    pub fn is(&self, status: &Status) -> bool {
+        self.is_of_the_installation_of(status)
+            && self.program_sha256 == status.program_sha256
+            && self.port == status.port
+            && self.server_port == status.server_port
+            && self.protected_sha256 == status.protected_sha256
+            && same_place(&self.protected_adb, &status.protected_adb)
+    }
+
+    /// Whether the gate that answered `status` was started from the place of this one's program, an
+    /// earlier build among them.
+    pub fn is_of_the_installation_of(&self, status: &Status) -> bool {
+        same_place(&self.program, &status.program)
+    }
+
+    /// The gate's options.
+    fn arguments(&self) -> Vec<OsString> {
+        [
+            ("--port", self.port.to_string().into()),
+            ("--server-port", self.server_port.to_string().into()),
+            ("--protected-adb", self.protected_adb.clone().into()),
+            ("--protected-sha256", self.protected_sha256.clone().into()),
+        ]
+        .into_iter()
+        .flat_map(|(option, value): (&str, OsString)| [option.into(), value])
+        .collect()
+    }
+
+    /// Starts the gate, whose log is in the watchdog's folder of `install_root`; its process id.
+    pub(crate) fn start(&self, install_root: &Path) -> io::Result<u32> {
+        let install_root = plain(install_root);
+        let log = open_log(&install_root)?;
+        let mut command = Command::new(&self.program);
+        command
+            .args(self.arguments())
+            .current_dir(&install_root)
+            .env_remove(INSTALL_ROOT_ENV)
+            .env_remove(INSTALL_SELECTION_ENV)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .creation_flags(
+                CREATE_NO_WINDOW
+                    | CREATE_BREAKAWAY_FROM_JOB
+                    | CREATE_NEW_PROCESS_GROUP
+                    | NORMAL_PRIORITY_CLASS,
+            );
+        let _start = process_start_lock();
+        command.spawn().map(|gate| gate.id())
+    }
+}
+
+fn open_log(install_root: &Path) -> io::Result<File> {
+    let folder = install_root.join("watchdog");
+    fs::create_dir_all(&folder)?;
+    let log = folder.join(LOG_FILE);
+    if fs::metadata(&log).is_ok_and(|log| log.len() > LOG_BYTES) {
+        // A log that cannot be put aside is only longer than it should be.
+        let _ = fs::rename(&log, folder.join(LOG_BEFORE));
+    }
+    OpenOptions::new().create(true).append(true).open(log)
+}
+
+/// The folder an installation would be whose adb the file at `adb` is, by its place alone:
+/// `tools\platform-tools\adb.exe` below it. `None` for a file at any other place. Nothing is looked at.
+pub fn installation_by_place(adb: &Path) -> Option<&Path> {
+    PROTECTED_ADB
+        .rsplit('/')
+        .chain(["tools"])
+        .try_fold(adb, |path, name| {
+            let above = path.parent()?;
+            path.file_name()?
+                .eq_ignore_ascii_case(name)
+                .then_some(above)
+        })
+}
+
+/// The SHA-256, in lowercase, the Tools of the installation at `install_root` list for its adb. `None`
+/// where there is no installation, which has a `runtime\BUILD-MANIFEST.json`, and where its Tools' own
+/// manifest cannot be read or does not list one.
+pub fn listed_adb(install_root: &Path) -> Option<String> {
+    let runtime = install_root.join("runtime").join("BUILD-MANIFEST.json");
+    if !runtime.is_file() {
+        return None;
+    }
+    listed_sha256(install_root, PROTECTED_ADB)
+}
+
+/// Whether two paths lead to one place. The file there may be another one by now, or gone while it is
+/// being replaced; two paths that lead nowhere are compared as they are written.
+fn same_place(one: &Path, other: &Path) -> bool {
+    match (fs::canonicalize(one), fs::canonicalize(other)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => plain(one)
+            .as_os_str()
+            .eq_ignore_ascii_case(plain(other).as_os_str()),
+    }
+}
+
+/// `path` without the prefix the system's own spelling of a path has, which not every program takes.
+fn plain(path: &Path) -> PathBuf {
+    path.to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+        .map_or_else(|| path.to_owned(), PathBuf::from)
+}

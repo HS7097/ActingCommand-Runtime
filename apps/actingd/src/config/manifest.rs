@@ -39,12 +39,6 @@ pub(super) struct ManifestInputs<'a> {
     pub(super) mumu_root: Option<&'a Path>,
     /// The daemon-level `device_paths` by manifest name; `None` is not configured.
     pub(super) device_paths: [(&'static str, Option<&'a Path>); 5],
-    /// The file's `allow_env_overrides` as declared (Workflow #318 cfg3).
-    pub(super) allow_env_overrides: Option<bool>,
-    /// The set `ACTINGCOMMAND_*` variables ignored because the flag is off.
-    pub(super) ignored_env_overrides: &'a [&'static str],
-    /// Whether the file named a `governance` section (Workflow #318 cfg4).
-    pub(super) governance_allowed_clients_explicit: bool,
     pub(super) policy_configured: bool,
     /// The configured `policy.catalog_transition` (Workflow #361 A), reported only when set.
     pub(super) catalog_transition: Option<&'a CatalogTransitionRequest>,
@@ -66,20 +60,9 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
     let policy_cadence = host.policy_cadence();
     let performance_control = host.performance_control();
     let discovery_bound = inputs.instances_deferred_count > 0;
-    // Workflow #318 cfg4: the effective allow-list read back from the host; `any` when the
-    // host accepts every well-formed card.
-    let governance_allowed_clients = host
-        .governance_policy()
-        .allowed_clients
-        .as_ref()
-        .map(|allowed| allowed.iter().map(String::as_str).collect::<Vec<_>>());
     // Ledger revision 3: each subsystem says why it is on or off by a registered code; the
     // values the former prose reason carried are kept where the key table has a key for them
     // (`count`), and the rest are the manifest's parameters.
-    let governance = match &governance_allowed_clients {
-        Some(allowed) => Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn).count(allowed.len()),
-        None => Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
-    };
     let discovery = || {
         if discovery_bound {
             Outcome::new(ActingdCode::ConfigSubsystemDiscoveryBound)
@@ -95,8 +78,9 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             true,
             Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
-        // Workflow #513 A3: the `agent_dispatcher` row is retired with its section.
-        subsystem("governance", true, governance),
+        // Workflow #513: the rows `agent_dispatcher` (A3) and `governance` (`actingd-config`
+        // revision 74) are retired with their sections, and `env_overrides`, the last row, with
+        // its flag.
         subsystem(
             "policy_driver",
             inputs.policy_configured,
@@ -328,7 +312,6 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             true,
             scheduling_blackout_reason(&inputs.mechanism_parameters),
         ),
-        env_overrides_subsystem(inputs.allow_env_overrides, inputs.ignored_env_overrides),
     ];
     let explicit_or_default = |present: bool| {
         if present {
@@ -364,21 +347,6 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             "secret_fingerprint_salt_bytes",
             integer(inputs.secret_fingerprint_salt_bytes)?,
         ),
-        ConfigParameter {
-            key: "allow_env_overrides".to_owned(),
-            value: FactScalar::Boolean(inputs.allow_env_overrides.unwrap_or(false)),
-            source: explicit_or_default(inputs.allow_env_overrides.is_some()),
-            settable: false,
-        },
-        ConfigParameter {
-            key: "governance.allowed_clients".to_owned(),
-            value: FactScalar::String(
-                governance_allowed_clients
-                    .map_or_else(|| "any".to_owned(), |allowed| allowed.join(",")),
-            ),
-            source: explicit_or_default(inputs.governance_allowed_clients_explicit),
-            settable: false,
-        },
     ];
     if let Some(transition) = inputs.catalog_transition {
         parameters.extend([
@@ -556,26 +524,12 @@ const fn present(configured: bool) -> ActingdCode {
 }
 
 /// The state of a subsystem's flag as the file declares it.
-const fn flag_state(declared: Option<bool>) -> ActingdCode {
-    match declared {
-        Some(true) => ActingdCode::ConfigSubsystemConfigured,
-        Some(false) => ActingdCode::ConfigSubsystemConfiguredOff,
-        None => ActingdCode::ConfigSubsystemFlagAbsent,
+const fn flag_state(on: bool) -> ActingdCode {
+    if on {
+        ActingdCode::ConfigSubsystemConfigured
+    } else {
+        ActingdCode::ConfigSubsystemConfiguredOff
     }
-}
-
-/// `env_overrides` (Workflow #318 cfg3): enabled only when the file allows the
-/// `ACTINGCOMMAND_*` fallbacks. The outcome names the flag's state and, when it is off,
-/// carries every set variable as a `note` link of `env_override_ignored`: the startup record
-/// of the warnings `check-config` prints. The `config.subsystems` row names those variables
-/// under `ignored_variables`, so an ignored override is never silent.
-pub(crate) fn env_overrides_subsystem(declared: Option<bool>, ignored: &[&str]) -> ConfigSubsystem {
-    let outcome = super::env_override_warnings(ignored)
-        .into_iter()
-        .fold(Outcome::new(flag_state(declared)), |outcome, warning| {
-            outcome.link(CauseRelation::Note, warning)
-        });
-    subsystem("env_overrides", declared == Some(true), outcome)
 }
 
 /// Workflow #384 D2-S2: `recognition_packages`, a start's recognition package bindings, added
@@ -631,15 +585,15 @@ pub(super) fn agent_wake_subsystem(
         Ok(None) | Err(_) => notes.push(note(ConfigValueProblem::RegistryUnreadable)),
     }
     let outcome = notes.into_iter().fold(
-        Outcome::new(flag_state(Some(section.enabled))),
+        Outcome::new(flag_state(section.enabled)),
         |outcome, note| outcome.link(CauseRelation::Note, note),
     );
     Ok(subsystem("agent_wake", section.enabled, outcome))
 }
 
 /// Workflow #501 S2 fix round 2 (`contracts/runtime-config.md`, "External runners"):
-/// `external_runners`, added only for a file that names the key, as the assembly's last row (right
-/// after `env_overrides`; a start's `recognition_packages` row comes after it). It is enabled
+/// `external_runners`, added only for a file that names the key, as the assembly's last row (a
+/// start's `recognition_packages` row comes after it). It is enabled
 /// when at least one of the section's `runners` passed the assembly's read of its files; each
 /// runner the assembly set aside is one `note` link `external_runner_unavailable` (the runner, the
 /// file by its place and its state, never a path) and never a refusal, as a program a channel of

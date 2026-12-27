@@ -318,12 +318,25 @@ fn l2_l3_probe_findings_and_dump_imports_read_back() {
     };
     assert_eq!(health.segment_edge(), Some(LedgerSegmentEdge::Started));
     read_back(&without(finding.clone(), "segment_edge"));
-    // A finding is a warning or an error, recorded under the probe action.
-    refused(with(
+    // Ledger revision 21 (since 0.12.196): what the ledger records of its own background check is an
+    // info; the other categories are refused as before, and the action is the probe's.
+    let checked = read_back(&with(
         finding.clone(),
         "outcome",
-        outcome("ledger_probe_done", "info"),
+        outcome("ledger_check_progress", "info"),
     ));
+    assert_eq!(checked.event_type(), EventType::LedgerHealthObserved);
+    assert_eq!(
+        record_severity(EventSeverity::Info, &checked),
+        EventSeverity::Info
+    );
+    for category in ["success", "fatal"] {
+        refused(with(
+            finding.clone(),
+            "outcome",
+            outcome("ledger_check_progress", category),
+        ));
+    }
     refused(with(finding, "action", json!("ledger.recovery")));
 
     let imported = record(

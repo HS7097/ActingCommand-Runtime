@@ -335,7 +335,9 @@ impl HostShared {
             RuntimeOperation::MonitorStatus => self.monitor_status(),
             // Workflow #385 P-m (register §1.61 W15): the shadow measurement's status, a general
             // read from memory that records nothing.
-            RuntimeOperation::PerformanceStatus => self.performance_status_read(),
+            RuntimeOperation::PerformanceStatus { with_ledger_check } => {
+                self.performance_status_read(*with_ledger_check)
+            }
             // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general
             // read from memory that records nothing.
             RuntimeOperation::FactRefreshStatus => self.fact_refresh_status_read(request),
@@ -972,7 +974,8 @@ impl HostShared {
             // its hold: a declaration written to `host.realtime_holds`, an after-press answer of a
             // normal takeover. Realtime S3: under a realtime takeover the judgement after a press,
             // at the declaration, on a resume and on a step, under the request's own lease. Since
-            // `runtime-client` 42 also the agent's press between a resume and a pause.
+            // `runtime-client` 42 also the agent's press between a resume and a pause, and since 44 the
+            // hand-over of the takeover with its battle on.
             RuntimeOperation::RealtimeControl {
                 instance_alias,
                 holder_id,

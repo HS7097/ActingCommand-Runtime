@@ -18,9 +18,9 @@
 //!   removed, which goes on as `instance_remove.rs` says once the file is read; Workflow #513 B1-4: or
 //!   one instance's entry changed in the members `instance_edit.rs` takes, as it says; Workflow #501
 //!   E1: or the external runners alone, as `runner_change.rs` says; `unsupported_change`
-//!   otherwise: another change, no change, an iOS handset, an Android handset the private
-//!   binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule holds
-//!   (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
+//!   otherwise: another change, no change, an iOS handset added, an Android handset added that the
+//!   private binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule
+//!   holds (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
 //!   `unsupported_change` naming the member otherwise), alone on its device
 //!   (`other_instances_affected`), within the monitor registry's bound (`candidate_invalid`).
 //!   Then, for an entry bound by discovery, one run of the backend table's own discovery and the

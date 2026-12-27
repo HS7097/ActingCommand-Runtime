@@ -632,17 +632,6 @@ fn fail_policy_execution_append_for_test() -> RuntimeHostResult<()> {
     ))
 }
 
-/// Workflow #318 cfg4: which governance identity cards the host accepted. `None` accepted any
-/// well-formed card; a set accepted only a card whose `client` it contains. Nothing here is a
-/// secret: a card was a declaration the host verified and recorded, not a credential. Workflow
-/// #434 LAB-6S4a (0.12.63): the identity card is gone, so the host checks nothing against the
-/// policy any more; the configuration still reads, checks and reports it (`actingd-config` does
-/// not move in this slice).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GovernancePolicy {
-    pub allowed_clients: Option<BTreeSet<String>>,
-}
-
 #[derive(Clone)]
 pub struct RuntimeHostConfig {
     state_root: PathBuf,
@@ -681,7 +670,6 @@ pub struct RuntimeHostConfig {
     /// configuration in effect when it carries them, so these hold only where it does not.
     performance_control: PerformanceControlConfig,
     secret_fingerprint_salt: Vec<u8>,
-    governance_policy: GovernancePolicy,
     clock: Arc<dyn RuntimeClock>,
     policy_inputs: Option<PolicyInputSnapshot>,
     procedure_manifest: Option<ProcedureManifest>,
@@ -897,7 +885,6 @@ impl RuntimeHostConfig {
             frame_retention_dedup_lab: false,
             performance_control: PerformanceControlConfig::default(),
             secret_fingerprint_salt: secret_fingerprint_salt.as_ref().to_vec(),
-            governance_policy: GovernancePolicy::default(),
             clock: Arc::new(SystemRuntimeClock::new()),
             policy_inputs: None,
             procedure_manifest: None,
@@ -1309,19 +1296,6 @@ impl RuntimeHostConfig {
         self
     }
 
-    /// Installs the governance identity policy (Workflow #318 cfg4). Since Workflow #434
-    /// LAB-6S4a no card is declared, so the host checks it and reports it, and decides nothing by
-    /// it.
-    pub fn with_governance_policy(mut self, governance_policy: GovernancePolicy) -> Self {
-        self.governance_policy = governance_policy;
-        self
-    }
-
-    /// The governance identity policy of the configuration, as the manifest reports it.
-    pub const fn governance_policy(&self) -> &GovernancePolicy {
-        &self.governance_policy
-    }
-
     /// Overrides the Runtime-owned clock, primarily for deterministic boundary tests.
     pub fn with_runtime_clock(mut self, clock: Arc<dyn RuntimeClock>) -> Self {
         self.clock = clock;
@@ -1718,19 +1692,6 @@ impl RuntimeHostConfig {
                 ));
             }
         }
-        if self
-            .governance_policy
-            .allowed_clients
-            .iter()
-            .flatten()
-            .any(|client| actingcommand_contract::validate_governance_client(client).is_err())
-        {
-            return Err(RuntimeHostError::fatal(
-                HostCode::InvalidGovernancePolicy,
-                HostLocation::ValidateRuntimeConfig,
-                RuntimeErrorCode::RuntimeHalted,
-            ));
-        }
         if self.state_root.as_os_str().is_empty()
             || !self.bind_address.ip().is_loopback()
             || self.io_timeout.is_zero()
@@ -1772,7 +1733,6 @@ impl std::fmt::Debug for RuntimeHostConfig {
             .field("frame_retention_dedup_lab", &self.frame_retention_dedup_lab)
             .field("performance_control", &self.performance_control)
             .field("secret_fingerprint_salt", &"<redacted>")
-            .field("governance_policy", &self.governance_policy)
             .field("clock", &"<runtime-owned>")
             .field(
                 "policy_inputs",
@@ -2627,6 +2587,7 @@ impl RuntimeHost {
             scheduling_pause_persist_gate: Mutex::new(()),
             pause_expiry_attempts: Mutex::new(BTreeMap::new()),
             realtime_observers: Mutex::new(BTreeMap::new()),
+            realtime_run_outs: Mutex::new(BTreeMap::new()),
             instance_table: Mutex::new(instance_table::InstanceTable::default()),
             instance_reassembler: config.instance_reassembler.clone(),
             instance_registry: OnceLock::new(),
@@ -2775,6 +2736,8 @@ impl RuntimeHost {
             linear_detail_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             realtime_record_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            realtime_row_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
             #[cfg(test)]
@@ -3840,7 +3803,8 @@ impl RuntimeHost {
         // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
         shared.report_ledger_run_facts();
         // Since 0.12.193 (ledger-observer.md §15): the whole-file checks that gave their snapshot
-        // back and the edges of the write-ahead log's background copy; nothing is latched.
+        // back and the edges of the write-ahead log's background copy; since 0.12.196 how far the
+        // scrub stood at the open, its rounds and a missing one; nothing is latched.
         shared.report_ledger_storage();
         // #422 QR-1 fix 1 (review L-6): a reader of the ledger's pool that ended, and the writer
         // reading the pages once no reader is left, are warnings, said once; nothing is latched.
@@ -8264,9 +8228,9 @@ impl RegisteredInstance {
     /// F-3a: the predicate is split into the input's (this one) and the capture's
     /// (`lease::DeviceOperation::has_backend_on`): an iOS handset has a read-only capture.
     /// Workflow #479 IOS-RUN (the coordinator's ruling 5): such a handset is inert while its system
-    /// lacks any one of the four things scheduling needs (`lease::SchedulingNeeds`: an input, a
-    /// run's capture, a preparation and a foreground gate); an iOS handset has all four since
-    /// IOS-RUN, so it is scheduled like any instance.
+    /// lacks any one of the things scheduling needs (`lease::SchedulingNeeds`: an input, a run's
+    /// capture and a preparation; until 0.12.196 a foreground gate too); an iOS handset has them all
+    /// since IOS-RUN, so it is scheduled like any instance.
     fn device_system_not_schedulable(&self) -> Option<actingcommand_contract::DeviceSystem> {
         self.handset_system()
             .filter(|system| !lease::SchedulingNeeds::of(*system).all_met())
@@ -8534,6 +8498,9 @@ struct HostShared {
     /// (dropped with its row, loaded again when wanted). A leaf lock: a request takes its entry out
     /// for its time and puts it back.
     realtime_observers: Mutex<BTreeMap<String, realtime::RealtimeObserver>>,
+    /// Since 0.12.196 (`realtime/run_out.rs`): what the Runtime saw and pressed so far of each battle
+    /// handed over that runs out, by the alias of its paused application, memory only. A leaf lock.
+    realtime_run_outs: Mutex<realtime::RunOutWatches>,
     // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
     // instance (slice #316-B3: its startup package; #369 S6c: whether the daemon starts its
     // emulator, in configuration order; #316-B4: its stuck-recovery settings; #324-r1: its
@@ -8828,6 +8795,10 @@ struct HostShared {
     // (`HostShared::persist_realtime_record`).
     #[cfg(test)]
     realtime_record_refusal_for_test: AtomicBool,
+    // Since 0.12.196, test only: the fact store refuses the next change of `host.realtime_holds`,
+    // which leaves the Runtime running (`HostShared::write_realtime_holds_under_gate`).
+    #[cfg(test)]
+    realtime_row_refusal_for_test: AtomicBool,
     // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
     // place of the kernel's measurement (`HostShared::committed_touch_response`).
     #[cfg(test)]
@@ -9733,6 +9704,13 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }
+        // A realtime takeover handed over (`realtime/run_out.rs`): the battles that run out under the
+        // Runtime's own pause are looked at when their next look is due, on a claim of the Runtime's
+        // own. One application's failure is contained in the step and said.
+        if let Err(error) = shared.look_at_run_outs() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
         // Workflow #386 SR-4a3: the blackouts of every instance as the tick starts: direction ①
         // counts nothing made inside one, and the ladder claims that wait for a covered instance
         // are dropped before the sweep's pump could grant them.
@@ -10378,7 +10356,16 @@ fn ledger_failure_plan(
         scrub.with_whole_file_check_interval_ms(section.scrub_whole_file_check_interval_ms)
     })
     .map_err(refused)?
-    .with_wal_checkpoint(wal);
+    .with_wal_checkpoint(wal)
+    // Since 0.12.196: the scrub goes on over a restart where it stood, and says a round that is
+    // missing for too long.
+    .with_progress(
+        actingcommand_ledger::LedgerScrubProgressPolicy::new(
+            section.scrub_progress_interval_ms,
+            section.scrub_overdue_days,
+        )
+        .map_err(refused)?,
+    );
     #[cfg(test)]
     let scrub = match &config.ledger_scrub_clock_for_test {
         Some(clock) => scrub.with_clock(Arc::clone(clock)),

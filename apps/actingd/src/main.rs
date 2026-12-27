@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+// Since 0.12.196: the adb gate, looked after once the adb server is on a port of its own.
+mod adb_gate;
 mod check_config;
 mod codes;
 mod config;
@@ -44,6 +46,9 @@ mod gate_382_a4_cycle;
 // Test-only: Workflow #378 A2a, registered refusal codes and the env-override warning.
 #[cfg(test)]
 mod gate_a2a;
+// Test-only: since 0.12.196, when the Runtime looks after the adb gate and when it does not.
+#[cfg(test)]
+mod gate_adb_gate_keeper;
 // Test-only: Workflow #383 AO-7, the policy monitor wakes the driver from host notifications.
 #[cfg(test)]
 mod gate_383;
@@ -130,11 +135,9 @@ use actingcommand_contract::outcome::{
     Category, CauseRelation, Code, Detail, IoOp, Location, Outcome,
 };
 use actingcommand_contract::{
-    PolicyExecutionEventData, RunId, RuntimeErrorCode, RuntimeErrorProjection, RuntimeReceipt,
-    SchedulingOutcomeProjection,
+    PolicyExecutionEventData, RunId, RuntimeReceipt, SchedulingOutcomeProjection,
 };
 use actingcommand_policy::MAX_TASKS;
-use actingcommand_runtime_client::ClientCode;
 use actingcommand_runtime_host::{
     EmulatorAutostartReports, FactRefreshTransition, HostCode, LedgerFailureSink,
     PolicyAdmissionContext, PolicyCadence, PolicyCycle, PolicyDispatchAdmission,
@@ -316,7 +319,12 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// ledger_whole_file_check_stopped wal_bytes=…`, `ERROR actingd: ledger_wal_checkpoint_failed
     /// segment_edge=…`, `ERROR actingd: ledger_wal_over_limit segment_edge=…` (without the edge
     /// each time the log doubled meanwhile), and at the close `ERROR actingd: ledger_close_timeout
-    /// timeout_ms=… stage=ledger_wal_checkpoint`.
+    /// timeout_ms=… stage=ledger_wal_checkpoint`. Since 0.12.196 at each open `INFO actingd:
+    /// ledger_check_progress at=search …`, the background check looks for its newest record, then
+    /// `INFO actingd: ledger_check_progress at=open checked_at_unix_ms=… phase=… rows_checked=…
+    /// rows_total=… search=… searched_records=… search_ms=…`, when it last ended, where it goes on and
+    /// what the search read; `INFO actingd: ledger_check_round_ended …` and, once a day while no round
+    /// ends, `WARN actingd: ledger_check_overdue …`.
     fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&daemon_lines(outcome, Some(developer)));
     }
@@ -822,18 +830,25 @@ fn start_daemon(
     };
     // Workflow #485 START-1: `actingd start_stages` counts `daemon_ms` from the process's start.
     let host = host.with_process_started_at(process_started_at);
-    // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
-    // the vendor sink in the state root, where a vendor library's load points both standard
-    // slots, and writes one line: whether this process's stdout and stderr are valid handles and
-    // whether the sink opened.
     let state_root = host.state_root().to_path_buf();
-    let host = RuntimeHost::start_with_provider(host, |startup| {
-        write_stdout(&format!(
-            "actingd vendor_output {}\n",
-            actingcommand_device::open_vendor_output_sink(&state_root)
-        ));
-        provider.assemble_provider(startup)
-    })
+    let host = adb_gate::start_host(
+        host,
+        // Since 0.12.196 (`contracts/runtime-config.md`, "The adb gate"): before any device opens the
+        // gate is looked after, on a thread of its own; nothing at all while the adb server is on
+        // adb's own port.
+        || adb_gate::look_after(adb_server_port, adb_requirement.install_root()),
+        // FOREIGN-WRITE (FW2, FW6): under the owner lock and before any device opens, the start opens
+        // the vendor sink in the state root, where a vendor library's load points both standard
+        // slots, and writes one line: whether this process's stdout and stderr are valid handles and
+        // whether the sink opened.
+        |startup| {
+            write_stdout(&format!(
+                "actingd vendor_output {}\n",
+                actingcommand_device::open_vendor_output_sink(&state_root)
+            ));
+            provider.assemble_provider(startup)
+        },
+    )
     .map_err(state_root_refusal)?;
     Ok((host, policy))
 }
@@ -1749,73 +1764,6 @@ fn forward_policy_wakes(
         Some(trigger) => control.notify(trigger),
         None => Ok(()),
     }
-}
-
-/// Workflow #376 M2: what the policy monitor did after its subscription failed and the host
-/// reported no fatal error (a fatal host error ended the monitor with that error first).
-/// Workflow #383 AO-7: the monitor no longer subscribes, so nothing decides with this table any
-/// more; it stays, with its test (#376 T2), until the coordinator retires both (ORD 376-B2).
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PolicySubscriptionFailureAction {
-    /// Report the failure: `runtime.failed` and a FATAL exit, as before.
-    Fail,
-    /// The host accepted a shutdown: the monitor's normal end.
-    End,
-    /// An install drain holds admission: wait without subscribing (M1 on the next pass).
-    Wait,
-    /// An admission refusal with neither a drain nor a shutdown behind it (a drain aborted
-    /// between the refusal and the check): retry once after the poll interval.
-    RetryOnce,
-}
-
-/// Admission refusals in a row that neither a drain nor a shutdown explains (Q4: one retry).
-/// Unused since AO-7, as [`PolicySubscriptionFailureAction`].
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Debug, Default)]
-struct PolicySubscriptionRefusals {
-    retried: bool,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl PolicySubscriptionRefusals {
-    fn succeeded(&mut self) {
-        self.retried = false;
-    }
-
-    fn failed(
-        &mut self,
-        shutdown_requested: bool,
-        admission_refusal: bool,
-        draining: bool,
-    ) -> PolicySubscriptionFailureAction {
-        let action = if shutdown_requested {
-            PolicySubscriptionFailureAction::End
-        } else if !admission_refusal {
-            PolicySubscriptionFailureAction::Fail
-        } else if draining {
-            PolicySubscriptionFailureAction::Wait
-        } else if self.retried {
-            PolicySubscriptionFailureAction::Fail
-        } else {
-            PolicySubscriptionFailureAction::RetryOnce
-        };
-        if action == PolicySubscriptionFailureAction::RetryOnce {
-            self.retried = true;
-        }
-        action
-    }
-}
-
-/// The host's typed refusal of a request it did not admit (`begin_request` gave no work): a
-/// non-fatal `RuntimeUnavailable` rejection. An install drain refuses a subscription this way.
-/// Unused since AO-7, as [`PolicySubscriptionFailureAction`].
-#[cfg_attr(not(test), allow(dead_code))]
-fn is_admission_refusal(code: Code, projection: Option<&RuntimeErrorProjection>) -> bool {
-    code == ClientCode::RuntimeRequestRejected.code()
-        && projection.is_some_and(|projection| {
-            projection.code == RuntimeErrorCode::RuntimeUnavailable && !projection.fatal
-        })
 }
 
 fn finish_policy_closeout(
@@ -3036,56 +2984,6 @@ mod tests {
                 .count(),
             4
         );
-    }
-
-    /// Workflow #376 T2: the policy monitor's decision after a failed subscription.
-    #[test]
-    fn policy_monitor_waits_through_an_install_drain_and_otherwise_fails_loud() {
-        use super::PolicySubscriptionFailureAction::{End, Fail, RetryOnce, Wait};
-        let refusal = RuntimeErrorProjection::new(RuntimeErrorCode::RuntimeUnavailable, false);
-        assert!(is_admission_refusal(
-            ClientCode::RuntimeRequestRejected.code(),
-            Some(&refusal)
-        ));
-        for (code, projection) in [
-            (
-                ClientCode::RuntimeRequestRejected.code(),
-                Some(RuntimeErrorProjection::new(
-                    RuntimeErrorCode::RuntimeUnavailable,
-                    true,
-                )),
-            ),
-            (
-                ClientCode::RuntimeRequestRejected.code(),
-                Some(RuntimeErrorProjection::new(
-                    RuntimeErrorCode::InvalidRequest,
-                    false,
-                )),
-            ),
-            (ClientCode::RuntimeReceiptHeaderFailed.code(), None),
-        ] {
-            assert!(!is_admission_refusal(code, projection.as_ref()), "{code}");
-        }
-
-        // (shutdown_requested, admission_refusal, draining)
-        let mut refusals = PolicySubscriptionRefusals::default();
-        assert_eq!(refusals.failed(false, true, true), Wait);
-        assert_eq!(refusals.failed(false, true, true), Wait);
-        assert_eq!(refusals.failed(true, true, true), End);
-        assert_eq!(refusals.failed(true, false, false), End);
-        assert_eq!(refusals.failed(false, false, true), Fail);
-        assert_eq!(refusals.failed(false, false, false), Fail);
-        // One unexplained refusal is retried once; the second in a row fails as before.
-        assert_eq!(refusals.failed(false, true, false), RetryOnce);
-        assert_eq!(refusals.failed(false, true, false), Fail);
-        // A successful subscription in between resets the count.
-        let mut refusals = PolicySubscriptionRefusals::default();
-        assert_eq!(refusals.failed(false, true, false), RetryOnce);
-        refusals.succeeded();
-        assert_eq!(refusals.failed(false, true, false), RetryOnce);
-        // A drain or a shutdown after a retry is still explained.
-        assert_eq!(refusals.failed(false, true, true), Wait);
-        assert_eq!(refusals.failed(true, true, false), End);
     }
 
     #[test]

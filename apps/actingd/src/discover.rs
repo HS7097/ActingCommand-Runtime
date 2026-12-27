@@ -3,11 +3,10 @@
 //! Workflow #453 S10 (`contracts/emulator-control.md`, "Offline instance discovery"): `actingd
 //! discover [--config <file> [--install-root <root>]] [--mumu-root <dir>]`, the emulator instances
 //! of this machine while no Runtime runs. Read only: no state root, no owner lock, no ledger, no
-//! socket, and no file is written; of the configuration file it reads only `mumu_root`,
-//! `allow_env_overrides` and the entries' binding keys, each by the rule a start applies, and
-//! `--install-root` is checked by check-config's rule. It resolves the emulator installation as
-//! check-config does (the configured `mumu_root`, the environment rung only under the file's
-//! `allow_env_overrides`, then the resolver's own rungs), runs only the vendor tool's two reads the
+//! socket, and no file is written; of the configuration file it reads only `mumu_root` and the
+//! entries' binding keys, each by the rule a start applies, and `--install-root` is checked by
+//! check-config's rule. It resolves the emulator installation as check-config does (the
+//! configured `mumu_root`, then the resolver's own rungs), runs only the vendor tool's two reads the
 //! Runtime runs at its start (`version`, then `info -v all`, each within
 //! `MUMU_MANAGER_COMMAND_TIMEOUT`), and answers the host's instance shape
 //! (`RuntimeDiscoveredInstance`), each instance with the alias of the configuration file's entry
@@ -66,16 +65,13 @@ pub(super) fn run_with(
     let options = parse(arguments)?;
     let inputs = match &options.config {
         Some(config_path) => read_config(config_path, options.install_root.as_deref())?,
-        // No file, no override rule: the environment rung takes no part.
         None => config::DiscoveryInputs {
             mumu_root: None,
-            env_nemu_folder: None,
             bindings: Vec::new(),
         },
     };
     let config::DiscoveryInputs {
         mumu_root: configured,
-        env_nemu_folder,
         bindings,
     } = inputs;
     // `--mumu-root` is the first rung, before the file's `mumu_root`.
@@ -83,11 +79,10 @@ pub(super) fn run_with(
         Some(root) => (Some(root), PERSON_SOURCE),
         None => (configured, CONFIG_SOURCE),
     };
-    let discovered =
-        discover_mumu_installation(explicit.as_deref(), env_nemu_folder.as_deref(), reads)
-            .map_err(|error| refused(&error, explicit.as_deref()))?;
+    let discovered = discover_mumu_installation(explicit.as_deref(), reads)
+        .map_err(|error| refused(&error, explicit.as_deref()))?;
     // Fix 1 (review): `path` as check-config reports it (`mumu_root_report`): a folder the file or
-    // the person named, as written; one the environment rung or the resolver found, canonical.
+    // the person named, as written; one the resolver found, canonical.
     let (path, source) = match discovered.report.source {
         MumuManagerSource::ExplicitRoot => (
             explicit

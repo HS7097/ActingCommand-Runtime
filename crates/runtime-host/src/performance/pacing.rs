@@ -1462,8 +1462,10 @@ impl PacingShadow {
             host: host_status,
             instances: rows,
             warnings,
-            // #422 W1-8 (P29): the host's status read adds the ledger's pages.
+            // #422 W1-8 (P29): the host's status read adds the ledger's pages, and since 0.12.196
+            // how far its background check is.
             ledger_read_pages: None,
+            ledger_check: None,
             // #407 PERF-READ: the host's status read adds the memory parts and the vision times.
             memory: None,
             vision: Vec::new(),

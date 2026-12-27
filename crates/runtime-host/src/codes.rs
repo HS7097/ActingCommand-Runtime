@@ -1041,7 +1041,8 @@ actingcommand_contract::outcome_codes! {
         InvalidApplicationIdentity => "invalid_application_identity": error / none,
         InvalidCapacitySampleTarget => "invalid_capacity_sample_target": error / none,
         InvalidEmulatorCapabilityRequirementCount => "invalid_emulator_capability_requirement_count": error / none,
-        InvalidGovernancePolicy => "invalid_governance_policy": error / none,
+        // Workflow #513 (0.12.196): `invalid_governance_policy` is retired with the configuration's
+        // `governance` section (`actingd-config` revision 74).
         InvalidMonitorInstanceRegistry => "invalid_monitor_instance_registry": error / none,
         InvalidPolicyCadence => "invalid_policy_cadence": error / none,
         InvalidPolicyTime => "invalid_policy_time": error / none,
@@ -2068,12 +2069,14 @@ actingcommand_contract::outcome_codes! {
         ApplicationIosFailed => "application_ios_failed": error / environment_fault,
         // ---- Workflow #479 IOS-APP: end
         // ---- Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
-        // input" and "The foreground gate"): begin
+        // input" and "The orientation before an input"): begin
         /// Error. An input of an iOS handset through `acib` (one child per input) failed, or was
         /// refused by its backend before anything was sent. The `caused_by` of
         /// `input_backend_operation_failed` (or `input_backend_open_failed` when its open's probe
-        /// failed), with the existing failure records; its one cause is the required
-        /// `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
+        /// failed), with the existing failure records; since 0.12.196 also the failure itself of a
+        /// coordinate input denied before its intent because the interface's orientation could not
+        /// be read (`ios_front_unread`, with why in `ios_front_problem`); its one cause is the
+        /// required `ios_input_problem`, beside `acib`'s own word of the device or the tunnel
         /// (`acib_problem`) where it answered one; Workflow #437 GROUP-PROBE: of an open whose
         /// `acib hid-probe` named no problem, the first of its parts not answered, in `acib`'s
         /// words (`acib_probe_part`). An input whose child ended without an answer
@@ -2085,10 +2088,10 @@ actingcommand_contract::outcome_codes! {
         InputIosFailed => "input_ios_failed": error / environment_fault,
         /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of an iOS handset named
         /// no frame: its touch presses only on the frame it was decided on, whose size and
-        /// orientation it sends. Denied before its foreground gate and its intent; nothing is
-        /// sent.
+        /// orientation it sends. Denied before the orientation is read and before its intent;
+        /// nothing is sent.
         InputIosFrameRequired => "input_ios_frame_required": error / none,
-        /// Error. A coordinate input of an iOS handset was refused at its foreground gate: an
+        /// Error. A coordinate input of an iOS handset was refused before its intent: an
         /// earlier gesture's child ended without an answer saying its press was lifted, so the
         /// phone may still hold it. Denied, nothing asked or sent, until the application was
         /// stopped and launched again (a restart, or a stop then a launch); a release does not
@@ -3326,6 +3329,11 @@ actingcommand_contract::outcome_locations! {
         // lift under the persist gate and the reconnect on its key).
         ExpireSchedulingPauses => "expire_scheduling_pauses",
         RunSchedulingPauseExpiry => "run_scheduling_pause_expiry",
+        // A realtime takeover handed over (0.12.196): the lease sweep's step that looks at the
+        // battles that run out (which ones, when, the queueing of a claim of the Runtime's own), and
+        // one look on the device's worker.
+        QueueRealtimeLooks => "queue_realtime_looks",
+        RunRealtimeLook => "run_realtime_look",
     }
 }
 
@@ -4972,6 +4980,32 @@ actingcommand_contract::outcome_codes! {
         /// a press (`realtime_press` `agent`): sent with no pause judged after it (`presses` 1), or
         /// failed at its device (`presses` 0).
         Unconfirmed => "realtime_unconfirmed": error / none,
+        /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
+        /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until
+        /// `due_at_unix_ms`, but its battle was not seen running: the resume was not pressed or not
+        /// confirmed (its `caused_by`, `realtime_not_pressed` or `realtime_unconfirmed`). The game may
+        /// still be paused; the Runtime looks again and presses the resume of a paused battle in the
+        /// rounds left. The cause of the completed request's success code.
+        HandOverUnresumed => "realtime_hand_over_unresumed": warning / none,
+        /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
+        /// (`alias`) was handed over and its holds replaced by the Runtime's own pause, but the row of
+        /// `host.realtime_holds` the looks at its battle go by could not be written (its `caused_by`):
+        /// nothing looks at the battle, and the pause ends at `due_at_unix_ms`, not before. The cause
+        /// of the completed request's success code, or beside `realtime_hand_over_unresumed` as its
+        /// `secondary`; a line of the daemon's log too.
+        HandOverUnwatched => "realtime_hand_over_unwatched": warning / none,
+        /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
+        /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until
+        /// `due_at_unix_ms` at the latest, but the request's terminal record could not be written (its
+        /// `caused_by`), so the ledger does not hold what the hand-over saw and pressed; nothing else
+        /// changes. The cause of the completed request's success code, or beside an earlier warning of
+        /// it as its `secondary`; a line of the daemon's log too.
+        HandOverUnrecorded => "realtime_hand_over_unrecorded": warning / none,
+        /// Info (since 0.12.196; `runtime-client` 44). The battle an application's pause
+        /// (`pause_reason` `takeover.running_out`) waited for is over: two looks one after another
+        /// showed a page outside the battle, so the pause is lifted before its deadline
+        /// (`due_at_unix_ms`), in the stage `pause_stage`.
+        BattleLeft => "realtime_battle_left": info / none,
     }
 }
 // ---- Realtime S2: end ----
@@ -5154,8 +5188,9 @@ actingcommand_contract::outcome_vocabulary! {
         PositionUnplaced => "position_unplaced",
         /// Whether a page is on it could not be judged.
         PagesUnjudged => "pages_unjudged",
-        /// An iOS handset's read of what is in front before its coordinate input refused the press:
-        /// nothing was sent.
+        /// On an iOS handset, nothing was sent: what is in front could not be read before the press,
+        /// so it was not asked for (since 0.12.196), or the check before its coordinate input
+        /// refused it.
         PressRefused => "press_refused",
         /// A press brought a frame the run cannot use, with the instance's own application in front
         /// or with no answer to what is.

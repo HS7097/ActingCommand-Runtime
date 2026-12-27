@@ -83,6 +83,10 @@ and the Lab run as `<install root>\tools\acib.exe`, and its third-party notices
 Since 0.12.194 it also holds `actingcommand-adb-guard.exe`, the program the Runtime
 hands an external runner's program in place of adb, in the manifest too: without it,
 or with another file in its place, no package with an external step runs.
+Since 0.12.196 it also holds `actingcommand-adb-gate.exe`, in the manifest too: once
+the configuration gives the adb server a port of its own (`adb_gate.server_port`),
+the watchdog and the Runtime start it to stand on adb's own port, 5037. While that
+key is 5037, the default, nothing starts it.
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime
 v0.11.6; `platform-tools-v3` Tools artifacts built before that release also hold
 it (ten files). Historical Tools artifacts with `platform-tools-v2` hold
@@ -236,10 +240,8 @@ Fill the copy according to `apps/actingd/src/config.rs` at the manifest commit:
   `startup_discovery.retry_interval_ms` apart, by default 25 times 10 s apart,
   recording the warning `instance_discovery_retried` for each try in the ledger
   and as a `WARN` and an `OUTCOME actingd:` line on stderr),
-  resolving `MuMuManager.exe` in this order: `mumu_root`,
-  `ACTINGCOMMAND_NEMU_FOLDER` (only when the top-level `allow_env_overrides` is
-  `true`; otherwise a set variable is ignored and reported as
-  `env_override_ignored:ACTINGCOMMAND_NEMU_FOLDER`), the install root of a running MuMu process, the
+  resolving `MuMuManager.exe` in this order: `mumu_root`, the install root of a
+  running MuMu process, the
   Windows uninstall entry (`MuMuPlayer*` under the standard `Uninstall` keys of
   `HKLM`, `HKLM\...\WOW6432Node` and `HKCU`; only `InstallLocation`,
   `DisplayIcon` and `DisplayVersion` are read), then the vendor folders under

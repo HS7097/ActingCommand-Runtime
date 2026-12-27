@@ -270,9 +270,19 @@ pub(crate) trait Host {
         server_port: u16,
         timeout_ms: u64,
     ) -> Result<Ran, NotRan>;
-    /// Since 0.12.195: the id of the process that listens on `port` of this machine now, if any
-    /// (guard `adb`: which process the adb server is), by the system's own table.
-    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome>;
+    /// Since 0.12.195: the one process a connection to 127.0.0.1:`port` reaches now, if any (guard
+    /// `adb`: which process the adb server on a port of its own is), by the system's own table. A
+    /// program that listens on the same number at another address is not it.
+    fn listening_process(&self, port: u16) -> Result<Option<Listener>, Outcome>;
+}
+
+/// Since 0.12.196: the process that listens on a port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listener {
+    pub(crate) pid: u32,
+    /// The full path of the file it runs; `None` when the system does not say it (another user's
+    /// process).
+    pub(crate) program: Option<String>,
 }
 
 /// The machine. Workflow #434 LAB-6S2-B1: its Runtime and its watchdog's probe declare the word
@@ -364,13 +374,22 @@ impl Host for SystemHost {
         run_to_its_end(command, program, arguments, timeout_ms)
     }
 
-    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome> {
-        actingcommand_host_metrics::listening_process(port).map_err(|os_error| {
-            Outcome::new(ActingctlCode::ProcessProbeFailed).caused_by(Outcome::from_io_error(
+    fn listening_process(&self, port: u16) -> Result<Option<Listener>, Outcome> {
+        use actingcommand_host_metrics::{LoopbackListener, loopback_listener, process_image};
+        let failed = || Outcome::new(ActingctlCode::ProcessProbeFailed);
+        match loopback_listener(port) {
+            Ok(LoopbackListener::Process(pid)) => Ok(Some(Listener {
+                pid,
+                program: process_image(pid).map(|image| image.path),
+            })),
+            Ok(LoopbackListener::Nobody) => Ok(None),
+            // Nobody can say which of them a client reaches.
+            Ok(LoopbackListener::Several) => Err(failed()),
+            Err(os_error) => Err(failed().caused_by(Outcome::from_io_error(
                 &std::io::Error::from_raw_os_error(i32::try_from(os_error).unwrap_or(i32::MAX)),
                 IoOp::Inspect,
-            ))
-        })
+            ))),
+        }
     }
 
     fn run_program_ending(

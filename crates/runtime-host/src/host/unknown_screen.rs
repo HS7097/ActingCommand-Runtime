@@ -36,8 +36,9 @@
 //!   that wait. Nothing is pressed on a look without a word while the screen's other look, read before,
 //!   has a button: that look is waited for, and its button pressed; where it is not back within
 //!   `settle_ms`, the look without a word is a new screen (item 44).
-//! - **Each press** follows one read of what is in front (another application: the screen is left;
-//!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
+//! - **Each press** follows one read of what is in front (another application: the screen is left; no
+//!   answer: it is pressed, but on an iOS handset, since 0.12.196, where the screen is left with
+//!   nothing pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
 //!   has the text read once more. Where a later look still differs so much from the frame read last,
 //!   it is told from the screen's other look, read before that, as well (item 27). It shows that
@@ -48,10 +49,11 @@
 //!   shows (item 42). Where telling whether a page is on that frame took more than
 //!   [`LAST_LOOK_MAX`], one more frame is compared with it and with the frame that was read (item
 //!   31), and the limits are asked again.
-//!   No input of an emulator or an Android handset asks what is in front (since 0.12.185), so there
-//!   this read is the only one before the press. The press is the run's own input: its stop, its
-//!   deadline, its instance's fence, its key and its display map hold for it, and an iOS handset's
-//!   own read before a coordinate input. A press that read refuses leaves the screen.
+//!   No input asks what is in front (of an emulator or an Android handset since 0.12.185, of an iOS
+//!   handset since 0.12.196), so this read is the only one before the press. The press is the run's
+//!   own input: its stop, its deadline, its instance's fence, its key and its display map hold for it,
+//!   and an iOS handset's own read of its orientation before a coordinate input. A press that read
+//!   refuses leaves the screen.
 //! - **Afterwards** the screen is waited for until it is still again. A page: the wait goes on.
 //!   Every other screen is read again before anything else is pressed on it, whether its frame
 //!   changed or not, since a dialog in the place of another changes a frame too little to tell. An
@@ -88,7 +90,7 @@
 //!   (item 54), and over a press by its words (item 56). So a dialog that took the place of another
 //!   passes, a screen that goes on moving is dealt with by its words alone, and one that goes on
 //!   between two buttons is not read again. The time a press keeps is the device's (item 30): an iOS
-//!   handset's two reads of what is in front take longer.
+//!   handset's two reads, of what is in front and of its orientation, may take longer.
 //!   A frame the run cannot use after a press ends the run, whatever is in front. Every press and every
 //!   end is a `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
 
@@ -840,8 +842,22 @@ enum Front {
     Assigned,
     /// Another application, or the instance's is not running or not in front.
     Other,
-    /// The device did not say, with the read's outcome.
+    /// The device did not say, with the read's outcome; a press is asked for all the same. Of an iOS
+    /// handset only where its application is there and the frame is of its other orientation, which
+    /// the input's own read refuses.
     Unread(Outcome),
+    /// Since 0.12.196: an iOS handset did not say, with why. No press is asked for: its input does
+    /// not ask what is in front any more, and nobody else would.
+    Untold(Outcome),
+}
+
+/// Whether what is in front of the device lets a press be asked for
+/// ([`RuntimeContainedTask::press_allowed`]).
+enum Allowed {
+    /// It does, with the outcome of a read that said nothing.
+    Press(Option<Outcome>),
+    /// It does not, and the screen was left: the handling's answer.
+    Done(SharedInterruptVerdict),
 }
 
 fn milliseconds(value: u32) -> Duration {
@@ -880,9 +896,10 @@ fn unusable(refused: &ContainedTaskRunError<RequestFailure>) -> bool {
 
 impl HostShared {
     /// Ruling 5: what is in front of the instance `instance_alias`, by one read-only query of its
-    /// device: `ForegroundView`'s, or for an iOS handset the one its coordinate input makes, for the
-    /// frame `frame`, with nothing recorded or invalidated. It is no gate: a query that fails says
-    /// nothing. A child of it left unconfirmed is settled as every adb check of an
+    /// device: `ForegroundView`'s, or for an iOS handset one `acib front` for the frame `frame`
+    /// (which no input asks since 0.12.196), with nothing recorded or invalidated. A query that fails
+    /// says nothing: no gate to a press on any other device, but of an iOS handset
+    /// ([`Front::Untold`]). A child of it left unconfirmed is settled as every adb check of an
     /// instance's own is, the instance fenced and the run failing with the fence.
     fn front_application(
         &self,
@@ -895,36 +912,42 @@ impl HostShared {
             Outcome::new(HostCode::ApplicationForegroundUnknown)
                 .operation(HostLocation::InterruptHandle)
         };
-        let observed =
-            if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios) {
-                let Some(frame) = frame else {
-                    return Ok(Front::Unread(unread()));
-                };
-                self.execution()?
-                    .observe_ios_front(instance_alias, frame.width, frame.height)
-                    .map(|front| match front {
-                        IosFront::InFront(_) => Front::Assigned,
-                        // The application is there; the frame is of its other orientation.
-                        IosFront::NotInFront(IosFrontMismatch::IosOrientationDiffers)
-                        | IosFront::PressUnsettled => Front::Unread(unread()),
-                        IosFront::NotInFront(_) => Front::Other,
-                        IosFront::Unknown(unknown) => {
-                            Front::Unread(unread().ios_front_problem(unknown.problem))
-                        }
-                    })
-            } else {
-                self.execution()?
-                    .observe_foreground_application(instance_alias)
-                    .map(|observed| {
-                        if observed.foreground.is_none() {
-                            Front::Unread(unread())
-                        } else if observed.assigned_in_front() {
-                            Front::Assigned
-                        } else {
-                            Front::Other
-                        }
-                    })
+        let ios = resolved.handset_system() == Some(DeviceSystem::Ios);
+        let observed = if ios {
+            let Some(frame) = frame else {
+                return Ok(Front::Untold(unread()));
             };
+            self.execution()?
+                .observe_ios_front(instance_alias, frame.width, frame.height)
+                .map(|front| match front {
+                    IosFront::InFront(_) => Front::Assigned,
+                    // The application is there; the frame is of its other orientation.
+                    IosFront::NotInFront(IosFrontMismatch::IosOrientationDiffers) => {
+                        Front::Unread(unread())
+                    }
+                    IosFront::NotInFront(_) => Front::Other,
+                    IosFront::Unknown(unknown) => {
+                        Front::Untold(unread().ios_front_problem(unknown.problem))
+                    }
+                    // Nothing was asked, for the cause an input is refused with then.
+                    IosFront::PressUnsettled => Front::Untold(
+                        Outcome::new(HostCode::InputIosPressUnsettled)
+                            .operation(HostLocation::InterruptHandle),
+                    ),
+                })
+        } else {
+            self.execution()?
+                .observe_foreground_application(instance_alias)
+                .map(|observed| {
+                    if observed.foreground.is_none() {
+                        Front::Unread(unread())
+                    } else if observed.assigned_in_front() {
+                        Front::Assigned
+                    } else {
+                        Front::Other
+                    }
+                })
+        };
         match observed {
             Ok(front) => Ok(front),
             Err(error)
@@ -937,6 +960,7 @@ impl HostShared {
                     &error,
                 ))
             }
+            Err(_) if ios => Ok(Front::Untold(unread())),
             Err(_) => Ok(Front::Unread(unread())),
         }
     }
@@ -1594,15 +1618,9 @@ impl RuntimeContainedTask<'_> {
         if let Some(stop) = self.limit_reached(run, handling, run.press_time(handling)) {
             return self.leave_screen(run, handling, None, stop, None).map(Some);
         }
-        let unread = match self.front()? {
-            Front::Assigned => None,
-            Front::Unread(outcome) => Some(outcome),
-            Front::Other => {
-                let stop = UnknownScreenStop::OtherApplication;
-                return self
-                    .leave_screen(run, handling, Some(&now.digest), stop, None)
-                    .map(Some);
-            }
+        let unread = match self.press_allowed(run, handling, &now.digest)? {
+            Allowed::Press(unread) => unread,
+            Allowed::Done(verdict) => return Ok(Some(verdict)),
         };
         let now = match self.look_further(interrupts, run, handling, &now)? {
             Further::Screen(now) => now,
@@ -1854,15 +1872,9 @@ impl RuntimeContainedTask<'_> {
                 .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
                 .map(Step::Done);
         }
-        let unread = match self.front()? {
-            Front::Assigned => None,
-            Front::Unread(outcome) => Some(outcome),
-            Front::Other => {
-                let stop = UnknownScreenStop::OtherApplication;
-                return self
-                    .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
-                    .map(Step::Done);
-            }
+        let unread = match self.press_allowed(run, handling, &shown.screen.digest)? {
+            Allowed::Press(unread) => unread,
+            Allowed::Done(verdict) => return Ok(Step::Done(verdict)),
         };
         // The frame the press is decided on, taken last: the screen that was read, and no page on it
         // but the one it was read with.
@@ -2230,6 +2242,27 @@ impl RuntimeContainedTask<'_> {
             .map_err(operation_failure)
     }
 
+    /// Whether a press on the screen of `digest` may be asked for, by one read of what is in front
+    /// ([`Self::front`]). With another application there the screen is left. So it is, since 0.12.196
+    /// (the coordinator's ruling of 12-27), where an iOS handset does not say what is in front, that
+    /// read's outcome the cause: nobody knows the screen, and no check after this one would find that
+    /// it is another application's.
+    fn press_allowed(
+        &self,
+        run: &mut RunUnknownScreen,
+        handling: &Handling<'_>,
+        digest: &ColorDigest,
+    ) -> Answer<Allowed> {
+        let (stop, cause) = match self.front()? {
+            Front::Assigned => return Ok(Allowed::Press(None)),
+            Front::Unread(outcome) => return Ok(Allowed::Press(Some(outcome))),
+            Front::Other => (UnknownScreenStop::OtherApplication, None),
+            Front::Untold(outcome) => (UnknownScreenStop::PressRefused, Some(outcome)),
+        };
+        self.leave_screen(run, handling, Some(digest), stop, cause)
+            .map(Allowed::Done)
+    }
+
     /// A look gave a frame the run cannot use (`refused`). Before a press nothing is done and the
     /// wait goes on by its own rules, which go on over such a frame after a started application. After
     /// one (the coordinator's rulings of 12-26 on the unknown screen, item 24) the press may have
@@ -2254,7 +2287,7 @@ impl RuntimeContainedTask<'_> {
         let (stop, cause) = match self.front()? {
             Front::Other => (UnknownScreenStop::OtherApplication, None),
             Front::Assigned => (UnknownScreenStop::FrameUnusable, Some(refusal.clone())),
-            Front::Unread(unread) => (
+            Front::Unread(unread) | Front::Untold(unread) => (
                 UnknownScreenStop::FrameUnusable,
                 Some(refusal.clone().joined(CauseRelation::Related, unread)),
             ),

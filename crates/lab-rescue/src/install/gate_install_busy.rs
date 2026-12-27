@@ -23,6 +23,8 @@
 //   running while the plan replaces it: `update plan` does not refuse and lists it in
 //   `running.renamed_helpers` (not `running.renamed`, no MCP client to reconnect); apply swaps it,
 //   the old file kept aside, and notes no `mcp_clients_on_previous_build`;
+// - `ib_ih_a_running_adb_gate_is_renamed_aside`: the adb gate running while the plan replaces it is one
+//   of `running.renamed_helpers` and blocks nothing;
 // - `ib_ih_a_composite_runs_through_with_a_helper_running`: a composite update with the helper
 //   running is done, its hold released;
 // - `ib_ih_the_rollback_gate_is_not_blocked_by_a_running_helper`: a composite whose new build fails
@@ -560,6 +562,41 @@ fn ib_ih_a_running_helper_is_renamed_aside_by_update_plan_and_apply() {
         .map(|entry| fs::read(entry.path()).expect("the kept helper"))
         .collect::<Vec<_>>();
     assert_eq!(kept, [format!("neutral helper {C1}").into_bytes()]);
+}
+
+// IH1, since 0.12.196: the adb gate runs on through an update that replaces it, and through the stop
+// of the Runtime: the plan lists it with the helpers, blocks on nothing and asks no client to
+// reconnect. The gate of the new build takes its place later.
+#[test]
+fn ib_ih_a_running_adb_gate_is_renamed_aside() {
+    use actingcommand_contract::adb_child::ADB_GATE_FILE;
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let with_gate = |commit: &str| {
+        let mut build = BuildSpec::new(commit);
+        build.tools.files.push((
+            ADB_GATE_FILE.to_owned(),
+            format!("neutral gate {commit}").into_bytes(),
+        ));
+        build
+    };
+    let builds = (&with_gate(C1), &with_gate(C2));
+    let root = prepared(temp.path(), "gate", &host, builds, json!({}));
+    host.processes
+        .replace(vec![image(&root, &format!("tools/{ADB_GATE_FILE}"), 95)]);
+
+    let planned = run(
+        &host,
+        &["update", "plan", "--root", word(&root), "--build", C2],
+    );
+    assert_done(&planned, "install_update_plan");
+    let running = &planned.members["running"];
+    assert_eq!(pids(&running["renamed_helpers"]), [95], "{planned:?}");
+    assert_eq!(running["blocked"], json!([]), "{planned:?}");
+    assert_eq!(
+        planned.members["notice"]["mcp_clients_reconnect"],
+        json!(false)
+    );
 }
 
 // IH1: a composite update (`--stop --hold --start`, the hold released at its end) with the helper

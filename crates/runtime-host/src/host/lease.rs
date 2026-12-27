@@ -4772,35 +4772,30 @@ impl DeviceOperation {
 
 /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "Scheduled like any
 /// instance"; the coordinator's ruling 5 in the work order): what a handset of a device system
-/// needs before anything acts on it without a person asking: an input backend, a run's capture, a
-/// preparation (its self-check) and a foreground gate. Lacking any one, it is inert, and nothing is
-/// scheduled on it.
+/// needs before anything acts on it without a person asking: an input backend, a run's capture and a
+/// preparation (its self-check). Lacking any one, it is inert, and nothing is scheduled on it. Until
+/// 0.12.196 a foreground gate was a fourth; no input is held to the application in front any more.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct SchedulingNeeds {
     pub(super) input: bool,
     pub(super) run_capture: bool,
     pub(super) preparation: bool,
-    pub(super) foreground_gate: bool,
 }
 
 impl SchedulingNeeds {
-    /// What this build has for a handset of `system`: an Android handset all four; an iOS handset
-    /// all four since Workflow #479 IOS-RUN (its foreground gate asks `acib front`).
+    /// What this build has for a handset of `system`: an Android handset all three; an iOS handset
+    /// all three since Workflow #479 IOS-RUN.
     pub(super) const fn of(system: actingcommand_contract::DeviceSystem) -> Self {
         Self {
             input: DeviceOperation::Input.has_backend_on(system),
             run_capture: DeviceOperation::RunCapture.has_backend_on(system),
             preparation: DeviceOperation::Preparation.has_backend_on(system),
-            foreground_gate: match system {
-                actingcommand_contract::DeviceSystem::Android
-                | actingcommand_contract::DeviceSystem::Ios => true,
-            },
         }
     }
 
-    /// Whether all four are there: only then is such a handset scheduled.
+    /// Whether all three are there: only then is such a handset scheduled.
     pub(super) const fn all_met(self) -> bool {
-        self.input && self.run_capture && self.preparation && self.foreground_gate
+        self.input && self.run_capture && self.preparation
     }
 }
 
@@ -4809,7 +4804,7 @@ impl SchedulingNeeds {
 /// failure code ([`DeviceOperation`]) with the cause `device_system_backend_missing`, of that
 /// instance, not fatal; `None` for every other instance. It is made at the front of the host's
 /// admission, before anything of the instance's stand-in registration is looked at (a key table,
-/// its foreground gate, the ADB baseline, a backend), and records nothing; fix round 2: also at
+/// a read of its screen, the ADB baseline, a backend), and records nothing; fix round 2: also at
 /// the entry of a person's self-check and ladder drill (whose own `command.rejected` the drill
 /// writes).
 pub(super) fn device_system_refusal(
@@ -4831,18 +4826,17 @@ pub(super) fn device_system_refusal(
 }
 
 // Workflow #479 IOS-RUN (the coordinator's ruling 5 in rd-1123/brief-479-ios-input.md): a handset of
-// a device system is scheduled only when all four things scheduling needs are there.
+// a device system is scheduled only when all things scheduling needs are there: three since 0.12.196.
 #[cfg(test)]
 mod gate_479_ios_run_needs {
     use super::*;
     use actingcommand_contract::{DeviceSystem, InputAction};
 
-    /// An iOS handset has an input (its coordinate inputs and reset), a run's capture, a
-    /// preparation and a foreground gate, so it is scheduled, as an Android handset is; lacking any
-    /// one of the four, a system would not be; its key and text, a monitor and a drill have no
-    /// backend still.
+    /// An iOS handset has an input (its coordinate inputs and reset), a run's capture and a
+    /// preparation, so it is scheduled, as an Android handset is; lacking any one of the three, a
+    /// system would not be; its key and text, a monitor and a drill have no backend still.
     #[test]
-    fn ios_run_n1_an_ios_handset_is_scheduled_only_with_all_four_needs() {
+    fn ios_run_n1_an_ios_handset_is_scheduled_only_with_all_three_needs() {
         for system in [DeviceSystem::Android, DeviceSystem::Ios] {
             let needs = SchedulingNeeds::of(system);
             assert_eq!(
@@ -4851,7 +4845,6 @@ mod gate_479_ios_run_needs {
                     input: true,
                     run_capture: true,
                     preparation: true,
-                    foreground_gate: true,
                 },
                 "{system:?}"
             );
@@ -4869,10 +4862,6 @@ mod gate_479_ios_run_needs {
             },
             SchedulingNeeds {
                 preparation: false,
-                ..all
-            },
-            SchedulingNeeds {
-                foreground_gate: false,
                 ..all
             },
         ] {

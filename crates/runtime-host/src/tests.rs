@@ -964,6 +964,10 @@ mod gate_realtime_s3;
 // only once the battle was seen running, and the battle paused again, all under one lease; what
 // became of the input on every path that falls short.
 mod gate_realtime_press;
+// A realtime takeover handed over (`runtime-client` 44): a paused battle resumed and the takeover's
+// holds replaced by the Runtime's own pause, never without one in between; the looks that end it, its
+// deadline, a restart and the rounds that press the resume.
+mod gate_realtime_hand_over;
 
 // The console's live view, S0 (`runtime-client` 34): an open past a bound of the contract is
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).
@@ -1193,6 +1197,9 @@ mod gate_ln7c_o;
 // The production stop of 2026-12-27 (register §1.574): the host's ledger copies its write-ahead log
 // in the background by `ledger_observer.wal_*`, and what the copy says is a daemon line.
 mod gate_wal_1227;
+// Since 0.12.196: the host's scrub goes on over a restart by `ledger_observer.scrub_progress_*`, says
+// where it stands in the daemon's log, and `PerformanceStatus` shows it to a request that asks.
+mod gate_scrub_1227;
 // #422 LN-VERIFY: `ledger-maintenance verify` without flags is the start's bounded check; the
 // complete read moved behind `--full`.
 mod gate_ln_verify;

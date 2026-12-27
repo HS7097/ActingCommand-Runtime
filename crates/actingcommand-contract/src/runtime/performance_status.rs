@@ -146,6 +146,73 @@ impl LedgerReadPagesStatus {
     }
 }
 
+/// Since 0.12.196 (`runtime-client` 43; `contracts/ledger-observer.md` §15): what the ledger's
+/// background check does now, in the answer's `ledger_check` and in its own records (vocabulary
+/// `ledger_check_phase`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerCheckPhase {
+    /// The ledger was just opened, and the check looks for its newest record of itself among the
+    /// ledger's health records: what it had read before is not known yet. In the status and the
+    /// daemon's log alone; no record of the ledger says it.
+    Searching,
+    /// A pass reads the records one by one.
+    Rows,
+    /// The pass has read every record; the check of the whole database file runs, or starts next.
+    WholeFile,
+    /// Nothing is under way: the next pass reads from the first record.
+    Waiting,
+}
+
+/// Since 0.12.196: what ended a check of the whole database file before it had read all of it
+/// (vocabulary `ledger_check_interruption`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerCheckInterruption {
+    /// The write-ahead log passed `ledger_observer.wal_limit_bytes`.
+    LogOverLimit,
+    /// The Runtime ended while the check ran; the next one found it so as it opened the ledger.
+    RuntimeEnded,
+}
+
+/// Since 0.12.196: the latest interruption of a whole-file check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerCheckInterrupted {
+    pub at_unix_ms: u64,
+    pub by: LedgerCheckInterruption,
+}
+
+/// Since 0.12.196 (`runtime-client` 43; `contracts/ledger-observer.md` §15): how far the ledger's
+/// background check is, from memory. A round is a pass over every record and the check of the whole
+/// database file at its end. `checked_at_unix_ms` is the end of the latest round that found the
+/// ledger sound; while none has ended, `unchecked_since_unix_ms` is when the first Runtime that
+/// keeps these times opened the ledger. Of the two exactly one is there, and none in the phase
+/// `searching`, which does not know them yet. `rows_checked` of `rows_total` records are read by the
+/// pass under way, or by the latest one while none is; 0 while `searching`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerCheckStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchecked_since_unix_ms: Option<u64>,
+    pub phase: LedgerCheckPhase,
+    pub rows_checked: u64,
+    pub rows_total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<LedgerCheckInterrupted>,
+}
+
+impl LedgerCheckStatus {
+    fn valid(&self) -> bool {
+        let times = usize::from(self.checked_at_unix_ms.is_some())
+            + usize::from(self.unchecked_since_unix_ms.is_some());
+        times == usize::from(self.phase != LedgerCheckPhase::Searching)
+            && self.rows_checked <= self.rows_total
+    }
+}
+
 /// #407 PERF-READ (register §1.280; since 0.12.41): the most vision models one status lists, in
 /// `memory.vision_models` and in `vision` each.
 pub const MAX_PERFORMANCE_STATUS_VISION_MODELS: usize = 256;
@@ -339,7 +406,11 @@ fn valid_model_ref(model_ref: &str) -> bool {
 /// ledger has no reader pool. #407 PERF-READ (§1.280, since 0.12.41; `runtime-client` 6):
 /// `memory`, the process's memory and the parts its owners hold, and `vision`, each vision
 /// model's lock waits and inference times since the start (absent while no model was asked);
-/// `perf_memory_unavailable` among the warnings when `memory.process` is absent.
+/// `perf_memory_unavailable` among the warnings when `memory.process` is absent. Since 0.12.196
+/// (`runtime-client` 43): `ledger_check`, only in the answer to a request that asks for it
+/// (`PerformanceStatus.with_ledger_check`), absent when the Runtime's ledger has no background
+/// check and until that check has opened the ledger; its phase is `searching` while it looks for
+/// where the one before it stood.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimePerformanceStatus {
@@ -357,6 +428,8 @@ pub struct RuntimePerformanceStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger_read_pages: Option<LedgerReadPagesStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_check: Option<LedgerCheckStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<RuntimeMemoryStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vision: Vec<VisionModelTimingStatus>,
@@ -366,7 +439,7 @@ impl RuntimePerformanceStatus {
     /// The shape rules: responsiveness within 10 000 basis points, shares within 1 000, factors
     /// never below 1 000, a share of 0 exactly at S4, a phase only under `full`, each instance
     /// once by a valid alias, every warning a warning, the bounds above, (#422 W1-8) the
-    /// ledger's page times in order, and (#407 PERF-READ) the memory parts within the process's
+    /// ledger's page times in order, its check's rows within their total, and (#407 PERF-READ) the memory parts within the process's
     /// private bytes, each vision model once per kind with its times in order.
     pub fn validate(&self) -> RuntimeContractResult<()> {
         let invalid = || RuntimeContractError::new(RuntimeContractCode::InvalidPerformanceStatus);
@@ -376,6 +449,7 @@ impl RuntimePerformanceStatus {
         let mut timed = BTreeSet::new();
         if self.observed_at_unix_ms == 0
             || self.ledger_read_pages.is_some_and(|pages| !pages.valid())
+            || self.ledger_check.is_some_and(|check| !check.valid())
             || self.memory.as_ref().is_some_and(|memory| !memory.valid())
             || self.vision.len() > MAX_PERFORMANCE_STATUS_VISION_MODELS
             || !self

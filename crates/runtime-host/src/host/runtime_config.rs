@@ -1397,6 +1397,20 @@ impl HostShared {
         )
     }
 
+    /// Since 0.12.196 (`contracts/scheduling-pause.md`, "A battle that runs out"):
+    /// `scheduling.realtime.*` in effect, read when a realtime takeover is handed over and at every
+    /// lease sweep tick while a battle handed over runs out.
+    pub(super) fn realtime_run_out_config(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::RealtimeRunOutConfig> {
+        Ok(
+            lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+                .scheduling()
+                .map_err(remedy_config_failure)?
+                .realtime_run_out,
+        )
+    }
+
     /// Workflow #386 SR-2b-1: the `scheduling.rerun` values in effect, read at each live
     /// settlement and online reconciliation, which decide a run's `condition` by them.
     pub(super) fn rerun_condition_rule(
