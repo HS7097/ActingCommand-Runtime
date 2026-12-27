@@ -4677,6 +4677,14 @@ ruling = "The adb gate, S0 (the coordinator's brief of 12-27 on the adb gate; co
 reason = "The behaviour is gone: the port no longer comes from ANDROID_ADB_SERVER_PORT of the Runtime's process, which an external program could inherit, but from adb_gate.server_port."
 covered_by = "actingcommand-runtime-config::lib::adb_gate::tests::the_port_is_adbs_own_unless_the_file_names_another and actingcommand-runtime-config::lib::adb_gate::tests::a_value_that_is_no_port_is_refused_naming_its_key, in the host.toml row of the adb gate, S0; that a variable of the process changes nothing is actingcommand-adb-guard::runtime_adb::every_adb_child_of_the_runtime_is_given_the_configured_port_and_the_switch, in the apps.toml row of the adb gate, S0."
 
+# Relief's last resort (0.12.195): host.toml, the row of Workflow #526 A1.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_526_a1::a1_h3_relief_never_stops_it_and_with_only_it_on_says_unavailable"
+ruling = "The owner's ruling of 12-27 (when the host's commit is short an emulator set to stay on may be stopped too, last; contracts/emulator-control.md, \"Relief below the start gate\", the last resort)"
+reason = "The behaviour it asserted in its second half is gone: with only emulators under return_home on, relief stopped none and told emulator_relief_unavailable. It now stops one at a time, so the name said a rule the Runtime no longer has."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_526_a1::a1_h3_relief_stops_it_only_once_no_other_is_left, in the same host.toml row: the one under stop_emulator is still stopped first, and with only return_home emulators on they are stopped one after the other, from a whole confirm time after the one that confirmed the line. That one that runs or is held is not stopped is actingcommand-runtime-host::lib::tests::gate_503_memr::memr_12_an_always_on_emulator_that_runs_or_is_held_is_not_stopped_and_relief_warns_as_before."
+
 # The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
 # (runtime-client [18, 42]).
 [[retired]]

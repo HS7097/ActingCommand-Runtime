@@ -340,6 +340,7 @@ fn idle2_auto_f_a_closed_application_restored_under_auto_is_not_woken_at_once() 
                 action,
                 wake_at_unix_ms: Some(wake_at),
                 woken: false,
+                always_on: false,
             },
         );
         planner

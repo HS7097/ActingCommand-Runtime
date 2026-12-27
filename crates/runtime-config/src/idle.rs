@@ -92,8 +92,9 @@ pub const REST_DEVICE_HERE: &str = "idle.rest_device_here";
 /// adds `return_home`.
 pub const ACTION_TOKENS: &[&str] = &["none", "close_app", "stop_emulator", "auto", "return_home"];
 
-/// Workflow #526 A1: the values of [`ACTION`] under which the Runtime never closes the application
-/// nor stops the emulator, so that an instance under them never sleeps and never owes a wake.
+/// Workflow #526 A1: the values of [`ACTION`] under which the idle action never closes the application
+/// nor stops the emulator, so that an instance under them never sleeps by it nor owes it a wake
+/// (since 0.12.195 memory relief may stop such an emulator as its last resort).
 /// Workflow #526 A3a (`actingd-config` revision 58): the values a member of a device group of
 /// several may name (`crate::EffectiveConfig::device_action_in_effect`).
 pub const NEVER_CLOSING_TOKENS: &[&str] = &["none", "return_home"];

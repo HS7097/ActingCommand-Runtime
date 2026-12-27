@@ -1730,6 +1730,7 @@ fn idle1p_o2_a_woken_instance_is_kept_closed_until_its_wakes_claims_end() {
         action: IdleAction::CloseApp,
         wake_at_unix_ms: Some(wake),
         woken: true,
+        always_on: false,
     };
     let kept = BTreeMap::from([(NODE.to_owned(), woken)]);
     assert_eq!(

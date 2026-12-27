@@ -217,8 +217,10 @@ actingcommand_contract::outcome_codes! {
         /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
         /// effect for the confirm time, and the Runtime stopped the emulator of an instance that
         /// ran nothing, by the idle plan's stop (keys `alias`, `commit_available_bytes`,
-        /// `commit_limit_bytes`, `commit_relief_bytes`, `relief_cause`). A `runtime.failed` record
-        /// under the instance's links and its report line, after the stop.
+        /// `commit_limit_bytes`, `commit_relief_bytes`, `relief_cause`; since 0.12.195 `always_on`
+        /// there says that the instance's idle action keeps its emulator on and that relief stopped it
+        /// as its last resort). A `runtime.failed` record under the instance's links and its report
+        /// line, after the stop.
         EmulatorStoppedCommitShort => "emulator_stopped_commit_short": warning / none,
         /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
         /// effect for the confirm time and no emulator could be stopped: each one on runs or is
@@ -4052,7 +4054,11 @@ actingcommand_contract::outcome_codes! {
         /// (the task it named, with `task_due`), `at_unix_ms` (when it was queued). A
         /// `device_state_observed` record under the instance and the same report line. #486
         /// ASLEEP-3 (since 0.12.79; register §1.512): `next_eligible_unix_ms`, when the wake's hold
-        /// ends and the check takes the action again.
+        /// ends and the check takes the action again. Relief (since 0.12.195): the same code with
+        /// `relief_cause` (`operation` `sample_performance`) says that such a wake kept memory
+        /// relief from the emulator it started, once per wake and apart from the check's own:
+        /// relief would have chosen the instance for that cause, and may from
+        /// `next_eligible_unix_ms` on, the wake's hold counted from the wake itself.
         StopWithheld => "instance_idle_stop_withheld": warning / none,
         /// Warning (EMU-HANG H2, since 0.12.139; the coordinator's rulings of 12-06). The
         /// instance's idle `stop_emulator` failed (relief's among them), so the idle check holds
@@ -4875,6 +4881,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// The instance ran nothing between its tasks; the one whose next wake is farthest (none
         /// counts as farthest) is chosen first.
         Idle => "idle",
+        /// Relief's last resort (since 0.12.195, the owner's ruling of 12-27): the instance's idle
+        /// action in effect (`none`, `return_home` or `close_app`) keeps its emulator on, and for a
+        /// further confirm time no emulator an idle action may stop was free to stop. Of several, in
+        /// the order of the two words above.
+        AlwaysOn => "always_on",
     }
 }
 // ---- #503 MEM-R: end ----

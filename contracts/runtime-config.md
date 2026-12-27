@@ -1275,7 +1275,9 @@ when the host's available commit, read at every sample of the performance monito
 gate's own read, has stayed below the line in effect (the lesser of `relief_commit_bytes` and
 `start_commit_reserve_bytes`) at every sample for `relief_confirm_ms`, the Runtime stops one
 emulator that runs nothing by the idle action's `stop_emulator`, and a second only after another
-confirm time still below the line. Relief needs the gate: with `start_commit_reserve_bytes` `0`
+confirm time still below the line; one whose idle action keeps it always on (`none`, `return_home`,
+`close_app`) only once no other is free to stop, and always a further confirm time later (since
+0.12.195; no key). Relief needs the gate: with `start_commit_reserve_bytes` `0`
 relief is off whatever `relief_commit_bytes` says, and with both set the line in effect is the
 lesser of the two, so a line above the reserve acts at the reserve; without the gate an emulator
 relief stopped would be started again at once. A relief line closer to the reserve than one
@@ -1550,7 +1552,7 @@ member; a file that names neither keeps its revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
-| `idle.action` | one of `none` (nothing ever happens), `close_app` (the game's application is stopped inside the emulator), `stop_emulator` (the instance's sessions are closed and its emulator is stopped), since 0.12.54 `auto` (IDLE-2: one tier by the gap to the next task, below), and since `actingd-config` 57 `return_home` (Workflow #526 A1: `auto`'s rest alone, below) | `close_app` | yes |
+| `idle.action` | one of `none` (nothing ever happens, but for memory relief's last resort, below), `close_app` (the game's application is stopped inside the emulator, which stays on but for the same last resort), `stop_emulator` (the instance's sessions are closed and its emulator is stopped), since 0.12.54 `auto` (IDLE-2: one tier by the gap to the next task, below), and since `actingd-config` 57 `return_home` (Workflow #526 A1: `auto`'s rest alone, below) | `close_app` | yes |
 | `idle.min_gap_ms` | milliseconds `60000..=86400000`, the least time to the scheduler's next due task for the instance before the action runs | `1800000` | yes |
 | `idle.close_app_wake_lead_ms` | milliseconds `0..=3600000`, how long before the next due task an instance whose application was closed is brought back (the startup package); the default covers a game's cold start (80 to 141 s in production on 10-27; #405 IDLE-1P, it was `60000`) | `300000` | yes |
 | `idle.stop_emulator_wake_lead_ms` | milliseconds `0..=3600000`, how long before the next due task an instance whose emulator was stopped is brought back (the emulator's boot and the startup package) | `300000` | yes |
@@ -1622,7 +1624,8 @@ either tier once its startup package is gone), not that the configured word diff
 that restores a closed application under `auto` does not wake it at once. A start that cannot read
 what the action left treats an `auto` instance as closed after the highest tier it can take. An
 instance whose application is closed is not raised to a stopped emulator by a later, longer gap
-(this release; its wake only moves earlier). What a person sees while an instance rests: in
+(this release; its wake only moves earlier), only by memory relief (since 0.12.195,
+[emulator-control.md](emulator-control.md), "Relief below the start gate"). What a person sees while an instance rests: in
 the Lab's `status`, the instance's key held by the Runtime's claim and the
 return-home package's run, as for a startup package's run; then the instance free with its
 application open, no closed row and no wake.
@@ -1635,7 +1638,8 @@ also with no next task planned, the instance rests at home once per idle stretch
 path of `auto`'s rest above: the same declared return-home package, claim, deadline, records
 (`idle_action` `return_home`), failure handling and one `instance_idle_action_unsupported` per
 start and instance for a game that declares none. It never takes a higher tier: it never closes
-the application nor stops the emulator, owes no wake and has no row in `host.idle_state`. A rest
+the application nor stops the emulator, owes no wake and has no row in `host.idle_state` (memory
+relief's last resort, below, stops the emulator under it all the same, and then it has both). A rest
 needs no way back, so no startup package or `start_emulator` is asked of it and no
 `startup_package` warning is given. Its threshold is range-checked only: `auto`'s order of the
 three gaps is not asked. For the evaluator it is as `none`: an instance under it is never asleep
@@ -1651,10 +1655,13 @@ that plan is read as a sleeper's in full: a later position that names no time ho
 back there too ("A later position that names no time" below), a decision a cooldown defers wakes
 it at the cooldown's end ("What wakes an idle instance" below), and an instance under `auto` with no
 startup package, which can only rest, and every member of its device of several, are read so as
-well. Memory
-relief and the ladder's emulator-restart hand-off never stop its emulator (as for `none`); when
-every emulator on is one relief may not stop, it says so once, `emulator_relief_unavailable`, as
-before. An instance idle after another action whose action becomes `return_home` is woken at once
+well. The ladder's emulator-restart hand-off never stops its emulator (as for `none`); memory
+relief does so only as its last resort, since 0.12.195 (the owner's ruling of 12-27; `none` and
+`close_app` alike): when the host's commit stays short and no emulator an idle action may stop is
+free to stop, an always-on
+one that runs nothing is stopped too, and its next due task starts it again
+([emulator-control.md](emulator-control.md), "Relief below the start gate"). An instance idle after
+another action whose action becomes `return_home` is woken at once
 (the switch); a start that cannot read what the action left restores nothing closed for it. On
 an emulator's instance it takes effect where the idle check acts at all, one whose emulator the
 Runtime reads running. A handset alone on its device (Workflow #526 A2) rests under it on the same
@@ -1945,7 +1952,10 @@ keeps contributing that gate's release, and one whose trigger has not come its t
 application, `close_app` and `auto` at any tier, with its startup package in effect, whose closed
 application the trigger's time would start for nothing. Since 0.12.180 the same holds for the plan
 a `return_home` rest is decided by (the `idle` section above), and since 0.12.181 for that of `auto`
-with no startup package, which can only rest. On an instance whose idle action is `none` (and no
+with no startup package, which can only rest; and since 0.12.195 for that of an instance whose idle
+action is `none` and whose emulator memory relief may stop as its last resort (a startup package and
+`start_emulator` on), in all this section says of such a plan: nothing but relief reads it. On every
+other instance whose idle action is `none` (and no
 member of a device of several whose member in front rests), or one it cannot take (`close_app` or
 `stop_emulator` with no startup package), the plan is as before.
 
@@ -1965,7 +1975,8 @@ evaluator names no time at which a projection crosses a threshold). A wake a tim
 clock or timeline time of the trigger, a cooldown's end, a budget's release, an activity window's
 opening, a deadline, a reading's expiry. Since 0.12.180 such a step wakes nothing in the plan a
 `return_home` rest is decided by either (the `idle` section above). An instance whose idle action
-is `none`, and the plan the evaluation's own rows show, are as before. Since 0.12.181 (the
+is `none` (but for relief's last resort, above), and the plan the evaluation's own rows show, are as
+before. Since 0.12.181 (the
 coordinator's ruling of 12-20) a cooldown's end stays also where the evaluator's wake hides it: a
 decision a cooldown defers names, beside its own wake (the earlier of the cooldown's end and its
 trigger's next time, unchanged for the policy driver and the not-run explanation), the cooldown's
@@ -2084,7 +2095,9 @@ again; a Runtime start forgets the streak with the rest of that memory. Fix roun
 and 2): a catalog's activation answers nothing and clears neither the hold nor the streak (the
 resource side's placements activate a catalog several times an hour), and neither does the
 admission of the instance's fact refresh reading (the reading an awake instance refreshes after a
-wake whose task was not dispatched). No key is added. So a loop of closing and waking, whatever a
+wake whose task was not dispatched). Since 0.12.195 memory relief is held back by the same length
+counted from the wake itself, and says so apart
+([emulator-control.md](emulator-control.md), "Relief below the start gate"). No key is added. So a loop of closing and waking, whatever a
 plan gets wrong and however often catalogs are activated and readings run, waits at least one
 hold each round, whatever the lead: four stops and four wakes in its first two hours, then one
 every two hours. Only a scheduled task's run admitted on the instance starts the doubling over.

@@ -6249,6 +6249,7 @@ impl RuntimeHost {
                 action: actingcommand_runtime_config::IdleAction::StopEmulator,
                 wake_at_unix_ms: None,
                 woken: false,
+                always_on: false,
             },
         );
         Ok(())

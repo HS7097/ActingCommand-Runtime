@@ -440,6 +440,7 @@ fn idle_w2_after_a_restart_a_restored_pause_and_a_held_key_keep_the_application_
         action: IdleAction::CloseApp,
         wake_at_unix_ms: Some(reset - LEAD_MS),
         woken: false,
+        always_on: false,
     };
     slots.pause();
     // The root's second start seeds (it replays the history), its third loads the decision memory
@@ -595,6 +596,7 @@ fn idle_w2_the_wake_says_why_it_came_the_first_that_holds() {
                 action: IdleAction::CloseApp,
                 wake_at_unix_ms,
                 woken,
+                always_on: false,
             },
         );
         planner
