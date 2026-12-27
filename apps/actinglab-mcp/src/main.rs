@@ -144,6 +144,10 @@ mod gate_unknown_screen_s4;
 // as the tools of their names with their parameters, `standby` served by a `serve` child.
 #[cfg(test)]
 mod gate_526_standby_lab;
+// Test-only: External runners L1, the rows that change an external runner are offered with their
+// parameters, on Windows, where the rescue module runs.
+#[cfg(all(test, windows))]
+mod gate_external_l1;
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};

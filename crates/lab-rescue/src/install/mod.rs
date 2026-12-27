@@ -349,6 +349,10 @@ mod gate_external_e2;
 // temporary root and the fake host's Runtime.
 #[cfg(test)]
 mod gate_external_e3;
+// Test-only: External runners L1, the application and the program's folder those rows and the list
+// take, write and say, and `instance remove` of an application a runner is attached to.
+#[cfg(test)]
+mod gate_external_l1;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

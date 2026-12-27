@@ -1379,7 +1379,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     the live file without the instance's entry and its `policy.facts.instances` row, written whole
     as `instance add` writes its own: every other value, the members' order, members the Lab does
     not know and `null`s as they were, the layout of the text not kept (an alias the file has not:
-    `instance_invalid`, nothing written), staged beside the live file and judged by check-config.
+    `instance_invalid`, nothing written; so, since 0.12.194, is one an external runner is attached to,
+    `next` naming that runner's removal), staged beside the live file and judged by check-config.
     Refused with nothing held, swapped or journalled, each answer's `next` naming `config replace`
     of that candidate (`config_replace`, the restart path): no Runtime answering
     (`runtime_not_running`); a root whose Runtime manifest declares `runtime-client` below 21
@@ -2637,26 +2638,75 @@ The rescue face:
   - External runners E3: a row of the list shows `label` and `describe` `{file, name, version, read,
     cause?}` when the entry writes them
     ([external-runner-declaration.md](external-runner-declaration.md), "Label and description").
+  - External runners L1 (since 0.12.194; [runtime-config.md](runtime-config.md), "One copy, one
+    application"): a row also says `kind`, what a package's external step names, `home`, the program's
+    own folder, and `instance`, the application the runner is attached to; the last two `null` for a
+    runner attached to none, as one registered before 0.12.194 is until an `update` attaches it.
+    `instances` says the same from the applications' side: a row `{instance, runners}` for each
+    application the file has, in its order, `runners` each `{runner, kind}` it may use, `[]` for none.
+    `last_run` is a run of the runner's kind on its own application; of a runner attached to none, on
+    any.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
-  `irreversible`, `runtime` `optional`: `external-runner add --declaration <file> --dir
-  <name>=<absolute path>... [--id <id>]`, `external-runner update <runner> [--declaration <file>
-  --dir ...]` and `external-runner remove <runner>`. Each makes one change of `external_runners` in
+  `irreversible`, `runtime` `optional`: `external-runner add --instance <alias> --home <absolute path>
+  --declaration <file> --dir <name>=<absolute path>... [--kind <kind>] [--id <id>]`, `external-runner
+  update <runner> [--instance <alias>] [--home <absolute path>] [--declaration <file> --dir ...]` and
+  `external-runner remove <runner>`. Each makes one change of `external_runners` in
   the live file, every other value and the members' order as they were. Nothing is downloaded.
-  - **The entry.** `add` composes it from the declaration and its folders and registers it by the
-    declaration's identifier or `--id`; one that is registered already is `runner_exists`. `update`
+  - **Attached to an application** (External runners L1, since 0.12.194; the owner's direction of
+    2026-12-27; [runtime-config.md](runtime-config.md), "One copy, one application"). A program is
+    registered for one application, in one entry, so registering and attaching it are done together or
+    not at all. `--instance` is that application's alias (one the file does not have is
+    `instance_invalid`, `alias`) and `--home` the program's own folder, the copy the application gets,
+    on a drive of this machine; `add` needs both. An application's packages name the runner by its
+    `kind`: `--kind`, or the declaration's identifier.
+    - **`{home}`.** Wherever an argument of the entry names that folder or a place in it, the Lab writes
+      `{home}`, which the Runtime fills in at each start: the folder compared with the other runners'
+      is then the one the program is told. The declaration goes on naming its folders by `--dir`. A
+      `--home` the program does not lie in and no argument names is `runner_home_unrelated` (`path`,
+      `external_runner`).
+    - **One copy, one application.** An entry that would be a copy another runner has already is
+      `runner_home_in_use`: `path` the folder in use, `external_runner` that runner, `alias` the
+      application it is attached to (left out for one attached to none). Folders are compared as a
+      start compares them, and as the disk resolves them too, so another spelling, a link, a folder in
+      it or around it is the same copy. Another application gets its own copy, in another folder. One
+      application has one runner of a kind: a second is `runner_kind_in_use` (`alias`,
+      `external_runner`).
+    - **`update`** with `--instance` gives the runner to another application, with `--home` follows
+      its program to another folder: without a declaration the program and the files of the entry that
+      lay in the old folder are those at the same places of the new one, and one that is not there is
+      `runner_file_unmatched`. What is not given stays. **An entry written before 0.12.194** is
+      attached to none; `external-runner update <runner> --instance <alias> --home <folder>` attaches
+      it without its declaration, and one of the two alone is refused, the other `required`. Without
+      either an update leaves where the entry belongs as it was.
+    - **`remove`** takes the entry with its application: no registration stays that is attached to
+      none. It answers `kind`, `home` and `instance` as they were.
+    - **A Runtime that does not read it.** For a root whose Runtime manifest declares `actingd-config`
+      below 71 an `add`, and an `update` with either option, is `interface_edge` (`edges`), whether a
+      Runtime runs or not, `--plan` too: such a Runtime refuses the whole file. With `--config` no root
+      says so, and check-config judges the file, as everything else of it.
+    - **`instance remove`** of an application a runner is attached to is `instance_invalid` (`alias`,
+      `config_key` `external_runners`, `external_runner` the first), with nothing written; `next`
+      `external_runner_remove` names the removal of each.
+    - Changing where a runner belongs needs no restart, whatever the application's device is: only
+      `external_runners` changes, never the application's own entry.
+  - **The entry.** `add` composes it from the declaration and its folders and registers it by `--id`,
+    where one that is registered already is `runner_exists`, or without it by its kind, or by
+    `<kind>_<n>` with the first free number from 2 on, which the answer's `runner` says. `update`
     with a declaration composes it again, whatever identifier the declaration has, and answers
     `changes` `{changed, added, removed}`, paths; without one it keeps the entry (`file_list` `kept`)
     and computes each digest it writes again from the file as it is now, a file without a digest
     still without one and one that is gone `runner_file_unmatched`. `--dir` without `--declaration` is
     refused (`--declaration`, `required`): the configuration keeps no folder's name, so a program
     moved, or a new version beside the old one, is an update given its declaration again with the new
-    folders. An update that leaves the entry as it is answers `unchanged` and changes nothing.
+    folders, or `--home` alone where only the program's own folder is another. An update that leaves the
+    entry as it is answers `unchanged` and changes nothing.
   - **`--plan`** (every row) writes nothing, runs no program and asks the Runtime no change. It
-    answers what the entry would be: `program`, `args` with their placeholders filled in, `files` (how
-    many), `bytes` (theirs and the program's), `files_sha256_written`, `device_access`, `max_ms`,
-    `label`, `describe`, `unchanged`, `config` as the list's, and **`entry_sha256`**: the SHA-256 of
+    answers what the entry would be: `program`, `args` with the declaration's placeholders filled in and
+    `{home}` as written, `files` (how many), `bytes` (theirs and the program's),
+    `files_sha256_written`, `device_access`, `max_ms`, `kind`, `home`, `instance`, `label`,
+    `describe`, `unchanged`, `config` as the list's, and **`entry_sha256`**: the SHA-256 of
     the whole entry's canonical JSON (`sha256:<hex>`). From a declaration also `matched`, the files
     each of its items matches, and `outside`, what a link led out of its folder
     ([external-runner-declaration.md](external-runner-declaration.md), "Files", "Places and folders").
@@ -3810,6 +3860,12 @@ the fragment registers, names the command.
   `install_command_done` `external_runner`; the existing `config_refused_by_target`,
   `interface_edge`, `config_base_changed`, `post_check_failed`, `operation_unfinished` and the stopped
   rule's three; no code or key is new.
+- **External runners L1** (since 0.12.194; "Changing one external runner", *Attached to an
+  application*): `install_refusal` `runner_home_in_use` (`path`, `external_runner`, `alias`),
+  `runner_kind_in_use` (`alias`, `external_runner`) and `runner_home_unrelated` (`path`,
+  `external_runner`, caused by the reader's `config_value_invalid`), each before anything is written;
+  the existing `instance_invalid` of `add`, `update` and `instance remove`, and `interface_edge` with
+  the edge `runtime_reads_attachment` of `actingd-config`; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

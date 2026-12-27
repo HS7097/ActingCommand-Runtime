@@ -110,6 +110,11 @@
 //! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
 //! first.
 //!
+//! External runners L1: the Lab's rows that change an entry ask here what this section would say of
+//! it: [`ExternalRunners::one_copy_with`] whether it is a copy registered already, by the comparison
+//! above, [`runner_home_valid`] whether a folder may be a `home`, and [`home_in_text`] an argument
+//! with `{home}` in place of that folder.
+//!
 //! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
 //! of a run whose package has an external step, and again before each start of its program.
 
@@ -660,6 +665,19 @@ pub fn runner_id_valid(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+/// External runners L1: whether `path` may be a runner's `home`: absolute, on a drive of this machine
+/// and without `..`. What is there is not looked at.
+pub fn runner_home_valid(path: &Path) -> bool {
+    runner_home::folder_named(path)
+}
+
+/// External runners L1: `text`, an argument or a path of an entry, with [`HOME_PLACEHOLDER`] in place
+/// of `home` wherever a path in it is that folder or lies in it, by the letters as two homes are
+/// compared; `None` when none does. [`ExternalRunner::filled_args`] fills it back.
+pub fn home_in_text(text: &str, home: &Path) -> Option<String> {
+    runner_home::named_in(text, home, HOME_PLACEHOLDER)
 }
 
 /// Whether `digest` is a SHA-256 as the section writes it: 64 lowercase hexadecimal digits.
@@ -1231,6 +1249,26 @@ impl ExternalRunners {
         self.runners
             .iter()
             .filter(move |runner| runner.instance.as_deref() == Some(alias))
+    }
+
+    /// External runners L1: the first runner, in identifier order, of another identifier than `runner`
+    /// that is one copy with it, by the letters of their entries or as the disk resolves them now: what
+    /// keeps `runner` from being registered beside it. The first alone refuses a section; the second
+    /// would set both aside at the next start.
+    pub fn one_copy_with(&self, runner: &ExternalRunner) -> Option<&ExternalRunner> {
+        // Without a `home` on either side there is nothing to compare, and nothing is looked at.
+        if runner.home.is_none() && self.runners.iter().all(|other| other.home.is_none()) {
+            return None;
+        }
+        let written = RunnerPlaces::written(runner);
+        let (on_disk, _) = RunnerPlaces::on_disk(runner);
+        self.runners
+            .iter()
+            .filter(|other| other.id != runner.id)
+            .find(|other| {
+                written.same_copy(&RunnerPlaces::written(other))
+                    || on_disk.same_copy(&RunnerPlaces::on_disk(other).0)
+            })
     }
 
     /// External runners R1: every runner attached to no application, in identifier order; one whose

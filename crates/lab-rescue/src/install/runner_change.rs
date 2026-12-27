@@ -7,7 +7,9 @@
 //! pause of any instance, no device.
 //!
 //! - **Who is asked** ([`applies`]): a Runtime whose root's Runtime manifest declares
-//!   `runtime-client` [`APPLY_REVISION`] or later.
+//!   `runtime-client` [`APPLY_REVISION`] or later. External runners L1: and, running or not, no runner
+//!   is attached for one that declares less than `actingd-config` [`ATTACHMENT_REVISION`]
+//!   ([`reads_attachment`]): it refuses a file whose runners name an application, so none is written.
 //! - **The dry run** ([`dry_run`]), after check-config. The answer that only the external runners
 //!   differ takes the hot path; so does the answer that nothing does (the file held a change that
 //!   was never in effect and this one takes it back, or the reverse): the file is then swapped and
@@ -59,7 +61,7 @@ use super::instance_change::{
     problem, refusal_record, resumed,
 };
 use super::journal::{Journal, Operation, PlannedStep, Step, StepKind, StepState};
-use super::plan::Loaded;
+use super::plan::{self, Loaded};
 use super::runner_edit;
 use super::runtime::{ChangeFailed, ConfigSeen};
 use super::state::{KindLocation, Paths};
@@ -73,6 +75,12 @@ use std::path::Path;
 
 /// The `runtime-client` revision whose `ApplyInstanceChange` takes a change of the external runners.
 pub(crate) const APPLY_REVISION: u64 = 38;
+/// External runners L1: the interface of the configuration file, its revision whose runners name the
+/// application they are attached to (`kind`, `home`, `instance`), and the check of the edge a Runtime
+/// that declares less fails.
+const CONFIG_INTERFACE: &str = "actingd-config";
+const ATTACHMENT_REVISION: u64 = 71;
+const ATTACHMENT_EDGE_CHECK: &str = "runtime_reads_attachment";
 /// External runners E4: the `runtime-client` revision whose `ApplyInstanceChange` is asked for the
 /// tasks a pause still holds over a runner it registers.
 const PAUSED_TASKS_REVISION: u64 = 40;
@@ -98,6 +106,22 @@ const UNDO_REFUSED: &str = "undo_refused";
 /// Whether the root's Runtime applies a change of the external runners.
 pub(crate) fn applies(paths: &Paths) -> bool {
     instance_change::declares(paths, APPLY_REVISION)
+}
+
+/// External runners L1: whether the root's Runtime reads the members that attach a runner to an
+/// application. One that does not refuses a file that names them whole, and so does its next start.
+pub(crate) fn reads_attachment(paths: &Paths) -> bool {
+    instance_change::declares_of(paths, CONFIG_INTERFACE, ATTACHMENT_REVISION)
+}
+
+/// External runners L1: the edge a runner is not attached by when [`reads_attachment`] says no.
+pub(crate) fn attachment_edge(paths: &Paths) -> plan::Edge {
+    instance_change::edge_at(
+        paths,
+        CONFIG_INTERFACE,
+        ATTACHMENT_EDGE_CHECK,
+        ATTACHMENT_REVISION,
+    )
 }
 
 /// Whether `journal` is a change of an external runner's: its input says so.

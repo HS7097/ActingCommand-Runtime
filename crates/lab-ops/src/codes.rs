@@ -788,6 +788,16 @@ actingcommand_contract::outcome_vocabulary! {
         RunnerFileUnmatched => "runner_file_unmatched",
         RunnerFilesTooMany => "runner_files_too_many",
         RunnerEntryChanged => "runner_entry_changed",
+        // External runners L1 (since 0.12.194; contracts/install-cli.md, "Changing one external
+        // runner", *Attached to an application*), each of `external-runner add` or `external-runner
+        // update` and before anything is written: the entry would be the copy of a program another
+        // runner (`external_runner`) is registered with already (`path` that copy's folder, `alias`
+        // the application it is attached to, when it is); the application (`alias`) has a runner of
+        // that kind (`external_runner`) already; the folder given (`path`) is not one the runner's
+        // program (`external_runner`) lies in or an argument of it names.
+        RunnerHomeInUse => "runner_home_in_use",
+        RunnerKindInUse => "runner_kind_in_use",
+        RunnerHomeUnrelated => "runner_home_unrelated",
     }
 }
 

@@ -13,7 +13,9 @@
 //! - **What is refused before anything is written**, each `instance_invalid` of
 //!   `install_instance_remove`: an alias no entry of `instances` has (`alias`); an entry without its
 //!   id or without its row of `policy.facts.instances`, which gives its game and server (`alias`,
-//!   `config_key`); a configuration without either list (`config_key`).
+//!   `config_key`); a configuration without either list (`config_key`). External runners L1: and one
+//!   an external runner is attached to (`alias`, `config_key` `external_runners`, `external_runner`),
+//!   by `crate::rescue`, whose answer names the removal of each such runner.
 //! - **The candidate** ([`compose`]): the live file's document without the instance's entry and its
 //!   row, every other member as it was, in its order, with the live file's line ends (ruling 89, as
 //!   ruling 106 reads it: every other value and the members' order unchanged; the file is written

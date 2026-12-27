@@ -21,23 +21,30 @@
 //!
 //! What the Runtime could not be asked is a warning of the answer (`warnings`), never its refusal.
 //!
+//! External runners L1 (`contracts/runtime-config.md`, *One copy, one application*): a row of the list
+//! says what packages name the runner by, the program's own folder and the application it is attached
+//! to ([`attachment`]); `instances` says it from the applications' side, each one the file configures
+//! with the runners it may use, none among them; and the newest run of a runner is one of its kind on
+//! its own application (`super::runtime::RunsOf`).
+//!
 //! External runners E3: a runner whose entry writes `label` or `describe` shows them ([`shown`]):
 //! the name a person gave it, and the program's own name and version, read now from the file
 //! `describe` names; what cannot be read is said there and is no mistake. The rows that change an
 //! entry are `super::runner_edit`'s, which reads the section through this module.
 
 use super::files;
-use super::runtime::ExternalRunsSeen;
+use super::runtime::{ExternalRunsSeen, RunsOf};
 use crate::cli_line::{self, Exit};
 use crate::codes::{ConfigInEffect, InstallLocation, InstallRefusal};
 use crate::rescue::Context;
+use actingcommand_contract::InstanceId;
 use actingcommand_contract::outcome::{CauseRelation, Detail, FileState, Outcome};
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, RunnerRefusal,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The two rows.
@@ -58,6 +65,8 @@ struct Registered {
     /// `sha256:<hex>`, as `config.selection` spells it.
     sha256: String,
     runners: ExternalRunners,
+    /// External runners L1: the applications it configures.
+    applications: Vec<Application>,
 }
 
 impl Registered {
@@ -69,12 +78,53 @@ impl Registered {
                 .caused_by(cause)
         };
         let bytes = files::read_all(path).map_err(refused)?;
-        let (_, runners) = decode(path, &bytes, operation)?;
+        let (document, runners) = decode(path, &bytes, operation)?;
         Ok(Self {
             path: path.to_path_buf(),
             sha256: format!("sha256:{}", files::sha256_bytes(&bytes)),
             runners,
+            applications: applications(&document),
         })
+    }
+
+    /// External runners L1: whose newest runs the list asks for, by the runner's identifier: those of
+    /// its kind on its own application; of one attached to none, on any. A runner whose application
+    /// has no id in the file is not asked for: nothing would tell its runs from another's.
+    fn runs_asked(&self) -> BTreeMap<String, RunsOf> {
+        self.runners
+            .runners()
+            .iter()
+            .filter_map(|runner| {
+                let instance_id = match runner.instance.as_deref() {
+                    None => None,
+                    Some(alias) => Some(
+                        self.applications
+                            .iter()
+                            .find(|application| application.alias == alias)?
+                            .instance_id?,
+                    ),
+                };
+                let kind = runner.kind.clone();
+                Some((runner.id.clone(), RunsOf { kind, instance_id }))
+            })
+            .collect()
+    }
+
+    /// External runners L1: the list from the applications' side: a row `{instance, runners}` for each
+    /// one the file configures, in its order, `runners` each `{runner, kind}` it may use, in
+    /// identifier order, none for an application nothing is attached to.
+    fn by_application(&self) -> Value {
+        self.applications
+            .iter()
+            .map(|application| {
+                let runners = self
+                    .runners
+                    .attached_to(&application.alias)
+                    .map(|runner| json!({"runner": runner.id, "kind": runner.kind}))
+                    .collect::<Vec<_>>();
+                json!({"instance": application.alias, "runners": runners})
+            })
+            .collect()
     }
 
     /// The members both rows answer: the file, its hash and whether it is in effect.
@@ -128,6 +178,62 @@ pub(crate) fn sections(
                 .config_key(EXTERNAL_RUNNERS)
         }),
     }
+}
+
+/// External runners L1: one application a configuration names: its alias, and its id when the entry
+/// has one.
+pub(crate) struct Application {
+    pub(crate) alias: String,
+    instance_id: Option<InstanceId>,
+}
+
+/// External runners L1: the applications `document`, a configuration, names in `instances`, in the
+/// file's order; none for one without that list.
+pub(crate) fn applications(document: &Value) -> Vec<Application> {
+    document
+        .get(super::instance_add::INSTANCES_KEY)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            Some(Application {
+                alias: entry.get("alias")?.as_str()?.to_owned(),
+                instance_id: entry
+                    .get("instance_id")
+                    .and_then(|id| serde_json::from_value(id.clone()).ok()),
+            })
+        })
+        .collect()
+}
+
+/// External runners L1: the identifiers of the runners `document`, a configuration, attaches to the
+/// application `alias`, in the file's order, by what their entries write alone.
+pub(crate) fn attached_to(document: &Value, alias: &str) -> Vec<String> {
+    document
+        .get(EXTERNAL_RUNNERS)
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(id, entry)| {
+            actingcommand_contract::external_runner_id_valid(id)
+                && entry.get("instance").and_then(Value::as_str) == Some(alias)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// External runners L1: what an answer says of where `runner` belongs: `kind`, what a package's
+/// external step names; `home`, the program's own folder; and `instance`, the application it is
+/// attached to, the last two `null` for an entry that names none.
+pub(crate) fn attachment(runner: &ExternalRunner) -> Map<String, Value> {
+    cli_line::members(
+        json!({
+            "kind": runner.kind,
+            "home": runner.home.as_ref().map(|home| home.to_string_lossy()),
+            "instance": runner.instance,
+        }),
+        "attachment",
+    )
 }
 
 /// External runners E3: what an answer shows a person of `runner`, each only when its entry writes
@@ -264,15 +370,15 @@ fn list(file: &Path, context: Option<&Context<'_>>) -> Result<Exit, Outcome> {
     // The newest runs are asked only of a Runtime that answered, and only for a registered runner.
     let asked = context.filter(|_| seen.answers && !runners.is_empty());
     let runs = asked.and_then(|context| {
-        let ids = runners
-            .iter()
-            .map(|runner| runner.id.clone())
-            .collect::<BTreeSet<_>>();
         let since = context.host.now_unix_ms().saturating_sub(RUNS_WINDOW_MS);
         context
             .host
             .runtime()
-            .external_runs(&context.location.state_root, &ids, since)
+            .external_runs(
+                &context.location.state_root,
+                &registered.runs_asked(),
+                since,
+            )
             .map_err(|unread| warnings.push(unread))
             .ok()
     });
@@ -282,6 +388,7 @@ fn list(file: &Path, context: Option<&Context<'_>>) -> Result<Exit, Outcome> {
         .collect::<Vec<_>>();
     let mut members = registered.members(in_effect);
     members.insert("runners".to_owned(), Value::Array(rows));
+    members.insert("instances".to_owned(), registered.by_application());
     members.insert(
         "runs".to_owned(),
         runs.as_ref().map_or(Value::Null, |runs| {
@@ -320,8 +427,8 @@ fn listed(
             .count(),
         "last_run": runs.and_then(|runs| runs.latest.get(&runner.id)),
     });
-    // External runners E3: what the entry writes for a person.
-    for (name, value) in shown(runner) {
+    // External runners L1: where it belongs. External runners E3: what the entry writes for a person.
+    for (name, value) in attachment(runner).into_iter().chain(shown(runner)) {
         row[name.as_str()] = value;
     }
     row

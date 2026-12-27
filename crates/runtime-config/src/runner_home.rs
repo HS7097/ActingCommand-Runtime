@@ -18,8 +18,16 @@
 //!
 //! What a `home` may be ([`folder_named`]): an absolute path on a drive of this machine without `..`.
 //! A path of a network share, whose other names on this machine nothing here could tell, is none.
+//!
+//! External runners L1: where a longer text, an argument, names a folder or a place in it
+//! ([`named_in`]), by the same letters.
 
 use std::path::{Component, Path, Prefix};
+
+/// External runners L1: what ends the last component of a path inside a longer text: a separator (a
+/// place in the folder follows), a character no file name holds, or `;`, which parts a list of
+/// paths. Any other character goes on with the name: `engine-2` is not `engine`.
+const COMPONENT_ENDS: [char; 10] = ['\\', '/', '"', '<', '>', '|', '?', '*', ':', ';'];
 
 /// A place on this machine, as two spellings of it are compared: its components, in lowercase.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +59,56 @@ impl Place {
     pub(crate) fn holds(&self, other: &Self) -> bool {
         other.0.starts_with(&self.0)
     }
+}
+
+/// External runners L1: `text` with `mark` in place of `folder` wherever `folder` is written in it,
+/// alone or as the beginning of a place in it, what follows left as it is; `None` when it is written
+/// nowhere. By the letters: case, and `/` for `\`, make no difference, as in [`Place::written`].
+pub(crate) fn named_in(text: &str, folder: &Path, mark: &str) -> Option<String> {
+    let folder = folder.to_string_lossy();
+    let folder = folder
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&folder)
+        .trim_end_matches(['\\', '/']);
+    if folder.is_empty() {
+        return None;
+    }
+    let mut marked = String::new();
+    let mut named = false;
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        if let Some(after) = after_folder(rest, folder) {
+            marked.push_str(mark);
+            named = true;
+            rest = after;
+        } else {
+            marked.push(first);
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    named.then_some(marked)
+}
+
+/// What follows `folder` at the beginning of `text`; `None` when `text` does not begin with it, or
+/// goes on with the name of another folder.
+fn after_folder<'t>(text: &'t str, folder: &str) -> Option<&'t str> {
+    let mut letters = text.chars();
+    for expected in folder.chars() {
+        if !same_letter(letters.next()?, expected) {
+            return None;
+        }
+    }
+    let after = letters.as_str();
+    after
+        .chars()
+        .next()
+        .is_none_or(|next| COMPONENT_ENDS.contains(&next))
+        .then_some(after)
+}
+
+fn same_letter(left: char, right: char) -> bool {
+    let separator = |letter: char| matches!(letter, '\\' | '/');
+    (separator(left) && separator(right)) || left.to_lowercase().eq(right.to_lowercase())
 }
 
 /// Whether `path` names a folder as a `home` does: absolute, on a drive of this machine and written

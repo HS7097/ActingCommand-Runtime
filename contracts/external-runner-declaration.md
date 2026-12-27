@@ -28,14 +28,15 @@ caller names and compose the entry. Nothing is downloaded: every folder is alrea
 }
 ```
 
-with `--dir host=<absolute path> --dir adapter=<absolute path> --dir engine=<absolute path>`.
+with `--dir host=<absolute path> --dir adapter=<absolute path> --dir engine=<absolute path>`, and
+`--instance <alias> --home <the engine's folder>` for the application it is attached to.
 
 ## Members
 
 | Member | | What it is |
 |---|---|---|
 | `schema_version` | required | as above |
-| `id` | required | the runner's identifier, 1 to 32 bytes of `a-z`, `0-9` and `_`; `--id` registers it by another |
+| `id` | required | the runner's identifier, 1 to 32 bytes of `a-z`, `0-9` and `_`: what packages name it by, unless `--kind` gives another word, and what it is registered by, unless `--id` does or it is taken |
 | `program` | required | the place of the executable |
 | `files` | optional | the places of the files the program reads as code or configuration, `*` and `**` allowed |
 | `exclude` | optional | places, written as in `files`, of files to leave out |
@@ -104,6 +105,12 @@ Three placeholders are filled in, anywhere in an argument, each with a canonical
 | `{dir:<name>}` | the folder |
 | `{dir:<name>:<relative folder>}` | a folder below it, which must be there |
 | `{file:<name>:<relative file>}` | a file the entry registers: its program or one of its files |
+
+External runners L1 (since 0.12.194): the entry an `add` or an `update` writes has `{home}` in place of
+the program's own folder (`--home`) wherever an argument so filled in names it or a place in it, and
+the Runtime fills that in at each start ([install-cli.md](install-cli.md), "Changing one external
+runner", *Attached to an application*). A declaration does not write it: it does not say which of its
+folders is the program's own, nor which application the runner is for; the caller does.
 
 Every other `{` or `}` is refused; there is no way to write one. The placeholders a package's own
 arguments use ([linear-steps.md](linear-steps.md), "External steps") are filled in by the Runtime at

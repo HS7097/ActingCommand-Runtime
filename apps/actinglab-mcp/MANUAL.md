@@ -1148,16 +1148,26 @@ naming this file.
   Both only read and both answer while the Runtime is stopped. `in_effect` says whether the file
   read is the one the running Runtime uses: on `no`, what they list is not what runs now. With
   `config` they read a candidate file instead, before it is swapped in, and ask no Runtime
-  (`in_effect` `not_applicable`).
+  (`in_effect` `not_applicable`). Since 0.12.194 the list says which application each runner is
+  attached to (`instance`, `null` for none: no application may use it), the program's own folder
+  (`home`) and what packages name it by (`kind`), and in `instances` what each application may use.
 - **Changing one external runner** (External runners E3, 0.12.191; on Windows;
   `contracts/install-cli.md`, "Changing one external runner";
   `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its
   `declaration` file and the folders it is in (`dir`, a list of `<name>=<absolute path>`),
   `ac_external_runner_update` replaces the entry of one (`runner`; without a declaration only the
-  digests of its registered files are computed again), `ac_external_runner_remove` takes one out. They
+  digests of its registered files are computed again), `ac_external_runner_remove` takes one out.
+  Since 0.12.194 (External runners L1) a program is registered for one application: an add needs
+  `instance`, that application's alias, and `home`, the program's own folder, and does both or
+  neither; an update takes either, to give the runner to another application or follow its program to
+  another folder, and both to attach a runner registered before 0.12.194 (`instance` `null` in the
+  list). One copy serves one application: `runner_home_in_use` means the folder is registered already
+  (`external_runner`, and `alias` the application that has it); tell the person to put another copy in
+  another folder, and give that one, never the same folder under another spelling. They
   change what programs run beside a device, which is the person's decision (section 10): call them
   only when the person asked. Run each with `plan` true first and show the person what it answers (the
-  program, its arguments, how many files each item matches and their bytes, how it reaches the device);
+  program, its arguments, how many files each item matches and their bytes, how it reaches the device,
+  its folder and its application);
   what is in `outside` (a link led it out of the folder given) and in `also_takes_effect` (another
   runner's change the file holds, which takes effect with this one and stays after an undo) is for the
   person to see before they agree. Then the same call without `plan`, an add or an update with

@@ -106,7 +106,11 @@
 //!   configuration ([`external_runner_change`]). A running Runtime takes it without a restart, no
 //!   instance paused; what only a restart would take stops the command, which names `config
 //!   replace` of the candidate and never restarts by itself; with none running the file alone is
-//!   replaced. `--plan` writes nothing; `--config <file>` changes that candidate instead.
+//!   replaced. `--plan` writes nothing; `--config <file>` changes that candidate instead. External
+//!   runners L1: `add` registers a runner for one application and attaches it to that one in the same
+//!   change, `update` gives it to another or follows its program to another folder, a removal takes
+//!   both back; and an `instance remove` of an application a runner is attached to names that removal
+//!   first.
 
 use crate::agent_channel::{self, Answer as Answered};
 use crate::cli_line::{self, Exit};
@@ -146,6 +150,7 @@ use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::{self, Initiator};
 use actingcommand_lab_ops::locate::{self, Location};
 use actingcommand_lab_ops::packs::ROOT_CONFIG_FILE;
+use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -2396,10 +2401,12 @@ fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// `instance remove <alias>` (Workflow #513 B1-3b; the coordinator's rulings 88 to 96 on board
 /// #513; `contracts/install-cli.md`, "Removing an instance"): the instance taken out of the root's
 /// configuration while the Runtime runs, without a restart. The candidate first
-/// (`instance_remove::compose`: an alias the file has not is `instance_invalid`, nothing written),
-/// then one read of the Runtime's status (ruling 90; one that cannot be read is
-/// `processes_unreadable`); the candidate is staged beside the live file and every refusal after it
-/// names `config replace` of it (`next.config_replace`, the restart path; ruling 88): no Runtime
+/// (`instance_remove::compose`: an alias the file has not is `instance_invalid`, nothing written;
+/// External runners L1: so is one an external runner is attached to, `next` naming the removal of
+/// each such runner, `external_runner_remove`), then one read of the Runtime's status (ruling 90; one
+/// that cannot be read is `processes_unreadable`); the candidate is staged beside the live file and
+/// every refusal after it names `config replace` of it (`next.config_replace`, the restart path;
+/// ruling 88): no Runtime
 /// answering is `runtime_not_running`, and one whose root's Runtime manifest declares less than
 /// `runtime-client` 21 is not asked, `interface_edge` with that edge (`edges`). Fix round 1 (ruling
 /// 101): the way out is named only while the live file is still the one the candidate was composed
@@ -2412,6 +2419,27 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
         journal::refuse_unfinished(REMOVE, &paths)?;
         let loaded = plan::load(&paths, REMOVE)?;
         let composed = instance_remove::compose(&paths, &loaded, &asked)?;
+        // External runners L1: a runner attached to the instance would name one the file no longer
+        // has, which every start refuses: refused before anything is written, `next` naming the
+        // removal of each.
+        let attached = external_runner::attached_to(&loaded.config, &asked.alias);
+        if let Some(first) = attached.first() {
+            let refusal = install::refusal(REMOVE, InstallRefusal::InstanceInvalid)
+                .alias(asked.alias.clone())
+                .config_key(EXTERNAL_RUNNERS)
+                .external_runner(first.clone());
+            let removals = attached
+                .iter()
+                .map(|runner| json!(["external-runner", "remove", runner]))
+                .collect::<Vec<_>>();
+            let mut members = Map::new();
+            add_next(
+                &mut members,
+                "external_runner_remove",
+                Value::Array(removals),
+            );
+            return Ok(composite_exit(context, Vec::new(), refusal, members));
+        }
         let live = running(context, &loaded, REMOVE)?;
         let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
         let file = paths.root.join(&part);
@@ -2887,6 +2915,9 @@ fn applied_steps(
 /// (`crate::install::runner_edit`); with `--plan` that is the answer, and nothing is written or
 /// started. Else what is registered must be what the caller looked at (`--expect`), and
 /// [`runner_commit`] puts it in place; a change that leaves the entry as it is changes nothing.
+/// External runners L1: one that attaches the runner to an application, `--plan` too, is refused
+/// `interface_edge` with that edge (`edges`) for a root whose Runtime manifest declares less than the
+/// `actingd-config` revision its entry needs (`install::runner_change::reads_attachment`).
 fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>) -> Exit {
     let Some(action) = runner_edit::Action::of(name) else {
         return unknown_row(name);
@@ -2899,6 +2930,17 @@ fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>)
             journal::refuse_unfinished(command, &paths)?;
         }
         let loaded = plan::load(&paths, command)?;
+        // External runners L1: an entry this root's Runtime could not read is never written, whether
+        // one runs or not, nor is it shown as a plan.
+        if asked.attaches() && !runner_change::reads_attachment(&paths) {
+            let mut members = Map::new();
+            members.insert(
+                "edges".to_owned(),
+                json!([runner_change::attachment_edge(&paths)]),
+            );
+            let refusal = install::refusal(command, InstallRefusal::InterfaceEdge).count(1_u32);
+            return Ok(composite_exit(context, Vec::new(), refusal, members));
+        }
         let config = paths.config();
         let live = files::read_all(&config).map_err(|cause| {
             install::refusal(command, InstallRefusal::ConfigUnreadable)

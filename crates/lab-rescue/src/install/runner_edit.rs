@@ -8,10 +8,10 @@
 //! put in place and in effect is `crate::rescue`'s and `super::runner_change`'s; a candidate that is
 //! not swapped in (`--config <file>`) is written here ([`write_candidate`]).
 //!
-//! - **What is asked** ([`Asked`]). `add` takes a declaration with its folders and, with `--id`,
-//!   another identifier than the declaration's own; `update` the same, or neither: then the entry's
-//!   own list of files stays and only their digests are computed again (`file_list` `kept`), a file
-//!   without a written digest still without one. Folders without a declaration say nothing (the
+//! - **What is asked** ([`Asked`]). `add` takes a declaration with its folders and, with `--id`, the
+//!   identifier to register it by; `update` the declaration and its folders, or neither: then the
+//!   entry's own list of files stays and only their digests are computed again (`file_list` `kept`), a
+//!   file without a written digest still without one. Folders without a declaration say nothing (the
 //!   configuration keeps no folder's name) and are refused.
 //! - **The entry's digest** ([`entry_sha256`]): the SHA-256 of the entry's canonical JSON, its
 //!   program, files, arguments, limits and device access all in it. `--plan` answers it and writes
@@ -23,6 +23,24 @@
 //! - **What a removal leaves.** Only the entry goes. The folder the Runtime keeps for the runner's
 //!   process stays and is named (`work_dir`), and so are the installed packages whose external
 //!   steps name the runner (`named_by`, for a person; it refuses nothing).
+//! - **Attached to an application** (External runners L1; `contracts/runtime-config.md`, *One copy,
+//!   one application*). A runner is registered for one application, by one entry, so registering it
+//!   and attaching it are one change. `add` takes the application (`--instance`) and the program's own
+//!   folder (`--home`), and what packages name it by (`--kind`, the declaration's identifier
+//!   without it); without `--id` it is registered by that word, or by the first `<kind>_<n>` that is
+//!   free. `update` takes either, to give the runner to another application, to follow a program that
+//!   was moved, or both to attach an entry of before `actingd-config` 71; what is not given stays as
+//!   the entry has it, and an entry attached to nothing stays so while neither is.
+//!   - The entry's arguments then say `{home}` where they name that folder or a place in it
+//!     ([`attach`]), so that the folder compared is the one the program is told; a folder its
+//!     program does not lie in and no argument names is `runner_home_unrelated`.
+//!   - Without a declaration, the program and the files of an entry that lie in the folder it has now
+//!     are those at the same places of the folder given ([`moved`]).
+//!   - One copy serves one application: an entry that would be the copy another runner has already is
+//!     `runner_home_in_use`, by the comparison a start refuses such a file by
+//!     (`ExternalRunners::one_copy_with`), and a second runner of a kind on one application
+//!     `runner_kind_in_use` ([`refuse_taken`]).
+//!   - A removal takes the entry with its application: no entry stays that is attached to nothing.
 
 use super::external_runner;
 use super::files;
@@ -38,10 +56,15 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Outcome, RawSource};
 use actingcommand_contract::{
     BundleIndex, INSTALL_SELECTION_PATH, STANDARD_PACK_BUNDLE_FILE, canonical,
+    external_runner_id_valid, validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::devices;
-use actingcommand_runtime_config::{EXTERNAL_RUNNERS, ExternalRunner};
+use actingcommand_runtime_config::external_runners::MAX_RUNNER_ID_BYTES;
+use actingcommand_runtime_config::{
+    EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, home_in_text,
+    runner_home_valid,
+};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -55,9 +78,25 @@ pub(crate) const UPDATE_ROW: &str = "external-runner update";
 const RUNNER: &str = "runner";
 const NEW_ID: &str = "id";
 const DECLARATION: &str = "declaration";
+const DECLARATION_FLAG: &str = "--declaration";
 const PLAN: &str = "plan";
 const EXPECT: &str = "expect";
 const EXPECT_FLAG: &str = "--expect";
+/// External runners L1: what attaches a runner to an application, each a parameter and the entry's
+/// member of the same name.
+const KIND: &str = "kind";
+const KIND_FLAG: &str = "--kind";
+const HOME: &str = "home";
+const HOME_FLAG: &str = "--home";
+const INSTANCE: &str = "instance";
+const INSTANCE_FLAG: &str = "--instance";
+/// The three members, in the order an entry is written with them.
+const ATTACHMENT: [&str; 3] = [KIND, HOME, INSTANCE];
+/// The entry's list of arguments.
+const ARGS: &str = "args";
+/// Where an entry's list of files is from, as an answer says it (`file_list`).
+const LISTED: &str = "listed";
+const KEPT: &str = "kept";
 /// The key that names the standard-pack root.
 const PACKS_ROOT: &str = "standard_packs.root";
 /// The folder of the state root's private folder that holds each runner's working folder, as the
@@ -112,11 +151,46 @@ pub(crate) struct Asked {
     pub(crate) plan: bool,
     /// `--expect`, as `sha256:<lowercase hex>`.
     expect: Option<String>,
+    /// External runners L1: what packages name an added runner by (`--kind`).
+    kind: Option<String>,
+    /// External runners L1: the application it is attached to (`--instance`).
+    instance: Option<String>,
+    /// External runners L1: the program's own folder (`--home`).
+    home: Option<HomeGiven>,
+}
+
+/// External runners L1: the folder `--home` gives, as the caller wrote it and resolved. The entry has
+/// the second; an entry written by hand may name the folder by the first.
+#[derive(Debug, Clone)]
+struct HomeGiven {
+    written: PathBuf,
+    resolved: PathBuf,
+}
+
+impl HomeGiven {
+    /// The folder `params` give, when they give one: absolute (`not_absolute`), there and on a drive
+    /// of this machine (`unusable`), as a runner's `home` is.
+    fn of(params: Params<'_>) -> Result<Option<Self>, Outcome> {
+        let Some(written) = params.get(HOME).and_then(Value::as_str).map(PathBuf::from) else {
+            return Ok(None);
+        };
+        let resolved = runner_declaration::folder_given(HOME_FLAG, &written)?;
+        if !runner_home_valid(&resolved) {
+            return Err(super::unusable(HOME_FLAG));
+        }
+        Ok(Some(Self { written, resolved }))
+    }
+}
+
+/// External runners L1: the refusal of a row that leaves out the option `flag` it needs.
+fn required(flag: &str) -> Outcome {
+    cli_line::usage_invalid(Some(flag), ArgumentProblem::Required)
 }
 
 impl Asked {
     /// The parameters of the row of `action`; what does not hold together is
-    /// `actingctl_usage_invalid` naming the word at fault.
+    /// `actingctl_usage_invalid` naming the word at fault. External runners L1: an `add` names the
+    /// application and the program's folder.
     pub(crate) fn of(action: Action, params: Params<'_>) -> Result<Self, Outcome> {
         let text = |name: &str| params.get(name).and_then(Value::as_str);
         let refused = |argument: &str, problem: ArgumentProblem| {
@@ -130,16 +204,21 @@ impl Asked {
             folders: Folders::default(),
             plan,
             expect: None,
+            kind: None,
+            instance: None,
+            home: None,
         };
         match action {
             Action::Add => {
                 asked.runner = text(NEW_ID).map(str::to_owned);
-                if asked
-                    .runner
-                    .as_deref()
-                    .is_some_and(|id| !actingcommand_contract::external_runner_id_valid(id))
-                {
-                    return refused("--id", ArgumentProblem::NotRecognised);
+                asked.kind = text(KIND).map(str::to_owned);
+                for (given, flag) in [(&asked.runner, "--id"), (&asked.kind, KIND_FLAG)] {
+                    if given
+                        .as_deref()
+                        .is_some_and(|id| !external_runner_id_valid(id))
+                    {
+                        return refused(flag, ArgumentProblem::NotRecognised);
+                    }
                 }
             }
             Action::Remove | Action::Update => {
@@ -149,11 +228,28 @@ impl Asked {
         if action == Action::Remove {
             return Ok(asked);
         }
+        asked.instance = text(INSTANCE).map(str::to_owned);
+        if asked
+            .instance
+            .as_deref()
+            .is_some_and(|alias| validate_instance_alias(alias).is_err())
+        {
+            return refused(INSTANCE_FLAG, ArgumentProblem::Unusable);
+        }
+        asked.home = HomeGiven::of(params)?;
+        if action == Action::Add {
+            if asked.instance.is_none() {
+                return Err(required(INSTANCE_FLAG));
+            }
+            if asked.home.is_none() {
+                return Err(required(HOME_FLAG));
+            }
+        }
         asked.declaration = text(DECLARATION).map(PathBuf::from);
         asked.folders = Folders::of(params)?;
         match (&asked.declaration, asked.folders.is_empty()) {
             (None, true) if action == Action::Update => {}
-            (None, _) => return refused("--declaration", ArgumentProblem::Required),
+            (None, _) => return refused(DECLARATION_FLAG, ArgumentProblem::Required),
             (Some(_), true) => return refused("--dir", ArgumentProblem::Required),
             (Some(_), false) => {}
         }
@@ -171,6 +267,108 @@ impl Asked {
             asked.expect = Some(format!("sha256:{digest}"));
         }
         Ok(asked)
+    }
+
+    /// External runners L1: whether the row says where the runner belongs, so that its entry names an
+    /// application: every `add`, and an `update` with `--instance` or `--home`.
+    pub(crate) fn attaches(&self) -> bool {
+        self.instance.is_some() || self.home.is_some()
+    }
+
+    /// External runners L1: refuses an `--instance` no application of the configuration `document` has
+    /// (`instance_invalid`, `alias` what was given).
+    fn refuse_unknown_application(&self, document: &Value) -> Result<(), Outcome> {
+        let Some(alias) = &self.instance else {
+            return Ok(());
+        };
+        if external_runner::applications(document)
+            .iter()
+            .any(|application| application.alias == *alias)
+        {
+            return Ok(());
+        }
+        Err(
+            super::refusal(self.action.location(), InstallRefusal::InstanceInvalid)
+                .alias(alias.clone()),
+        )
+    }
+
+    /// External runners L1: the three members the entry of the change is written with
+    /// ([`ATTACHMENT`]). A row that says nothing of them ([`Self::attaches`]) leaves those the entry
+    /// `before` writes, none when it writes none. Else what is not given is what the runner
+    /// `registered` has, and what neither has refuses the row (`required`): no entry is left half
+    /// attached. `kind` is an added runner's.
+    fn attachment(
+        &self,
+        kind: &str,
+        before: Option<&Value>,
+        registered: Option<&ExternalRunner>,
+    ) -> Result<Map<String, Value>, Outcome> {
+        if !self.attaches() {
+            return Ok(before
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(name, _)| ATTACHMENT.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect());
+        }
+        let home = self
+            .home
+            .as_ref()
+            .map(|home| home.resolved.as_path())
+            .or_else(|| registered.and_then(|runner| runner.home.as_deref()))
+            .ok_or_else(|| required(HOME_FLAG))?;
+        let instance = self
+            .instance
+            .as_deref()
+            .or_else(|| registered.and_then(|runner| runner.instance.as_deref()))
+            .ok_or_else(|| required(INSTANCE_FLAG))?;
+        Ok(cli_line::members(
+            json!({
+                KIND: registered.map_or(kind, |runner| runner.kind.as_str()),
+                HOME: home.to_string_lossy(),
+                INSTANCE: instance,
+            }),
+            KIND,
+        ))
+    }
+
+    /// The entry an `add` or an `update` leaves: composed from the declaration (`declared`), else the
+    /// entry `before` with its digests computed again, the one whose parameters `registered` read.
+    /// External runners L1: with what attaches it ([`Self::attachment`], [`attach`]); an entry kept as
+    /// it is but for its digests is not written anew.
+    fn entry_left(
+        &self,
+        kind: &str,
+        declared: Option<NewEntry>,
+        before: Option<&Value>,
+        registered: Option<&ExternalRunner>,
+    ) -> Result<NewEntry, Outcome> {
+        let command = self.action.location();
+        let attachment = self.attachment(kind, before, registered)?;
+        let given = self.home.as_ref();
+        let mut homes = given
+            .into_iter()
+            .flat_map(|home| [home.resolved.as_path(), home.written.as_path()])
+            .collect::<Vec<_>>();
+        let had = registered.and_then(|runner| runner.home.as_deref());
+        let mut new = match (declared, before) {
+            (Some(new), _) => new,
+            (None, None) => return Err(required(DECLARATION_FLAG)),
+            (None, Some(entry)) if !self.attaches() => return recomputed(command, entry),
+            (None, Some(entry)) => match (had, given) {
+                (Some(from), Some(to)) => recomputed(command, &moved(entry, from, &to.resolved))?,
+                _ => recomputed(command, entry)?,
+            },
+        };
+        // The folder the entry had: an argument that names it names the one it has now. Of an entry
+        // composed again only when it stays: else its declaration still names the folder it left.
+        if given.is_none() || new.file_list == KEPT {
+            homes.extend(had);
+        }
+        new.entry = attach(new.entry, attachment, &homes);
+        Ok(new)
     }
 
     /// Whether `composed` is what the caller looked at: a change of the entry needs `--expect`
@@ -292,7 +490,7 @@ pub(crate) fn entry_sha256(entry: &Value) -> Result<String, Outcome> {
 struct NewEntry {
     entry: Value,
     bytes: u64,
-    /// `listed` by the declaration, or `kept` as the configuration had it.
+    /// [`LISTED`] by the declaration, or [`KEPT`] as the configuration had it.
     file_list: &'static str,
     /// What the declaration said beside the entry, for a person.
     told: Map<String, Value>,
@@ -301,19 +499,26 @@ struct NewEntry {
 /// Makes the change `asked` asks for in the configuration whose file is `path` and whose bytes are
 /// `live` (whether it is the root's own or a candidate). Refused before anything is written:
 /// `config_unreadable` for a file a start would not read this section of, `runner_exists`,
-/// `runner_not_registered`, and what the declaration's reading refuses.
+/// `runner_not_registered`, and what the declaration's reading refuses. External runners L1: an
+/// application the file does not have, and what [`refuse_taken`] refuses.
 pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Composed, Outcome> {
     let command = asked.action.location();
     let (mut document, runners) = external_runner::decode(path, live, command)?;
-    let new = match &asked.declaration {
-        Some(declaration) => Some(declared(command, declaration, &asked.folders)?),
-        None => None,
+    asked.refuse_unknown_application(&document)?;
+    let (declared_id, composed) = match &asked.declaration {
+        Some(declaration) => {
+            let (id, new) = declared(command, declaration, &asked.folders)?;
+            (Some(id), Some(new))
+        }
+        None => (None, None),
     };
+    // External runners L1: what packages name an added runner by, and the identifier it gives.
+    let kind = asked.kind.clone().or(declared_id).unwrap_or_default();
     let runner = asked
         .runner
         .clone()
-        .or_else(|| new.as_ref().map(|(declared_id, _)| declared_id.clone()))
-        .unwrap_or_default();
+        .unwrap_or_else(|| free_id(&kind, &runners));
+    let registered = runners.get(&runner);
     let before = document
         .get(EXTERNAL_RUNNERS)
         .and_then(|section| section.get(&runner))
@@ -329,11 +534,13 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         }
         _ => {}
     }
-    let new = match (asked.action, new, &before) {
-        (Action::Remove, ..) => None,
-        (_, Some((_, new)), _) => Some(new),
-        (_, None, Some(entry)) => Some(recomputed(command, entry)?),
-        (_, None, None) => None,
+    let new = match asked.action {
+        Action::Remove => None,
+        Action::Add | Action::Update => {
+            let new = asked.entry_left(&kind, composed, before.as_ref(), registered)?;
+            refuse_taken(command, &runner, &new.entry, &runners)?;
+            Some(new)
+        }
     };
 
     let mut members = Map::new();
@@ -352,8 +559,9 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         );
     }
     let changed = entry_sha256 != replaced_entry_sha256;
-    if asked.action == Action::Remove {
-        members.extend(left_behind(&document, path, &runner));
+    if let Some(removed) = registered.filter(|_| asked.action == Action::Remove) {
+        members.extend(external_runner::attachment(removed));
+        members.extend(left_behind(&document, path, removed));
     }
     put(&mut document, path, command, &runner, new.as_ref())?;
     if let Some(new) = new {
@@ -361,10 +569,7 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         if let Some(read) = read.get(&runner) {
             members.extend(entry_members(read, &new));
         }
-        if let Some(before) = runners
-            .get(&runner)
-            .filter(|_| asked.action == Action::Update)
-        {
+        if let Some(before) = registered.filter(|_| asked.action == Action::Update) {
             members.insert("changes".to_owned(), changes(before, read.get(&runner)));
         }
         members.extend(new.told);
@@ -389,6 +594,128 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         action: asked.action,
         entries,
     })
+}
+
+/// External runners L1: the identifier an added runner of `kind` takes when none is given: that word,
+/// or, when a runner has it, `<kind>_<n>` from 2 on, the first none has, the word cut where both do
+/// not fit an identifier.
+fn free_id(kind: &str, runners: &ExternalRunners) -> String {
+    let mut id = kind.to_owned();
+    let mut number = 1_u32;
+    while runners.get(&id).is_some() {
+        number += 1;
+        let suffix = format!("_{number}");
+        // An identifier is ASCII: every byte begins a character.
+        let fits = kind.len().min(MAX_RUNNER_ID_BYTES - suffix.len());
+        id = format!("{}{suffix}", &kind[..fits]);
+    }
+    id
+}
+
+/// External runners L1: `entry` written with `attachment` (its `kind`, `home` and `instance`) first
+/// and, in each of its arguments, `{home}` in place of each of `homes`, the spellings of its folder.
+fn attach(entry: Value, attachment: Map<String, Value>, homes: &[&Path]) -> Value {
+    let written = match entry {
+        Value::Object(written) => written,
+        other => return other,
+    };
+    let mut attached = attachment;
+    for (name, mut value) in written {
+        if ATTACHMENT.contains(&name.as_str()) {
+            continue;
+        }
+        if name == ARGS {
+            for argument in value.as_array_mut().into_iter().flatten() {
+                for home in homes {
+                    let named = argument.as_str().and_then(|text| home_in_text(text, home));
+                    if let Some(named) = named {
+                        *argument = Value::String(named);
+                    }
+                }
+            }
+        }
+        attached.insert(name, value);
+    }
+    Value::Object(attached)
+}
+
+/// External runners L1: `entry` with its program and each of its files that lie in the folder `from`
+/// at the same place of the folder `to` (the file `describe` names among them); what lies elsewhere
+/// stays. Whether a file is there is found when its digest is computed again.
+fn moved(entry: &Value, from: &Path, to: &Path) -> Value {
+    let place = |holder: &mut Value, member: &str| {
+        let below = holder
+            .get(member)
+            .and_then(Value::as_str)
+            .and_then(|path| home_in_text(path, from))
+            .and_then(|path| path.strip_prefix(HOME_PLACEHOLDER).map(str::to_owned));
+        if let Some(below) = below {
+            holder[member] = Value::String(format!("{}{below}", to.to_string_lossy()));
+        }
+    };
+    let mut entry = entry.clone();
+    place(&mut entry, "program");
+    for file in entry
+        .get_mut("files")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        place(file, "path");
+    }
+    if let Some(describe) = entry.get_mut("describe") {
+        place(describe, "file");
+    }
+    entry
+}
+
+/// External runners L1: refuses the entry `entry` of `runner` beside the registered `runners`, by the
+/// rules a start refuses a configuration by, each with its own word: a folder the program does not
+/// belong to (`runner_home_unrelated`), a copy another runner has (`runner_home_in_use`: `path` the
+/// folder in use, `external_runner` that runner, `alias` its application, when it is attached to one)
+/// and a kind the application has already (`runner_kind_in_use`: `alias`, `external_runner`).
+fn refuse_taken(
+    command: InstallLocation,
+    runner: &str,
+    entry: &Value,
+    runners: &ExternalRunners,
+) -> Result<(), Outcome> {
+    // Everything else of the entry was read before: a declaration's by its own reading, a registered
+    // one's with the file.
+    let alone = ExternalRunners::parse(&json!({ runner: entry })).map_err(|failure| {
+        let refused = super::refusal(command, InstallRefusal::RunnerHomeUnrelated)
+            .external_runner(runner)
+            .caused_by(failure.outcome());
+        match entry.get(HOME).and_then(Value::as_str) {
+            Some(home) => refused.path(home),
+            None => refused,
+        }
+    })?;
+    let Some(new) = alone.get(runner) else {
+        return Ok(());
+    };
+    if let Some(other) = runners.one_copy_with(new) {
+        let refused = super::refusal(command, InstallRefusal::RunnerHomeInUse)
+            .external_runner(other.id.clone());
+        let refused = match other.home.as_ref().or(new.home.as_ref()) {
+            Some(home) => refused.path(home),
+            None => refused,
+        };
+        return Err(match &other.instance {
+            Some(alias) => refused.alias(alias.clone()),
+            None => refused,
+        });
+    }
+    if let Some(alias) = &new.instance
+        && let Some(other) = runners
+            .attached(&new.kind, alias)
+            .filter(|other| other.id != new.id)
+    {
+        return Err(super::refusal(command, InstallRefusal::RunnerKindInUse)
+            .alias(alias.clone())
+            .external_runner(other.id.clone()));
+    }
+    Ok(())
 }
 
 /// The entry the declaration at `path` registers from `folders`, with its own identifier.
@@ -418,7 +745,7 @@ fn declared(
         NewEntry {
             entry: expanded.entry,
             bytes: expanded.bytes,
-            file_list: "listed",
+            file_list: LISTED,
             told,
         },
     ))
@@ -458,7 +785,7 @@ fn recomputed(command: InstallLocation, entry: &Value) -> Result<NewEntry, Outco
     Ok(NewEntry {
         entry,
         bytes,
-        file_list: "kept",
+        file_list: KEPT,
         told: Map::new(),
     })
 }
@@ -512,6 +839,7 @@ fn entry_members(runner: &ExternalRunner, new: &NewEntry) -> Map<String, Value> 
         }),
         "entry",
     );
+    members.extend(external_runner::attachment(runner));
     members.extend(external_runner::shown(runner));
     members
 }
@@ -555,8 +883,9 @@ fn changes(before: &ExternalRunner, after: Option<&ExternalRunner>) -> Value {
 }
 
 /// What a removal leaves (module documentation): the runner's working folder below the state root
-/// `document` names, and the installed packages that name the runner.
-fn left_behind(document: &Value, path: &Path, runner: &str) -> Map<String, Value> {
+/// `document` names, and the installed packages that name the runner (External runners L1: by its
+/// kind, whatever identifier it was registered by).
+fn left_behind(document: &Value, path: &Path, runner: &ExternalRunner) -> Map<String, Value> {
     let mut members = Map::new();
     let work_dir = document
         .get(super::plan::STATE_ROOT_MEMBER)
@@ -564,11 +893,14 @@ fn left_behind(document: &Value, path: &Path, runner: &str) -> Map<String, Value
         .map(|state_root| {
             let folder = devices::private_folder(Path::new(state_root))
                 .join(WORK_FOLDER)
-                .join(runner);
+                .join(&runner.id);
             json!({"path": files::plain(&folder), "exists": folder.is_dir()})
         });
     members.insert("work_dir".to_owned(), json!(work_dir));
-    members.insert("named_by".to_owned(), named_by(document, path, runner));
+    members.insert(
+        "named_by".to_owned(),
+        named_by(document, path, &runner.kind),
+    );
     members
 }
 
