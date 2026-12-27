@@ -1394,7 +1394,18 @@ own package names a runner the file removes or replaces is `external_runner_in_u
 instances of those runs and `keys` the runners they name (`external_runners.<runner id>`), nothing
 waited for, no run stopped and nothing changed. A runner added, and one that no registered run
 names, is changed whatever runs, and so is one that differs in what no run reads alone: a member
-written out at its default, or (External runners E3) its `label` and `describe`. Then the records a start of the file writes: `config.subsystems`,
+written out at its default, or (External runners E3) its `label` and `describe`. External runners R2
+(since 0.12.194): a run uses the runner of the kind its package names that is attached to its own
+application, so each runner is asked of that application alone, and a run of another application that
+names the same kind holds back nothing; a runner given to another application (`instance`) or another
+folder (`home`) is replaced. And a runner whose program's process tree could not be confirmed empty
+(`external_run_tree_unconfirmed`, of either `device_access`) is in use while its application is
+fenced for it, though no run is registered, since what is left of the program may still run from that
+folder: the same refusal, `aliases` that application, caused by its `instance_resources_fenced`; a
+passing self-check, which lifts the fence, ends it, and a restart keeps neither. Two known limits of
+that mark: after a restart of the Runtime nothing says that such a tree was left, and a lifted fence
+proves the device (its capture and its input), not that the old processes are gone. Then the records a
+start of the file writes: `config.subsystems`,
 `config.selection`, `config.parameters.top_level`; the configuration in effect is replaced in one
 move, `command.validated` is recorded, and the policy driver is woken once. No instance is paused,
 no run is ended, no device is reached. A run that is prepared while the change is made reads the
@@ -1406,13 +1417,15 @@ apply would have left. **The tasks that waited for a runner** (External runners 
 [policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing", *Released by its
 external runner*): with the section in effect, and before `command.validated`, the tasks that wait or
 are set aside over a run that ended for want of a runner the file registers, new or with another
-entry, are released, so the evaluation the change wakes may dispatch them; nothing is recorded of it,
-and a removal releases none. A task its own rule paused over such a run stays paused. An apply sent
+entry, are released, so the evaluation the change wakes may dispatch them (External runners R2: those
+of the application that runner is attached to, over its kind, and no other's); nothing is recorded of
+it, and a removal releases none. A task its own rule paused over such a run stays paused. An apply sent
 with `with_paused_tasks` `true` (`runtime-client` revision 40; `false`, its default, is not written)
 answers those as `paused_tasks`: `{instance_alias, task_id, external_runner}`, by task and then
-application, left out when there are none; `LiftTaskPause` takes the same task and application. A dry
-run and every other change answer none. The member goes to the client that asks for it alone: a
-request without it is answered byte for byte as under revision 39.
+application (`external_runner` the kind the package names), left out when there are none;
+`LiftTaskPause` takes the same task and application. A dry run and every other change answer none.
+The member goes to the client that asks for it alone: a request without it is answered byte for byte
+as under revision 39.
 
 **The client's receipt wait** (Workflow #513 B1-2 fix round 1, since 0.12.132; the coordinator's
 ruling 32; no revision changes). The runtime client waits for the receipt of a dry run 30 s and

@@ -8420,10 +8420,12 @@ impl PolicyHost {
     /// ([`PolicyControlState::held_pauses`]) whose paused run ended for want of one of the external
     /// runners `runners` ([`crate::failure_pacing::unusable_runner`] of its execution record in the
     /// dispatch journal), with that runner, in order of task and instance. Read, never judged: a pause
-    /// the next lift check would lift is named too.
+    /// the next lift check would lift is named too. External runners R2: each of `runners` is the
+    /// alias of the application it is attached to and the kind that application's packages name it
+    /// by, and only that application's pauses over that kind are named.
     pub(crate) fn pauses_over_runners(
         &self,
-        runners: &BTreeSet<String>,
+        runners: &BTreeSet<(String, String)>,
     ) -> Vec<actingcommand_contract::RunnerPausedTask> {
         self.control
             .held_pauses()
@@ -8436,12 +8438,16 @@ impl PolicyHost {
                 let PolicyExecutionOutcome::Failed { failure } = &execution.outcome else {
                     return None;
                 };
-                let runner = crate::failure_pacing::unusable_runner(&failure.outcome)
-                    .filter(|runner| runners.contains(*runner))?;
+                let runner = crate::failure_pacing::unusable_runner(&failure.outcome)?;
+                let of_instance = (instance_alias, runner.to_owned());
+                if !runners.contains(&of_instance) {
+                    return None;
+                }
+                let (instance_alias, external_runner) = of_instance;
                 Some(actingcommand_contract::RunnerPausedTask {
                     instance_alias,
                     task_id,
-                    external_runner: runner.to_owned(),
+                    external_runner,
                 })
             })
             .collect()

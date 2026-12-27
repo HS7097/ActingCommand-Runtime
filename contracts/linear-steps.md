@@ -1729,8 +1729,17 @@ the host answers from the configuration's `external_runners` ([runtime-config.md
 (missing, unreadable, another digest) ends the run there with `external_runner_hash_mismatch`
 (its file's place and state); Workflow #501 P2 fix round 1: so does a `proxy` runner on an
 instance whose entry declares a handset (`device.kind`, bound or not), with
-`external_proxy_backend_unsupported`. The host asks the same once the run's start is recorded and
-before anything of the run touches the device: before the store's foreground, a handset's start gate, an
+`external_proxy_backend_unsupported`. External runners R2 (since 0.12.194; the owner's direction of
+12-27): `runner` is a kind, and the runner a run may use is the one of that kind attached to the
+run's own application ("External runners", *One copy, one application*); one attached to another
+application, or to none, is not there for it (`external_runner_unknown`), a direct run's too, and one
+whose folder is on the disk another runner's now, or is gone, is `external_runner_hash_mismatch`
+(`state` `home_shared`, `home_unresolved`). Fix round 1: while the application is fenced over a
+process tree of its runner of that kind that was not confirmed empty ("The host", 5), a run that names
+the kind (a direct one: the policy dispatches none there meanwhile) ends `instance_resources_fenced`,
+caused by that `external_run_tree_unconfirmed`, and starts nothing; the step asks it again before its
+program starts. The host asks the same once the run's start is recorded
+and before anything of the run touches the device: before the store's foreground, a handset's start gate, an
 entry gate's first capture and every prerequisite, navigation or return-home layer, so such a
 package is refused before any layer runs (`PreparedContainedTask::refuse_unready_runners`). The
 offline simulation and a fixture name no runner.
@@ -1795,10 +1804,12 @@ PR5). This build serves the `lent` form of `device_access` (items 1 to 8) and (W
 the `proxy` form (item 9):
 
 1. Only a run on an instance with a physical device lends it; any other answers `Unsupported`.
-   The runner is read from the configuration and rechecked (its program and files opened for
-   reading only, sharing them for reading only, and each digest written compared), its files held
-   so until its program started. The check of the application in front comes next (since 0.12.185 no
-   input has one; this step hands the device to a program): the
+   The runner, the one of the step's kind attached to the run's application (External runners R2),
+   is read from the configuration again and rechecked (its program and files opened for
+   reading only, sharing them for reading only, and each digest written compared, then its folder
+   resolved and compared with the other runners'), its files held so until its program started. The
+   check of the application in front comes next (since 0.12.185 no input has one; this step hands the
+   device to a program): the
    instance's foreground must be its assigned application (`application_not_foreground`,
    `application_foreground_unknown`, a read whose child is unconfirmed fencing the instance). That
    read is the Runtime's own adb command, made before the program starts and outside its job, so an
@@ -1806,11 +1817,12 @@ the `proxy` form (item 9):
 2. The arguments: the configuration's fixed ones, then the step's, filled. `{adb_path}` and
    `{device_address}` are the adb and the target the instance's own application commands use
    (`external_run_unsupported_backend` where there are none: a pending endpoint, an unbound or an
-   iOS handset); `{work_dir}` is `<state root>\private\external-runners\<runner>`, made when it is
-   not there; `{var:<name>}` is the run's value of the variable, a `choice`'s text or an
-   `integer` in decimal (admission takes no other kind, the most cautious filling: a `switch` or an
-   `ordered` value would need a rule of its own). A filled value holding `://` or a NUL character
-   refuses the step (`external_run_argument_refused`).
+   iOS handset); `{work_dir}` is `<state root>\private\external-runners\<identifier>`, by the
+   identifier of the runner's own entry and not by the kind the step names (External runners R2: two
+   copies of one kind never share it), made when it is not there; `{var:<name>}` is the run's value
+   of the variable, a `choice`'s text or an `integer` in decimal (admission takes no other kind, the
+   most cautious filling: a `switch` or an `ordered` value would need a rule of its own). A filled
+   value holding `://` or a NUL character refuses the step (`external_run_argument_refused`).
 3. The program starts in a process tree of its own (a job that ends every process in it), with no
    window, its standard input and output the line protocol's channel
    ([external-proxy.md](external-proxy.md)), its standard error collected. Its limit is the least
@@ -1850,7 +1862,10 @@ the `proxy` form (item 9):
    not confirmed empty fences the instance alone (`instance_resources_fenced` caused by
    `external_run_tree_unconfirmed`, `count` the processes the last count found); every other
    instance goes on, and (fix round 1, the review's second finding) the instance stays marked lent
-   until that fence is lifted. After an exit the stream is read at most 2 s more for what the
+   until that fence is lifted. External runners R2: for a `proxy` program as for a `lent` one, the
+   application's copy of the runner stays in use until then too, so it is neither attached to another
+   application nor changed nor removed meanwhile ([runtime-interface.md](runtime-interface.md), "The
+   external runners"). After an exit the stream is read at most 2 s more for what the
    program wrote last. A wait or a read that failed names which (`external_run_wait_failed`,
    `external_run_stage` `wait` or `read`, and the system's error).
 6. The probe: at level `events` (or `frames`, greeted `events` in this build with one warning
@@ -2345,7 +2360,7 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #506 S4: a policy dispatch's `run_cap` or `spend_bounded` held in the snapshot and unreadable, in a package with a press of the maximum ("The maximum") | `contained_task_designated_effect_cap_unresolved`, `pack_operation_id` the step that presses the maximum, at the same place | none |
 | LINEAR-AGAIN (since 0.12.154): every round of `again`'s block came back to the block's page ("Going again") | `contained_task_again_rounds_exhausted` (warning, class `none`), detail `operation=<id>`, values `pack_operation_id` (the step after which the page passed in the last round), `page_id`, `count` and `limit_count` (`at_most` both) | none |
 | LINEAR-AGAIN: after a round that did not take and its settle, the block's page does not pass within `step_timeout_ms` ("Going again"; fix round 1: awaited as the entry page is) | `contained_task_page_unknown`, detail `page=<P>` (with the loading values where the wait ended on its loading allowance), before the block's first step | none |
-| Workflow #501 S3 (since 0.12.165): this machine's configuration names no runner a package's external step names ("External steps") | `external_runner_unknown` (class `declaration_error`), detail `operation=<id> runner=<id>`, values `pack_operation_id` and `external_runner`, after `RunStarted` and before any capture, input or effect intent | none |
+| Workflow #501 S3 (since 0.12.165): this machine's configuration names no runner a package's external step names, or (External runners R2) none of that kind attached to the run's application ("External steps") | `external_runner_unknown` (class `declaration_error`), detail `operation=<id> runner=<id>`, values `pack_operation_id` and `external_runner`, after `RunStarted` and before any capture, input or effect intent | none |
 | Workflow #501 S3: an external step's process exited by itself with another code than 0 | `external_run_exit_nonzero` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> exit_code=<code>`, values `pack_operation_id`, `external_runner` and `exit_code`, after its `EffectCompleted` | none |
 | Workflow #501 S3: an external step ended without its process's own exit: no external step run, the runner unknown, a program or file missing or hashing otherwise, no adb path or address, no start, no handshake, its `max_ms` reached | `contained_task_linear_external_unsupported`, `external_runner_unknown`, `external_runner_hash_mismatch`, `external_run_unsupported_backend` (class `declaration_error`), `external_run_spawn_failed`, `external_run_handshake_failed`, `external_run_timed_out` (class `environment_fault`, the last with `timeout_ms`), detail `operation=<id> runner=<id>`, `external_runner_hash_mismatch` with `external_runner_file` and `state`, no `EffectCompleted` | none |
 | Workflow #501 S4: an external step's filled argument refused, its stream broken after the handshake, or the wait for its process failed; a file of its runner that does not pass the recheck now, asked before any layer of the run | `external_run_argument_refused` (class `declaration_error`, with `index`), `external_proxy_protocol_invalid` (class `declaration_error`, detail adding `reason=<word>`), `external_run_wait_failed` (class `environment_fault`), detail `operation=<id> runner=<id>`; `external_runner_hash_mismatch` before the first frame; no `EffectCompleted` | none |

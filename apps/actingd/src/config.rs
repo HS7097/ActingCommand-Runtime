@@ -92,6 +92,9 @@ mod gate_agt_1a;
 // and the host's recheck of them.
 #[cfg(test)]
 mod gate_501_s2;
+// Test-only: External runners R1, the application and the folder an external runner is attached by.
+#[cfg(test)]
+mod gate_external_r1;
 // Test-only: #402 HS-1, the instances' backend rows and `nemu_app_index` as revision 26 reads it.
 #[cfg(test)]
 mod gate_hs1;
@@ -437,10 +440,13 @@ pub(super) struct ActingdConfigFile {
     agent_wake: Option<actingcommand_runtime_config::AgentWakeFile>,
     /// Workflow #501 S2: the programs an external step may run on this machine, with their files
     /// and optional digests (`external_runners`), only from this file; no default. The
-    /// configuration mechanism checks the value's shape, the assembly the files.
+    /// configuration mechanism checks the value's shape, the assembly the files and (External
+    /// runners R1) the application each entry is attached to and its folder on the disk.
     // Interface anchor `actingd-config` revision 49 (contracts/component-interfaces.md): a Runtime
     // before Workflow #501 S2 refuses a file that names the member, because the file denies unknown
-    // members; a file that does not name it keeps its revision.
+    // members; a file that does not name it keeps its revision. The members of an entry are read by
+    // `actingcommand_runtime_config::external_runners`, whose rows carry their revisions (71 the
+    // last).
     #[serde(default)]
     external_runners: Option<serde_json::Value>,
     instances: Vec<InstanceConfig>,
@@ -849,7 +855,11 @@ impl ConfiguredDirectml {
                     let reason = GpuUnavailableReason::DirectmlLibraryMissing;
                     Some((reason, warning(reason)))
                 }
-                FileState::Sha256Mismatch | FileState::Unreadable => {
+                // The last two are of an external runner's folder; a pinned file has neither.
+                FileState::Sha256Mismatch
+                | FileState::Unreadable
+                | FileState::HomeShared
+                | FileState::HomeUnresolved => {
                     let reason = GpuUnavailableReason::DirectmlLibraryMismatch;
                     let outcome = match library.os_cause.clone() {
                         Some(cause) => warning(reason).caused_by(cause),
@@ -1398,8 +1408,13 @@ pub(super) struct RuntimeAssembly {
     /// `external_runner_unavailable` per external runner one of whose files the assembly found
     /// missing, unreadable or of another digest, in identifier order (the manifest's
     /// `external_runners` row carries the same as `note` links): a start writes each as a warning
-    /// daemon line and goes on, check-config notes each.
+    /// daemon line and goes on, check-config notes each. External runners R1: or whose folder does
+    /// not hold on the disk (`home_shared`, `home_unresolved`).
     pub(super) external_runners_unavailable: Vec<Outcome>,
+    /// External runners R1: one `external_runner_not_attached` per external runner whose entry
+    /// names no application, in identifier order: a start writes each as a daemon line and goes on,
+    /// check-config notes each.
+    pub(super) external_runners_unattached: Vec<Outcome>,
 }
 
 /// Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): the configured iOS
@@ -2544,11 +2559,12 @@ impl ActingdConfigFile {
                             )
                         })
                         .transpose()?;
-                    Ok((
-                        effective.host_process()?,
-                        agent_wake_row,
-                        effective.external_runners()?,
-                    ))
+                    // External runners R1: only the assembly knows the applications a runner may
+                    // be attached to. The section's own rules are checked with it, above.
+                    let external_runners = effective.external_runners()?;
+                    external_runners
+                        .refuse_unknown_instances(configured_aliases.iter().map(String::as_str))?;
+                    Ok((effective.host_process()?, agent_wake_row, external_runners))
                 })
                 .map_err(|failure| {
                     *refused = Some(failure.outcome());
@@ -2566,6 +2582,10 @@ impl ActingdConfigFile {
             .iter()
             .map(actingcommand_runtime_config::RunnerRefusal::unavailable_warning)
             .collect::<Vec<_>>();
+        // External runners R1: an entry that names no application, as every entry written before
+        // `actingd-config` revision 71, is read, attached to nothing and named, so that nobody has
+        // to find out by a task that does not run.
+        let external_runners_unattached = external_runners.unattached_notes();
         if let Some(row) = agent_wake_row {
             manifest::insert_agent_wake(&mut manifest, row);
         }
@@ -2622,6 +2642,7 @@ impl ActingdConfigFile {
             process_priority,
             device_groups,
             external_runners_unavailable,
+            external_runners_unattached,
         })
     }
 

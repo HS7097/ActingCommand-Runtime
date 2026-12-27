@@ -2481,6 +2481,13 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     //   the lent form's `HostLend` reads it. Since 0.12.186 in the gates the run shares with its
     //   looks at and presses on a screen no page is recognised on.
     ("exit_gates", "resource_fenced", &[Kept::SharedState]),
+    // - External runners R2 fix round 1: the fence table's lock again, read before a run starts its
+    //   runner's program (a copy the fence holds is an answer, which ends the run alone).
+    (
+        "refuse_runner_left_running",
+        "fence_over_runner",
+        &[Kept::SharedState],
+    ),
     // - The monotonic clock read for the run's time left, as at its end phase.
     ("external_step", "monotonic_ms", &[Kept::Clock]),
     // - The system clock read for an attachment's context, as for the run's configuration.

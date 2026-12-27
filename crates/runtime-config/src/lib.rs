@@ -110,6 +110,8 @@ pub mod live_view;
 pub mod performance;
 pub mod recovery_ladder;
 mod resolve;
+// External runners R1: when two folders of `external_runners` are one copy of a program.
+mod runner_home;
 pub mod scheduling;
 mod standard_packs;
 pub mod startup_discovery;
@@ -158,8 +160,8 @@ pub use execution::{
     InstanceExecutionFile, LoadingFile, LoadingModeConfig, ScanFile, SmoothedRetryFile,
 };
 pub use external_runners::{
-    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerDescription,
-    RunnerFile, RunnerProbe, RunnerRefusal, VerifiedRunner,
+    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, ProbeLevel,
+    RunnerDescription, RunnerFile, RunnerProbe, RunnerRefusal, VerifiedRunner,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};

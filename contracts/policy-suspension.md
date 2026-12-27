@@ -1077,16 +1077,17 @@ immediate as before (R22): only a pair that has just failed again waits.
   `external_runner_hash_mismatch`; [linear-steps.md](linear-steps.md), "External steps"), so while the
   runner is missing its pair comes to wait, or to be set aside. A change of the external runners
   applied while the Runtime runs ([runtime-interface.md](runtime-interface.md), "The external
-  runners") that registers a runner, new or with another entry as a run reads it, releases, on every
-  instance, the pairs that wait or are set aside and whose latest failure is one of those two codes
-  naming that runner (`external_runner`): their wait ends, their evidence stays, as above, and the
+  runners") that registers a runner, new or with another entry as a run reads it, releases, on the
+  application it is attached to (External runners R2, since 0.12.194; before, on every instance), the
+  pairs that wait or are set aside and whose latest failure is one of those two codes naming its kind
+  (`external_runner`): their wait ends, their evidence stays, as above, and the
   evaluation the change wakes may dispatch them, their rule's own backoff, cooldown and budgets as
-  ever. Every other pair stays as it is: one held over another failure or another runner, and one
-  that waits for nothing. A removal releases nothing, nor does a change of what no run reads (`label`,
-  `describe`) or a file of the runner mended with its entry as it was. **A pair its rule paused** over
-  such a failure (a sensitive task, an `escalation_threshold` of 1, a `retry_limit` of 0 with `pause`)
-  stays paused until a lift ("Lifting (R19)"): the change's answer names it when it is asked
-  (`paused_tasks`), for a person to lift by hand. Nothing is recorded of the release, as of the two
+  ever. Every other pair stays as it is: one held over another failure or another runner, another
+  application's over the same kind, and one that waits for nothing. A removal releases nothing, nor
+  does a change of what no run reads (`label`, `describe`) or a file of the runner mended with its
+  entry as it was. **A pair its rule paused** over such a failure (a sensitive task, an
+  `escalation_threshold` of 1, a `retry_limit` of 0 with `pause`) stays paused until a lift
+  ("Lifting (R19)"): the change's answer names it when it is asked (`paused_tasks`), for a person to lift by hand. Nothing is recorded of the release, as of the two
   above and of a wait's end: the pair is memory only, and after a restart, which starts from nothing,
   it is as free. A run that read the runners before the change and is settled after it sets its
   pair's wait as any failure does.

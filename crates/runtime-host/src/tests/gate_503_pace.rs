@@ -2070,7 +2070,8 @@ fn failed_over(decision_id: &str, unix_ms: u64, runner: &str) -> PacedSettlement
 /// `two`; one that waits over another failure; and one whose latest failure is another, after one over
 /// `one`. The runner `one` registered releases the first two, whose gates then hold them no more, their
 /// failures in a row and against them kept, and leaves the four exactly as they were; a change that
-/// registers none releases nothing.
+/// registers none releases nothing. External runners R2: it is attached to the first instance first,
+/// which leaves every pair of the other as it was, and then to the other.
 #[test]
 fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_waiting_alone() {
     const FIRST: &str = "fixture.first_failure";
@@ -2130,7 +2131,17 @@ fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_wait
     pairs.release_of_runners(&BTreeSet::new());
     assert_eq!(pairs.pairs(), &before, "no runner registered");
 
-    pairs.release_of_runners(&BTreeSet::from(["one".to_owned()]));
+    // External runners R2: a copy attached to one instance releases that instance's pair alone.
+    pairs.release_of_runners(&BTreeSet::from([(instance, "one".to_owned())]));
+    for (key, was) in &before {
+        let is = &pairs.pairs()[key];
+        if key.0 == instance {
+            assert_eq!((is.until_unix_ms, is.set_aside), (0, false), "{}", key.1);
+        } else {
+            assert_eq!(is, was, "another instance's {}", key.1);
+        }
+    }
+    pairs.release_of_runners(&BTreeSet::from([(elsewhere, "one".to_owned())]));
     let now = latest + 1_000;
     for (key, was) in &before {
         let is = &pairs.pairs()[key];
