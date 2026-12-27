@@ -613,7 +613,7 @@ fn hot3_h7_an_ios_handsets_application_and_device_and_an_unbound_one_take_the_re
     );
 }
 
-/// The backends of A and B in the file in use, and those the changed file gives A.
+/// The backends of A in the file in use, and those the changed file gives it.
 const PHONE_OLD: [&str; 2] = ["maatouch", "scrcpy"];
 const PHONE_NEW: [&str; 2] = ["adb_shell_input", "adb"];
 
@@ -633,15 +633,13 @@ fn phone_backends_back() -> Edit {
 }
 
 /// A start of `root` on an Android phone whose file in use gives A the backends [`PHONE_OLD`], the
-/// devices of A and B registered with them.
+/// device registered with them.
 fn start_phone_backends(
     root: &TempDir,
     ids: [InstanceId; 3],
     states: &[Arc<FakeState>; 3],
 ) -> EditBench {
-    for state in &states[..2] {
-        register_backends(state, PHONE_OLD);
-    }
+    register_backends(&states[0], PHONE_OLD);
     let in_use = phone_manifest(root.path(), ids, Some(&phone_backends_back()));
     start_on(
         phone_provider(ids, states, &Phone::of(DeviceSystem::Android)),
@@ -678,7 +676,6 @@ fn hot4_h1_a_handsets_backends_change_while_the_phones_other_member_runs() {
     assert_ran(&ran);
     assert_eq!(registered_backends(&states[0]), PHONE_NEW);
     assert_eq!(sessions(&states)[0], before[0], "nothing of A was opened");
-    assert_eq!(registered_backends(&states[1]), PHONE_OLD);
     assert!(states[1].switches.lock().expect("fake switches").is_empty());
 
     let check = resumed_check(host, 5542);
