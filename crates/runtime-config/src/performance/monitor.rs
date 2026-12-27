@@ -7,7 +7,7 @@
 //! unchanged) and the start-up assembly reads them as before. The other keys are read by P-m;
 //! [`MonitorSettings`] is every key of the row as P-m reads it (Workflow #385 PM-CFG). Workflow
 //! #513 (since 0.12.197): the sampling period is settable; the performance tick takes the one in
-//! effect ([`sample_interval_ms`]), every other key is read at start.
+//! effect (`EffectiveConfig::performance_sample_interval_ms`), every other key is read at start.
 
 use super::{
     AT_START, BASIS_POINTS, Values, WHEN_USED, at_least, between, exact_object, failure,
