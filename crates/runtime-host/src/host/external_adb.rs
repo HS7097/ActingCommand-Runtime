@@ -157,7 +157,7 @@ impl AdbServerSource {
 
     /// The server as it is now, to be read again once a step's program ended.
     pub(super) fn watch(&self) -> Result<AdbServerWatch<'_>, u32> {
-        AdbServerWatch::begin(&*self.system, self.port)
+        AdbServerWatch::begin(self.system.as_ref(), self.port)
     }
 }
 
