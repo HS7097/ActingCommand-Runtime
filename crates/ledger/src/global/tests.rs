@@ -2966,6 +2966,9 @@ fn shutdown_waits_for_a_full_ingress_queue_to_drain() {
         scrub: None,
         // Workflow #468 S2a: and so no run index fill.
         run_facts: None,
+        // Since 0.12.193: nor a background copy of its log, which then says nothing.
+        wal: None,
+        closing_reports: Vec::new(),
         // LN-7c Q (#422): a hand-built writer has no frame query database; the check interval
         // is `ledger_observer.read_check_vm_steps`'s default.
         frame_query_database: None,

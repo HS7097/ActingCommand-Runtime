@@ -2013,9 +2013,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit.",
-      "common_causes": "The command queue, shutdown reply or writer termination remained pending within the shared close budget.",
-      "handling": "Check timeout_ms and any stage and elapsed_ms. Verify writer exit and ownership before reopening. After restart reconcile pending event IDs and any dump; do not replay unconfirmed writes."
+      "description": "Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit. With stage ledger_wal_checkpoint (since 0.12.193) it is not the writer but the background copy of the database's write-ahead log that had not ended: the close left it behind, which fails no close.",
+      "common_causes": "The command queue, shutdown reply or writer termination remained pending within the shared close budget. With stage ledger_wal_checkpoint, a disk that did not answer a read, a write or a sync of the copy.",
+      "handling": "Check timeout_ms and any stage and elapsed_ms. Verify writer exit and ownership before reopening. After restart reconcile pending event IDs and any dump; do not replay unconfirmed writes. With stage ledger_wal_checkpoint nothing is lost and nothing is to be reconciled: every record is in the log, which the next start reads and copies. Check the disk's health, and do not delete the log's file."
     },
     "ledger_database_root_mismatch": {
       "category": "error",
@@ -2998,7 +2998,7 @@
       "layer": "store",
       "uncertain": false,
       "values": {
-        "segment_edge": "required",
+        "segment_edge": "optional",
         "limit_bytes": "required",
         "elapsed_ms": "required",
         "actual_bytes": "optional",
@@ -3011,7 +3011,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.193",
-      "description": "The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms although it is copied in the background (segment_edge started), or no longer does (ended). elapsed_ms is how long it has been over the limit. Commits go on; reads slow down and the disk fills while it grows.",
+      "description": "The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms although it is copied in the background (segment_edge started), or no longer does (ended). In between it is said again, without segment_edge, each time the log is at least twice as long as when it was last said. elapsed_ms is how long it has been over the limit. Commits go on; reads slow down and the disk fills while it grows.",
       "common_causes": "A reader holds one read snapshot for very long, so the log cannot be copied past it, or the copy fails (ledger_wal_checkpoint_failed beside it), or commits never leave the copy a moment to catch up.",
       "handling": "Look for a long read beside it: an offline tool that has the database open, or a reader of the Runtime that does not end. Ending it lets the next round copy the log. When no reader is found, a restart in the ordinary way copies the log as it closes. Do not delete the log's file."
     },

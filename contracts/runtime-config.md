@@ -1031,12 +1031,14 @@ start (not settable). A value outside its range is `config_value_invalid` (`out_
 [ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
 `scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
 checks, and from the ledger's open to the first; a due check runs at the end of a pass, so a
-Runtime that never runs that long never runs one (`ledger-maintenance verify --full` does).
+Runtime that never runs that long never runs one, and on a busy one the check does not end
+(`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
 `wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
 database file in the background; no commit copies it. `wal_limit_bytes` is the length above which
 the whole-file check gives its read snapshot back, and `wal_over_limit_ms` how long the log may
-stay longer than that before `ledger_wal_over_limit` says so. All four are read when the ledger
-opens (not settable); a value outside its range is `config_value_invalid` (`out_of_range`).
+stay longer than that before `ledger_wal_over_limit` says so (again each time it doubled). All four
+are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
+(`out_of_range`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,

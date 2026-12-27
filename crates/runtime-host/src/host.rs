@@ -473,6 +473,7 @@ use policy_outcome::{
     completed_run_matches_outcome, reconcile_policy_dispatches,
     recover_authoritative_policy_outcomes, validate_completed_run_admission_request,
 };
+use read_events::close_ledger;
 // #419 SUB-LAG-1, tests: the hook right after an event subscription registered.
 #[cfg(test)]
 pub(crate) use read_events::AFTER_SUBSCRIBE_FOR_TEST;
@@ -2165,6 +2166,8 @@ impl RuntimeHost {
         let ledger_opened = ledger_open_outcome(HostCode::LedgerOpened, &timing, timeout_ms);
         let ledger_open_slow =
             ledger_open_slow_outcome(&timing, timeout_ms, observer.open_warn_ratio_milli);
+        // #411 A51 (R4): the first latched fatal goes to the daemon's log at once.
+        let fatal = FatalState::reporting_to(config.daemon_reporter.clone());
         let recovery = limits
             .deadline()
             .map_err(|error| {
@@ -2179,7 +2182,7 @@ impl RuntimeHost {
                 frame_retention::FrameRetention::recover(&ledger, &artifacts, deadline)
             });
         if let Err(mut original) = recovery {
-            let ledger_closed = ledger.close().map_err(|error| {
+            let ledger_closed = close_ledger(ledger, &fatal).map_err(|error| {
                 RuntimeHostError::relayed_fatal(
                     error.code(),
                     error.operation(),
@@ -2224,7 +2227,7 @@ impl RuntimeHost {
         let performance = match performance {
             Ok(performance) => performance,
             Err(mut original) => {
-                let ledger_closed = ledger.close().map_err(|error| {
+                let ledger_closed = close_ledger(ledger, &fatal).map_err(|error| {
                     RuntimeHostError::relayed_fatal(
                         error.code(),
                         error.operation(),
@@ -2269,7 +2272,7 @@ impl RuntimeHost {
                     })
             });
         if let Err(mut original) = prior_epoch_recovery {
-            let ledger_closed = ledger.close().map_err(|error| {
+            let ledger_closed = close_ledger(ledger, &fatal).map_err(|error| {
                 RuntimeHostError::relayed_fatal(
                     error.code(),
                     error.operation(),
@@ -2399,8 +2402,6 @@ impl RuntimeHost {
             ledger.history_page_events(),
         )?;
         stages.end(StartStage::Facts);
-        // #411 A51 (R4): the first latched fatal goes to the daemon's log at once.
-        let fatal = FatalState::reporting_to(config.daemon_reporter.clone());
         // Workflow #384 D2-S4 (D2 model §3.1, §3.2): L, the instant the instance facts finished
         // loading, and the marks of the recognition maintenance packages the start kept.
         let instance_facts_loaded_at_unix_ms = config.clock.sample()?.unix_ms;
@@ -9325,8 +9326,13 @@ impl HostShared {
                 HostLocation::ConfirmDeferredAppends,
             ),
         );
-        let HostShared { owner, ledger, .. } = self;
-        if let Err(error) = ledger.close() {
+        let HostShared {
+            owner,
+            ledger,
+            fatal,
+            ..
+        } = self;
+        if let Err(error) = close_ledger(ledger, &fatal) {
             // #411 A51 (R4): a close that waited its bound for the writer names what the writer
             // was doing (`ledger_close_timeout`, its `stage` and `elapsed_ms`).
             let closed = match error.outcome_values() {

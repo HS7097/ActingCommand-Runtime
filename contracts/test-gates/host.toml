@@ -2658,12 +2658,13 @@ tests = [
 ]
 incident = ["#422 LN-9"]
 
-# The production stop of 2026-12-27 (register §1.574; since 0.12.193; actingd-config 69; contracts/ledger-observer.md §15): `ledger_observer.scrub_whole_file_check_interval_ms` (86 400 000, 3600000..=2592000000), `wal_checkpoint_interval_ms` (1 000, 100..=60000), `wal_limit_bytes` (1 GiB, 16777216..=17179869184) and `wal_over_limit_ms` (300 000, 1000..=86400000) are read from the defaults file and from explicit values, refuse an instruction (read when the ledger opens) and a value out of range (c1); a host whose manifest sets the log's three keys copies its log at that interval, and a log over the configured limit for the configured time is one daemon line ledger_wal_over_limit with its values, nothing latched, the Runtime running on (h1)
+# The production stop of 2026-12-27 (register §1.574; since 0.12.193; actingd-config 69; contracts/ledger-observer.md §15): `ledger_observer.scrub_whole_file_check_interval_ms` (86 400 000, 3600000..=2592000000), `wal_checkpoint_interval_ms` (1 000, 100..=60000), `wal_limit_bytes` (1 GiB, 16777216..=17179869184) and `wal_over_limit_ms` (300 000, 1000..=86400000) are read from the defaults file and from explicit values, refuse an instruction (read when the ledger opens) and a value out of range (c1); a host whose manifest sets the log's three keys copies its log at that interval, and a log over the configured limit for the configured time is one daemon line ledger_wal_over_limit with its values, nothing latched, the Runtime running on (h1); a host whose close leaves the copy's thread behind at the close bound closes without a failure and writes one daemon line ledger_close_timeout with its stage ledger_wal_checkpoint (h2)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-config::lib::ledger_observer_tests::wal_c1_the_log_keys_default_take_explicit_values_and_refuse_out_of_range_values",
     "actingcommand-runtime-host::lib::tests::gate_wal_1227::wal_h1_a_log_over_the_configured_limit_is_one_daemon_line_and_the_runtime_keeps_running",
+    "actingcommand-runtime-host::lib::tests::gate_wal_1227::wal_h2_a_copy_the_close_leaves_behind_is_a_daemon_line_and_the_runtime_closes_as_usual",
 ]
 incident = ["12-27 stop"]
 

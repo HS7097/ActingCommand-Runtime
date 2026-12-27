@@ -3,7 +3,8 @@
 //! The production stop of 2026-12-27 (register §1.574; `contracts/ledger-observer.md` §15), the
 //! host's part: a host opens its ledger with the write-ahead log's background copy, takes the log's
 //! limit, the copy's interval and the time over the limit from `ledger_observer.*`, and hands what
-//! the ledger's storage threads say to the daemon's log once, latching nothing.
+//! the ledger's storage threads say to the daemon's log once, latching nothing (h1); a copy its close
+//! leaves behind is a daemon line too, and the Runtime closes as usual (h2).
 //!
 //! The copy runs on a stepping clock the test drives, so no wait follows the wall clock.
 //! `GATE_WAIT` only bounds a broken run.
@@ -13,7 +14,7 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, RuntimeConfigManifest,
 };
-use actingcommand_ledger::{LedgerCode, LedgerScrubClock, SteppingScrubClock};
+use actingcommand_ledger::{LedgerCode, LedgerScrubClock, LedgerScrubStop, SteppingScrubClock};
 use actingcommand_runtime_database::{DatabaseLocation, RuntimeDatabase};
 use std::sync::Mutex;
 
@@ -24,6 +25,10 @@ const LIMIT_BYTES: i64 = 16_777_216;
 /// defaults.
 const ROUND_MS: u64 = 2_000;
 const OVER_LIMIT_MS: u64 = 5_000;
+/// The default of `ledger_observer.close_timeout_ms`, and a read budget no read of h2 spends, both
+/// on the writer's clock.
+const CLOSE_BOUND_MS: u64 = 60_000;
+const READ_BUDGET: Duration = Duration::from_secs(1);
 
 /// A start as actingd makes one, with the log's three keys set.
 fn manifest() -> RuntimeConfigManifest {
@@ -80,6 +85,85 @@ impl RuntimeDaemonReporter for DaemonLog {
             .expect("daemon log")
             .push((outcome.clone(), developer.to_owned()));
     }
+}
+
+/// The background copy's clock for a thread that does not hear the close, as one whose disk does
+/// not answer would not: the close bound passes on the writer's clock instead.
+struct DeafClock {
+    stepping: Arc<SteppingScrubClock>,
+    writer_ms: Arc<AtomicU64>,
+}
+
+impl LedgerScrubClock for DeafClock {
+    fn now_ms(&self) -> u64 {
+        self.stepping.now_ms()
+    }
+
+    fn wait_until(&self, due_ms: u64, stop: &LedgerScrubStop) {
+        self.stepping.wait_until(due_ms, stop);
+    }
+
+    fn wake(&self) {
+        self.writer_ms.fetch_add(CLOSE_BOUND_MS, Ordering::SeqCst);
+    }
+
+    fn ended(&self) {
+        self.stepping.ended();
+    }
+}
+
+#[test]
+fn wal_h2_a_copy_the_close_leaves_behind_is_a_daemon_line_and_the_runtime_closes_as_usual() {
+    let root = TempDir::new().expect("tempdir");
+    let stepping = SteppingScrubClock::new();
+    let writer_ms = Arc::new(AtomicU64::new(0));
+    let deaf = DeafClock {
+        stepping: Arc::clone(&stepping),
+        writer_ms: Arc::clone(&writer_ms),
+    };
+    let log = Arc::new(DaemonLog::default());
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_daemon_reporter(log.clone())
+            .with_ledger_read_budget_for_test(
+                READ_BUDGET,
+                Arc::new(move || writer_ms.load(Ordering::SeqCst)),
+            )
+            .with_ledger_wal_clock_for_test(Arc::new(deaf)),
+        Arc::new(FakeProvider::one(
+            "node.a",
+            instance_id(),
+            Arc::new(FakeState::default()),
+        )),
+    )
+    .expect("runtime host");
+    assert!(
+        stepping.wait_idle(GATE_WAIT),
+        "the copy waits for its rounds"
+    );
+
+    let (closed_tx, closed) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = closed_tx.send(host.close());
+    });
+    closed
+        .recv_timeout(GATE_WAIT)
+        .expect("the close ends at its bound while the copy's thread does not")
+        .expect("the Runtime closes as usual");
+    assert!(!stepping.has_ended(), "the thread is left behind");
+    let said = log.storage.lock().expect("daemon log").clone();
+    let [(outcome, developer)] = said.as_slice() else {
+        panic!("one daemon line: {said:?}");
+    };
+    assert!(outcome.is(LedgerCode::LedgerCloseTimeout), "{outcome:?}");
+    assert_eq!(developer, "timeout_ms=60000 stage=ledger_wal_checkpoint");
+
+    // Let go at last, the thread sees the stop and ends.
+    stepping.run_until(u64::MAX);
+    assert!(
+        stepping.wait_idle(GATE_WAIT) && stepping.has_ended(),
+        "the thread ends once it can"
+    );
 }
 
 #[test]

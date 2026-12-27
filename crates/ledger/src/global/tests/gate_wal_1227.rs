@@ -16,15 +16,24 @@
 //! - t6: a clean close leaves no log, and every record is in the database file.
 //! - t7: the whole-file check keeps its own interval, not each pass's end, and what it finds stops
 //!   the Runtime as before.
+//! - t8: a close whose copy does not end waits its one bound, says so, and leaves the copy's thread
+//!   and the log behind; the next open has every record and copies the log.
+//! - t9: an open over the log of a writer that was killed copies nothing, neither as SQLite reads
+//!   that log nor with the open's own commits; the first round copies it.
+//! - t10: a copy whose thread does not start, and t11 one whose thread panics, are one recorded
+//!   error, and the commits copy the log again.
+//! - t12: a commit begins and returns while the background copy is under way.
+//! - t13: a log that goes on growing over its limit is said again each time it has doubled.
 //!
 //! Every root is a real formal root on disk, written through the Runtime's writer and its shared
 //! connection. The scrub and the background copy each run on a stepping clock the test drives, so no
 //! wait follows the wall clock. `GATE_WAIT` only bounds a broken run.
 
+use crate::global::sqlite::wal_checkpoint::LedgerWalSpawnFaultGate;
 use crate::global::{
     GlobalLedger, LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerScrubClock,
-    LedgerScrubPolicy, LedgerWalPolicy, LedgerWritePolicy, Sha256SecretFingerprinter,
-    SteppingScrubClock,
+    LedgerScrubPolicy, LedgerScrubStop, LedgerWalPolicy, LedgerWritePolicy,
+    Sha256SecretFingerprinter, SteppingScrubClock,
 };
 use crate::{LedgerCode, LedgerLocation};
 use actingcommand_contract::outcome::{Category, Outcome};
@@ -34,14 +43,17 @@ use actingcommand_contract::{
     MonitorPayloadDraft, OriginModule, OwnerEpoch, SanitizedEventDraft,
 };
 use actingcommand_runtime_database::{
-    DatabaseCode, DatabaseLocation, MaintenanceLimits, RuntimeDatabase,
+    DATABASE_FILE, DatabaseCode, DatabaseLocation, INTEGRITY_KEY_FILE, MaintenanceLimits,
+    RuntimeDatabase,
 };
 use actingcommand_runtime_state::RuntimeStateStore;
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -59,9 +71,14 @@ const PASS_INTERVAL_MS: u64 = 3_600_000;
 const ROUND_MS: u64 = 1_000;
 const LIMIT_BYTES: u64 = 2_097_152;
 const OVER_LIMIT_MS: u64 = 10_000;
+/// The whole-file check's interval where no pass of the test reaches it.
+const DAY_MS: u64 = 86_400_000;
+/// The close bound of t8, the default of `ledger_observer.close_timeout_ms`, on the writer's clock.
+const CLOSE_BOUND_MS: u64 = 60_000;
+const MIB: u64 = 1_048_576;
 /// The database's page, so 256 frames of the log are at least 1 MiB of it.
 const PAGE_BYTES: u64 = 4_096;
-const FRAMES_PER_MIB: u64 = 1_048_576 / PAGE_BYTES;
+const FRAMES_PER_MIB: u64 = MIB / PAGE_BYTES;
 
 fn epoch() -> OwnerEpoch {
     *IdentifierIssuer::new()
@@ -119,6 +136,48 @@ impl Clocks {
     fn before_pass(&self, pass: u64) {
         self.scrub.run_until(pass * PASS_INTERVAL_MS - 1);
         assert!(self.scrub.wait_idle(GATE_WAIT), "the pass before {pass}");
+    }
+}
+
+/// The background copy's stepping clock for a thread that goes wrong as the test says.
+struct FaultyClock {
+    stepping: Arc<SteppingScrubClock>,
+    /// The thread's next look at the time panics.
+    panics: AtomicBool,
+    /// The writer's clock. The thread does not hear that it is to end, as one whose disk does not
+    /// answer would not: the close bound passes on this clock instead.
+    writer_ms: AtomicU64,
+}
+
+impl FaultyClock {
+    fn over(stepping: &Arc<SteppingScrubClock>) -> Arc<Self> {
+        Arc::new(Self {
+            stepping: Arc::clone(stepping),
+            panics: AtomicBool::new(false),
+            writer_ms: AtomicU64::new(0),
+        })
+    }
+}
+
+impl LedgerScrubClock for FaultyClock {
+    fn now_ms(&self) -> u64 {
+        assert!(
+            !self.panics.load(Ordering::SeqCst),
+            "ledger-wal-fixture: the copy's thread ends here"
+        );
+        self.stepping.now_ms()
+    }
+
+    fn wait_until(&self, due_ms: u64, stop: &LedgerScrubStop) {
+        self.stepping.wait_until(due_ms, stop);
+    }
+
+    fn wake(&self) {
+        self.writer_ms.fetch_add(CLOSE_BOUND_MS, Ordering::SeqCst);
+    }
+
+    fn ended(&self) {
+        self.stepping.ended();
     }
 }
 
@@ -189,28 +248,47 @@ impl Root {
         }
     }
 
-    /// A start: the Runtime's writer with a scrub and a background copy on `clocks`, `RECORDS`
-    /// records, and the table [`Self::ballast`] fills.
-    fn open(&self, clocks: &Clocks, whole_file_check_interval_ms: u64) -> GlobalLedger {
+    /// A start over this root: the Runtime's writer with a scrub and a background copy on `clocks`.
+    fn start(&self, clocks: &Clocks, whole_file_check_interval_ms: u64) -> GlobalLedger {
+        let wal = Arc::clone(&clocks.wal) as Arc<dyn LedgerScrubClock>;
+        self.start_with(
+            clocks,
+            wal,
+            whole_file_check_interval_ms,
+            std::convert::identity,
+        )
+    }
+
+    /// A start as [`Self::start`], its background copy on `wal`, with what `plan` adds to the
+    /// failure plan.
+    fn start_with(
+        &self,
+        clocks: &Clocks,
+        wal: Arc<dyn LedgerScrubClock>,
+        whole_file_check_interval_ms: u64,
+        plan: impl FnOnce(LedgerFailurePlan) -> LedgerFailurePlan,
+    ) -> GlobalLedger {
         let wal = LedgerWalPolicy::new(ROUND_MS, LIMIT_BYTES, OVER_LIMIT_MS)
             .expect("log policy")
-            .with_clock(Arc::clone(&clocks.wal) as Arc<dyn LedgerScrubClock>);
+            .with_clock(wal);
         let scrub = LedgerScrubPolicy::new(ROWS_PER_SECOND, CHUNK_ROWS, PASS_INTERVAL_MS)
             .and_then(|scrub| scrub.with_whole_file_check_interval_ms(whole_file_check_interval_ms))
             .expect("scrub policy")
             .with_wal_checkpoint(wal)
             .with_clock(Arc::clone(&clocks.scrub) as Arc<dyn LedgerScrubClock>);
-        let plan = LedgerFailurePlan::new(
-            LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1_073_741_824)
-                .expect("write policy"),
-            &self.directory.path().canonicalize().expect("state root"),
-            None,
-            epoch(),
-            AT_MS,
-        )
-        .with_scrub(scrub);
+        let plan = plan(
+            LedgerFailurePlan::new(
+                LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1_073_741_824)
+                    .expect("write policy"),
+                &self.directory.path().canonicalize().expect("state root"),
+                None,
+                epoch(),
+                AT_MS,
+            )
+            .with_scrub(scrub),
+        );
         let limits = MaintenanceLimits::default();
-        let ledger = LedgerMaintenance::acquire(
+        LedgerMaintenance::acquire(
             self.directory.path(),
             false,
             limits,
@@ -223,12 +301,59 @@ impl Root {
             Some(plan),
             &mut LedgerOpenTiming::default(),
         )
-        .expect("the Runtime's writer");
+        .expect("the Runtime's writer")
+    }
+
+    /// `RECORDS` records, and the table [`Self::ballast`] fills.
+    fn furnish(&self, ledger: &GlobalLedger) {
         for _ in 0..RECORDS {
-            append(&ledger);
+            append(ledger);
         }
         self.write("CREATE TABLE fixture_ballast (data BLOB NOT NULL)");
+    }
+
+    /// The first start of a new root, furnished.
+    fn open(&self, clocks: &Clocks, whole_file_check_interval_ms: u64) -> GlobalLedger {
+        let ledger = self.start(clocks, whole_file_check_interval_ms);
+        self.furnish(&ledger);
         ledger
+    }
+
+    /// The root as a process that was killed leaves it: its files as they are, the log uncopied
+    /// among them, and its writer's owner still active (the line its close wrote is left out). The
+    /// writer is closed, so that its lock can be read; the shared connection still holds the log.
+    fn killed(&self) -> Self {
+        let directory = tempfile::tempdir().expect("state root");
+        let (from, to) = (self.directory.path(), directory.path());
+        let log = format!("{DATABASE_FILE}-wal");
+        for file in [DATABASE_FILE, log.as_str(), INTEGRITY_KEY_FILE] {
+            let bytes = fs::read(from.join(file)).expect("a file of the root");
+            fs::write(to.join(file), bytes).expect("its copy");
+        }
+        let owner = PathBuf::from("ledger").join("writer.lock");
+        let lines = fs::read_to_string(from.join(&owner)).expect("the owner's lines");
+        let (active, closed) = lines
+            .trim_end()
+            .rsplit_once('\n')
+            .expect("the owner's opens and closes");
+        assert!(closed.contains("\"active\":false"), "{closed}");
+        fs::create_dir(to.join("ledger")).expect("the ledger's folder");
+        fs::write(to.join(&owner), format!("{active}\n")).expect("an owner that did not close");
+        let database =
+            Arc::new(RuntimeDatabase::open_existing_for_start(to).expect("the start's open"));
+        Self {
+            directory,
+            database,
+        }
+    }
+
+    /// The pages in the log from which a commit of the shared connection copies it; 0: none does.
+    fn commit_level(&self) -> i64 {
+        self.database
+            .connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("the shared connection")
+            .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))
+            .expect("the commits' level")
     }
 
     /// Runs `sql` on the writer's own connection, between its commits, as the State store does.
@@ -685,13 +810,7 @@ fn wal_t6_a_clean_close_copies_what_waits_and_leaves_no_log() {
     assert!(root.log_file_bytes() >= 8 * 1_048_576, "8 MiB wait");
     ledger.close().expect("close the writer");
     // The shared connection copies at its commits again, as before the writer opened.
-    let level: i64 = root
-        .database
-        .connection(DatabaseLocation::OpenExistingDatabase.location())
-        .expect("the shared connection")
-        .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))
-        .expect("the commit's level");
-    assert_eq!(level, 1_000, "SQLite's own default");
+    assert_eq!(root.commit_level(), 1_000, "SQLite's own default");
 
     let log_file = root.log_file();
     let Root {
@@ -768,5 +887,317 @@ fn wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_
         ledger.take_storage_reports().is_empty(),
         "a finding is no stopped check"
     );
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn wal_t8_a_close_whose_copy_does_not_end_waits_one_bound_and_leaves_the_log_to_the_next_open() {
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let copy = FaultyClock::over(&clocks.wal);
+    let writer = Arc::clone(&copy);
+    let ledger = root.start_with(&clocks, copy, DAY_MS, |plan| {
+        plan.with_close_timeout(Duration::from_millis(CLOSE_BOUND_MS))
+            .with_clock(Arc::new(move || writer.writer_ms.load(Ordering::SeqCst)))
+    });
+    root.furnish(&ledger);
+    let probe = root.probe();
+    clocks.round(0);
+    root.ballast(8);
+    append(&ledger);
+    let head = ledger.latest_sequence().expect("head");
+
+    let (sender, closing) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(ledger.close_reporting());
+    });
+    let (closed, said) = closing
+        .recv_timeout(GATE_WAIT)
+        .expect("the close ends at its bound while the copy's thread does not");
+    closed.expect("a copy left behind fails no close");
+    assert!(!clocks.wal.has_ended(), "its thread is left behind");
+    let [left] = said.as_slice() else {
+        panic!("one report of the copy left behind: {said:?}");
+    };
+    assert!(left.outcome.is(LedgerCode::LedgerCloseTimeout), "{left:?}");
+    assert_eq!(left.outcome.category(), Category::Error);
+    assert_eq!(integer(&left.outcome, "timeout_ms"), Some(CLOSE_BOUND_MS));
+    assert_eq!(
+        left.outcome
+            .value("stage")
+            .and_then(serde_json::Value::as_str),
+        Some(LedgerLocation::LedgerWalCheckpoint.as_str()),
+        "{left:?}"
+    );
+    let log = probe.log();
+    assert!(
+        log.frames - log.copied >= 8 * FRAMES_PER_MIB,
+        "what waited is still in the log: {log:?}"
+    );
+
+    // The next open has every record, and its first round copies the log.
+    let next = Clocks::new();
+    let ledger = root.start(&next, DAY_MS);
+    assert!(
+        ledger.latest_sequence().expect("head") >= head,
+        "no record is lost"
+    );
+    next.round(0);
+    let log = probe.log();
+    assert_eq!(log.copied, log.frames, "copied whole: {log:?}");
+    ledger.close().expect("close the writer");
+
+    // Let go at last, the thread that was left behind sees the stop and ends.
+    clocks.wal.run_until(u64::MAX);
+    assert!(
+        clocks.wal.wait_idle(GATE_WAIT) && clocks.wal.has_ended(),
+        "the thread ends once it can"
+    );
+}
+
+#[test]
+fn wal_t9_an_open_over_a_killed_writers_log_copies_nothing_with_its_own_commits() {
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let ledger = root.open(&clocks, DAY_MS);
+    clocks.round(0);
+    root.ballast(8);
+    append(&ledger);
+    let head = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+
+    // The start's open of the database: SQLite reads the whole log to index it, copies none of it,
+    // and counts all of it as waiting.
+    let killed = root.killed();
+    let probe = killed.probe();
+    let left = probe.log();
+    assert_eq!(left.copied, 0, "all of it waits: {left:?}");
+    assert!(left.frames >= 8 * FRAMES_PER_MIB, "8 MiB of it: {left:?}");
+    let file_bytes = killed.database_bytes();
+    assert_eq!(file_bytes, root.database_bytes(), "and none was copied");
+
+    // The ledger's open commits records of its own (the owner that did not close, its tail).
+    let clocks = Clocks::new();
+    let ledger = killed.start(&clocks, DAY_MS);
+    let opened = probe.log();
+    assert!(
+        opened.frames > left.frames,
+        "the open committed: {left:?} {opened:?}"
+    );
+    append(&ledger);
+    let appended = probe.log();
+    assert_eq!(
+        (opened.copied, appended.copied),
+        (0, 0),
+        "neither the open's commits nor the first append copied a frame"
+    );
+    assert_eq!(
+        killed.database_bytes(),
+        file_bytes,
+        "they wrote only the log"
+    );
+
+    // The first round copies what the killed writer left.
+    clocks.round(0);
+    let log = probe.log();
+    assert_eq!(log.copied, log.frames, "copied whole: {log:?}");
+    assert!(killed.database_bytes() >= file_bytes + 8 * MIB);
+    assert!(
+        ledger.latest_sequence().expect("head") > head,
+        "every record is there, and the open's own"
+    );
+    drop(probe);
+    ledger.close().expect("close the writer");
+}
+
+/// The copy failed once, by `cause`, and gave the copying back: one record of the ledger and one
+/// report for actingd, nothing latched.
+fn assert_failed_once(ledger: &GlobalLedger, cause: LedgerCode) {
+    let reports = ledger.take_storage_reports();
+    let [failed] = reports.as_slice() else {
+        panic!("one report: {reports:?}");
+    };
+    assert!(
+        failed.outcome.is(LedgerCode::LedgerWalCheckpointFailed),
+        "{failed:?}"
+    );
+    let causes = failed
+        .outcome
+        .causes()
+        .iter()
+        .map(|link| link.outcome().code().as_str().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(causes, [cause.as_str()], "{failed:?}");
+    assert!(failed.developer.ends_with("restore=ok"), "{failed:?}");
+    let edges = recorded(ledger, LedgerCode::LedgerWalCheckpointFailed);
+    assert_eq!(
+        edges.iter().map(|(edge, _)| *edge).collect::<Vec<_>>(),
+        [Some(LedgerSegmentEdge::Started)],
+        "{edges:?}"
+    );
+    assert!(ledger.scrub_finding().is_none(), "nothing latched");
+}
+
+/// The commits copy the log themselves, as SQLite does by default: the one after a reader's
+/// snapshot copies all that waited behind it, and the ledger goes on.
+fn assert_the_commits_copy(root: &Root, ledger: &GlobalLedger) {
+    assert_eq!(root.commit_level(), 1_000, "SQLite's own default");
+    let probe = root.probe();
+    let snapshot = root.snapshot();
+    root.ballast(8);
+    let held = probe.log();
+    assert!(held.copied < held.frames, "a reader holds it: {held:?}");
+    snapshot.release();
+    append(ledger);
+    let log = probe.log();
+    assert!(
+        log.copied >= held.frames,
+        "the commit copied what waited: {held:?} {log:?}"
+    );
+    append(ledger);
+}
+
+#[test]
+fn wal_t10_a_copy_that_does_not_start_is_said_once_and_the_commits_go_on_copying() {
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let refused = LedgerWalSpawnFaultGate::arm(root.directory.path()).expect("the spawn fault");
+    let ledger = root.open(&clocks, DAY_MS);
+    drop(refused);
+    assert_failed_once(&ledger, LedgerCode::WriterSpawnFailed);
+    assert_the_commits_copy(&root, &ledger);
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn wal_t11_a_copy_that_panics_is_said_once_and_gives_the_copying_back_to_the_commits() {
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let copy = FaultyClock::over(&clocks.wal);
+    let wal = Arc::clone(&copy) as Arc<dyn LedgerScrubClock>;
+    let ledger = root.start_with(&clocks, wal, DAY_MS, std::convert::identity);
+    root.furnish(&ledger);
+    clocks.round(0);
+    assert_eq!(root.commit_level(), 0, "no commit copies beside the copy");
+
+    copy.panics.store(true, Ordering::SeqCst);
+    clocks.wal.run_until(ROUND_MS);
+    assert!(
+        clocks.wal.wait_idle(GATE_WAIT) && clocks.wal.has_ended(),
+        "the thread ended in its second round"
+    );
+    assert_failed_once(&ledger, LedgerCode::WriterPanicked);
+    assert_the_commits_copy(&root, &ledger);
+    ledger.close().expect("close the writer");
+}
+
+/// SQLite copies a log in the order of the database's pages, so while one copy of new pages is
+/// under way the database file is longer than before it and shorter than with all of them. A commit
+/// that begins and returns between those two lengths waited for no copy: a commit that waits for
+/// one always returns past the second.
+#[test]
+fn wal_t12_a_commit_begins_and_returns_while_the_background_copy_is_under_way() {
+    const WAITING_MIB: u64 = 64;
+    // Far more commits than fit beside one copy; they only bound a broken run.
+    const COMMITS: u32 = 100_000;
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let ledger = root.open(&clocks, DAY_MS);
+    clocks.round(0);
+
+    // One round is enough unless the test's thread sleeps through its whole copy.
+    let beside = (1..=8).any(|round| {
+        root.ballast(WAITING_MIB);
+        let before = root.database_bytes();
+        let whole = before + WAITING_MIB * MIB;
+        clocks.wal.run_until(round * ROUND_MS);
+        let beside = (0..COMMITS)
+            .take_while(|_| !clocks.wal.wait_idle(Duration::ZERO))
+            .any(|_| {
+                let began = root.database_bytes();
+                append(&ledger);
+                began > before && root.database_bytes() < whole
+            });
+        clocks.round(round);
+        assert!(
+            root.database_bytes() >= whole,
+            "round {round} copied what waited"
+        );
+        beside
+    });
+    assert!(beside, "every commit waited for the copy beside it");
+    assert!(
+        ledger.take_storage_reports().is_empty(),
+        "nothing to report"
+    );
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn wal_t13_a_log_that_goes_on_growing_over_its_limit_is_said_again_each_time_it_doubled() {
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let ledger = root.open(&clocks, DAY_MS);
+    clocks.round(1);
+    let snapshot = root.snapshot();
+    root.ballast(4);
+    let said_at = 2 + OVER_LIMIT_MS / ROUND_MS;
+    clocks.round(said_at);
+    let reports = ledger.take_storage_reports();
+    let [started] = reports.as_slice() else {
+        panic!("one start: {reports:?}");
+    };
+    let first = integer(&started.outcome, "actual_bytes").expect("the log's length");
+    let first_mib = first.div_ceil(MIB);
+
+    // Half as long again is not said; more than twice as long is, once, with its length.
+    root.ballast(first_mib / 2);
+    clocks.round(said_at + 1);
+    assert!(
+        ledger.take_storage_reports().is_empty(),
+        "not twice as long yet"
+    );
+    root.ballast(first_mib);
+    clocks.round(said_at + 3);
+    let reports = ledger.take_storage_reports();
+    let [again] = reports.as_slice() else {
+        panic!("said once more: {reports:?}");
+    };
+    assert!(
+        again.outcome.is(LedgerCode::LedgerWalOverLimit),
+        "{again:?}"
+    );
+    assert_eq!(again.outcome.value("segment_edge"), None, "{again:?}");
+    assert!(
+        integer(&again.outcome, "actual_bytes").is_some_and(|bytes| bytes >= 2 * first),
+        "{again:?}"
+    );
+    assert_eq!(
+        integer(&again.outcome, "elapsed_ms"),
+        Some(OVER_LIMIT_MS + 2 * ROUND_MS),
+        "over its limit since the same round: {again:?}"
+    );
+
+    snapshot.release();
+    clocks.round(said_at + 6);
+    let reports = ledger.take_storage_reports();
+    let [ended] = reports.as_slice() else {
+        panic!("one end: {reports:?}");
+    };
+    assert!(
+        ended.outcome.is(LedgerCode::LedgerWalOverLimit),
+        "{ended:?}"
+    );
+    let edges = recorded(&ledger, LedgerCode::LedgerWalOverLimit);
+    assert_eq!(
+        edges.iter().map(|(edge, _)| *edge).collect::<Vec<_>>(),
+        [
+            Some(LedgerSegmentEdge::Started),
+            None,
+            Some(LedgerSegmentEdge::Ended)
+        ],
+        "{edges:?}"
+    );
+    assert!(ledger.scrub_finding().is_none(), "nothing latched");
     ledger.close().expect("close the writer");
 }

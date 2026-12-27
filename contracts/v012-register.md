@@ -58090,8 +58090,8 @@ connection to close copies the rest.
 `actingd-config` rises to 69. No other interface, no ledger revision, schema or index changes; three
 outcome codes and one location are new.
 
-**Tests.** `crates/ledger/src/global/tests/gate_wal_1227.rs` (t1 to t7, on real roots; the gate map's
-row says what each shows), `crates/runtime-host/src/tests/gate_wal_1227.rs` (h1) and
+**Tests.** `crates/ledger/src/global/tests/gate_wal_1227.rs` (t1 to t13, on real roots; the gate map's
+row says what each shows), `crates/runtime-host/src/tests/gate_wal_1227.rs` (h1, h2) and
 `crates/runtime-config/src/ledger_observer_tests.rs` (c1). `ln9_c` keeps its name; the pass it runs
 no longer includes the whole-file check.
 
@@ -58102,8 +58102,8 @@ no longer includes the whole-file check.
 - The check still reads the whole file through the system's file cache while it runs.
 - While a long copy runs, its writes and syncs share the disk with the commits' own syncs. Not
   measured on production.
-- A start after an unclean end still copies what the last process left in the log with one of the
-  open's own commits, before the background copy begins; nothing waits for that commit.
+- A start after an unclean end still reads the whole log once or twice to index it (SQLite's
+  recovery); the background copy, which begins before the open's first commit, copies it.
 - The log's file keeps its largest length until the Runtime closes.
 
 **At deploy.** Nothing to configure. After the first day the longest commit of `perf.summary`

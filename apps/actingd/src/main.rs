@@ -303,7 +303,9 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// Since 0.12.193: what a storage thread of the ledger said is its daemon lines, with the
     /// lengths, limits and causes in the developer line: `INFO actingd:
     /// ledger_whole_file_check_stopped wal_bytes=…`, `ERROR actingd: ledger_wal_checkpoint_failed
-    /// segment_edge=…`, `ERROR actingd: ledger_wal_over_limit segment_edge=…`.
+    /// segment_edge=…`, `ERROR actingd: ledger_wal_over_limit segment_edge=…` (without the edge
+    /// each time the log doubled meanwhile), and at the close `ERROR actingd: ledger_close_timeout
+    /// timeout_ms=… stage=ledger_wal_checkpoint`.
     fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&daemon_lines(outcome, Some(developer)));
     }

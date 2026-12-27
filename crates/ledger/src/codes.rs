@@ -112,7 +112,9 @@ actingcommand_contract::outcome_codes! {
         /// Error (#411 A51 R4). The close waited `ledger_observer.close_timeout_ms`
         /// (`timeout_ms`) for the writer to answer its shutdown and end, and the writer was still
         /// busy (`stage`, the operation of its command in progress, for `elapsed_ms`); the
-        /// writer is left behind so the process can end. A restart clears it.
+        /// writer is left behind so the process can end. A restart clears it. Since 0.12.193 also
+        /// the background copy of the write-ahead log (`stage` `ledger_wal_checkpoint`) that did
+        /// not end within the same bound: it is left behind, and the close does not fail.
         LedgerCloseTimeout => "ledger_close_timeout": error / none,
         LedgerDatabaseRootMismatch => "ledger_database_root_mismatch": error / none,
         LedgerDumpFailed => "ledger_dump_failed": fatal / none,
@@ -172,7 +174,8 @@ actingcommand_contract::outcome_codes! {
         LedgerWalCheckpointFailed => "ledger_wal_checkpoint_failed": error / none,
         /// Error. The write-ahead log stayed longer than `ledger_observer.wal_limit_bytes` for
         /// `ledger_observer.wal_over_limit_ms` although it is copied in the background
-        /// (`started`), or no longer is (`ended`).
+        /// (`started`), is twice as long as when that was last said (no `segment_edge`), or no
+        /// longer is over it (`ended`).
         LedgerWalOverLimit => "ledger_wal_over_limit": error / none,
         /// Info. The scrub's whole-file check gave its read snapshot back because the write-ahead
         /// log was longer than `ledger_observer.wal_limit_bytes`; it found nothing, and it starts

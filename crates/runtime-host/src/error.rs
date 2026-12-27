@@ -1358,8 +1358,9 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// said, when the host first sees it, with its developer text: a whole-file check that gave its
     /// read snapshot back (`ledger_whole_file_check_stopped`, info), and the start or the end of a
     /// stretch in which the write-ahead log is not copied back (`ledger_wal_checkpoint_failed`) or
-    /// stays over its limit (`ledger_wal_over_limit`), both errors. Nothing is latched and the
-    /// Runtime keeps running.
+    /// stays over its limit (`ledger_wal_over_limit`, again each time it doubled), both errors. At
+    /// the close, a copy of the log it left behind (`ledger_close_timeout`, error). Nothing is
+    /// latched and the Runtime keeps running.
     fn ledger_storage(&self, _outcome: &Outcome, _developer: &str) {}
 
     /// The console's live view, S2 (the coordinator's rulings of 12-20 on S2, item 3): at each

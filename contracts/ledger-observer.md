@@ -1403,7 +1403,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `request_index_records` | 4 096 | integer | ring size of `request` rows (X3) | AO-2 (rows), AO-6 (read), v0.12.0 |
 | `status_gap_window_ms` | 86 400 000 | ms | window of "recent gaps" in status | AO-8, 0.12.x |
 | `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`; below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
-| `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end; then `ledger_close_timeout` (#411 A51) | A51, 0.12.9 |
+| `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end, and since 0.12.193 for the end of the log's background copy; then `ledger_close_timeout` (#411 A51) | A51, 0.12.9 |
 | `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
 | `history_page_rows` | 256 | integer | rows of one page of a history read: the writer reads its history from SQLite a page at a time, and the Runtime's paged reads take as many events per page (at most a query page's 1 024); `1..=4096` (#422 LN-5) | LN-5, 0.12.13 |
@@ -1416,7 +1416,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `history_scan_rows` | 65 536 | integer | sequences one history statement of a view page (its selection and its runs' recovery context) spans at most, so a page its budget stops has always gone on; `1024..=1048576` (#422 LN-WS) | LN-WS, 0.12.15 |
 | `frame_query_steps_per_second` | 500 000 | integer | SQLite virtual-machine steps a second the frame cleaner's statements take: a statement starts no earlier than the one before plus its steps at this rate; `1000..=100000000`, settable, read after each statement (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
 | `frame_query_chunk_frames` | 256 | integer | frames of one statement L or K of the frame cleaner; `1..=4096`, read at start (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
-| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks, and from the writer's open to the first; a due check runs at the end of a pass; `3600000..=2592000000` | WAL-1227, 0.12.193 |
+| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks, and from the writer's open to the first; a due check runs at the end of a pass, and one on a busy Runtime does not end (0.12.193 below); `3600000..=2592000000` | WAL-1227, 0.12.193 |
 | `wal_checkpoint_interval_ms` | 1 000 | ms | the time from one background copy of the write-ahead log into the database file to the next; no commit copies it; `100..=60000` | WAL-1227, 0.12.193 |
 | `wal_limit_bytes` | 1 GiB | integer | the length of the write-ahead log above which the whole-file check gives its read snapshot back, and which `wal_over_limit_ms` watches; `16777216..=17179869184` | WAL-1227, 0.12.193 |
 | `wal_over_limit_ms` | 300 000 | ms | how long the log may stay longer than `wal_limit_bytes` before `ledger_wal_over_limit`; `1000..=86400000` | WAL-1227, 0.12.193 |
@@ -1577,14 +1577,30 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     log's length, left out when it could not be read) goes to the daemon's log, and the check starts
     anew at the end of the next pass. A file that does not check is `state_database_corrupt` and
     stops the Runtime, as before. The rows are read and checked as before.
+  - **A busy Runtime does not finish that check**, whatever the interval says. On the ledger of
+    2026-12-27 a pass takes more than nine hours, so the first check is due only after some 29 hours
+    without a restart; it needs about 41 minutes, and at that day's rate of writing the log passes
+    1 GiB in under three. Each attempt then ends in `ledger_whole_file_check_stopped`, and nothing
+    says how long no check has ended. The scrub's own reads still find damage in the records; what
+    only this check reads (the structure of the tables and indexes, the State store's tables) is
+    checked by `ledger-maintenance verify --full` on a stopped Runtime, and by nothing else, until
+    the check's schedule and limit are reworked.
   - **The log is copied in the background.** The Runtime's writer has a thread and a read-write
-    connection of its own for it (`wal_checkpoint.rs`). At the writer's open the commits on the
-    shared connection, the ledger's and the State store's, stop copying
-    (`RuntimeDatabase::set_commit_checkpoint`), and every `wal_checkpoint_interval_ms` the thread
-    runs SQLite's passive checkpoint, which waits for no reader and no writer and makes neither
-    wait. A round repeats it until nothing was added since the copy before, at most eight times, so
-    that the next commit starts the log again from its beginning. A log a reader holds is copied up
-    to that reader's snapshot, and the rest in the first round after it, however long that takes.
+    connection of its own for it (`wal_checkpoint.rs`). Before the writer's store opens, and so
+    before the open's first commit, the commits on the shared connection, the ledger's and the State
+    store's, stop copying (`RuntimeDatabase::set_commit_checkpoint`), and every
+    `wal_checkpoint_interval_ms` the thread runs SQLite's passive checkpoint, which waits for no
+    reader and no writer and makes neither wait. A round repeats it until nothing was added since
+    the copy before, at most eight times, so that the next commit starts the log again from its
+    beginning. A log a reader holds is copied up to that reader's snapshot, and the rest in the
+    first round after it, however long that takes.
+  - **A start over a log that was left** (the process before it did not close). SQLite recovers the
+    log when the first connection reads the database: it reads the whole log once to index it, copies
+    none of it, and counts all of it as waiting. That is one sequential read of the log's file (by
+    estimate a second or two for each GiB; not measured), once for the format check and once for the
+    start's own open; both come before the ledger's open and its `open_timeout_ms`, inside the
+    watchdog's `watchdog.start_window_ms`. The copy itself is the first round's, beside the start: no
+    commit of the start makes it.
   - **What a commit guarantees does not change.** It returns once its pages are in the log, synced
     by its durability class (§8.1); the copy was never part of that. The background copy syncs the
     log before it copies and the database file after it, as a commit's own copy did.
@@ -1593,14 +1609,20 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     copy that goes through ends it (`ended`, `elapsed_ms`); each round tries again, on a new
     connection. A log longer than `wal_limit_bytes` for `wal_over_limit_ms`, unless it is copied
     whole and no commit touches it, starts a stretch of `ledger_wal_over_limit` (error;
-    `limit_bytes`, `actual_bytes`, `elapsed_ms`), which ends when it no longer is. Each edge is a
-    record `ledger.health_observed` (§14.1) and a line of the daemon's log
+    `limit_bytes`, `actual_bytes`, `elapsed_ms`), which ends when it no longer is. In between it is
+    said again, without `segment_edge`, each time the log is at least twice as long as when it was
+    last said. Each is a record `ledger.health_observed` (§14.1) and a line of the daemon's log
     (`GlobalLedger::take_storage_reports`); nothing is latched. A thread that does not start leaves
     the commits copying as SQLite does by default, and one that ends in a panic gives the copying
     back to them; both are said as `ledger_wal_checkpoint_failed`.
   - **The close.** The thread ends after the writer, so the close's own commits copy nothing; it is
     interrupted at its next page, and the shared connection copies at its commits again. The last
-    connection to close copies what is left and removes the log, as before.
+    connection to close copies what is left and removes the log, as before. The interrupt does not
+    end a read, a write or a sync the disk does not answer, so the close waits for the thread at most
+    what is left of `close_timeout_ms`; then it leaves the thread behind, says so with one line of
+    the daemon's log (`ledger_close_timeout`, its `stage` `ledger_wal_checkpoint`) and goes on. That
+    fails no close: every record is in the log, which stays for the next start to copy. An open that
+    fails ends the thread within the same bound.
   - The log's file is not cut back while the Runtime runs: it is written again from its beginning,
     and its length on disk is its largest use so far. An offline writer, and a writer without a
     scrub, copy at their commits as before.
@@ -1798,7 +1820,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_tagged_entries_dropped` | info | no | `count` | AO-6 |
 | `ledger_tag_index_mismatch` | fatal | yes | `fact_key`; `event_id`, `expected_sha256`, `actual_sha256` | AO-6 |
 | `ledger_wal_checkpoint_failed` | error | no | `segment_edge`; `elapsed_ms`, the cause linked | 0.12.193 (§15) |
-| `ledger_wal_over_limit` | error | yes | `segment_edge`, `limit_bytes`, `elapsed_ms`; `actual_bytes` | 0.12.193 (§15) |
+| `ledger_wal_over_limit` | error | yes | `limit_bytes`, `elapsed_ms`; `segment_edge`, `actual_bytes` | 0.12.193 (§15) |
 | `ledger_whole_file_check_stopped` | info (daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes` | 0.12.193 (§15) |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's

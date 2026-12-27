@@ -8,6 +8,21 @@ use crate::project_interface::{
 };
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 
+/// Since 0.12.193 (`contracts/ledger-observer.md` §15): closes the Runtime's ledger and hands what
+/// the background copy of its write-ahead log said last to the daemon's log, a copy the close left
+/// behind included (`ledger_close_timeout`, its `stage` `ledger_wal_checkpoint`), which fails no
+/// close.
+pub(super) fn close_ledger(
+    ledger: GlobalLedger,
+    fatal: &FatalState,
+) -> Result<(), actingcommand_ledger::GlobalLedgerError> {
+    let (closed, said) = ledger.close_reporting();
+    for report in &said {
+        fatal.report_ledger_storage(report);
+    }
+    closed
+}
+
 impl HostShared {
     /// #422 QR-1: a ledger whose reader pool could not open reads its view pages on the writer
     /// thread, as before the pool. That is safe but not what the Runtime is built for, so it is

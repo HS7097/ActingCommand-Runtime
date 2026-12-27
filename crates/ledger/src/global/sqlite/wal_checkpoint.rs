@@ -8,9 +8,12 @@
 //! that waited, and on 2026-12-27 one such commit took 21 s with the appends behind it waiting. The
 //! Runtime's writer therefore copies the log on a thread and a connection of its own:
 //!
-//! - **The take-over.** Once its connection is open, commits on the shared connection copy nothing
-//!   any more (`CommitCheckpoint::Never`). A copy that cannot start leaves the commits copying as
-//!   they did, and says so. A thread that ends in a panic hands the copying back to the commits.
+//! - **The take-over** comes before the writer's store opens, so before the open's first commit.
+//!   Once the thread's connection is open, commits on the shared connection copy nothing any more
+//!   (`CommitCheckpoint::Never`). What a process that did not close left in the log is therefore
+//!   copied beside the start, by the first round. A copy that cannot start leaves the commits
+//!   copying as they did, and says so. A thread that ends in a panic hands the copying back to the
+//!   commits.
 //! - **A round**, every `ledger_observer.wal_checkpoint_interval_ms`: SQLite's passive checkpoint,
 //!   which waits for no reader and no writer and makes neither wait, so a commit takes as long
 //!   beside it as without it. A round copies again until nothing was added since the copy before,
@@ -18,13 +21,17 @@
 //!   the next commit, one that is not grows on.
 //! - **What it says.** A copy that fails is `ledger_wal_checkpoint_failed`, from the first failed
 //!   round to the first that goes through; a log longer than `ledger_observer.wal_limit_bytes` for
-//!   `ledger_observer.wal_over_limit_ms` is `ledger_wal_over_limit`, until it no longer is. Each
-//!   edge is one record `ledger.health_observed` and one report for actingd
-//!   ([`LedgerStorageReport`]); the Runtime goes on.
+//!   `ledger_observer.wal_over_limit_ms` is `ledger_wal_over_limit`, said again each time the log
+//!   is twice as long as when it was last said, until it no longer is over its limit. Each is one
+//!   record `ledger.health_observed` and one report for actingd ([`LedgerStorageReport`]); the
+//!   Runtime goes on.
 //! - **The log's length** after each round is what the scrub's whole-file check watches
 //!   ([`WalShared::over_limit`]).
 //! - **The close** ends the thread after the writer and gives the shared connection its level back;
-//!   the last connection to close copies what is left and removes the log, as before.
+//!   the last connection to close copies what is left and removes the log, as before. A thread that
+//!   does not end within the close bound (`ledger_observer.close_timeout_ms`) is left behind, and
+//!   said (`ledger_close_timeout`): the interrupt ends a copy between two pages, not a read, a write
+//!   or a sync its disk does not answer. The log then stays for the next open.
 //!
 //! What a commit guarantees is unchanged: it returns once its pages are in the log, synced at its
 //! level.
@@ -32,7 +39,7 @@
 use super::scrub::{LedgerScrubClock, LedgerScrubStop, process_clock};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::capture::CaptureQueue;
-use crate::global::{GlobalLedgerError, GlobalLedgerResult};
+use crate::global::{CloseBound, GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::LedgerSegmentEdge;
 use actingcommand_contract::outcome::{Location, Outcome};
 use actingcommand_runtime_database::{
@@ -41,9 +48,11 @@ use actingcommand_runtime_database::{
 };
 use rusqlite::InterruptHandle;
 use std::fmt;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 /// The copies of one round at most: each one takes what was committed during the one before, and a
 /// writer that always commits during it leaves the rest to the next round.
@@ -126,6 +135,8 @@ pub(in crate::global) struct WalShared {
     database: Arc<RuntimeDatabase>,
     policy: LedgerWalPolicy,
     stop: LedgerScrubStop,
+    /// The same kind of latch, raised by the thread as the last thing it does.
+    ended: LedgerScrubStop,
     /// The log's length after the latest round, or [`UNMEASURED`].
     bytes: AtomicU64,
     /// The interrupt of the thread's connection while a round copies.
@@ -146,6 +157,7 @@ impl WalShared {
             database,
             policy,
             stop: LedgerScrubStop::new(),
+            ended: LedgerScrubStop::new(),
             bytes: AtomicU64::new(UNMEASURED),
             interrupt: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
@@ -173,16 +185,20 @@ impl WalShared {
             .set_commit_checkpoint(&connection, checkpoint, operation())
     }
 
-    /// One edge of a stretch: a record of the ledger and a report for actingd.
+    /// One edge of a stretch, or without an edge that it goes on: a record of the ledger and a
+    /// report for actingd.
     fn say(
         &self,
         queue: &CaptureQueue,
         outcome: Outcome,
-        edge: LedgerSegmentEdge,
+        edge: Option<LedgerSegmentEdge>,
         developer: String,
     ) {
-        let outcome = outcome.operation(operation()).segment_edge(edge);
-        queue.capture_segment_edge(outcome.clone(), edge);
+        let mut outcome = outcome.operation(operation());
+        if let Some(edge) = edge {
+            outcome = outcome.segment_edge(edge);
+        }
+        queue.capture_stretch(outcome.clone(), edge);
         lock(&self.reports).push(LedgerStorageReport { outcome, developer });
     }
 
@@ -191,7 +207,7 @@ impl WalShared {
         self.say(
             queue,
             Outcome::new(LedgerCode::LedgerWalCheckpointFailed).caused_by(cause),
-            LedgerSegmentEdge::Started,
+            Some(LedgerSegmentEdge::Started),
             developer,
         );
     }
@@ -239,11 +255,14 @@ impl WalCheckpointThread {
         std::mem::take(&mut lock(&self.shared.reports))
     }
 
-    /// The close, after the writer: raises the stop, ends the wait, interrupts a copy in progress
-    /// at its next page and joins the thread (a panic of it was its report already). Then the
-    /// shared connection copies at its commits again, for whoever still uses it. A writer the close
-    /// left behind still holds that connection, and the process ends: it is not waited for.
-    pub(in crate::global) fn finish(self) {
+    /// The close, after the writer, and the end of an open that failed: raises the stop, ends the
+    /// wait, interrupts a copy in progress at its next page and joins the thread (a panic of it was
+    /// its report already), within `bound`. A thread that has not ended then is left behind with
+    /// its connection: it copies nothing more once it sees the stop, and what the log holds the
+    /// next open copies. Then the shared connection copies at its commits again, for whoever still
+    /// uses it. A writer the close left behind still holds that connection, and the process ends:
+    /// it is not waited for. Returns the reports nobody took, a thread left behind the last.
+    pub(in crate::global) fn finish(self, bound: &CloseBound) -> Vec<LedgerStorageReport> {
         let shared = &self.shared;
         shared.stop.raise();
         shared.policy.clock.wake();
@@ -251,7 +270,12 @@ impl WalCheckpointThread {
             interrupt.interrupt();
         }
         if let Some(thread) = self.thread {
-            let _panicked = thread.join();
+            match bound.wait(|wait| shared.ended.wait_timeout(wait).then_some(())) {
+                Ok(()) => {
+                    let _panicked = thread.join();
+                }
+                Err(spent) => lock(&shared.reports).push(left_behind(spent.timeout)),
+            }
         }
         if let Ok(connection) = shared.database.try_connection(operation()) {
             let _unchanged = shared.database.set_commit_checkpoint(
@@ -260,6 +284,20 @@ impl WalCheckpointThread {
                 operation(),
             );
         }
+        std::mem::take(&mut lock(&shared.reports))
+    }
+}
+
+/// The report of a thread that did not end within the close bound: `ledger_close_timeout`, its
+/// stage this copy.
+fn left_behind(timeout: Duration) -> LedgerStorageReport {
+    let stage = operation();
+    LedgerStorageReport {
+        outcome: Outcome::new(LedgerCode::LedgerCloseTimeout)
+            .operation(stage)
+            .timeout_ms(timeout)
+            .stage(stage),
+        developer: format!("timeout_ms={} stage={stage}", timeout.as_millis()),
     }
 }
 
@@ -281,9 +319,12 @@ fn take_over(
             (cause, format!("{developer}; {}", restored_text(&restored)))
         })?;
     let (thread_shared, thread_queue) = (Arc::clone(shared), Arc::clone(queue));
-    thread::Builder::new()
-        .name("actingcommand-ledger-wal".to_owned())
-        .spawn(move || run(&thread_shared, &thread_queue, checkpointer))
+    spawn_fault(shared.database.root())
+        .and_then(|()| {
+            thread::Builder::new()
+                .name("actingcommand-ledger-wal".to_owned())
+                .spawn(move || run(&thread_shared, &thread_queue, checkpointer))
+        })
         .map_err(|error| {
             let restored = shared.commits_copy(CommitCheckpoint::Automatic);
             (
@@ -301,6 +342,54 @@ fn restored_text(restored: &RuntimeDatabaseResult<()>) -> String {
     match restored {
         Ok(()) => "restore=ok".to_owned(),
         Err(error) => format!("restore={error}"),
+    }
+}
+
+#[cfg(not(test))]
+fn spawn_fault(_root: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Tests: whether the operating system refuses the thread of the writer of `root`.
+#[cfg(test)]
+fn spawn_fault(root: &Path) -> std::io::Result<()> {
+    if lock(threadless_roots())
+        .iter()
+        .any(|refused| refused == root)
+    {
+        return Err(std::io::Error::other("ledger-wal-fixture"));
+    }
+    Ok(())
+}
+
+/// Tests: the roots whose writers get no thread for the copy.
+#[cfg(test)]
+fn threadless_roots() -> &'static Mutex<Vec<std::path::PathBuf>> {
+    static ROOTS: std::sync::OnceLock<Mutex<Vec<std::path::PathBuf>>> = std::sync::OnceLock::new();
+    ROOTS.get_or_init(Default::default)
+}
+
+/// Tests: while armed for a state root, the operating system refuses the background copy's thread
+/// of a writer opened there.
+#[cfg(test)]
+pub(in crate::global) struct LedgerWalSpawnFaultGate {
+    root: std::path::PathBuf,
+}
+
+#[cfg(test)]
+impl LedgerWalSpawnFaultGate {
+    /// Arms the gate for `state_root`, an existing directory.
+    pub(in crate::global) fn arm(state_root: &Path) -> std::io::Result<Self> {
+        let root = state_root.canonicalize()?;
+        lock(threadless_roots()).push(root.clone());
+        Ok(Self { root })
+    }
+}
+
+#[cfg(test)]
+impl Drop for LedgerWalSpawnFaultGate {
+    fn drop(&mut self) {
+        lock(threadless_roots()).retain(|refused| *refused != self.root);
     }
 }
 
@@ -327,6 +416,7 @@ impl Drop for CheckpointEnd<'_> {
             );
         }
         self.shared.policy.clock.ended();
+        self.shared.ended.raise();
     }
 }
 
@@ -403,7 +493,8 @@ struct LogWatch {
     /// The log's frames after the round before.
     frames: Option<u64>,
     over_since: Option<u64>,
-    over_said: bool,
+    /// The log's length when it was last said to be over its limit; `None`: not said.
+    said_bytes: Option<u64>,
 }
 
 impl LogWatch {
@@ -435,8 +526,11 @@ impl LogWatch {
                 false
             }
         };
-        let over = !settled && bytes.is_some_and(|bytes| bytes > shared.policy.limit_bytes);
-        self.watch_length(shared, queue, (over, bytes), now_ms);
+        // A length that cannot be read neither starts a stretch nor ends one.
+        if let Some(bytes) = bytes {
+            let over = !settled && bytes > shared.policy.limit_bytes;
+            self.watch_length(shared, queue, (over, bytes), now_ms);
+        }
     }
 
     /// The first failed round starts the stretch, the first copy that goes through ends it.
@@ -459,7 +553,7 @@ impl LogWatch {
                 shared.say(
                     queue,
                     Outcome::new(LedgerCode::LedgerWalCheckpointFailed).elapsed_ms(elapsed_ms),
-                    LedgerSegmentEdge::Ended,
+                    Some(LedgerSegmentEdge::Ended),
                     format!("segment_edge=ended elapsed_ms={elapsed_ms}"),
                 );
             }
@@ -468,45 +562,49 @@ impl LogWatch {
     }
 
     /// The stretch starts once the log has been over its limit for the policy's time and ends at
-    /// the first round it is not.
+    /// the first round it is not. While it lasts it is said again, without an edge, each time the
+    /// log is at least twice as long as when it was last said: a log that goes on growing stays
+    /// visible, in as many records as it doubles.
     fn watch_length(
         &mut self,
         shared: &WalShared,
         queue: &CaptureQueue,
-        (over, bytes): (bool, Option<u64>),
+        (over, bytes): (bool, u64),
         now_ms: u64,
     ) {
-        let (edge, elapsed_ms, word) = if over {
+        let (edge, since) = if over {
             let since = *self.over_since.get_or_insert(now_ms);
-            let elapsed_ms = now_ms.saturating_sub(since);
-            if self.over_said || elapsed_ms < shared.policy.over_limit_ms {
-                return;
-            }
-            self.over_said = true;
-            (LedgerSegmentEdge::Started, elapsed_ms, "started")
+            let edge = match self.said_bytes {
+                None if now_ms.saturating_sub(since) >= shared.policy.over_limit_ms => {
+                    Some(LedgerSegmentEdge::Started)
+                }
+                Some(said) if bytes >= said.saturating_mul(2) => None,
+                _ => return,
+            };
+            self.said_bytes = Some(bytes);
+            (edge, since)
         } else {
-            let since = self.over_since.take();
-            if !std::mem::take(&mut self.over_said) {
+            let since = self.over_since.take().unwrap_or(now_ms);
+            if self.said_bytes.take().is_none() {
                 return;
             }
-            let elapsed_ms = now_ms.saturating_sub(since.unwrap_or(now_ms));
-            (LedgerSegmentEdge::Ended, elapsed_ms, "ended")
+            (Some(LedgerSegmentEdge::Ended), since)
+        };
+        let elapsed_ms = now_ms.saturating_sub(since);
+        let word = match edge {
+            Some(LedgerSegmentEdge::Started) => "segment_edge=started ",
+            Some(LedgerSegmentEdge::Ended) => "segment_edge=ended ",
+            None => "",
         };
         let limit = shared.policy.limit_bytes;
-        let mut outcome = Outcome::new(LedgerCode::LedgerWalOverLimit)
-            .limit_bytes(limit)
-            .elapsed_ms(elapsed_ms);
-        if let Some(bytes) = bytes {
-            outcome = outcome.actual_bytes(bytes);
-        }
         shared.say(
             queue,
-            outcome,
+            Outcome::new(LedgerCode::LedgerWalOverLimit)
+                .limit_bytes(limit)
+                .elapsed_ms(elapsed_ms)
+                .actual_bytes(bytes),
             edge,
-            format!(
-                "segment_edge={word} wal_bytes={} limit_bytes={limit} elapsed_ms={elapsed_ms}",
-                bytes.map_or_else(|| "unknown".to_owned(), |bytes| bytes.to_string())
-            ),
+            format!("{word}wal_bytes={bytes} limit_bytes={limit} elapsed_ms={elapsed_ms}"),
         );
     }
 }
