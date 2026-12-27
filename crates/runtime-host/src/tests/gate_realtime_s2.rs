@@ -551,7 +551,7 @@ impl Realtime {
 
     /// A raw request frame whose operation is `operation` as JSON, past the request's own check,
     /// as a client of another build could send it.
-    fn send_wire(&self, operation: Value) -> RuntimeReceipt {
+    pub(super) fn send_wire(&self, operation: Value) -> RuntimeReceipt {
         let mut wire =
             serde_json::to_value(Self::request(RuntimeOperation::Health)).expect("request JSON");
         wire["operation"] = operation;
@@ -684,6 +684,7 @@ pub(super) fn normal(alias: &str) -> RealtimeControlAnswer {
         judgement: None,
         resumed: None,
         ran_ms: None,
+        agent_press: None,
     }
 }
 
@@ -1034,7 +1035,7 @@ fn realtime_s2_e_no_hold_another_reason_and_no_deadline_are_each_a_missing_hold(
     held.declare_file(&accepted());
     let actions = [declare(RealtimeMode::Realtime), RealtimeAction::AfterPress];
     // No pause holds A.
-    for action in actions {
+    for action in actions.clone() {
         let refused = held.control(A, HOLD, action);
         assert_refused(&refused, RealtimeCode::HoldMissing.as_str());
         assert_eq!(value(&refused, "alias"), Some(json!(A)));
@@ -1045,7 +1046,7 @@ fn realtime_s2_e_no_hold_another_reason_and_no_deadline_are_each_a_missing_hold(
     // A hold of another reason.
     let due = held.now() + 10 * MINUTE_MS;
     held.hold(A, due);
-    for action in actions {
+    for action in actions.clone() {
         let refused = held.control(A, OTHER, action);
         assert_refused(&refused, RealtimeCode::HoldMissing.as_str());
         assert_eq!(value(&refused, "hold_reason"), Some(json!(OTHER)));

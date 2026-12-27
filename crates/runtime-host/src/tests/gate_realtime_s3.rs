@@ -75,19 +75,19 @@ const CAPTURE_MS: u64 = 100;
 /// A pixel that tells no page.
 const BLANK: [u8; 3] = [0, 0, 0];
 /// The set `field`'s pause tap and resume tap.
-const PAUSE_TAP: InputAction = InputAction::Tap { x: 2, y: 2 };
-const RESUME_TAP: InputAction = InputAction::Tap { x: 10, y: 2 };
+pub(super) const PAUSE_TAP: InputAction = InputAction::Tap { x: 2, y: 2 };
+pub(super) const RESUME_TAP: InputAction = InputAction::Tap { x: 10, y: 2 };
 /// A step's time.
 const STEP_MS: u64 = 1_000;
 
 /// The pause click of the set `field`: the box (0, 0, 4, 4).
-fn pause_box() -> Value {
+pub(super) fn pause_box() -> Value {
     json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4})
 }
 
 /// The set `field` of the package's first pixel, pausing with `pause`, pressing at most
 /// `max_presses` times, its resume's countdown `resume_lead_ms`.
-fn field(pause: Value, max_presses: u64, resume_lead_ms: u64) -> Value {
+pub(super) fn field(pause: Value, max_presses: u64, resume_lead_ms: u64) -> Value {
     json!({
         "id": "field",
         "battle_pages": ["battle_field"],
@@ -103,7 +103,7 @@ fn field(pause: Value, max_presses: u64, resume_lead_ms: u64) -> Value {
 }
 
 /// A `realtime.json` whose entry of A's server names the one-set package with `set`.
-fn one_set(set: Value) -> Value {
+pub(super) fn one_set(set: Value) -> Value {
     declaration(vec![entry(SERVER, REALTIME_PACK, set)])
 }
 
@@ -142,7 +142,7 @@ fn two_sets() -> Value {
 
 /// The harness with `file` as the game root's declaration, A held by a tool's hold and declared
 /// realtime on the harness's screen (`result`: judged at once, nothing pressed).
-fn declared(file: &Value) -> Realtime {
+pub(super) fn declared(file: &Value) -> Realtime {
     let held = Realtime::start();
     held.declare_file(file);
     held.hold(A, held.now() + 10 * MINUTE_MS);
@@ -153,10 +153,10 @@ fn declared(file: &Value) -> Realtime {
 
 /// The pages A's `n`-th capture from now shows after `i` inputs from now; [`PAUSE_ICON`] among
 /// them draws the template target's icon.
-type Screen = fn(usize, usize) -> Vec<&'static str>;
+pub(super) type Screen = fn(usize, usize) -> Vec<&'static str>;
 
 /// A's frames from now on, each capture moving the manual clock [`CAPTURE_MS`] ([`show_timed`]).
-fn show(held: &Realtime, pages: Screen) {
+pub(super) fn show(held: &Realtime, pages: Screen) {
     show_timed(held, CAPTURE_MS, pages);
 }
 
@@ -189,7 +189,7 @@ fn show_timed(held: &Realtime, capture_ms: u64, pages: Screen) {
 }
 
 /// Every input A's device took.
-fn inputs(held: &Realtime) -> Vec<InputAction> {
+pub(super) fn inputs(held: &Realtime) -> Vec<InputAction> {
     held.states[A]
         .input_actions
         .lock()
@@ -198,20 +198,20 @@ fn inputs(held: &Realtime) -> Vec<InputAction> {
 }
 
 /// `action` on A under its hold.
-fn act(held: &Realtime, action: RealtimeAction) -> RuntimeReceipt {
+pub(super) fn act(held: &Realtime, action: RealtimeAction) -> RuntimeReceipt {
     held.control(A, HOLD, action)
 }
 
 /// The judgement of `answer`.
 #[track_caller]
-fn judgement(answer: &RealtimeControlAnswer) -> &RealtimeJudgement {
+pub(super) fn judgement(answer: &RealtimeControlAnswer) -> &RealtimeJudgement {
     answer.judgement.as_deref().expect("a judgement")
 }
 
 /// The answer of a receipt the judgement failed: Failed with `code`, the answer on it, the
 /// request's terminal record written.
 #[track_caller]
-fn fell_short(receipt: &RuntimeReceipt, code: &str) -> RealtimeControlAnswer {
+pub(super) fn fell_short(receipt: &RuntimeReceipt, code: &str) -> RealtimeControlAnswer {
     assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
     assert_eq!(receipt.outcome().code().as_str(), code, "{receipt:?}");
     assert!(receipt.terminal().is_some(), "{receipt:?}");
@@ -224,7 +224,7 @@ fn fell_short(receipt: &RuntimeReceipt, code: &str) -> RealtimeControlAnswer {
 
 /// The device's lease is let go: no claim holds A's device or waits on it.
 #[track_caller]
-fn assert_let_go(held: &Realtime) {
+pub(super) fn assert_let_go(held: &Realtime) {
     let (holder, waiting) = held
         .host
         .instance_claims_for_test(A)
@@ -251,7 +251,7 @@ fn pages(judged: &RealtimeJudgement) -> Vec<Vec<String>> {
 /// A request a capture or an input failed before anything was pressed: not completed, with no
 /// answer, under a code of its own, which it answers.
 #[track_caller]
-fn assert_own_failure(receipt: &RuntimeReceipt) -> String {
+pub(super) fn assert_own_failure(receipt: &RuntimeReceipt) -> String {
     assert_ne!(
         receipt.state(),
         RuntimeReceiptState::Completed,
@@ -272,7 +272,7 @@ fn assert_own_failure(receipt: &RuntimeReceipt) -> String {
 
 /// The capture of A whose number is the one after the `ahead`-th capture from now fails, as a
 /// transient failure of its backend.
-fn fail_capture_ahead(held: &Realtime, ahead: usize) {
+pub(super) fn fail_capture_ahead(held: &Realtime, ahead: usize) {
     let state = &held.states[A];
     state
         .transient_capture_failure
