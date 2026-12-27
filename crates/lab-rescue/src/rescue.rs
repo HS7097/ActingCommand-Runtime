@@ -504,7 +504,9 @@ fn op_status(context: &Context<'_>, handed: &'static Handed, params: &Map<String
 /// START-ROLLBACK fix round 2: of a `config_replace` operation whose return to the file it replaced
 /// stops again (`install_operation_interrupted`, the operation still unfinished), the answer says
 /// where the return stands as the command's own answer did ([`deploy::config_rollback_stopped`]):
-/// `operation_id`, `rollback` with `stopped_at`, the hold kept and `next` naming `op resume`. Any
+/// `operation_id`, `rollback` with `stopped_at`, the hold kept and `next` naming `op resume`. Since
+/// 0.12.195 the finished change of an external runner names the tasks a pause still holds over it as
+/// its own command would have ([`runner_change::resumed_paused_tasks`]). Any
 /// other answer is the installer's, as before.
 fn op_resume(context: &Context<'_>, handed: &'static Handed, params: &Map<String, Value>) -> Exit {
     let words = installer_line(handed, params, &context.root_word());
@@ -522,6 +524,16 @@ fn op_resume(context: &Context<'_>, handed: &'static Handed, params: &Map<String
         )
     {
         answer.members.extend(members);
+    }
+    if answer.outcome.category() <= Category::Info
+        && let Some(operation_id) = text(rescue_reads::handing(handed, params), "op")
+        && let Ok(paths) = context.paths(InstallLocation::Resume)
+        && let Some(paused) =
+            runner_change::resumed_paused_tasks(context.host, &paths, operation_id)
+    {
+        answer
+            .members
+            .insert(runner_change::PAUSED_TASKS.to_owned(), paused);
     }
     line(context, answer)
 }

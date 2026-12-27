@@ -70,6 +70,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::devices;
+use actingcommand_lab_ops::packs::ROOT_CONFIG_FILE;
 use actingcommand_runtime_config::external_runners::MAX_RUNNER_ID_BYTES;
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, RunnerPart, home_in_text,
@@ -1098,8 +1099,8 @@ pub(crate) type OwnConfig<'a> = &'a dyn Fn() -> Result<Option<PathBuf>, Outcome>
 /// the one before kept beside it (`backup`). `own`, the located root's own configuration, is no
 /// candidate: `--config` naming it is refused `unusable`, since that file is changed under the
 /// writer lock and with its Runtime, by the row without the option. So is any file while `own`
-/// cannot be told, its failure the cause, and so is a file beside a Runtime that runs
-/// ([`refuse_beside_runtime`]).
+/// cannot be told, its failure the cause, and so is the configuration a Runtime of another root runs
+/// on ([`refuse_in_use`]).
 pub(crate) fn against_candidate(
     host: &dyn Host,
     own: OwnConfig<'_>,
@@ -1119,7 +1120,7 @@ pub(crate) fn against_candidate(
                 .path(file)
                 .caused_by(cause)
         })?;
-        refuse_beside_runtime(command, file, &live)?;
+        refuse_in_use(command, file, &live)?;
         let mut composed = compose(&asked, file, &live)?;
         if !asked.plan {
             asked.expects(&composed)?;
@@ -1154,23 +1155,21 @@ pub(crate) fn against_candidate(
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
 }
 
-/// Refuses the candidate `file`, whose bytes are `live`, beside a Runtime that runs: the file is in the
-/// folder of an install root, the program's own or another ([`in_a_root`]), and the owner lock of the
-/// state root it names is held (`owner_lock_held` with that state root). It may be the configuration
-/// that Runtime uses, and a change here takes no writer lock, journals nothing and tells the Runtime
+/// Refuses the candidate `file`, whose bytes are `live`, while a Runtime runs on it, or may: the file is
+/// the one an install root's Runtime uses, or in a root that does not say which it is
+/// ([`may_be_in_use`]), and the owner lock of the
+/// state root it names is held (`owner_lock_held` with that state root). A change here takes no writer
+/// lock, journals nothing and tells the Runtime
 /// nothing. An owner journal that cannot be read is `processes_unreadable`. A file that does not read,
-/// or names no state root, is left to [`compose`].
-fn refuse_beside_runtime(
-    command: InstallLocation,
-    file: &Path,
-    live: &[u8],
-) -> Result<(), Outcome> {
+/// or names no state root, is left to [`compose`]. Since 0.12.195 a copy beside the file in use is a
+/// candidate as any other, whatever runs.
+fn refuse_in_use(command: InstallLocation, file: &Path, live: &[u8]) -> Result<(), Outcome> {
     let document = serde_json::from_slice::<Value>(files::without_bom(live)).unwrap_or(Value::Null);
     let Some(state_root) = document
         .get(super::plan::STATE_ROOT_MEMBER)
         .and_then(Value::as_str)
         .map(Path::new)
-        .filter(|_| in_a_root(file))
+        .filter(|_| may_be_in_use(file))
     else {
         return Ok(());
     };
@@ -1183,16 +1182,25 @@ fn refuse_beside_runtime(
     Ok(())
 }
 
-/// Whether `file` is below the folder of an install root: one that holds the Runtime member's manifest
-/// or an install selection.
-fn in_a_root(file: &Path) -> bool {
+/// Whether `file` is what the Runtime of an install root it is below uses, or may be. A single-location
+/// root (it holds the Runtime member's manifest) uses its `actingd.config.json`, so another file in it
+/// is a copy; with none there, the file in use was given another name, which may be this one's. A root
+/// with an install selection keeps a configuration for each generation, and which of them its Runtime
+/// was started on is not asked here: any file in it may be.
+fn may_be_in_use(file: &Path) -> bool {
     let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     file.ancestors().skip(1).any(|folder| {
-        folder
+        if folder.join(INSTALL_SELECTION_PATH).is_file() {
+            return true;
+        }
+        let single = folder
             .join(Half::Runtime.dir())
             .join(MANIFEST_FILE)
-            .is_file()
-            || folder.join(INSTALL_SELECTION_PATH).is_file()
+            .is_file();
+        single
+            && std::fs::canonicalize(folder.join(ROOT_CONFIG_FILE))
+                .ok()
+                .is_none_or(|used| used == file)
     })
 }
 
