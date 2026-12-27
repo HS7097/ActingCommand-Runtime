@@ -68,7 +68,8 @@
 //! #522 C2b adds `display_layout.calibration.generation` and the word `calibrated`: a rule whose
 //! factor the Runtime finds on the display, checked with the instance. Workflow #522 BOOK-B4a-3
 //! adds `scheduling.resource_book.enabled`, in the entry's `scheduling` member, default the
-//! `scheduling` section's key of the same name, settable. Workflow #526 standby adds
+//! `scheduling` section's key of the same name, settable; Workflow #522 BOOK-B4b-4b adds
+//! `scheduling.resource_book.spending` beside it, the same way. Workflow #526 standby adds
 //! `idle.standby_package`, in the entry's `idle` member: the instance's standby package, no default
 //! (absent is the game's return-home package), settable, its form checked with the instance; an
 //! instruction names only a package the host judged fit (`EffectiveConfig::apply`, the check
@@ -88,7 +89,7 @@ use crate::scheduling::{
     EXPECTED_RUNTIME_MARGIN_RANGE, EXPECTED_RUNTIME_RUNS, EXPECTED_RUNTIME_RUNS_RANGE,
     INSTANCE_BLACKOUT, INSTANCE_POOL_LINES, NO_PROGRESS_ENABLED, RANDOM_DELAY_ENABLED,
     RANDOM_DELAY_MAX_MS, RANDOM_DELAY_MIN_MS, REMEDY_CHOICES, RESOURCE_BOOK_ENABLED,
-    TASK_HELD_AFTER_MS, TASK_HELD_AFTER_RANGE, TASK_HELD_ENABLED,
+    RESOURCE_BOOK_SPENDING, TASK_HELD_AFTER_MS, TASK_HELD_AFTER_RANGE, TASK_HELD_ENABLED,
 };
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, NotSettable, Settable, ValueType,
@@ -334,6 +335,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         settable: Settable::Yes,
         reader: "BOOK-B4a-3",
         since: "0.12.190",
+    },
+    // Workflow #522 BOOK-B4b-4b (`actingd-config` revision 77): the instance's own switch of the rows
+    // of its book that stand for the runs before them; the section's value in effect is its default.
+    KeyRow {
+        name: KeyName::PerInstance(RESOURCE_BOOK_SPENDING),
+        file_path: FilePath::InstanceMember,
+        value_type: ValueType::Boolean,
+        range: KeyRange::Any,
+        default: DefaultSource::Section(RESOURCE_BOOK_SPENDING),
+        settable: Settable::Yes,
+        reader: "BOOK-B4b-4b",
+        since: "0.12.198",
     },
     // STILL-1 (register §1.249): the instance's own still limit; the section's value in effect is
     // its default.

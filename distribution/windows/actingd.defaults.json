@@ -410,7 +410,8 @@
       "enabled": true
     },
     "resource_book": {
-      "enabled": false
+      "enabled": false,
+      "spending": false
     },
     "task_held": {
       "enabled": true,

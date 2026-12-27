@@ -1162,6 +1162,10 @@ struct SeenDispatch {
     admission: Option<PolicyAdmissionRecord>,
     execution: Option<PolicyExecutionEventData>,
     completed_run: Option<CompletedPolicyRunIdentity>,
+    /// Workflow #522 BOOK-B4b-4b: once completed, the run it was, as its completion event is linked:
+    /// of every task, those included whose outcomes no rule names (`completed_run` is `None` there).
+    /// `None` for a completion linked to no run.
+    run_id: Option<RunId>,
     intent_sequence: u64,
     admitted_sequence: Option<u64>,
     rejected_sequence: Option<u64>,
@@ -3417,6 +3421,7 @@ pub(crate) fn largest_journal_for_synthetic_dispatches_for_test(dispatches: u64)
             data,
             admission: None,
             completed_run: None,
+            run_id: None,
             intent_sequence,
             admitted_sequence: Some(intent_sequence + 1),
             rejected_sequence: None,
@@ -3477,6 +3482,7 @@ pub(crate) fn journal_keeps_a_late_completion_for_test(
                 admission: None,
                 execution: None,
                 completed_run: None,
+                run_id: None,
                 intent_sequence,
                 admitted_sequence: Some(intent_sequence + 1),
                 rejected_sequence: None,
@@ -3573,6 +3579,7 @@ pub(crate) fn synthetic_handed_runs_for_test(
                 admission: None,
                 execution,
                 completed_run: None,
+                run_id: None,
                 intent_sequence,
                 admitted_sequence: Some(intent_sequence + 1),
                 rejected_sequence: None,
@@ -3687,6 +3694,7 @@ pub(crate) fn pair_projection_for_test(
             data,
             admission: Some(admission),
             completed_run: None,
+            run_id: None,
             intent_sequence,
             admitted_sequence: Some(intent_sequence + 1),
             rejected_sequence: None,
@@ -8068,6 +8076,7 @@ impl PolicyHost {
         };
         self.pinned_dispatches.remove(decision_id);
         dispatch.completed_run = completed_run;
+        dispatch.run_id = completion.links().run_id().copied();
         dispatch.completed_sequence = Some(completion.sequence());
         dispatch.lifecycle = DispatchLifecycle::Completed;
         dispatch.failures = Some(failures);
@@ -8886,6 +8895,7 @@ fn seen_intent_of(
             admission: None,
             execution: None,
             completed_run: None,
+            run_id: None,
             intent_sequence: event.sequence(),
             admitted_sequence: None,
             rejected_sequence: None,
@@ -9261,6 +9271,7 @@ fn apply_dispatch_event(
                     referenced_outcome_keys,
                 )?)
             };
+            dispatch.run_id = event.links().run_id().copied();
             dispatch.failures = Some(failures);
         }
         PolicyPayload::ExecutionRecorded(payload) => {
@@ -10083,7 +10094,11 @@ fn accounting_tasks(catalog: &CompiledCatalog) -> BTreeMap<&str, &str> {
 /// ended (its execution's observation, once completed at or before `through`), or none while it
 /// has not. RR3d ruling 1: a dispatch whose run failed at its entry by `through`
 /// ([`settled_at_entry`]) is passed over, before its pair's latest is chosen and in the sum of
-/// what the runs were told; its pair's previous admitted dispatch then stands.
+/// what the runs were told; its pair's previous admitted dispatch then stands. Workflow #522
+/// BOOK-B4b-4b (`contracts/scheduling/README.md`, "Pool lines", *A run its row covers*): once its run
+/// ended, with which run it was, by the text a resource book's row names a run by, and with when it was
+/// admitted, the time its pair's task snapshot names, so that a row the host marks may cover it. One of
+/// which either is not known is noted without them: no row covers it.
 fn handed_runs_of<'d, 'a>(
     dispatches: impl IntoIterator<Item = &'d SeenDispatch>,
     through: u64,
@@ -10108,12 +10123,20 @@ fn handed_runs_of<'d, 'a>(
             .filter(|sequence| *sequence <= through)
             .and(dispatch.execution.as_ref())
             .map(|execution| execution.observed_at_unix_ms);
-        handed.note_dispatch(
-            task_id,
-            &dispatch.data.instance_id,
-            ended_at_unix_ms,
-            dispatch.data.reasons.iter().map(|reason| &reason.0),
-        );
+        let instance_id = dispatch.data.instance_id.as_str();
+        let reasons = dispatch.data.reasons.iter().map(|reason| &reason.0);
+        let run = ended_at_unix_ms.and(dispatch.run_id.as_ref());
+        match (run, dispatch.admission.as_ref()) {
+            (Some(run_id), Some(admission)) => handed.note_dispatch_at(
+                task_id,
+                instance_id,
+                &crate::failure_identity::identifier_text(run_id),
+                admission.activity.admitted_at_unix_ms,
+                ended_at_unix_ms,
+                reasons,
+            ),
+            _ => handed.note_dispatch(task_id, instance_id, ended_at_unix_ms, reasons),
+        }
     }
     handed
 }

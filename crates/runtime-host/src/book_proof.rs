@@ -26,18 +26,21 @@
 //!   known, and when no run had booked on the row yet.
 //! - **Proved again.** A start knows none (every row in force ends there too). A package whose content
 //!   changed is another content, proved by its own bookings.
-//! - **What else is kept of a row** (Workflow #522 BOOK-B4b-4a, [`RowContents`]), for the slice that
-//!   lets a row stand for the runs before it: which content opened it by reading the key back, which is
+//! - **What else is kept of a row** (Workflow #522 BOOK-B4b-4a, [`RowContents`]), for what lets a row
+//!   stand for the runs before it: which content opened it by reading the key back, which is
 //!   said at the run's end and never read off the row (a run that books and confirmed nothing leaves the
 //!   same one, its base taken before what it did); the run that booked on it last, and whether it
 //!   changed anything; whether a package on it has a select step; and the catalog in force at each of
-//!   those ends, when it was one alone.
+//!   those ends, when it was one alone and no other was put in force while the row stood
+//!   ([`BookProofs::catalog_changed`]).
 //!
-//! Nothing reads it yet: no evaluation, no admission and no view differs by it. A write of the book
+//! **Its one reader** (Workflow #522 BOOK-B4b-4b, since 0.12.198) is `crate::book_covering`, where the
+//! instance's `scheduling.resource_book.spending` is on: an evaluation and an admission of its intents
+//! read it through [`BookProofs::kept`]; no view does. A write of the book
 //! the store refused leaves what it would have booked and matched out of here, and a drift takes back
 //! all the same.
 //!
-//! For that slice, its first reader (Workflow #522 BOOK-RB; the coordinator's rulings of 12-27 on B4b,
+//! For that reader (Workflow #522 BOOK-RB; the coordinator's rulings of 12-27 on B4b,
 //! supplement I): a run that read a key back ("Read back" in `crate::resource_booking`) books no change,
 //! so its content is never proved by its own row and needs no proof there: that row's base is the run's
 //! own real reading, taken after everything it did to the key. A row such a run opened and no other
@@ -88,8 +91,24 @@ pub(crate) struct RowContents {
     /// Workflow #522 BOOK-B4b-4a: a package that booked on it or handed it on has a select step.
     pub(crate) chooses: bool,
     /// Workflow #522 BOOK-B4b-4a: the hash of the catalog in force at the end of every run that booked on
-    /// it or handed it on; `None` when there were several, and when one is not known.
+    /// it or handed it on; `None` when there were several, when one is not known, and (BOOK-B4b-4b) once
+    /// another was put in force while the row stood.
     pub(crate) catalog_hash: Option<String>,
+}
+
+/// Workflow #522 BOOK-B4b-4b: what is kept of the latest row of one key, with the contents proved for
+/// it. It is the stored row's only where both name the same first and last run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeptRow<'a> {
+    pub(crate) row: &'a RowContents,
+    proved: &'a BTreeSet<String>,
+}
+
+impl KeptRow<'_> {
+    /// Whether a real reading matched the package content `content`; never one that is not known.
+    pub(crate) fn proves(&self, content: Option<&str>) -> bool {
+        content.is_some_and(|content| self.proved.contains(content))
+    }
 }
 
 impl RowContents {
@@ -186,12 +205,27 @@ impl BookProofs {
             .collect()
     }
 
-    /// Workflow #522 BOOK-B4b-4a, test only until a row stands for the runs before it: what is kept of
-    /// the latest row of `fact_key` on `alias`. It is the stored row's only where both name the same first
-    /// and last run.
+    /// Workflow #522 BOOK-B4b-4b: what is kept of the latest row of `fact_key` on `alias`; `None` where no
+    /// run booked on one, and no chain's head handed one on, since the start.
+    pub(crate) fn kept(&self, alias: &str, fact_key: &str) -> Option<KeptRow<'_>> {
+        let KeyProofs { row, proved } = self.keys.get(alias)?.get(fact_key)?;
+        row.as_ref().map(|row| KeptRow { row, proved })
+    }
+
+    /// Workflow #522 BOOK-B4b-4b: another catalog was put in force. What it declares of a key, how fast it
+    /// comes back and which task takes it, is not what the runs on the rows that stand were judged by, so
+    /// no catalog is the one of their runs from here on, the one before included should it come back.
+    pub(crate) fn catalog_changed(&mut self) {
+        let keys = self.keys.values_mut().flat_map(BTreeMap::values_mut);
+        for row in keys.filter_map(|key| key.row.as_mut()) {
+            row.catalog_hash = None;
+        }
+    }
+
+    /// Workflow #522 BOOK-B4b-4a, test only: [`Self::kept`]'s row alone.
     #[cfg(test)]
     pub(crate) fn row(&self, alias: &str, fact_key: &str) -> Option<&RowContents> {
-        self.keys.get(alias)?.get(fact_key)?.row.as_ref()
+        self.kept(alias, fact_key).map(|kept| kept.row)
     }
 }
 

@@ -1649,25 +1649,32 @@ impl HostShared {
     /// `aliases` name (`EffectiveConfig::resource_book_enabled` by its registry id; an alias the
     /// registry does not hold takes the section's key), by alias, read at every authoritative policy
     /// cycle and every policy admission. Workflow #522 BOOK-RB: and as a run is dispatched whose package
-    /// leaves a key to its own later reading (`HostShared::note_read_back_keys`).
+    /// leaves a key to its own later reading (`HostShared::note_read_back_keys`). Workflow #522
+    /// BOOK-B4b-4b: and `scheduling.resource_book.spending` in effect with it
+    /// (`EffectiveConfig::resource_book_spending`: off where the other is), both of one hold of the
+    /// configuration.
     pub(super) fn resource_book_context(
         &self,
         aliases: &[&str],
         operation: impl Into<Location>,
-    ) -> RuntimeHostResult<BTreeMap<String, bool>> {
+    ) -> RuntimeHostResult<BTreeMap<String, super::resource_book::BookSwitches>> {
         let ids = self.registry_ids(operation)?;
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
-        let mut enabled = BTreeMap::new();
+        let mut switches = BTreeMap::new();
         for alias in aliases {
             let id = ids.get(*alias).map_or(*alias, String::as_str);
-            // The key is checked whenever the configuration is loaded or changed, so a value
+            // The keys are checked whenever the configuration is loaded or changed, so a value
             // that cannot be read here is a halt, as a no-progress key's is.
-            let on = config
+            let enabled = config
                 .resource_book_enabled(id)
                 .map_err(remedy_config_failure)?;
-            enabled.insert((*alias).to_owned(), on);
+            let spending = config
+                .resource_book_spending(id)
+                .map_err(remedy_config_failure)?;
+            let of_instance = super::resource_book::BookSwitches { enabled, spending };
+            switches.insert((*alias).to_owned(), of_instance);
         }
-        Ok(enabled)
+        Ok(switches)
     }
 
     /// Workflow #522 BOOK-B4a-3: puts `config` in effect and, in the same hold of the
