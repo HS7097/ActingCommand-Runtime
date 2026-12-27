@@ -3270,6 +3270,15 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
+# Workflow #522 BOOK-B5-3 (runtime-client 41; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The goal page's needs and lines"), over the wire on a manual Runtime clock, A's books in use: a page of needs that asks names no pool, by an empty list, while no key is booked; a landing pool whose goal's holding is the booked amount is named, then a pool only a recipe reads (its own goal knows no holding) beside it, the made part being what the booked amount pays for; the page that does not ask is the same rows without the list; both keys read again, the list is empty (b2). The same amounts first booked, then read: the set's identity and every other member of every row but the evaluation's time are the same, the list alone goes from both pools to none (b3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_goal_page_book::goal_page_b2_the_set_names_every_pool_whose_holding_came_from_the_book",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_goal_page_book::goal_page_b3_where_a_holding_came_from_moves_no_identity",
+]
+incident = ["#522 BOOK-B5"]
+
 # Workflow #522 BOOK-B4a-3 (contracts/instance-fact-store.md, "What a row cannot be trusted for"): the stop of a book outside a run, at a client's pause and at an input no run sent, whose write the store refused leaves the row in force and the key unknown until it is read again, the other instance as before; it is noted against the row before the fact write gate is released
 [[gate]]
 coverage = "Y"
