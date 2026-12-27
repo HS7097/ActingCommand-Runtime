@@ -354,6 +354,17 @@ fn refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was() {
         Some(&json!("calibration_unverified")),
         "{record:?}"
     );
+    // The page's colour kept it from being recognised, which the failure, not of that, cannot say.
+    assert_eq!(
+        record.value("unmet_target_id"),
+        Some(&json!("home_light")),
+        "{record:?}"
+    );
+    assert_eq!(
+        record.value("unmet_target_problem"),
+        Some(&json!("color_mismatch")),
+        "{record:?}"
+    );
     let terminals = failed_terminals(&fixture.host);
     let [failure] = terminals.as_slice() else {
         panic!("one failure record: {terminals:?}")
@@ -367,6 +378,8 @@ fn refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was() {
         assert!(failure.value(key).is_some(), "{key}: {failure:?}");
         assert_eq!(failure.value(key), record.value(key), "{key}");
     }
-    assert_eq!(failure.value("refined_factor_milli"), None, "{failure:?}");
+    for key in ["refined_factor_milli", "unmet_target_id"] {
+        assert_eq!(failure.value(key), None, "{key}: {failure:?}");
+    }
     fixture.host.close().expect("close");
 }

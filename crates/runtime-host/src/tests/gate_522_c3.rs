@@ -21,13 +21,13 @@ use actingcommand_contract::{
 use actingcommand_execution_kernel::DeviceLinkWatchEvent;
 use serde_json::{Value, json};
 
-const FEATURES: &str = "neutral.test.features";
+pub(super) const FEATURES: &str = "neutral.test.features";
 /// The handset's neutral fake serial, distinct from the other test modules'.
 const SERIAL: &str = "TESTSERIAL0523";
 pub(super) const FRAME: (u32, u32) = (280, 112);
 const MARKS: [[&str; 3]; 2] = [["#.#", ".##", "#.."], ["##.", "..#", ".#."]];
 
-fn cell(mark: usize, x: usize, y: usize) -> [u8; 3] {
+pub(super) fn cell(mark: usize, x: usize, y: usize) -> [u8; 3] {
     [if MARKS[mark][y / 4].as_bytes()[x / 4] == b'#' {
         255
     } else {
@@ -51,7 +51,7 @@ fn template(mark: usize) -> Vec<u8> {
     .expect("PNG")
 }
 
-fn write_json(path: &Path, value: Value) {
+pub(super) fn write_json(path: &Path, value: Value) {
     fs::write(path, serde_json::to_vec(&value).expect("fixture JSON")).expect("write fixture");
 }
 
@@ -148,6 +148,18 @@ pub(super) fn pixels(
         .collect()
 }
 
+/// `provider` whose instance is an emulator's endpoint.
+fn on_emulator(instance: InstanceId, provider: FakeProvider) -> FakeProvider {
+    let resolved =
+        actingcommand_execution_kernel::ResolvedExecutionInstance::new(instance, "127.0.0.1:16384")
+            .with_adb_endpoint(actingcommand_execution_kernel::ResolvedAdbEndpoint::new(
+                "127.0.0.1",
+                16384,
+                false,
+            ));
+    provider.with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)))
+}
+
 pub(super) struct Fixture {
     pub(super) host: RuntimeHost,
     state: Arc<FakeState>,
@@ -164,14 +176,17 @@ impl Fixture {
     /// The same instance of a host on the game root `root` writes.
     pub(super) fn on_root(root: impl FnOnce(&TempDir) -> PathBuf) -> Self {
         Self::driven_by(root, |instance, _, provider| {
-            let resolved = actingcommand_execution_kernel::ResolvedExecutionInstance::new(
-                instance,
-                "127.0.0.1:16384",
-            )
-            .with_adb_endpoint(
-                actingcommand_execution_kernel::ResolvedAdbEndpoint::new("127.0.0.1", 16384, false),
-            );
-            provider.with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)))
+            on_emulator(instance, provider)
+        })
+    }
+
+    /// [`Self::on_root`] of a host that reads text by `reader`.
+    pub(super) fn on_root_read_by(
+        root: impl FnOnce(&TempDir) -> PathBuf,
+        reader: Arc<dyn VisionProvider>,
+    ) -> Self {
+        Self::driven_by(root, |instance, _, provider| {
+            on_emulator(instance, provider).with_vision_provider(reader)
         })
     }
 
@@ -470,8 +485,9 @@ fn c3_a_refused_measurement_on_a_handset_whose_link_is_away_or_unwatched_keeps_i
 /// Since 0.12.197 (`contracts/display-adapter.md` section 15, "What a failure measured"): each of
 /// the three failures names, on the receipt and on the run's one failure record, the declared page,
 /// the candidate and its lowest score, and, where one was placed, the mark farthest from its place
-/// and how far it lies; the failed verification also the pages it recognised. Still no input and
-/// no fact.
+/// and how far it lies; the failed verification also the pages it recognised and, since 0.12.198,
+/// the target that kept the declared page from being one of them, here on the second frame. Still
+/// no input and no fact.
 ///
 /// The marks are drawn by 1.75, a 160x64 scale frame that 1745 to 1755 share, 1750 its middle.
 /// - `Apart`: `last` at (136, 40), 28 across and -12 down from its base place (108, 52), where the
@@ -537,6 +553,19 @@ fn c3_a_failed_measurement_names_its_page_its_candidate_and_the_farthest_mark() 
                 "{outcome:?}"
             );
             assert_eq!(value("page_ids"), recognised, "{outcome:?}");
+            // A colour has no score; where no page was judged no target is named.
+            let judged = recognised.is_some();
+            assert_eq!(
+                value("unmet_target_id"),
+                judged.then(|| json!("home_light")),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                value("unmet_target_problem"),
+                judged.then(|| json!("color_mismatch")),
+                "{outcome:?}"
+            );
+            assert_eq!(value("unmet_target_score_milli"), None, "{outcome:?}");
         }
         fixture.assert_no_input_or_write(&run);
         fixture.host.close().expect("close");

@@ -31,10 +31,10 @@ const DEVICE: (u32, u32) = (320, 180);
 const HOME: [u8; 3] = [255, 0, 0];
 const TERMINAL: [u8; 3] = [0, 255, 0];
 const BACKGROUND: [u8; 3] = [128, 128, 128];
-const SIDE: usize = 10;
+pub(super) const SIDE: usize = 10;
 const TEXTURE_AT: (usize, usize) = (40, 20);
 const GUARD_REFUSED: &str = "contained_task_guard_refused";
-const SWITCH: &str = "execution.smoothed_retry.enabled";
+pub(super) const SWITCH: &str = "execution.smoothed_retry.enabled";
 /// The device-state sampler's interval and fact lifetime: an hour, so no sample reads the device
 /// while the test runs.
 const QUIET_MS: u64 = 3_600_000;
@@ -47,7 +47,7 @@ fn texture(x: usize, y: usize) -> u8 {
 /// The texture smoothed once by the RM-1 kernel (σ 1, radius 3, 16.16 fixed point), row by row:
 /// computed off the repository by the kernel's reference arithmetic, and by the kernel itself in
 /// the execution kernel's RM-1 gate.
-const SOFTENED: [u8; SIDE * SIDE] = [
+pub(super) const SOFTENED: [u8; SIDE * SIDE] = [
     69, 97, 110, 117, 110, 98, 94, 100, 109, 132, //
     81, 114, 131, 133, 118, 102, 100, 106, 110, 125, //
     112, 139, 150, 141, 121, 109, 114, 115, 109, 110, //
@@ -61,7 +61,7 @@ const SOFTENED: [u8; SIDE * SIDE] = [
 ];
 
 /// The template's PNG: its texture in gray.
-fn template_png() -> Vec<u8> {
+pub(super) fn template_png() -> Vec<u8> {
     let pixels = (0..SIDE)
         .flat_map(|y| (0..SIDE).map(move |x| texture(x, y)))
         .flat_map(|value| [value; 3])

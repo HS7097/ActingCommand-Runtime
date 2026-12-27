@@ -154,7 +154,9 @@ fn c4_the_first_frame_uses_the_runs_placement_and_checks_every_page() {
     assert_eq!(answer["from_milli"], 1555);
     assert_eq!(answer["to_milli"], 2188);
     // What a refusal names since 0.12.197 adds nothing to a candidate's answer, and marks this near
-    // their anchors give no factor by their places (since 0.12.198), of which nothing is told.
+    // their anchors give no factor by their places (since 0.12.198), of which nothing is told; how
+    // the page check compared always is.
+    assert_eq!(answer["smoothed_retry"], false);
     let mut members = answer
         .as_object()
         .unwrap()
@@ -175,6 +177,7 @@ fn c4_the_first_frame_uses_the_runs_placement_and_checks_every_page() {
             "rule",
             "score",
             "second_frame_required",
+            "smoothed_retry",
             "status",
             "steps_milli",
             "to_milli",
@@ -274,6 +277,9 @@ fn c4_a_refused_measurement_answers_its_page_its_candidate_and_the_farthest_mark
             recognised.map(|pages| pages.map(|page| json!(page)).to_vec()),
             "{values}"
         );
+        // `shop` was recognised, beside `home`: no target kept it from being so.
+        assert_eq!(values.get("unmet_target_id"), None, "{values}");
+        assert_eq!(error["smoothed_retry"], false, "{error}");
     }
 }
 
@@ -417,7 +423,7 @@ fn c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it() {
         assert_eq!(told["code"], code, "{told}");
         assert_eq!(told["values"]["page_id"], "home", "{told}");
         assert_eq!(told["values"][own], factor, "{told}");
-        assert_eq!(answer.as_object().unwrap().len(), 16, "{answer}");
+        assert_eq!(answer.as_object().unwrap().len(), 17, "{answer}");
     }
 
     // The other page shows: the refusal is the one before 0.12.198, and beside it stands what was
@@ -430,6 +436,154 @@ fn c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it() {
     assert_eq!(told["code"], "display_calibration_refinement_refused");
     assert_eq!(told["values"]["display_problem"], "calibration_unverified");
     assert_eq!(told["values"]["factor_milli"], values["factor_milli"]);
+    assert_eq!(told["values"]["unmet_target_id"], "home_colour", "{told}");
+    assert_eq!(told["values"]["unmet_target_problem"], "color_mismatch");
+}
+
+/// The side and the first corner of the picture beside the marks on the scale frame of
+/// [`grain_scene`].
+const GRAIN: usize = 10;
+const GRAIN_AT: (usize, usize) = (26, 4);
+
+/// #392 RM-1's texture: no two neighbours alike.
+fn texture(x: usize, y: usize) -> u8 {
+    (40 + (x * 53 + y * 97 + (x * y % 7) * 29 + ((x + 2 * y) % 5) * 41) % 176) as u8
+}
+
+// The frame of the runtime host's `gate_522_unmet`: 320x144, each pixel of a 160x72 scale frame
+// twice, with `home`'s colour in the first corner, both marks where a factor of 2 puts them, and the
+// texture as a resampled frame softens it.
+fn grain_scene() -> Vec<u8> {
+    let sharp = (0..GRAIN * GRAIN)
+        .map(|i| texture(i % GRAIN, i / GRAIN))
+        .collect::<Vec<_>>();
+    let side = GRAIN as u32;
+    let softened =
+        actingcommand_recognition::smoothing::smooth_gray_pixels(&sharp, (side, side)).unwrap();
+    let within =
+        |at: usize, from: usize, side: usize| at.checked_sub(from).filter(|off| *off < side);
+    let pixels = (0..320 * 144)
+        .flat_map(|i| {
+            let (x, y) = (i % 320 / 2, i / 320 / 2);
+            if x < 2 && y < 2 {
+                return HOME_COLOUR;
+            }
+            let mark =
+                [(8, 8), (140, 52)]
+                    .into_iter()
+                    .enumerate()
+                    .find_map(|(mark, (left, top))| {
+                        Some(cell(mark, within(x, left, 12)?, within(y, top, 12)?))
+                    });
+            let grain = || {
+                let column = within(x, GRAIN_AT.0, GRAIN)?;
+                let row = within(y, GRAIN_AT.1, GRAIN)?;
+                Some(softened[row * GRAIN + column])
+            };
+            [mark.or_else(grain).unwrap_or(128); 3]
+        })
+        .collect();
+    Frame::from_pixels(
+        320,
+        144,
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .unwrap()
+    .encode_png_fast()
+    .unwrap()
+}
+
+// `home` is told by its colour and by the template `grain`, the texture as it is, at 0.75.
+fn draw_grain(root: &Path) {
+    draw(root);
+    let directory = root.join(FEATURES).join("resources/operations/task");
+    let path = directory.join("task.json");
+    let mut task = read(&path);
+    task["defaults"]["match_metric"] = json!("ccoeff_normed");
+    for probe in task["color_probes"].as_array_mut().unwrap() {
+        let colour = if probe["id"] == "home_colour" {
+            HOME_COLOUR
+        } else {
+            SHOP_COLOUR
+        };
+        probe["expected"] = json!(colour);
+    }
+    task["verify_templates"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id":"grain","template":"assets/grain.png","threshold":0.75,
+            "region":{"mode":"rect","rect":{"x":22,"y":0,"width":20,"height":18}}
+        }));
+    task["page_rules"]["home"]["required"] = json!(["home_colour", "grain"]);
+    write(&path, &task);
+    fs::write(
+        directory.join("assets/grain.png"),
+        image(GRAIN, GRAIN, texture),
+    )
+    .unwrap();
+    fs::write(root.join("frame.png"), grain_scene()).unwrap();
+    write(
+        &root.join("display-calibration.json"),
+        &json!({
+            "schema_version":"actingcommand.display-calibration.v1","game":"neutral",
+            "pages":[{"page":"home","marks":["first","last"]}]
+        }),
+    );
+}
+
+// Since 0.12.198: a template that reaches its bar only when both sides are smoothed (0.61 as it is,
+// 0.90 smoothed) is no page to a run of a Runtime as it ships, and none to the probe, which refuses
+// the frame by the run's keys (the runtime host's `gate_522_unmet`, on the same frame). Until then
+// the probe answered a candidate. Told that the Runtime's switch is on, it does as such a run.
+#[test]
+fn c4_the_page_check_judges_as_the_runtime_ships_and_as_its_switch_says() {
+    let _guard = env_lock();
+    let _app = set_isolated_app_env();
+    set_missing_config_env();
+    let files = TempDir::new().unwrap();
+    let _runtime = use_runtime_state_root(files.path());
+    let root = game_root(&files, HOME_TO_SHOP);
+    draw_grain(&root);
+
+    let error = refused(probe(&root, &[]), "display_map_unresolved");
+    assert_eq!(error["smoothed_retry"], false, "{error}");
+    let values = &error["outcome"]["values"];
+    for (key, value) in [
+        ("display_problem", json!("calibration_unverified")),
+        ("page_id", json!("home")),
+        ("page_ids", json!([])),
+        ("unmet_target_id", json!("grain")),
+        ("unmet_target_problem", json!("template_below_threshold")),
+        ("unmet_target_score_milli", json!(610)),
+    ] {
+        assert_eq!(values[key], value, "{key}: {values}");
+    }
+
+    let result = probe(&root, &["--smoothed-retry"]);
+    assert_eq!(result.exit_code(), 0, "{}", result.envelope_json());
+    let answer = result.envelope.data.as_ref().unwrap();
+    assert_eq!(answer["status"], "first_frame_candidate");
+    assert_eq!(answer["page"], "home");
+    assert_eq!(answer["smoothed_retry"], true);
+
+    // Without a calibration no page is judged, so the switch has nothing to say.
+    let (scene, package) = (root.join("frame.png"), root.join(FEATURES));
+    let line = [
+        "--json",
+        "layout",
+        "probe",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--package",
+        package.to_str().unwrap(),
+        "--smoothed-retry",
+    ];
+    let error = refused(run_cli(line, true), "validation_failed");
+    assert_eq!(error["argument"], "--smoothed-retry");
+    assert_eq!(error["argument_problem"], "conflicting");
 }
 
 #[track_caller]
