@@ -8,7 +8,8 @@
 //!   generates from the operation table it embeds, `ac_package_list_check` is offered, its row
 //!   served by a `serve` child, listed with the authoring module and not with the core or the
 //!   debugging module, read-only and not destructive; its input schema takes exactly `package`,
-//!   `frames` and `step`, the first two required, and nothing else. No Runtime, no clock.
+//!   `frames`, `step` and, since 0.12.199, `smoothed_retry`, the first two required, and nothing
+//!   else. No Runtime, no clock.
 
 use crate::tools::{self, Catalog, Listing, Serving};
 use actingcommand_contract::outcome::Outcome;
@@ -55,7 +56,7 @@ fn list_a3_the_list_check_is_offered_as_ac_package_list_check() {
         .unwrap_or_default();
     assert_eq!(
         names,
-        ["frames", "package", "step"]
+        ["frames", "package", "smoothed_retry", "step"]
             .map(str::to_owned)
             .into_iter()
             .collect::<BTreeSet<_>>(),

@@ -92,6 +92,13 @@ pub(super) fn run_version(global: &GlobalOptions, args: &[String]) -> CliOutcome
 const SMOOTHED_RETRY_OPTION: &str = "--smoothed-retry (a template short of its bar on a frame brought to the package's base is compared a second time, both sides smoothed, as a Runtime whose execution.smoothed_retry.enabled is true does; without it once, as the Runtime ships; the answer says which as smoothed_retry)";
 
 pub(super) fn help_data() -> Value {
+    // Workflow #503 LIST-A3.
+    let list_check = [
+        "--package <directory | .zip | .json container>",
+        "--frames <directory of PNG frames in file-name order: the step's dispatched frame, then every capture of its scan>",
+        "--step <operation id of one read_list step; absent: every read_list step of the task>",
+        SMOOTHED_RETRY_OPTION,
+    ];
     let mut help = json!({
         "usage": "actinglab [global-options] <command> [args]",
         "global_options": [
@@ -219,13 +226,7 @@ pub(super) fn help_data() -> Value {
                 "--variable <name> (the variable one select step of the package reads)",
                 "--fixed <name,name,...> (the names to fix the select to, in an order of preference; absent: the variable's default)"
             ],
-            // Workflow #503 LIST-A3.
-            "package list-check": [
-                "--package <directory | .zip | .json container>",
-                "--frames <directory of PNG frames in file-name order: the step's dispatched frame, then every capture of its scan>",
-                "--step <operation id of one read_list step; absent: every read_list step of the task>",
-                SMOOTHED_RETRY_OPTION
-            ]
+            "package list-check": list_check
         },
         "compatibility_notes": {
             "recognize --target": "target output includes width, height, matched_rect, and the shared evaluation object"
