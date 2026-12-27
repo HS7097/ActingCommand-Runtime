@@ -640,11 +640,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   - `config.subsystems` rows: `name` (string), `enabled` (boolean),
     `code` (string, the subsystem's `config_subsystem_*` outcome code, ledger
     revision 3) plus each scalar value of that outcome under its own key (for
-    example `count`); no links. The `env_overrides` row also names the
-    `variable` of each ignored environment override (`note` links of
-    `env_override_ignored`) under `ignored_variables`, comma-separated, so an
-    ignored override is never silent (`contracts/actingd-check-config.md`,
-    "Environment overrides").
+    example `count`); no links. A row `env_overrides` an earlier Runtime
+    recorded may also carry `ignored_variables` (retired with it in 0.12.195).
   - `config.parameters.<section>` rows (the section is the key's first
     segment, `top_level` for a key without a dot; since Workflow #515
     INSTANCE-FACTS a per-instance key `instance.<instance id>.<member>` is a
@@ -680,11 +677,7 @@ the backend self-check facts (source `device-proxy` or `capture`).
     settable until Workflow #429 R-3, settable since 0.12.39,
     `contracts/runtime-config.md`, "Starting an instance's emulator") for an
     instance whose entry names `start_emulator`, and nothing for one that does
-    not (off). `allow_env_overrides` (`boolean`, default `false`)
-    reports whether the `ACTINGCOMMAND_*` environment fallbacks are read; the
-    `env_overrides` subsystem's reason names every set but ignored variable as
-    `env_override_ignored:<VAR>` (`contracts/actingd-check-config.md`,
-    "Environment overrides"). Workflow #513 A2 (0.12.130) retired the four
+    not (off). Workflow #513 A2 (0.12.130) retired the four
     `policy.monitor.*` rows Workflow #397 added with a `policy` section; a
     `config.parameters.policy` fact an earlier start recorded with them is recorded
     again at the next start, with this start's `policy` rows, or empty when the

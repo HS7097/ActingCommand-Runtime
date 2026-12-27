@@ -130,11 +130,9 @@ use actingcommand_contract::outcome::{
     Category, CauseRelation, Code, Detail, IoOp, Location, Outcome,
 };
 use actingcommand_contract::{
-    PolicyExecutionEventData, RunId, RuntimeErrorCode, RuntimeErrorProjection, RuntimeReceipt,
-    SchedulingOutcomeProjection,
+    PolicyExecutionEventData, RunId, RuntimeReceipt, SchedulingOutcomeProjection,
 };
 use actingcommand_policy::MAX_TASKS;
-use actingcommand_runtime_client::ClientCode;
 use actingcommand_runtime_host::{
     EmulatorAutostartReports, FactRefreshTransition, HostCode, LedgerFailureSink,
     PolicyAdmissionContext, PolicyCadence, PolicyCycle, PolicyDispatchAdmission,
@@ -1756,73 +1754,6 @@ fn forward_policy_wakes(
     }
 }
 
-/// Workflow #376 M2: what the policy monitor did after its subscription failed and the host
-/// reported no fatal error (a fatal host error ended the monitor with that error first).
-/// Workflow #383 AO-7: the monitor no longer subscribes, so nothing decides with this table any
-/// more; it stays, with its test (#376 T2), until the coordinator retires both (ORD 376-B2).
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PolicySubscriptionFailureAction {
-    /// Report the failure: `runtime.failed` and a FATAL exit, as before.
-    Fail,
-    /// The host accepted a shutdown: the monitor's normal end.
-    End,
-    /// An install drain holds admission: wait without subscribing (M1 on the next pass).
-    Wait,
-    /// An admission refusal with neither a drain nor a shutdown behind it (a drain aborted
-    /// between the refusal and the check): retry once after the poll interval.
-    RetryOnce,
-}
-
-/// Admission refusals in a row that neither a drain nor a shutdown explains (Q4: one retry).
-/// Unused since AO-7, as [`PolicySubscriptionFailureAction`].
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Debug, Default)]
-struct PolicySubscriptionRefusals {
-    retried: bool,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl PolicySubscriptionRefusals {
-    fn succeeded(&mut self) {
-        self.retried = false;
-    }
-
-    fn failed(
-        &mut self,
-        shutdown_requested: bool,
-        admission_refusal: bool,
-        draining: bool,
-    ) -> PolicySubscriptionFailureAction {
-        let action = if shutdown_requested {
-            PolicySubscriptionFailureAction::End
-        } else if !admission_refusal {
-            PolicySubscriptionFailureAction::Fail
-        } else if draining {
-            PolicySubscriptionFailureAction::Wait
-        } else if self.retried {
-            PolicySubscriptionFailureAction::Fail
-        } else {
-            PolicySubscriptionFailureAction::RetryOnce
-        };
-        if action == PolicySubscriptionFailureAction::RetryOnce {
-            self.retried = true;
-        }
-        action
-    }
-}
-
-/// The host's typed refusal of a request it did not admit (`begin_request` gave no work): a
-/// non-fatal `RuntimeUnavailable` rejection. An install drain refuses a subscription this way.
-/// Unused since AO-7, as [`PolicySubscriptionFailureAction`].
-#[cfg_attr(not(test), allow(dead_code))]
-fn is_admission_refusal(code: Code, projection: Option<&RuntimeErrorProjection>) -> bool {
-    code == ClientCode::RuntimeRequestRejected.code()
-        && projection.is_some_and(|projection| {
-            projection.code == RuntimeErrorCode::RuntimeUnavailable && !projection.fatal
-        })
-}
-
 fn finish_policy_closeout(
     host: Arc<RuntimeHost>,
     monitor_result: Result<(), ActingdError>,
@@ -3041,56 +2972,6 @@ mod tests {
                 .count(),
             4
         );
-    }
-
-    /// Workflow #376 T2: the policy monitor's decision after a failed subscription.
-    #[test]
-    fn policy_monitor_waits_through_an_install_drain_and_otherwise_fails_loud() {
-        use super::PolicySubscriptionFailureAction::{End, Fail, RetryOnce, Wait};
-        let refusal = RuntimeErrorProjection::new(RuntimeErrorCode::RuntimeUnavailable, false);
-        assert!(is_admission_refusal(
-            ClientCode::RuntimeRequestRejected.code(),
-            Some(&refusal)
-        ));
-        for (code, projection) in [
-            (
-                ClientCode::RuntimeRequestRejected.code(),
-                Some(RuntimeErrorProjection::new(
-                    RuntimeErrorCode::RuntimeUnavailable,
-                    true,
-                )),
-            ),
-            (
-                ClientCode::RuntimeRequestRejected.code(),
-                Some(RuntimeErrorProjection::new(
-                    RuntimeErrorCode::InvalidRequest,
-                    false,
-                )),
-            ),
-            (ClientCode::RuntimeReceiptHeaderFailed.code(), None),
-        ] {
-            assert!(!is_admission_refusal(code, projection.as_ref()), "{code}");
-        }
-
-        // (shutdown_requested, admission_refusal, draining)
-        let mut refusals = PolicySubscriptionRefusals::default();
-        assert_eq!(refusals.failed(false, true, true), Wait);
-        assert_eq!(refusals.failed(false, true, true), Wait);
-        assert_eq!(refusals.failed(true, true, true), End);
-        assert_eq!(refusals.failed(true, false, false), End);
-        assert_eq!(refusals.failed(false, false, true), Fail);
-        assert_eq!(refusals.failed(false, false, false), Fail);
-        // One unexplained refusal is retried once; the second in a row fails as before.
-        assert_eq!(refusals.failed(false, true, false), RetryOnce);
-        assert_eq!(refusals.failed(false, true, false), Fail);
-        // A successful subscription in between resets the count.
-        let mut refusals = PolicySubscriptionRefusals::default();
-        assert_eq!(refusals.failed(false, true, false), RetryOnce);
-        refusals.succeeded();
-        assert_eq!(refusals.failed(false, true, false), RetryOnce);
-        // A drain or a shutdown after a retry is still explained.
-        assert_eq!(refusals.failed(false, true, true), Wait);
-        assert_eq!(refusals.failed(true, true, false), End);
     }
 
     #[test]

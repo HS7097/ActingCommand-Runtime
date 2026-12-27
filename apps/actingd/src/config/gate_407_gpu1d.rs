@@ -380,7 +380,7 @@ fn start(section: &Value, adapters: Vec<DxgiAdapter>) -> Started {
         .set_probe(fixture_pin(), Arc::new(FakeAdapters(adapters)));
     let mut daemon_log = Vec::new();
     let host = RuntimeHost::start_with_provider(assembly.host, |startup| {
-        let provider = assemble_vision_provider(startup, &vision, None, &mut daemon_log)?;
+        let provider = assemble_vision_provider(startup, &vision, &mut daemon_log)?;
         let registry = ExecutionBackendRegistry::from_assembly(ProviderAssembly {
             instances: Vec::new(),
             vision: Some(VisionSpec::new(provider)),

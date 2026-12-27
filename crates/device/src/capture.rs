@@ -654,11 +654,6 @@ pub struct CaptureBackendConfig {
     /// #402 RD-3: the scrcpy stream's parameters (used only when `scrcpy` is requested).
     pub scrcpy: ScrcpyConfig,
     pub resolved_mumu: Option<CaptureMumuContext>,
-    /// The caller-injected `ACTINGCOMMAND_*` fallbacks (Workflow #318 cfg3): consulted by
-    /// `prepare_capture_backend_config` only where the matching configured value (ADB path,
-    /// `droidcast.local_apk`, `nemu.nemu_folder`, `nemu.dll_path`) is absent. `Default`
-    /// injects nothing; the environment itself is never read here.
-    pub env_overrides: EnvOverrides,
 }
 
 impl CaptureBackendConfig {
@@ -672,18 +667,11 @@ impl CaptureBackendConfig {
             nemu: NemuIpcConfig::default(),
             scrcpy: ScrcpyConfig::default(),
             resolved_mumu: None,
-            env_overrides: EnvOverrides::default(),
         }
     }
 
     pub fn with_requested(mut self, requested: CaptureBackendChoice) -> Self {
         self.requested = requested;
-        self
-    }
-
-    /// Injects the caller's `ACTINGCOMMAND_*` fallbacks; configured values keep precedence.
-    pub fn with_env_overrides(mut self, env: &EnvOverrides) -> Self {
-        self.env_overrides = env.clone();
         self
     }
 }
@@ -889,22 +877,10 @@ pub fn create_capture_backend_with_memory(
 }
 
 fn prepare_capture_backend_config(
-    mut config: CaptureBackendConfig,
+    config: CaptureBackendConfig,
 ) -> DeviceResult<CaptureBackendConfig> {
-    // Workflow #318 cfg3: a configured value first, then the caller-injected fallback.
-    if config.droidcast.local_apk.is_none() {
-        config.droidcast.local_apk = config.env_overrides.droidcast_apk.clone();
-    }
-    let explicit_root = config
-        .nemu
-        .nemu_folder
-        .clone()
-        .or_else(|| config.env_overrides.nemu_folder.clone());
-    let explicit_dll = config
-        .nemu
-        .dll_path
-        .clone()
-        .or_else(|| config.env_overrides.nemu_ipc_dll.clone());
+    let explicit_root = config.nemu.nemu_folder.clone();
+    let explicit_dll = config.nemu.dll_path.clone();
     prepare_capture_backend_config_with_resolvers(
         config,
         explicit_root,
@@ -1087,7 +1063,7 @@ where
         }
     }
     if config.adb_config.adb_path.trim().is_empty() {
-        config.adb_config = AdbConfig::resolve(None, &config.env_overrides)?.0;
+        config.adb_config = AdbConfig::resolve(None, &EnvOverrides::default())?.0;
     }
     Ok(config)
 }
@@ -1844,8 +1820,7 @@ pub struct DroidcastRawConfig {
 }
 
 impl Default for DroidcastRawConfig {
-    /// No local APK: the caller configures one or injects `ACTINGCOMMAND_DROIDCAST_RAW_APK`
-    /// through [`CaptureBackendConfig::with_env_overrides`].
+    /// No local APK: the caller configures one.
     fn default() -> Self {
         Self {
             local_apk: None,

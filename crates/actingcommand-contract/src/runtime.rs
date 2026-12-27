@@ -7968,7 +7968,7 @@ impl GovernanceIdentityCard {
     }
 }
 
-/// The card's client-name rule, shared with governance policy allow-lists.
+/// The card's client-name rule.
 pub fn validate_governance_client(client: &str) -> RuntimeContractResult<()> {
     if client.is_empty()
         || client.len() > MAX_GOVERNANCE_CLIENT_BYTES

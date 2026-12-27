@@ -2381,8 +2381,8 @@ actingcommand-actingd discover [--config <file> [--install-root <root>]] [--mumu
   contract's shared code), before anything is read.
 - **Read only.** No state root, no owner lock, no ledger, no socket; nothing is written. In an
   A/B installation it holds its slot's shared lock while it runs, as check-config does
-  (`process_slot_lock`), and no other lock. Of the configuration file it reads only `mumu_root`,
-  `allow_env_overrides` and the entries' binding keys (`instance_index`, `instance_name`), each by
+  (`process_slot_lock`), and no other lock. Of the configuration file it reads only `mumu_root`
+  and the entries' binding keys (`instance_index`, `instance_name`), each by
   the rule a start applies to it: the file is loaded as check-config loads it (its refusals at
   stage `config_load`), then `mumu_root_invalid`, `device_config_invalid` and
   `instance_binding_key_invalid` at stage `config_assemble`. Nothing else of the file is
@@ -2395,14 +2395,13 @@ actingcommand-actingd discover [--config <file> [--install-root <root>]] [--mumu
   then only a hint of what a start would bind.
 - **The installation**, as check-config reports it (`mumu_root` in
   [actingd-check-config.md](actingd-check-config.md)), with `--mumu-root` first: `--mumu-root`,
-  else the file's `mumu_root`, else `ACTINGCOMMAND_NEMU_FOLDER` only when the file sets
-  `allow_env_overrides` (never without a file), else the resolver's own rungs (a running emulator
-  process, the uninstall registry, the vendor folders).
+  else the file's `mumu_root`, else the resolver's own rungs (a running emulator process, the
+  uninstall registry, the vendor folders).
 - **What it runs.** The vendor tool `MuMuManager.exe` of the installation, `version` and then
   `info -v all`, each once and each within `MUMU_MANAGER_COMMAND_TIMEOUT` (10 s), as the start's
   discovery runs them (`crates/device/src/mumu_manager.rs`, `discover_mumu_installation`); a run
   past its bound is that tool's process stopped, never an emulator. Only when no folder is named
-  (no `--mumu-root`, no `mumu_root`, no environment rung) the resolver also lists the running
+  (no `--mumu-root`, no `mumu_root`) the resolver also lists the running
   processes once, with `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command <the
   Win32_Process listing>` (`crates/device/src/discovery.rs`), within
   `MUMU_MANAGER_PROCESS_LIST_TIMEOUT` (10 s), as a Stop's process check lists: the listing is the
@@ -2424,9 +2423,9 @@ actingcommand-actingd discover [--config <file> [--install-root <root>]] [--mumu
   prefix `actingd_`, which only actingd owns, since `discover_` is other components', fix 2) and
   `report` `{mumu_root: {path, source}, provider_version, instances}`. `path` is the installation
   folder as check-config reports it: a folder `--mumu-root` or the file's `mumu_root` names, as written;
-  one the environment rung or the resolver found, canonical. `source` is `person` (`--mumu-root`,
+  one the resolver found, canonical. `source` is `person` (`--mumu-root`,
   the word of the vocabulary `mumu_root_source` for a folder a person gave), `config` (the file's
-  `mumu_root`), `env`, `running_process`, `registry_uninstall` or `vendor_enumeration`.
+  `mumu_root`), `running_process`, `registry_uninstall` or `vendor_enumeration`.
   `instances` has the shape of `RuntimeInstanceDiscovery`'s above (`instance_index`,
   `instance_name`, `adb_host`, `adb_port`, `running`, `bound_alias`, `android_version`; ordered by
   index, absent members omitted) and is held to the same rule; no tool path is in it.

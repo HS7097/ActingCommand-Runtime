@@ -580,7 +580,7 @@ hand. The [summary](README.md) says what each column means. 1316 codes.
 | `invalid_application_identity` | error | none | 0.12.0 | active | settled | written | The host lacked a valid application identity for registration or control, or the assigned application differed from the declaration. |
 | `invalid_capacity_sample_target` | error | none | 0.12.0 | active | settled | written | A capacity sample named an unknown target index. |
 | `invalid_emulator_capability_requirement_count` | error | none | 0.12.0 | active | settled | written | The emulator capability admission API rejected an empty requirement list or one longer than the capability vocabulary. |
-| `invalid_governance_policy` | error | none | 0.12.0 | active | settled | written | Host validation rejected an invalid governance client identifier. |
+| `invalid_governance_policy` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.195 with the configuration's governance section (actingd-config revision 75) and the host's policy made from it. |
 | `invalid_monitor_instance_registry` | error | none | 0.12.0 | active | settled | written | The monitor registry holds the alias of every registered instance, with or without a monitor, and was asked to hold more than 1024, the fixed limit. |
 | `invalid_policy_cadence` | error | none | 0.12.0 | active | settled | written | The host API rejected inconsistent policy timing. |
 | `invalid_policy_time` | error | none | 0.12.0 | active | settled | written | Policy evaluation rejected a zero Unix time before choosing whether to recompute or defer. |

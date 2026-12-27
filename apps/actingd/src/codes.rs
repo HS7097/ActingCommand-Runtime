@@ -13,8 +13,10 @@ actingcommand_contract::outcome_codes! {
         ConfigSizeInvalid => "config_size_invalid": error / none,
         InstallProviderRetired => "install_provider_retired": error / none,
         MaintenanceConfigInvalid => "maintenance_config_invalid": error / none,
-        GovernanceCapabilityRetired => "governance_capability_retired": error / none,
-        VisionProviderManifestRetired => "vision_provider_manifest_retired": error / none,
+        // Workflow #513 (0.12.195, `actingd-config` revision 75): `governance_capability_retired`,
+        // `vision_provider_manifest_retired`, `governance_allowed_clients_invalid`,
+        // `env_override_ignored` and `config_subsystem_flag_absent` are retired with the keys they
+        // were of; a file that names one is `config_decode_failed`.
         ConfigInvalid => "config_invalid": error / none,
         BindHostInvalid => "bind_host_invalid": error / none,
         BindHostNotLoopback => "bind_host_not_loopback": error / none,
@@ -23,7 +25,6 @@ actingcommand_contract::outcome_codes! {
         StuckRecoveryCooldownInvalid => "stuck_recovery_cooldown_invalid": error / none,
         InstanceConfigInvalid => "instance_config_invalid": error / none,
         DevicePathInvalid => "device_path_invalid": error / none,
-        GovernanceAllowedClientsInvalid => "governance_allowed_clients_invalid": error / none,
         VisionConfigInvalid => "vision_config_invalid": error / none,
         VisionRootInProgramSlot => "vision_root_in_program_slot": error / none,
         VisionRuntimeUnavailable => "vision_runtime_unavailable": error / none,
@@ -105,7 +106,6 @@ actingcommand_contract::outcome_codes! {
         ConfigManifestIncomplete => "config_manifest_incomplete": error / none,
         ConfigManifestInvalid => "config_manifest_invalid": error / none,
         ConfigManifestValueOutOfRange => "config_manifest_value_out_of_range": error / none,
-        EnvOverrideIgnored => "env_override_ignored": warning / none,
         // Workflow #378 A6a (model section 2.3): a Tools file of the installation missing or
         // mismatched is a damaged installation, which only an external fix repairs: fatal.
         AdbInstallMissing => "adb_install_missing": fatal / none,
@@ -226,7 +226,6 @@ actingcommand_contract::outcome_codes! {
         // `outcome` of a `config.subsystems` entry; was the prose `reason`).
         ConfigSubsystemConfigured => "config_subsystem_configured": info / none,
         ConfigSubsystemConfiguredOff => "config_subsystem_configured_off": info / none,
-        ConfigSubsystemFlagAbsent => "config_subsystem_flag_absent": info / none,
         ConfigSubsystemSectionAbsent => "config_subsystem_section_absent": info / none,
         ConfigSubsystemAlwaysOn => "config_subsystem_always_on": info / none,
         ConfigSubsystemDiscoveryBound => "config_subsystem_discovery_bound": info / none,

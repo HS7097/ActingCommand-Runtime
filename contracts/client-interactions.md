@@ -58,8 +58,8 @@ Workflow #434 LAB-6S4a (0.12.63; register §1.287, "Slice LAB-6S4a"): `DeclareGo
 and `RecordApprovalDecision` are deleted, and with them the governance connections, the card's
 checks and `RuntimeClient::declare_governance_identity`. No request declares a card; the
 configured approvals are transcribed by the Runtime in process, with no connection and no card;
-the `governance { allowed_clients }` section is still read, checked and reported, and decides
-nothing. A request of either kind does not decode (the connection is dropped without a receipt,
+the configuration's `governance { allowed_clients }` section decided nothing from then on and is
+retired at `actingd-config` revision 75 (0.12.195). A request of either kind does not decode (the connection is dropped without a receipt,
 `runtime_protocol_invalid` recorded once). The `governance.identity_declared` records and the
 approval records of earlier releases stay readable. What follows is the section as it held until
 0.12.62.
@@ -128,10 +128,10 @@ as the connection: disconnecting removes it and a new connection declares again.
 `RuntimeClient::declare_governance_identity(&card)` sends the declaration and
 returns once it is accepted.
 
-`actingd` builds the allow-list from its configuration's optional
-`governance { allowed_clients }` section (`contracts/actingd-check-config.md`,
-"Governance"); without the section any well-formed card is accepted. The client
-name `actingd-policy-driver` is always allowed, whatever the section lists: it is
+`actingd` built the allow-list from its configuration's optional
+`governance { allowed_clients }` section; without the section any well-formed card
+was accepted. The client
+name `actingd-policy-driver` was always allowed, whatever the section listed: it is
 the card of the daemon's own policy driver, which connects to the Runtime as
 (User, Ui) at startup to transcribe the person's configured
 `catalog_approval_ids` and declares

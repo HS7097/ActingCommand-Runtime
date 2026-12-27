@@ -6935,7 +6935,7 @@
           "description": "The configuration names it."
         },
         "env": {
-          "description": "The folder environment variable names it."
+          "description": "The folder environment variable names it. Not answered since 0.12.195, which reads no such variable."
         },
         "running_process": {
           "description": "A running MuMu process."

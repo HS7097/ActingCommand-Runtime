@@ -32,17 +32,6 @@ tests = [
 ]
 incident = []
 
-# Policy monitor: waits through an install drain, otherwise fails loud (its retry of a transient
-# receipt-header timeout of its own request, and the two gate_397 tests, retired with
-# policy.monitor in Workflow #513 A2, 0.12.130; ci/retired-gates.toml)
-[[gate]]
-key = "4"
-coverage = "Y"
-tests = [
-    "actingcommand-actingd::bin:actingcommand-actingd::tests::policy_monitor_waits_through_an_install_drain_and_otherwise_fails_loud",
-]
-incident = ["#397"]
-
 # Resident driver wakes
 [[gate]]
 key = "5"
@@ -3260,6 +3249,14 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::tests::a3_a_configuration_naming_agent_dispatcher_is_refused_as_unknown",
 ]
 incident = ["#513 A3"]
+
+# Workflow #513, the retirement of the transition leftovers, first piece (0.12.195; the coordinator's brief of 12-27, under the owner's approach that a retirement writes no compatibility path; contracts/actingd-check-config.md, "Retired members"; contracts/runtime-config.md, "Key table"; contracts/component-interfaces.md, the actingd-config row of revision 75): the section governance, allow_env_overrides, governance_capability and vision_provider_manifest are retired. A configuration that names one of them (governance with an empty list or a client, the flag off or on, the two old keys with a value or null) is refused config_decode_failed when it is loaded, for a start and for check-config alike, the same configuration without them loads, and the key table has no row for governance.allowed_clients or allow_env_overrides. tools/actinglab-architecture's component_interfaces pins actingd-config [5, 75].
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::tests::retire1_a_configuration_naming_a_retired_member_is_refused_as_unknown",
+]
+incident = ["#513 A4"]
 
 # The named tap removed (0.12.185; the coordinator's rulings of 12-25 on the foreground gate; contracts/runtime-config.md, "The named_tap section"; contracts/component-interfaces.md, the actingd-config row of revision 64): a configuration that still names the section named_tap (empty, with an empty list or with a package it once took) is refused config_decode_failed when it is loaded, for a start and for check-config alike, the same configuration without it loads, and the key table has no row for named_tap.allowed_application_ids (gone_a1). tools/actinglab-architecture's component_interfaces pins actingd-config [5, 64].
 [[gate]]
