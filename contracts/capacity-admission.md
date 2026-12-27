@@ -92,10 +92,19 @@ evaluation reads that as it starts and dispatches nothing. Every candidate waits
 `capacity_admission_refused` (`operation` `evaluate_policy_cycle`), with no wake of its own
 and no dispatch intent ([scheduling-blackout.md](scheduling-blackout.md), "Order of the
 deferrals", position 2a); the schedule explanation shows it as the task's `why`. So however
-long it lasts, the evaluations write nothing of it but the one record of a clock slot whose
-activity window ends meanwhile: before, each one dispatched a due task of every application
-and had it refused, three records at least each time. No task due or coming due wakes an
-asleep instance meanwhile; a wake planned before the closing still comes at its time.
+long it lasts, what the evaluations record of it does not grow with their number: before, each
+one dispatched a due task of every application and had it refused, three records at least
+each time. What they still write is bounded. A clock slot whose grace passes meanwhile, or
+which its next slot supersedes, is recorded once as ever (`clock_slot_expired`,
+`clock_slot_superseded`). An instance with no dispatch in an evaluation records its
+reservations for the facts it does not know (`planning_fact_unknown`, of severity info), one
+for a new snapshot of its facts until its activity window's quota is used, as under a pause:
+before, its refused dispatch stood in their place. No task due or coming due sets a wake for
+an instance already asleep. A wake that is planned stays and comes at its time, whether it
+was planned before the closing or when an instance went to rest during it: the emulator
+starts, the startup package is refused once, and the instance stays awake with its due work
+until the gate opens; so does an emulator that memory relief stops meanwhile, asked to start
+again at the next check. Neither is new in 0.12.198.
 The sample that closes the gate and the one that opens it are each one `perf.summary`,
 recorded at once and waking the policy driver, so the next evaluation after the opening
 dispatches as usual; while the gate stays closed the summaries of the interval go on as ever
