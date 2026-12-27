@@ -63,7 +63,9 @@ fn owner_of_port(table: &[u32], row: TableRow, port: u16) -> Option<u32> {
 fn owner_of_connection(table: &[u32], client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
     let address = |ip: &Ipv4Addr| u32::from_ne_bytes(ip.octets());
     let (count, rows) = table.split_first()?;
-    rows.chunks_exact(IPV4_ROW.words)
+    rows.as_chunks::<{ IPV4_ROW.words }>()
+        .0
+        .iter()
         .take(usize::try_from(*count).unwrap_or(usize::MAX))
         .find(|words| {
             words[1] == address(client.ip())
