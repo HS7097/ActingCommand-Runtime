@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::super::write_failure::DumpedAdmission;
 use super::*;
+use crate::codes::PriorEpochRefusal;
 use crate::fact::DumpedDraft;
 use crate::owner_journal::{OwnerEpochBlock, RuntimeOwnerJournal};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CommandPayload, EventQuery, OwnerResourceDisposition, PriorEpochCloseBasis,
     PriorEpochCloseFact, PriorEpochOwnerImport, PriorEpochScope, PriorEpochScopeClose,
@@ -86,6 +89,16 @@ fn prior_epoch_draft(
     .map_err(|_| invalid(LedgerCode::PriorEpochSanitizeFailed.code()))
 }
 
+/// `prior_epoch_close_admission_conflict` with why in its values.
+fn refused(refusal: PriorEpochRefusal) -> GlobalLedgerError {
+    let code = LedgerCode::PriorEpochCloseAdmissionConflict;
+    invalid(code.code()).with_outcome(
+        Outcome::new(code)
+            .operation(LedgerLocation::ArtifactRetention)
+            .prior_epoch_refusal(refusal),
+    )
+}
+
 impl RetentionIndex {
     fn prior_epoch_upper(&self, owner: OwnerEpoch) -> Option<u64> {
         (!self.reopened_owners.contains(&owner))
@@ -104,9 +117,13 @@ impl RetentionIndex {
         };
         let writer = recorded_owner(event)
             .ok_or_else(|| invalid(LedgerCode::PriorEpochWriterMissing.code()))?;
-        if !guarded
-            || self.owner_at(self.through_sequence) != Some(writer)
-            || event.origin().source() != EventSource::Runtime
+        if !guarded {
+            return Err(invalid(LedgerCode::PriorEpochCloseAdmissionConflict.code()));
+        }
+        if self.owner_at(self.through_sequence) != Some(writer) {
+            return Err(refused(PriorEpochRefusal::WriterNotLatest));
+        }
+        if event.origin().source() != EventSource::Runtime
             || event.origin().module() != actingcommand_contract::OriginModule::GlobalLedger
             || event.origin().actor() != actingcommand_contract::EventActor::Runtime
             || event.links().instance_id().is_some()
@@ -117,7 +134,7 @@ impl RetentionIndex {
             || event.links().correlation_id().is_none()
             || event.links().action_id().is_none()
         {
-            return Err(invalid(LedgerCode::PriorEpochCloseAdmissionConflict.code()));
+            return Err(refused(PriorEpochRefusal::RecordFormDiffers));
         }
         observation
             .validate(writer)
@@ -539,12 +556,13 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
     }
 
     /// Since 0.12.195 (`contracts/ledger-observer.md` §9.4): `draft`, the next record of a dump
-    /// this start imports, at its place in the ledger, and whether it is admitted as
-    /// `append_prior_epoch_fact` admits its own records. It is only a prior-epoch record that the
-    /// writer of the dump was writing itself: `held_by` is the dump's owner when the record's line
-    /// is marked so (`HeldRecord::own`), and the record names it as its writer. What the record
-    /// says is then checked against the ledger as at any append (`validate_prior_epoch`); every
-    /// other prior-epoch record, a captured one of another drafter included, is refused there.
+    /// this start imports, at its place in the ledger, and how it is admitted: as
+    /// `append_prior_epoch_fact` admits its own records only when it is a prior-epoch record that
+    /// the writer of the dump was writing itself: its line is marked so (`own`,
+    /// `HeldRecord::own`), and it names the dump's owner (`dump_owner`) as its writer. What the
+    /// record says is then checked against the ledger as at any append (`validate_prior_epoch`);
+    /// every other prior-epoch record, a captured one of another drafter included, is refused
+    /// there, for the reason given here.
     ///
     /// An owner import seals the ledger's prefix right before it. The records captured until the
     /// dump was written come before it in the dump (it got its number last) and are in the ledger
@@ -556,20 +574,26 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
     pub(in crate::global) fn place_dumped(
         &self,
         draft: DumpedDraft,
-        held_by: Option<OwnerEpoch>,
-    ) -> GlobalLedgerResult<(DumpedDraft, bool)> {
+        own: bool,
+        dump_owner: Option<OwnerEpoch>,
+    ) -> GlobalLedgerResult<(DumpedDraft, DumpedAdmission)> {
         let Some((writer, fact)) = recorded(draft.payload()) else {
-            return Ok((draft, false));
+            return Ok((draft, DumpedAdmission::Plain));
         };
-        if held_by != Some(writer) {
-            return Ok((draft, false));
+        if !own {
+            let refusal = PriorEpochRefusal::NotMarkedOwn;
+            return Ok((draft, DumpedAdmission::Refused(refusal)));
+        }
+        if dump_owner != Some(writer) {
+            let refusal = PriorEpochRefusal::DumpOwnerDiffers;
+            return Ok((draft, DumpedAdmission::Refused(refusal)));
         }
         let PriorEpochCloseFact::OwnerImported(import) = fact else {
-            return Ok((draft, true));
+            return Ok((draft, DumpedAdmission::OwnClose));
         };
         let through = self.retention.through_sequence;
         if import.through_sequence == through {
-            return Ok((draft, true));
+            return Ok((draft, DumpedAdmission::OwnClose));
         }
         if import.through_sequence > through
             || self.retention.owner_at(import.through_sequence) != Some(writer)
@@ -583,7 +607,10 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
                 ..import.clone()
             }),
         )?;
-        Ok((draft.with_payload(placed.payload().clone()), true))
+        Ok((
+            draft.with_payload(placed.payload().clone()),
+            DumpedAdmission::OwnClose,
+        ))
     }
 }
 

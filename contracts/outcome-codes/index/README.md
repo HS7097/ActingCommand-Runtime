@@ -39,9 +39,9 @@ locations are not in it, and 12 of the header's 41 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4106 |
+| `common_causes` and `handling` both written | 4108 |
 | one of the two written, the other `TBD` or empty | 0 |
-| neither written (`TBD` or empty) | 18 |
+| neither written (`TBD` or empty) | 16 |
 | `settled` | 4065 |
 | `pending` | 59 |
 | all active codes | 4124 |
@@ -62,7 +62,7 @@ locations are not in it, and 12 of the header's 41 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 224 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 36 |
-| [ledger](ledger.md) | 298 | 297 | 294 | 283 |
+| [ledger](ledger.md) | 298 | 297 | 296 | 283 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 41 | 41 |
@@ -79,4 +79,4 @@ locations are not in it, and 12 of the header's 41 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4292 | 4124 | 4106 | 4065 |
+| all | 4292 | 4124 | 4108 | 4065 |

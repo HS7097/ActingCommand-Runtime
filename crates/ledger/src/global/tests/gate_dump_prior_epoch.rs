@@ -20,12 +20,21 @@
 //   header and the record, a prefix beyond the ledger's or in the prior owner's own epoch, another end
 //   of that epoch, another prior owner. None of it is in the ledger: the dump as it was written is
 //   then imported whole.
+// - DPE6: a dump that was moved away for another start and put back after it, with a record ahead of the
+//   import that names its writer: that record makes the writer the ledger's latest owner again, and the
+//   import goes in behind it with the prefix at its place. (What the start after closes is not asserted.)
+// - DPE7: the same without such a record: refused, twice, and the dump stays. With the dump moved away
+//   again a start comes up; the records ahead of the import are in its ledger, the import and the
+//   ledger's failure after it are not.
+//
+// Every refusal here names the dump in its values, and `prior_epoch_close_admission_conflict` why.
 //
 // Every dump here is written by a real start of the formal SQLite writer whose write gives up, and
 // every import is a real open. Each start reads the empty native owner journal, so the prior owner's
 // close is unproven; it left two runs open.
 
 use super::gate_383_ao1::{Dump, GATE_WAIT, Root, after, draft, epoch, reports};
+use crate::codes::PriorEpochRefusal;
 use crate::global::retention::RetentionIndex;
 use crate::global::{GlobalLedger, GlobalLedgerError, Sha256SecretFingerprinter};
 use crate::owner_journal::RuntimeOwnerJournal;
@@ -68,20 +77,25 @@ fn record(
     .expect("a fixture record")
 }
 
-// The first record of `owner`'s start, which names it.
-fn name_owner(ledger: &GlobalLedger, ids: &IdentifierIssuer, owner: OwnerEpoch) {
+// A record of `owner`'s start that names it.
+fn owner_record(ids: &IdentifierIssuer, owner: OwnerEpoch) -> SanitizedEventDraft {
     let payload = RuntimePayloadDraft::lifecycle_observed(
         owner,
         RuntimeLifecyclePhase::ShutdownRequested,
         AuditInput::new(),
     );
+    record(
+        ids,
+        OriginModule::Runtime,
+        EventLinksDraft::default(),
+        payload.into(),
+    )
+}
+
+// The first record of `owner`'s start.
+fn name_owner(ledger: &GlobalLedger, ids: &IdentifierIssuer, owner: OwnerEpoch) {
     ledger
-        .append(record(
-            ids,
-            OriginModule::Runtime,
-            EventLinksDraft::default(),
-            payload.into(),
-        ))
+        .append(owner_record(ids, owner))
         .expect("the first owner record");
 }
 
@@ -176,6 +190,10 @@ fn nothing(_: &Meanwhile<'_>) -> Vec<SanitizedEventDraft> {
 
 fn two_records(meanwhile: &Meanwhile<'_>) -> Vec<SanitizedEventDraft> {
     vec![draft(meanwhile.ids), draft(meanwhile.ids)]
+}
+
+fn a_record_of_the_writer(meanwhile: &Meanwhile<'_>) -> Vec<SanitizedEventDraft> {
+    vec![owner_record(meanwhile.ids, meanwhile.writer)]
 }
 
 // What the start of `writer` left that gave up while it wrote a record closing `closed`.
@@ -296,6 +314,40 @@ impl Failed {
         );
     }
 
+    // A start refuses the dump, whose text is `text`, with `code`, the dump's path and, for
+    // `prior_epoch_close_admission_conflict` alone, `why`; the dump stays as it was.
+    fn assert_refused(
+        &self,
+        what: &str,
+        text: &str,
+        code: LedgerCode,
+        why: Option<PriorEpochRefusal>,
+    ) {
+        let refused = self.open(epoch()).expect_err(what);
+        assert_eq!(refused.code(), code.as_str(), "{what}");
+        let values = refused.outcome_values().expect("the refusal's values");
+        assert!(values.is(code), "{what}");
+        let path = json!(self.root.dump_path().to_string_lossy());
+        assert_eq!(values.value("path"), Some(&path), "{what}");
+        let why = why.map(|why| json!(why.as_str()));
+        assert_eq!(values.value("prior_epoch_refusal"), why.as_ref(), "{what}");
+        self.assert_dump_is(text);
+    }
+
+    // A whole start of another owner that does not see the dump, moved away for it and put back
+    // after it; the ledger's records at its end.
+    fn start_without_the_dump(&self) -> Vec<PersistedEvent> {
+        let aside = self.root.dump_path().with_extension("aside");
+        fs::rename(self.root.dump_path(), &aside).expect("the dump is moved away");
+        let owner = epoch();
+        let (ledger, _stops) = Self::start(&self.root, &self.ids, owner);
+        reconcile(&ledger, owner).expect("the reconcile of that start");
+        let records = after(&ledger, 0);
+        ledger.close().expect("close");
+        fs::rename(&aside, self.root.dump_path()).expect("the dump is put back");
+        records
+    }
+
     // The start of `next`, open with the dump imported, goes on: the whole ledger replays, the prior
     // owner has the one import of the start that gave up, at its place, and its reconcile closes
     // what is left of the two runs by it. The start after it finds no dump and adds nothing.
@@ -336,7 +388,11 @@ impl Failed {
         }));
         assert_eq!(count(&records, EventType::LedgerDumpImported), 1);
         ledger.close().expect("close");
+        self.assert_imported_once();
+    }
 
+    // The start after the one that imported the dump finds none and adds nothing of it.
+    fn assert_imported_once(&self) {
         let again = self.open(epoch()).expect("the start after it");
         let records = after(&again, 0);
         let own = &self.own()["draft"]["event_id"];
@@ -489,14 +545,12 @@ fn dpe_4_the_same_record_of_another_drafter_is_refused_and_the_dump_stays() {
     assert_eq!(dumped_fact(foreign), dumped_fact(failed.own()));
     assert_eq!(foreign["draft"]["origin"], failed.own()["draft"]["origin"]);
     for _ in 0..2 {
-        let refused = failed
-            .open(epoch())
-            .expect_err("a record another drafter made");
-        assert_eq!(
-            refused.code(),
-            LedgerCode::PriorEpochCloseAdmissionConflict.as_str()
+        failed.assert_refused(
+            "a record another drafter made",
+            &failed.text,
+            LedgerCode::PriorEpochCloseAdmissionConflict,
+            Some(PriorEpochRefusal::NotMarkedOwn),
         );
-        failed.assert_dump_is(&failed.text);
     }
 }
 
@@ -508,20 +562,19 @@ fn dpe_5_a_changed_dump_is_refused_by_what_does_not_fit_and_stays() {
     let as_written = |_: &mut Value| {};
     let changed =
         |key: &'static str, to: Value| failed.altered(as_written, move |own| set(own, key, &to));
-    let admission = LedgerCode::PriorEpochCloseAdmissionConflict.as_str();
-    let prefix = LedgerCode::PriorEpochImportPrefixConflict.as_str();
+    // Why `prior_epoch_close_admission_conflict`; `None` is `prior_epoch_import_prefix_conflict`.
     let changes = [
         (
             "the mark taken off",
             failed.altered(as_written, |own| {
                 own.as_object_mut().expect("a record").remove("own");
             }),
-            admission,
+            Some(PriorEpochRefusal::NotMarkedOwn),
         ),
         (
             "another owner in the header",
             failed.altered(|header| set(header, "owner_epoch", &other), as_written),
-            admission,
+            Some(PriorEpochRefusal::DumpOwnerDiffers),
         ),
         (
             "another owner in the header and the record",
@@ -529,17 +582,17 @@ fn dpe_5_a_changed_dump_is_refused_by_what_does_not_fit_and_stays() {
                 |header| set(header, "owner_epoch", &other),
                 |own| set(own, "owner_epoch", &other),
             ),
-            admission,
+            Some(PriorEpochRefusal::WriterNotLatest),
         ),
         (
             "a prefix beyond the ledger's",
             changed("through_sequence", json!(dumped.through_sequence + 1)),
-            prefix,
+            None,
         ),
         (
             "a prefix in the prior owner's epoch",
             changed("through_sequence", json!(dumped.scope_upper_sequence)),
-            prefix,
+            None,
         ),
         (
             "another end of the prior owner's epoch",
@@ -547,20 +600,22 @@ fn dpe_5_a_changed_dump_is_refused_by_what_does_not_fit_and_stays() {
                 "scope_upper_sequence",
                 json!(dumped.scope_upper_sequence - 1),
             ),
-            prefix,
+            None,
         ),
         (
             "another prior owner",
             changed("subject", other.clone()),
-            prefix,
+            None,
         ),
     ];
-    for (change, text, code) in &changes {
+    for (change, text, why) in &changes {
         assert_ne!(*text, failed.text, "{change}");
         fs::write(failed.root.dump_path(), text).expect("the changed dump");
-        let refused = failed.open(epoch()).expect_err(change);
-        assert_eq!(refused.code(), *code, "{change}");
-        failed.assert_dump_is(text);
+        let code = match why {
+            Some(_) => LedgerCode::PriorEpochCloseAdmissionConflict,
+            None => LedgerCode::PriorEpochImportPrefixConflict,
+        };
+        failed.assert_refused(change, text, code, *why);
     }
 
     fs::write(failed.root.dump_path(), &failed.text).expect("the dump as it was written");
@@ -574,4 +629,78 @@ fn dpe_5_a_changed_dump_is_refused_by_what_does_not_fit_and_stays() {
     assert_eq!(outcome.value("count"), Some(&json!(2)));
     assert_eq!(outcome.value("duplicate_count"), Some(&json!(0)));
     failed.assert_goes_on(ledger, next);
+}
+
+#[test]
+fn dpe_6_after_another_start_the_owner_import_goes_in_behind_a_record_of_its_writer() {
+    let failed = Failed::new(0, a_record_of_the_writer);
+    failed.start_without_the_dump();
+    let next = epoch();
+    let ledger = failed.open(next).expect("the next start imports the dump");
+    let records = after(&ledger, 0);
+    let place = |dumped: &Value| {
+        records
+            .iter()
+            .position(|record| id(record) == dumped["draft"]["event_id"])
+            .expect("a dumped record in the ledger")
+    };
+    let import = place(failed.own());
+    assert_eq!(
+        import,
+        place(&failed.dump.records[0]) + 1,
+        "right behind the record that names its writer"
+    );
+    let dumped = dumped_import(failed.own());
+    let through_sequence = records[import].sequence() - 1;
+    assert!(
+        through_sequence > dumped.through_sequence,
+        "the other start's records are in between"
+    );
+    assert_written(
+        &records[import],
+        failed.own(),
+        &PriorEpochCloseFact::OwnerImported(PriorEpochOwnerImport {
+            through_sequence,
+            ..dumped
+        }),
+    );
+    assert!(!failed.root.dump_path().exists(), "the dump is deleted");
+    name_owner(&ledger, &failed.ids, next);
+    reconcile(&ledger, next).expect("the next start's reconcile goes on");
+    RetentionIndex::from_events(&after(&ledger, 0)).expect("every record replays");
+    ledger.close().expect("close");
+    failed.assert_imported_once();
+}
+
+#[test]
+fn dpe_7_after_another_start_a_dump_without_such_a_record_is_refused_and_stays() {
+    let failed = Failed::new(0, two_records);
+    failed.start_without_the_dump();
+    for _ in 0..2 {
+        failed.assert_refused(
+            "a record whose writer another start followed",
+            &failed.text,
+            LedgerCode::PriorEpochCloseAdmissionConflict,
+            Some(PriorEpochRefusal::WriterNotLatest),
+        );
+    }
+
+    let records = failed.start_without_the_dump();
+    let held = failed
+        .dump
+        .records
+        .iter()
+        .map(|dumped| {
+            records
+                .iter()
+                .filter(|record| id(record) == dumped["draft"]["event_id"])
+                .count()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        held,
+        [1, 1, 0, 0],
+        "the two records ahead of the import, once, and nothing from it on"
+    );
+    assert_eq!(count(&records, EventType::LedgerDumpImported), 0);
 }

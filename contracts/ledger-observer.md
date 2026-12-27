@@ -674,14 +674,19 @@ After the ledger is opened and verified, before any new record (§12 step 2):
   up at an owner import or a scope close left that record in its dump, marked `own` (§9.3). The
   import admits it as that reconcile admits its own, when the header's `owner_epoch` is the owner the
   record names as its writer, and checks what it says against the ledger in the same way; the
-  start's own reconcile then goes on by it. An owner import names the ledger's prefix right before
-  it. Records captured before the dump was written go in ahead of it, so it is written with the
-  prefix at its place, as its writer would have written it there; nothing else of it changes. Every
-  other such record refuses the start, with the dump untouched (the records ahead of it are in the
-  ledger by then, and the next import skips them); another start meets the same refusal:
-  - `prior_epoch_close_admission_conflict` (error): it is not marked (another drafter's record that
-    was captured, or a dump of a build before 0.12.195), the header names another owner, or its writer
-    is not the ledger's latest owner (another start wrote records in between);
+  reconcile of the start right after that writer then goes on by it. An owner import names the
+  ledger's prefix right before it. Records captured before the dump was written go in ahead of it, so
+  it is written with the prefix at its place, as its writer would have written it there; nothing else
+  of it changes. Every other such record refuses the start, with the dump untouched (the records ahead
+  of it are in the ledger by then, and the next import skips them); another start meets the same
+  refusal. Each of these refusals names the dump, its value `path`; what a person can do is in each
+  code's entry of the outcome catalog:
+  - `prior_epoch_close_admission_conflict` (error), with why in its value `prior_epoch_refusal`: it is
+    not marked (`not_marked_own`: another drafter's record that was captured, or a dump of a build
+    before 0.12.195), the header names another owner (`dump_owner_differs`), its writer is not the
+    ledger's latest owner (`writer_not_latest`: another start wrote records in between, and no record
+    ahead of it in the dump names its writer; with one it goes in), or its origin or links are not the
+    ledger's own (`record_form_differs`);
   - `prior_epoch_import_prefix_conflict` (error): an owner import whose prefix does not end in its
     writer's own epoch within the ledger, that gives the prior owner's epoch another end, or whose
     prior owner has an import already;

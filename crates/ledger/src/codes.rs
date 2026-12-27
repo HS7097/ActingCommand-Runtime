@@ -229,6 +229,9 @@ actingcommand_contract::outcome_codes! {
         PlanningRecoveryIntervalInvalid => "planning_recovery_interval_invalid": error / none,
         PlanningRecoverySequenceOverflow => "planning_recovery_sequence_overflow": error / none,
         PlanningRecoveryUpperMissing => "planning_recovery_upper_missing": error / none,
+        /// Error. A record closing a prior owner is not one its own writer's reconcile wrote at this
+        /// place. Since 0.12.195 `prior_epoch_refusal` says why, and `path` names the ledger dump
+        /// the record is in when a start refused it there.
         PriorEpochCloseAdmissionConflict => "prior_epoch_close_admission_conflict": error / none,
         PriorEpochCloseDeadline => "prior_epoch_close_deadline": error / none,
         PriorEpochCloseInvalid => "prior_epoch_close_invalid": error / none,
@@ -335,6 +338,24 @@ actingcommand_contract::outcome_codes! {
         WriterSpawnFailed => "writer_spawn_failed": error / none,
         WriterStartCancelled => "writer_start_cancelled": error / none,
         WriterUnavailable => "writer_unavailable": error / none,
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Why the ledger refused a record closing a prior owner before it read what the record says
+    /// (vocabulary `prior_epoch_refusal`, since 0.12.195; `contracts/ledger-observer.md` §9.4):
+    /// the value of `prior_epoch_close_admission_conflict`.
+    pub enum PriorEpochRefusal: "prior_epoch_refusal" {
+        /// Its line in the dump is not marked as the record the dump's writer was writing itself:
+        /// a dump of a build before 0.12.195, or a record a capture brought.
+        NotMarkedOwn => "not_marked_own",
+        /// It is marked so, but the dump's header names another owner than its writer, or none.
+        DumpOwnerDiffers => "dump_owner_differs",
+        /// Its writer is not the ledger's latest owner at its place: another start wrote records
+        /// after its writer's.
+        WriterNotLatest => "writer_not_latest",
+        /// Its origin or its links are not those the ledger gives such a record.
+        RecordFormDiffers => "record_form_differs",
     }
 }
 

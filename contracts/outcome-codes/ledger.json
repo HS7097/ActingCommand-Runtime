@@ -3943,14 +3943,16 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "path": "optional",
+        "prior_epoch_refusal": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A start refused a ledger dump an earlier run left: it holds a record closing a prior owner that is not marked as the record the dump's own writer was writing (since 0.12.195), or whose writer is not the dump's owner and the ledger's latest one.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start refused a ledger dump an earlier run left: it holds a record closing a prior owner that this start cannot admit. Since 0.12.195 path names the dump and prior_epoch_refusal says why: the record is not marked as the one the dump's own writer was writing, its writer is not the dump's owner or not the ledger's latest one, or its form is not the ledger's. The Runtime did not come up. The records ahead of it in the dump are in the ledger; it and those after it are not, and the dump stays where it is.",
+      "common_causes": "A run that was closing the owner before it could not write such a record (an owner import or a scope close) and left it in its dump. Since 0.12.195 the next start imports it, except in two cases. not_marked_own: a build before 0.12.195 wrote the dump; those builds mark no record. writer_not_latest: another start wrote to this ledger before the dump was imported, because the file had been moved away and was put back, or lay in the LOCALAPPDATA of another account than that start's, and no record ahead of this one in the dump names the run that wrote it; or the state database was replaced by a copy from before that run. dump_owner_differs and record_form_differs mean the file was changed: no build writes such a dump.",
+      "handling": "Starting again does not help: every start meets the same dump, and an installed watchdog may start the Runtime up to three times in 30 minutes. While the ledger is as it is, no build imports this dump, neither a newer nor an older one. If writer_not_latest came of a replaced state database, stop the Runtime and put back the one the dump was written beside: 0.12.195 or later then imports it. Otherwise, to get the Runtime up, correct the storage fault that stopped the run that wrote the dump, then, with the Runtime stopped, move the file at path unchanged to a folder of your own; it is ledger-dump.jsonl in the state root, or ledger-dump-<16 hex digits>.jsonl in the ActingCommand\\ledger-dumps folder under the LOCALAPPDATA of the account that runs actingd. Do not edit or delete it, and do not put it back: the refusal comes back with it. The next start then comes up without this record and those after it. They are in no ledger, and as a rule no gap record marks that; in a dump the Runtime wrote they are this one record and the runtime.failed that says why that run stopped. If the record is an owner import, no later start closes what that prior owner left open; a missing scope close is written by the start that follows the dump's writer. Report not_marked_own from a dump 0.12.195 or later wrote, and either of the two reasons that mean a changed file. A start that gives this code without path is of a build before 0.12.195, which refuses every such dump: one that 0.12.195 or later wrote is imported once such a build starts again, if no other start wrote to the ledger in between, so go back to that build before you move the file. A full read of the ledger that gives it without path met a stored record that breaks the rule; only that read failed: keep the database and report it."
     },
     "prior_epoch_close_deadline": {
       "category": "error",
@@ -4043,14 +4045,15 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "path": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A record closing a scope of a prior owner has no evidence import for that owner before it. No path in this build reaches it: a start writes the import before any close of that owner, and history with a missing record is refused earlier.",
-      "common_causes": "None in this build. The start copies the proof of a close from the import it holds, a close its writer left in a ledger dump (imported since 0.12.195) follows an import that writer had committed, and a full read refuses a gap first as sequence_discontinuity.",
-      "handling": "Seeing it means the ledger's own import and close records contradict each other. Keep the state database, the owner journal and the message and report a defect. Do not retry it away, add an import by hand or treat the scope as closed. If an offline read of the whole ledger reported it, only that read failed; if a start did, the Runtime did not come up."
+      "description": "A record closing a scope of a prior owner has no evidence import for that owner before it. A start meets this only in a ledger dump an earlier run left (path names it, since 0.12.195): the Runtime then did not come up and the dump stays where it is. The closes a start writes itself follow the import they name, and history with a missing record is refused earlier.",
+      "common_causes": "With path: the dump and the ledger no longer belong together. The run that wrote the dump had committed the import before it drafted the close, so on that ledger it is there. Either the state database was replaced by a copy taken during that run but before the import (with one from before the run the code is mostly prior_epoch_close_admission_conflict), or the dump was changed or is another state root's. Without path: none in this build; a full read refuses a gap first as sequence_discontinuity.",
+      "handling": "With path, starting again meets the same dump, on any build. If the database was replaced, stop the Runtime and put back the one the dump was written beside: 0.12.195 or later then imports the dump. If that one is gone, or the dump was changed or is not this root's, move the file at path unchanged to a folder of your own and start again. The Runtime then comes up without this close and the records after it in the file; they are in no ledger, and as a rule no gap record marks that. Do not edit the file, and do not put it back beside this ledger: the refusal comes back with it. Without path, the ledger's own import and close records contradict each other: keep the state database, the owner journal and the message and report a defect. Do not add an import by hand or treat the scope as closed. If an offline read of the whole ledger reported it, only that read failed."
     },
     "prior_epoch_import_prefix_conflict": {
       "category": "error",
@@ -4063,14 +4066,15 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "path": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import; since 0.12.195 also one a start brings in from the ledger dump its writer left.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import. A start meets this only in a ledger dump an earlier run left (path names it, since 0.12.195): the Runtime then did not come up and the dump stays where it is. The import a start writes itself is built from the index that checks it and written at once.",
+      "common_causes": "With path: the dump and the ledger no longer belong together. Most likely the state database was replaced after the run that wrote the dump by an older copy, which ends before the position the import names or holds another owner's records there. Or records of the closed owner came into the ledger after its epoch had ended, for example from that owner's own dump, imported late. Or the dump was changed or is another state root's. Another start in between alone does not lead here: that is prior_epoch_close_admission_conflict. Without path: none in this build.",
+      "handling": "With path, starting again meets the same dump, on any build. If the database was replaced, stop the Runtime and put back the one the dump was written beside: 0.12.195 or later then imports the dump. If that one is gone, or the database was not replaced, move the file at path unchanged to a folder of your own and start again. The Runtime then comes up without this import and the records after it in the file; they are in no ledger, and as a rule no gap record marks that. Do not edit the file, and do not put it back beside this ledger: the refusal comes back with it. Without path, the ledger's index of owners changed or broke between building and writing the import, or a stored import does not fit the records around it: keep the state database, the owner journal and the message and report a defect. Do not retry it away or add a second import. If an offline read of the whole ledger reported it, only that read failed; if a start did, the Runtime did not come up, and imports and closes written earlier in that start stay."
     },
     "prior_epoch_import_source_conflict": {
       "category": "error",
@@ -4163,14 +4167,15 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "path": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. No path in this build reaches it: the start copies each field from the index that checks it and skips closed scopes.",
-      "common_causes": "None in this build. A scope with an ordinary or prior-owner close is passed over, and an import or range that does not fit is refused earlier as prior_epoch_native_proof_conflict or prior_epoch_scope_range_conflict. A close its writer left in a ledger dump (imported since 0.12.195) was drafted from the same index, which no record imported before it changes.",
-      "handling": "Seeing it means the ledger's index of imports and scopes changed or broke between building and writing the close. Keep the state database, the owner journal and the message and report a defect. Do not retry it away or add another close. If a start reported it, the Runtime did not come up, and imports and closes written earlier in that start stay; if an offline read of the whole ledger did, only that read failed."
+      "description": "A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. A start meets this only in a ledger dump an earlier run left (path names it, since 0.12.195): the Runtime then did not come up and the dump stays where it is. The closes a start writes itself copy each field from the index that checks it, and it skips closed scopes.",
+      "common_causes": "With path: another start wrote to this ledger before the dump was imported, because the file had been moved away and was put back, or lay in the LOCALAPPDATA of another account than that start's, and that start closed the scope itself. It comes this far only when a record ahead of the close in the dump names the run that wrote it; otherwise the code is prior_epoch_close_admission_conflict. Or the state database was replaced, or the dump was changed or is another state root's. Without path: none in this build. A start passes over a scope that has a close, and refuses an import or range that does not fit earlier, as prior_epoch_native_proof_conflict or prior_epoch_scope_range_conflict.",
+      "handling": "With path, starting again meets the same dump, on any build. If the database was replaced, stop the Runtime and put back the one the dump was written beside: 0.12.195 or later then imports the dump. Otherwise move the file at path unchanged to a folder of your own and start again. The Runtime then comes up without this close and the records after it in the file; as a rule no gap record marks that. When another start came in between, the ledger already has that start's close of the scope, and what is missing is the runtime.failed that says why the run that wrote the dump stopped. Do not edit the file, and do not put it back: the refusal comes back with it. Without path, the ledger's index of imports and scopes changed or broke between building and writing the close, or a stored close does not fit the records around it: keep the state database, the owner journal and the message and report a defect. Do not retry it away or add another close. If an offline read of the whole ledger reported it, only that read failed; if a start did, the Runtime did not come up, and imports and closes written earlier in that start stay."
     },
     "prior_epoch_scope_range_conflict": {
       "category": "error",

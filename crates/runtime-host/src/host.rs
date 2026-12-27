@@ -2185,13 +2185,19 @@ impl RuntimeHost {
         // P0-LO: the open's values report the configured deadline.
         let timeout_ms = observer.open_timeout_ms;
         let ledger = opened.map_err(|error| {
-            RuntimeHostError::relayed_fatal(
+            let failure = RuntimeHostError::relayed_fatal(
                 error.code(),
                 error.operation(),
                 RuntimeErrorCode::LedgerFailure,
             )
-            .with_native_detail(format!("{error:?}"))
-            .with_note(ledger_open_outcome(
+            .with_native_detail(format!("{error:?}"));
+            // Since 0.12.195 (`contracts/ledger-observer.md` §9.4): with the values the ledger
+            // attached, which name the dump it refused and why.
+            let failure = match error.outcome_values() {
+                Some(values) => failure.with_outcome_values(|_| values.clone()),
+                None => failure,
+            };
+            failure.with_note(ledger_open_outcome(
                 HostCode::LedgerOpenMeasured,
                 &timing,
                 timeout_ms,

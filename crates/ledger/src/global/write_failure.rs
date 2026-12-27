@@ -15,7 +15,7 @@ use super::{
     LedgerScrubPolicy, Sha256SecretFingerprinter,
 };
 use crate::PersistedEvent;
-use crate::codes::{LedgerCode, LedgerLocation};
+use crate::codes::{LedgerCode, LedgerLocation, PriorEpochRefusal};
 use crate::fact::DumpedDraft;
 use actingcommand_contract::outcome::{CauseRelation, CodeStr, IoKind, IoOp, Location, Outcome};
 use actingcommand_contract::{
@@ -1432,6 +1432,52 @@ pub(super) fn import_dumps<B: DurableStorage>(
     Ok(complete)
 }
 
+/// Since 0.12.195 (§9.4): how the import admits a record of a dump (`EventStore::place_dumped`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DumpedAdmission {
+    /// As every imported record.
+    Plain,
+    /// A record closing a prior owner that the dump's writer was writing itself: as the reconcile
+    /// admits its own.
+    OwnClose,
+    /// Another record closing a prior owner: it is refused, for this reason.
+    Refused(PriorEpochRefusal),
+}
+
+/// The codes with which a start refuses a dump for a record closing a prior owner (§9.4).
+const PRIOR_EPOCH_DUMP_REFUSALS: [LedgerCode; 4] = [
+    LedgerCode::PriorEpochCloseAdmissionConflict,
+    LedgerCode::PriorEpochImportPrefixConflict,
+    LedgerCode::PriorEpochImportMissing,
+    LedgerCode::PriorEpochScopePrefixConflict,
+];
+
+/// Since 0.12.195 (§9.4): `error`, met at a record of the dump at `path`, with the values a person
+/// needs to act on it: one of [`PRIOR_EPOCH_DUMP_REFUSALS`] names the dump, and `refusal`, when the
+/// import found why the record is not its writer's own, beside it. Every other error stays as it is.
+fn refused_dump(
+    error: GlobalLedgerError,
+    path: &Path,
+    refusal: Option<PriorEpochRefusal>,
+) -> GlobalLedgerError {
+    let Some(code) = PRIOR_EPOCH_DUMP_REFUSALS
+        .into_iter()
+        .find(|code| code.as_str() == error.code())
+    else {
+        return error;
+    };
+    // The retention index raises all four, at its one location.
+    let outcome = match error.outcome_values() {
+        Some(values) => values.clone(),
+        None => Outcome::new(code).operation(LedgerLocation::ArtifactRetention),
+    };
+    let outcome = match refusal {
+        Some(refusal) => outcome.prior_epoch_refusal(refusal),
+        None => outcome,
+    };
+    error.with_outcome(outcome.path(path))
+}
+
 /// Imports one dump (§9.4 steps 3-6). Workflow #383 AO-2: each imported record keeps its
 /// capture; whether the dump ended its epoch complete (its trailer, its last record
 /// `runtime.failed`) is returned (§10: no tail gap for such an epoch). Since 0.12.195 the record
@@ -1466,8 +1512,9 @@ fn import_dump<B: DurableStorage>(
             latest_verified_unix_ms = latest_verified_unix_ms.max(Some(captured_at));
             continue;
         }
-        let held_by = read.owner_epoch.filter(|_| own);
-        let (draft, own_prior_epoch) = store.place_dumped(draft, held_by)?;
+        let (draft, admission) = store
+            .place_dumped(draft, own, read.owner_epoch)
+            .map_err(|error| refused_dump(error, path, None))?;
         let source = draft.source().copied();
         // A record that verified but is not a valid record ends the import as a damaged line.
         let Ok(event) = draft.into_event(store.next_sequence).and_then(|event| {
@@ -1480,7 +1527,13 @@ fn import_dump<B: DurableStorage>(
             end = DumpEnd::Invalid;
             break;
         };
-        store.persist_imported(event, own_prior_epoch)?;
+        let refusal = match admission {
+            DumpedAdmission::Refused(refusal) => Some(refusal),
+            DumpedAdmission::Plain | DumpedAdmission::OwnClose => None,
+        };
+        store
+            .persist_imported(event, admission == DumpedAdmission::OwnClose)
+            .map_err(|error| refused_dump(error, path, refusal))?;
         imported += 1;
         latest_verified_unix_ms = latest_verified_unix_ms.max(Some(captured_at));
     }
