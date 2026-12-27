@@ -357,17 +357,10 @@ impl HostShared {
                     .with_caused_by(Outcome::new(HostCode::PlayerHoldActive).alias(instance_alias)),
             ));
         }
-        if let Some(cause) = self.resource_fence_cause(plan.instance_id)?
-            && !fence_remedied_by_switch(&cause)
-        {
+        if let Some(fence) = self.fence_kept_from_other_backends(plan.instance_id)? {
             return Ok(Some(
-                refused(instance_alias, BackendSwitchProblem::InstanceFenced).with_caused_by(
-                    resource_fence_error(
-                        plan.instance_id,
-                        RuntimeErrorCode::BackendOperationFailed,
-                    )
-                    .outcome(),
-                ),
+                refused(instance_alias, BackendSwitchProblem::InstanceFenced)
+                    .with_caused_by(fence.outcome()),
             ));
         }
         let registry = lock(
@@ -386,6 +379,19 @@ impl HostShared {
         });
         drop(registry);
         Ok(unavailable.then(|| refused(instance_alias, BackendSwitchProblem::EndpointUnavailable)))
+    }
+
+    /// The fence of `instance_id` that other backends do not remedy (`fence_remedied_by_switch`), as the
+    /// failure of work that met it; `None` without one. It keeps the instance's backends as they are: a
+    /// switch's, and (Workflow #513 hot slice 4, `instance_edit.rs`) those a changed file names.
+    pub(super) fn fence_kept_from_other_backends(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<RuntimeHostError>> {
+        Ok(self
+            .resource_fence_cause(instance_id)?
+            .filter(|cause| !fence_remedied_by_switch(cause))
+            .map(|_| resource_fence_error(instance_id, RuntimeErrorCode::BackendOperationFailed)))
     }
 
     /// Whether a player holds `instance_alias`: the player hold's dimension of its control gates

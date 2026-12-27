@@ -223,31 +223,6 @@ fn packages() -> [Edit; 2] {
     [startup_changed(), recognition_changed()]
 }
 
-/// How often the devices were opened and closed.
-fn sessions(states: &[Arc<FakeState>; 3]) -> Vec<[usize; 3]> {
-    states
-        .iter()
-        .map(|state| {
-            [
-                state.open_count.load(Ordering::Acquire),
-                state.capture_open_count.load(Ordering::Acquire),
-                state.capture_close_count.load(Ordering::Acquire),
-            ]
-        })
-        .collect()
-}
-
-/// `summary` as a change and a restart after it are compared: without its pauses' revisions, and
-/// without each instance's availability, which the link, the device state and the self-check decide by
-/// what they see (a handset paused after its start was checked, one paused before it is not).
-fn compared(summary: InstanceStateSummary) -> InstanceStateSummary {
-    let mut summary = summary.without_pause_revisions();
-    summary
-        .seeded_facts
-        .retain(|(_, key), _| key != POLICY_INSTANCE_AVAILABLE_KEY);
-    summary
-}
-
 /// The package of a direct run of the member whose device is `state`: an Android one's presses once; an
 /// iOS one's, whose presses the fake device does not take, finds its page on the first frame.
 fn run_package(system: DeviceSystem, root: &TempDir, state: &FakeState) -> String {
@@ -589,21 +564,22 @@ fn hot3_h3_a_handsets_package_waits_for_its_own_quiet_and_not_for_the_other_memb
 }
 
 // (4) What of a handset's entry only a restart takes is `unsupported_change` naming A and those members,
-// in a dry run and in an apply alike, nothing changed: A's application alone, with A quiet, and beside a
-// member taken in place its application, its `device` and a backend. Any member of a handset the private
+// in a dry run and in an apply alike, nothing changed: A's application alone, with A quiet, and its
+// application and its `device` beside a member taken in place and (since hot slice 4) a backend, which
+// is not named. Any member of a handset the private
 // binding file binds no device to is refused so too. Goes red when a handset's application is taken as an
 // emulator's is, and when an entry whose device the Runtime does not hold is changed.
 #[test]
-fn hot3_h4_a_handsets_application_device_and_backend_and_an_unbound_one_take_the_restart() {
+fn hot3_h4_a_handsets_application_and_device_and_an_unbound_one_take_the_restart() {
     assert_only_a_restart_takes(
         DeviceSystem::Android,
         &[
             APPLICATION_ID_MEMBER,
             "device",
             STUCK_RECOVERY,
-            "touch_backend",
+            TOUCH_BACKEND,
         ],
-        &[APPLICATION_ID_MEMBER, "device", "touch_backend"],
+        &[APPLICATION_ID_MEMBER, "device"],
         HandsetEndpoint::Unbound,
     );
 }
@@ -635,4 +611,122 @@ fn hot3_h7_an_ios_handsets_application_and_device_and_an_unbound_one_take_the_re
         &[APPLICATION_ID_MEMBER, "device"],
         HandsetEndpoint::Ios(None),
     );
+}
+
+/// The backends of A and B in the file in use, and those the changed file gives A.
+const PHONE_OLD: [&str; 2] = ["maatouch", "scrcpy"];
+const PHONE_NEW: [&str; 2] = ["acipb", "acipb"];
+
+/// The file that gives A's entry the backends [`PHONE_NEW`], and the one that gives it back its own.
+fn phone_backends_changed() -> Edit {
+    Edit {
+        rows: |_| backend_rows(PHONE_NEW),
+        ..backends_changed()
+    }
+}
+
+fn phone_backends_back() -> Edit {
+    Edit {
+        rows: |_| backend_rows(PHONE_OLD),
+        ..backends_changed()
+    }
+}
+
+/// A start of `root` on an Android phone whose file in use gives A the backends [`PHONE_OLD`], the
+/// devices of A and B registered with them.
+fn start_phone_backends(
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+) -> EditBench {
+    for state in &states[..2] {
+        register_backends(state, PHONE_OLD);
+    }
+    let in_use = phone_manifest(root.path(), ids, Some(&phone_backends_back()));
+    start_on(
+        phone_provider(ids, states, &Phone::of(DeviceSystem::Android)),
+        ids[0],
+        phone_file(config(root), root.path(), ids, None)
+            .with_config_manifest(in_use)
+            .with_runtime_clock(still_clock()),
+    )
+}
+
+// (8) Hot slice 4: A paused, B's direct run held in its press on the phone both are on: A's two backends
+// are changed at once, no session of either opened or closed for it and B's registration as it was; B's
+// run then ends a success, and A, resumed, opens the new backends once and passes. Goes red when a
+// handset's backends take the restart, and when their change waits for, ends or touches the other member.
+#[test]
+fn hot4_h1_a_handsets_backends_change_while_the_phones_other_member_runs() {
+    let system = DeviceSystem::Android;
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = phone_states();
+    let package = run_package(system, &root, &states[1]);
+    let bench = start_phone_backends(&root, ids, &states);
+    let host = &bench.host;
+    pause_released(host, A, 5540);
+    let before = sessions(&states);
+    let ran = while_running(host, (system, B, &states[1]), &package, 5541, || {
+        assert_phone_applied(&bench, &root, ids, &phone_backends_changed());
+        let (holder, _) = host
+            .instance_claims_for_test(B)
+            .expect("the phone's claims");
+        assert!(holder.is_some(), "the phone is B's");
+        assert!(!summary(host).instance_pauses.contains_key(B));
+    });
+    assert_ran(&ran);
+    assert_eq!(registered_backends(&states[0]), PHONE_NEW);
+    assert_eq!(sessions(&states)[0], before[0], "nothing of A was opened");
+    assert_eq!(registered_backends(&states[1]), PHONE_OLD);
+    assert!(states[1].switches.lock().expect("fake switches").is_empty());
+
+    let check = resumed_check(host, 5542);
+    assert!(
+        check.capture.ok && check.touch.ok && check.failure_code.is_none(),
+        "{check:?}"
+    );
+    assert_eq!(
+        sessions(&states)[0],
+        before[0].map(|count| count + 1),
+        "a member's session is opened on its turn and closed after it"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (9) Hot slice 4: A's new touch backend does not open: the change completes, and A's resume, which lifts
+// the pause, answers `input_backend_open_failed`, the new backends still registered. The file changed
+// back the same way, A's resume passes. Goes red when the change opens the backends itself, when a
+// backend that does not open lets the resume's self-check pass, or when the change back is refused.
+#[test]
+fn hot4_h2_a_handsets_backend_that_does_not_open_is_said_at_the_resume_and_changed_back() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = phone_states();
+    let bench = start_phone_backends(&root, ids, &states);
+    let host = &bench.host;
+    states[0]
+        .failing_touch
+        .lock()
+        .expect("fake failing touch")
+        .insert(PHONE_NEW[0].to_owned());
+    for (edit, backends, failure, connection) in [
+        (
+            phone_backends_changed(),
+            PHONE_NEW,
+            Some("input_backend_open_failed"),
+            5550,
+        ),
+        (phone_backends_back(), PHONE_OLD, None, 5552),
+    ] {
+        pause_released(host, A, connection);
+        assert_phone_applied(&bench, &root, ids, &edit);
+        let check = resumed_check(host, connection + 1);
+        assert_eq!(check.failure_code.as_deref(), failure, "{check:?}");
+        assert_eq!(registered_backends(&states[0]), backends);
+        assert!(!summary(host).instance_pauses.contains_key(A));
+    }
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
 }

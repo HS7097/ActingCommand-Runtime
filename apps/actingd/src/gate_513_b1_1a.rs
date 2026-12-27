@@ -24,8 +24,9 @@ use crate::codes::ActingdCode;
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
 use actingcommand_contract::{
-    EventActor, EventSource, IdentifierIssuer, InstallConfigPurpose, InstanceChangeKind,
-    InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
+    EventActor, EventSource, FactScalar, IdentifierIssuer, InstallConfigPurpose,
+    InstanceChangeKind, InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
+    instance_member_change,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -1122,9 +1123,9 @@ fn with_members(in_use: &InUse, at: usize, members: &[(&str, Value)]) -> Value {
 
 // b1_4_a (contracts/runtime-interface.md, "A change of an entry"): A, a fixture, and the emulator D
 // bound by discovery are in use. Each member of D's entry a running Runtime does not take
-// (`instance_index`, `nemu_app_index`, `device_group`, a backend) changed alone, two of them beside
-// one it takes, and D's row of the policy are `unsupported_change` naming D and exactly those
-// members by path, so the file takes the restart path.
+// (`instance_index`, `nemu_app_index`, `device_group`) changed alone, two of them beside
+// ones it takes (a backend among them since hot slice 4), and D's row of the policy are
+// `unsupported_change` naming D and exactly those members by path, so the file takes the restart path.
 #[test]
 fn b1_4_a_the_members_only_a_restart_takes_are_named_by_path() {
     let ids = vec![instance_id(), instance_id()];
@@ -1140,10 +1141,14 @@ fn b1_4_a_the_members_only_a_restart_takes_are_named_by_path() {
         (81, vec![index.clone()], vec![path("instance_index")]),
         (82, vec![clone.clone()], vec![path("nemu_app_index")]),
         (83, vec![group], vec![path("device_group")]),
-        (84, vec![capture], vec![path("capture_backend")]),
+        (
+            84,
+            vec![capture.clone(), clone.clone()],
+            vec![path("nemu_app_index")],
+        ),
         (
             85,
-            vec![taken, clone, index],
+            vec![taken, capture, clone, index],
             vec![path("instance_index"), path("nemu_app_index")],
         ),
     ] {
@@ -1195,6 +1200,68 @@ fn b1_4_b_a_changed_application_is_handed_over_and_no_other_change_hands_one() {
             "{ms}: no instance is registered"
         );
     }
+}
+
+// hot4_a (Workflow #513 hot slice 4, since 0.12.197; the coordinator's ruling of 12-27): of the same two,
+// D's touch backend, its capture backend and both at once are D's change in exactly those members, in a
+// dry run and in an apply's read alike, which D must be quiet for and which hands the host no
+// application and no registration; the file's rows of D name the new backends. A file a start refuses,
+// Nemu touch without Nemu capture beside it, is `candidate_invalid`, the start's refusal its cause. Goes
+// red when a changed backend takes the restart.
+#[test]
+fn hot4_a_the_two_backends_of_an_entry_are_its_change() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), discovered(D, ids[1], 2)];
+    let in_use = in_use_of(ids, entries);
+    let touch = ("touch_backend", json!("maatouch"));
+    let capture = ("capture_backend", json!("scrcpy"));
+    for (ms, members, named) in [
+        (91, vec![touch.clone()], vec!["touch_backend"]),
+        (92, vec![capture.clone()], vec!["capture_backend"]),
+        (
+            93,
+            vec![touch, capture],
+            vec!["capture_backend", "touch_backend"],
+        ),
+    ] {
+        let candidate = with_members(&in_use, 1, &members);
+        for judged in [
+            in_use.judge(ms, &candidate),
+            read_as_applied(&in_use, &candidate),
+        ] {
+            let judged = judged
+                .unwrap_or_else(|refusal| panic!("{named:?}: {}", refusal.problem().as_str()));
+            assert_eq!(judged.kind, InstanceChangeKind::Change, "{named:?}");
+            assert_eq!(judged.instance, Some((D.to_owned(), in_use.ids[1])));
+            assert_eq!(judged.changed_members, named);
+            for (member, value) in &members {
+                let key = format!("instance.{}.{member}", id_text(in_use.ids[1]));
+                let row = judged
+                    .manifest
+                    .parameters
+                    .iter()
+                    .find(|row| row.key == key)
+                    .unwrap_or_else(|| panic!("no row {key}"));
+                let named = value.as_str().expect("a backend's name");
+                assert_eq!(row.value, FactScalar::String(named.to_owned()), "{key}");
+            }
+        }
+        for member in named {
+            assert_eq!(
+                instance_member_change(member),
+                Some(InstanceMemberChange::Quiet),
+                "{member}"
+            );
+        }
+    }
+
+    let unpaired = with_members(&in_use, 1, &[("touch_backend", json!("nemu_ipc"))]);
+    let refusal = refused(in_use.judge(94, &unpaired));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::CandidateInvalid);
+    assert_eq!(
+        refusal.cause().map(|behind| behind.code().as_str()),
+        Some(HostCode::NemuInputRequiresPairedCapture.as_str())
+    );
 }
 
 // ---- Since 0.12.196 (a bound handset's entry changed; the coordinator's ruling of 12-27) ----
@@ -1259,9 +1326,10 @@ fn assert_takes_the_restart(in_use: &InUse, ms: u64, candidate: &Value, members:
     }
 }
 
-// hot3_a: on the phone of D and E beside the emulator A, each of the thirteen members a running Runtime
-// takes of a handset's entry, changed alone on D: D's change in that member alone, in a dry run and in
-// an apply's read alike, the two packages the ones it takes on a quiet instance. `start_emulator` named
+// hot3_a: on the phone of D and E beside the emulator A, each of the fifteen members a running Runtime
+// takes of a handset's entry (its two backends since hot slice 4), changed alone on D: D's change in that
+// member alone, in a dry run and in an apply's read alike, the two packages and the two backends the ones
+// it takes on a quiet instance. `start_emulator` named
 // `true`, which no handset may name, is refused as a start refuses it. Goes red when a member takes the
 // restart, and when a handset may name what it could not.
 #[test]
@@ -1288,6 +1356,8 @@ fn hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so() {
             json!({"package": "hot3-recognition"}),
         ),
         ("startup_package", json!({"package": "hot3-startup.zip"})),
+        ("touch_backend", json!("acipb")),
+        ("capture_backend", json!("acipb")),
     ];
     for (ms, (member, value)) in (101_u64..).zip(taken) {
         let candidate = with_members(&in_use, 1, &[(member, value)]);
@@ -1310,7 +1380,13 @@ fn hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so() {
             );
             assert_eq!(judged.changed_members, [member], "{member}");
         }
-        let quiet = ["recognition_package", "startup_package"].contains(&member);
+        let quiet = [
+            "recognition_package",
+            "startup_package",
+            "touch_backend",
+            "capture_backend",
+        ]
+        .contains(&member);
         assert_eq!(
             handset_member_change(member) == Some(InstanceMemberChange::Quiet),
             quiet,
@@ -1328,11 +1404,11 @@ fn hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so() {
 }
 
 // hot3_b: on the same phone, what of D's entry only a restart takes, named by path: its application,
-// alone and beside a member taken in place and a backend; its `device`, spelt otherwise; each of its
-// two backends; its Android user. Goes red when a change of the device behind the entry, or of its
-// application, is taken in place.
+// alone and beside a member taken in place and (since hot slice 4) a backend, which is not named; its
+// `device`, spelt otherwise; its Android user, alone and beside its two backends. Goes red when a change
+// of the device behind the entry, or of its application, is taken in place.
 #[test]
-fn hot3_b_a_handsets_application_device_and_backends_take_the_restart() {
+fn hot3_b_a_handsets_application_and_device_take_the_restart() {
     let in_use = phone_in_use();
     let application = ("application_id", json!("com.example.changed"));
     let touch = ("touch_backend", json!("maatouch"));
@@ -1341,22 +1417,25 @@ fn hot3_b_a_handsets_application_device_and_backends_take_the_restart() {
         (
             122,
             vec![("stuck_recovery", json!(false)), application, touch.clone()],
-            vec!["application_id", "touch_backend"],
+            vec!["application_id"],
         ),
         (
             123,
             vec![("device", json!({"kind": "handset"}))],
             vec!["device"],
         ),
-        (124, vec![touch], vec!["touch_backend"]),
         (
-            125,
-            vec![("capture_backend", json!("scrcpy"))],
-            vec!["capture_backend"],
+            124,
+            vec![("android_user_id", json!(10))],
+            vec!["android_user_id"],
         ),
         (
-            126,
-            vec![("android_user_id", json!(10))],
+            125,
+            vec![
+                touch,
+                ("capture_backend", json!("scrcpy")),
+                ("android_user_id", json!(10)),
+            ],
             vec!["android_user_id"],
         ),
     ] {

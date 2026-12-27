@@ -1209,7 +1209,7 @@ impl HostShared {
     /// with `hand_back`, the lease is the close lease of the instance's own pause handing its
     /// device back (`close_retained_instance_with`, whose callers with `hand_back` are
     /// `release_paused_instance`, fix round 1, and, Workflow #513 B1-4, the change of a paused
-    /// instance's application, `close_before_application`); while that pause holds the
+    /// instance's application or backends, `close_before_application`); while that pause holds the
     /// instance, the entries of the instance it holds back (its routine entries: a startup package,
     /// a ladder's claim) are not ahead of the lease either (`PauseHandBack`): none of them can be
     /// granted while the pause holds, they keep their place, and after the resume they are granted

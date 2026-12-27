@@ -45,8 +45,9 @@
 //!   that differs. Workflow #513 B1-4: of a changed
 //!   instance, any member a running Runtime does not take
 //!   (`actingcommand_contract::instance_member_change`: its id, its device and its emulator, its
-//!   device group, its two backends, its adb and tool settings, its policy row), all of them named by
-//!   path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's ruling of
+//!   device group, its adb and tool settings, its policy row; until 0.12.197 its two backends), all of
+//!   them named by path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's
+//!   ruling of
 //!   12-27, in place of his ruling 40 of 12-05 for a handset's change): of a handset's entry the same
 //!   members are taken but its `application_id`
 //!   (`actingcommand_contract::handset_member_change`), when both files name a handset of one device

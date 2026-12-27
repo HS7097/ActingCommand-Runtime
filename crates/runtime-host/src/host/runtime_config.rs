@@ -277,6 +277,14 @@ impl HostShared {
         instance_alias: &str,
     ) -> RuntimeHostResult<()> {
         self.take_applied_config_of_no_instance(applied)?;
+        self.take_backends_in_effect(instance_alias)
+    }
+
+    /// Workflow #513 hot slice 4: the instance `instance_alias` takes its backends in effect when its
+    /// registration names others, by the start's step for one instance (`apply_restored_backends_of`):
+    /// one an apply adds ([`Self::take_applied_config`]) and one whose entry changed a backend
+    /// (`instance_edit.rs`), whose session was closed before. Nothing is opened.
+    pub(super) fn take_backends_in_effect(&self, instance_alias: &str) -> RuntimeHostResult<()> {
         for (alias, backends) in self.backends_in_effect()? {
             if alias == instance_alias {
                 self.apply_restored_backends_of(&alias, &backends)?;
@@ -306,8 +314,8 @@ impl HostShared {
     /// changed: the configuration over the applied file in effect as an instruction puts one in
     /// effect ([`Self::put_config_in_effect`], a resource book switch it turns noted with it), its
     /// facts recorded first ([`Self::record_applied_config`]) and its readers told; the caller holds
-    /// `config_override_gate`. The instance's backends in effect are those before (the change is
-    /// refused otherwise), so none is touched.
+    /// `config_override_gate`. No backend is touched here: a change of the instance's own takes them
+    /// next ([`Self::take_backends_in_effect`]), and any other leaves those in effect as they were.
     pub(super) fn take_applied_config_of_change(
         &self,
         applied: EffectiveConfig,
