@@ -801,30 +801,20 @@ fn look_request_invalid() -> RuntimeHostError {
     )
 }
 
-/// Since 0.12.195, tests only: what the looks at one battle know.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RunOutWatchForTest {
-    pub(crate) rounds_left: u32,
-    pub(crate) clear_looks: u32,
-    pub(crate) in_flight: bool,
-}
-
+/// Since 0.12.195, tests only.
 #[cfg(test)]
 impl RuntimeHost {
-    /// Since 0.12.195: what the looks at the battle of `alias` that runs out know; `None` without one.
+    /// What the looks at the battle of `alias` that runs out know: the rounds left, the looks one after
+    /// another that showed a page outside it, and whether one is queued or runs; `None` when no battle
+    /// of it runs out.
     pub(crate) fn run_out_watch_for_test(
         &self,
         alias: &str,
-    ) -> RuntimeHostResult<Option<RunOutWatchForTest>> {
+    ) -> RuntimeHostResult<Option<(u32, u32, bool)>> {
         Ok(
             lock(&self.shared_ref(OPERATION)?.realtime_run_outs, OPERATION)?
                 .get(alias)
-                .map(|watch| RunOutWatchForTest {
-                    rounds_left: watch.rounds_left,
-                    clear_looks: watch.clear_looks,
-                    in_flight: watch.in_flight,
-                }),
+                .map(|watch| (watch.rounds_left, watch.clear_looks, watch.in_flight)),
         )
     }
 }

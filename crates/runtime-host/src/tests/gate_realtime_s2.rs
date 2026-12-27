@@ -39,6 +39,7 @@
 //! the template target `pause_icon`, a 4x4 icon of four flat quadrants searched at (8, 4), which the
 //! sound set's pause follows; the frames show it swapped (never matched) unless a test draws it,
 //! and a click that follows a colour probe, which gives no box to press, is `target_boxless` (d).
+//! Since 0.12.195 the harness also starts with A and C on one device (`gate_realtime_hand_over`).
 
 use super::gate_369_s6c::of_request;
 use super::*;
@@ -404,10 +405,17 @@ pub(super) struct Realtime {
     root: TempDir,
     packs: TempDir,
     next_connection: AtomicU64,
+    /// Whether A and C are one device group of several.
+    one_device: bool,
 }
 
 impl Realtime {
     pub(super) fn start() -> Self {
+        Self::start_on(false)
+    }
+
+    /// The harness, A and C on one device when `one_device`.
+    pub(super) fn start_on(one_device: bool) -> Self {
         let root = TempDir::new().expect("tempdir");
         let packs = TempDir::new().expect("packs tempdir");
         game_root(packs.path());
@@ -432,7 +440,7 @@ impl Realtime {
             ));
         }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
-        let host = Self::host(&root, &packs, &clock, &ids, &states);
+        let host = Self::host(&root, &packs, &clock, &ids, &states, one_device);
         Self {
             host,
             clock,
@@ -441,6 +449,7 @@ impl Realtime {
             root,
             packs,
             next_connection: AtomicU64::new(8_000),
+            one_device,
         }
     }
 
@@ -450,8 +459,9 @@ impl Realtime {
         clock: &Arc<ManualRuntimeClock>,
         ids: &BTreeMap<&'static str, InstanceId>,
         states: &BTreeMap<&'static str, Arc<FakeState>>,
+        one_device: bool,
     ) -> RuntimeHost {
-        let config = config(root)
+        let mut config = config(root)
             .with_policy_inputs(identities())
             // Realtime S3 fix round 1: a judgement may run to its request's bound (40 s and more on
             // the manual clock, `gate_realtime_s3`'s t) under one lease, so the leases last the
@@ -478,6 +488,16 @@ impl Realtime {
                     })
                     .collect(),
             );
+        if one_device {
+            let device = ids.values().copied().min().expect("the group's members");
+            config = config
+                .with_device_keys(ids.values().map(|member| (*member, device)).collect())
+                .with_device_group_names(
+                    ids.keys()
+                        .map(|alias| ((*alias).to_owned(), "device.one".to_owned()))
+                        .collect(),
+                );
+        }
         let entries = states
             .iter()
             .map(|(alias, state)| ((*alias).to_owned(), ids[alias], Arc::clone(state)))
@@ -501,6 +521,7 @@ impl Realtime {
             ids,
             root,
             packs,
+            one_device,
             ..
         } = self;
         assert!(
@@ -508,7 +529,7 @@ impl Realtime {
             "the Runtime ran before its restart"
         );
         host.close().expect("close the host");
-        let host = Self::host(&root, &packs, &clock, &ids, &states);
+        let host = Self::host(&root, &packs, &clock, &ids, &states, one_device);
         Self {
             host,
             clock,
@@ -517,6 +538,7 @@ impl Realtime {
             root,
             packs,
             next_connection: AtomicU64::new(9_000),
+            one_device,
         }
     }
 
@@ -545,7 +567,7 @@ impl Realtime {
             .expect("the request's receipt")
     }
 
-    fn send(&self, operation: RuntimeOperation) -> RuntimeReceipt {
+    pub(super) fn send(&self, operation: RuntimeOperation) -> RuntimeReceipt {
         self.submit(&Self::request(operation))
     }
 
@@ -581,7 +603,7 @@ impl Realtime {
     }
 
     /// A person's resume of `alias`: answered Completed.
-    fn resume(&self, alias: &str) {
+    pub(super) fn resume(&self, alias: &str) {
         let resumed = self.send(RuntimeOperation::ResumeScheduling {
             scope: SchedulingPauseScope::Instance {
                 instance_alias: alias.to_owned(),
@@ -597,7 +619,7 @@ impl Realtime {
     }
 
     /// A person's pause of `alias` (no deadline): answered Completed.
-    fn person_pause(&self, alias: &str) {
+    pub(super) fn person_pause(&self, alias: &str) {
         let paused = self.send(pause(alias, PERSON, SchedulingPauseMode::Stand, None));
         assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
     }

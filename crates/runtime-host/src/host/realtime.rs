@@ -184,8 +184,6 @@ use actingcommand_execution_kernel::{PreparedPageObservation, canonical_page_anc
 // Since 0.12.195: a realtime takeover handed over with its battle on, and the looks at that battle
 // while it runs out.
 mod run_out;
-#[cfg(test)]
-mod tests;
 
 pub(super) use run_out::{PendingRunOutLook, RunOutWatches};
 
@@ -2573,3 +2571,7 @@ impl RuntimeHost {
         }))
     }
 }
+
+// Since 0.12.195: what a receipt without an answer says of the agent's input.
+#[cfg(test)]
+mod tests;

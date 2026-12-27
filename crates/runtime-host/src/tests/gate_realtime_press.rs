@@ -38,8 +38,9 @@
 //!   `realtime_hold_missing` its `caused_by`, nothing pressed after it; gone right after the input, it
 //!   is `sent`.
 //! - o: another page after the resume's press: the input is not sent and the request completes,
-//!   `resumed` `not_in_battle`; a battle that shows after that page is paused, a page that stays is
-//!   not in battle once the entry's time passed.
+//!   `resumed` `not_in_battle`; a battle that shows after that page is paused, also where the pause menu
+//!   flashes once more between the two, and a page that stays is not in battle once the entry's time
+//!   passed.
 //! - p: a terminal record that cannot be written: what became of the input stays on the answer; a
 //!   press that pressed nothing, and another action, fail with that failure and no answer.
 //! - q: the capture after the resume's press fails, fatal or not: the input is not sent, the battle is
@@ -98,7 +99,7 @@ fn resumed(answer: &RealtimeControlAnswer) -> &RealtimeJudgement {
 }
 
 /// The codes `receipt`'s outcome was caused by.
-fn causes(receipt: &RuntimeReceipt) -> Vec<String> {
+pub(super) fn causes(receipt: &RuntimeReceipt) -> Vec<String> {
     receipt
         .outcome()
         .causes()
@@ -111,7 +112,7 @@ fn causes(receipt: &RuntimeReceipt) -> Vec<String> {
 type Failure = fn() -> DeviceError;
 
 /// `then` runs while the `ahead`-th capture of A from now is taken.
-fn at_capture(held: &Realtime, ahead: usize, then: impl Fn() + Send + Sync + 'static) {
+pub(super) fn at_capture(held: &Realtime, ahead: usize, then: impl Fn() + Send + Sync + 'static) {
     let state = &held.states[A];
     let at = state.capture_count.load(Ordering::Acquire) + ahead;
     let mut script = state.pixel_script.lock().expect("pixel script");
@@ -139,7 +140,7 @@ fn fail_input_after_capture(held: &Realtime, ahead: usize, error: Failure) {
 
 /// The capture of A after the `ahead - 1` next ones fails, once: `fatal` for its work, as an
 /// emulator's fails, or passing.
-fn fail_capture(held: &Realtime, ahead: usize, fatal: bool) {
+pub(super) fn fail_capture(held: &Realtime, ahead: usize, fatal: bool) {
     fail_capture_ahead(held, ahead);
     held.states[A]
         .transient_capture_failure
@@ -608,6 +609,15 @@ fn realtime_press_o_another_page_after_the_resume_sends_nothing_and_a_battle_aft
         1 => vec!["battle_field"],
         _ => vec!["battle_paused"],
     };
+    // The pause menu flashes once more after that page, before the battle: the battle runs all the
+    // same, so that frame is no paused battle (the review of the first slice, J1).
+    let flashes: Screen = |capture, inputs| match inputs {
+        0 => vec!["battle_paused"],
+        1 if capture < 3 => vec!["result"],
+        1 if capture < 5 => vec!["battle_paused"],
+        1 => vec!["battle_field"],
+        _ => vec!["battle_paused"],
+    };
     // It stays: the battle is over.
     let over: Screen = |_, inputs| match inputs {
         0 => vec!["battle_paused"],
@@ -616,6 +626,11 @@ fn realtime_press_o_another_page_after_the_resume_sends_nothing_and_a_battle_aft
     for (screen, paused, sent) in [
         (
             between,
+            RealtimeVerdict::Paused,
+            vec![RESUME_TAP, PAUSE_TAP],
+        ),
+        (
+            flashes,
             RealtimeVerdict::Paused,
             vec![RESUME_TAP, PAUSE_TAP],
         ),

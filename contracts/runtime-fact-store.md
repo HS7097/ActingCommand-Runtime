@@ -895,7 +895,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
   persist gate, when a `RealtimeControl` declares a takeover realtime (its row
   written) or normal (its row dropped); a client cannot write a runtime fact. A
   row counts only while the application's own pause is the hold it names: the
-  same reason and the same deadline. A hold resumed, displaced by a person's
+  same reason and the same deadline. Since 0.12.195 (`hand_over`,
+  `runtime-client` 44) a takeover handed over with its battle on has its row
+  written again, in the same shape, under the pause that replaced its hold
+  (`hold_reason` `takeover.running_out` and that deadline): the row of the
+  battle the Runtime looks at. A hold resumed, displaced by a person's
   pause or lifted at its deadline leaves its row counting for nothing; each
   write drops every row that no longer counts, and nothing else cleans it up. A
   start replays it with the program facts and restores the hold with its

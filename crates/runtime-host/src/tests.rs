@@ -964,6 +964,10 @@ mod gate_realtime_s3;
 // only once the battle was seen running, and the battle paused again, all under one lease; what
 // became of the input on every path that falls short.
 mod gate_realtime_press;
+// A realtime takeover handed over (`runtime-client` 44): a paused battle resumed and the takeover's
+// holds replaced by the Runtime's own pause, never without one in between; the looks that end it, its
+// deadline, a restart and the rounds that press the resume.
+mod gate_realtime_hand_over;
 
 // The console's live view, S0 (`runtime-client` 34): an open past a bound of the contract is
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).

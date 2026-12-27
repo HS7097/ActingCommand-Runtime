@@ -71,7 +71,7 @@ fn frame() -> RealtimeFrame {
 }
 
 /// A judgement of `click` that ended with `verdict` or `shortfall` after `presses` presses.
-fn judged(
+pub(super) fn judged(
     click: RealtimePress,
     verdict: Option<RealtimeVerdict>,
     shortfall: Option<RealtimeShortfall>,
