@@ -3835,7 +3835,7 @@
         {"name": "state_root_installation", "form": "switch", "type": "boolean", "required": false, "note": "#453 S12: also answer state_root {path, installation}, the configured state root and its installation state as the live build's check-config reports it, which starts that program; off by default (no process is started); left out while an installer operation is unfinished"}
       ],
       "help": "Reads the installation's state of this root, or one installer operation's progress.",
-      "output": "the installation's state, or one operation's progress",
+      "output": "the installation's state, or one operation's progress; without, the parts of a build this root does without ([mcp]), only when there is one",
       "writes": false,
       "irreversible": false,
       "runtime": "offline",
@@ -4724,7 +4724,7 @@
       "new": "#434 LAB-5G5b (the MCP entry's second generation, entry_protocol 2)",
       "slice": "LAB-5",
       "status": "planned",
-      "notes": "LAB-5G5b: the plan actingcommand-mcp-entry-g2 asks as actinglab.exe --json mcp plan --entry-protocol 2; the rules of the first generation's plan hold (contracts/install-cli.md, The MCP entry); a build whose manifests list no actinglab-mcp.exe refuses mcp_server_not_in_build; crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json is the sample both programs test against"
+      "notes": "LAB-5G5b: the plan actingcommand-mcp-entry-g2 asks as actinglab.exe --json mcp plan --entry-protocol 2; the rules of the first generation's plan hold (contracts/install-cli.md, The MCP entry); a build whose manifests list no actinglab-mcp.exe refuses mcp_server_not_in_build; a root built or adopted with --mcp false refuses mcp_not_installed (since 0.12.195); crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json is the sample both programs test against"
     }
   ]
 }
