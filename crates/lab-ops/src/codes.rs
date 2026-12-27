@@ -863,7 +863,7 @@ actingcommand_contract::outcome_vocabulary! {
         MemberPath => "member_path",
         /// An entry is a link, or no file and no folder.
         MemberLink => "member_link",
-        /// Two entries lead to one place.
+        /// Two entries lead to one place, or a folder is written in two ways.
         MemberRepeated => "member_repeated",
         /// More files than a host may have (`count`, `limit_count`).
         FilesTooMany => "files_too_many",
@@ -877,7 +877,8 @@ actingcommand_contract::outcome_vocabulary! {
         AboutUnread => "about_unread",
         /// The identifier or the version names no folder (`json_pointer`).
         NameInvalid => "name_invalid",
-        /// A file this system runs is one the declaration does not name (`count`).
+        /// A file this system or a host runs, a zip among them, is one the declaration does not name
+        /// (`count`).
         ExecutableUnnamed => "executable_unnamed",
         /// What was written into the root is not what the zip holds.
         WrittenDiffers => "written_differs",

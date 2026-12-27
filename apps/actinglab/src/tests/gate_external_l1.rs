@@ -10,7 +10,7 @@
 //   application or the program's folder is refused by that flag, and an `update` needs neither.
 //   External runners L2: `external-runner inspect` takes that folder in its place, and neither row
 //   needs a declaration. External runners L3: `external-runner host place` needs the zip and the file
-//   that lists it, and `external-runner host list` takes nothing.
+//   that lists it, and `external-runner host list` nothing.
 
 use crate::cli_module::{self, words};
 use serde_json::{Value, json};
@@ -119,8 +119,8 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
         (
             "external-runner host list",
             "ac_external_runner_host_list",
-            Vec::new(),
-            json!({}),
+            vec!["--verify"],
+            json!({"verify": true}),
         ),
     ];
     for (name, tool, rest, params) in rows {

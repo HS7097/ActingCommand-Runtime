@@ -85,7 +85,7 @@ fn external_l1_m1_the_tools_take_the_rows_parameters() {
         (
             "external-runner host list",
             "ac_external_runner_host_list",
-            &[],
+            &["verify"],
             &[],
         ),
     ];

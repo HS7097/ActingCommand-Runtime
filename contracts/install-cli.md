@@ -2776,27 +2776,30 @@ The rescue face:
   `writes` false, `runtime` `optional`: `external-runner inspect <folder> [--instance <alias>]
   [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--config <file>]` says which
   program is in a folder before anything is registered. It runs nothing.
-  - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it
-    every `external-runner.json` in a folder of the folder `runner-hosts` beside the program's own
-    (`<around>\runner-hosts\<any name>\external-runner.json` for `<around>\<program>`, once links are
-    resolved) and, since 0.12.198, that of the newest version of each kind placed in the root the Lab runs
-    from ("The hosts placed in the root"; with `--config` too). **One beside the program goes first**: a
-    person put it there for that copy, so where one of those knows the program no placed one is asked;
-    `declaration` names the one taken. `declarations` lists each one looked at, `{path, source, id, state,
-    missing?, cause?}`: `source` `given`, `beside_program` or `installed`; `state` `recognised`,
-    `file_missing` (`missing` the file of its `detect` that is not there), `no_detect` (one of the first
-    version, which does not say how to know its program) or `unread` (`cause`). `searched` lists the
-    folders looked through.
+  - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it,
+    since 0.12.198, that of the newest version of each kind placed in the root the Lab runs from ("The
+    hosts placed in the root"; with `--config` too), and every `external-runner.json` in a folder of the
+    folder `runner-hosts` beside the program's own (`<around>\runner-hosts\<any name>\external-runner.json`
+    for `<around>\<program>`, once links are resolved). **A placed one goes first** (the coordinator's
+    ruling of 2026-12-28): its files were checked when it was placed and its versions are told apart, while
+    whoever may write the folder around the program may put one beside it. One beside the program is asked
+    only where its kind is not placed in the root and no placed one knows the program. `declarations`
+    lists each one looked at, `{path, source, id, state, missing?, cause?, skipped?}`: `source` `given`,
+    `installed` or `beside_program`; `state` `recognised`, `file_missing` (`missing` the file of its
+    `detect` that is not there), `no_detect` (one of the first version, which does not say how to know its
+    program) or `unread` (`cause`); `skipped` `true` for one that knows the program and was not asked.
+    `searched` lists the folders looked through.
   - **Nothing is guessed.** No declaration that knows the program is `runner_not_recognised` (`path`,
-    `count` how many were looked at, `json_pointer` for one that was named); more than one of those
-    beside it, or, where none of those does, of the placed ones, `runner_kind_ambiguous` (`path`,
-    `count`): name the one meant. One that does not read refuses nothing by itself and is linked to such
+    `count` how many were looked at, `json_pointer` for one that was named), a kind whose placed version
+    does not know it and that is `skipped` beside it too; more than one of those asked
+    `runner_kind_ambiguous` (`path`, `count`): name the one meant. One that does not read refuses nothing by itself and is linked to such
     a refusal.
   - **`in_use`** `{path, external_runner, alias}`, beside a refusal too: the folder is a copy that runner
     has already, for that application (`null` for a runner attached to none); another application takes
     a copy in another folder. `null` when it is nobody's.
-  - **What is found**: `kind`, `label`, `declaration` `{path, source}`, `version` `{min, max, file,
-    version, read, in_range, cause?}` (`null` for a declaration without `versions`; `in_range` `null` when
+  - **What is found**: `kind`, `label`, `declaration` `{path, source, skipped?}` (`skipped` the paths of
+    those beside the program that know it too and were not asked, when there are any; an `add` answers it
+    too), `version` `{min, max, file, version, read, in_range, cause?}` (`null` for a declaration without `versions`; `in_range` `null` when
     it cannot be told, `false` shown and never refused), `adb_server` as the declaration writes it, and
     `folders`, the declaration's others, `{name, from, optional, path}`, `path` `null` for one the caller
     has not given.
@@ -2809,12 +2812,16 @@ The rescue face:
 - **The hosts placed in the root** (External runners L3, since 0.12.198;
   [external-runner-declaration.md](external-runner-declaration.md), "The attachment of a host"). Two rows:
   `external-runner host place <zip> --sums <file> [--plan]` (`writes`, `runtime` `offline`: it asks no
-  Runtime, and whether one runs makes no difference) and `external-runner host list` (`writes` false,
-  `runtime` `optional`). With a host placed, a person gives an `add` the program's own folder and nothing
+  Runtime, and whether one runs makes no difference) and `external-runner host list [--verify]` (`writes`
+  false, `runtime` `optional`). With a host placed, a person gives an `add` the program's own folder and nothing
   else.
   - **Where.** `<root>\runner-hosts\<kind>\<version>\`. A version that is there, whatever is in it, is
     `runner_host_version_exists` (`path`): none is replaced and none removed, since runners are registered
-    with its files' digests. **No registration changes**: a runner goes on with the version it was
+    with its files' digests. The refusal has `compared`, what is there beside the attachment, every file
+    read: `{whole, files, extra}`, `whole` `true` when it is the attachment byte for byte, else `files`
+    each packed file that is not there as it was packed, `{file, state, cause?}` with `state` `missing`,
+    `sha256_mismatch` or `unreadable`, and `extra` the files that were not packed; `null` when the folder
+    could not be listed (linked). **No registration changes**: a runner goes on with the version it was
     registered with, until `external-runner update <runner> --declaration <the new version's declaration>`.
   - **Nothing is written before the whole attachment was judged**, both files on a drive of this machine:
     the `SHA256SUMS`, every entry, that each file unpacks to what was packed, the declaration. What is
@@ -2832,13 +2839,18 @@ The rescue face:
     `newest`, `zip`, `zip_sha256`.
   - **Which version is newest.** What is before the first `-` is compared part by part, its numbers as
     numbers (`1.10` after `1.9`, `1.2.0` after `1.2`); of two that are the same there, the one with nothing
-    after it is the newer (`1.2.0` after `1.2.0-rc2`), else what follows is compared the same way.
+    after it is the newer (`1.2.0` after `1.2.0-rc2`), else what follows is compared the same way. Only a
+    `-` marks what comes before a release: `1.2.0rc1` is newer than `1.2.0`.
   - **`undo`**, while no operation followed, moves the version's folder to
     `install\runner-hosts\<kind>-<version>.rolledback-<ms2>`, but not while a runner the configuration
     registers uses it: `runner_host_version_in_use` (`path`, `external_runner`, `alias`), nothing moved.
   - **The list**: `hosts`, a row `{kind, newest, versions}` for each kind, `versions` each `{version,
     folder, label, used_by, cause?}`, the newest first, `used_by` the runners `{external_runner, instance}`
     whose program or a file lies in it; `others`, what else is in the folder; `config` as the runners' list.
+    It reads no file of a version but its declaration. **`--verify`** reads every one again beside the
+    digests its placement journalled: `verified`, a row `{kind, version, operation_id, compared}` for each
+    version, `compared` as above, both `null` for one no journal of this root says was placed; a version
+    that lost its declaration, which `versions` leaves out, has its row too. Nothing is mended.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
@@ -4172,7 +4184,7 @@ the fragment registers, names the command.
   `install_external_runner_host_place` and `install_external_runner_host_list`; `install_refusal`
   `runner_host_attachment_invalid` (`runner_host_problem`, `path`, and as the problem has them
   `json_pointer`, `count`, `limit_count`, `limit_bytes`, `expected_sha256`, `actual_sha256`) and
-  `runner_host_version_exists` (`path`) of the first, and `runner_host_version_in_use` (`path`,
+  `runner_host_version_exists` (`path`, and the answer's `compared`) of the first, and `runner_host_version_in_use` (`path`,
   `external_runner`, `alias`) of its `undo`; the key and the vocabulary `runner_host_problem`; the
   operation kind `runner_host_place` and the step kind `place_host`; the existing
   `runner_declaration_invalid`, `operation_unfinished` and `config_unreadable`; no code is new.

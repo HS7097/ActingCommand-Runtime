@@ -8,9 +8,10 @@
 //!
 //! - **Where.** `<root>\runner-hosts\<kind>\<version>\`, a new folder for each version: one that is there
 //!   is refused, never replaced, and none is removed, since runners are registered with its files'
-//!   digests. The kind is the declaration's identifier, the version what the host says of itself. No
-//!   registration and no configuration is changed: a runner goes on with the version it was registered
-//!   with until a person updates it.
+//!   digests; the refusal says whether what is there is the attachment, file by file ([`Compared`]). The
+//!   kind is the declaration's identifier, the version what the host says of itself. No registration and
+//!   no configuration is changed: a runner goes on with the version it was registered with until a person
+//!   updates it.
 //! - **What of** ([`Attachment`]): a zip and the `SHA256SUMS` that lists it, both on this machine;
 //!   nothing is fetched. The zip is read into memory once and everything is judged there before anything
 //!   is written: its digest, every entry's name and kind, how many and how large the files are, that each
@@ -28,7 +29,9 @@
 //! - **Which is newest** ([`Age`]): what a version writes before its first `-` is compared part by part,
 //!   its numbers as numbers; of two that are the same there, the one with nothing after it is the newer,
 //!   else what follows is compared the same way. `1.10` is newer than `1.9`, `1.2.0` than `1.2`, and
-//!   `1.2.0` than `1.2.0-rc2`.
+//!   `1.2.0` than `1.2.0-rc2`; `1.2.0rc2`, which has no `-`, is newer than `1.2.0`.
+//! - **What became of it** ([`verified`]): `host list --verify` reads every version again and compares it
+//!   with the digests its placement journalled. Without it no file is read but the declarations.
 
 use super::external_runner::{self, CONFIG, text_at};
 use super::files;
@@ -43,7 +46,7 @@ use super::{Answer, undo};
 use crate::cli_line::{self, Exit};
 use crate::codes::{InstallLocation, InstallRefusal, RunnerHostProblem};
 use crate::rescue::{self, Context};
-use actingcommand_contract::outcome::{Detail, IoOp, Outcome};
+use actingcommand_contract::outcome::{CauseRelation, Detail, FileState, IoOp, Outcome};
 use actingcommand_contract::safe_source_path;
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::initiator::Initiator;
@@ -53,7 +56,7 @@ use actingcommand_runtime_config::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -71,6 +74,11 @@ const ZIP_WORD: &str = "<zip>";
 const SUMS: &str = "sums";
 const SUMS_FLAG: &str = "--sums";
 const PLAN: &str = "plan";
+/// The list's parameter, and what it answers with it.
+const VERIFY: &str = "verify";
+const VERIFIED: &str = "verified";
+/// What is in a version's folder beside what was packed ([`Compared`]).
+const COMPARED: &str = "compared";
 /// The text every attachment has beside its declaration: the notices of what the host is made of.
 pub(crate) const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 /// The most bytes of a zip, and of its files together once unpacked; of files a host has as many as a
@@ -78,12 +86,15 @@ pub(crate) const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 const MAX_BYTES: u64 = 256 * 1_024 * 1_024;
 /// The longest name of a kind's or a version's folder.
 const MAX_NAME_BYTES: usize = 64;
-/// How the names end of the files this system runs, loads or hands to a program that runs them; a file
-/// that begins as a program or a library does is one whatever its name.
-const RUNS: [&str; 26] = [
+/// How the names end of the files this system runs, loads or hands to a program that runs them.
+const RUNS: [&str; 27] = [
     "bat", "cmd", "com", "cpl", "dll", "exe", "hta", "jar", "js", "jse", "lnk", "msi", "ocx",
-    "ps1", "psm1", "py", "pyc", "pyd", "pyw", "pyz", "scr", "sys", "vbe", "vbs", "wsf", "wsh",
+    "ps1", "psm1", "pth", "py", "pyc", "pyd", "pyw", "pyz", "scr", "sys", "vbe", "vbs", "wsf",
+    "wsh",
 ];
+/// How the bytes begin of such a file whatever its name: a program or a library, and a zip (one with
+/// files, one with none and one in parts), since a host may load what it runs out of one.
+const RUNS_BEGIN: [&[u8]; 4] = [b"MZ", b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"];
 
 /// `runner_host_attachment_invalid` of `problem`, `path` what of the attachment has it.
 fn unfit(problem: RunnerHostProblem, path: impl AsRef<Path>) -> Outcome {
@@ -107,11 +118,6 @@ fn another_zip(zip: &Path, expected: &str, actual: &str) -> Outcome {
     unfit(RunnerHostProblem::SumsMismatch, zip)
         .expected_sha256(format!("sha256:{expected}"))
         .actual_sha256(format!("sha256:{actual}"))
-}
-
-/// The root holds the version whose folder is `folder` already.
-fn already_there(folder: &Path) -> Outcome {
-    super::refusal(PLACE, InstallRefusal::RunnerHostVersionExists).path(files::plain(folder))
 }
 
 /// The place of the entry `name` of `zip` as an outcome names it: below the zip, as it is written there.
@@ -147,12 +153,14 @@ fn name_valid(name: &str) -> bool {
         && place_valid(name)
 }
 
-/// Whether the file `name`, whose bytes are `content`, is one this system runs or loads ([`RUNS`]).
+/// Whether the file `name`, whose bytes are `content`, is one this system or a host runs or loads
+/// ([`RUNS`], [`RUNS_BEGIN`]).
 fn runs(name: &str, content: &[u8]) -> bool {
     let ending = name
         .rsplit_once('.')
         .map(|(_, ending)| ending.to_ascii_lowercase());
-    content.starts_with(b"MZ") || ending.is_some_and(|ending| RUNS.contains(&ending.as_str()))
+    RUNS_BEGIN.iter().any(|begin| content.starts_with(begin))
+        || ending.is_some_and(|ending| RUNS.contains(&ending.as_str()))
 }
 
 /// Whether anything is at `path`, a link that leads nowhere too.
@@ -167,29 +175,30 @@ fn there(path: &Path) -> Result<bool, Outcome> {
 }
 
 /// The zip of an attachment, opened over its bytes.
-struct Contents<'b> {
+pub(super) struct Contents<'b> {
     zip: &'b Path,
     archive: ZipArchive<Cursor<&'b [u8]>>,
 }
 
 impl<'b> Contents<'b> {
-    fn open(zip: &'b Path, bytes: &'b [u8]) -> Result<Self, Outcome> {
+    pub(super) fn open(zip: &'b Path, bytes: &'b [u8]) -> Result<Self, Outcome> {
         let archive = ZipArchive::new(Cursor::new(bytes))
             .map_err(|error| unreadable(zip, files::zip_failure(&error).path(zip)))?;
         Ok(Self { zip, archive })
     }
 
     /// The names of its files, once every entry is one a host may have: a plain relative path
-    /// (`member_path`), a file or a folder (`member_link`), its place its own whatever the case
-    /// (`member_repeated`), and all of them within the two bounds.
+    /// (`member_path`), a file or a folder (`member_link`), its place its own whatever the case and each
+    /// folder of it written in one way (`member_repeated`), and all of them within the two bounds.
     fn names(&mut self) -> Result<Vec<String>, Outcome> {
         const KIND: u32 = 0o170_000;
         const FOLDER: u32 = 0o040_000;
         const FILE: u32 = 0o100_000;
         let zip = self.zip;
         let mut names = Vec::new();
-        // Each place in lowercase, and whether a file has it.
-        let mut places = BTreeMap::<String, bool>::new();
+        // Each place in lowercase, the folders around an entry too: how it is written, and whether a file
+        // has it.
+        let mut places = BTreeMap::<String, (String, bool)>::new();
         let mut bytes = 0_u64;
         for index in 0..self.archive.len() {
             let entry = self
@@ -213,24 +222,20 @@ impl<'b> Contents<'b> {
             if !plain {
                 return Err(unfit(RunnerHostProblem::MemberLink, within(zip, &name)));
             }
-            let had = places.insert(place.to_lowercase(), !is_folder);
-            // A folder may be written twice, and before or after what is in it.
-            if had.is_some_and(|file| file || !is_folder) {
-                return Err(unfit(RunnerHostProblem::MemberRepeated, within(zip, &name)));
+            let around = place.match_indices('/').map(|(end, _)| end);
+            for end in around.chain([place.len()]) {
+                let written = &place[..end];
+                let is_file = !is_folder && end == place.len();
+                let had = places.insert(written.to_lowercase(), (written.to_owned(), is_file));
+                // A folder may be there again, before or after what is in it, and only as it was written:
+                // this system would make one folder of two that differ in case.
+                if had.is_some_and(|(before, was_file)| is_file || was_file || before != written) {
+                    return Err(unfit(RunnerHostProblem::MemberRepeated, within(zip, &name)));
+                }
             }
             if !is_folder {
                 bytes = bytes.saturating_add(entry.size());
                 names.push(name);
-            }
-        }
-        for name in &names {
-            let place = name.to_lowercase();
-            let mut inner = place.as_str();
-            while let Some((around, _)) = inner.rsplit_once('/') {
-                if places.get(around) == Some(&true) {
-                    return Err(unfit(RunnerHostProblem::MemberRepeated, within(zip, name)));
-                }
-                inner = around;
             }
         }
         if names.len() > MAX_FILES {
@@ -246,7 +251,7 @@ impl<'b> Contents<'b> {
 
     /// The bytes the file `name` unpacks to, checked by the zip's own sum; at most `left` of them,
     /// whatever size the zip says.
-    fn read(&mut self, name: &str, left: u64) -> Result<Vec<u8>, Outcome> {
+    pub(super) fn read(&mut self, name: &str, left: u64) -> Result<Vec<u8>, Outcome> {
         let zip = self.zip;
         let entry = self
             .archive
@@ -560,7 +565,10 @@ pub(crate) fn place_row(context: &Context<'_>, params: Params<'_>) -> Exit {
         attachment.placing.beside = hosts.versions_of(&attachment.placing.kind);
         let folder = paths.at(&attachment.placing.folder());
         if there(&folder)? {
-            return Err(already_there(&folder));
+            let refused = already_there(&attachment.placing, &folder);
+            let mut members = Map::new();
+            members.insert(COMPARED.to_owned(), json!(refused.compared));
+            return Ok(cli_line::receipt(members, &refused.outcome, true));
         }
         if plan_only {
             let mut members = attachment.placing.members(&paths);
@@ -631,26 +639,112 @@ fn placing_of(operation: &Operation<'_>) -> Result<Placing, Outcome> {
     })
 }
 
-/// The first file that keeps the folder `folder` from holding the files of `placing` and no other, by its
-/// relative path: one that is not there, one too many or one of another content.
-fn differing(placing: &Placing, folder: &Path) -> Result<Option<String>, Outcome> {
-    let listed = files::list_files(folder)?;
-    let missing = placing.files.keys().find(|file| !listed.contains(file));
-    let other = listed
-        .iter()
-        .find(|file| !placing.files.contains_key(file.as_str()));
-    if let Some(file) = missing.or(other) {
-        return Ok(Some(file.clone()));
-    }
-    for (file, sha256) in &placing.files {
-        let path = files::join_relative(folder, file);
-        let (actual, _) = files::sha256_file(&path)
-            .map_err(|error| files::os_failure(&path, &error, IoOp::Read))?;
-        if actual != *sha256 {
-            return Ok(Some(file.clone()));
+/// A packed file that is not in a folder as it was packed.
+struct Other {
+    /// Its relative path.
+    file: String,
+    state: FileState,
+    /// Why it was not read, of one that is `unreadable`.
+    cause: Option<Outcome>,
+}
+
+/// What is in a folder beside the files that were packed: whole when it holds every one of them, byte for
+/// byte, and no other.
+struct Compared {
+    others: Vec<Other>,
+    /// The files that were not packed, by their relative paths.
+    extra: Vec<String>,
+}
+
+impl Compared {
+    /// The folder `folder`, which is there, beside `packed`, every packed file's SHA-256 by its relative
+    /// path. Each file that is there is read whole.
+    fn of(packed: &BTreeMap<String, String>, folder: &Path) -> Result<Self, Outcome> {
+        let listed = files::list_files(folder)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let mut others = Vec::new();
+        for (file, sha256) in packed {
+            let (state, cause) = if listed.contains(file) {
+                let path = files::join_relative(folder, file);
+                match files::sha256_file(&path) {
+                    Ok((actual, _)) if actual == *sha256 => continue,
+                    Ok(_) => (FileState::Sha256Mismatch, None),
+                    Err(error) => {
+                        let cause = files::os_failure(&path, &error, IoOp::Read);
+                        (FileState::Unreadable, Some(cause))
+                    }
+                }
+            } else {
+                (FileState::Missing, None)
+            };
+            others.push(Other {
+                file: file.clone(),
+                state,
+                cause,
+            });
         }
+        let extra = listed
+            .into_iter()
+            .filter(|file| !packed.contains_key(file))
+            .collect();
+        Ok(Self { others, extra })
     }
-    Ok(None)
+
+    /// As an answer has it: `{whole, files, extra}`, `files` a row `{file, state, cause?}` for each packed
+    /// file that is not there as it was packed, `state` `missing`, `sha256_mismatch` or `unreadable`.
+    fn value(&self) -> Value {
+        let detail = cli_line::detail().unwrap_or(Detail::Full);
+        let row = |other: &Other| {
+            let mut row = json!({"file": other.file, "state": other.state.as_str()});
+            if let Some(cause) = &other.cause {
+                row["cause"] = cli_line::outcome_value(cause, detail);
+            }
+            row
+        };
+        let whole = self.others.is_empty() && self.extra.is_empty();
+        let rows = self.others.iter().map(row).collect::<Vec<_>>();
+        json!({"whole": whole, "files": rows, "extra": self.extra})
+    }
+}
+
+/// The first file that keeps the folder `folder` from holding the files of `placing` and no other, by its
+/// relative path: one that is not there, one of another content or one too many. One that cannot be read
+/// is the operating system's failure.
+fn differing(placing: &Placing, folder: &Path) -> Result<Option<String>, Outcome> {
+    let Compared { mut others, extra } = Compared::of(&placing.files, folder)?;
+    if let Some(unread) = others.iter_mut().find_map(|other| other.cause.take()) {
+        return Err(unread);
+    }
+    Ok(others
+        .into_iter()
+        .map(|other| other.file)
+        .chain(extra)
+        .next())
+}
+
+/// Why a placement is not made.
+struct Refused {
+    outcome: Outcome,
+    /// Of a version that is there already, what is there beside the attachment ([`Compared::value`]);
+    /// `None` when it could not be read, which the outcome links.
+    compared: Option<Value>,
+}
+
+/// The root holds the version of `placing`, whose folder is `folder`, already.
+fn already_there(placing: &Placing, folder: &Path) -> Refused {
+    let outcome =
+        super::refusal(PLACE, InstallRefusal::RunnerHostVersionExists).path(files::plain(folder));
+    match Compared::of(&placing.files, folder) {
+        Ok(compared) => Refused {
+            outcome,
+            compared: Some(compared.value()),
+        },
+        Err(unread) => Refused {
+            outcome: outcome.link(CauseRelation::Related, unread),
+            compared: None,
+        },
+    }
 }
 
 /// Carries out the placement `operation`: from `attachment` as it was judged before the operation opened;
@@ -670,7 +764,7 @@ fn carry_out(
     let part = paths.at(&intent.part);
     match steps(&mut operation, &placing, &intent, attachment) {
         Ok(None) => {}
-        Ok(Some(refusal)) => return give_up(operation, &part, refusal),
+        Ok(Some(refused)) => return give_up(operation, &part, refused),
         Err(cause) => {
             // One that cannot be told is named too.
             let left = there(&part)
@@ -706,7 +800,7 @@ fn steps(
     placing: &Placing,
     intent: &HostIntent,
     attachment: Option<Attachment>,
-) -> Result<Option<Outcome>, Outcome> {
+) -> Result<Option<Refused>, Outcome> {
     let paths = operation.paths().clone();
     let (part, folder) = (paths.at(&intent.part), paths.at(&intent.folder));
     let resumed = attachment.is_none();
@@ -731,12 +825,15 @@ fn steps(
         operation.start(2)?;
         if !whole && let Some(file) = differing(placing, &part)? {
             let file = within(Path::new(&placing.zip), &file);
-            return Ok(Some(unfit(RunnerHostProblem::WrittenDiffers, file)));
+            return Ok(Some(Refused {
+                outcome: unfit(RunnerHostProblem::WrittenDiffers, file),
+                compared: None,
+            }));
         }
         operation.done(2, None)?;
         operation.start(3)?;
         if there(&folder)? {
-            return Ok(Some(already_there(&folder)));
+            return Ok(Some(already_there(placing, &folder)));
         }
         if let Some(around) = folder.parent() {
             files::create_dir_all(around)?;
@@ -750,7 +847,7 @@ fn steps(
 /// Ends the placement `operation`, refused after it unpacked into `part`: that folder is set aside as the
 /// installer keeps what it gave up and named (`abandoned`), and no step stands, so that an `undo` finds
 /// nothing of it to take back.
-fn give_up(mut operation: Operation<'_>, part: &Path, refusal: Outcome) -> Result<Answer, Outcome> {
+fn give_up(mut operation: Operation<'_>, part: &Path, refused: Refused) -> Result<Answer, Outcome> {
     let aside = undo::set_aside(part, "abandoned", operation.ms())
         .map_err(|cause| operation.interrupted(cause))?;
     for n in 1..=operation.journal().steps.len() {
@@ -760,8 +857,12 @@ fn give_up(mut operation: Operation<'_>, part: &Path, refusal: Outcome) -> Resul
                 .map_err(|cause| operation.interrupted(cause))?;
         }
     }
-    operation.finish(&refusal)?;
-    Answer::new(refusal).with("abandoned", aside)
+    operation.finish(&refused.outcome)?;
+    let answer = Answer::new(refused.outcome).with("abandoned", aside)?;
+    match refused.compared {
+        Some(compared) => answer.with(COMPARED, compared),
+        None => Ok(answer),
+    }
 }
 
 /// `op resume` of a placement: taken up from what its folders hold now, the attachment read again only
@@ -982,6 +1083,15 @@ impl Hosts {
             .collect()
     }
 
+    /// The kinds a version of which is there.
+    pub(crate) fn kinds_there(&self) -> BTreeSet<String> {
+        let there = self
+            .kinds
+            .iter()
+            .filter(|(_, versions)| !versions.is_empty());
+        there.map(|(kind, _)| kind.clone()).collect()
+    }
+
     /// The versions of `kind`, the newest first.
     fn versions_of(&self, kind: &str) -> Vec<String> {
         self.kinds
@@ -993,10 +1103,83 @@ impl Hosts {
     }
 }
 
-/// `external-runner host list`: each kind with its versions and the runners the root's configuration
-/// registers that use each, read only, whether or not a Runtime runs.
-pub(crate) fn list_row(context: &Context<'_>) -> Exit {
+/// The placements that stand, each by its kind and version, with the operation that made it.
+type Placements = BTreeMap<(String, String), (String, Placing)>;
+
+/// What the journals of the root of `paths` say was placed and is there, by the newest of a version. One
+/// that was taken back or given up is none, nor is one whose folder is gone; a journal this build does not
+/// read says nothing.
+fn placements(host: &dyn Host, paths: &Paths) -> Result<Placements, Outcome> {
+    let mut placed = Placements::new();
+    for id in journal::operation_ids(paths)? {
+        let Ok(operation) = Operation::load(host, paths, &id, LIST) else {
+            continue;
+        };
+        let journal = operation.journal();
+        // One begun is one made when the version's folder is there: its rename is all there is to it.
+        let stands = journal.kind == OperationKind::RunnerHostPlace
+            && journal.steps.iter().any(|step| {
+                step.kind == StepKind::PlaceHost
+                    && matches!(step.state, StepState::Started | StepState::Done)
+            });
+        if !stands {
+            continue;
+        }
+        let placing = placing_of(&operation)?;
+        if there(&paths.at(&placing.folder()))? {
+            placed.insert(
+                (placing.kind.clone(), placing.version.clone()),
+                (id, placing),
+            );
+        }
+    }
+    Ok(placed)
+}
+
+/// Every version of `hosts` read again beside the digests its placement journalled: a row `{kind, version,
+/// operation_id, compared}` for each, `compared` as [`Compared::value`] has it, and both `null` for one no
+/// journal says was placed. One that was placed and has lost its declaration, which `hosts` does not list,
+/// has its row after them.
+fn verified(host: &dyn Host, paths: &Paths, hosts: &Hosts) -> Result<Vec<Value>, Outcome> {
+    let mut placed = placements(host, paths)?;
+    let mut rows = Vec::new();
+    for (kind, versions) in &hosts.kinds {
+        for version in versions {
+            let place = (kind.clone(), version.version.clone());
+            let record = placed.remove(&place);
+            rows.push((place, record));
+        }
+    }
+    rows.extend(
+        placed
+            .into_iter()
+            .map(|(place, record)| (place, Some(record))),
+    );
+    rows.into_iter()
+        .map(|((kind, version), record)| {
+            let (id, compared) = match record {
+                Some((id, placing)) => {
+                    let compared = Compared::of(&placing.files, &paths.at(&placing.folder()))?;
+                    (Some(id), Some(compared.value()))
+                }
+                None => (None, None),
+            };
+            Ok(json!({
+                "kind": kind,
+                "version": version,
+                "operation_id": id,
+                COMPARED: compared,
+            }))
+        })
+        .collect()
+}
+
+/// `external-runner host list [--verify]`: each kind with its versions and the runners the root's
+/// configuration registers that use each, read only, whether or not a Runtime runs; with `--verify` each
+/// version read again too ([`verified`]).
+pub(crate) fn list_row(context: &Context<'_>, params: Params<'_>) -> Exit {
     let run = || -> Result<Exit, Outcome> {
+        let verify = params.get(VERIFY).and_then(Value::as_bool).unwrap_or(false);
         let paths = paths_of(context, LIST)?;
         let file = &context.location.config;
         let live = files::read_all(file).map_err(|cause| {
@@ -1029,6 +1212,10 @@ pub(crate) fn list_row(context: &Context<'_>) -> Exit {
         );
         members.insert("hosts".to_owned(), Value::Array(rows));
         members.insert("others".to_owned(), others.collect());
+        if verify {
+            let rows = verified(context.host, &paths, &hosts)?;
+            members.insert(VERIFIED.to_owned(), Value::Array(rows));
+        }
         members.insert(
             CONFIG.to_owned(),
             external_runner::file_member(file, &sha256, in_effect),

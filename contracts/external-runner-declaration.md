@@ -126,8 +126,8 @@ each run and have no place here.
 
 External runners L2 (since 0.12.196; the owner's direction of 2026-12-27): a person gives the program's
 own folder, and the declaration says the rest. The program's host and its declaration are kept together,
-in a folder of their own beside the program's
-([install-cli.md](install-cli.md), "Knowing a program by its folder").
+in a folder of their own: placed in the install root (since 0.12.198, "The attachment of a host"), which
+goes first, or beside the program's ([install-cli.md](install-cli.md), "Knowing a program by its folder").
 
 ```json
 {
@@ -207,13 +207,17 @@ root") puts it in the root. The zip holds, at its root and with no folder around
 - **The two names.** The kind is `id`, the version what `describe.version` leads to: 1 to 64 of `a-z`, `0-9`
   and `._-`, not begun with `.` or `-`, not ended with `.` and no device's reserved name. Each version that
   is given out has another one; a version is compared by its numbers, and what follows a first `-` makes it
-  older than the same without (`1.2.0-rc1` before `1.2.0`).
-- **What runs is named.** A program, a library or a script the declaration names by neither `program` nor
+  older than the same without (`1.2.0-rc1` before `1.2.0`). Only a `-` does: write `1.2.0-rc1`, never
+  `1.2.0rc1`, which is newer than `1.2.0`.
+- **What runs is named.** A program, a library, a script, a `.pth` file or a zip (a host may load what it
+  runs out of one, such as `_internal/base_library.zip`) the declaration names by neither `program` nor
   `files`, or takes out by `exclude`, refuses the whole attachment, by its ending or its first bytes: no
-  digest of it would be registered. Any other file that is not named is placed and listed (`unnamed`).
+  digest of it would be registered. `host:_internal/**/*` names all of that folder. Any other file that is
+  not named is placed and listed (`unnamed`).
 - **The zip.** At most 512 files, all of them counted, and 256 MiB, packed and unpacked. Names are relative
   with `/`, without `..`, a drive, a character or an ending no file of this system has or a device's name;
-  no links; no two entries at one place, whatever their case. The `SHA256SUMS` is text, a line `<SHA-256 in
+  no links; no two entries at one place, whatever their case, and each folder written in one way
+  (`_internal` and `_Internal` are refused). Entries for folders and compressed files are read as any. The `SHA256SUMS` is text, a line `<SHA-256 in
   hex>  <the zip's file name>`.
 
 ## Label and description

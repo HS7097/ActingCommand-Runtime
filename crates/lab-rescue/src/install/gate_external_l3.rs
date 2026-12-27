@@ -12,27 +12,39 @@
 //   digest; the configuration is as it was, nothing is left beside, and `op status` shows the operation.
 //   `--plan` before it says where and what and writes nothing.
 // - p2: a version that is there is refused, the same attachment, another one of that version and an empty
-//   folder of that name alike, and nothing of what is there changes.
+//   folder of that name alike, and nothing of what is there changes; the refusal says whether what is there
+//   is the attachment, and else which files are missing, others or too many.
 // - p3: a second version stands beside the first; the runner registered from the first runs as before, its
 //   entry untouched, until it is updated; `inspect` takes the newest; the list says which runner uses which.
+// - p4: an attachment as an ordinary tool packs it, its folders with entries of their own and its files
+//   compressed, is placed byte for byte, a zip the declaration names among them.
 // - r1: an entry that leads out of the folder, is absolute, has a drive, a backslash, a device's name or an
-//   ending no file has, a link, and two entries of one place are refused by name.
+//   ending no file has, a link, two entries of one place and a folder written in two ways are refused by
+//   name.
 // - r2: a zip that is none, one with a changed byte, one the sums list otherwise or not at all, and one of
 //   too many files.
-// - r3: a file that runs and that the declaration does not name, by its ending or by its first bytes, taken
-//   out by `exclude` too; a file every attachment has or the declaration names that is not there.
+// - r3: a file that runs and that the declaration does not name, by its ending or by its first bytes (a zip
+//   is one), taken out by `exclude` too; a file every attachment has or the declaration names that is not
+//   there.
 // - r4: a declaration that is none of a host, one that does not read, and a version that is no name.
-//   Every one of r1 to r4 leaves the root byte for byte as it was, with no folder of its own.
+// - r5: more bytes than an attachment may have: as the zip says them, and as a file unpacks to them.
+//   Every one of r1 to r5 leaves the root byte for byte as it was, with no folder of its own.
 // - f1: an unpacking that fails half way leaves no version's folder and names what it left; the watchdog
 //   does not stand aside for it, another operation does; `undo` sets it aside, named and listed.
 // - f2: the same goes on with `op resume` once the cause is gone.
 // - f3: a placement that stopped after any of its steps is finished by `op resume` without the attachment.
 // - f4: a file that is gone from what was unpacked, as a virus scanner takes one, is `written_differs`: the
 //   folder set aside and named, the operation ended, and the same attachment placed the next time.
+// - f5: a rename that was made and not recorded before the run ended is found made by `op resume`.
 // - u1: `undo` moves the version off the shelf, but not while a runner uses it.
-// - s1: a declaration beside the program goes before a placed one, both listed and the one taken named; a
-//   candidate configuration finds the placed ones too; two placed kinds that know one program are not
-//   guessed between.
+// - v1: a list with `--verify` names what each version lost, has changed and has too many since it was
+//   placed, one that lost its declaration too, and says which no operation placed; without it no file is
+//   read, and either way nothing is written.
+// - s1: a placed host goes before one beside the program, of its kind or of another: `inspect` and `add`
+//   take the placed one and name those not asked; for a candidate configuration too; the one the caller
+//   names goes before both.
+// - s2: one beside the program is taken only where its kind is not placed, not even where the placed one
+//   does not know the program; two placed kinds that know one program are not guessed between.
 // - o1: the versions of a kind are told apart by their numbers, and what is no version is listed beside.
 
 use super::files;
@@ -41,7 +53,7 @@ use super::gate_external_e3::{
     ADD, APPLIES, Bench, EMULATOR, ENGINE, PHONE, UPDATE, at, journalled, top, written,
 };
 use super::runner_declaration::{MAX_FILES, SCHEMA, SCHEMA_SECOND};
-use super::runner_host::{LIST_ROW, NOTICES_FILE, PLACE_ROW};
+use super::runner_host::{Contents, LIST_ROW, NOTICES_FILE, PLACE_ROW};
 use super::runner_inspect::{DECLARATION_FILE, HOSTS_FOLDER, ROW as INSPECT};
 use actingcommand_runtime_config::ExternalRunners;
 use serde_json::{Value, json};
@@ -49,6 +61,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use zip::CompressionMethod;
 
 /// What the host says of itself, and the program a runner starts.
 const ABOUT: &str = "runner-about.json";
@@ -121,10 +134,25 @@ fn without(mut entries: Entries, name: &str) -> Entries {
 
 /// A zip of `entries`, each stored as it is; its path below the bench.
 fn zipped(bench: &Bench, entries: &Entries) -> PathBuf {
+    packed(bench, &[], entries, CompressionMethod::Stored)
+}
+
+/// A zip of an entry for each of `folders` and of `entries`, each file packed by `method`; its path below
+/// the bench.
+fn packed(
+    bench: &Bench,
+    folders: &[&str],
+    entries: &Entries,
+    method: CompressionMethod,
+) -> PathBuf {
     let path = bench.temp.path().join("host.zip");
     let mut writer = zip::ZipWriter::new(fs::File::create(&path).expect("create a zip"));
-    let options =
-        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let options = zip::write::FileOptions::default().compression_method(method);
+    for folder in folders {
+        writer
+            .add_directory(*folder, options)
+            .expect("a folder's entry");
+    }
     for (name, bytes) in entries {
         writer
             .start_file(name.as_str(), options)
@@ -157,6 +185,16 @@ fn found(bytes: &[u8], needle: &[u8]) -> usize {
         .windows(needle.len())
         .position(|window| window == needle)
         .expect("it is there")
+}
+
+/// Where the entry `name` begins in the directory of the zip whose bytes are `bytes`.
+fn in_directory(bytes: &[u8], name: &str) -> usize {
+    (0..bytes.len())
+        .find(|at| {
+            bytes[*at..].starts_with(b"PK\x01\x02")
+                && bytes[*at + 46..].starts_with(name.as_bytes())
+        })
+        .expect("the entry in the zip's directory")
 }
 
 /// `external-runner host place` of the zip at `zip`, listed by the file at `sums`, with `more`.
@@ -348,7 +386,11 @@ fn external_l3_p2_a_version_that_is_there_is_never_replaced() {
     placed(&bench, "1.0.0");
     let mut other = host("1.0.0");
     other[2].1 = b"another host that says the same version".to_vec();
-    for entries in [host("1.0.0"), other] {
+    let same = json!({"whole": true, "files": [], "extra": []});
+    let changed = json!({
+        "whole": false, "files": [{"file": PROGRAM, "state": "sha256_mismatch"}], "extra": [],
+    });
+    for (entries, compared) in [(host("1.0.0"), same), (other, changed)] {
         let before = tree(&bench.root);
         let (line, exit) = place(&bench, &entries);
         assert_eq!(exit, 1, "{line}");
@@ -359,9 +401,24 @@ fn external_l3_p2_a_version_that_is_there_is_never_replaced() {
         );
         let folder = at(&bench.root, &version_folder("1.0.0"));
         assert_eq!(top(&line, "path"), folder.as_str(), "{line}");
+        assert_eq!(line["compared"], compared, "{line}");
         assert_eq!(tree(&bench.root), before, "nothing changes: {line}");
     }
     assert_whole(&bench, "1.0.0");
+
+    // A file taken from it since, as a virus scanner takes one, and one that was not packed are named.
+    let folder = files::join_relative(&bench.root, &version_folder("1.0.0"));
+    fs::rename(
+        files::join_relative(&folder, LIBRARY),
+        folder.join("more.txt"),
+    )
+    .expect("take the file");
+    let (line, exit) = place(&bench, &host("1.0.0"));
+    assert_eq!(exit, 1, "{line}");
+    let taken = json!({
+        "whole": false, "files": [{"file": LIBRARY, "state": "missing"}], "extra": ["more.txt"],
+    });
+    assert_eq!(line["compared"], taken, "{line}");
 
     let empty = files::join_relative(&bench.root, &version_folder("2.0.0"));
     fs::create_dir_all(&empty).expect("a folder");
@@ -372,6 +429,9 @@ fn external_l3_p2_a_version_that_is_there_is_never_replaced() {
         "runner_host_version_exists",
         "{line}"
     );
+    assert_eq!(line["compared"]["whole"], false, "{line}");
+    let missing = line["compared"]["files"].as_array().map(Vec::len);
+    assert_eq!(missing, Some(host("2.0.0").len()), "{line}");
     assert!(tree(&empty).is_empty(), "it is not filled");
 }
 
@@ -434,6 +494,24 @@ fn external_l3_p3_a_registered_runner_keeps_its_version_until_it_is_updated() {
 }
 
 #[test]
+fn external_l3_p4_an_attachment_with_folder_entries_and_compressed_files_is_placed() {
+    let bench = Bench::stopped(APPLIES, None);
+    let mut library = b"PK\x03\x04".to_vec();
+    library.resize(100_000, 7);
+    let entries = with(host("1.0.0"), "_internal/base_library.zip", &library);
+    let folders = ["_internal", "_internal/lib", "jobs"];
+    let zip = packed(&bench, &folders, &entries, CompressionMethod::Deflated);
+    let size = fs::metadata(&zip).expect("the zip").len();
+    assert!(size < library.len() as u64, "it is compressed: {size}");
+    let (line, exit) = placing(&bench, &zip, &listed(&zip), json!({}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["files"], entries.len(), "no folder counts: {line}");
+    assert_eq!(line["unnamed"], json!(["README.txt"]), "{line}");
+    let folder = files::join_relative(&bench.root, &version_folder("1.0.0"));
+    assert_eq!(tree(&folder), files_of(&entries), "{line}");
+}
+
+#[test]
 fn external_l3_r1_an_entry_that_is_no_file_of_the_folder_is_refused() {
     let bench = Bench::stopped(APPLIES, None);
     for name in [
@@ -454,7 +532,14 @@ fn external_l3_r1_an_entry_that_is_no_file_of_the_folder_is_refused() {
         let line = refused(&bench, &with(host("1.0.0"), name, b"evil"));
         assert_problem(&line, "member_path");
     }
-    for name in ["RUNNER.exe", "jobs", "jobs/one.json/more.json"] {
+    for name in [
+        "RUNNER.exe",
+        "jobs",
+        "jobs/one.json/more.json",
+        // This system would make one folder of the two.
+        "Jobs/two.json",
+        "_internal/Lib/more.bin",
+    ] {
         let line = refused(&bench, &with(host("1.0.0"), name, b"twice"));
         assert_problem(&line, "member_repeated");
     }
@@ -462,12 +547,7 @@ fn external_l3_r1_an_entry_that_is_no_file_of_the_folder_is_refused() {
     // An entry made to be a link: what a zip made elsewhere says of its kind.
     let zip = zipped(&bench, &host("1.0.0"));
     patched(&zip, |bytes| {
-        let entry = (0..bytes.len())
-            .find(|at| {
-                bytes[*at..].starts_with(b"PK\x01\x02")
-                    && bytes[*at + 46..].starts_with(b"README.txt")
-            })
-            .expect("the entry in the zip's directory");
+        let entry = in_directory(bytes, "README.txt");
         bytes[entry + 5] = 3;
         bytes[entry + 38..entry + 42].copy_from_slice(&(0o120_777_u32 << 16).to_le_bytes());
     });
@@ -529,6 +609,11 @@ fn external_l3_r3_the_declaration_names_what_runs_and_what_it_names_is_there() {
         (
             with(host("1.0.0"), "notes.txt", b"MZ no notes"),
             "notes.txt",
+        ),
+        (with(host("1.0.0"), "more.pth", b"import one"), "more.pth"),
+        (
+            with(host("1.0.0"), "pages.bin", b"PK\x03\x04 its pages"),
+            "pages.bin",
         ),
         (declared("1.0.0", &excluding), "_internal\\lib\\deep.pyd"),
     ] {
@@ -624,6 +709,37 @@ fn external_l3_r4_a_declaration_of_no_host_and_a_version_that_is_no_name_are_ref
     silent[1].1 = b"no json".to_vec();
     let line = refused(&bench, &silent);
     assert_problem(&line, "about_unread");
+}
+
+#[test]
+fn external_l3_r5_an_attachment_of_too_many_bytes_is_refused() {
+    let bench = Bench::stopped(APPLIES, None);
+    let zip = zipped(&bench, &host("1.0.0"));
+    // What a file unpacks to is counted, whatever the zip says of its size.
+    let bytes = fs::read(&zip).expect("the zip");
+    let mut contents = Contents::open(&zip, &bytes).expect("it opens");
+    let page = b"a page to read";
+    let room = page.len() as u64;
+    let read = contents.read("README.txt", room).expect("it has room");
+    assert_eq!(read, page);
+    let refused = contents
+        .read("README.txt", room - 1)
+        .expect_err("a byte too many");
+    assert_eq!(
+        refused.value("runner_host_problem"),
+        Some(&json!("bytes_too_many")),
+        "{refused:?}"
+    );
+
+    // What the zip says is counted before anything is unpacked.
+    patched(&zip, |bytes| {
+        let entry = in_directory(bytes, "README.txt");
+        let size = 256 * 1_024 * 1_024_u32;
+        bytes[entry + 24..entry + 28].copy_from_slice(&size.to_le_bytes());
+    });
+    let line = refused_from(&bench, &zip, &listed(&zip));
+    assert_problem(&line, "bytes_too_many");
+    assert_eq!(top(&line, "limit_bytes"), 268_435_456, "{line}");
 }
 
 /// The version 1.0.0 whose unpacking fails half way: a folder is where one of its files goes.
@@ -782,6 +898,101 @@ fn external_l3_f4_a_file_that_is_gone_from_what_was_unpacked_is_found_before_it_
 }
 
 #[test]
+fn external_l3_f5_a_rename_that_was_made_and_not_recorded_is_found_made() {
+    let bench = Bench::stopped(APPLIES, None);
+    bench.host.set_clock(LATER);
+    bench.host.crash_after.set(Some(2));
+    let (line, exit) = place(&bench, &host("1.0.0"));
+    assert_eq!(exit, 2, "{line}");
+    // The disk and the journal as a run leaves them that ends between the rename and its record.
+    let folder = files::join_relative(&bench.root, &version_folder("1.0.0"));
+    fs::create_dir_all(folder.parent().expect("the kind's folder")).expect("a folder");
+    fs::rename(part(&bench, "1.0.0"), &folder).expect("the rename");
+    let id = bench.operation();
+    let mut journal = bench.journal();
+    journal["steps"][2]["state"] = json!("started");
+    let operations = bench.root.join("install").join("operations");
+    write_json(&operations.join(format!("{id}.json")), &journal);
+    fs::rename(
+        bench.temp.path().join("host.zip"),
+        bench.temp.path().join("moved.zip"),
+    )
+    .expect("the attachment is gone");
+
+    let (line, exit) = bench.row("op resume", json!({"op": id}));
+    assert_eq!(exit, 0, "{line}");
+    assert_whole(&bench, "1.0.0");
+    let journal = bench.journal();
+    let steps = journalled(&journal);
+    assert!(steps.iter().all(|(_, state)| *state == "done"), "{steps:?}");
+}
+
+#[test]
+fn external_l3_v1_a_list_that_verifies_names_what_a_version_lost_since() {
+    let bench = Bench::stopped(APPLIES, None);
+    placed(&bench, "1.0.0");
+    let first = json!(bench.operation());
+    placed(&bench, "1.1.0");
+    let second = bench.operation();
+    let folder = |version: &str| files::join_relative(&bench.root, &version_folder(version));
+    // One no operation of this root placed.
+    let copied = folder("0.9").join(DECLARATION_FILE);
+    written(&copied, &declaration().to_string());
+
+    files::hashed::take();
+    let (line, exit) = bench.row(LIST_ROW, json!({}));
+    assert_eq!(exit, 0, "{line}");
+    assert!(line.get("verified").is_none(), "{line}");
+    assert_eq!(files::hashed::take(), 0, "no file of a version is read");
+
+    let verified = || {
+        let before = tree(&bench.root);
+        let (line, exit) = bench.row(LIST_ROW, json!({"verify": true}));
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(tree(&bench.root), before, "nothing is written: {line}");
+        line["verified"].clone()
+    };
+    let row = |version: &str, operation: &Value, compared: &Value| {
+        json!({
+            "kind": ENGINE, "version": version, "operation_id": operation, "compared": compared,
+        })
+    };
+    let whole = json!({"whole": true, "files": [], "extra": []});
+    let unknown = row("0.9", &Value::Null, &Value::Null);
+    let newer = row("1.1.0", &json!(second), &whole);
+    let older = row("1.0.0", &first, &whole);
+    assert_eq!(verified(), json!([newer, older, unknown]));
+
+    let taken = bench.temp.path().join("taken");
+    fs::rename(files::join_relative(&folder("1.1.0"), LIBRARY), taken).expect("take a file");
+    written(&folder("1.1.0").join(PROGRAM), "another program");
+    written(&folder("1.1.0").join("more.txt"), "one more");
+    let (from, to) = (DECLARATION_FILE, "renamed.json");
+    fs::rename(folder("1.0.0").join(from), folder("1.0.0").join(to)).expect("rename a file");
+    let changed = json!({
+        "whole": false,
+        "files": [
+            {"file": LIBRARY, "state": "missing"},
+            {"file": PROGRAM, "state": "sha256_mismatch"},
+        ],
+        "extra": ["more.txt"],
+    });
+    let undeclared = json!({
+        "whole": false,
+        "files": [{"file": DECLARATION_FILE, "state": "missing"}],
+        "extra": ["renamed.json"],
+    });
+    let newer = row("1.1.0", &json!(second), &changed);
+    let older = row("1.0.0", &first, &undeclared);
+    assert_eq!(verified(), json!([newer, unknown, older]));
+
+    // One that was taken back is no version to verify.
+    let (line, exit) = bench.row("undo", json!({"op": second}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(verified(), json!([unknown, older]));
+}
+
+#[test]
 fn external_l3_u1_an_undo_takes_a_version_back_but_not_from_under_a_runner() {
     let bench = Bench::stopped(APPLIES, None);
     let done = placed(&bench, "1.0.0");
@@ -822,31 +1033,117 @@ fn external_l3_u1_an_undo_takes_a_version_back_but_not_from_under_a_runner() {
     assert_whole(&bench, "1.0.0");
 }
 
+/// A host of the kind `kind` that a person put in the folder `name` beside the bench's programs; its
+/// declaration.
+fn put_beside(bench: &Bench, name: &str, kind: &str) -> String {
+    let folder = bench.programs.join(HOSTS_FOLDER).join(name);
+    written(&folder.join(PROGRAM), "a host of its own");
+    let mut own = declaration();
+    own["id"] = json!(kind);
+    own["files"] = json!([]);
+    own.as_object_mut()
+        .expect("an object")
+        .shift_remove("describe");
+    write_json(&folder.join(DECLARATION_FILE), &own);
+    at(&folder, DECLARATION_FILE)
+}
+
 #[test]
-fn external_l3_s1_a_host_beside_the_program_goes_before_a_placed_one() {
+fn external_l3_s1_a_placed_host_goes_before_one_beside_the_program() {
     let bench = Bench::running(APPLIES, None);
     placed(&bench, "1.0.0");
-    let source = |line: &Value| line["declaration"]["source"].clone();
+    let version = format!("{}/{DECLARATION_FILE}", version_folder("1.0.0"));
+    let mut taken = json!({"path": at(&bench.root, &version), "source": "installed"});
     let (line, exit) = inspected(&bench, "engine", json!({"instance": PHONE}));
     assert_eq!(exit, 0, "{line}");
-    assert_eq!(source(&line), "installed", "{line}");
+    assert_eq!(line["declaration"], taken, "{line}");
     assert_eq!(line["add_refused"], Value::Null, "{line}");
+
+    // One of another kind and one of its own that know the program too are not asked, and named.
+    let beside = [
+        put_beside(&bench, "other", "engine_z"),
+        put_beside(&bench, "own", ENGINE),
+    ];
+    taken["skipped"] = json!(beside);
+    let (line, exit) = inspected(&bench, "engine", json!({"instance": PHONE}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["declaration"], taken, "{line}");
+    let rows = line["declarations"].as_array().expect("the declarations");
+    let rows = rows
+        .iter()
+        .map(|row| (&row["source"], &row["state"], &row["skipped"]))
+        .collect::<Vec<_>>();
+    let (state, skipped) = (json!("recognised"), json!(true));
+    let (installed, beside_it) = (json!("installed"), json!("beside_program"));
+    assert_eq!(
+        rows,
+        [
+            (&installed, &state, &Value::Null),
+            (&beside_it, &state, &skipped),
+            (&beside_it, &state, &skipped)
+        ]
+    );
+
     // Of a candidate that no root has yet too.
     let candidate = bench.temp.path().join("candidate.json");
     write_json(&candidate, &bench.document());
     let (line, exit) = inspected(&bench, "engine", json!({"config": candidate}));
     assert_eq!(exit, 0, "{line}");
-    assert_eq!(source(&line), "installed", "{line}");
+    assert_eq!(line["declaration"], taken, "{line}");
     let mut add = engine(&bench);
     add["config"] = json!(candidate);
     let (line, exit) = bench.confirmed(ADD, &add);
     assert_eq!(exit, 0, "{line}");
-    assert_eq!(source(&line), "installed", "{line}");
+    assert_eq!(line["declaration"], taken, "{line}");
 
-    // A second kind that asks for the same files: which is meant is not guessed.
-    let mut other = declaration();
-    other["id"] = json!("engine_z");
-    let (line, exit) = place(&bench, &declared("0.1", &other));
+    // The one the caller names is the one, wherever it is.
+    let named = json!({"declaration": beside[1]});
+    let (line, exit) = inspected(&bench, "engine", named);
+    assert_eq!(exit, 0, "{line}");
+    let given = json!({"path": beside[1], "source": "given"});
+    assert_eq!(line["declaration"], given, "{line}");
+
+    let (done, exit) = bench.confirmed(ADD, &engine(&bench));
+    assert_eq!(exit, 0, "{done}");
+    assert_eq!(done["declaration"], taken, "{done}");
+    let program = format!("{}/{PROGRAM}", version_folder("1.0.0"));
+    let registered = bench.section()[ENGINE]["program"].clone();
+    assert_eq!(registered, json!(at(&bench.root, &program)), "{done}");
+}
+
+#[test]
+fn external_l3_s2_one_beside_the_program_is_for_a_kind_that_is_not_placed() {
+    let bench = Bench::stopped(APPLIES, None);
+    let mut unknowing = declaration();
+    unknowing["detect"] = json!(["lib/Other.bin"]);
+    let (line, exit) = place(&bench, &declared("1.0.0", &unknowing));
+    assert_eq!(exit, 0, "{line}");
+
+    // The kind is placed: the one beside the program does not take its place, though it knows the program.
+    let own = put_beside(&bench, "own", ENGINE);
+    let (line, exit) = inspected(&bench, "engine", json!({}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top(&line, "install_refusal"),
+        "runner_not_recognised",
+        "{line}"
+    );
+    assert_eq!(top(&line, "count"), 2, "{line}");
+    let row = &line["declarations"][1];
+    assert_eq!(row["path"], json!(own), "{line}");
+    assert_eq!(row["skipped"], true, "{line}");
+
+    let other = put_beside(&bench, "other", "engine_z");
+    let (line, exit) = inspected(&bench, "engine", json!({}));
+    assert_eq!(exit, 0, "{line}");
+    let taken = json!({"path": other, "source": "beside_program", "skipped": [own]});
+    assert_eq!(line["declaration"], taken, "{line}");
+
+    // Two placed kinds that ask for the same files: which is meant is not guessed.
+    placed(&bench, "1.1.0");
+    let mut second = declaration();
+    second["id"] = json!("engine_y");
+    let (line, exit) = place(&bench, &declared("0.1", &second));
     assert_eq!(exit, 0, "{line}");
     let (line, exit) = inspected(&bench, "engine", json!({}));
     assert_eq!(exit, 1, "{line}");
@@ -856,28 +1153,6 @@ fn external_l3_s1_a_host_beside_the_program_goes_before_a_placed_one() {
         "{line}"
     );
     assert_eq!(top(&line, "count"), 2, "{line}");
-
-    // One a person put beside this copy of the program is the one, whatever is placed.
-    let beside = bench.programs.join(HOSTS_FOLDER).join("own");
-    written(&beside.join(PROGRAM), "a host of its own");
-    let mut own = declaration();
-    own["files"] = json!([]);
-    own.as_object_mut()
-        .expect("an object")
-        .shift_remove("describe");
-    write_json(&beside.join(DECLARATION_FILE), &own);
-    let (line, exit) = inspected(&bench, "engine", json!({"instance": PHONE}));
-    assert_eq!(exit, 0, "{line}");
-    assert_eq!(source(&line), "beside_program", "{line}");
-    let sources = line["declarations"].as_array().expect("the declarations");
-    let sources = sources
-        .iter()
-        .map(|row| row["source"].as_str().unwrap_or_default())
-        .collect::<Vec<_>>();
-    assert_eq!(sources, ["beside_program", "installed", "installed"]);
-    let (done, exit) = bench.confirmed(ADD, &engine(&bench));
-    assert_eq!(exit, 0, "{done}");
-    assert_eq!(source(&done), "beside_program", "{done}");
 }
 
 #[test]

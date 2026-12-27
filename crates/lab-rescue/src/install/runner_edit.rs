@@ -65,7 +65,7 @@ use super::host::Host;
 use super::instance_add;
 use super::manifest::{Half, MANIFEST_FILE};
 use super::runner_declaration::{self, Declaration, Folders, KnownHome};
-use super::runner_inspect::{self, Search, Source};
+use super::runner_inspect::{self, Found, Search};
 use crate::cli_line::{self, Exit};
 use crate::codes::{ArgumentProblem, ConfigInEffect, InstallLocation, InstallRefusal};
 use crate::watchdog::decide::OwnerLock;
@@ -429,16 +429,16 @@ impl Asked {
     /// The declaration the change is composed from, and how it was found: the one the caller named; of an
     /// `add` that names none, External runners L2, the one that knows the program in the folder given
     /// ([`Search::recognised`]); none for every other change.
-    fn declared_by(&self) -> Result<Option<(Declaration, Source)>, Outcome> {
+    fn declared_by(&self) -> Result<Option<(Declaration, Found)>, Outcome> {
         if let Some(path) = &self.declaration {
             let declaration = Declaration::read(self.command, path)?;
-            return Ok(Some((declaration, Source::Given)));
+            return Ok(Some((declaration, Found::given())));
         }
         match &self.home {
             Some(home) if self.action == Action::Add => {
                 let search = Search::of(self.command, home, None, self.root.as_deref())?;
-                let (declaration, source) = search.recognised()?;
-                Ok(Some((declaration.clone(), source)))
+                let (declaration, found) = search.recognised()?;
+                Ok(Some((declaration.clone(), found)))
             }
             _ => Ok(None),
         }
@@ -635,7 +635,7 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         .as_deref()
         .and_then(|runner| runners.get(runner));
     let (declared_id, composed) = match asked.declared_by()? {
-        Some((declaration, source)) => {
+        Some((declaration, found)) => {
             // One of the second version may take the program's folder from the runner it changes.
             if let (Action::Update, Some(_), Some(runner), None) = (
                 asked.action,
@@ -645,7 +645,7 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
             ) {
                 return Err(external_runner::not_registered(command, path, runner));
             }
-            let said = |home: &Path| runner_inspect::said_of(&declaration, source, home);
+            let said = |home: &Path| runner_inspect::said_of(&declaration, &found, home);
             let new = declared(asked, &declaration, said, of_the_asked)?;
             (Some(declaration.id), Some(new))
         }

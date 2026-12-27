@@ -733,13 +733,13 @@ fn external_l2_i1_a_look_answers_what_the_add_would_register() {
     assert_eq!(line["in_use"], Value::Null, "{line}");
     assert_eq!(line["add_refused"], Value::Null, "{line}");
     assert_eq!(states(&line), ["recognised"], "{line}");
-    // External runners L3: the folder of the root's placed hosts too, though none was ever placed.
+    // External runners L3: the folder of the root's placed hosts first, though none was ever placed.
     let root = files::plain(&fs::canonicalize(&bench.root).expect("the root"));
     assert_eq!(
         line["searched"],
         json!([
-            at(&bench.programs, HOSTS_FOLDER),
-            format!("{root}\\{HOSTS_FOLDER}")
+            format!("{root}\\{HOSTS_FOLDER}"),
+            at(&bench.programs, HOSTS_FOLDER)
         ]),
         "{line}"
     );

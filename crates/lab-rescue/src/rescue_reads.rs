@@ -167,7 +167,7 @@ pub static READ_HERE: [Reads; 32] = [
     ),
     // External runners L3: the attachment a host is placed from, and the plan alone; the hosts placed.
     reads("external-runner host place", &["zip", "sums", "plan"]),
-    reads("external-runner host list", &[]),
+    reads("external-runner host list", &["verify"]),
     reads("watchdog install", &[]),
     reads("watchdog uninstall", &[]),
     reads("mcp plan", &["entry_protocol", "current_build"]),

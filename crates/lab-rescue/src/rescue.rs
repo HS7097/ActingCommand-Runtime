@@ -118,7 +118,8 @@
 //!   runners L3; `crate::install::runner_host`), whether or not a Runtime runs: one version of the host
 //!   that runs such a program placed in a new folder of the root from an attachment on this machine,
 //!   checked whole before anything is written, in one journalled operation; and the versions placed
-//!   there with the registered runners that use each, read only. No registration changes.
+//!   there with the registered runners that use each, read only, and with `--verify` whether each is
+//!   still what was placed. No registration changes.
 
 use crate::agent_channel::{self, Answer as Answered};
 use crate::cli_line::{self, Exit};
@@ -365,7 +366,7 @@ pub(crate) fn answer_with(
         runner_inspect::ROW => runner_inspect::row(context, params),
         // External runners L3: the hosts of the programs, placed in the root.
         runner_host::PLACE_ROW => runner_host::place_row(context, params),
-        runner_host::LIST_ROW => runner_host::list_row(context),
+        runner_host::LIST_ROW => runner_host::list_row(context, params),
         // External runners E3: the same.
         runner_edit::ADD_ROW | runner_edit::REMOVE_ROW | runner_edit::UPDATE_ROW => {
             external_runner_change(context, name, params)
