@@ -732,6 +732,7 @@ struct Unended {
     bench: ChainBench,
     before: (ResourceBookRow, ResourceBookRow),
     run: String,
+    run_id: RunId,
     failed: RuntimeHostError,
 }
 
@@ -750,30 +751,37 @@ fn unended(on: bool, arm: impl FnOnce(&ChainBench, &PolicyRunContext)) -> Unende
         .host
         .run_scheduled_contained_task(&context, &request)
         .expect_err("the run fails");
+    let ended = Unended {
+        run: ChainBench::text(&context),
+        run_id: context.run_id(),
+        bench,
+        before,
+        failed,
+    };
     for event_type in [
         EventType::TaskCompleted,
         EventType::TaskFailed,
         EventType::TaskCancelled,
     ] {
-        let terminals = bench
-            .host
-            .query_persisted_events_for_test(EventQuery {
-                run_id: Some(context.run_id()),
-                event_type: Some(event_type),
-                ..EventQuery::default()
-            })
-            .expect("the run's terminals");
-        assert!(terminals.is_empty(), "no terminal: {terminals:?}");
+        assert_eq!(ended.recorded(event_type), 0, "no terminal: {event_type:?}");
     }
-    Unended {
-        run: ChainBench::text(&context),
-        bench,
-        before,
-        failed,
-    }
+    ended
 }
 
 impl Unended {
+    // How many records of `event_type` the ledger holds of the run.
+    fn recorded(&self, event_type: EventType) -> usize {
+        self.bench
+            .host
+            .query_persisted_events_for_test(EventQuery {
+                run_id: Some(self.run_id),
+                event_type: Some(event_type),
+                ..EventQuery::default()
+            })
+            .expect("the run's records")
+            .len()
+    }
+
     // Both rows ended by the run where the switch is on; else both as they were, and doubted.
     fn assert_ended(&self, on: bool) {
         let (live, other) = &self.before;
@@ -792,13 +800,28 @@ impl Unended {
         assert!(unwritten.is_empty(), "{unwritten:?}");
     }
 
-    // The Runtime stopped with `code`, and closes.
+    // The run failed with `code`, a failure that stops the whole Runtime, and the host closes.
+    //
+    // Who stops it depends on the failure. The ledger's own is handed back as it is, before anything of the
+    // run is settled (`record_scheduled_policy_failure`), and the run's caller stops the Runtime on it:
+    // here that is the test. Any other is latched where the run ends ([`Self::latched_with`]).
     fn stopped_with(self, code: &str) {
-        let latched = self.bench.host.fatal_error().expect("runtime health");
-        assert_eq!(latched.as_ref().map(|error| error.code()), Some(code));
+        assert_eq!(self.failed.code(), code);
+        assert!(
+            self.failed.is_fatal() && self.failed.halts_runtime(),
+            "{:?}",
+            self.failed
+        );
         if let Err(error) = self.bench.closed() {
             assert_eq!(error.code(), code);
         }
+    }
+
+    // [`Self::stopped_with`], and the host latched it.
+    fn latched_with(self, code: &str) {
+        let latched = self.bench.host.fatal_error().expect("runtime health");
+        assert_eq!(latched.as_ref().map(|error| error.code()), Some(code));
+        self.stopped_with(code);
     }
 }
 
@@ -862,6 +885,12 @@ fn book_b4b4a_e2_a_failure_without_a_terminal_ends_every_row_before_its_lease() 
                 )
                 .expect("arm the look at the lease's end");
         });
+        let steps = [EventType::TaskStepStarted, EventType::TaskStepFinished];
+        assert_eq!(
+            steps.map(|event_type| ended.recorded(event_type)),
+            [1, 0],
+            "the step it pressed for has no end"
+        );
         ended.assert_ended(on);
         let seen = seen.lock().expect("the rows seen").take();
         assert_eq!(
@@ -904,7 +933,7 @@ fn book_b4b4a_e3_a_refused_terminal_ends_the_rows_the_run_had_just_booked() {
             assert_eq!((&row, &beside), (&booked, other));
         }
         ended.assert_doubted(!on);
-        ended.stopped_with(TERMINAL_REFUSED);
+        ended.latched_with(TERMINAL_REFUSED);
     }
 }
 
@@ -970,6 +999,12 @@ fn book_b4b4a_e5_a_run_whose_package_never_began_ends_no_row() {
             })
             .expect("the run object hook");
     });
+    // A package's admission, the first record of its run, is a `task.requested`.
+    assert_eq!(
+        ended.recorded(EventType::TaskRequested),
+        0,
+        "its package never began"
+    );
     assert_eq!(both(&ended.bench.host), ended.before);
     ended.assert_doubted(false);
     ended.stopped_with(WARNING_REFUSED);
