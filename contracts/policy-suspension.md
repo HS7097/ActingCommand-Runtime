@@ -944,16 +944,19 @@ immediate as before (R22): only a pair that has just failed again waits.
   failure with no `condition` and whose disposition leaves the pair unpaused (`retry_scheduled` or
   `continue`), whatever its code, an accumulating one included. Not counted, and leaving the pair
   as it is: a stop, a failure a condition settled (a configured one, or one at the entry, each with
-  its own pacing), a reconciled or an interrupted settlement. A store update package's task is
+  its own pacing), a reconciled or an interrupted settlement, and since 0.12.195 a run that ended for
+  want of an external runner registered by the time it is settled (*Released by its external runner*
+  below). A store update package's task is
   outside this: its runs are neither counted nor made to wait nor set aside.
 - *The memory.* The Runtime keeps it in memory only, per pair (instance, catalog task), beside
   ENTRY-A's pairs and not inside them: the end of the activity window the failures' admissions were
   committed in (`0` when the policy knows none), the packages the latest failure's identity names
   (SETASIDE-KEEP; as ENTRY-A's pair keeps them), the failures in a row in that window, the time
-  before which the pair is not dispatched, the latest failure (its dispatch, code and settlement),
-  the scheduled runs that had succeeded on the instance when it settled, the failures that count
-  against the pair and whether it is set aside. No fact, status member or configuration key holds
-  it, and a restart starts from nothing.
+  before which the pair is not dispatched, the latest failure (its dispatch, code and settlement, the
+  external runner it ended for want of, and whether every failure in a row did), the scheduled runs
+  that had succeeded on the instance when it settled, the failures that count against the pair and
+  whether it is set aside. No fact, status member or configuration key holds it, and a restart starts
+  from nothing.
 - *The count in a row and the wait.* A failure is one more in a row when the pair's previous one
   was in the same window and named the same packages (SETASIDE-KEEP), else the first. After the
   first nothing is added. After the n-th, n of 2
@@ -1082,17 +1085,24 @@ immediate as before (R22): only a pair that has just failed again waits.
   runners") that registers a runner, new or with another entry as a run reads it, releases, on the
   application it is attached to (External runners R2, since 0.12.194; before, on every instance), the
   pairs that wait or are set aside and whose latest failure is one of those two codes naming its kind
-  (`external_runner`): their wait ends, their evidence stays, as above, and the
+  (`external_runner`): their wait ends, and the
   evaluation the change wakes may dispatch them, their rule's own backoff, cooldown and budgets as
-  ever. Every other pair stays as it is: one held over another failure or another runner, another
+  ever. **What they keep** (since 0.12.195; before, their evidence, as above): when every failure in a
+  row of such a pair is one of those two codes naming that kind, the pair keeps none of them, in a row
+  or against it, and its next failure is a first: they told of a runner that was not there, and it is
+  now. With any other failure among them its evidence stays whole, as above: that one may still be
+  true. Every other pair stays as it is: one held over another failure or another runner, another
   application's over the same kind, and one that waits for nothing. A removal releases nothing, nor
   does a change of what no run reads (`label`, `describe`) or a file of the runner mended with its
   entry as it was. **A pair its rule paused** over such a failure (a sensitive task, an
   `escalation_threshold` of 1, a `retry_limit` of 0 with `pause`) stays paused until a lift
   ("Lifting (R19)"): the change's answer names it when it is asked (`paused_tasks`), for a person to lift by hand. Nothing is recorded of the release, as of the two
   above and of a wait's end: the pair is memory only, and after a restart, which starts from nothing,
-  it is as free. A run that read the runners before the change and is settled after it sets its
-  pair's wait as any failure does.
+  it is as free. A run that read the runners before the change and is settled after it: since 0.12.195
+  one that ended `external_runner_unknown`, its application having a runner of that kind by then, sets
+  no wait and counts nothing (unless its lease end met the recovery ladder: then it counts as any
+  failure). One that ended `external_runner_hash_mismatch` sets its pair's wait as any failure does:
+  its record does not say which entry it was read against.
 - *Where in the order.* Position 4b of the order of the deferrals
   ([scheduling-blackout.md](scheduling-blackout.md)), right after ENTRY-A's pair waits: on an
   instance that is not blocked, a candidate ENTRY-A's pair gate does not hold is asked this one.
