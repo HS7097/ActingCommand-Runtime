@@ -6858,10 +6858,10 @@
           "description": "Present, but cannot be read."
         },
         "home_shared": {
-          "description": "Of an external runner's own folder (home), never of a file: with every link resolved on the disk it is the folder of another runner, one of the two lies in the other, or the program or a file of one runner lies in the other's folder, so both are one copy of the program (External runners R1, since 0.12.194)."
+          "description": "Of an external runner's own folder (home), never of a file: with every link resolved on the disk it is the folder of another runner, one of the two lies in the other, or the program or a file of one runner, or a path an argument of one attached to an application names, lies in the other's folder, so both are one copy of the program (External runners R1, since 0.12.194)."
         },
         "home_unresolved": {
-          "description": "Of an external runner's own folder (home), never of a file: no folder is there now, or the operating system does not resolve it, so nothing says whose copy of the program it is (External runners R1, since 0.12.194)."
+          "description": "Of an external runner's own folder (home), never of a file: no folder is there now, the operating system does not resolve it, or it leads to a network share (a drive letter mapped to one), so nothing says whose copy of the program it is; the folder must be on a disk of this machine (External runners R1, since 0.12.194)."
         }
       }
     },
@@ -9618,7 +9618,7 @@
           "description": "An external runner's describe.file that is neither its program nor one of its files, so that nothing checks it (External runners E3, since 0.12.191)."
         },
         "runner_home_shared": {
-          "description": "Two external runners are one copy of a program: the home of one is the home of the other or lies in it, whatever the case, the separators or a trailing one, or the program or a file of one lies in the other's home. external_runner is the later of the two in identifier order, keys the entry of the earlier one, and alias the application that one is attached to, left out when it is attached to none. Result: the configuration is refused. Operation: such a program does not run twice from one folder, so put another copy of it in another folder and register that one, or take one of the two entries out (External runners R1, since 0.12.194)."
+          "description": "Two external runners are one copy of a program: the home of one is the home of the other or lies in it, whatever the case, the separators or a trailing one, or the program or a file of one, or a path an argument of one attached to an application names, lies in the other's home. external_runner is the later of the two in identifier order, keys the entry of the earlier one, and alias the application that one is attached to, left out when it is attached to none. Result: the configuration is refused. Operation: such a program does not run twice from one folder, so put another copy of it in another folder and register that one, in its home and in every argument that names the folder, or take one of the two entries out (External runners R1, since 0.12.194)."
         },
         "runner_kind_repeated": {
           "description": "Two external runners of one kind name one application, so nothing would say which of them a package's external step runs. external_runner is the later of the two in identifier order, keys the entry of the earlier one and alias the application. Result: the configuration is refused. Operation: take one of them out, or attach it to another application (External runners R1, since 0.12.194)."

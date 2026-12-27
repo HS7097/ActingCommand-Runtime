@@ -19003,7 +19003,7 @@
       "status": "active",
       "since": "0.12.165",
       "description": "A declared external runner file could not be verified against its configured identity.",
-      "common_causes": "Reading or checking the program or an associated file failed, or its digest differed from the declaration; or the runner's own folder does not hold on the disk now: it leads to the folder of another registered runner (state home_shared), or no folder is there (home_unresolved).",
+      "common_causes": "Reading or checking the program or an associated file failed, or its digest differed from the declaration; or the runner's own folder does not hold on the disk now: it, or a path one of the runner's arguments names, leads to the folder of another registered runner, or another's leads to it (state home_shared), or no folder of a drive of this machine is there (home_unresolved).",
       "handling": "Identify the affected file and verify its provenance and configured digest before any further execution. Do not accept an unverified replacement."
     },
     "request_query_runs_completed": {

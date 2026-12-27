@@ -7381,7 +7381,9 @@ impl RuntimeContainedTask<'_> {
     /// handset answers that its form is not served there (`external_proxy_backend_unsupported`).
     /// External runners R2: `runner` is the kind the package names, and the runner it may use is
     /// the one of that kind attached to the run's own application; one attached to another
-    /// application, or to none, is not there for this run (`external_runner_unknown`).
+    /// application, or to none, is not there for this run (`external_runner_unknown`). Fix round 1:
+    /// and one of which a run before may have left processes ends the run with its application's fence
+    /// ([`Self::refuse_runner_left_running`]).
     fn external_runner_known(
         &mut self,
         runner: &str,
@@ -7392,6 +7394,7 @@ impl RuntimeContainedTask<'_> {
         let Some(attached) = runners.attached(runner, self.instance_alias) else {
             return Ok(ExternalRunnerSupport::Unknown);
         };
+        self.refuse_runner_left_running(runner)?;
         let verified = match runners.recheck(&attached.id) {
             Ok(verified) => verified,
             Err(refusal) => {
@@ -7416,6 +7419,23 @@ impl RuntimeContainedTask<'_> {
             return Ok(ExternalRunnerSupport::ProxyBackendUnsupported);
         }
         Ok(ExternalRunnerSupport::Configured)
+    }
+
+    /// External runners R2 fix round 1: ends the run while its application is fenced over a process
+    /// tree of its copy of the runner of kind `runner` that was not confirmed empty: what is left of
+    /// that program may still run from the copy's folder, and one copy is not started twice. A fence
+    /// holds back no direct run, so the run ends with the fence's failure here
+    /// (`instance_resources_fenced`, caused by that tree's `external_run_tree_unconfirmed`), before
+    /// anything starts. A fence over anything else, and one that was lifted, holds back no runner.
+    fn refuse_runner_left_running(&self, runner: &str) -> Result<(), RequestFailure> {
+        match self
+            .host
+            .fence_over_runner(self.control.instance_id, runner)
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
+            Some(fence) => Err(RequestFailure::fence_without_terminal(fence)),
+            None => Ok(()),
+        }
     }
 
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
@@ -7469,7 +7489,8 @@ impl RuntimeContainedTask<'_> {
     /// stop's own code, a tree not confirmed empty fences the instance alone. External runners R2:
     /// the runner is the one of the kind the step names attached to the run's own application, read
     /// again here before anything starts, its folder resolved again too, and its working directory
-    /// goes by its own identifier.
+    /// goes by its own identifier. Fix round 1: so is whether a run before may have left processes of
+    /// it ([`Self::refuse_runner_left_running`]).
     fn external_step(
         &mut self,
         request: &actingcommand_execution_kernel::ExternalStepRequest,
@@ -7497,6 +7518,7 @@ impl RuntimeContainedTask<'_> {
         // LD4: every end before the program's own exit leaves the step's result on the run's
         // terminal; this one, until the program ran.
         self.external_terminal_result = Some(Box::new(external::not_started(hash_check)));
+        self.refuse_runner_left_running(&request.runner)?;
         let verified = match runners.recheck(&runner.id) {
             Ok(verified) => verified,
             Err(refusal) => {

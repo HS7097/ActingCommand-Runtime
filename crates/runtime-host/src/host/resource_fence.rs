@@ -113,8 +113,9 @@ pub(super) struct ResourceFence {
     /// External runners R2 (`runner_change.rs`): the kinds of the external runners whose program ran
     /// for the instance, its device lent or served (`lent`, `proxy`), and whose process tree could
     /// not be confirmed empty: what is left of it may still run, so the instance's copy of each is
-    /// in use until the fence is lifted, and the mark goes with the fence.
-    unconfirmed_runners: BTreeSet<String>,
+    /// in use until the fence is lifted, and the mark goes with the fence. Fix round 1: each with
+    /// that failure of the run that met it, `external_run_tree_unconfirmed`.
+    unconfirmed_runners: BTreeMap<String, Outcome>,
 }
 
 impl ResourceFence {
@@ -435,7 +436,9 @@ impl HostShared {
             && let Some(fence) = lock(&self.resource_fences, HostLocation::FenceInstanceResources)?
                 .get_mut(&instance_id)
         {
-            fence.unconfirmed_runners.insert(kind.to_owned());
+            fence
+                .unconfirmed_runners
+                .insert(kind.to_owned(), error.outcome());
         }
         Ok(fenced)
     }
@@ -448,12 +451,28 @@ impl HostShared {
         instance_id: InstanceId,
         kind: &str,
     ) -> RuntimeHostResult<bool> {
+        Ok(self.fence_over_runner(instance_id, kind)?.is_some())
+    }
+
+    /// External runners R2 fix round 1: the failure of work that would start the external runner of
+    /// `kind` for `instance_id` while [`Self::fence_holds_runner`]: the fence's own
+    /// (`instance_resources_fenced`), caused by the failure of the run whose process tree was not
+    /// confirmed empty. `None` when nothing holds that runner.
+    pub(super) fn fence_over_runner(
+        &self,
+        instance_id: InstanceId,
+        kind: &str,
+    ) -> RuntimeHostResult<Option<RuntimeHostError>> {
         Ok(lock(
             &self.resource_fences,
             HostLocation::ReadInstanceResourceFence,
         )?
         .get(&instance_id)
-        .is_some_and(|fence| fence.unconfirmed_runners.contains(kind)))
+        .and_then(|fence| fence.unconfirmed_runners.get(kind))
+        .map(|unconfirmed| {
+            resource_fence_error(instance_id, RuntimeErrorCode::BackendOperationFailed)
+                .with_caused_by(unconfirmed.clone())
+        }))
     }
 
     /// The instance a fence for `error` takes: the failure's own instance, else `instance_id`
@@ -524,7 +543,7 @@ impl HostShared {
                     },
                     person_wait: manual.then(|| PersonWait::new(now)),
                     close_unconfirmed,
-                    unconfirmed_runners: BTreeSet::new(),
+                    unconfirmed_runners: BTreeMap::new(),
                 });
                 true
             }

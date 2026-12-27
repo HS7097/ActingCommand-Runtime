@@ -1734,7 +1734,11 @@ instance whose entry declares a handset (`device.kind`, bound or not), with
 run's own application ("External runners", *One copy, one application*); one attached to another
 application, or to none, is not there for it (`external_runner_unknown`), a direct run's too, and one
 whose folder is on the disk another runner's now, or is gone, is `external_runner_hash_mismatch`
-(`state` `home_shared`, `home_unresolved`). The host asks the same once the run's start is recorded
+(`state` `home_shared`, `home_unresolved`). Fix round 1: while the application is fenced over a
+process tree of its runner of that kind that was not confirmed empty ("The host", 5), a run that names
+the kind (a direct one: the policy dispatches none there meanwhile) ends `instance_resources_fenced`,
+caused by that `external_run_tree_unconfirmed`, and starts nothing; the step asks it again before its
+program starts. The host asks the same once the run's start is recorded
 and before anything of the run touches the device: before the store's foreground, a handset's start gate, an
 entry gate's first capture and every prerequisite, navigation or return-home layer, so such a
 package is refused before any layer runs (`PreparedContainedTask::refuse_unready_runners`). The

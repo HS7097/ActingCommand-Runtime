@@ -237,8 +237,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "A declared external runner did not pass its file availability or integrity check. Since 0.12.194 (External runners R1) also: its own folder (home) is, once the disk resolved it, one copy with another runner's (state home_shared, keys the entries of the others; each of them is reported too), or is no folder now or cannot be resolved (state home_unresolved, the operating system's failure its cause when there is one); external_runner_file is then 0 and names no file.",
-      "common_causes": "A referenced program, script or profile could not be found, read or matched to its expected identity. Of a folder: it was replaced by a link to another runner's after both entries were written, or it was moved or deleted.",
+      "description": "A declared external runner did not pass its file availability or integrity check. Since 0.12.194 (External runners R1) also: its own folder (home) is, once the disk resolved it, one copy with another runner's (state home_shared, keys the entries of the others; each of them is reported too), or is no folder now, cannot be resolved or leads to a network share (state home_unresolved, the operating system's failure its cause when there is one); external_runner_file is then 0 and names no file.",
+      "common_causes": "A referenced program, script or profile could not be found, read or matched to its expected identity. Of a folder: it, or a path an argument of an attached runner names, was replaced by a link to another runner's after both entries were written, it was moved or deleted, or its drive letter is mapped to a network share.",
       "handling": "Verify the declared runner and the trusted distribution for each dependency. Use a fresh check after repair; do not remove a digest simply to make a file acceptable. Of a folder: put a copy of its own back at each home, or register the copy where it is now, then run check-config again."
     },
     "perf_config_invalid": {

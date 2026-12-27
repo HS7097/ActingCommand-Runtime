@@ -132,14 +132,18 @@ fn start_attached(
     (bench, processes)
 }
 
-/// `state` shows the package's page `home` until its first input and its page `list` from then on,
-/// so a run of the package comes to its external step.
+/// `state` shows the package's page `home` until its next input and its page `list` from then on,
+/// so the next run of the package comes to its external step.
 fn turns_to_list(state: &FakeState) {
     stays_at_home(state);
+    let sent = state.input_count.load(Ordering::Acquire);
     *state.pixel_script.lock().expect("fake pixel script") =
-        Some(Arc::new(|_: usize, inputs: usize| match inputs {
-            0 => Vec::<(usize, [u8; 3])>::new(),
-            _ => vec![(0_usize, [255_u8, 255, 255])],
+        Some(Arc::new(move |_: usize, inputs: usize| {
+            if inputs > sent {
+                vec![(0_usize, [255_u8, 255, 255])]
+            } else {
+                Vec::<(usize, [u8; 3])>::new()
+            }
         }));
 }
 
@@ -589,4 +593,91 @@ fn r2_7_a_registration_attached_to_nothing_changes_no_run_that_needs_none() {
     });
     assert!(!records[0].is_empty());
     assert_eq!(records[0], records[1]);
+}
+
+// (8) Fix round 1: the process tree of a step's program could not be confirmed empty and its
+// application is fenced, once lent on the phone B, once served on the emulator A. A direct run of the
+// package there, which no fence holds back, starts no program a second time: it ends
+// `instance_resources_fenced`, caused by the first run's `external_run_tree_unconfirmed`, its step and
+// its kind named, the device neither opened, captured, sent anything nor asked what is in front, and a
+// device that was lent stays marked so. The application's self-check lifts the fence, and the next
+// run starts the program.
+#[test]
+fn r2_8_a_fenced_application_does_not_start_its_copy_again_until_the_fence_is_lifted() {
+    for (access, running, alias) in [("lent", 1_usize, B), ("proxy", 0_usize, A)] {
+        let root = TempDir::new().expect("tempdir");
+        let programs = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+        let state = &states[running];
+        turns_to_list(state);
+        let package = external_package(&root);
+        let in_use = json!({ONE: copy(&programs, "one", alias, access)});
+        let (bench, processes) = start_attached(&root, ids, &states, Some(&in_use), None);
+        let host = &bench.host;
+        processes.left.store(true, Ordering::Release);
+        let (ran, _) = run_on(host, alias, &package);
+        assert!(status_fence(host, alias).is_some(), "{access}: {ran:?}");
+        assert_eq!(processes.started().len(), 1, "{access}: {ran:?}");
+
+        let asked = asked_of(state);
+        let (again, _) = run_on(host, alias, &package);
+        assert_eq!(
+            again.state(),
+            RuntimeReceiptState::Failed,
+            "{access}: {again:?}"
+        );
+        assert_eq!(
+            again.outcome().code().as_str(),
+            HostCode::InstanceResourcesFenced.as_str(),
+            "{access}: {again:?}"
+        );
+        let behind = again
+            .outcome()
+            .causes()
+            .iter()
+            .map(|link| link.outcome())
+            .find(|cause| cause.is(HostCode::ExternalRunTreeUnconfirmed))
+            .expect("the tree that was not confirmed empty");
+        assert_eq!(behind.value("external_runner"), Some(&json!(ONE)));
+        assert_eq!(behind.value("pack_operation_id"), Some(&json!("run")));
+        assert_eq!(
+            asked_of(state),
+            asked,
+            "{access}: its device is not reached"
+        );
+        assert_eq!(processes.started().len(), 1, "{access}: nothing is started");
+        assert!(status_fence(host, alias).is_some(), "{access}");
+        assert_eq!(
+            host.instance_lent_for_test(alias).expect("the lent mark"),
+            access == "lent",
+            "{access}: a lent device stays marked so"
+        );
+
+        // The fake's opens report a passed native open, so the self-check passes (gate_403).
+        state.observed_open.store(true, Ordering::Release);
+        let (checked, _, _) = ask(
+            host,
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: alias.to_owned(),
+            },
+        );
+        assert_eq!(
+            checked.state(),
+            RuntimeReceiptState::Completed,
+            "{access}: {checked:?}"
+        );
+        assert!(status_fence(host, alias).is_none(), "{access}");
+        processes.left.store(false, Ordering::Release);
+        turns_to_list(state);
+        let (after, _) = run_on(host, alias, &package);
+        assert_eq!(
+            after.outcome().code().as_str(),
+            SPAWN_FAILED,
+            "{access}: {after:?}"
+        );
+        assert_eq!(processes.started().len(), 2, "{access}: started once more");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
 }

@@ -1402,7 +1402,9 @@ folder (`home`) is replaced. And a runner whose program's process tree could not
 (`external_run_tree_unconfirmed`, of either `device_access`) is in use while its application is
 fenced for it, though no run is registered, since what is left of the program may still run from that
 folder: the same refusal, `aliases` that application, caused by its `instance_resources_fenced`; a
-passing self-check, which lifts the fence, ends it, and a restart keeps neither. Then the records a
+passing self-check, which lifts the fence, ends it, and a restart keeps neither. Two known limits of
+that mark: after a restart of the Runtime nothing says that such a tree was left, and a lifted fence
+proves the device (its capture and its input), not that the old processes are gone. Then the records a
 start of the file writes: `config.subsystems`,
 `config.selection`, `config.parameters.top_level`; the configuration in effect is replaced in one
 move, `command.validated` is recorded, and the policy driver is woken once. No instance is paused,
