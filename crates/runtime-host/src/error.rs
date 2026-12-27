@@ -173,6 +173,9 @@ pub(crate) struct RuntimeHostFailureContext {
     /// RUN-SCOPE (0.12.149): the failure is a breach of one run's own account
     /// ([`RuntimeHostError::into_run_breach`]). In memory only; no record carries it.
     run_breach: bool,
+    /// Since 0.12.197: the failure is of a run's display map or task geometry, not of its device
+    /// ([`RuntimeHostError::into_display_failure`]). In memory only; no record carries it.
+    display_failure: bool,
 }
 
 impl PartialEq for RuntimeHostError {
@@ -736,6 +739,24 @@ impl RuntimeHostError {
     /// ([`Self::into_run_breach`]) that is not fatal.
     pub(crate) fn is_run_breach(&self) -> bool {
         self.lifecycle.run_breach && !self.projection.fatal
+    }
+
+    /// Since 0.12.197 (`contracts/runtime-config.md`, "The `device_link` section"): this request
+    /// error as a failure of a run's display map or task geometry: a frame the device delivered
+    /// could not be mapped, measured or calibrated, an input could not be mapped to it, or the
+    /// run's own account of its geometry did not hold. The device did what it was asked, so a lost
+    /// device link is not why (`HostShared::device_link_lost`), although the projection is that of
+    /// a failed capture or backend operation. A read of the device's geometry that failed is the
+    /// device's and is not marked. Its code, operation, values, projection and scope stay.
+    pub(crate) fn into_display_failure(mut self) -> Self {
+        self.lifecycle.display_failure = true;
+        self
+    }
+
+    /// Whether this error is a failure of a run's display map or task geometry, not of its device
+    /// ([`Self::into_display_failure`]).
+    pub(crate) fn is_display_failure(&self) -> bool {
+        self.lifecycle.display_failure
     }
 
     pub(crate) fn diagnostic_detail(&self) -> Option<&DiagnosticDetailDraft> {

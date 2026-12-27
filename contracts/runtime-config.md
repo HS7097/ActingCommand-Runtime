@@ -1121,7 +1121,22 @@ link change, restore or timer. The values are starting points the real-device ch
 - A watch that ends is started again after its restart wait (`device_watch_restarted`); more
   restarts than `watch.restart_limit` within `watch.restart_window_ms`, a watch that cannot
   start, or an output of unknown shape is `device_watch_failed`: every handset is `unwatched`
-  and unavailable until a person's self-check of a handset starts the watch again.
+  and unavailable until a person's self-check of a handset starts the watch again. Since 0.12.197
+  each such record is also a line of the daemon's log, `ERROR actingd: device_watch_failed` with
+  its `device_watch_problem`.
+- The watch reads one frame each time the device list changes: four hexadecimal digits, the
+  payload's length in bytes, then the payload, one line `<serial>`, a tab, `<state>` and a newline
+  per device (`0000` for no device). A Windows adb writes each newline as a carriage return and a
+  newline while the length still counts the newline alone; since 0.12.197 the pair is read as the
+  newline (until 0.12.196 it was an output of unknown shape). A carriage return without its newline
+  still is one.
+- A run whose device fails (its capture or its input does not open or fails) while the watch sees
+  its handset at another state than `device` ends with `device_link_lost`, that failure its cause.
+  Since 0.12.197 two failures keep their own code: any met while the handset is `unwatched`, when
+  nobody knows whether it left, and one of the run's display map or task geometry
+  (`display_map_unresolved`, `display_map_stale`, a mapped input outside its box, the
+  `contained_task_geometry_*` codes), whose frame the device delivered; a read of the display's
+  geometry that failed, or found the frame's producer gone, is the device's.
 - A handset back at `device` for `settle_ms` gets its preparation on a self-check claim; a failed
   one is tried again after each wait of `restore_retry_ms`, and when they are used up the Runtime
   waits for the next link change or a person's self-check.

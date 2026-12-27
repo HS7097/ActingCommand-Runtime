@@ -457,3 +457,87 @@ fn ag1_one_offline_episode_of_a_device_sends_one_reconnect_whatever_its_members(
         "one reconnect for the device's episode: {one:?} {other:?}"
     );
 }
+
+// Since 0.12.197 (production, 2026-12-28): a lost link can be why a capture failed, and why a read
+// of the display's geometry failed or found the producer of the frame gone. It is never why a frame
+// the device delivered could not be mapped or measured, or an input could not be mapped to it,
+// although those failures have the same projection.
+#[test]
+fn rd2_t4_a_lost_link_explains_the_devices_failures_and_none_of_the_display() {
+    use super::super::contained_task::{
+        geometry_read_failure, input_send_failure, safe_area_refusal,
+        task_geometry_conclusion_error, task_geometry_error,
+    };
+    use crate::display_safe_area::SafeAreaRefusal;
+    use actingcommand_contract::codes::SharedCode;
+    use actingcommand_contract::{
+        TaskGeometryAspectMismatch, TaskGeometryConclusion, TaskGeometryUnknownReason,
+    };
+    use actingcommand_display_adapter::InputSendError;
+    use actingcommand_execution_kernel::ExecutionKernelCode;
+
+    let handset = instance();
+    let unknown =
+        |reason| task_geometry_conclusion_error(TaskGeometryConclusion::Unknown { reason });
+    for (case, error) in [
+        (
+            "a failed capture",
+            RuntimeHostError::request(
+                SharedCode::CaptureBackendOperationFailed.code(),
+                HostLocation::RunContainedTaskCapture,
+                RuntimeErrorCode::CaptureFailed,
+            ),
+        ),
+        (
+            "a failed read of the geometry",
+            geometry_read_failure(
+                RuntimeHostError::instance_fault(
+                    ExecutionKernelCode::CaptureGeometryReadFailed.code(),
+                    HostLocation::ObserveTaskGeometry,
+                    RuntimeErrorCode::CaptureFailed,
+                    handset,
+                ),
+                handset,
+            ),
+        ),
+        (
+            "a producer gone at the read",
+            unknown(TaskGeometryUnknownReason::ProducerUnavailable),
+        ),
+    ] {
+        assert!(lost_link_explains(&error), "{case}: {error:?}");
+    }
+    for (case, error) in [
+        (
+            "a refused display map",
+            safe_area_refusal(
+                SafeAreaRefusal::ModelUndeclared {
+                    directory: PathBuf::from("neutral-declarations"),
+                },
+                "neutral.model",
+                720,
+                1280,
+            ),
+        ),
+        (
+            "an input outside its box",
+            *input_send_failure(InputSendError::OutOfBounds).error,
+        ),
+        (
+            "a frame of another ratio than its display",
+            task_geometry_conclusion_error(TaskGeometryConclusion::AspectMismatch {
+                reason: TaskGeometryAspectMismatch::FrameAndLogicalDisplayDiffer,
+            }),
+        ),
+        (
+            "a source without a rotation",
+            unknown(TaskGeometryUnknownReason::RotationUnavailable),
+        ),
+        (
+            "the run's own account",
+            task_geometry_error(HostCode::ContainedTaskGeometryInputPrerequisiteMissing),
+        ),
+    ] {
+        assert!(!lost_link_explains(&error), "{case}: {error:?}");
+    }
+}

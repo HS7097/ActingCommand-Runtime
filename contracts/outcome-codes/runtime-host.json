@@ -22960,8 +22960,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A handset link hold interrupted work. A qualifying task failure carries the original backend or capture error as its cause.",
-      "common_causes": "The handset was no longer linked when the host checked a failing operation or recovery guard.",
+      "description": "A handset link hold interrupted work. A qualifying task failure carries the original backend or capture error as its cause. Since 0.12.197 a task failure qualifies only while the link watch sees the handset at a state other than device, not while the handset is unwatched, and a failure of the run's display map or task geometry never does.",
+      "common_causes": "The handset was no longer linked when the host checked a failing operation or recovery guard. A recovery guard also stops on a handset that is unwatched.",
       "handling": "Check device_link_state and the linked failure when available. Verify reconnection and actual task state before any further input; do not replay the failed action blindly."
     },
     "device_link_waiting": {
@@ -23047,7 +23047,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A device watch operation failed. With device_watch_problem and no device_label the watch itself failed: every watched handset is unwatched and unavailable. With device_label only that handset is, and the running watch goes on. While the host runs, an old watch whose stop is not confirmed or a reader that cannot start halts it.",
-      "common_causes": "The watch or reader could not start or stop, or the watch failed while monitoring or refreshing the device list.",
+      "common_causes": "The watch or reader could not start or stop, or the watch failed while monitoring or refreshing the device list. With device_watch_problem protocol_invalid, adb track-devices wrote an output the watch cannot read: until 0.12.196 that was every output of a Windows adb, which writes a carriage return before each newline and leaves it out of the frame's length; since 0.12.197 the watch reads that, so it is another adb's own format.",
       "handling": "Check device_watch_problem, device_label and any linked cause when present. After fixing the cause, run a self-check of the named handset, or of any watched handset when none is named; the host then tries the watch again. If host_halted is true, verify the replacement reader and fresh handset observations after restart before allowing work."
     },
     "device_link_reconnect_failed": {
