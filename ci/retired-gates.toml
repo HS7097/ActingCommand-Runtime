@@ -4706,3 +4706,19 @@ test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_5
 ruling = "Workflow #515 S2d (the coordinator's ruling of 12-26 on the stream of frames, 7: the single-frame command goes when the stream is wired in, no second way is kept)"
 reason = "It asserted that one picture of another size than its header names is the capture's failure; in a stream that picture is passed over, and only three in a row, in two streams of a capture, are its failure."
 covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_s2c::s2c_6_a_bad_header_ends_the_stream_and_a_bad_picture_is_passed_over_until_the_third, in the exec.toml row of Workflow #515 S2c: the same cause and both sizes on that failure."
+
+# The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 42]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_41"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] the build declared since Workflow #522 BOOK-B5-3, while the test asserts [18, 42] (runtime-client max 42), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_42, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 42]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_41_and_its_rows_say_so"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] and the row of revision 41, while the test asserts the declaration [18, 42] and the rows of revision 25 (its floor 18) and 42 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_42_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 42], the row of revision 25 says min is 18 and the row of revision 42 declares [18, 42]."

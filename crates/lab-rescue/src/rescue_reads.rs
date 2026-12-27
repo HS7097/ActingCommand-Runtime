@@ -106,6 +106,7 @@ pub static READ_HERE: [Reads; 29] = [
             "new_state_root",
             "mumu_root",
             "lab_authoring",
+            "mcp",
             "watchdog",
         ],
     ),
@@ -255,7 +256,12 @@ pub static INSTALLER: [Handed; 11] = [
             Part::Further,
         ],
     ),
-    handed("adopt", &["adopt"], &[Part::Root, Part::Further]),
+    // MCP-OPTIONAL: whether the MCP programs are taken over, `true` or `false` as given.
+    handed(
+        "adopt",
+        &["adopt"],
+        &[Part::Root, flag("mcp", "--mcp"), Part::Further],
+    ),
 ];
 
 /// The `agent` rows: the agent channel's command, then `--state-root` and the module's state root

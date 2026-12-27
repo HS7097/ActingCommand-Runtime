@@ -705,7 +705,9 @@ from their core rows.
   options. The console shows the key read only (`advanced`, not settable); the
   `lab_module_debugging` row leaves the tier table (LAB-6).
 - Installing the MCP module is no key: it is installed when `actinglab-mcp.exe` is and the
-  client's entry is registered (`mcp config`).
+  client's entry is registered (`mcp config`). A root built or adopted with `--mcp false` does
+  without its programs (since 0.12.195; [install-cli.md](install-cli.md), "Without the MCP
+  programs").
 
 ## 9 The operation table
 

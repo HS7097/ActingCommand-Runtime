@@ -237,6 +237,10 @@ pub use task_pause_lift::*;
 // 0.12.193): the request member `GoalPageView.with_book` and the member `booked_pools` of the row
 // `set` of its part `needs` (`goals.rs`), which only a page that asks for the book sends and gets (a
 // page without it is byte for byte that of 40, its answer too); `min` stays 18, declared [18, 41].
+// Revision 42 (the press in one action, since 0.12.195): the action `press` of `RealtimeControl` with
+// the answer member `RealtimeControlAnswer.agent_press` (`realtime.rs`), which no client of 41 sends or
+// gets (every other action and its answer are byte for byte those of 41); `min` stays 18, declared
+// [18, 42].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4968,7 +4972,8 @@ pub enum RuntimeOperation {
     // Realtime S2 (`runtime-client` 33; `realtime.rs`; the coordinator's rulings of 12-20): a
     // takeover's realtime state, a request no client of revision 32 sends.
     /// Declares the takeover of the application `instance_alias` realtime or normal, or asks what
-    /// a realtime takeover does after a press, to resume or to step (`RealtimeControl`), under the
+    /// a realtime takeover does after a press, to resume, to step or, since revision 42, to press
+    /// under a paused battle in one action (`RealtimeControl`), under the
     /// hold whose pause reason is `hold_reason`: the application's own pause, that reason and a
     /// deadline, or the request is refused before anything is read or written. `holder_id` is the
     /// holder the request's own lease takes where an action judges and presses (Realtime S3). A
@@ -5129,8 +5134,8 @@ impl RuntimeOperation {
             // `invalid_query_runs`.
             Self::QueryRuns { request } => request.validate().map_err(RuntimeContractError::from),
             // Realtime S2: the alias, the hold's reason and the action's own shape (a step's
-            // `run_ms`, `invalid_realtime_control`); what only the Runtime knows (the hold, the
-            // declaration) is the host's.
+            // `run_ms`, a press's input and `run_ms`, `invalid_realtime_control`); what only the
+            // Runtime knows (the hold, the declaration) is the host's.
             Self::RealtimeControl {
                 instance_alias,
                 hold_reason,
@@ -6905,7 +6910,8 @@ impl RuntimeReceipt {
     /// answer whose judgement fell short ([`RealtimeControlAnswer::fell_short`]) is the request's
     /// failure: it carries `failure_outcome`, the host's failure as the receipt outcome, on top,
     /// and the answer beside it, as a contained Lab operation's failed receipt carries its record;
-    /// any other answer is completed and carries none.
+    /// any other answer is completed and carries none. Since 0.12.195 the answer of a press whose
+    /// own input fell short is such a failure too.
     pub fn realtime_controlled(
         request: &RuntimeRequest,
         terminal: Option<TerminalEvent>,
@@ -7201,7 +7207,7 @@ impl RuntimeReceipt {
         // short fails its request and its answer rides on the failed receipt. Fix round 1 (the
         // coordinator's rulings of 12-20 on S3, item 9): as the Lab operation's precedent compares
         // its record's code with the top one, the top names the judgement's Runtime error code,
-        // `recognition_failed`, that both shortfalls carry.
+        // `recognition_failed`, that both shortfalls carry, the one of a press's own input too.
         let recorded_realtime_failure = matches!(&self.result,
             Some(RuntimeResult::RealtimeControlled { answer })
                 if self.state == RuntimeReceiptState::Failed
@@ -8014,6 +8020,11 @@ mod gate_pool_view;
 // `booked_pools` of the row `set` (`runtime-client` 41).
 #[cfg(test)]
 mod gate_goal_page_book;
+
+// The press in one action: the action `press` of `RealtimeControl` and its answer's member
+// `agent_press` (`runtime-client` 42).
+#[cfg(test)]
+mod gate_realtime_press;
 
 // FACT-PREFIX: the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
 // `records_total` (`runtime-client` 27).
