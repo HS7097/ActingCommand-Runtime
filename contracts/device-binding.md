@@ -760,7 +760,7 @@ preparation").
   (`availability_source` `device_system`). Fix round 1: the host refuses every input, capture and
   application operation on it at the front of its admission (`HostShared::input`,
   `control_application_of`, a read-only observe, a capture sequence, a Lab or recovery look, a
-  run's capture, a monitor's configuration), before any key table, foreground gate, ADB baseline
+  run's capture, a monitor's configuration), before any key table, read of its screen, ADB baseline
   or backend of its stand-in registration is looked at, denied with the operation's own failure
   code (`input_backend_open_failed`, `capture_backend_open_failed`,
   `application_backend_operation_failed`) and the cause `device_system_backend_missing` (error,
@@ -966,10 +966,10 @@ preparation").
   two commands) also settle a press not known to have ended ("The input", below).
 - **Scheduled like any instance** (Workflow #479 IOS-RUN, since 0.12.116, `ledger` 12; the
   coordinator's work order `rd-1123/brief-479-ios-input.md`; where it differs, this replaces what is
-  said above). A handset is inert while its device system lacks any one of four things: an input, a
-  run's capture, a preparation (its self-check) and a foreground gate. An iOS handset has all four
-  now, so it is no longer inert: the start prepares it, its policy availability follows its
-  self-check as any instance's (an earlier build's `device_system:ios` withdrawal is lifted by the
+  said above). A handset is inert while its device system lacks any one of three things: an input, a
+  run's capture and a preparation (its self-check); until 0.12.196 a foreground gate was a fourth. An
+  iOS handset has them all, so it is no longer inert: the start prepares it, its policy availability
+  follows its self-check as any instance's (an earlier build's `device_system:ios` withdrawal is lifted by the
   first passing self-check, and replaced by the self-check's own when it fails), the idle planner
   and the scheduler act on it, and its pause, resume and self-check are an ordinary instance's. Its
   ADB baseline is none (a bound one has nothing to wait for), and it reports no Android foreground
@@ -1013,39 +1013,39 @@ preparation").
   capture's first frame is the capture check and, as its open reached nothing, its connection's
   too: a first frame that passes its check passes the capture open report's `connection`, so the
   capture entry of the self-check passes as an Android handset's does. Nothing touches the screen.
-- **The foreground gate.** Before every coordinate input (a tap, a long tap, a swipe, a drag) the
-  gate runs one read-only `acib front --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT
-  --bundle <bundle> --expect <shape> --timeout-ms 8000` (the Runtime waits 10 s), `<shape>` the
-  shape of the frame the input was decided on (`landscape` when it is wider than it is high).
-  `in_front` passes, and the interface orientation it read (`portrait`, `landscape_right`,
-  `landscape_left`) is that input's; `not_in_front` is `application_not_foreground` with what
-  disagreed in `ios_front_mismatch`; a read that tells nothing, a refusal of `acib` and every way
-  the child gives no answer are `application_foreground_unknown` with why in `ios_front_problem`
-  (and `acib_problem`); upside down is `ios_orientation_unsupported`. Each is the gate's denial,
-  `command.rejected`, no intent, nothing sent. A coordinate input that names no frame is denied
-  before the gate, `input_ios_frame_required`; actinglab captures one first on an instance whose
-  table names `acib_touch`, as on the emulator's own input.
-- **A remaining risk of the gate** (fix round 2; the coordinator's ruling: no code guards it, this
-  says it). `in_front` does not rule out that the application left the front within the last
-  second (`apps/acib/README.md`, "Is it in front": seen on a phone, the application just left still
-  says `Running` for about a second). It happens when another application comes to the front (the
-  game opened a link, a store page or another application, or the system brought one up) less than
-  a second before the gate's read, while the frame the input was decided on still showed the game.
-  The gate then passes, and **one tap may land on another application**; its result is the input's
-  as recorded, nothing tells it apart. What holds it down now: a package run on an iOS handset taps
-  no control that leaves the game (a link out, a store page, an advertisement); a frame that shows
-  another application matches none of the package's pages, so the run stops there and presses
-  nothing (`contained_task_page_unknown`); and the gate's next read, a second later, answers
-  `not_in_front` (`ios_suspended`).
+- **The orientation before an input** (since 0.12.196; the owner's decision of 12-24 that an input is
+  no longer refused by the application in front; the coordinator's rulings of 12-25 on the foreground
+  gate, ruling 2). Before every coordinate input (a tap, a long tap, a swipe, a drag) the host runs one
+  read-only `acib orientation --device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT --via
+  springboard --timeout-ms 8000` (the Runtime waits 10 s): that one reader, which builds no tunnel. What
+  is in front is not asked. An orientation of the shape of the frame the input was decided on
+  (`landscape_right` or `landscape_left` for one wider than it is high, else `portrait`) is that
+  input's, and its touch is sent in it. One of the other shape is `capture_frame_stale` with
+  `ios_front_mismatch` `ios_orientation_differs`: the frame is no longer the phone's screen (the home
+  screen is upright, a landscape game is not). An orientation that could not be read, or upside down on
+  a portrait frame, which `acib`'s touch does not take, is `input_ios_failed` with `ios_input_problem`
+  `ios_front_unread` and why in `ios_front_problem` (and `acib_problem`). Each denies the input before
+  its intent: `command.rejected`, effect `not_performed`, nothing sent; a child whose end cannot be
+  confirmed fences that instance. A coordinate input that names no frame is denied before the read,
+  `input_ios_frame_required`; actinglab captures one first on an instance whose table names
+  `acib_touch`, as on the emulator's own input.
+- **What follows from it.** An input goes to whatever is in front when the interface is turned as the
+  frame, as on every other device since 0.12.185: another application in the game's orientation takes
+  the tap, and the ledger records it. A package run finds it by its pages: a frame that shows another
+  application matches none of them, so the run stops there and presses nothing
+  (`contained_task_page_unknown`); the application step and the switch before a run bring the game back.
+  Until 0.12.196 a foreground gate asked `acib front` here instead and denied such an input
+  `application_not_foreground` or `application_foreground_unknown`; an input refused so is of an older
+  record.
 - **A portrait frame at the entry** (Workflow #479 IOS-ENTRY, since 0.12.119; the coordinator's
   ruling on the work order `rd-1123/brief-479-ios-entry.md`). A run's first frame that the frame
   gate refuses because it is of the other orientation than the run's package
   (`display_map_unresolved` with `display_problem` `orientation_mismatch` at stage
   `display_map_build`, [display-adapter.md](display-adapter.md) section 2.1), before the run's main
   package started (no entry fact says it started, and no application entry's effect ran before
-  that frame, as a startup run's restart does), shows no page of the game: on a phone that is the application not in front in
-  its orientation (the home screen, another application, the game still starting in portrait), as
-  in the risk above. So on an iOS handset such a run ends with `contained_task_page_unknown`, the
+  that frame, as a startup run's restart does), shows no page of the game: on a phone that is the
+  application not in front in its orientation (the home screen, another application, the game still
+  starting in portrait). So on an iOS handset such a run ends with `contained_task_page_unknown`, the
   gate's refusal kept whole as its cause (`caused_by`: `display_map_unresolved` with its
   `display_problem`, `stage` and sizes), and is then what any run that met a screen its package
   does not know is: at its entry (a prerequisite chain's or a page graph's entry check, a home
@@ -1066,21 +1066,27 @@ preparation").
   of an iOS handset without a frame (the switch before a run of a device group's member and,
   Workflow #479 IOS-ENTRY since 0.12.119, of an iOS handset alone on its device, the start
   of a member's application and the ladder's application restart rung before it, the idle action's
-  check), it asks the gate's question of the configured bundle: one `acib front ... --expect
-  landscape`, and one more with `--expect portrait` only when the first answers `not_in_front`
+  check), it asks `acib front` (`--device-key <key> --key-salt-env ACTINGCOMMAND_ACIB_KEY_SALT
+  --bundle <bundle> --expect <shape> --timeout-ms 8000`, the Runtime waiting 10 s;
+  `apps/acib/README.md`, "Is it in front") of the configured bundle: once with `--expect landscape`,
+  and once more with `--expect portrait` only when the first answers `not_in_front`
   with `orientation_differs`. `in_front` is the handset's own application in front; every other
   answer (`not_in_front`, `unknown`, a press not known to have ended, no `acib`) is no application
   in front, so the switch stops every other member and runs the member's startup package, as when
   an Android device reports no member's package in front ([device-group.md](device-group.md), "The
   switch before a run"). A child whose end cannot be confirmed fails the read as an ADB failure
   does (the switch's step `foreground_read`, the instance fenced). It leaves no reading for an
-  input: the gate before the first input after a switch asks again. The one-second window of "A
-  remaining risk of the gate" applies: a read in that second may take the member as in front and
-  skip the switch; the run then meets frames of another application, matches none of its pages and
-  presses nothing.
+  input, which reads its own orientation. `in_front` does not rule out that the application left the
+  front within the last second (seen on a phone: the application just left still says `Running` for
+  about a second): a read in that second may take the member as in front and skip the switch; the
+  run then meets frames of another application, matches none of its pages and presses nothing. A run
+  before it presses by itself on a screen no page is recognised on asks it too,
+  once, for the frame's shape alone
+  ([contained-page-observation.md](contained-page-observation.md), "A screen no page is recognised
+  on").
 - **The input.** One child per input, from the program, under the salt and through the launcher of
   "The capture": `acib tap`, `long-tap`, `swipe` or `drag` with `--frame <W>x<H> --orientation
-  <o>` (the frame and the orientation the gate read for this very input, taken once: without that
+  <o>` (the frame and the orientation read for this very input, taken once: without that
   reading nothing is sent, `ios_front_unread`) and the gesture's own flags (a segmented drag is one
   `drag`: the vertical brake's and the pause and brake's points with their pause at the second
   point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
@@ -1092,8 +1098,8 @@ preparation").
   `input_ios_failed`, its one cause `ios_input_problem`. **A gesture whose child ended without an
   answer saying it pressed nothing or lifted its press** (killed, crashed, ended past the wait,
   unreadable, `release_failed`) has an unknown result (its effect indeterminate), and the phone
-  may still hold a finger down: every later coordinate input of the handset is denied at the gate,
-  `input_ios_press_unsettled`, nothing asked or sent, until its application was stopped and then
+  may still hold a finger down: every later coordinate input of the handset is denied before its
+  intent, `input_ios_press_unsettled`, nothing asked or sent, until its application was stopped and then
   launched again through the Runtime; an `acib release` does not lift it (on a phone it stopped the
   stream and left the press). Fix round 2: such a gesture is followed at once by one `acib release`
   within its own deadline and wait, as the reset's, which stops the screen's stream a killed child
@@ -1115,17 +1121,17 @@ preparation").
   and presses nothing), `ios_no_time_left`, `acib_deadline_passed` (`apps/acib/README.md`,
   "Deadlines": of a touch, only before the stream) and `acib_call_refused`; or when the system could
   not start its child (`acib_not_started`). Such an ask is asked again by a new child of the same
-  command, on the frame and orientation the gate read for that input (taken once), three asks in
+  command, on the frame and orientation read for that input (taken once), three asks in
   one input at most, 200 ms and then 400 ms apart (constants of the build, not configuration), and
   not once the input has used more than the wait of a gesture of no length (11 s). Fix round 1 (the
-  coordinator's rulings of 12-05): that reading was the gate's for that input, so after the wait and
-  before each ask again the foreground is read once more as the gate reads it, one `acib front` of
-  the same bundle and the same frame's shape, which leaves no reading for another input; only
-  `in_front` in that reading's orientation asks again. Any other answer (`not_in_front`, another
-  orientation, a read that tells nothing) or any mishap of that read ends the input with the last
-  ask's failure, its code and cause unchanged, and nothing more is written; a read whose child's end
+  coordinator's rulings of 12-05): that reading was taken before the first ask, so after the wait and
+  before each ask again the orientation is read once more as before the input (since 0.12.196 `acib
+  orientation`, until then `acib front`), which leaves no reading for another input; only the same
+  orientation asks again. Any other answer (the other shape, the other side, one not read) or any
+  mishap of that read ends the input with the last ask's failure, its code and cause unchanged, and
+  nothing more is written; a read whose child's end
   cannot be confirmed leaves its resources unconfirmed beside that failure, and the instance is
-  fenced as for the gate's own read. The 11 s is judged before that read, whose time is the
+  fenced as for the read before the input. The 11 s is judged before that read, whose time is the
   input's: a tap with its asks again ends within 32.45 s (the 11 s, the 400 ms wait, the read's
   10 s and the last ask's 11.05 s), and the release after a last ask whose press is not known adds
   its own wait (11 s) as before. The kernel and the host see one input and one result (one intent,

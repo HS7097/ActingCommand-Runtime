@@ -6,8 +6,8 @@ Runtime slice #316-B3. Three things, all free of game knowledge:
    operation effect, without naming a package or a coordinate;
 2. the Runtime reads the package Android reports in the foreground where it has to know it (the
    switch before a run, an external step) and keeps it as `application.foreground`, an instance
-   program fact; since 0.12.185 no input of an emulator or an Android handset reads it or is
-   refused by it;
+   program fact; no input reads it or is refused by it (since 0.12.185 of an emulator or an Android
+   handset, since 0.12.196 of an iOS handset);
 3. an instance may declare a startup package that the host runs by itself, as an ordinary
    contained task, after a successful emulator `start` / `restart`.
 
@@ -167,12 +167,14 @@ packages accept the second form; page-graph packages keep the literal `home`.
 ## The foreground gate
 
 Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
-foreground gate) no input of an emulator or an Android handset is refused by the application in
-front or by the window that holds the focus, and none reads either. A tap, a long tap, a swipe, a
+foreground gate) no input of an emulator or an Android handset, and since 0.12.196 none of an iOS
+handset, is refused by the application in front or by the window that holds the focus, and none
+reads either. A tap, a long tap, a swipe, a
 drag and a key, of a client, of the Lab or of a run's step, is sent whatever is in front, and the
 ledger records each (`input.intent`, then its outcome). A run whose step went elsewhere finds it by
-its pages: the step's arrival wait ends with its own code. Only an iOS handset's coordinate input
-still has a check before it is sent ([device-binding.md](device-binding.md), "An iOS handset").
+its pages: the step's arrival wait ends with its own code. An iOS handset's coordinate input still
+has a read before it is sent, of the interface's orientation alone, which its touch is sent in
+([device-binding.md](device-binding.md), "The orientation before an input").
 
 The switch before a run ([device-group.md](device-group.md)), the check of an external step before
 its program starts ([linear-steps.md](linear-steps.md), "External steps"), an idle `close_app`, the
@@ -457,8 +459,8 @@ lease.released                                  under the run's links; ends the 
 
 ## Typed codes
 
-`application_not_foreground`, `application_foreground_unknown` (`invalid_request`; since 0.12.185 an
-external step's check and an iOS handset's input, and the second any failed read of the foreground
+`application_not_foreground`, `application_foreground_unknown` (`invalid_request`; since 0.12.196 an
+external step's check alone, and the second any failed read of the foreground
 above; an unconfirmed ADB cleanup fences the instance, `instance_resources_fenced`, and is
 `runtime_halted` only where no fence may take it);
 `application_effect_requires_assigned_application` (`invalid_request`, denied);

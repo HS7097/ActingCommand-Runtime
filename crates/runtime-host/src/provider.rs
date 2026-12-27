@@ -580,7 +580,7 @@ impl EntryEndpoint {
     /// (`open_ios_capture`) before this is asked; Workflow #479 IOS-APP: and its application
     /// commands run through `acib` (`control_ios_application`) before this is asked; Workflow #479
     /// IOS-RUN: and so do its input (`open_ios_input`), its ADB baseline (none) and its foreground
-    /// observation (Workflow #479 G3: `acib front` of its application, as its gate asks).
+    /// observation (Workflow #479 G3: `acib front` of its application).
     fn require_bound(&self, operation: impl Into<Location>) -> DeviceResult<()> {
         let operation: Location = operation.into();
         if self

@@ -108,6 +108,8 @@ pub(super) struct FakeState {
         std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
     // Workflow #515 NAMED-TAP: how many window focus queries of the instance were asked.
     window_focus_reads: AtomicUsize,
+    // 0.12.196: how many reads of an iOS handset's orientation before an input were asked.
+    ios_orientation_reads: AtomicUsize,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
     // foreground query and every ADB baseline probe of the instance returns this error, until
     // the instance's next emulator Stop clears it (the restart brings the guest back).
@@ -2305,6 +2307,25 @@ impl ExecutionBackendProvider for FakeProvider {
             assigned,
             assigned_user: None,
         })
+    }
+
+    // 0.12.196: each read of an iOS handset's orientation is counted (`ios_orientation_reads`); the
+    // fake reaches no iOS handset, so it fails, as a provider without one fails it.
+    fn observe_ios_orientation(
+        &self,
+        instance_alias: &str,
+        _width: u32,
+        _height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry
+                .state
+                .ios_orientation_reads
+                .fetch_add(1, Ordering::AcqRel);
+        }
+        Err(DeviceError::transient(
+            "the fake provider reaches no iOS handset",
+        ))
     }
 
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer

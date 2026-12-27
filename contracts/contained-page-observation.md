@@ -377,9 +377,10 @@ itself; without the member every run is as before.
   before the press: it is compared with those two frames alone. The input is the run's own, on the
   frame taken last, and names no step. On an emulator and an Android handset no input asks what is in front
   ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"), so that one read is
-  all that keeps a press out of another application. An iOS handset's coordinate input asks again
-  before it is sent ([device-binding.md](device-binding.md), "An iOS handset"): a press it refuses,
-  also because it got no answer, was not sent, and the screen is left.
+  all that keeps a press out of another application; since 0.12.196 on an iOS handset too, whose
+  coordinate input still reads the interface's orientation before it is sent
+  ([device-binding.md](device-binding.md), "The orientation before an input"): a press that read
+  refuses, also because it got no answer, was not sent, and the screen is left.
 - **After it** the Runtime waits `after_press_ms` and until the screen is still. A page of the
   running package, or an interrupt page: the wait goes on. Every other screen is read again before
   the next press, whether or not its frame changed, since one dialog in the place of another changes
@@ -401,7 +402,8 @@ itself; without the member every run is as before.
   `max_presses` or `max_ms` of the run is used up, after which the run handles no such screen any
   more; the run's own time is too short for the next step, which a run records once (a press keeps, beside
   `after_press_ms`,
-  3000 ms for its three looks, and on an iOS handset 23000, with two reads of what is in front); the
+  3000 ms for its three looks, and on an iOS handset 23000, with a read of what is in front and one
+  of the orientation); the
   screen shows one choice word alone; the
   text could not be read whole (its time ran out, no model, boxes dropped, or a `text_target` the
   tools refuse), or a box below the target's `minimum_confidence` equals a word or is several in a

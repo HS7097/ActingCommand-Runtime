@@ -873,9 +873,9 @@ After a switch the earlier application is not running, so at most one member's a
 alive on a device. A person who starts another application by hand is outside this rule ("Pause
 and hold").
 
-**No input is compared** with a member's `application_id` since 0.12.185: the switch before its run
-is what brings a member to the front, and a run finds by its pages that another one took it. An iOS
-handset's coordinate inputs keep their check.
+**No input is compared** with a member's `application_id` since 0.12.185, an iOS handset's since
+0.12.196: the switch before its run is what brings a member to the front, and a run finds by its pages
+that another one took it.
 
 **When the switch fails.** Each failure fails the member's run only, before any effect of the run,
 with `application_switch_failed` (registered by MAPP-2a: error, ladder class `none`, owner

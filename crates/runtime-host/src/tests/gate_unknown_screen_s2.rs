@@ -2349,10 +2349,10 @@ fn us2_a_turned_frame_before_a_press_is_left_to_the_wait() {
     bench.close();
 }
 
-/// The second that does not block, on an iOS handset: the one device whose coordinate input still
-/// asks what is in front before it is sent (since 0.12.185). The screen comes while the step that
-/// starts the application waits for `title`. The device does not say what is in front, so the press
-/// is asked for, and its own read, which gets no answer either, refuses it. Nothing was sent; the
+/// The second that does not block, on an iOS handset: the one device whose coordinate input has a
+/// read before it is sent, since 0.12.196 of the interface's orientation alone. The screen comes while
+/// the step that starts the application waits for `title`. The device does not say what is in front,
+/// so the press is asked for, and its own read, which gets no answer, refuses it. Nothing was sent; the
 /// screen is left with the refusal as its cause, and the run fails with the code it fails with over a
 /// root without the member, not with the refusal's.
 #[test]
@@ -2369,10 +2369,7 @@ fn us2_a_press_the_gate_refuses_leaves_the_screen() {
     };
     let run = run_over(Some(member()));
     assert_eq!(run.said(), ["left press_refused after 0"]);
-    assert_eq!(
-        causes(&noted(&run.events, "left")),
-        ["application_foreground_unknown"]
-    );
+    assert_eq!(causes(&noted(&run.events, "left")), ["input_ios_failed"]);
     let without = run_over(None);
     assert!(without.said().is_empty(), "{:?}", without.said());
     assert_eq!(

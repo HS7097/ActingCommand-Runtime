@@ -165,9 +165,11 @@ EffectDisposition, after frame/projection if available, and a typed failure
 stage/code/native event reference. A secondary ordinary release failure is
 retained separately. The input-returned flag (a record's `input_returned`, and each declared
 attempt's) is true only once the input reached the device input path and wrote its
-InputIntent; a refusal before that write, an iOS handset's `application_not_foreground`
-or `application_foreground_unknown` with its own `command.rejected` (effect `not_performed`,
-[device-binding.md](device-binding.md), "An iOS handset"), leaves it false with effect
+InputIntent; a refusal before that write, an iOS handset's `capture_frame_stale`,
+`input_ios_failed` (`ios_front_unread`) or `input_ios_press_unsettled` with its own
+`command.rejected` (effect `not_performed`, [device-binding.md](device-binding.md), "The
+orientation before an input"; until 0.12.196 its `application_not_foreground` or
+`application_foreground_unknown`), leaves it false with effect
 `not_performed` and the failure at stage `input` (#402 HS-5e, since 0.12.42). Each frame states whether its token remained valid after
 capture. Frame IDs come from the existing issuer; no task/run/frame identity is
 invented for a missing stage.

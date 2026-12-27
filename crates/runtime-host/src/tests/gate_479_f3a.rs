@@ -151,20 +151,36 @@ fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
 
 /// A 2 x 1 8-bit sRGB PNG of `samples` (six), its data one stored deflate block.
 pub(super) fn picture(samples: [u8; 6]) -> Vec<u8> {
+    let mut row = vec![0];
+    row.extend_from_slice(&samples);
+    png(2, 1, &row)
+}
+
+/// Since 0.12.196: a 1 x 2 PNG of `samples` as [`picture`] makes one, a portrait picture.
+pub(super) fn portrait_picture(samples: [u8; 6]) -> Vec<u8> {
+    let mut rows = Vec::new();
+    for pixel in samples.chunks(3) {
+        rows.push(0);
+        rows.extend_from_slice(pixel);
+    }
+    png(1, 2, &rows)
+}
+
+/// An 8-bit sRGB PNG of `width` x `height`, its data the rows `raw` in one stored deflate block.
+fn png(width: u8, height: u8, raw: &[u8]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    out.extend(chunk(b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+    let header = [0, 0, 0, width, 0, 0, 0, height, 8, 2, 0, 0, 0];
+    out.extend(chunk(b"IHDR", &header));
     out.extend(chunk(b"sRGB", &[0]));
-    let mut raw = vec![0];
-    raw.extend_from_slice(&samples);
     let (mut a, mut b) = (1_u32, 0_u32);
-    for byte in &raw {
+    for byte in raw {
         a = (a + u32::from(*byte)) % 65_521;
         b = (b + a) % 65_521;
     }
     let mut zlib = vec![0x78, 0x01, 1];
     zlib.extend_from_slice(&(raw.len() as u16).to_le_bytes());
     zlib.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
-    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(raw);
     zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
     out.extend(chunk(b"IDAT", &zlib));
     out.extend(chunk(b"IEND", &[]));
