@@ -8,6 +8,7 @@
 // §4.2, the restore of §4.3, the in-flight rule of §4.4 and the records of §4.7. The serial is a
 // neutral fake, distinct from the other test modules', and no record names it.
 
+use super::gate_369_s6c::{instance_scope, pause, resume};
 use super::gate_398_rd1b::{bound, last_availability, resolved_handset};
 use super::gate_403::{assert_fence, fence_records, status_fence};
 use super::gate_external_adb::DaemonLines;
@@ -32,11 +33,12 @@ const SELFCHECK_PREFIX: &str = "backend.selfcheck.";
 // A started host whose policy instance is a handset bound to `SERIAL`, beside an emulator
 // instance, with a device-link watch; `log` is what it handed the daemon's log.
 struct HandsetHost {
-    _root: TempDir,
+    root: TempDir,
     host: RuntimeHost,
     state: Arc<FakeState>,
     watches: Arc<FakeLinkWatches>,
     handset: InstanceId,
+    emulator: InstanceId,
     log: Arc<DaemonLines>,
 }
 
@@ -48,13 +50,28 @@ fn handset_host() -> HandsetHost {
 fn handset_host_with(
     change: impl FnOnce(&FakeLinkWatches, RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> HandsetHost {
-    let root = TempDir::new().expect("tempdir");
     let state = Arc::new(FakeState::default());
     state.observed_open.store(true, Ordering::Release);
+    start_handset(
+        TempDir::new().expect("tempdir"),
+        [instance_id(), instance_id()],
+        state,
+        change,
+    )
+}
+
+// A start of `root` for [`handset_host_with`]: the handset, whose device is `state`, and the emulator
+// under `ids`.
+fn start_handset(
+    root: TempDir,
+    ids: [InstanceId; 2],
+    state: Arc<FakeState>,
+    change: impl FnOnce(&FakeLinkWatches, RuntimeHostConfig) -> RuntimeHostConfig,
+) -> HandsetHost {
+    let [handset, emulator] = ids;
     let emulator_state = Arc::new(FakeState::default());
     emulator_state.observed_open.store(true, Ordering::Release);
     let watches = Arc::new(FakeLinkWatches::default());
-    let handset = instance_id();
     let log = Arc::new(DaemonLines::default());
     let settings = config(&root)
         .with_policy_inputs(PolicyInputSnapshot::new(
@@ -71,11 +88,7 @@ fn handset_host_with(
                     handset,
                     Arc::clone(&state),
                 ),
-                (
-                    POLICY_INSTANCE_ALIAS_B.to_owned(),
-                    instance_id(),
-                    emulator_state,
-                ),
+                (POLICY_INSTANCE_ALIAS_B.to_owned(), emulator, emulator_state),
             ])
             .with_device_endpoints()
             .with_resolved_for(
@@ -91,11 +104,12 @@ fn handset_host_with(
     )
     .expect("runtime host with a handset");
     HandsetHost {
-        _root: root,
+        root,
         host,
         state,
         watches,
         handset,
+        emulator,
         log,
     }
 }
@@ -327,6 +341,132 @@ fn rd2_t3_a_handset_back_at_device_is_prepared_after_the_settle_wait_and_restore
     run.host.close().expect("close host");
 }
 
+// Since 0.12.198 the applications of one phone each come back with it (`gate_437_ag1`); a handset alone
+// on its device goes through the steps it had. Its start prepared it, so its first list, at `device`,
+// queues nothing however long the link stays, and records no wait and no restore. Gone and back, it is
+// prepared once, after its settle wait: one `device_link_waiting`, one `device_link_restored` and
+// nothing else of the link. Until then its availability names the self-check it needs, no more the
+// state it left.
+#[test]
+fn rd2_t3_a_handset_alone_is_prepared_by_its_start_and_once_by_its_links_return() {
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let on_clock = Arc::clone(&clock);
+    let run = handset_host_with(|_, settings| settings.with_runtime_clock(on_clock));
+    let host = &run.host;
+    let preparations = || {
+        phases(&all_events(host))
+            .into_iter()
+            .filter(|(event, phase)| {
+                event.links().instance_id() == Some(&run.handset)
+                    && matches!(
+                        phase,
+                        RuntimeLifecyclePhase::InstancePreparationFinished { outcome: None, .. }
+                    )
+            })
+            .count()
+    };
+    list(host, DeviceLinkState::Device);
+    clock.advance(10_000);
+    host.device_link_tick_for_test().expect("tick");
+    assert_eq!(preparations(), 1, "its start's");
+    assert!(link_records(&all_events(host)).is_empty());
+    assert!(last_availability(&all_events(host), POLICY_INSTANCE_ALIAS).0);
+
+    list(host, DeviceLinkState::Absent);
+    list(host, DeviceLinkState::Device);
+    assert_eq!(preparations(), 1, "not before the settle wait");
+    assert_eq!(
+        last_availability(&all_events(host), POLICY_INSTANCE_ALIAS),
+        (false, "backend_selfcheck:unchecked".to_owned())
+    );
+    clock.advance(3_000);
+    host.device_link_tick_for_test().expect("tick");
+    wait_until(GATE_WAIT, || {
+        !records_of(&all_events(host), HostCode::DeviceLinkRestored).is_empty()
+    });
+    let events = all_events(host);
+    assert_eq!(preparations(), 2, "one more, its link's");
+    let steps = link_records(&events)
+        .iter()
+        .map(|outcome| outcome.code().as_str().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        steps,
+        [
+            HostCode::DeviceLinkWaiting.as_str(),
+            HostCode::DeviceLinkRestored.as_str()
+        ]
+    );
+    assert!(last_availability(&events, POLICY_INSTANCE_ALIAS).0);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    assert_no_serial(&events);
+    run.host.close().expect("close host");
+}
+
+// Since 0.12.198 (`contracts/scheduling-pause.md`, "Restore at start"): a handset alone on its device,
+// left `unwatched` and paused by the last Runtime, its self-check passed there. The start passes it over
+// and its list, at `device`, opens nothing of it: it is withheld until its self-check, under no link
+// state. Its resume prepares it, and it is back: one `device_link_restored`, and nothing opened again.
+#[test]
+fn rd2_t3_a_paused_handset_alone_is_left_alone_until_its_resume() {
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let (on_clock, again) = (Arc::clone(&clock), Arc::clone(&clock));
+    let last = handset_host_with(|_, settings| settings.with_runtime_clock(on_clock));
+    list(&last.host, DeviceLinkState::Device);
+    last.host
+        .device_link_event_for_test(DeviceLinkWatchEvent::ProtocolInvalid)
+        .expect("the host applies the watch's end");
+    let paused = pause(&last.host, instance_scope(POLICY_INSTANCE_ALIAS), 3981);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    let ids = [last.handset, last.emulator];
+    let HandsetHost {
+        root, host, state, ..
+    } = last;
+    host.close().expect("close host");
+    clock.advance(60_000);
+
+    let run = start_handset(root, ids, state, |_, settings| {
+        settings.with_runtime_clock(again)
+    });
+    let host = &run.host;
+    let opens = || {
+        run.state.open_count.load(Ordering::Acquire)
+            + run.state.capture_open_count.load(Ordering::Acquire)
+    };
+    let passed_over = opens();
+    let withheld = (false, "backend_selfcheck:unchecked".to_owned());
+    let availability = || last_availability(&all_events(host), POLICY_INSTANCE_ALIAS);
+    assert_eq!(availability(), withheld);
+    list(host, DeviceLinkState::Device);
+    clock.advance(3_000);
+    host.device_link_tick_for_test().expect("tick");
+    wait_until(GATE_WAIT, || {
+        host.device_link_waits_out_a_pause_for_test(run.handset)
+            .expect("the link's machine")
+    });
+    assert_eq!(opens(), passed_over, "nothing of it was opened");
+    assert_eq!(availability(), withheld);
+
+    let resumed = resume(host, instance_scope(POLICY_INSTANCE_ALIAS), 3982);
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    wait_until(GATE_WAIT, || {
+        records_of(&all_events(host), HostCode::DeviceLinkRestored).len() == 1
+    });
+    assert!(availability().0);
+    let prepared = opens();
+    assert!(prepared > passed_over, "its resume prepared it");
+    clock.advance(10_000);
+    host.device_link_tick_for_test().expect("tick");
+    assert_eq!(opens(), prepared, "and nothing else did");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    assert_no_serial(&all_events(host));
+    run.host.close().expect("close host");
+}
+
 // Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): the watch runs and
 // gives no list for the time its adb has for one command (12 s here, on a manual clock). It is told
 // as a failed watch, once in the ledger and once in the daemon's log, and the handset is `unwatched`
@@ -457,7 +597,7 @@ fn direct_run(run: &HandsetHost, package: &str) -> RuntimeReceipt {
 fn rd2_t4_a_run_whose_device_fails_after_the_cable_left_ends_with_device_link_lost() {
     let run = handset_host();
     let host = &run.host;
-    let package = super::gate_369s5::direct_run_package(&run._root, &run.state);
+    let package = super::gate_369s5::direct_run_package(&run.root, &run.state);
     list(host, DeviceLinkState::Device);
     list(host, DeviceLinkState::Absent);
     run.state.fail_capture.store(true, Ordering::Release);
@@ -491,7 +631,7 @@ fn rd2_t4_a_run_whose_device_fails_after_the_cable_left_ends_with_device_link_lo
 fn rd2_t4_a_device_failure_on_an_unwatched_handset_keeps_its_own_code() {
     let run = handset_host();
     let host = &run.host;
-    let package = super::gate_369s5::direct_run_package(&run._root, &run.state);
+    let package = super::gate_369s5::direct_run_package(&run.root, &run.state);
     list(host, DeviceLinkState::Device);
     assert_eq!(run.log.count(HostCode::DeviceWatchFailed), 0);
     host.device_link_event_for_test(DeviceLinkWatchEvent::ProtocolInvalid)
@@ -624,7 +764,7 @@ fn rd2_t4_a_fatal_input_of_a_scheduled_run_isolates_an_unwatched_handset_and_not
 fn rd2_t4_a_geometry_failure_after_the_cable_left_keeps_its_own_code() {
     let run = handset_host();
     let host = &run.host;
-    let package = super::gate_369s5::direct_run_package(&run._root, &run.state);
+    let package = super::gate_369s5::direct_run_package(&run.root, &run.state);
     list(host, DeviceLinkState::Device);
     list(host, DeviceLinkState::Absent);
     host.inject_frame_extent_fault_for_test()

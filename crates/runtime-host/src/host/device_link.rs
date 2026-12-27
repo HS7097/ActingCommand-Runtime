@@ -24,6 +24,23 @@
 //!   failure (its backend codes start the ladder by `preparation_backend`), then the next try
 //!   after each wait of `device_link.restore_retry_ms`; used up, the Runtime waits for the next
 //!   link change or a person's self-check (§4.3).
+//! - **Every application of a phone comes back** (since 0.12.198). The restore is each handset's own,
+//!   the members of one device's too, whose preparations take turns in the device's queue. The first
+//!   list takes a handset for prepared, and queues nothing for it, only while nothing withholds it: one
+//!   the start passed over is withheld, whatever a self-check stored before a clean restart says. While
+//!   the device is held for another member's unconfirmed close (Workflow #437 G1), which would refuse
+//!   the preparation's claim, the preparation stays owed ([`Owed::DeviceHeld`]), told once, and no try
+//!   is spent. A handset's availability follows its link into each state it is in, `device` and "not
+//!   yet listed" too ([`HostShared::follow_device_link`]), so no withdrawal names a state the handset
+//!   left, and a self-check that fails is the reason itself.
+//! - **A handset an instance pause holds is left alone** (since 0.12.198; `contracts/scheduling-pause.md`,
+//!   "Restore at start"): a person or an agent may have the phone in hand. As the start passes it over,
+//!   its link's restore queues no claim and opens nothing while the pause stands, in any stage
+//!   ([`Owed::Paused`]; the global pause is none); it stays withheld, and the phone's other applications
+//!   come back without it. When the pause ends, the resume's own reconnect (`resume_reconnect`: a
+//!   resume's, a deferred one's, a deadline's) prepares it, and once that passed the restore has nothing
+//!   left to do; a pause that ends without one, or whose reconnect failed, leaves the preparation to the
+//!   restore ([`HostShared::look_at_restore`]).
 //! - **Offline.** `device_link.offline_action = kick_once` sends one `adb -s <serial> reconnect`
 //!   per `offline` episode; `wait` sends nothing. `unauthorized` only waits. Nothing here runs
 //!   `kill-server`, `reboot`, `usb` or `tcpip`. Workflow #437 AG-1 (the coordinator's rulings of
@@ -57,7 +74,7 @@
 //! - **A handset added while the Runtime runs** (Workflow #513 B1-H1, the coordinator's rulings of
 //!   12-05; [`add_handset`]). A bound Android handset an `ApplyInstanceChange` adds joins the
 //!   machine as a start's handsets do, not yet listed, held by its first-start pause like a handset
-//!   paused at a start (its link's restore prepares it as theirs does). No watch runs (the first
+//!   paused at a start (its link's restore leaves it alone until its resume). No watch runs (the first
 //!   handset): one is opened as the start opens it. One runs: its process lists the handsets
 //!   registered when it started, so a watch that lists the new one is started first and the running
 //!   one is stopped only once the new one runs; a new one that cannot start (or that the provider
@@ -119,8 +136,62 @@ struct HandsetLink {
     /// The state `device_link_waiting` was last recorded for, until the link is restored.
     waiting: Option<DeviceLinkState>,
     restore: Restore,
+    /// Since 0.12.198: why the preparation the restore waits for is not asked for, as the last tick
+    /// found it.
+    owed: Option<Owed>,
     /// Whether this `offline` episode's one reconnect was sent (`kick_once`).
     kicked: bool,
+}
+
+impl HandsetLink {
+    /// The handset `alias`, not yet listed.
+    const fn new(alias: String) -> Self {
+        Self {
+            alias,
+            state: None,
+            waiting: None,
+            restore: Restore::Idle,
+            owed: None,
+            kicked: false,
+        }
+    }
+
+    /// The handset is back: the one action of a restore that ended well.
+    fn restored(&mut self, instance_id: InstanceId) -> LinkAction {
+        self.restore = Restore::Idle;
+        self.owed = None;
+        self.waiting = None;
+        LinkAction::Restored { instance_id }
+    }
+}
+
+/// Since 0.12.198: why a handset's preparation stays owed, however long its time has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    /// An instance pause holds the handset, or held it until a reconnect of its end, which prepares
+    /// the handset itself.
+    Paused,
+    /// Its device is held for another member's unconfirmed close (Workflow #437 G1).
+    DeviceHeld,
+}
+
+/// Since 0.12.198: a handset whose restore waits to ask for a preparation, as a tick looks at it.
+struct WaitingRestore {
+    instance_id: InstanceId,
+    alias: String,
+    owed: Option<Owed>,
+    /// Whether the time of the preparation has come.
+    due: bool,
+}
+
+/// Since 0.12.198: what a tick found of a [`WaitingRestore`].
+enum RestoreFound {
+    /// Nothing keeps the preparation back: it is asked for at its time.
+    Free,
+    /// It stays owed.
+    Owed(Owed),
+    /// The reconnect at the end of its pause prepared the handset: nothing is owed any more.
+    Prepared,
 }
 
 /// Where a handset's restore stands.
@@ -140,6 +211,27 @@ enum Restore {
         attempt: usize,
         due_ms: u64,
     },
+}
+
+impl Restore {
+    /// Whether the next preparation still has to be asked for.
+    const fn waits(self) -> bool {
+        matches!(self, Self::Settling { .. } | Self::Retrying { .. })
+    }
+
+    /// How many preparations failed before the one whose time has come at `now_ms`; `None` when none
+    /// has.
+    fn due(self, now_ms: u64, config: &DeviceLinkConfig) -> Option<usize> {
+        match self {
+            Self::Settling { since_ms } if now_ms.saturating_sub(since_ms) >= config.settle_ms => {
+                Some(0)
+            }
+            Self::Retrying { attempt, due_ms } if now_ms >= due_ms => Some(attempt),
+            Self::Idle | Self::Settling { .. } | Self::Preparing { .. } | Self::Retrying { .. } => {
+                None
+            }
+        }
+    }
 }
 
 /// Where the watch stands.
@@ -180,7 +272,8 @@ pub(super) enum LinkAction {
         instance_id: InstanceId,
         state: DeviceLinkState,
     },
-    /// Only `device.link` (and `device.connected = false` for a state adb reports) changes.
+    /// Only `device.link` (and `device.connected = false` for a state adb reports) changes, and the
+    /// availability follows it.
     LinkState {
         instance_id: InstanceId,
         state: DeviceLinkState,
@@ -194,6 +287,9 @@ pub(super) enum LinkAction {
     Reconnect { instance_id: InstanceId },
     /// The preparation passed: `device_link_restored` and `device.connected = true`.
     Restored { instance_id: InstanceId },
+    /// Since 0.12.198: the handset's preparation begins to be owed for its device's hold for another
+    /// member: one `device_held_for_member_close` record naming that member.
+    DeviceHeld { instance_id: InstanceId },
 }
 
 /// What the watch's own state asks the host to do.
@@ -284,18 +380,7 @@ impl LinkMachine {
         Self {
             handsets: handsets
                 .into_iter()
-                .map(|(instance_id, alias)| {
-                    (
-                        instance_id,
-                        HandsetLink {
-                            alias,
-                            state: None,
-                            waiting: None,
-                            restore: Restore::Idle,
-                            kicked: false,
-                        },
-                    )
-                })
+                .map(|(instance_id, alias)| (instance_id, HandsetLink::new(alias)))
                 .collect(),
             watch: Some(WatchState::Idle),
             first_list: FirstList::Settled,
@@ -324,13 +409,7 @@ impl LinkMachine {
     /// handsets do; what the host does for it by where the watch stands ([`Joined`]). A running
     /// watch does not list it until one that does runs.
     pub(super) fn add(&mut self, instance_id: InstanceId, alias: String) -> Joined {
-        let mut handset = HandsetLink {
-            alias,
-            state: None,
-            waiting: None,
-            restore: Restore::Idle,
-            kicked: false,
-        };
+        let mut handset = HandsetLink::new(alias);
         let joined = match self.watch {
             None | Some(WatchState::Idle) => Joined::Open,
             Some(WatchState::Running) => {
@@ -428,7 +507,8 @@ impl LinkMachine {
             LinkAction::Linked { .. }
             | LinkAction::Prepare { .. }
             | LinkAction::Reconnect { .. }
-            | LinkAction::Restored { .. } => true,
+            | LinkAction::Restored { .. }
+            | LinkAction::DeviceHeld { .. } => true,
         };
         stands.then_some(handset.alias.as_str())
     }
@@ -464,7 +544,8 @@ impl LinkMachine {
     }
 
     /// One list of the watch: each handset's link state by its alias. `prepared` names the
-    /// handsets whose stored self-check passes, read for a handset's first list only. Workflow
+    /// handsets whose stored self-check passes and that nothing withholds until a preparation, read
+    /// for a handset's first list only. Workflow
     /// #437 AG-1 (the coordinator's ruling 5): a reconnect is sent once per device and `offline`
     /// episode; a member whose device's reconnect another member sent counts it as its own. A handset
     /// the running watch does not list (added since it opened) is not read from its list, which may
@@ -501,6 +582,7 @@ impl LinkMachine {
             if previous == Some(state) {
                 continue;
             }
+            handset.owed = None;
             if state == DeviceLinkState::Device {
                 handset.kicked = false;
                 if previous.is_none() && handset.waiting.is_none() && prepared.contains(instance_id)
@@ -578,17 +660,12 @@ impl LinkMachine {
             }
         }
         for (instance_id, handset) in &mut self.handsets {
-            let attempt = match handset.restore {
-                Restore::Settling { since_ms }
-                    if now_ms.saturating_sub(since_ms) >= config.settle_ms =>
-                {
-                    0
-                }
-                Restore::Retrying { attempt, due_ms } if now_ms >= due_ms => attempt,
-                Restore::Idle
-                | Restore::Settling { .. }
-                | Restore::Preparing { .. }
-                | Restore::Retrying { .. } => continue,
+            let Some(attempt) = handset
+                .restore
+                .due(now_ms, config)
+                .filter(|_| handset.owed.is_none())
+            else {
+                continue;
             };
             handset.restore = Restore::Preparing { attempt };
             actions.links.push(LinkAction::Prepare {
@@ -619,9 +696,7 @@ impl LinkMachine {
             return actions;
         }
         if passed {
-            handset.restore = Restore::Idle;
-            handset.waiting = None;
-            actions.links.push(LinkAction::Restored { instance_id });
+            actions.links.push(handset.restored(instance_id));
             return actions;
         }
         handset.restore = match config.restore_retry_ms.get(attempt) {
@@ -632,6 +707,57 @@ impl LinkMachine {
             None => Restore::Idle,
         };
         actions
+    }
+
+    /// Since 0.12.198: the handsets whose restore waits to ask for a preparation, for a tick to look
+    /// at each before its timers run ([`Self::on_restore_found`]).
+    fn waiting_restores(&self, now_ms: u64, config: &DeviceLinkConfig) -> Vec<WaitingRestore> {
+        self.handsets
+            .iter()
+            .filter(|(_, handset)| handset.restore.waits())
+            .map(|(instance_id, handset)| WaitingRestore {
+                instance_id: *instance_id,
+                alias: handset.alias.clone(),
+                owed: handset.owed,
+                due: handset.restore.due(now_ms, config).is_some(),
+            })
+            .collect()
+    }
+
+    /// Since 0.12.198: what a tick found of the handset's waiting restore. What keeps it owed keeps
+    /// its preparation from the timers, whose times it leaves as they are, so no wait of
+    /// `restore_retry_ms` is spent; a device's hold is told when it begins to.
+    fn on_restore_found(
+        &mut self,
+        instance_id: InstanceId,
+        found: &RestoreFound,
+    ) -> Option<LinkAction> {
+        let handset = self
+            .handsets
+            .get_mut(&instance_id)
+            .filter(|handset| handset.restore.waits())?;
+        let owed = match found {
+            RestoreFound::Prepared => return Some(handset.restored(instance_id)),
+            RestoreFound::Free => None,
+            RestoreFound::Owed(owed) => Some(*owed),
+        };
+        let before = std::mem::replace(&mut handset.owed, owed);
+        (owed == Some(Owed::DeviceHeld) && before != owed)
+            .then_some(LinkAction::DeviceHeld { instance_id })
+    }
+
+    /// Since 0.12.198: the preparation asked for was not made, for no failure of the handset's (a
+    /// pause or a device's hold came meanwhile): it is due again at once, no try spent, and the next
+    /// tick looks at it as at any.
+    fn on_not_made(&mut self, now_ms: u64, instance_id: InstanceId) {
+        if let Some(handset) = self.handsets.get_mut(&instance_id)
+            && let Restore::Preparing { attempt } = handset.restore
+        {
+            handset.restore = Restore::Retrying {
+                attempt,
+                due_ms: now_ms,
+            };
+        }
     }
 
     /// The watch ended with `problem` at `now_ms`: started again after its wait while the
@@ -671,10 +797,12 @@ impl LinkMachine {
 
     /// A person's self-check of a handset (§4.3 end): a failed watch, or one whose first list is
     /// overdue, is started again at the next tick with a fresh restart budget, and every
-    /// `unwatched` handset waits for the watch's first list.
-    pub(super) fn rewatch(&mut self, now_ms: u64) {
+    /// `unwatched` handset waits for the watch's first list: those handsets, whose availability
+    /// names that state no more; none when the watch goes on as it is.
+    pub(super) fn rewatch(&mut self, now_ms: u64) -> Vec<InstanceId> {
+        let mut awaiting = Vec::new();
         if self.watch != Some(WatchState::Failed) && self.first_list != FirstList::Overdue {
-            return;
+            return awaiting;
         }
         self.first_list = FirstList::Settled;
         self.restarts.clear();
@@ -682,11 +810,13 @@ impl LinkMachine {
             due_ms: now_ms,
             problem: DeviceWatchProblem::RestartBudgetSpent,
         });
-        for handset in self.handsets.values_mut() {
+        for (instance_id, handset) in &mut self.handsets {
             if handset.state == Some(DeviceLinkState::Unwatched) {
                 handset.state = None;
+                awaiting.push(*instance_id);
             }
         }
+        awaiting
     }
 
     /// The watch is failed: `device_watch_failed`, then every handset `unwatched`. Workflow #513
@@ -713,6 +843,7 @@ impl LinkMachine {
 fn unwatch(instance_id: InstanceId, handset: &mut HandsetLink, links: &mut Vec<LinkAction>) {
     let was = handset.state.replace(DeviceLinkState::Unwatched);
     handset.restore = Restore::Idle;
+    handset.owed = None;
     handset.kicked = false;
     if was != Some(DeviceLinkState::Unwatched) {
         handset.waiting = Some(DeviceLinkState::Unwatched);
@@ -1111,6 +1242,20 @@ pub(super) fn tick(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     }
     let now_ms = shared.monotonic_ms()?;
     let config = shared.device_link_config()?;
+    // Since 0.12.198: what keeps a restore's preparation back, or already made it, before its timer.
+    let waiting = lock(&shared.device_links, HostLocation::DeviceLinkApply)?
+        .machine
+        .waiting_restores(now_ms, &config);
+    let mut found = Vec::new();
+    for restore in waiting {
+        let looked = shared.look_at_restore(&restore)?;
+        found.extend(
+            lock(&shared.device_links, HostLocation::DeviceLinkApply)?
+                .machine
+                .on_restore_found(restore.instance_id, &looked),
+        );
+    }
+    shared.apply_link_actions(&found)?;
     let actions = lock(&shared.device_links, HostLocation::DeviceLinkApply)?
         .machine
         .on_tick(now_ms, &config);
@@ -1152,7 +1297,7 @@ impl HostShared {
         let mut prepared = BTreeSet::new();
         if matches!(event, DeviceLinkWatchEvent::Links(_)) {
             for instance_id in handsets {
-                if self.backend_selfcheck_passed(instance_id)? {
+                if self.link_prepared(instance_id)? {
                     prepared.insert(instance_id);
                 }
             }
@@ -1269,14 +1414,90 @@ impl HostShared {
 
     /// A person's self-check of the handset `instance_id` starts a failed watch again (§4.3).
     /// Workflow #513 B1-H1 (the coordinator's ruling 45): and asks a running watch that does not
-    /// list it for one that does, at the next tick.
+    /// list it for one that does, at the next tick. Since 0.12.198 the availability of every handset
+    /// that waits for that watch's first list, the phone's other applications among them, follows it
+    /// out of `unwatched`: each is withheld until its own preparation passes.
     pub(super) fn device_link_rewatch(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let now_ms = self.monotonic_ms()?;
-        let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
-        if links.machine.alias(instance_id).is_some() {
-            links.machine.rewatch(now_ms);
+        let awaiting = {
+            let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
+            if links.machine.alias(instance_id).is_none() {
+                return Ok(());
+            }
+            let awaiting = links.machine.rewatch(now_ms);
             links.machine.relist(instance_id);
+            awaiting
+        };
+        for handset in awaiting {
+            self.follow_device_link(handset)?;
         }
+        Ok(())
+    }
+
+    /// Since 0.12.198 (module documentation, "A handset an instance pause holds is left alone"): what
+    /// keeps the preparation `restore` waits for from being asked for, or made it already. An instance
+    /// pause does, in any stage (the global one is none), and once it is gone the reconnect of its end:
+    /// its claim is granted, or queued by a deferred resume, before the pause is lifted, so no tick
+    /// finds neither. That reconnect passed when the handset's self-check does and nothing withholds
+    /// it; otherwise the preparation is the restore's. Read last, and only once it is due: the hold of
+    /// the device for another member's unconfirmed close.
+    fn look_at_restore(&self, restore: &WaitingRestore) -> RuntimeHostResult<RestoreFound> {
+        let instance_id = restore.instance_id;
+        if self.instance_pause_holds(&restore.alias)? {
+            return Ok(RestoreFound::Owed(Owed::Paused));
+        }
+        if restore.owed == Some(Owed::Paused) {
+            if self.resume_reconnects(instance_id)? {
+                return Ok(RestoreFound::Owed(Owed::Paused));
+            }
+            if self.link_prepared(instance_id)? {
+                return Ok(RestoreFound::Prepared);
+            }
+        }
+        if restore.due && self.device_held_for(instance_id)?.is_some() {
+            return Ok(RestoreFound::Owed(Owed::DeviceHeld));
+        }
+        Ok(RestoreFound::Free)
+    }
+
+    /// Whether an instance pause holds `alias`, in any stage; the global pause is none.
+    fn instance_pause_holds(&self, alias: &str) -> RuntimeHostResult<bool> {
+        Ok(lock(&self.scheduling_pause, HostLocation::DeviceLinkRestore)?.holds_instance(alias))
+    }
+
+    /// Whether a reconnect of `instance_id` at the end of its pause (a claim of kind
+    /// `resume_reconnect`) holds its device or waits for it.
+    fn resume_reconnects(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        let at = HostLocation::DeviceLinkRestore;
+        let scheduler = lock(&self.scheduler, at)?;
+        let runs = scheduler.active_lease(instance_id).is_some_and(|lease| {
+            lease.token().instance_id() == instance_id && lease.kind() == ClaimKind::ResumeReconnect
+        });
+        Ok(runs
+            || scheduler
+                .queued_on(instance_id)
+                .map_err(|error| RuntimeHostError::scheduler(at, &error))?
+                .iter()
+                .any(|entry| {
+                    entry.instance_id() == instance_id && entry.kind() == ClaimKind::ResumeReconnect
+                }))
+    }
+
+    /// Whether the handset is prepared: its stored self-check passes and nothing withholds it until
+    /// one. One a clean restart kept stands for no preparation of this start, which withheld the
+    /// handset and passed it over.
+    fn link_prepared(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        Ok(self.backend_selfcheck_passed(instance_id)?
+            && self.selfcheck_withdrawal(instance_id)?.is_none())
+    }
+
+    /// The restore's preparation of `instance_id` was asked for and not made, for no failure of its
+    /// own ([`LinkMachine::on_not_made`]).
+    fn device_link_not_made(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        let now_ms = self.monotonic_ms()?;
+        lock(&self.device_links, HostLocation::DeviceLinkApply)?
+            .machine
+            .on_not_made(now_ms, instance_id);
         Ok(())
     }
 
@@ -1309,7 +1530,8 @@ impl HostShared {
                 | LinkAction::Linked { instance_id }
                 | LinkAction::Prepare { instance_id }
                 | LinkAction::Reconnect { instance_id }
-                | LinkAction::Restored { instance_id } => instance_id,
+                | LinkAction::Restored { instance_id }
+                | LinkAction::DeviceHeld { instance_id } => instance_id,
             };
             let Some(alias) = lock(&self.device_links, HostLocation::DeviceLinkApply)?
                 .machine
@@ -1323,7 +1545,9 @@ impl HostShared {
                 LinkAction::Waiting { state, .. } => {
                     self.device_link_waiting(instance_id, &alias, state, &links)
                 }
-                LinkAction::LinkState { state, .. } => self.record_link_facts(instance_id, state),
+                LinkAction::LinkState { state, .. } => self
+                    .record_link_facts(instance_id, state)
+                    .and_then(|()| self.follow_device_link(instance_id)),
                 LinkAction::Linked { .. } => self
                     .record_link_facts(instance_id, DeviceLinkState::Device)
                     .and_then(|()| self.record_link_connected(instance_id, true)),
@@ -1348,6 +1572,17 @@ impl HostShared {
                                 .device_label(handset_label(&alias)),
                         )
                     }),
+                // Nothing when the hold ended before it was told: the next tick asks.
+                LinkAction::DeviceHeld { .. } => {
+                    self.device_held_error(instance_id)
+                        .and_then(|held| match held {
+                            Some(held) => self.record_device_link_observed(
+                                links.clone(),
+                                held.outcome().operation(HostLocation::DeviceLinkRestore),
+                            ),
+                            None => Ok(()),
+                        })
+                }
             };
             match result {
                 Ok(()) => {}
@@ -1601,7 +1836,10 @@ impl HostShared {
     /// Queues the handset's preparation on a self-check claim of its queue (§4.3; no new claim
     /// kind). A claim the queue refuses is recorded and counts as a failed preparation; one of a
     /// handset removed meanwhile, whose every request is refused, is the step's failure
-    /// (`apply_link_actions`), no failed preparation of an application that is gone.
+    /// (`apply_link_actions`), no failed preparation of an application that is gone. Since 0.12.198 a
+    /// refusal for another member's unconfirmed close, whose hold of the device came after the tick
+    /// looked, is recorded and is no failed preparation either, as for a start's preparation of a
+    /// member (`queue_held_start_preparation`).
     fn queue_link_restore(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
         let resolved = self
             .resolve_instance(alias)
@@ -1677,6 +1915,9 @@ impl HostShared {
                     links,
                     None,
                 )?;
+                if failure.error.code() == HostCode::DeviceHeldForMemberClose.as_str() {
+                    return self.device_link_not_made(instance_id);
+                }
                 self.device_link_prepared(instance_id, false)
             }
         }
@@ -1687,12 +1928,19 @@ impl HostShared {
     /// `preparation_backend`), then the machine hears whether it passed. Only a fatal failure
     /// is returned. Workflow #526 standby: the preparation begins no activity, so it notes itself
     /// on the device (`HostShared::note_device_upkeep`), whatever its end: while the link was down
-    /// nobody saw what became of the screen a standby package left it on.
+    /// nobody saw what became of the screen a standby package left it on. Since 0.12.198 a claim
+    /// granted while an instance pause holds the handset (asked while the claim waited) releases its
+    /// key and touches nothing, as a held start's preparation does (`run_held_start_preparation`); a
+    /// pause asked from then on finds this claim's lease and waits for it.
     pub(super) fn run_link_restore(
         &self,
         pending: &PendingLinkRestore,
         key: HostKey,
     ) -> RuntimeHostResult<()> {
+        if self.instance_pause_holds(&pending.instance_alias)? {
+            self.release_host_key(&key)?;
+            return self.device_link_not_made(pending.instance_id);
+        }
         let validated = key.request.validate().map_err(|_| {
             RuntimeHostError::fatal(
                 HostCode::HostKeyRequestInvalid,
@@ -1741,6 +1989,42 @@ impl HostShared {
         };
         released?;
         self.device_link_prepared(pending.instance_id, selfcheck.failure_code.is_none())
+    }
+}
+
+/// Since 0.12.198, tests only.
+#[cfg(test)]
+impl RuntimeHost {
+    /// Whether a tick found the preparation of the handset `instance_id`'s restore owed for its pause.
+    pub(crate) fn device_link_waits_out_a_pause_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(HostLocation::DeviceLinkRead)?;
+        let links = lock(&shared.device_links, HostLocation::DeviceLinkRead)?;
+        Ok(links
+            .machine
+            .handsets
+            .get(&instance_id)
+            .is_some_and(|handset| handset.owed == Some(Owed::Paused)))
+    }
+
+    /// When the restore of the handset `instance_id` asks for its next preparation, on the host's
+    /// clock, after a try that failed; `None` else.
+    pub(crate) fn device_link_retry_due_for_test(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared = self.shared_ref(HostLocation::DeviceLinkRead)?;
+        let links = lock(&shared.device_links, HostLocation::DeviceLinkRead)?;
+        Ok(links
+            .machine
+            .handsets
+            .get(&instance_id)
+            .and_then(|handset| match handset.restore {
+                Restore::Retrying { due_ms, .. } => Some(due_ms),
+                Restore::Idle | Restore::Settling { .. } | Restore::Preparing { .. } => None,
+            }))
     }
 }
 

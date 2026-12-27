@@ -82,7 +82,7 @@
 //!   Then the daemon's reader takes the file as the configuration in use. Workflow #513 B1-H1
 //!   (the coordinator's rulings 41 and 45 to 48): with the configuration's gate let go, the bound
 //!   Android handset joins the device-link watch's machine, as a start's handsets do, paused like
-//!   a handset a start holds (its link's restore prepares it as theirs does;
+//!   a handset a start holds (its link's restore leaves it alone until its resume;
 //!   `device_link::add_handset`): the first handset opens the watch; with a watch running, one that
 //!   lists it is started first and the running one stopped once it runs, and one that cannot start
 //!   (or that the provider does not open) leaves the running one and only this handset

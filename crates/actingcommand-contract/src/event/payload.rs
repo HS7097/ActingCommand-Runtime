@@ -2151,7 +2151,10 @@ pub enum RuntimeLifecyclePhase {
     /// `unwatched`, linked to its instance. Since 0.12.198 also, with system links,
     /// `device_watch_recovered` (info; the first list of a watch told `first_list_overdue` came)
     /// and `device_watch_lines_skipped` (warning; a list has more lines than the one before it that
-    /// name no device). No value names a device serial: a handset is its label `handset:<alias>`.
+    /// name no device); and, linked to its instance, `device_held_for_member_close` (error; the
+    /// handset is back and its preparation begins to wait for the unconfirmed close of another member
+    /// of its device, `alias`). No value names a device serial: a handset is its label
+    /// `handset:<alias>`.
     DeviceLinkObserved {
         outcome: Outcome,
     },
