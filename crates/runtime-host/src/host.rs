@@ -627,17 +627,6 @@ fn fail_policy_execution_append_for_test() -> RuntimeHostResult<()> {
     ))
 }
 
-/// Workflow #318 cfg4: which governance identity cards the host accepted. `None` accepted any
-/// well-formed card; a set accepted only a card whose `client` it contains. Nothing here is a
-/// secret: a card was a declaration the host verified and recorded, not a credential. Workflow
-/// #434 LAB-6S4a (0.12.63): the identity card is gone, so the host checks nothing against the
-/// policy any more; the configuration still reads, checks and reports it (`actingd-config` does
-/// not move in this slice).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GovernancePolicy {
-    pub allowed_clients: Option<BTreeSet<String>>,
-}
-
 #[derive(Clone)]
 pub struct RuntimeHostConfig {
     state_root: PathBuf,
@@ -676,7 +665,6 @@ pub struct RuntimeHostConfig {
     /// configuration in effect when it carries them, so these hold only where it does not.
     performance_control: PerformanceControlConfig,
     secret_fingerprint_salt: Vec<u8>,
-    governance_policy: GovernancePolicy,
     clock: Arc<dyn RuntimeClock>,
     policy_inputs: Option<PolicyInputSnapshot>,
     procedure_manifest: Option<ProcedureManifest>,
@@ -892,7 +880,6 @@ impl RuntimeHostConfig {
             frame_retention_dedup_lab: false,
             performance_control: PerformanceControlConfig::default(),
             secret_fingerprint_salt: secret_fingerprint_salt.as_ref().to_vec(),
-            governance_policy: GovernancePolicy::default(),
             clock: Arc::new(SystemRuntimeClock::new()),
             policy_inputs: None,
             procedure_manifest: None,
@@ -1304,19 +1291,6 @@ impl RuntimeHostConfig {
         self
     }
 
-    /// Installs the governance identity policy (Workflow #318 cfg4). Since Workflow #434
-    /// LAB-6S4a no card is declared, so the host checks it and reports it, and decides nothing by
-    /// it.
-    pub fn with_governance_policy(mut self, governance_policy: GovernancePolicy) -> Self {
-        self.governance_policy = governance_policy;
-        self
-    }
-
-    /// The governance identity policy of the configuration, as the manifest reports it.
-    pub const fn governance_policy(&self) -> &GovernancePolicy {
-        &self.governance_policy
-    }
-
     /// Overrides the Runtime-owned clock, primarily for deterministic boundary tests.
     pub fn with_runtime_clock(mut self, clock: Arc<dyn RuntimeClock>) -> Self {
         self.clock = clock;
@@ -1713,19 +1687,6 @@ impl RuntimeHostConfig {
                 ));
             }
         }
-        if self
-            .governance_policy
-            .allowed_clients
-            .iter()
-            .flatten()
-            .any(|client| actingcommand_contract::validate_governance_client(client).is_err())
-        {
-            return Err(RuntimeHostError::fatal(
-                HostCode::InvalidGovernancePolicy,
-                HostLocation::ValidateRuntimeConfig,
-                RuntimeErrorCode::RuntimeHalted,
-            ));
-        }
         if self.state_root.as_os_str().is_empty()
             || !self.bind_address.ip().is_loopback()
             || self.io_timeout.is_zero()
@@ -1767,7 +1728,6 @@ impl std::fmt::Debug for RuntimeHostConfig {
             .field("frame_retention_dedup_lab", &self.frame_retention_dedup_lab)
             .field("performance_control", &self.performance_control)
             .field("secret_fingerprint_salt", &"<redacted>")
-            .field("governance_policy", &self.governance_policy)
             .field("clock", &"<runtime-owned>")
             .field(
                 "policy_inputs",

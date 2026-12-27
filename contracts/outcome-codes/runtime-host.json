@@ -9057,11 +9057,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Host validation rejected an invalid governance client identifier. The daemon normally checks configured names before constructing the host policy.",
+      "retired_in": "0.12.195",
+      "description": "Retired in 0.12.195 with the configuration's governance section (actingd-config revision 75) and the host's policy made from it. Was: host validation rejected an invalid governance client identifier.",
       "common_causes": "A host policy supplied an empty or oversized client name or a character other than ASCII letters, digits, period, underscore or hyphen.",
-      "handling": "Compare the assembled allowlist with the caller's policy and validation result. If normal daemon assembly passed, report the discrepancy before starting."
+      "handling": "None in 0.12.195 and later: the code is no longer emitted."
     },
     "invalid_monitor_instance_registry": {
       "category": "error",
@@ -33612,7 +33613,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Validating host configuration before startup, including scheduler settings, capacity thresholds, startup work and governance policy."
+      "description": "Validating host configuration before startup, including scheduler settings, capacity thresholds and startup work."
     },
     "validate_runtime_lease": {
       "owner": "runtime-host",

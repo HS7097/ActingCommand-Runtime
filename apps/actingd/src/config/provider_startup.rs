@@ -35,7 +35,6 @@ impl ConfiguredProvider {
             mut instances,
             deferred,
             vision,
-            env_overrides,
             device_groups,
             ..
         } = self;
@@ -49,11 +48,6 @@ impl ConfiguredProvider {
                 &device_groups,
             )?);
         }
-        // The injected diagnostic value is carried verbatim; the provider validates it (a
-        // non-UTF-8 value becomes a lossy string the provider refuses).
-        let node_placement_diagnostic = env_overrides
-            .ppocr_node_placement_diagnostic
-            .map(|value| value.to_string_lossy().into_owned());
         let vision = match vision {
             None => {
                 startup.record(ProviderBackend::Configured, Observation::NotConfigured)?;
@@ -62,7 +56,6 @@ impl ConfiguredProvider {
             Some(vision) => Some(VisionSpec::new(assemble_vision_provider(
                 startup,
                 &vision,
-                node_placement_diagnostic,
                 &mut std::io::stderr(),
             )?)),
         };
@@ -790,7 +783,6 @@ fn resolve_deferred_instance(
 pub(super) fn assemble_vision_provider(
     startup: &mut ProviderStartup<'_>,
     vision: &ConfiguredVision,
-    node_placement_diagnostic: Option<String>,
     daemon_log: &mut dyn std::io::Write,
 ) -> RuntimeHostResult<Arc<dyn RecognitionVisionProvider>> {
     let backend = ProviderBackend::Configured;
@@ -899,10 +891,7 @@ pub(super) fn assemble_vision_provider(
     startup.record(backend, Observation::Completed { stage })?;
     let stage = Stage::BackendConstruction;
     startup.record(backend, Observation::Started { stage })?;
-    let loader = Arc::new(PpocrCtcLoader::new(
-        inventory.runtime,
-        node_placement_diagnostic,
-    ));
+    let loader = Arc::new(PpocrCtcLoader::new(inventory.runtime, None));
     let provider = VisionFfiProvider::from_listing(inventory.listing, loader).map_err(|error| {
         startup.failed(
             backend,

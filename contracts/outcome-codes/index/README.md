@@ -21,8 +21,8 @@ locations are not in it, and 13 of the header's 42 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4124 |
-| retired | 168 |
+| active | 4118 |
+| retired | 174 |
 | all | 4292 |
 
 ## Active codes by category
@@ -30,28 +30,28 @@ locations are not in it, and 13 of the header's 42 owners have no fragment file 
 | Category | Codes |
 |---|---:|
 | success | 127 |
-| info | 279 |
-| warning | 265 |
-| error | 3382 |
+| info | 278 |
+| warning | 264 |
+| error | 3378 |
 | fatal | 71 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4108 |
+| `common_causes` and `handling` both written | 4102 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 16 |
-| `settled` | 4069 |
+| `settled` | 4063 |
 | `pending` | 55 |
-| all active codes | 4124 |
+| all active codes | 4118 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
 | [actingctl](actingctl.md) | 217 | 202 | 202 | 202 |
-| [actingd](actingd.md) | 158 | 150 | 150 | 149 |
+| [actingd](actingd.md) | 158 | 145 | 145 | 144 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 44 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
@@ -74,9 +74,9 @@ locations are not in it, and 13 of the header's 42 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 51 | 51 |
-| [runtime-host](runtime-host.md) | 1315 | 1229 | 1216 | 1197 |
+| [runtime-host](runtime-host.md) | 1315 | 1228 | 1215 | 1196 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 176 | 175 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4292 | 4124 | 4108 | 4069 |
+| all | 4292 | 4118 | 4102 | 4063 |

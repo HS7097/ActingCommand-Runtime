@@ -4692,3 +4692,11 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::tests::policy_monitor_
 ruling = "Workflow #513, the retirement of the transition leftovers, first piece (the coordinator's brief of 12-27, under the owner's approach that a retirement writes no compatibility path; contracts/component-interfaces.md, the actingd-config row of revision 75)"
 reason = "Removed with the code it tested: the decision table of the policy monitor's failed subscription and the check of an admission refusal, which had no caller outside this test."
 covered_by = "None: the policy monitor no longer subscribes (Workflow #383 AO-7) and the install drain it waited out went with the install transition (Workflow #434 LAB-6S4a)."
+
+# Workflow #513, the transition leftovers, first piece (0.12.195): contract.toml, row K12.
+[[retired]]
+fragment = "contract"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_a2a::gate_an_ignored_env_override_is_warned_as_the_fixed_code_with_the_variable"
+ruling = "Workflow #513, the retirement of the transition leftovers, first piece (the coordinator's brief of 12-27, under the owner's approach that a retirement writes no compatibility path; contracts/component-interfaces.md, the actingd-config row of revision 75)"
+reason = "Removed with what it tested: actingd reads none of the ACTINGCOMMAND_* fallback variables any more, so none is ignored and warned about; allow_env_overrides, env_override_ignored, the subsystem row env_overrides and its member ignored_variables went together."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::tests::retire1_a_configuration_naming_a_retired_member_is_refused_as_unknown, in the apps.toml row of this piece: a configuration that still names allow_env_overrides, on or off, is refused, so nobody believes the variables are read. The rest of row K12 (the outcome envelope, its links and its budget) stays."

@@ -1039,7 +1039,8 @@ actingcommand_contract::outcome_codes! {
         InvalidApplicationIdentity => "invalid_application_identity": error / none,
         InvalidCapacitySampleTarget => "invalid_capacity_sample_target": error / none,
         InvalidEmulatorCapabilityRequirementCount => "invalid_emulator_capability_requirement_count": error / none,
-        InvalidGovernancePolicy => "invalid_governance_policy": error / none,
+        // Workflow #513 (0.12.195): `invalid_governance_policy` is retired with the configuration's
+        // `governance` section (`actingd-config` revision 75).
         InvalidMonitorInstanceRegistry => "invalid_monitor_instance_registry": error / none,
         InvalidPolicyCadence => "invalid_policy_cadence": error / none,
         InvalidPolicyTime => "invalid_policy_time": error / none,
