@@ -708,11 +708,11 @@ impl InputBackend for AcipbInputBackend {
 /// PNG and of the screen's own size, started by the first capture ([`AcipbFrameStream`]). Its open's
 /// first frame (the explicit choice's prime) is its handshake.
 ///
-/// `source` keeps a clock of its own ([`InputBridgeSource::new`]), not the one its application's touch
-/// tells: whether the touch's answers and the frames' headers are on one clock, and whether a header's
-/// time is from before its picture was encoded, is not measured, and either would let a frame of
-/// before an input pass for one of after it. The stream's own start needs neither; it tells every
-/// frame's time some half a second early, which is waited longer. The way to one shared clock
+/// `source` keeps a clock of its own ([`InputBridgeSource::new`]), not the one its application's
+/// touch tells: whether the touch's answers and the frames' headers are on one clock, and whether a
+/// header's time is from before its picture was encoded, is not measured, and without either a frame
+/// of before an input could pass for one of after it. The stream's own start needs neither; it tells
+/// every frame's time some half a second early, which is waited longer. The way to one shared clock
 /// ([`InputBridgeSource::with_clock`]) is there for the day both are measured.
 pub fn acipb_capture_backend(source: InputBridgeSource) -> AcipbFrameStream {
     AcipbFrameStream::new(source, InputBridgeFrameFormat::Png)

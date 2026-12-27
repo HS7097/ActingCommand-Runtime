@@ -1470,9 +1470,9 @@ pub enum RuntimeCaptureBackend {
     /// `runtime-client` revision is below 13 refuses a receipt or a status that carries it.
     AcibScreenCapture,
     /// Workflow #515 ACIPB-WIRE (`runtime-client` 30): an Android handset's frame through ACIPB,
-    /// one single-frame command per frame. Only the observation of an instance whose capture is
-    /// `acipb` carries it; a reader whose `runtime-client` revision is below 30 refuses a receipt
-    /// or a status that carries it.
+    /// one of its stream of frames since 0.12.195. Only the observation of an instance whose
+    /// capture is `acipb` carries it; a reader whose `runtime-client` revision is below 30 refuses
+    /// a receipt or a status that carries it.
     Acipb,
 }
 

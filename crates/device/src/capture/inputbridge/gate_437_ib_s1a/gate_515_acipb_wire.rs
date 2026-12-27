@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #515 ACIPB-WIRE: the touch backend `acipb` over S1a's scripted adb (`super`; the capture's
-// gate is Workflow #515 S2d's, on S2c's stage): each child keeps its own time, moved only by the Runtime's waits for a line and its
-// pauses, so no clock is read and nothing sleeps; its lines are the samples of protocol version 2
-// with their identifiers replaced (`super::samples`). No device is reached; the serial is a neutral
-// fake and no phone is named. Workflow #515 ACIPB-KEEP: the touch keeps its open's session, so a
-// gesture's lines follow the open's on the fourth child, and the kept session answers them.
+// Workflow #515 ACIPB-WIRE: the touch backend `acipb` over S1a's scripted adb (`super`; the gate of
+// the capture `acipb` is Workflow #515 S2d's, on S2c's stage): each child keeps its own time, moved
+// only by the Runtime's waits for a line and its pauses, so no clock is read and nothing sleeps; its
+// lines are the samples of protocol version 2 with their identifiers replaced (`super::samples`). No
+// device is reached; the serial is a neutral fake and no phone is named. Workflow #515 ACIPB-KEEP:
+// the touch keeps its open's session, so a gesture's lines follow the open's on the fourth child,
+// and the kept session answers them.
 
 use super::super::acipb::{AcipbTouchOpened, acipb_gesture_refusal, open_acipb_touch};
 use super::super::command::InputBridgeCommand;

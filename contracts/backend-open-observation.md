@@ -323,7 +323,8 @@ A capture backend that opens anew inside a capture (Workflow #515 S2a: a stream
 it started again) reports that open on the frame it returns. The kernel keeps such
 a report after the opens its provider made for the same capture, and on the failure
 when the frame is refused by its memory admission; it leaves the report's
-`capture_check` as the backend made it. No backend of this version makes one.
+`capture_check` as the backend made it. Since 0.12.195 the capture `acipb` makes
+them ("ACIPB", below); no other backend does.
 
 The kernel stamps the original session generation and all formal Host consumers
 drain the report under the current request/correlation/frame/run/instance links.
@@ -356,8 +357,18 @@ An Android handset's touch and capture `acipb`
   `acipb_problem`. The record's check takes `acipb` with no `handshake`,
   pressure or frame size, and a passed one with its `input_geometry`.
 - **The capture's open** is its first frame (the explicit choice's prime,
-  `capture_check`), one single-frame command: `requested` and `selected`
-  `acipb`, the frame's size.
+  `capture_check`), which starts its stream (Workflow #515 S2d, since 0.12.195;
+  one single-frame command before): `requested` and `selected` `acipb`, the
+  frame's size.
+- **A stream started again** inside a capture has a Capture report of its own
+  (S2d): native, `requested` `acipb`, `connection` passed when it gave a whole
+  frame, and, when the capture got its frame of it, `selected` `acipb`, its
+  status and `capture_check` passed and the frame's size, else both failed. Its
+  first warning says why the stream before it ended: `stream_reopened idle`
+  (nobody asked for a frame for 10 s), `stream_reopened expired` (it gave the
+  3,000 frames its command asks for), `stream_reopened stuck` (no first frame
+  within 10 s, or none for 3 s after one) or `stream_reopened broken`. So a
+  passed one is a warning record, and an idle phone's next capture writes one.
 - **A run's geometry record of an ACIPB frame** names the capture backend
   `acipb`, the source `acipb_frame_header` and the rotation source
   `frame_header` (the frame header's width, height and rotation, the picture
@@ -393,8 +404,7 @@ layer's own name for that failure and is no code of the outcome. The failure clo
 the instance's session, whoever asked for the capture, and the next capture opens a
 fresh one ([read-session-resource-close.md](read-session-resource-close.md)).
 
-A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures; Workflow #515
-ACIPB-WIRE: `acipb`, one single-frame command per frame) acquires after
+A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures) acquires after
 the call, so every frame it returns meets any floor: `capture_fresh` is its
 `capture_timed`, the primed frame is returned exactly as before, and its frames
 carry no stream stamp. Nothing changes for an instance on a snapshot backend.
@@ -411,6 +421,28 @@ within its `fresh_wait`, the capture fails with `capture_frame_stale` and the st
 makes no input. A stream that ended fails at once with `scrcpy_stream_ended`; it
 never falls back to another backend. A primed stream frame goes back through the
 backend's own check when a floor is given.
+
+`acipb` (an Android handset's; Workflow #515 S2d, since 0.12.195; a snapshot backend
+before) is a stream backend too, by rules of its own. It keeps the newest frame of its
+stream undecoded, stamped with a sequence that goes on over every stream of the
+process, its header's capture time and its arrival. A frame is given only when its
+sequence is above `after_sequence`, when it was taken 50 ms or more after `after`,
+and when it was taken no more than 1 s before the capture was asked. When it was taken
+is told on the host's clock by the start of the stream it is of, never by how long it
+was on its way: the stream's first frame was taken no earlier than its adb was
+started, so every time told is early, by the half a second or so the module takes to
+start, and never late. A capture after an input therefore waits that much longer than
+the phone would need. The touch's answers would tell the time closer and are not
+used: that they are on the frames' clock, and that a header's time is not from after
+its picture was encoded, is not measured. How many frames a second the phone gives is
+not counted on; fewer only make a capture wait longer. A running stream has 5 s for a
+frame new enough, and one capture 14 s for all it meets (a stream that broke, its
+ending, the first frame of the next): then it fails with `capture_frame_stale`, its
+record's diagnostic detail naming the step, `capture_acipb_stream_fresh_wait` or
+`capture_acipb_stream_capture_wait`. A stream that breaks is started again once in a
+capture; the second break in it, or the third within a minute, is its failure with
+its `acipb_problem`. It never falls back to another backend; the way out is the
+instance's `capture_backend` set to `adb`.
 
 A still screen (Workflow #402 SCRCPY-STILL, since 0.12.170). The scrcpy server
 sends a frame only when the screen changes, so a still screen sends none. A

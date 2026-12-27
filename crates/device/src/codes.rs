@@ -555,9 +555,10 @@ actingcommand_contract::outcome_vocabulary! {
         StillPressed => "still_pressed",
         /// An answer the Runtime cannot read.
         AnswerUnreadable => "answer_unreadable",
-        /// An answer did not come within its wait.
+        /// An answer did not come within its wait, or no frame of the capture's stream within its
+        /// own.
         NoAnswer => "no_answer",
-        /// The session ended before its answer.
+        /// The session ended before its answer, or the capture's stream before the frame waited for.
         SessionEnded => "session_ended",
         /// A child was ended and its end could not be confirmed.
         NotEnded => "not_ended",

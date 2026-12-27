@@ -8729,16 +8729,16 @@
           "description": "An answer the Runtime cannot read."
         },
         "no_answer": {
-          "description": "An answer did not come within its wait; the child was ended."
+          "description": "An answer did not come within its wait, or no frame of the capture's stream within its own; the child was ended."
         },
         "session_ended": {
-          "description": "The session ended before its answer."
+          "description": "The session ended before its answer, or the capture's stream of frames before the frame waited for."
         },
         "not_ended": {
           "description": "A child was ended and its end could not be confirmed; the instance's resources are unconfirmed."
         },
         "frame_unreadable": {
-          "description": "The single-frame command's bytes are no frame of the module's header and PNG picture."
+          "description": "The bytes of the capture's stream of frames are no frame of the module's header and PNG picture."
         },
         "picture_size_mismatch": {
           "description": "The PNG picture's size is not the one its header names (frame_width and frame_height the header's, picture_width and picture_height the picture's)."

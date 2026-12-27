@@ -1626,7 +1626,8 @@ impl CaptureBackend for PrimedCaptureBackend {
         }
         match captured {
             Ok(mut frame) => {
-                frame.backend_open_observations.splice(0..0, opened);
+                opened.append(&mut frame.backend_open_observations);
+                frame.backend_open_observations = opened;
                 Ok(frame)
             }
             Err(mut error) => {
