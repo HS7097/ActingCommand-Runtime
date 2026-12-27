@@ -1896,18 +1896,31 @@ configuration does not carry it (a host started without actingd's manifest).
     hold, a recording, which holds its instance by a pause), no automatic start held, no dispatch
     of the policy in flight, no fence, no idle action, rest or wake of its own under way, and no
     unanswered wake that withholds the stop of its emulator ("What wakes an idle instance" in
-    [runtime-config.md](runtime-config.md)). First an instance blocked at its entry, the
+    [runtime-config.md](runtime-config.md); since 0.12.195 for relief its hold counts from the wake
+    itself, below). Since 0.12.195 an instance asleep whose emulator runs all the same is one of them
+    (`auto`'s `close_app` tier closed its application and left the emulator on): the stop done, it
+    sleeps on as after `stop_emulator`, its wake no later than the one it owed; given up on its key
+    or failed, it sleeps on as before, owing the same wake. First an instance blocked at its entry, the
     longest-blocked first; then the one whose next due time is farthest (none counts as farthest).
     The gap to its next task, which keeps the idle check from stopping it, is what relief
     overrides.
   - **the last resort** (since 0.12.195, the owner's ruling of 12-27). With none of those left to
-    stop, one whose idle action keeps its emulator always on (`none` or `return_home`), on every
-    other condition above and in the same order, provided its wake could bring it back (a startup
-    package and `start_emulator` on in effect). It is stopped and told in the same way, with
+    stop, one whose idle action keeps its emulator always on (`none`, `return_home` or `close_app`,
+    its application open or closed), on every other condition above and in the same order, provided
+    its wake could bring it back (a startup package and `start_emulator` on in effect). It always
+    waits a further `relief_confirm_ms`, every sample still below the line, whether the others have
+    been stopped or are all in use: counted from the end of relief's last stop, or from the first
+    confirmed sample that finds one of these alone free to stop; another emulator free by then goes
+    first. It is stopped and told in the same way, with
     `relief_cause` `always_on`, and then sleeps as after any `stop_emulator`: its next due task
     starts it again through the start gate, and until then its idle action, which never was the one
-    taken, does not wake it, across a restart too (`always_on` in `host.idle_state`). An instance
-    under `close_app` is still never taken.
+    taken, does not wake it, across a restart too (`always_on` in `host.idle_state`).
+  - **a wake no run answered** (since 0.12.195). An emulator an idle wake started, with no scheduled
+    run admitted on the instance since, is not stopped by relief, of either kind above, before the
+    wake's hold has passed: the length the idle check's hold has, counted from the time the wake was
+    queued, not from a check or a sample that met it. One `instance_idle_stop_withheld` per such wake
+    says that it kept relief from the emulator (`operation` `sample_performance`, `relief_cause` why
+    relief would have chosen the instance, `next_eligible_unix_ms` the hold's end).
   - **how.** By the idle action's own stop: the planner takes `stop_emulator` on the instance with
     its wake from the plan (its next due time less `idle.stop_emulator_wake_lead_ms`, at once when
     that has passed), and the action's emulator-control claim is queued; on its key the stop is
@@ -1916,12 +1929,12 @@ configuration does not carry it (a host started without actingd's manifest).
     still on the key and just before the stop (since the fix round of 0.12.105), the commit is read
     once more with the gate's read: at or above the line in effect, or when that read fails (a
     guard that cannot see stops nothing), the stop is abandoned as an idle action is on its key,
-    the instance is free again and nothing of relief is told for it; the run of samples starts
+    the instance is again what it was and nothing of relief is told for it; the run of samples starts
     again. The instance then sleeps owing its wake, as after any `stop_emulator`, and its records
     are those of an idle action (`instance_idle_action`, the stop's command records). What it
     asks of the instance before its gap is the idle check's own (one rule for both: free, active
-    or rested, no pause, its emulator on, a plan made after its work settled, no unanswered wake
-    that withholds the stop), so a condition added there holds for relief too.
+    or rested, no pause, its emulator on, a plan made after its work settled), so a condition added
+    there holds for relief too; an instance asleep with its emulator on is asked it as an active one.
   - **the hysteresis.** Whatever starts the instance again is an automatic start: its idle wake's
     configured start, which the start gate holds until the commit is back at the reserve. So an
     emulator is stopped below the relief line and started at or above the reserve. While the
@@ -1958,8 +1971,7 @@ configuration does not carry it (a host started without actingd's manifest).
     gate's `emulator_autostart_commit_unknown` says a failing read.
   - **never stopped:** a run in progress (relief never cuts one, however short the commit), a
     dispatch admitted, a recording, a lease, a person's or the Lab's hold, an emulator no wake could
-    start again or whose instance's idle action is `close_app`, the Runtime itself, any other
-    program. **An emulator started by hand is not
+    start again, the Runtime itself, any other program. **An emulator started by hand is not
     exempt.** A person may stop or start an emulator by hand at any time, and a start by hand is
     not held by the start gate; but relief stops any emulator that runs nothing and that it may
     stop, whoever started it, as the idle plan's own rule also

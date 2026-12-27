@@ -19,7 +19,8 @@
 //!   of 12-27, relief's last resort) it names it under `none` too.
 //! - (d) Relief stops it last (since 0.12.195, the owner's ruling of 12-27; before, never): of two idle
 //!   emulators the one under `stop_emulator` is stopped first though the other comes first by alias,
-//!   and with only `return_home` instances on, one after the other is stopped.
+//!   and with only `return_home` instances on, one after the other is stopped (fix round 1: the first
+//!   a whole confirm time after the one that would have stopped another).
 //! - (e) A game that declares no return-home package for the server: no run, one
 //!   `instance_idle_action_unsupported` (`return_home`, `maintenance`) across two stretches.
 //! - (g) The console's `ui` connection sets an instance's `idle.return_home_min_gap_ms`, now
@@ -419,11 +420,12 @@ fn a1_h2_the_scheduler_reads_it_as_none() {
 // view under `stop_emulator` as any other; since 0.12.195, the owner's ruling of 12-27: before,
 // never). Through the host, the commit below the relief line for the confirm time: of A
 // (`return_home`) and B (`stop_emulator`), both idle alike, A first by alias, B alone is stopped;
-// with A and B both under `return_home`, A's is stopped, and B's after another confirm time, and
-// nothing is told unavailable.
+// with A and B both under `return_home`, nothing at the confirm time (fix round 1: the last resort
+// always waits another), A's is stopped after another, and B's after one more, and nothing is told
+// unavailable.
 #[test]
 fn a1_h3_relief_stops_it_only_once_no_other_is_left() {
-    let mut planner = IdlePlanner::default();
+    let planner = IdlePlanner::default();
     let at_rest = Some(idle_plan(NOW));
     assert!(!free().may_stop_emulator(return_home().action));
     assert!(!planner.may_relieve(A, &return_home(), free(), at_rest, NOW));
@@ -479,11 +481,18 @@ fn a1_h3_relief_stops_it_only_once_no_other_is_left() {
     relieve(&host, &both(NOW));
     clock.advance(CONFIRM_MS);
     relieve(&host, &both(NOW + CONFIRM_MS));
-    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
-    assert_eq!((stops(&a_state), stops(&b_state)), (1, 0), "one alone");
-    relieve(&host, &both(NOW + CONFIRM_MS));
+    assert_eq!(
+        (stops(&a_state), stops(&b_state)),
+        (0, 0),
+        "nothing at the confirm time"
+    );
     clock.advance(CONFIRM_MS);
     relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!((stops(&a_state), stops(&b_state)), (1, 0), "one alone");
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 3 * CONFIRM_MS));
     assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
     assert_eq!((stops(&a_state), stops(&b_state)), (1, 1), "then the other");
     assert!(relief_records(&host, HostCode::EmulatorReliefUnavailable).is_empty());

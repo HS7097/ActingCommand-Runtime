@@ -19,11 +19,19 @@
 //!   the instance sleeps and its wake is an automatic start the start gate holds until the commit
 //!   is back at the reserve: stopped below the line, started at or above the reserve. While the
 //!   stop is under way, and after it, the confirm time starts again, so a second emulator is
-//!   stopped only if the commit is still below the line for another confirm time.
+//!   stopped only if the commit is still below the line for another confirm time. Fix round 1 of the
+//!   last resort: an instance asleep already whose emulator runs all the same (`close_app`, or
+//!   `auto`'s `close_app` tier, closed its application alone) is one of them.
 //! - **The last resort** (0.12.195, the owner's ruling of 12-27). With no such emulator left to stop,
-//!   one of an instance whose idle action keeps it always on (`none`, `return_home`;
-//!   `IdlePlanner::may_relieve_always_on`), on every same condition, by the same stop, told
-//!   `always_on`; its next due task starts it again as any other's does.
+//!   one of an instance whose idle action keeps it always on (`none`, `return_home` and, fix round 1,
+//!   `close_app`; `IdlePlanner::may_relieve_always_on`), on every same condition, by the same stop,
+//!   told `always_on`; its next due task starts it again as any other's does. Fix round 1: never at
+//!   the turn of the others, but only once the samples have been below the line for a further whole
+//!   confirm time (`ReliefMemory::last_resort_due`), whether the others were stopped or are all in
+//!   use.
+//! - **A wake no run answered** (fix round 1). An emulator such a wake started is not stopped before
+//!   the wake's hold, counted from the wake itself, has passed; that it held relief back is said once
+//!   for the wake (`instance_idle_stop_withheld` with `relief_cause`).
 //! - **Read again on the key** (fix round 1, ruling 4). Once the stop's claim holds the
 //!   instance's key, just before the stop, the commit is read once more with the same read: at or
 //!   above the line in effect, or when that read fails, the stop is abandoned as an idle action is
@@ -35,9 +43,9 @@
 //!   `runtime.failed` record (its severity the code's category) and the same report line, which
 //!   actingd writes as a daemon line, as the start gate's wait is told.
 //! - **Never.** A run, a dispatch, a recording, a lease, a person's or the Lab's hold, an emulator
-//!   no wake could start again or whose idle action is `close_app`, the Runtime itself, any other
-//!   program. An emulator a person started by hand is not exempt (fix round 1, ruling 2), and a
-//!   person keeps one on by pausing its instance.
+//!   no wake could start again, the Runtime itself, any other program. An emulator a person started
+//!   by hand is not exempt (fix round 1, ruling 2), and a person keeps one on by pausing its
+//!   instance.
 //!
 //! Memory only, kept with the start gate's (`AutostartTurn`). A test build judges relief only when
 //! a test asks (`RuntimeHost::relieve_commit_for_test`), on the Runtime's manual clock.
@@ -70,16 +78,22 @@ pub(super) enum ReliefPick {
     /// Emulators of such instances are on and none may be stopped: each runs or is held, or it is
     /// one relief never stops (`HostShared::relief_pick`).
     Unavailable,
+    /// Fix round 1 of the last resort: only emulators that are always on may be stopped, and their
+    /// turn has not come yet (`ReliefMemory::last_resort_due`): nothing chosen and nothing told.
+    LastResortWaits,
     /// The stop of this instance's emulator was asked for (or its claim failed to queue, which
     /// was recorded as the instance's failure).
     Stopping(String),
 }
 
 /// #503 MEM-R: relief's memory, host-wide: since when the samples have been below the line, the
-/// open episode, and the instance whose stop relief asked for last. Memory only.
+/// open episode, and the instance whose stop relief asked for last. Fix round 1 of the last resort:
+/// and since when it has been the last resort's turn, the samples below the line all along
+/// ([`Self::last_resort_due`]). Memory only.
 #[derive(Debug, Default)]
 pub(super) struct ReliefMemory {
     below_since_ms: Option<u64>,
+    last_resort_since_ms: Option<u64>,
     episode: Option<ReliefEpisode>,
     stopping: Option<String>,
 }
@@ -100,16 +114,21 @@ impl ReliefMemory {
         *self = Self::default();
     }
 
-    /// A read that failed: the run of samples below the line is broken; nothing else changes.
+    /// A read that failed: the run of samples below the line is broken, and the last resort's wait
+    /// with it; nothing else changes.
     fn unread(&mut self) {
         self.below_since_ms = None;
+        self.last_resort_since_ms = None;
     }
 
     /// A sample at `now_ms` below the line, `stop_under_way` whether the stop relief asked for
     /// last has not ended: whether the samples have been below the line for `confirm_ms`. An
-    /// episode opens at its first sample; while a stop is under way the run starts again.
+    /// episode opens at its first sample; while a stop is under way the run starts again. The last
+    /// resort waits its confirm time from the first sample after a stop of this episode as from its
+    /// turn: the others had theirs with that stop.
     fn below(&mut self, now_ms: u64, stop_under_way: bool, confirm_ms: u64) -> bool {
-        if self.episode.is_none() {
+        let opened = self.episode.is_none();
+        if opened {
             self.episode = Some(ReliefEpisode {
                 since_ms: now_ms,
                 told: false,
@@ -120,15 +139,36 @@ impl ReliefMemory {
             self.below_since_ms = None;
             return false;
         }
-        self.stopping = None;
+        if self.stopping.take().is_some() && !opened {
+            self.last_resort_since_ms = Some(now_ms);
+        }
         let since = *self.below_since_ms.get_or_insert(now_ms);
         now_ms.saturating_sub(since) >= confirm_ms
     }
 
-    /// Relief asked for the stop of `alias`: the run of samples starts again after it.
+    /// Fix round 1 of the last resort (the coordinator's ruling): whether an emulator that is always on
+    /// may be stopped at the confirmed sample at `now_ms`: the samples have been below the line for
+    /// another `confirm_ms` since its turn came, that is since the first confirmed sample that found
+    /// one and no other emulator to stop ([`Self::last_resort_waits`]), or since the end of relief's
+    /// last stop. At its turn itself only with a confirm time of 0.
+    fn last_resort_due(&self, now_ms: u64, confirm_ms: u64) -> bool {
+        now_ms.saturating_sub(self.last_resort_since_ms.unwrap_or(now_ms)) >= confirm_ms
+    }
+
+    /// A confirmed sample at `now_ms` found only emulators that are always on to stop, before
+    /// [`Self::last_resort_due`]: their turn begins, unless it has begun.
+    fn last_resort_waits(&mut self, now_ms: u64) {
+        if self.last_resort_since_ms.is_none() {
+            self.last_resort_since_ms = Some(now_ms);
+        }
+    }
+
+    /// Relief asked for the stop of `alias`: the run of samples starts again after it, and the last
+    /// resort's wait with it.
     fn stop_asked(&mut self, alias: String) {
         self.stopping = Some(alias);
         self.below_since_ms = None;
+        self.last_resort_since_ms = None;
     }
 
     /// A stop's warning was recorded in the open episode.
@@ -139,8 +179,9 @@ impl ReliefMemory {
     }
 
     /// No emulator can be stopped at a confirmed sample: whether the unavailable warning is due
-    /// (once per episode).
+    /// (once per episode). One that is always on and is free later waits its whole confirm time.
     fn unavailable(&mut self) -> bool {
+        self.last_resort_since_ms = None;
         match self.episode.as_mut() {
             Some(episode) if !episode.unavailable_told => {
                 episode.unavailable_told = true;
@@ -155,6 +196,7 @@ impl ReliefMemory {
     /// person was told in it (its end is told then), none otherwise.
     fn ended(&mut self, now_ms: u64) -> Option<u64> {
         self.below_since_ms = None;
+        self.last_resort_since_ms = None;
         self.episode
             .take()
             .filter(|episode| episode.told)
@@ -210,8 +252,13 @@ impl HostShared {
         if !confirmed {
             return Ok(());
         }
-        match self.relief_pick(sample, line_bytes, plans)? {
+        let last_resort_due = self
+            .relief_memory(|memory| memory.last_resort_due(now_ms, settings.relief_confirm_ms))?;
+        match self.relief_pick(sample, line_bytes, last_resort_due, plans)? {
             ReliefPick::Busy | ReliefPick::NoneOn => Ok(()),
+            ReliefPick::LastResortWaits => {
+                self.relief_memory(|memory| memory.last_resort_waits(now_ms))
+            }
             ReliefPick::Stopping(alias) => self.relief_memory(|memory| memory.stop_asked(alias)),
             ReliefPick::Unavailable => {
                 if !self.relief_memory(ReliefMemory::unavailable)? {

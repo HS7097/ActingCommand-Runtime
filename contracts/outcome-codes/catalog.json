@@ -3207,7 +3207,7 @@
     },
     "relief_cause": {
       "type": "vocab:relief_cause",
-      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, it was idle between its tasks, or (since 0.12.195) its idle action keeps its emulator on and no other emulator was left to stop (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
+      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, it was idle between its tasks, or (since 0.12.195) its idle action keeps its emulator on and no other emulator was left to stop. On instance_idle_stop_withheld (since 0.12.195): why relief would have chosen the instance, had an unanswered wake not withheld the stop from it; the idle check's own warning carries none (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
     },
     "rounds_source": {
       "type": "vocab:rounds_source",
@@ -12849,7 +12849,7 @@
       }
     },
     "relief_cause": {
-      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short, in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first, and last one whose idle action keeps its emulator on (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
+      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short (since 0.12.195 also of instance_idle_stop_withheld, for an instance relief would have chosen), in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first, and last one whose idle action keeps its emulator on (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -12860,10 +12860,10 @@
           "description": "A scheduled run's failure at its entry blocked the instance (instance_entry_blocked), so nothing could be dispatched to it while its emulator held its memory."
         },
         "idle": {
-          "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself."
+          "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself. Its idle action may already have closed its application and left the emulator on (since 0.12.195)."
         },
         "always_on": {
-          "description": "The last resort (since 0.12.195): the instance's idle action (none or return_home) keeps its emulator on, so no idle check ever stops it, but no emulator an idle action may stop was left to stop and commit was still short. The instance ran nothing, was blocked at its entry or idle; its next due task starts the emulator again, and its idle action stays as configured."
+          "description": "The last resort (since 0.12.195): the instance's idle action (none, return_home or close_app) keeps its emulator on, so no idle check ever stops it, but no emulator an idle action may stop was free to stop and commit was still short a further confirm time later. The instance ran nothing, was blocked at its entry or idle; its next due task starts the emulator again, and its idle action stays as configured."
         }
       }
     },

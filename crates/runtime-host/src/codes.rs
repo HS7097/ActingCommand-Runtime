@@ -4054,7 +4054,11 @@ actingcommand_contract::outcome_codes! {
         /// (the task it named, with `task_due`), `at_unix_ms` (when it was queued). A
         /// `device_state_observed` record under the instance and the same report line. #486
         /// ASLEEP-3 (since 0.12.79; register §1.512): `next_eligible_unix_ms`, when the wake's hold
-        /// ends and the check takes the action again.
+        /// ends and the check takes the action again. Relief (since 0.12.195): the same code with
+        /// `relief_cause` (`operation` `sample_performance`) says that such a wake kept memory
+        /// relief from the emulator it started, once per wake and apart from the check's own:
+        /// relief would have chosen the instance for that cause, and may from
+        /// `next_eligible_unix_ms` on, the wake's hold counted from the wake itself.
         StopWithheld => "instance_idle_stop_withheld": warning / none,
         /// Warning (EMU-HANG H2, since 0.12.139; the coordinator's rulings of 12-06). The
         /// instance's idle `stop_emulator` failed (relief's among them), so the idle check holds
@@ -4878,8 +4882,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// counts as farthest) is chosen first.
         Idle => "idle",
         /// Relief's last resort (since 0.12.195, the owner's ruling of 12-27): the instance's idle
-        /// action in effect (`none` or `return_home`) keeps its emulator on, and no emulator an idle
-        /// action may stop was left to stop. Of several, in the order of the two words above.
+        /// action in effect (`none`, `return_home` or `close_app`) keeps its emulator on, and for a
+        /// further confirm time no emulator an idle action may stop was free to stop. Of several, in
+        /// the order of the two words above.
         AlwaysOn => "always_on",
     }
 }
