@@ -399,7 +399,8 @@ jobs:
             --bin actinglab `
             --bin actinglab-mcp `
             --bin actingledger `
-            --bin actingcommand-vision-provider-check
+            --bin actingcommand-vision-provider-check `
+            --bin actingcommand-adb-guard
           if ($LASTEXITCODE -ne 0) {
             throw "executable cargo build failed with exit code $LASTEXITCODE"
           }
@@ -766,7 +767,8 @@ jobs:
           # platform-tools-v3; New-BuildManifest below lists every file of $toolFiles. Workflow #479
           # (since 0.12.111): and acib, the iOS device bridge, with its third-party notices, which
           # the step before wrote. Workflow #434 LAB-7: the first entry actingcommand-mcp-entry.exe
-          # left the list.
+          # left the list. Since 0.12.194: the adb guard, which the Runtime hands external programs
+          # in place of adb and checks against this manifest.
           $toolFiles = @(
             'actinglab.exe',
             'actingledger.exe',
@@ -774,6 +776,7 @@ jobs:
             'actingwatch.exe',
             'actinglab-mcp.exe',
             'actingcommand-mcp-entry-g2.exe',
+            'actingcommand-adb-guard.exe',
             'acib.exe'
           )
           $acibNoticeFiles = @('acib-third-party-notices.md')

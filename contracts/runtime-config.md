@@ -3331,6 +3331,16 @@ hand all the same.
   External runners E2: the state of every file now, not only the first, is the Lab's
   `external-runner check` ([install-cli.md](install-cli.md), "The external runners of a
   configuration").
+- **The adb guard** (since 0.12.194; [linear-steps.md](linear-steps.md), "External steps", "The adb
+  guard"). What the Runtime hands an external program in place of adb is a file of the
+  installation, `<install root>\tools\actingcommand-adb-guard.exe`: no member of this section, or of
+  any other, names it or turns it off. A start and check-config, for a file that names a runner and
+  is judged from an install root, check it against the SHA-256 the Tools' `BUILD-MANIFEST.json`
+  lists: one that is not there or does not pass is one warning `external_adb_guard_unready`
+  (`program`, `state`), a daemon line, a `note` and a `note` link of the row `external_runners`,
+  which is then off. Nothing is refused by it; the host checks the guard anew before each run that
+  needs it and refuses that run. A fixed argument (`args`) that is the instance's own adb is handed
+  as the guard.
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,

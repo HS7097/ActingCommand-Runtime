@@ -2301,6 +2301,7 @@
         "external_runner": "required",
         "external_run_stage": "required",
         "os_error": "optional",
+        "state": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2310,9 +2311,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "The host could not complete setup or startup of the external runner. A process may already have been created.",
-      "common_causes": "Preparation of the working directory or greeting may fail, or the operating system may reject a process startup step.",
-      "handling": "Inspect external_run_stage and any os_error. Verify process cleanup, ownership and prior effects before requesting another run."
+      "description": "The host could not complete setup or startup of the external runner. A process may already have been created, except at the stages adb_guard and adb_server, where nothing was started.",
+      "common_causes": "Preparation of the working directory or greeting may fail, or the operating system may reject a process startup step. adb_guard: the adb guard of the installed Tools is missing or is not the one their manifest lists (state). adb_server: the process that is the adb server was not found.",
+      "handling": "Inspect external_run_stage and any os_error. Verify process cleanup, ownership and prior effects before requesting another run. For adb_guard install the Tools of this build again; for adb_server check that an adb server runs on this computer."
     },
     "external_run_handshake_failed": {
       "category": "error",
@@ -2429,7 +2430,7 @@
       "status": "active",
       "since": "0.12.165",
       "description": "The Runtime could no longer wait for an external step's program, read its output or write it an answer, so it ended the program and all it started. What the program did to the device before that is not known. external_run_stage says which of the three failed. The process tree was confirmed ended, no task.effect_completed was written and the run fails at this step.",
-      "common_causes": "wait or read: the system failed the call on the process or its output pipe, for example with its resources exhausted. write: a proxy program stopped taking answers on its standard input and was still running 2 seconds later.",
+      "common_causes": "wait or read: the system failed the call on the process or its output pipe, for example with its resources exhausted. write: a proxy program stopped taking answers on its standard input and was still running 2 seconds later. adb_server (since 0.12.194): the program had ended, and the system did not say which process the adb server is after it, so whether the step left it alone is not known.",
       "handling": "Do not start the step again before you know what the program did. A scheduled task is rerun by itself and starts the program again, so pause the instance first when a second pass could do harm. Read external_result on the run's task.failed record: without a handshake the program was never given the device; a proxy program's inputs are the run's own input records; a lent program acted by itself, so look at its error output and a new frame. Then use external_run_stage with os_error or io_kind: for write find out why the runner stopped reading its input, for wait or read check the daemon log and the host's memory at that time."
     },
     "contained_task_input_stability_unconfirmed": {

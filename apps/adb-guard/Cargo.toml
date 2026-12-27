@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Since 0.12.194 (contracts/linear-steps.md, "External steps", "The adb guard"): the program the
+# Runtime hands an external program wherever it hands an adb. It runs the instance's real adb for a
+# closed list of commands on the one device the step lends and refuses every other. Shipped in the
+# Tools as `actingcommand-adb-guard.exe`. It depends on the contract crate alone, for the words it
+# shares with the host.
+
+[package]
+name = "actingcommand-adb-guard"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "actingcommand-adb-guard"
+path = "src/main.rs"
+
+# Test helper of the process test (tests/guard_process.rs): stands for the real adb and notes what
+# it was started with. Never shipped. It keeps the default `test = true`, as the MCP entry's fake
+# child does.
+[[bin]]
+name = "actingcommand-adb-guard-fake-adb"
+path = "src/fake_adb.rs"
+
+[dependencies]
+actingcommand-contract = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The job that ends the real adb with the guard.
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects"] }
+
+[dev-dependencies]
+tempfile = "3"

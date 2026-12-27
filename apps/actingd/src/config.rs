@@ -1398,7 +1398,8 @@ pub(super) struct RuntimeAssembly {
     /// `external_runner_unavailable` per external runner one of whose files the assembly found
     /// missing, unreadable or of another digest, in identifier order (the manifest's
     /// `external_runners` row carries the same as `note` links): a start writes each as a warning
-    /// daemon line and goes on, check-config notes each.
+    /// daemon line and goes on, check-config notes each. Since 0.12.194 then, last, the one
+    /// `external_adb_guard_unready` of an installation whose adb guard does not pass.
     pub(super) external_runners_unavailable: Vec<Outcome>,
 }
 
@@ -2561,11 +2562,29 @@ impl ActingdConfigFile {
         // in the `external_runners` row and as one warning, and the Runtime starts. The host's
         // recheck before each start of a program, which reads them again, is what keeps a program
         // from running.
-        let external_runners_unavailable = external_runners
+        let mut external_runners_unavailable = external_runners
             .unavailable()
             .iter()
             .map(actingcommand_runtime_config::RunnerRefusal::unavailable_warning)
             .collect::<Vec<_>>();
+        // Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): the guard every external
+        // program is handed in place of adb, a file of the installation and no member of the
+        // configuration. Where the configuration names a runner and the installation is known, a
+        // guard that does not pass is one more warning; the host refuses each run that needs it.
+        // Judged from no install root, nothing is said, as of the installation's adb.
+        let adb_guard_unready = installed_adb
+            .as_ref()
+            .filter(|_| !external_runners.runners().is_empty())
+            .and_then(|installed| {
+                let state = actingcommand_runtime_config::adb_guard(installed.root()).err()?;
+                Some(
+                    Outcome::new(ActingdCode::ExternalAdbGuardUnready)
+                        .program(actingcommand_contract::external_adb::adb_guard_path(
+                            installed.root(),
+                        ))
+                        .state(state),
+                )
+            });
         if let Some(row) = agent_wake_row {
             manifest::insert_agent_wake(&mut manifest, row);
         }
@@ -2575,7 +2594,12 @@ impl ActingdConfigFile {
                 .push(manifest::external_runners_subsystem(
                     external_runners.runners().len(),
                     &external_runners_unavailable,
+                    adb_guard_unready.as_ref(),
                 ));
+        }
+        external_runners_unavailable.extend(adb_guard_unready);
+        if let Some(installed) = &installed_adb {
+            host = host.with_adb_guard_root(installed.root());
         }
         host = host.with_config_manifest(manifest.clone());
         if let Some(selection) = &config_selection {

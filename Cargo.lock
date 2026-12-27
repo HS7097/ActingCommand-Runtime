@@ -114,6 +114,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "actingcommand-adb-guard"
+version = "0.1.0"
+dependencies = [
+ "actingcommand-contract",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "actingcommand-agent-forward"
 version = "0.1.0"
 dependencies = [

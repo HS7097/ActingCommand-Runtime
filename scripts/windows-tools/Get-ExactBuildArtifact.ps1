@@ -559,8 +559,9 @@ try {
         # server actinglab-mcp.exe and the MCP entry's second generation
         # actingcommand-mcp-entry-g2.exe; earlier v3 artifacts do not declare them. Each one the
         # manifest declares is required. Workflow #434 LAB-7: the first entry
-        # actingcommand-mcp-entry.exe is no file of a Tools artifact.
-        foreach ($mcpProgram in @('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe')) {
+        # actingcommand-mcp-entry.exe is no file of a Tools artifact. The adb guard of external steps
+        # actingcommand-adb-guard.exe (built since 0.12.194) is one more such program.
+        foreach ($mcpProgram in @('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe')) {
             $declaresMcpProgram = (
                 $manifest.PSObject.Properties.Name -contains 'files' -and
                 @(

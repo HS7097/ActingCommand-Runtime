@@ -28,5 +28,6 @@ sha2 = { workspace = true }
 # Workflow #511 HOSTDESK-1: `Win32_System_StationsAndDesktops` for the window station's desktops
 # and their windows, `Win32_System_LibraryLoader` for ntdll's process query (a command line).
 # HOSTDESK-3: `Win32_System_JobObjects` for the job a started process must leave and
-# `Win32_System_Environment` for the user's default environment it starts with.
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }
+# `Win32_System_Environment` for the user's default environment it starts with. Since 0.12.194:
+# `Win32_NetworkManagement_IpHelper` for the owner of the adb server's listening socket.
+windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_Storage_FileSystem","Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }

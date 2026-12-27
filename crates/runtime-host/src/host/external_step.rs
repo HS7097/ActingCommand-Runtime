@@ -53,7 +53,8 @@
 //!   destructive step ([`HostShared::lend_instance`]); and a tree not confirmed empty keeps the
 //!   instance marked lent until its fence is lifted ([`LentInstance::hold_until_unfenced`]).
 //! - **The arguments** ([`fill_argument`]): the configuration's fixed arguments first, then the
-//!   step's own, each placeholder filled: `{adb_path}` and `{device_address}` from the instance's
+//!   step's own, each placeholder filled: `{adb_path}` (since 0.12.194 the adb guard, never the
+//!   instance's own adb, `external_adb.rs`) and `{device_address}` from the instance's
 //!   binding, `{work_dir}` the runner's own folder under the state root's private area,
 //!   `{var:<name>}` the run's value of a `choice` (its text) or an `integer` (in decimal) variable.
 //!   A filled value that holds `://` or a NUL character, or a variable of which the run holds no
@@ -160,15 +161,23 @@ enum LendState {
 pub(super) struct ExternalSteps {
     /// `<state root>\private`.
     private_root: PathBuf,
+    /// Since 0.12.194: the install root whose Tools hold the adb guard (`external_adb.rs`).
+    install_root: Option<PathBuf>,
     lent: Mutex<BTreeMap<InstanceId, LendState>>,
 }
 
 impl ExternalSteps {
-    pub(super) fn new(private_root: PathBuf) -> Self {
+    pub(super) fn new(private_root: PathBuf, install_root: Option<PathBuf>) -> Self {
         Self {
             private_root,
+            install_root,
             lent: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// Since 0.12.194: the install root the Runtime runs from, if any.
+    pub(super) fn install_root(&self) -> Option<&Path> {
+        self.install_root.as_deref()
     }
 
     /// The working directory of the runner `runner` (C1: not the configuration's to name), made
@@ -501,6 +510,9 @@ pub(crate) struct LentStep<'a> {
     pub(crate) program: &'a Path,
     pub(crate) arguments: &'a [String],
     pub(crate) directory: &'a Path,
+    /// Since 0.12.194: the variables the adb guard reads (`external_adb.rs`), which the program
+    /// starts with besides the user's own environment.
+    pub(crate) environment: &'a [(String, String)],
     /// The step's limit: the least of the runner's `max_ms`, the step's own and the run's time
     /// left (less [`DEADLINE_MARGIN`]).
     pub(crate) limit: Duration,
@@ -807,6 +819,7 @@ pub(crate) fn run_lent_step<L: LendDevice, H>(
         program,
         arguments,
         directory,
+        environment,
         limit,
         handshake,
         server,
@@ -842,6 +855,7 @@ pub(crate) fn run_lent_step<L: LendDevice, H>(
             program,
             arguments,
             directory,
+            environment,
             time_limit: limit,
             stop: &stopped,
             output_limit: ERROR_OUTPUT_LIMIT,
@@ -1676,6 +1690,9 @@ pub(crate) fn run_proxy_step<S: ProxyService, H>(
             program,
             arguments,
             directory,
+            // Since 0.12.194: a proxy program reaches no device, so it is handed no adb, the
+            // guard neither.
+            environment: &[],
             time_limit: limit,
             stop: &stopped,
             output_limit: ERROR_OUTPUT_LIMIT,
@@ -1815,6 +1832,10 @@ pub(crate) enum StepDisposition {
     /// Workflow #501 P2: a gate of the run refused a proxy request: the run ends with that gate's
     /// own failure ([`LentRun::gate_failure`]).
     GateRefused,
+    /// Since 0.12.194 (`external_adb.rs`): the machine's adb server was not the same process once
+    /// the program's tree ended: the step fails with `external_adb_server_changed`, `process_id`
+    /// the process that listens in its place, if any.
+    AdbServerChanged { process_id: Option<u32> },
 }
 
 /// The disposition of `run`: a tree not confirmed empty first, whatever else ended the program.
@@ -2410,9 +2431,20 @@ impl HostShared {
         outcome: Outcome,
         links: EventLinksDraft,
     ) -> Result<(), RequestFailure> {
+        self.record_external_step(EventSeverity::Warning, outcome, links)
+    }
+
+    /// Since 0.12.194: what [`Self::warn_external_step`] writes, of the severity `severity` (an
+    /// error for `external_adb_server_changed`).
+    pub(super) fn record_external_step(
+        &self,
+        severity: EventSeverity,
+        outcome: Outcome,
+        links: EventLinksDraft,
+    ) -> Result<(), RequestFailure> {
         let operation = HostLocation::RunExternalStep;
         self.append_event(
-            EventSeverity::Warning,
+            severity,
             EventSource::Runtime,
             OriginModule::Runtime,
             EventActor::Runtime,

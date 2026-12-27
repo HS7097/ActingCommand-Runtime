@@ -7411,6 +7411,12 @@ impl RuntimeContainedTask<'_> {
         {
             return Ok(ExternalRunnerSupport::ProxyBackendUnsupported);
         }
+        // Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): without the guard no
+        // external step runs, so a run whose package has one is refused here, before any layer of
+        // it (`external_run_spawn_failed`, stage `adb_guard`); the step checks it again.
+        if let Err(state) = self.host.external_steps.adb_guard() {
+            return Ok(ExternalRunnerSupport::AdbGuardUnready { state });
+        }
         Ok(ExternalRunnerSupport::Configured)
     }
 
@@ -7466,6 +7472,7 @@ impl RuntimeContainedTask<'_> {
         &mut self,
         request: &actingcommand_execution_kernel::ExternalStepRequest,
     ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, RequestFailure> {
+        use super::external_adb as adb;
         use super::external_step::{self as external, StepDisposition};
         use actingcommand_contract::external_proxy::{self as proxy, Hello, ServerState};
         use actingcommand_contract::{ExternalHashCheck, ExternalProbeSummary, ExternalStepOutput};
@@ -7522,16 +7529,27 @@ impl RuntimeContainedTask<'_> {
         // before the program starts and outside its job, so an adb server it starts is never the
         // program's.
         host.require_external_step_foreground(self.instance_alias, instance_id, links.clone())?;
-        // K2: the configuration's fixed arguments first, then the step's own, filled.
-        let device = host
-            .execution()?
-            .external_runner_device(self.instance_alias);
         // Fix round 1 (the review's third finding): a start that stopped before the program names
         // where, and the system's error when it gave one.
         let spawn_failed = |stage: actingcommand_execution_kernel::ExternalRunStage,
                             os_error: Option<u32>| {
             Answer::SpawnFailed { stage, os_error }
         };
+        // K2: the configuration's fixed arguments first, then the step's own, filled. Since 0.12.194
+        // (`external_adb.rs`): the instance's own adb never leaves the Runtime; the program is
+        // handed the guard in its place, which must be there.
+        let own_device = host
+            .execution()?
+            .external_runner_device(self.instance_alias);
+        let Ok(guard) = host.external_steps.adb_guard() else {
+            return Ok(spawn_failed(
+                actingcommand_execution_kernel::ExternalRunStage::AdbGuard,
+                None,
+            ));
+        };
+        let device = own_device
+            .as_ref()
+            .map(|own| adb::handed_device(own, &guard));
         let work_dir = match host.external_steps.work_dir(&request.runner) {
             Ok(work_dir) => work_dir,
             Err(error) => {
@@ -7564,6 +7582,14 @@ impl RuntimeContainedTask<'_> {
                 external::Filled::Refused => return Ok(Answer::ArgumentRefused { index }),
             }
         }
+        // Since 0.12.194: an argument that is the instance's own adb by itself, a fixed one of the
+        // configuration above all, is the guard too.
+        if let Some(own) = &own_device {
+            arguments = arguments
+                .into_iter()
+                .map(|argument| adb::without_own_adb(argument, &own.adb_path, &guard))
+                .collect();
+        }
         // H2, PR3: the greeting, its nonce made for this run, its probe's level this build keeps.
         let probe = verified.probe();
         let (level, lowered) = external::greeted_level(probe.level);
@@ -7585,6 +7611,17 @@ impl RuntimeContainedTask<'_> {
             Some(device_id)
         } else {
             None
+        };
+        // Since 0.12.194: the guard's file of refusals, this step's own (its name the greeting's
+        // nonce) in the runner's working directory, and the variables a lent program's guard
+        // reads; a proxy program gets none.
+        let refusals = work_dir.join(format!("adb-guard-{nonce}.txt"));
+        let adb_port = actingcommand_device::adb_server_port();
+        let environment = match (&own_device, refusals.to_str()) {
+            (Some(own), Some(refusals)) if !proxy_form => {
+                adb::guard_environment(own, adb_port, refusals)
+            }
+            _ => Vec::new(),
         };
         let Ok((server, greeting)) = ServerState::open(Hello {
             protocol: proxy::PROTOCOL,
@@ -7681,7 +7718,36 @@ impl RuntimeContainedTask<'_> {
             let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        let (run, tree_fence) = if proxy_form {
+        // Since 0.12.194: the machine's adb server right before the program starts. The check of
+        // the application in front above ran an adb command where an adb reaches the device, so
+        // there is a server then: one that is not found cannot be watched, and nothing starts.
+        let adb_server =
+            match adb::AdbServerWatch::begin(&actingcommand_device::SystemAdbServer, adb_port) {
+                Ok(watch) if watch.found() || own_device.is_none() => watch,
+                Ok(_) => {
+                    return Ok(spawn_failed(
+                        actingcommand_execution_kernel::ExternalRunStage::AdbServer,
+                        None,
+                    ));
+                }
+                Err(os_error) => {
+                    return Ok(spawn_failed(
+                        actingcommand_execution_kernel::ExternalRunStage::AdbServer,
+                        Some(os_error),
+                    ));
+                }
+            };
+        // What the guard refused and what became of the server, once the program's tree ended.
+        let settle_adb = || {
+            host.settle_step_adb(
+                &request.operation_label,
+                &request.runner,
+                &adb_server,
+                &refusals,
+                &links,
+            )
+        };
+        let (run, tree_fence, adb_end) = if proxy_form {
             // Workflow #501 P2: nothing is lent and no session is closed; the run serves the
             // program's requests itself, on this thread, each through its own capture and input
             // exit (`ProxyRun`). The run's stop, its deadline and a key no longer its own end the
@@ -7711,6 +7777,7 @@ impl RuntimeContainedTask<'_> {
             // E7: a tree not confirmed empty fences its instance alone; nothing was lent.
             let tree_fence = (!run.tree_confirmed)
                 .then(|| self.fence_external_tree(request, &run, links.clone()));
+            let adb_end = settle_adb();
             // Fix round 1 (the review's fifth finding): a program that had an input sent or an
             // application's action done for it may have left the device on any page, so the page
             // fact goes as when a lent device comes back; the foreground fact follows the run's
@@ -7726,7 +7793,7 @@ impl RuntimeContainedTask<'_> {
                     Err(error) => return Err(external::run_failure(error)),
                 }
             }
-            (run, tree_fence)
+            (run, tree_fence, adb_end)
         } else {
             let mut lend = external::HostLend {
                 host,
@@ -7752,6 +7819,7 @@ impl RuntimeContainedTask<'_> {
                     program: &program,
                     arguments: &arguments,
                     directory: &work_dir,
+                    environment: &environment,
                     limit,
                     handshake,
                     server,
@@ -7774,6 +7842,7 @@ impl RuntimeContainedTask<'_> {
                 lent_mark.hold_until_unfenced();
                 Some(fence)
             };
+            let adb_end = settle_adb();
             // E5: the device comes back.
             if run.lent {
                 for key in [
@@ -7794,7 +7863,7 @@ impl RuntimeContainedTask<'_> {
                 self.last_frame_sequence = None;
                 self.pending_input_floor = Some(Instant::now());
             }
-            (run, tree_fence)
+            (run, tree_fence, adb_end)
         };
         // E8, PR5: the attachments; a failed one ends the run with its failure once the step's
         // result is kept.
@@ -7881,7 +7950,16 @@ impl RuntimeContainedTask<'_> {
             output,
             probe_summary,
         ));
-        let disposition = external::disposition(&run);
+        // Since 0.12.194: a step that ended by an answer fails by the adb server's change; a record
+        // of it, or of what the guard refused, that could not be written ends the run as an
+        // attachment that could not does.
+        let disposition = match adb_end {
+            Ok(end) => adb::settled_disposition(external::disposition(&run), end),
+            Err(failure) => {
+                attachment_failure.get_or_insert(failure);
+                external::disposition(&run)
+            }
+        };
         if let Some(fence) = tree_fence {
             self.external_terminal_result = Some(result);
             return Err(fence);
@@ -7919,6 +7997,17 @@ impl RuntimeContainedTask<'_> {
                     Some(failure) => failure,
                     None => self.external_stop_failure(),
                 })
+            }
+            // Since 0.12.194: whatever the program answered, every connection through the adb
+            // server was dropped while it ran: the step failed, and its result says what the
+            // program did.
+            StepDisposition::AdbServerChanged { process_id } => {
+                self.external_terminal_result = Some(result);
+                Err(external::run_failure(adb::adb_server_changed(
+                    &request.operation_label,
+                    &request.runner,
+                    process_id,
+                )))
             }
         }
     }

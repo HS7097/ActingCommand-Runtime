@@ -643,16 +643,23 @@ pub(super) fn agent_wake_subsystem(
 /// when at least one of the section's `runners` passed the assembly's read of its files; each
 /// runner the assembly set aside is one `note` link `external_runner_unavailable` (the runner, the
 /// file by its place and its state, never a path) and never a refusal, as a program a channel of
-/// `agent_wake` names that is not there.
+/// `agent_wake` names that is not there. Since 0.12.194 `guard`, the note of an adb guard that is
+/// not ready (`external_adb_guard_unready`), is one more link, and the row is off: no runner's
+/// program starts without the guard.
 pub(super) fn external_runners_subsystem(
     runners: usize,
     unavailable: &[Outcome],
+    guard: Option<&Outcome>,
 ) -> ConfigSubsystem {
-    let outcome = unavailable.iter().cloned().fold(
+    let outcome = unavailable.iter().chain(guard).cloned().fold(
         Outcome::new(ActingdCode::ConfigSubsystemConfigured),
         |outcome, warning| outcome.link(CauseRelation::Note, warning),
     );
-    subsystem("external_runners", runners > unavailable.len(), outcome)
+    subsystem(
+        "external_runners",
+        guard.is_none() && runners > unavailable.len(),
+        outcome,
+    )
 }
 
 /// Workflow #432 AGT-1a: the `agent_wake` row goes right after `agent_dispatcher`. Workflow #513

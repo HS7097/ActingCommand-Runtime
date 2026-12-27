@@ -43,8 +43,13 @@ const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// `acib.exe`, every command of which ends by its own deadline (`--timeout-ms`, which each of its
 /// callers gives). One running is renamed aside as `actinglab-mcp.exe` is and runs on to its end
 /// on the old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of
-/// them.
-const HELPER_IMAGES: [&str; 1] = ["acib.exe"];
+/// them. Since 0.12.194 the adb guard of external steps (`contracts/linear-steps.md`, "The adb
+/// guard") too: an external program starts one per command, and each ends with its step's process
+/// tree at the latest.
+const HELPER_IMAGES: [&str; 2] = [
+    "acib.exe",
+    actingcommand_contract::external_adb::ADB_GUARD_FILE,
+];
 /// LAB-DECOUPLE (since 0.12.190; the coordinator's ruling 3 of 2026-12-26): the Lab's program and
 /// the ledger reader, by file name, in `tools\` and `runtime\` alike. One running that is not the
 /// program that plans (`renamed_own`) is renamed aside as `actinglab-mcp.exe` is and runs on to its

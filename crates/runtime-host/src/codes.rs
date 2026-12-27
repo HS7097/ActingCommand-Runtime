@@ -2283,6 +2283,19 @@ actingcommand_contract::outcome_codes! {
         /// `external_runner`).
         ExternalProbeLevelLowered => "external_probe_level_lowered": warning / none,
         // ---- Workflow #501 S4: end
+        // ---- Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"):
+        // begin
+        /// Warning. The adb guard refused commands of an external step's program, one record for
+        /// each command and class once its tree ended (keys `pack_operation_id`, `external_runner`,
+        /// `subcommand` adb's word for it or `other`, `adb_refusal` the class, `count` how often);
+        /// never an argument. No refused command reached adb, and the refusal fails nothing.
+        ExternalAdbCommandRefused => "external_adb_command_refused": warning / none,
+        /// Error. The machine's adb server was another process, or none, once the tree of an
+        /// external step's program ended than right before it started (keys `pack_operation_id`,
+        /// `external_runner`, `pid` the process that listens in its place, absent for none): every
+        /// device's connection through it was dropped. The step fails; nothing restarts a server.
+        ExternalAdbServerChanged => "external_adb_server_changed": error / environment_fault,
+        // ---- Since 0.12.194: end
     }
 }
 

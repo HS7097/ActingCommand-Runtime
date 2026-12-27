@@ -908,7 +908,7 @@
     },
     "state": {
       "type": "vocab:file_state",
-      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file)."
+      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file; since 0.12.194 also the adb guard's, on external_adb_guard_unready and on external_run_spawn_failed at the stage adb_guard)."
     },
     "files": {
       "type": "records",
@@ -3293,6 +3293,10 @@
     "external_run_stage": {
       "type": "vocab:external_run_stage",
       "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait, the read or (Workflow #501 P2) the write of an answer to a proxy program on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+    },
+    "adb_refusal": {
+      "type": "vocab:adb_refusal",
+      "description": "Why the adb guard refused a command of an external step's program, on external_adb_command_refused, beside subcommand and count (contracts/linear-steps.md \"The adb guard\", since 0.12.194)."
     },
     "required_measured": {
       "type": "boolean",
@@ -13056,6 +13060,12 @@
         "enum": "ExternalRunStage"
       },
       "tokens": {
+        "adb_guard": {
+          "description": "The adb guard the Runtime hands an external program in place of adb is not ready in the installed Tools; state says how where the run is refused before any of its layers. Nothing was started (since 0.12.194)."
+        },
+        "adb_server": {
+          "description": "The process that is the machine's adb server was not found, or the system did not say which it is: on external_run_spawn_failed before the program started, so nothing was; on external_run_wait_failed after it ended, so whether the server is still the same is not known (since 0.12.194)."
+        },
         "work_dir": {
           "description": "The runner's working directory under the state root could not be made."
         },
@@ -13106,6 +13116,31 @@
         },
         "write": {
           "description": "A non-courtesy proxy answer could not be written and the runner did not observe the program exit within the next two seconds."
+        }
+      }
+    },
+    "adb_refusal": {
+      "description": "Why the adb guard refused a command of an external step's program, the value adb_refusal of external_adb_command_refused, one word per class; none of these commands reached adb (contracts/linear-steps.md \"The adb guard\", since 0.12.194).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/external_adb.rs",
+        "enum": "AdbRefusal"
+      },
+      "tokens": {
+        "command_not_allowed": {
+          "description": "The subcommand is not on the guard's list, whatever device it is for: kill-server, start-server, reconnect, disconnect, install and every one the guard does not know."
+        },
+        "option_not_allowed": {
+          "description": "A global option before the subcommand that is not on the list, or one that points at another adb server."
+        },
+        "form_not_allowed": {
+          "description": "The subcommand is on the list, but not in this form, such as forward --remove-all."
+        },
+        "device_not_named": {
+          "description": "A command for a device without -s, so which device it would reach is adb's to choose."
+        },
+        "device_not_lent": {
+          "description": "It names another device than the one the step lends, or a port forward another device holds or whose holder could not be read."
         }
       }
     },
@@ -14381,6 +14416,10 @@
     ],
     "external_": [
       "execution-kernel",
+      "runtime-host"
+    ],
+    "external_adb_": [
+      "actingd",
       "runtime-host"
     ],
     "external_proxy_": [

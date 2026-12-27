@@ -19,6 +19,7 @@
 // that ended for want of its runner. No program, no device is reached and nothing sleeps.
 
 use super::super::gate_372k2::{SlotTask, at, slot_sources};
+use super::super::gate_external_adb::installed_adb_guard;
 use super::super::instance_workers::{admit_ladder_run, wait_until};
 use super::*;
 use crate::codes::HostCode;
@@ -188,7 +189,9 @@ fn start_file(
         report: None,
     });
     let provider: Arc<dyn ExecutionBackendProvider> = provider;
+    // Since 0.12.194 a run of a package with an external step starts only with the adb guard there.
     let settings = settings
+        .with_adb_guard_root(installed_adb_guard(root.path()))
         .with_config_manifest(in_use)
         .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>);
     let host = RuntimeHost::start_with_provider(settings, move |startup| {

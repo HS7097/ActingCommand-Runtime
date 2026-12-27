@@ -3681,6 +3681,41 @@ tests = [
 ]
 incident = ["External runners E3"]
 
+# The adb guard (since 0.12.194; contracts/linear-steps.md, "External steps", "The adb guard"), the configuration's side: judged from an install root whose Tools lack the guard, or hold one of other bytes than their manifest lists, a configuration that names a runner assembles with one warning external_adb_guard_unready (its place, missing or sha256_mismatch), the row external_runners off with that note; with the guard as listed, and with an empty section, nothing is said
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::an_installation_without_its_adb_guard_says_so_and_starts",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194; contracts/linear-steps.md, "External steps", "The adb guard"), the guard's list by itself: shell, exec-out, push, pull, get-state, wait-for-device (and one command of the list behind it), forward and reverse without --remove-all for the lent device, version, devices and connect to the lent device's own address run; every other command is refused whatever device it names, by adb's word for it or other; another device, none, an option that chooses one, another server and a form outside the list are refused each with its class; of the device list the heading, the lent device's row and the empty line come back byte for byte, the heading alone where the device is not in it; a port forward is another device's when its row says so
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::every_command_of_the_list_runs_on_the_lent_device",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::every_other_command_is_refused_whatever_device_it_names",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::a_command_for_another_device_or_for_none_is_refused",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::another_server_and_a_form_outside_the_list_are_refused",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::the_device_list_keeps_its_heading_and_the_lent_row_alone",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::a_forward_is_another_devices_when_its_row_says_so",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194), the guard itself started as an external program starts the adb it was handed, before a fake adb that notes each start of it: each allowed command reaches it as it came, on the Runtime's server and without the program's own choices of a device or a server, its output, its exit code and the program's standard input going through; each refused class never starts it, ends with exit code 1 and one line on standard error and leaves the command's word and class for the Runtime, no text of the program's; devices without -s shows the lent device alone, or the heading; a port forward another device holds is left alone; without the Runtime's variables everything is refused; a guard that is ended ends the real adb
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-guard::guard_process::an_allowed_command_reaches_adb_as_it_came_and_its_answer_comes_back",
+    "actingcommand-adb-guard::guard_process::an_allowed_command_takes_the_programs_standard_input",
+    "actingcommand-adb-guard::guard_process::a_refused_command_never_reaches_adb_and_is_told_by_its_word_and_class",
+    "actingcommand-adb-guard::guard_process::the_device_list_shows_the_lent_device_alone",
+    "actingcommand-adb-guard::guard_process::a_port_forward_of_another_device_is_left_alone",
+    "actingcommand-adb-guard::guard_process::without_the_runtimes_variables_everything_is_refused",
+    "actingcommand-adb-guard::guard_process::a_guard_that_is_ended_ends_the_real_adb",
+]
+incident = ["external programs and adb, 12-27"]
+
 # Who asked for the shutdown a formal close followed (contracts/runtime-watchdog.md, "Exit codes"; contracts/runtime-interface.md, "Who asked for an accepted shutdown"), on fixture state roots and logs with fixed times read by the observation status reads: a formal close whose closed owner's log holds runtime_shutdown_accepted, as the Runtime writes it, before runtime_stopped has last_shutdown with requested_at_unix_ms, request_id, source, actor, channel and via each equal to the line's and completed_at_unix_ms the close record's closed_at_unix_ms, and no other member; a request that passed no door has no channel and no via; a close record without its time gives no completed_at_unix_ms; a log without the line, or with only one that holds no envelope, gives none and no attention; a line whose source, actor, channel, via, request_id or at_unix_ms is missing or outside its words gives none and exactly one attention, watchdog_shutdown_line_unrecognised (warning; log, name); an earlier owner's log with the line and this owner's without, or no log of this owner while row 6′ reads the earlier one, gives none; a live Runtime gives none though its observation holds the line; in every case the decision's envelope is watchdog_formal_close (watchdog_alive for the live one) with its values only
 [[gate]]
 coverage = "Y"

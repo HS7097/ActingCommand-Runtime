@@ -732,6 +732,63 @@ fn s2_check_config_passes_a_configuration_with_the_section() {
     );
 }
 
+// Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"): judged from an
+// install root whose Tools lack the adb guard, a configuration that names a runner assembles with
+// one warning `external_adb_guard_unready`, the guard's place and `missing`, also the row's one note
+// link, the row off though the runner's own files pass; a guard of other bytes than the Tools'
+// manifest lists says `sha256_mismatch`. With the guard as listed, and with an empty section, there
+// is nothing to say.
+#[test]
+fn an_installation_without_its_adb_guard_says_so_and_starts() {
+    use actingcommand_contract::external_adb::{ADB_GUARD_FILE, adb_guard_path};
+    let root = TempDir::new().expect("tempdir");
+    let install_root = root.path().join("installation");
+    let tools = install_root.join("tools");
+    fs::create_dir_all(&tools).expect("the tools' folder");
+    let judged = |section: Value| {
+        serde_json::from_value::<ActingdConfigFile>(file(&root, instance_id(), Some(section)))
+            .expect("typed config")
+            .with_install_root(install_root.clone())
+            .assemble_or_refusal()
+            .expect("the configuration assembles")
+    };
+    let says = |state: &str| {
+        let assembly = judged(section(entry(&root)));
+        let [warning] = assembly.external_runners_unavailable.as_slice() else {
+            panic!("one warning: {:?}", assembly.external_runners_unavailable);
+        };
+        assert!(
+            warning.is(ActingdCode::ExternalAdbGuardUnready),
+            "{warning}"
+        );
+        assert_eq!(warning.category(), Category::Warning);
+        assert_eq!(warning.value("state"), Some(&json!(state)));
+        assert_eq!(
+            warning.value("program"),
+            Some(&json!(adb_guard_path(&install_root)))
+        );
+        let row = runners_row(&assembly).expect("the external_runners row");
+        assert!(!row.enabled, "no runner starts without the guard");
+        assert_eq!(notes_of(&row.outcome), vec![warning.clone()]);
+    };
+    says("missing");
+    let empty = judged(json!({}));
+    assert!(empty.external_runners_unavailable.is_empty());
+
+    let guard = b"no program";
+    fs::write(tools.join(ADB_GUARD_FILE), guard).expect("the guard's file");
+    let manifest = json!({"files": [
+        {"path": ADB_GUARD_FILE, "size_bytes": guard.len(), "sha256": sha256(guard)},
+    ]});
+    fs::write(tools.join("BUILD-MANIFEST.json"), manifest.to_string()).expect("the manifest");
+    let ready = judged(section(entry(&root)));
+    assert!(ready.external_runners_unavailable.is_empty());
+    assert!(runners_row(&ready).expect("the row").enabled);
+
+    fs::write(tools.join(ADB_GUARD_FILE), b"another").expect("another guard");
+    says("sha256_mismatch");
+}
+
 /// The probe the section in effect gives [`RUNNER`] once a start assembled it with this `probe`
 /// member, or with none.
 fn probe_in_effect(root: &TempDir, probe: Option<Value>) -> RunnerProbe {
