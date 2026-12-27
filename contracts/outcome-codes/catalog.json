@@ -3320,11 +3320,11 @@
     },
     "realtime_press": {
       "type": "vocab:realtime_press",
-      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182), or, since 0.12.195, the agent's own input of a press."
     },
     "realtime_evidence": {
       "type": "vocab:realtime_evidence",
-      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182); since 0.12.195 also that the agent's own input was refused, where the screen lacked nothing."
     },
     "realtime_set": {
       "type": "id",
@@ -13335,6 +13335,9 @@
         },
         "resume": {
           "description": "The set's resume click: a resume and a step's start."
+        },
+        "agent": {
+          "description": "The agent's own input of a press, sent between the resume and the pause (since 0.12.195). It is no click of a set, and no judgement is about it."
         }
       }
     },
@@ -13357,6 +13360,9 @@
         },
         "pressed_recently": {
           "description": "The frame capture began before the minimum interval since the last press of the same kind had elapsed."
+        },
+        "input_refused": {
+          "description": "The screen lacked nothing: the battle was seen running, and the agent's own input was refused before anything was sent. The linked cause says why. It comes with realtime_press agent alone (since 0.12.195)."
         }
       }
     },

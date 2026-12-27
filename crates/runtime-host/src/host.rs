@@ -2751,6 +2751,8 @@ impl RuntimeHost {
             #[cfg(test)]
             linear_detail_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            realtime_record_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
             touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
             #[cfg(test)]
             run_failure_detail_sync_failure_for_test: AtomicBool::new(false),
@@ -8797,6 +8799,11 @@ struct HostShared {
     // content check refuses.
     #[cfg(test)]
     linear_detail_refusal_for_test: AtomicBool,
+    // Since 0.12.195, test only: the artifact store refuses the next terminal record of a
+    // `RealtimeControl` for want of room, which leaves the Runtime running
+    // (`HostShared::persist_realtime_record`).
+    #[cfg(test)]
+    realtime_record_refusal_for_test: AtomicBool,
     // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
     // place of the kernel's measurement (`HostShared::committed_touch_response`).
     #[cfg(test)]
