@@ -54,8 +54,9 @@
 //!   `keys` those members and `hold_reason` the takeover's hold, nothing changed and the package it
 //!   judges by left alone; under a normal takeover, and once it was handed back or ended, they are
 //!   taken in place as ever.
-//! - **The application.** Its change takes the instance's admission guard, without waiting
-//!   (`instance_not_quiet` when it is held), and keeps it to the end, so nothing opens a session of
+//! - **The application.** Its change takes the instance's admission guard, waiting at most
+//!   [`EDIT_ADMISSION_WAIT`] for it (hot slice 4 fix round 1; `instance_not_quiet` when it is held
+//!   longer), and keeps it to the end, so nothing opens a session of
 //!   the instance meanwhile. After every other refusal the session it still holds is closed by the
 //!   close a pause's hand-back takes, on a dedicated lease, which passes the instance's own entries
 //!   that pause holds back; this is the one step that reaches the device. A close lease refused
@@ -70,20 +71,27 @@
 //! - **The two backends** (hot slice 4, since 0.12.197; the coordinator's ruling of 12-27:
 //!   [`BACKEND_MEMBERS`]). As the application's: the admission guard to the end, the session closed on
 //!   the same dedicated lease, then the backend table's entry takes the backends in effect over the file
-//!   by the start's step for one instance (`HostShared::take_backends_in_effect`). Nothing is opened or
+//!   by the start's step for one instance (`HostShared::take_backends_in_effect`). Fix round 1: the
+//!   last question before anything is recorded is whether a session is still open though the
+//!   registration is about to change ([`HostShared::session_left_open`]): that is `instance_not_quiet`,
+//!   never the kernel's refusal after the records, which would stop the Runtime. Nothing is opened or
 //!   self-checked here, unlike an instruction's switch (`backend_switch.rs`), which needs the emulator
 //!   running: the emulator of a file being changed is often stopped. So whether the new backends open is
 //!   first known at the instance's next preparation (the reconnect of its pause's end or, its emulator
 //!   stopped then, that of its next start), the file in place since: one that fails leaves the instance
-//!   unavailable, as every failed preparation does, until another change. The facts of the self-check of
+//!   unavailable, as every failed preparation does, until another change. Fix round 1 (the coordinator's
+//!   ruling): it starts no recovery ladder, as a switch's candidate that fails starts none, until a
+//!   preparation of the instance passed (`HostShared::await_first_backend_open`). The facts of the
+//!   self-check of
 //!   the backends before are dropped, so none that passed stands for the new ones. A fence other
 //!   backends do not remedy (`HostShared::fence_kept_from_other_backends`) refuses the change
-//!   `instance_not_quiet`, that fence its cause, as it refuses the switch. A file that changes a backend
+//!   `instance_not_quiet`, that fence its cause, as it refuses the switch; when the backends in use
+//!   cannot pass a self-check either, only a restart on another file ends it. A file that changes a backend
 //!   to the one in effect already closes nothing. On a device of several only this member's session and
 //!   entry are touched. Its session is closed at every lease end there, so there is one to close only
 //!   when such a close was refused; another member that holds the device, or waits for it first, then
 //!   refuses the close lease too, and with it the change. Without one the change is taken while another
-//!   member runs, but not in the moment of its device step (the guard is the device's).
+//!   member runs, between two of its device steps (the guard is the device's).
 //! - **The records**, those a start of the file writes: for a changed application the instance's
 //!   `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
 //!   `config.selection`, the notes of its restored instruction values, `host.config_overrides` when
@@ -112,13 +120,14 @@ use super::failure_scope::Contained;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_remove::not_quiet;
 use super::resource_close::RetainedClose;
-use super::runtime_config::AppliedConfigFacts;
+use super::runtime_config::{AppliedConfigFacts, backends_named};
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, BACKEND_MEMBERS, InstanceChangeKind, InstanceMemberChange,
     handset_member_change, instance_member_change,
 };
+use actingcommand_execution_kernel::ExecutionKernelCode;
 use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_PAUSED, instance_key};
 
 /// Module documentation ("A realtime takeover"): the members a takeover declared realtime reads once,
@@ -127,6 +136,13 @@ const REALTIME_MEMBERS: [&str; 3] = ["display_layout", "display_safe_area", "exe
 
 /// The member of an entry that names its startup package.
 const STARTUP_PACKAGE_MEMBER: &str = "startup_package";
+
+/// Hot slice 4 fix round 1 (the coordinator's ruling: a few tries, two or three seconds at most): how
+/// long a changed application or backend waits for the device's admission guard. Another member of the
+/// device holds it for one step at a time, a capture or an input, and lets it go between two; a wait
+/// for the device's queue, which a whole trip of that member may hold, has 3 s
+/// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS`), and this one, for a step alone, less.
+const EDIT_ADMISSION_WAIT: Duration = Duration::from_secs(2);
 
 /// What a change does to the instance's recognition binding.
 enum RecognitionEdit {
@@ -306,22 +322,24 @@ impl HostShared {
             Ok(plan) => plan,
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
-        // Only a changed application or backend takes the guard, which is never waited for.
+        // Only a changed application or backend takes the guard, which another member's device step
+        // may hold: waited for a moment, and before any other lock but the change gate.
         let instance_guard = if plan.reaches_session() {
             Some(self.instance_guard(plan.instance_id)?)
         } else {
             None
         };
-        let admission = match instance_guard.as_ref().map(|guard| guard.try_lock()) {
+        let admission = match &instance_guard {
             None => None,
-            Some(Ok(admission)) => Some(admission),
-            Some(Err(std::sync::TryLockError::WouldBlock)) => {
-                return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
-            }
-            Some(Err(std::sync::TryLockError::Poisoned(_))) => {
-                return Err(RequestFailure::poison_without_terminal(lock_poison_error(
-                    HostLocation::LockInstanceAdmission,
-                )));
+            Some(guard) => {
+                let until = Instant::now() + EDIT_ADMISSION_WAIT;
+                let taken = self
+                    .admission_within(guard, until, None)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                if taken.is_none() {
+                    return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
+                }
+                taken
             }
         };
         // Held to the end: no instruction commits between the checks and the configuration in
@@ -350,9 +368,11 @@ impl HostShared {
             self.stop_apply_after_for_test(ApplyStep::Bound)?;
         }
         self.record_applied_config(facts, &checked.notes)?;
-        // Hot slice 4: what the closed session's self-check said is of the backends before.
+        // Hot slice 4: what the closed session's self-check said is of the backends before, and (fix
+        // round 1) no failure of the new ones starts a ladder until they opened once.
         if !backends_moved(plan.instance_id, &checked).is_empty() {
             self.invalidate_backend_selfcheck_facts(plan.instance_id)?;
+            self.await_first_backend_open(plan.instance_id)?;
         }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Configured)?;
@@ -492,8 +512,8 @@ impl HostShared {
     /// changed application or backend) the instance's guard (`admission`): the dry run's checks once
     /// more, the backends in effect, every configuration fact the apply records as the ledger takes it
     /// (`candidate_invalid`, the record's refusal its cause), the instance's quiet when a changed
-    /// member needs it, for backends that move a fence they do not remedy, and last, for a changed
-    /// application or backends that move, its session closed.
+    /// member needs it, for backends that move a fence they do not remedy, for a changed application
+    /// or backends that move its session closed, and last (hot slice 4 fix round 1) that none is open.
     fn check_changed_instance(
         &self,
         plan: &EditPlan,
@@ -539,7 +559,38 @@ impl HostShared {
         {
             return Ok(Err(refused));
         }
+        if self.session_left_open(plan, &checked)? {
+            return Ok(Err(not_quiet(&plan.alias).caused_by(Outcome::new(
+                ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
+            ))));
+        }
         Ok(Ok((checked, facts)))
+    }
+
+    /// Hot slice 4 fix round 1 (the coordinator's ruling: the last guard against a stop of the whole
+    /// Runtime): whether the instance still has a session though the change is about to give its
+    /// registration another application or other backends, which the kernel refuses while one is open,
+    /// after the records, as the Runtime's own failure. The close before leaves none, but whether there
+    /// is one to close is judged by the two configurations ([`backends_moved`]) and what is registered
+    /// anew by the registration itself, so it is asked here of the registration.
+    fn session_left_open(
+        &self,
+        plan: &EditPlan,
+        checked: &CheckedCandidate,
+    ) -> Result<bool, RequestFailure> {
+        let registers = plan.application_id.is_some()
+            || (changes_a_backend(&plan.candidate)
+                && match backends_named(&checked.over, plan.instance_id)? {
+                    Some(backends) => self.registers_other_backends(&plan.alias, &backends)?,
+                    None => false,
+                });
+        Ok(registers
+            && self
+                .execution()?
+                .has_session(plan.instance_id)
+                .map_err(|error| {
+                    RuntimeHostError::execution(HostLocation::ApplyInstanceChange, &error)
+                })?)
     }
 
     /// Module documentation ("A realtime takeover"): the refusal of a change of [`REALTIME_MEMBERS`]

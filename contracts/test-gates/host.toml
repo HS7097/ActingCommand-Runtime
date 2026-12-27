@@ -7266,6 +7266,16 @@ tests = [
 ]
 incident = ["#513 hot slice 4"]
 
+# Workflow #513 hot slice 4 fix round 1 (since 0.12.197; the coordinator's rulings of 12-28; contracts/runtime-interface.md, "A change of an entry"), on the same bench. (b8) A's stuck recovery on, its new capture backend does not open: A's resume and a self-check after it answer capture_backend_open_failed and start no recovery ladder, none is suppressed and nothing holds or waits for A, and a fence of A waits for a person with no ladder either; once a self-check passed and lifted the fence, the same failure starts one ladder, stage connection_preparation by preparation_backend. (b9) A's registration on other backends than the configuration names, its session open: a file that names the backends in effect, which closes no session, is refused instance_not_quiet caused by execution_endpoint_rebind_session_open, nothing recorded, the Runtime running; with the registration right it is applied. (h3) Two applications of one Android phone: a device step of B that holds the phone's admission guard past the change's wait refuses A's backends instance_not_quiet, nothing changed; one that ends while the change waits lets it through, asked once (the refusal waits out the real 2 s). Red without the fix round: b8 starts a ladder at the resume, b9 stops the Runtime, h3's second change is refused at its first try. No device, no clock read.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::backends::hot4_b8_a_failure_starts_a_ladder_only_once_the_new_backends_opened",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::backends::hot4_b9_a_session_still_open_refuses_the_change_before_anything_is_recorded",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::handset::hot4_h3_a_change_waits_a_moment_for_the_other_members_device_step",
+]
+incident = ["#513 hot slice 4"]
+
 # Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05; contracts/device-binding.md, "An iOS handset", "An ask that pressed nothing is asked again" and "The preparation"): on gate_479_ios_run's bound iOS handset with acib scripted behind the registry's own registration (its launcher's time moved by its pauses alone). A person's tap whose first acib tap answered no_time_left is asked again after 200 ms by the same command on the input's one reading and the second presses: the receipt completed, one read before the input and (fix round 1) one read again before the second ask, the same acib orientation (acib front until 0.12.196), and the ledger holds one input intent, one commit and no input failure (h1). The start's probe that built its tunnel with a service not answering is asked again after 200 ms and the preparation passes (h2).
 [[gate]]
 coverage = "Y"

@@ -5,14 +5,16 @@
 // emulator's entry changed in the file, on the bench of `gate_513_b1_1b::edit`. A is registered with the
 // backends its entry names, B with none; both are bound to an endpoint (A by discovery in (3)) and
 // prepared at the start, and A's pause keeps the session that opened. A touch backend a test names does
-// not open. A's stuck recovery is off (`backend_rows`), so no failed preparation starts a ladder. Nothing
-// reaches a device; the emulator's status is scripted.
+// not open. A's stuck recovery is off (`backend_rows`) but in (8), so no failed preparation starts a
+// ladder. Nothing reaches a device; the emulator's status is scripted.
 
 use super::super::super::emulator_controller::{
     FAKE_EMULATOR_PORT, FakeEmulatorController, running_state, stopped_state,
 };
 use super::*;
+use actingcommand_contract::RecoveryTriggerStage;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
+use actingcommand_device::DeviceResourceQuiescence;
 
 /// A's backends, the touch backend first, in the file in use and in the changed file.
 const OLD: [&str; 2] = ["maatouch", "adb"];
@@ -436,5 +438,168 @@ fn hot4_b7_backends_beside_a_member_only_a_restart_takes_take_the_restart() {
     );
     assert_eq!(registered_backends(&states[0]), OLD);
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+/// [`backend_rows`] with A's stuck recovery on.
+fn recovering_rows(backends: [&str; 2]) -> Rows {
+    backend_rows(backends)
+        .into_iter()
+        .map(|(member, value)| match member {
+            STUCK_RECOVERY => (member, FactScalar::Boolean(true)),
+            _ => (member, value),
+        })
+        .collect()
+}
+
+/// Whether A's capture backend, whichever it is, does not open from now on: it closed what it acquired
+/// and says no more, the failure of a preparation that starts a ladder.
+fn capture_fails(state: &FakeState, fails: bool) {
+    *state.capture_open_error.lock().expect("capture open error") = fails.then(|| {
+        DeviceError::fatal("fixture capture backend does not open")
+            .with_resource_summary(DeviceResourceQuiescence::Confirmed, 1)
+    });
+}
+
+/// A self-check of A a person asked for: the code of what failed.
+fn self_checked(host: &RuntimeHost) -> Option<String> {
+    let (receipt, outcome, _) = ask(
+        host,
+        RuntimeOperation::SelfCheckInstance {
+            instance_alias: A.to_owned(),
+        },
+    );
+    match receipt.result() {
+        Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) => {
+            selfcheck.failure_code.clone()
+        }
+        _ => panic!("a self-check: {receipt:?} {outcome:?}"),
+    }
+}
+
+/// What started each ladder of the host: the stage and the trigger item.
+fn ladders(host: &RuntimeHost) -> Vec<(RecoveryTriggerStage, Option<String>)> {
+    phases(&all_events(host))
+        .into_iter()
+        .filter_map(|(_, phase)| match phase {
+            RuntimeLifecyclePhase::RecoveryLadderStarted { trigger, .. } => {
+                Some((trigger.stage, trigger.rule.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// (8) Fix round 1: A's stuck recovery is on and its new capture backend does not open. The preparations
+// that fail before one passed, that of A's resume and a person's self-check, answer
+// `capture_backend_open_failed` and start no ladder, none is suppressed and nothing holds or waits for A;
+// a fence of A then waits for a person at once and starts none either. Once a self-check passed (and
+// lifted the fence), the same failure starts the ladder it starts of any instance. Goes red when a
+// backend that was changed for one that does not open has the application restarted for it, and when no
+// failure of A starts a ladder any more.
+#[test]
+fn hot4_b8_a_failure_starts_a_ladder_only_once_the_new_backends_opened() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on(
+        provider(ids, &states, false).with_device_endpoints(),
+        ids[0],
+        file_settings(config(&root), root.path(), ids, false)
+            .with_config_manifest(manifest_with(ids, recovering_rows(OLD))),
+    );
+    let host = &bench.host;
+    let failure = DeviceSelfCheckFailure::CaptureBackendOpenFailed.as_str();
+    pause_released(host, A, 5670);
+    let edit = Edit {
+        rows: |_| recovering_rows(NEW),
+        ..backends_changed()
+    };
+    assert_applied(&bench, &root, ids, &edit);
+
+    let assert_no_ladder = |label: &str| {
+        assert_eq!(claims_of_a(host), (None, Vec::new()), "{label}");
+        assert!(ladders(host).is_empty(), "{label}: {:?}", ladders(host));
+        assert!(suppressions(host).is_empty(), "{label}");
+    };
+    capture_fails(&states[0], true);
+    let check = resumed_check(host, 5671);
+    assert_eq!(check.failure_code.as_deref(), Some(failure), "{check:?}");
+    assert_no_ladder("the resume's reconnect");
+    assert_eq!(available(&summary(host), A), Some(false));
+    assert_eq!(self_checked(host).as_deref(), Some(failure));
+    assert_no_ladder("a self-check after it");
+    host.fence_instance_for_test(A).expect("A is fenced");
+    wait_until("A's fence waits for a person", || {
+        status_fence(host, A).is_some_and(|fence| fence.awaiting_person)
+    });
+    assert_no_ladder("the fence");
+
+    capture_fails(&states[0], false);
+    assert_eq!(self_checked(host), None);
+    assert!(status_fence(host, A).is_none(), "the fence is lifted");
+    assert_eq!(available(&summary(host), A), Some(true));
+    capture_fails(&states[0], true);
+    assert_eq!(self_checked(host).as_deref(), Some(failure));
+    wait_until("the ladder of a failure after one that passed", || {
+        !ladders(host).is_empty()
+    });
+    assert_eq!(
+        ladders(host),
+        [(
+            RecoveryTriggerStage::ConnectionPreparation,
+            Some("preparation_backend".to_owned())
+        )]
+    );
+    assert_eq!(registered_backends(&states[0]), NEW);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host during the climb");
+}
+
+// (9) Fix round 1: A's registration was left on other backends than the configuration names (as after a
+// switch that could not go back), its session open. A file that names the backends in effect already
+// moves nothing, so no session is closed for it, but the registration would take them: the change is
+// refused `instance_not_quiet` caused by the kernel's `execution_endpoint_rebind_session_open`, nothing
+// recorded or changed, and the Runtime runs on. With the registration as the configuration says, the same
+// file is applied. Goes red when that refusal is met only after the change was recorded, which stops
+// the Runtime.
+#[test]
+fn hot4_b9_a_session_still_open_refuses_the_change_before_anything_is_recorded() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_backends(&root, ids, &states);
+    let host = &bench.host;
+    instruct_touch(host, ids, INSTRUCTED);
+    pause_released(host, A, 5680);
+    let before = sessions(&states);
+    let [_, captures, closes] = before[0];
+    assert_eq!(captures, closes + 1, "A's session is open");
+    let same = one_changed(&[TOUCH_BACKEND], |_| backend_rows([INSTRUCTED, OLD[1]]));
+
+    register_backends(&states[0], OLD);
+    let refused = assert_refused(
+        &bench,
+        ChangedFile::of(&root, ids, &same),
+        InstanceChangeProblem::InstanceNotQuiet,
+        "a session open over another registration",
+    );
+    let causes = refused
+        .causes()
+        .iter()
+        .map(|link| link.outcome().code().as_str().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        causes,
+        ["execution_endpoint_rebind_session_open"],
+        "{refused:?}"
+    );
+    assert_eq!(registered_backends(&states[0]), OLD);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+
+    register_backends(&states[0], [INSTRUCTED, OLD[1]]);
+    assert_applied(&bench, &root, ids, &same);
+    assert_eq!(sessions(&states), before, "no session moved");
+    assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }

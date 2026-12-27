@@ -623,15 +623,7 @@ impl HostShared {
         instance_alias: &str,
         backends: &SwitchBackends,
     ) -> RuntimeHostResult<()> {
-        let resolved = self.execution()?.resolve(instance_alias).map_err(|error| {
-            RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
-        })?;
-        let Some(configuration) = resolved.configuration() else {
-            return Ok(());
-        };
-        if configuration.input_backend == backends.touch.as_str()
-            && configuration.capture_backend == backends.capture.as_str()
-        {
+        if !self.registers_other_backends(instance_alias, backends)? {
             return Ok(());
         }
         self.execution()?
@@ -641,6 +633,23 @@ impl HostShared {
                 RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
                     .into_fatal()
             })
+    }
+
+    /// Whether the registration of `instance_alias` names other backends than `backends`: what
+    /// [`Self::apply_restored_backends_of`] would switch, and (Workflow #513 hot slice 4 fix round 1)
+    /// what a changed entry asks before it records anything (`instance_edit.rs`).
+    pub(super) fn registers_other_backends(
+        &self,
+        instance_alias: &str,
+        backends: &SwitchBackends,
+    ) -> RuntimeHostResult<bool> {
+        let resolved = self.execution()?.resolve(instance_alias).map_err(|error| {
+            RuntimeHostError::execution(HostLocation::ApplyRestoredBackends, &error)
+        })?;
+        Ok(resolved.configuration().is_some_and(|configuration| {
+            configuration.input_backend != backends.touch.as_str()
+                || configuration.capture_backend != backends.capture.as_str()
+        }))
     }
 }
 

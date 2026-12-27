@@ -727,3 +727,51 @@ fn hot4_h2_a_handsets_backend_that_does_not_open_is_said_at_the_resume_and_chang
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }
+
+// (10) Hot slice 4 fix round 1: a device step of B, such as a capture, holds the phone's admission guard
+// as A's backends are changed. One that goes on for longer than the change waits refuses it
+// `instance_not_quiet`, nothing changed; one that ends meanwhile, as a capture does, lets it through,
+// asked once. Goes red when the change gives up at its first try, and when it waits without an end.
+#[test]
+fn hot4_h3_a_change_waits_a_moment_for_the_other_members_device_step() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = phone_states();
+    let bench = start_phone_backends(&root, ids, &states);
+    let host = &bench.host;
+    pause_released(host, A, 5560);
+    let phone = host
+        .instance_admission_for_test(B)
+        .expect("the phone's admission guard");
+    let (begun, holds) = mpsc::channel();
+    let (end, ended) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let _step = phone.lock().expect("the phone's admission guard");
+            begun.send(()).expect("the test waits for the step");
+            let _ = ended.recv_timeout(GATE_WAIT);
+        });
+        holds
+            .recv_timeout(GATE_WAIT)
+            .expect("B's step holds the phone");
+        let edit = phone_backends_changed();
+        bench
+            .reader
+            .answer_with(phone_change(&root, ids, edit, edit.members));
+        assert_answer_refused(
+            &bench,
+            InstanceChangeProblem::InstanceNotQuiet,
+            "a step that does not end",
+        );
+        assert_eq!(registered_backends(&states[0]), PHONE_OLD);
+
+        host.run_when_pause_request_meets_a_taken_guard_for_test(Box::new(move || {
+            end.send(()).expect("B's step ends");
+        }))
+        .expect("the hook of a guard found taken");
+        assert_phone_applied(&bench, &root, ids, &edit);
+    });
+    assert_eq!(registered_backends(&states[0]), PHONE_NEW);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}

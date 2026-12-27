@@ -1363,8 +1363,9 @@ backend). Its link and its device state are not touched, nor its session but by 
 the quiet is that instance's own: what another member of its device runs or waits for neither refuses
 the change nor ends for it.
 
-A changed `application_id` takes the instance's admission guard, without waiting
-(`instance_not_quiet`), and closes the session the instance still holds, on a dedicated close lease,
+A changed `application_id` takes the instance's admission guard, which is its device's, waiting 2 s
+at most for a device step under way, another member's too (`instance_not_quiet` when it is not free by
+then), and closes the session the instance still holds, on a dedicated close lease,
 as a pause's hand-back does: the one step of a change that reaches a device, after every other
 refusal and before any record; an entry the pause holds back is not ahead of that lease. A lease
 refused (nothing closed, no fence), and a close that leaves its resources unconfirmed (recorded, the
@@ -1384,9 +1385,16 @@ application's way: the admission guard, the session closed, then the registratio
 effect over the file; nothing is opened, so the emulator may be stopped. **Its price**: whether the new
 backends open is known only at the instance's next preparation, the reconnect of its pause's end or,
 with the emulator stopped then, that of its next start, and the file is in place by then. A preparation
-that fails is as any (the instance unavailable with its code, `capture_backend_open_failed` for one, the
-resume's `selfcheck` saying so; the recovery its failure starts): the pause stays lifted and nothing puts
-the old backend back; changing the file back, the same way, does. Until a preparation passes nothing
+that fails leaves the instance unavailable with its code (`capture_backend_open_failed` for one), the
+resume's `selfcheck` saying so: the pause stays lifted and nothing puts
+the old backend back; changing the file back, the same way, does, to the values that file names (an
+instruction the change superseded is not back with it). Until a preparation of the instance passed, none
+that fails starts a recovery ladder, as a switch's candidate that fails starts none, and a resource fence
+of it waits for a person with its rechecks: restarting an application mends no backend, and on a phone it
+would stop the application in front, which may be another member's. Once one passed, a later failure
+starts the recovery it always does; a ladder already waiting behind the pause keeps its place, and a
+Runtime started again on the file prepares the instance as any start does, its ladder with it. Until a
+preparation passes nothing
 says the instance is checked: the self-check facts of the backends before are dropped. (A
 `ConfigureSettings` of the two keys opens and checks the new ones first and needs the emulator running,
 [runtime-config.md](runtime-config.md), "Switching an instance's backends".) An instruction in effect on
@@ -1394,10 +1402,15 @@ a changed key follows the rule of every restore: the file changing the value it 
 it (`config_override_superseded`) and the file's is in effect; an instruction on the backend the file
 leaves as it was stays, unless the two then break the backends' pairing, which drops both. A backend
 that ends the same closes nothing. A fence other backends do not remedy (there, "A fence a switch
-remedies") refuses the change `instance_not_quiet` caused by `instance_resources_fenced`. On a device of
+remedies") refuses the change `instance_not_quiet` caused by `instance_resources_fenced`. When it came of
+the backends in use, which cannot pass the self-check that would end it, no change of them goes through
+while the Runtime runs, the change back neither: stop the Runtime, put the file in place, start it again
+(a fence ends with the process). On a device of
 several this member's session and registration alone are touched: with a session of it still open,
 another member that holds the device or waits for it first refuses the change `instance_not_quiet`, as
-does a device step of another member in that very moment; nothing is waited for.
+does a device step of another member that goes on past those 2 s. The last question before anything is
+recorded is whether a session of the instance is still open, which the registration would be changed
+under: `instance_not_quiet` caused by `execution_endpoint_rebind_session_open`.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

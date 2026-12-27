@@ -495,6 +495,9 @@ type TaskTriggerMatch<'a> = (InstanceStuckRecovery, &'a TriggerItem, RecoveryTri
 pub(super) struct RecoveryLadderWindow {
     until_unix_ms: u64,
     pub(super) preparation: Option<TerminalEvent>,
+    /// Workflow #513 hot slice 4 fix round 1: a changed file gave the instance other backends, and no
+    /// preparation passed since ([`HostShared::await_first_backend_open`]).
+    backends_unproven: bool,
 }
 
 /// Workflow #369 H-1 (review M-1): what only a run that may start a ladder notes on its run's
@@ -1212,13 +1215,19 @@ impl HostShared {
             ),
         )?;
         let event = terminal(&event);
-        lock(
-            &self.recovery_ladders,
-            HostLocation::RecordPreparationAttempt,
-        )?
-        .entry(instance_id)
-        .or_default()
-        .preparation = Some(event);
+        let backends_unproven = {
+            let mut windows = lock(
+                &self.recovery_ladders,
+                HostLocation::RecordPreparationAttempt,
+            )?;
+            let window = windows.entry(instance_id).or_default();
+            window.preparation = Some(event);
+            // Workflow #513 hot slice 4 fix round 1: the backends a changed file gave it opened.
+            if check.failure_code.is_none() && check.capture.ok && check.touch.ok {
+                window.backends_unproven = false;
+            }
+            window.backends_unproven
+        };
         // Workflow #369-3 (coordinator ruling P1): the direct-run exemption covers task runs
         // only, which make no preparation of their own. A failed daemon-start or connection
         // preparation (emulator start or restart, resume, self-check) still starts a ladder, as
@@ -1232,7 +1241,11 @@ impl HostShared {
             shutdown: self.fatal.is_shutdown_requested(),
             ..LadderFacts::PASSING
         });
-        if !recoverable || gated.is_some() {
+        // Workflow #513 hot slice 4 fix round 1 (the coordinator's ruling): as a switch's candidate
+        // that fails (`PreparationPurpose::Switch`): backends a file changed that never opened are not
+        // mended by restarting the application, and a phone's ladder would stop the one in front, which
+        // may be another member's. The instance is unavailable with its code all the same.
+        if !recoverable || backends_unproven || gated.is_some() {
             return Ok((event, None));
         }
         let config = self.ladder_config()?;
@@ -1320,6 +1333,35 @@ impl HostShared {
             skip_emulator: false,
         };
         Ok((event, self.admit_recovery_ladder(pending)?))
+    }
+
+    /// Workflow #513 hot slice 4 fix round 1 (`contracts/runtime-interface.md`, "A change of an entry"):
+    /// `instance_id` took other backends from a changed file: until one of its preparations passes, none
+    /// that fails starts a ladder ([`Self::record_preparation_finished`]), nor does a fence of it
+    /// (`hand_resource_fences_to_ladders`). Memory only: a start prepares every instance as ever.
+    pub(super) fn await_first_backend_open(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        lock(&self.recovery_ladders, HostLocation::ApplyInstanceChange)?
+            .entry(instance_id)
+            .or_default()
+            .backends_unproven = true;
+        Ok(())
+    }
+
+    /// Whether `instance_id` awaits the first preparation that passes on backends a changed file gave it
+    /// ([`Self::await_first_backend_open`]).
+    pub(super) fn awaits_first_backend_open(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        Ok(lock(
+            &self.recovery_ladders,
+            HostLocation::HandResourceFencesToLadders,
+        )?
+        .get(&instance_id)
+        .is_some_and(|window| window.backends_unproven))
     }
 
     /// Workflow #403: the ladder of a fenced instance (trigger stage `resource_fence`, naming
