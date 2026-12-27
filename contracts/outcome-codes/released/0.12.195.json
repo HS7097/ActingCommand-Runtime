@@ -1,0 +1,9 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.195",
+  "codes": {
+    "instance_idle_stop_withheld": {"category": "warning", "ladder_class": "none", "review": "settled", "status": "active", "values": {"alias": {"type": "name", "required": true}, "idle_action": {"type": "name", "required": true}, "idle_wake_cause": {"type": "vocab:idle_wake_cause", "required": true}, "at_unix_ms": {"type": "unix_ms", "required": true}, "next_eligible_unix_ms": {"type": "unix_ms", "required": false}, "relief_cause": {"type": "vocab:relief_cause", "required": false}, "task_id": {"type": "name", "required": false}, "operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "state_database_corrupt": {"category": "error", "ladder_class": "none", "review": "settled", "status": "active", "values": {"count": {"type": "integer", "required": false}, "operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}}
+  },
+  "locations": {}
+}
