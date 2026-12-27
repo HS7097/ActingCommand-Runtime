@@ -1205,12 +1205,19 @@ link change, restore or timer. The values are starting points the real-device ch
   waits for the next link change or a person's self-check.
 - Since 0.12.198 every application of one phone comes back with it, each by its own preparation, one
   after the other on the phone's queue; one whose self-check fails is unavailable alone. The first
-  list finds a handset prepared only when this start prepared it: one the start passed over (a
-  `released` pause of its own) is prepared after `settle_ms` as one that came back, still paused,
-  whatever a self-check kept by a clean restart says (until 0.12.197 it was taken for prepared, and
-  stayed unavailable until a person's self-check or resume). While the phone is held for another
-  member's unconfirmed close ([device-group.md](device-group.md), "A failure stays where it
-  belongs") a member's preparation stays due and spends no wait of `restore_retry_ms`.
+  list finds a handset prepared only when this Runtime prepared it, whatever a self-check kept by a
+  clean restart says. While the phone is held for another member's unconfirmed close
+  ([device-group.md](device-group.md), "A failure stays where it belongs") a member's preparation
+  stays owed and spends no wait of `restore_retry_ms`; it is told once, by a
+  `device_held_for_member_close` record of that member with the other one as its `alias`.
+- Since 0.12.198 a handset an instance pause holds, in any stage, is left alone
+  ([scheduling-pause.md](scheduling-pause.md), "Restore at start"): the first list, a link that
+  comes back and a late first list queue no preparation of it and open nothing (until 0.12.197 they
+  prepared one without a passed self-check). It stays withheld until its self-check, and the
+  phone's other applications come back without it. The end of the pause prepares it: the reconnect
+  of its resume or of its deadline, after which nothing is owed, or, when the pause ended without
+  one or that reconnect failed, the link's own preparation at once. The global pause is no such
+  pause: under it a handset is prepared as ever.
 - Since 0.12.198 a handset's availability names a link state (`device_link:<state>`) only while its
   link is in it. At a start, back at `device`, and once a person's self-check started the watch
   again, the handset is withheld by the self-check gate instead (`backend_selfcheck:unchecked`,

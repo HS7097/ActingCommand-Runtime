@@ -337,10 +337,12 @@ It reads the instance's active record of scope `instance { instance_id:
   again only when the link is `device` again and the restore preparation (or a
   person's self-check) records passing opens; that restores the seed as a
   `backend_selfcheck:` withdrawal is restored. Since 0.12.198 the record names no
-  state the link left: such a withdrawal (and one under a device-state hold that
-  lifted) gives way to `backend_selfcheck:unchecked` when the link is back at
-  `device`, and at a start, which finds the last Runtime's; a passed self-check
-  still stored from before is dropped at that return, so it restores nothing.
+  state the link left: such a withdrawal gives way to
+  `backend_selfcheck:unchecked` when the link is back at `device`, and at a
+  start, which finds the last Runtime's (one under a device-state hold too,
+  which also gives way when its last hold lifts and no self-check passes); a
+  passed self-check still stored from before is dropped at that return, so it
+  restores nothing.
 - Workflow #398 RD-5b (model-398 v1.1 §7.3-§7.6): a bound handset under a
   device-state hold is unavailable whatever its self-check says, with
   `source_detector` `runtime.device-state` and `source_snapshot_id`

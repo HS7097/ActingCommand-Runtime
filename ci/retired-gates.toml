@@ -4901,3 +4901,10 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b
 ruling = "The coordinator's ruling of 12-27 on Workflow #513 hot slice 4 (a changed touch or capture backend is applied without a restart; contracts/runtime-interface.md, \"A change of an entry\")"
 reason = "Renamed: a handset's two backends no longer take the restart; its application, its device and its Android user still do, a backend beside them not named."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_and_device_take_the_restart, in the same apps.toml row; the two backends taken are in hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so of that row."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_prepared_by_its_links_restore_as_after_a_restart"
+ruling = "The coordinator's ruling of 12-28 on a handset an instance pause holds (contracts/scheduling-pause.md, \"Restore at start\"), in place of ruling 48 of 12-05 on Workflow #513 B1-H1"
+reason = "Renamed: the behaviour is turned round. A handset its first-start pause holds is no longer prepared by its link's restore; a person or an agent may have the phone in hand, and a restored instance pause leaves the device untouched."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_left_alone_until_its_resume_as_after_a_restart, in the same host.toml row."

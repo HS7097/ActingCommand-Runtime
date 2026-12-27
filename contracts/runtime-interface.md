@@ -1219,7 +1219,7 @@ the monitor alias, the worker, the recognition binding and the process images. I
 (a person's resume reconnects it), and no other instance is paused or touched. Workflow #513 B1-H1:
 the Android handset then joins the device-link watch as a start's handsets do, with the
 configuration's gate let go and before `command.validated`, held as a start holds its handsets (its
-link's restore prepares it as theirs does): the first handset opens the watch; with a watch
+link's restore leaves it alone until its resume, since 0.12.198): the first handset opens the watch; with a watch
 running, a watch that lists the handset is started first and the running one stopped once it runs,
 and one that cannot start (or that the provider does not open) leaves the running watch and only
 that handset `unwatched` (`device_watch_failed` naming it by `device_label`) until a person's

@@ -39,19 +39,24 @@
 // - ag1_h8: a start whose first list has the phone at `device`: both available, nothing more prepared
 //   and no wait recorded.
 // - ag1_h9: the last Runtime left both `unwatched` and B paused, so the next start passes B over: B's
-//   availability names the self-check, not that state, and once the phone is listed B alone is prepared
-//   and restored, whatever its stored self-check says.
+//   availability names the self-check, not that state, and the phone's list opens nothing of B's; B's
+//   resume prepares it once, and it is back.
 // - ag1_h10: B's self-check fails, at the start and at its restore: B alone is unavailable, for its
 //   self-check, and comes back by the restore's next try.
 // - ag1_h11: the phone gone and back: both wait, both are withheld until they are prepared, both are
-//   restored.
+//   restored; under the global pause alike.
 // - ag1_h12: the first list late: both `unwatched`, then restored with nobody asked.
 // - ag1_h13: a person's self-check of A after the watch failed: A is available by it, B no longer under
 //   `unwatched`, and the new watch's list brings both back.
 // - ag1_h14: the phone back while it is held for an unconfirmed close of A's: B's restore waits for
-//   the hold's end, refused nothing and spending no try.
+//   the hold's end, told once, refused nothing and spending no try.
+// - ag1_h15: B paused and A not, the phone gone and back or its first list late: A alone is prepared
+//   and back, nothing of B's is opened until its resume.
+// - ag1_h16: a pause that ends with no reconnect of its own: the link's restore prepares B.
+// - ag1_h17: the last Runtime left both under a thermal hold and B paused: B's availability names no
+//   hold that does not stand.
 
-use super::gate_369_s6c::{instance_scope, pause, send};
+use super::gate_369_s6c::{instance_scope, pause, resume, send};
 use super::gate_398_rd1b::{bound, last_availability, resolved_handset};
 use super::gate_398_rd2::{fact, instance_facts};
 use super::instance_workers::phases;
@@ -60,6 +65,7 @@ use crate::codes::{DeviceHold, DeviceStateHostCode, HostCode};
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
     DeviceLinkState, InstanceStuckRecovery, RuntimeConfigManifest, RuntimeLifecyclePhase,
+    SchedulingPauseScope,
 };
 use actingcommand_device::codes::DeviceStateCode;
 use actingcommand_device::{DeviceResourceQuiescence, DeviceStateRead, handset_label};
@@ -333,6 +339,55 @@ impl Group {
             .is_some()
     }
 
+    /// How often `alias`'s input and capture backends were asked to open.
+    fn opens(&self, alias: &str) -> usize {
+        let state = &self.states[alias];
+        state.open_count.load(Ordering::Acquire) + state.capture_open_count.load(Ordering::Acquire)
+    }
+
+    /// An instance pause of `alias`, released before it answers.
+    fn pause(&self, alias: &str) {
+        let paused = pause(&self.host, instance_scope(alias), 4373);
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    }
+
+    /// `alias`'s pause resumed; the resume answers once its reconnect ended.
+    fn resume(&self, alias: &str) {
+        let resumed = resume(&self.host, instance_scope(alias), 4375);
+        assert_eq!(
+            resumed.state(),
+            RuntimeReceiptState::Completed,
+            "{resumed:?}"
+        );
+    }
+
+    /// Waits until a tick found that `alias`'s pause keeps its restore's preparation back.
+    fn wait_kept_by_its_pause(&self, alias: &str) {
+        wait_until(GATE_WAIT, || {
+            self.host
+                .device_link_waits_out_a_pause_for_test(self.ids[alias])
+                .expect("the link's machine")
+        });
+    }
+
+    /// The records of `device_held_for_member_close` after `mark`: the instance each is of, and the
+    /// member it names.
+    fn told_held(&self, mark: usize) -> Vec<(Option<InstanceId>, Option<String>)> {
+        self.events()[mark..]
+            .iter()
+            .filter_map(|event| {
+                let outcome = event.payload().outcome()?;
+                let held = outcome.code().as_str() == HostCode::DeviceHeldForMemberClose.as_str();
+                held.then(|| {
+                    (
+                        event.links().instance_id().copied(),
+                        outcome_str(outcome, "alias").map(str::to_owned),
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// Both members' link is `device`, and `device.connected` true.
     #[track_caller]
     fn assert_both_linked(&self) {
@@ -580,6 +635,14 @@ fn assert_both_held(group: &Group, source: &str) {
     for (alias, availability) in [A, B].into_iter().zip(group.availability()) {
         assert_eq!(availability, (false, source.to_owned()), "{alias}");
     }
+}
+
+/// A available, and B withheld until its self-check.
+#[track_caller]
+fn assert_b_alone_unchecked(group: &Group) {
+    let [a, b] = group.availability();
+    assert!(a.0, "{A}: {}", a.1);
+    assert_eq!(b, (false, UNCHECKED.to_owned()), "{B}");
 }
 
 /// Both members available.
@@ -882,42 +945,49 @@ fn ag1_h8_a_start_that_finds_the_phone_listed_has_both_members_available() {
 /// availability was withdrawn under `unwatched`, and B was paused. The next start prepares A and passes
 /// B over; B keeps the passed self-check of the last Runtime, and its availability names the self-check
 /// it still needs, not a link state of the last Runtime's. The first list has the phone at `device`: A
-/// is not prepared again, B is prepared after the settle wait and restored, and both are available,
-/// with no wait recorded.
+/// is not prepared again, and nothing of B's is opened however long its pause stands; the self-check of
+/// the last Runtime is dropped, so it gives nothing back. B's resume prepares it, once, and it is back:
+/// the link's restore has nothing left to do, and no wait was recorded.
 #[test]
-fn ag1_h9_a_member_the_start_passed_over_comes_back_once_the_phone_is_listed() {
+fn ag1_h9_a_member_the_start_passed_over_is_left_alone_and_comes_back_at_its_resume() {
     let group = linked();
     group.list(DeviceLinkState::Device);
     group.lose_the_watch();
-    let paused = pause(&group.host, instance_scope(B), 4373);
-    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    group.pause(B);
     let mark = group.mark();
     let group = group.restart();
-    assert_eq!(
+    let stored = || {
         fact(
             &instance_facts(&group.host, group.ids[B]),
-            "backend.selfcheck.capture.status"
-        ),
+            "backend.selfcheck.capture.status",
+        )
+    };
+    assert_eq!(
+        stored(),
         Some(ContractFactValue::String("passed".to_owned())),
         "a clean restart keeps it"
     );
-    let withheld = (false, UNCHECKED.to_owned());
-    let [a, b] = group.availability();
-    assert!(a.0, "A's start prepared it: {a:?}");
-    assert_eq!(b, withheld);
-    assert_eq!(group.preparations(mark, A), [true]);
-    assert!(group.preparations(mark, B).is_empty(), "passed over");
+    assert_b_alone_unchecked(&group);
+    assert_eq!(group.preparations(mark, A), [true], "its start's");
 
+    let opens = group.opens(B);
     group.list(DeviceLinkState::Device);
-    let [a, b] = group.availability();
-    assert!(a.0, "{a:?}");
-    assert_eq!(b, withheld, "not before its preparation");
     group.wait_ms(SETTLE_MS);
+    group.wait_kept_by_its_pause(B);
+    group.wait_ms(RETRY_MS);
+    assert_b_alone_unchecked(&group);
+    assert_eq!(stored(), None);
+    assert!(group.preparations(mark, B).is_empty());
+    assert_eq!(group.opens(B), opens, "nothing of B's was opened");
+
+    group.resume(B);
     group.wait_restored(mark, &[handset_label(B)]);
     assert_both_available(&group);
     group.assert_both_linked();
+    group.wait_ms(SETTLE_MS);
+    group.wait_ms(RETRY_MS);
     assert_eq!(group.preparations(mark, A), [true], "its start's alone");
-    assert_eq!(group.preparations(mark, B), [true], "its restore's");
+    assert_eq!(group.preparations(mark, B), [true], "its resume's alone");
     assert!(
         group
             .link_labels(mark, HostCode::DeviceLinkWaiting)
@@ -981,33 +1051,40 @@ fn ag1_h10_a_member_whose_self_check_fails_is_the_only_one_unavailable_and_for_t
 
 /// Since 0.12.198: the phone gone and back. Both members wait under the state it left for; back at
 /// `device` neither is under that state any more, and both are withheld until their own preparation,
-/// one after the other on the phone's one queue, passes: both restored, each prepared once.
+/// one after the other on the phone's one queue, passes: both restored, each prepared once. The global
+/// pause, which is no member's own, changes nothing of it.
 #[test]
 fn ag1_h11_a_phone_that_leaves_and_comes_back_brings_both_members_back() {
-    let group = linked();
-    group.list(DeviceLinkState::Device);
-    let mark = group.mark();
-    group.list(DeviceLinkState::Absent);
-    assert_both_held(&group, "device_link:absent");
-    assert_eq!(
-        group.link_labels(mark, HostCode::DeviceLinkWaiting),
-        both_labels()
-    );
-    group.list(DeviceLinkState::Device);
-    assert_both_held(&group, UNCHECKED);
-    group.wait_ms(SETTLE_MS);
-    group.wait_restored(mark, &both_labels());
-    assert_both_available(&group);
-    group.assert_both_linked();
-    for alias in [A, B] {
-        assert_eq!(group.preparations(mark, alias), [true], "{alias}");
+    for paused_globally in [false, true] {
+        let group = linked();
+        group.list(DeviceLinkState::Device);
+        if paused_globally {
+            let paused = pause(&group.host, SchedulingPauseScope::Global, 4376);
+            assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+        }
+        let mark = group.mark();
+        group.list(DeviceLinkState::Absent);
+        assert_both_held(&group, "device_link:absent");
+        assert_eq!(
+            group.link_labels(mark, HostCode::DeviceLinkWaiting),
+            both_labels()
+        );
+        group.list(DeviceLinkState::Device);
+        assert_both_held(&group, UNCHECKED);
+        group.wait_ms(SETTLE_MS);
+        group.wait_restored(mark, &both_labels());
+        assert_both_available(&group);
+        group.assert_both_linked();
+        for alias in [A, B] {
+            assert_eq!(group.preparations(mark, alias), [true], "{alias}");
+        }
+        assert_eq!(
+            group.link_labels(mark, HostCode::DeviceLinkWaiting),
+            both_labels(),
+            "no other wait"
+        );
+        group.close();
     }
-    assert_eq!(
-        group.link_labels(mark, HostCode::DeviceLinkWaiting),
-        both_labels(),
-        "no other wait"
-    );
-    group.close();
 }
 
 /// Since 0.12.198: the watch's first list comes after its time. Both members are `unwatched`; the list
@@ -1086,8 +1163,9 @@ fn ag1_h13_a_persons_self_check_of_one_member_brings_both_back() {
 
 /// Since 0.12.198 (Workflow #437 G1; contracts/device-group.md, "A failure stays where it belongs"):
 /// the phone comes back while it is held for an unconfirmed close of A's, and A's own preparation does
-/// not pass yet. B's restore stays due and asks for nothing: no claim of B's is refused and no try is
-/// spent. A's next try passes and lifts A's fence, and B is then prepared and restored too.
+/// not pass yet. B's restore stays owed and asks for nothing, however many ticks look at it: one record
+/// of B's names A, no claim of B's is refused and no try is spent. A's next try passes and lifts A's
+/// fence, and B is then prepared and restored too, without another wait.
 #[test]
 fn ag1_h14_a_member_waits_for_the_other_ones_hold_of_the_phone_and_comes_back_after_it() {
     let group = linked();
@@ -1101,33 +1179,124 @@ fn ag1_h14_a_member_waits_for_the_other_ones_hold_of_the_phone_and_comes_back_af
         .expect("fence A for an unconfirmed close");
     group.list(DeviceLinkState::Device);
     group.wait_ms(SETTLE_MS);
+    let told = [(Some(group.ids[B]), Some(A.to_owned()))];
     wait_until(GATE_WAIT, || {
-        group.waits_for_a_try(A) && group.waits_for_a_try(B)
+        group.waits_for_a_try(A) && !group.told_held(mark).is_empty()
     });
+    group.wait_ms(1);
+    group.wait_ms(1);
+    assert_eq!(group.told_held(mark), told, "told once");
     assert_eq!(group.preparations(mark, A), [false]);
     assert!(group.preparations(mark, B).is_empty(), "held");
 
     group.capture_opens(A, true);
     group.wait_ms(RETRY_MS);
-    // B may ask before or after A's fence is lifted; asked before, it asks again after its wait.
-    wait_until(GATE_WAIT, || {
-        group
-            .link_labels(mark, HostCode::DeviceLinkRestored)
-            .contains(&handset_label(A))
-    });
-    group.wait_ms(SETTLE_MS);
     group.wait_restored(mark, &both_labels());
     assert_both_available(&group);
     assert_eq!(group.preparations(mark, B), [true], "its first try");
-    assert!(
-        !group.events()[mark..].iter().any(|event| {
-            event.payload().outcome().is_some_and(|outcome| {
-                outcome.code().as_str() == HostCode::DeviceHeldForMemberClose.as_str()
-            })
-        }),
-        "no claim of B's was refused"
+    assert_eq!(
+        group.told_held(mark),
+        told,
+        "no other, and no claim refused"
     );
     // The host keeps an unconfirmed close's owner at its own close (`gate_437_g1`), not this row's.
     assert!(group.host.fatal_error().expect("runtime health").is_none());
     let _closed = group.host.close();
+}
+
+/// Since 0.12.198 (contracts/scheduling-pause.md, "Restore at start"): B is paused, a person or an agent
+/// at the phone, and A is not. The phone goes and comes back, or its watch's first list comes late: A
+/// alone is prepared and restored, not kept waiting by B, and nothing of B's is opened, which stays
+/// withheld until its self-check. B's resume prepares it once, and it is back too.
+#[test]
+fn ag1_h15_the_member_that_is_not_paused_comes_back_alone_and_the_paused_one_is_not_touched() {
+    const WITHIN_MS: u64 = 12_000;
+    for late in [false, true] {
+        let watches = Arc::new(FakeLinkWatches::default());
+        if late {
+            *watches.first_list_within.lock().expect("fake first list") =
+                Some(Duration::from_millis(WITHIN_MS));
+        }
+        let group = Phone::new().linked(watches);
+        group.pause(B);
+        if late {
+            group.wait_ms(WITHIN_MS);
+        } else {
+            group.list(DeviceLinkState::Device);
+            group.list(DeviceLinkState::Absent);
+        }
+        wait_until(GATE_WAIT, || {
+            waiting_labels(&group.events()) == both_labels()
+        });
+        let mark = group.mark();
+        let opens = group.opens(B);
+        group.list(DeviceLinkState::Device);
+        group.wait_ms(SETTLE_MS);
+        group.wait_restored(mark, &[handset_label(A)]);
+        group.wait_kept_by_its_pause(B);
+        assert_b_alone_unchecked(&group);
+        assert_eq!(group.preparations(mark, A), [true], "late {late}");
+        assert!(group.preparations(mark, B).is_empty(), "late {late}");
+        assert_eq!(group.opens(B), opens, "late {late}: nothing of B's");
+
+        group.resume(B);
+        group.wait_restored(mark, &both_labels());
+        assert_both_available(&group);
+        group.assert_both_linked();
+        assert_eq!(group.preparations(mark, A), [true], "late {late}");
+        assert_eq!(group.preparations(mark, B), [true], "late {late}");
+        group.close();
+    }
+}
+
+/// Since 0.12.198: B's pause ends with no reconnect, as one lifted before it was `released` does. The
+/// preparation the pause kept back is the link's restore's then, whose settle wait is long over: B is
+/// prepared at once, once, and restored.
+#[test]
+fn ag1_h16_a_pause_that_ends_with_no_reconnect_leaves_the_preparation_to_the_links_restore() {
+    let group = linked();
+    group.pause(B);
+    group.list(DeviceLinkState::Device);
+    group.list(DeviceLinkState::Absent);
+    let mark = group.mark();
+    group.list(DeviceLinkState::Device);
+    group.wait_ms(SETTLE_MS);
+    group.wait_restored(mark, &[handset_label(A)]);
+    group.wait_kept_by_its_pause(B);
+    assert_b_alone_unchecked(&group);
+    group
+        .host
+        .lift_instance_pause_for_test(B)
+        .expect("lift B's pause");
+    group.wait_restored(mark, &both_labels());
+    assert_both_available(&group);
+    assert_eq!(group.preparations(mark, B), [true]);
+    group.close();
+}
+
+/// Since 0.12.198: the last Runtime left both members under a thermal hold, and B paused. The phone is
+/// cool at the next start: A is prepared and available; B, passed over, is withheld until its
+/// self-check and no longer under a hold that does not stand, so the phone's list does not take it for
+/// prepared. Its resume brings it back.
+#[test]
+fn ag1_h17_a_device_state_hold_of_the_last_runtime_gives_way_at_the_start() {
+    let group = linked();
+    group.handset.script(|state| state.thermal_status = 3);
+    group.sample();
+    assert_both_held(&group, "device_state:thermal");
+    group.pause(B);
+    group.handset.script(|state| state.thermal_status = 1);
+    let mark = group.mark();
+    let group = group.restart();
+    assert_b_alone_unchecked(&group);
+    group.list(DeviceLinkState::Device);
+    group.wait_ms(SETTLE_MS);
+    group.wait_kept_by_its_pause(B);
+    assert_b_alone_unchecked(&group);
+    assert!(group.preparations(mark, B).is_empty());
+    group.resume(B);
+    group.wait_restored(mark, &[handset_label(B)]);
+    assert_both_available(&group);
+    assert_eq!(group.preparations(mark, B), [true]);
+    group.close();
 }
