@@ -1374,6 +1374,7 @@ fn realtime_s5_r4_a_result_not_known_says_what_was_sent() {
         uncertain,
         text: "the receipt did not come in time".to_owned(),
         hold_gone: false,
+        may_have_run: uncertain,
     };
     let tap = presses()[0].clone();
 
