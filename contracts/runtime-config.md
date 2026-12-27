@@ -204,6 +204,18 @@ The two thresholds are checked as a pair, at start and after every instruction: 
 `soft_bytes` is `config_value_invalid` (`section_check`, `config_key` `capacity_thresholds.hard_bytes`).
 To move both past one of the present values, name both in one request.
 
+A `hard_bytes` set by instruction above the space that is free now is taken as it is, and so is one
+a start restores. The Runtime does not stop, and a start prepares every instance as usual, but no
+new work is let in: a lease, a run or a monitor's probe is refused `capacity_admission_refused`, and
+a startup package is refused once and not queued again. The scheduler does not wait for the space.
+At every policy evaluation (every 60 s at the latest, sooner when a fact or a resource changes) each
+application with a task due is dispatched once and refused once, at most one task an application, and
+each time the ledger gets at least three records: `policy.dispatch_intent`, then
+`policy.dispatch_rejected` and `runtime.failed`, both of severity error. That goes on until the free
+space is at `hard_bytes` or above, or the value is lowered; a disk that is really full does the same.
+To end it, clear the key (`config clear`, the file's value is in force again) or set a lower one:
+neither is held by the capacity check, and both are in force before the request is answered.
+
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,

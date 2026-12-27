@@ -35,7 +35,9 @@ writes until the restore; the restored pair is taken as above before any instanc
 prepared or business admitted. So a pair set by instruction does not carry a start: while
 the free space is below the file's `hard_bytes`, a lower one set by instruction keeps the
 running Runtime working and its next start is refused all the same. Change the file too
-when the new line is to last.
+when the new line is to last. A `hard_bytes` set above the free space stops no Runtime and
+refuses its new work, with records at every policy evaluation, until it is lowered or
+cleared ([runtime-config.md](runtime-config.md), "Keys a start read once").
 
 Capacity is sampled every interval, but a sample is recorded only through the
 single `perf.summary` producer. A summary is due when none has been recorded yet
