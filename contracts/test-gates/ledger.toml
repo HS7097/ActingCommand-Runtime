@@ -1293,3 +1293,15 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l12_a_close_gives_a_slow_dump_what_the_writer_left_of_its_bound",
 ]
 incident = ["12-27 production stop"]
+
+# A dump that holds a record closing a prior owner (since 0.12.195; contracts/ledger-observer.md §9.3, §9.4), each dump written by a real start of the SQLite writer whose reconcile gives up and each import a real open: the owner import the start was writing goes in as drafted, the dump is deleted, the whole ledger replays, the next start's reconcile closes the prior owner's two open runs by that one import and the start after it imports nothing (dpe_1); behind two records captured meanwhile the import goes in third and seals the prefix at its place, all else as drafted, also when a start before wrote those two and gave up at the import (dpe_2); a scope close behind two such records goes in unchanged (dpe_3); the same record appended by another drafter is refused with prior_epoch_close_admission_conflict and the dump stays (dpe_4); a dump changed with its hashes written anew is refused and stays, with that code without the mark or with another owner in the header, or in header and record, with prior_epoch_import_prefix_conflict for another prefix, end of the prior owner's epoch or prior owner, and as it was written it is then imported whole (dpe_5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_dump_prior_epoch::dpe_1_a_start_imports_the_owner_import_an_earlier_start_gave_up_on",
+    "actingcommand-ledger::lib::global::tests::gate_dump_prior_epoch::dpe_2_an_owner_import_behind_other_records_of_the_dump_seals_the_prefix_at_its_place",
+    "actingcommand-ledger::lib::global::tests::gate_dump_prior_epoch::dpe_3_a_scope_close_behind_other_records_of_the_dump_is_imported_unchanged",
+    "actingcommand-ledger::lib::global::tests::gate_dump_prior_epoch::dpe_4_the_same_record_of_another_drafter_is_refused_and_the_dump_stays",
+    "actingcommand-ledger::lib::global::tests::gate_dump_prior_epoch::dpe_5_a_changed_dump_is_refused_by_what_does_not_fit_and_stays",
+]
+incident = []
