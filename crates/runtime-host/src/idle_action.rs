@@ -1824,7 +1824,8 @@ impl IdlePlanner {
     /// for the device's rest being its own) and may rest as a handset; and no work of the device is
     /// due, nor any closer than `here.min_gap_ms`. The member is then being moved to until the host
     /// reports the end ([`Self::here_in_front`], [`Self::here_left`], [`Self::here_failed`],
-    /// [`Self::here_unready`]). The member in front ends the row of failures, however it came there.
+    /// [`Self::here_unready`]). The member in front ends the row of failures, however it came there,
+    /// but not while it is being moved to: its own startup run notes it there before that run ended.
     /// Fix round 3: once [`MOVES_FAILED_PER_STRETCH`] of them failed since work or a hand was last on
     /// the device (`here.used`), none is decided until the next.
     ///
@@ -1868,6 +1869,9 @@ impl IdlePlanner {
         }
         let since_unix_ms = *watch.quiet_since_unix_ms.get_or_insert(now_unix_ms);
         let may_move = match here.front {
+            // A move under way notes the member in front itself, as its startup package starts the
+            // application, and that run may fail yet: only the end the host reports says it came.
+            HereFront::Own if entry.phase == Phase::Fronting => false,
             HereFront::Own => {
                 watch.set_aside = None;
                 watch.failed = 0;

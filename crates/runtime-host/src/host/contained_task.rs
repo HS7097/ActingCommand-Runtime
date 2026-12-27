@@ -11444,12 +11444,13 @@ impl HostShared {
             package_id: prepared.package_label().to_owned(),
             key: activity_key,
         };
-        let begun = if active_run.control.is_idle_rest() {
+        let _activity = if active_run.control.is_idle_rest() {
             self.begin_idle_rest_activity(instance_id, start)
+                .map_err(RequestFailure::poison_without_terminal)?
         } else {
             self.begin_instance_activity(instance_id, start)
+                .map_err(RequestFailure::poison_without_terminal)?
         };
-        let _activity = begun.map_err(RequestFailure::poison_without_terminal)?;
         // RUN-SCOPE fix round 1 (U1), tests only: the window's last identifier, issued just before
         // the run executes.
         #[cfg(test)]

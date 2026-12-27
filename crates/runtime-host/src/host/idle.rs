@@ -1166,6 +1166,17 @@ impl HostShared {
                         HereFront::Other | HereFront::Down if not_run_of(&alias).undispatchable => {
                             HereFront::Held
                         }
+                        // `fronts` was read before the planner's lock, perhaps while a move's startup
+                        // package had noted the member there: a move whose failure the planner knows
+                        // by now left it there no more, and must not end its own row of failures.
+                        HereFront::Own
+                            if self
+                                .device_front_states()?
+                                .get(&self.device_key(instance_id))
+                                != Some(&DeviceFront::Member(instance_id)) =>
+                        {
+                            HereFront::Held
+                        }
                         front => front,
                     },
                     worked: self.device_worked(instance_id)?,
