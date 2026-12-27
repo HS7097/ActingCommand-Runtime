@@ -4685,3 +4685,19 @@ test = "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_compl
 ruling = "The repair of the production stop of 2026-12-27, its second half (contracts/ledger-observer.md §9.1: a read the running Runtime cannot go on without waits for the writer as a write does; the coordinator's brief of 12-27 on the ledger's reads)"
 reason = "The behaviour it asserted was the stop's cause: a settlement's completion read that a busy writer answered later than writer_reply_timeout_ms stopped the whole Runtime. The read now waits until the writer answers or the probe judged it stuck. That it may not be skipped, which the old test was written for, still holds: the settlement completes."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_live_settlement_behind_a_held_writer_waits_and_settles_its_run, in the same host.toml row: the same held completion read past the same limit, and the settlement's first read, each settle the run once and nothing stops. That a writer stuck in such a read still stops the Runtime, the failure naming the ledger's code as its cause, is actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h9_a_fact_store_read_of_a_stuck_writer_stops_the_runtime, in the host.toml row of the 12-27 production stop's reads."
+
+# The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 42]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_41"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] the build declared since Workflow #522 BOOK-B5-3, while the test asserts [18, 42] (runtime-client max 42), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_42, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 42]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_41_and_its_rows_say_so"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] and the row of revision 41, while the test asserts the declaration [18, 42] and the rows of revision 25 (its floor 18) and 42 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_42_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 42], the row of revision 25 says min is 18 and the row of revision 42 declares [18, 42]."

@@ -960,6 +960,10 @@ mod gate_realtime_s2;
 // its declaration, on a resume and on a step; nothing pressed without safe evidence, a press not
 // confirmed in time failing the request, the lease let go on every path.
 mod gate_realtime_s3;
+// The press in one action (`runtime-client` 42): a paused battle resumed, the agent's own input sent
+// only once the battle was seen running, and the battle paused again, all under one lease; what
+// became of the input on every path that falls short.
+mod gate_realtime_press;
 
 // The console's live view, S0 (`runtime-client` 34): an open past a bound of the contract is
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).

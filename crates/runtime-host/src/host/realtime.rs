@@ -47,6 +47,8 @@
 //!   no lease taken, nothing recorded. `resume` and `step` under a normal takeover are Denied
 //!   `realtime_not_declared`. Under a realtime takeover, after a press is the judgement of the
 //!   pause, `resume` the judgement of the resume, and `step` both with a wait between them.
+//!   Since 0.12.195 (`runtime-client` 42) `press` is both with the agent's own input between them
+//!   ("A press in one action" below), and is refused under a normal takeover as they are.
 //!
 //! **The judgement.** Under a lease of its own the request reads frames one after another, the
 //! first at once: each a capture transaction of the package's frame plan and one evaluation of
@@ -89,6 +91,38 @@
 //! pause; while its own resume was pressed, the set's paused page there decides nothing until
 //! `settle_within_ms` (S3 item 9), and still shown then it is the resume's `realtime_unconfirmed`.
 //!
+//! **A press in one action** (since 0.12.195, `runtime-client` 42; the owner's direction that
+//! resuming a paused battle, the agent's press and pausing again are one action; the coordinator's
+//! rulings of 12-27 on it). Under one lease `press` judges the resume with its confirmation, unlike a
+//! step: the agent's input is sent only once the set's battle page was seen without its paused
+//! page, or it could land on the pause menu. A battle seen running at the start is not resumed. It
+//! then waits until the set's `resume_lead_ms` after the application's last resume passed, reads the
+//! lease and the hold again, holds every point of the agent's input to the size of the frame that
+//! showed the battle, sends the input as it was given on that frame (no capture comes between), and
+//! judges the pause, at once or, with `run_ms`, so that its press lands that long after the input
+//! returned. The answer's `agent_press` says what became of the input:
+//!
+//! | what happened | input | then | the request |
+//! |---|---|---|---|
+//! | not in battle at the start | `not_sent` | nothing more | completed, `resumed` `not_in_battle` |
+//! | another page after the resume's press | `not_sent` | the pause judged, another page deciding nothing before `settle_within_ms` | completed, `resumed` `not_in_battle`, or the pause's own shortfall |
+//! | the resume not pressed | `not_sent` | nothing more | `realtime_not_pressed` (`resume`) |
+//! | the resume not confirmed | `not_sent` | the pause judged, the set's paused page deciding nothing before `settle_within_ms` | `realtime_unconfirmed` (`resume`) |
+//! | the input refused, a point of it outside the frame, the lease or the hold gone before it | `not_sent` | the pause judged, where the lease and the hold still stand | `realtime_not_pressed` (`agent`, `input_refused`), `caused_by` the refusal |
+//! | the input failed at its device | `uncertain` | nothing more: the lease ended with that failure | `realtime_unconfirmed` (`agent`), `caused_by` the failure |
+//! | the pause could not be judged | `sent` | nothing more | `realtime_unconfirmed` (`agent`), `caused_by` the failure |
+//! | the pause fell short | `sent` | nothing more | the pause's own shortfall, as after a press |
+//! | the terminal record not written after a press | as it was | nothing more | its last press unconfirmed, `caused_by` that failure; a shortfall it had already stays, that failure its `secondary` |
+//!
+//! A device's failure is mostly fatal for its own work (every one of an emulator's input is) and
+//! stops no Runtime: a press answers it as the table says, whatever its severity
+//! ([`ends_request`]). A failure before anything was pressed (the resume's own click failing at its
+//! device among them) and one that poisons the Runtime leave no answer. Such a receipt is read by
+//! its state: Denied, nothing of the agent's input was sent; Failed, what became of it is not known,
+//! and one that came once the input was handed to its device is always Failed ([`unanswered`]). The
+//! resume's judgement ends at one judgement's bound of its own, so that the pause keeps its own; the
+//! lease lasts the action's whole bound and the longest input's time.
+//!
 //! `not_pressed` and `unconfirmed` fail the request (`realtime_not_pressed`,
 //! `realtime_unconfirmed`), its answer on the failed receipt; S3 item 1: once a judgement pressed,
 //! any later failure of a capture, an evaluation, an input, the lease or the hold, and a lease that
@@ -128,18 +162,20 @@ use super::policy_dispatch::SchedulingPauseTable;
 use super::standard_pack::{GameRealtime, LabByFrame};
 use super::*;
 use crate::codes::{HostCode, RealtimeCode};
-use actingcommand_contract::codes::{ContractLocation, SanitizationCode, SharedCode};
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::codes::{
+    ContractLocation, RuntimeContractCode, SanitizationCode, SharedCode,
+};
+use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use actingcommand_contract::page_projection::Geometry;
 use actingcommand_contract::{
-    HolderId, InputFrameReference, LabOperationFrame, LabOperationSelection,
+    HolderId, InputFrameReference, LabOperationFrame, LabOperationSelection, MAX_INPUT_DURATION_MS,
     MAX_REALTIME_JUDGEMENT_FRAMES, PageObservationStatus, REALTIME_CONTROL_RECORD_SCHEMA,
-    REALTIME_HOLDS_FACT_KEY, RealtimeAction, RealtimeClick, RealtimeControlAnswer,
-    RealtimeControlRecord, RealtimeDeclarationView, RealtimeEvidence, RealtimeFrame,
-    RealtimeJudgement, RealtimeLimit, RealtimeMode, RealtimePackage, RealtimePress,
-    RealtimeProblem, RealtimeServer, RealtimeSetView, RealtimeShortfall, RealtimeVerdict,
-    SchedulingPauseReason, StandardPackProblem, StandardPackRealtime,
-    check_standard_pack_realtime_references, parse_standard_pack_realtime,
+    REALTIME_HOLDS_FACT_KEY, REALTIME_JUDGEMENT_BOUND_MS, RealtimeAction, RealtimeAgentPress,
+    RealtimeClick, RealtimeControlAnswer, RealtimeControlRecord, RealtimeDeclarationView,
+    RealtimeEvidence, RealtimeFrame, RealtimeJudgement, RealtimeLimit, RealtimeMode,
+    RealtimePackage, RealtimePress, RealtimeProblem, RealtimeServer, RealtimeSetView,
+    RealtimeShortfall, RealtimeVerdict, SchedulingPauseReason, StandardPackProblem,
+    StandardPackRealtime, check_standard_pack_realtime_references, parse_standard_pack_realtime,
 };
 use actingcommand_execution_kernel::{PreparedPageObservation, canonical_page_anchor};
 
@@ -264,11 +300,13 @@ pub(super) struct RealtimeObserver {
     last_press: Option<(RealtimePress, u64)>,
 }
 
-/// The place of `set`'s `press` click among the entry's clicks.
-fn click_index(set: usize, press: RealtimePress) -> usize {
+/// The place of `set`'s `press` click among the entry's clicks; the agent's own input is none of
+/// them.
+fn click_index(set: usize, press: RealtimePress) -> Option<usize> {
     match press {
-        RealtimePress::Pause => set * 2,
-        RealtimePress::Resume => set * 2 + 1,
+        RealtimePress::Pause => Some(set * 2),
+        RealtimePress::Resume => Some(set * 2 + 1),
+        RealtimePress::Agent => None,
     }
 }
 
@@ -332,8 +370,8 @@ fn hold_missing(
     )
 }
 
-/// `realtime_not_declared`: a `resume` or a `step` of `alias`, whose takeover under `hold` is
-/// normal (the contract's code since the Realtime S5 fix round: actinglab answers it too).
+/// `realtime_not_declared`: a `resume`, a `step` or a `press` of `alias`, whose takeover under `hold`
+/// is normal (the contract's code since the Realtime S5 fix round: actinglab answers it too).
 fn not_declared(alias: &str, hold: &Hold) -> RequestFailure {
     denied(
         RuntimeHostError::request(
@@ -354,6 +392,7 @@ fn normal(alias: &str) -> RealtimeControlAnswer {
         judgement: None,
         resumed: None,
         ran_ms: None,
+        agent_press: None,
     }
 }
 
@@ -466,7 +505,7 @@ impl HostShared {
         context: RealtimeRequest<'_>,
         instance_alias: &str,
         hold_reason: &SchedulingPauseReason,
-        action: RealtimeAction,
+        action: &RealtimeAction,
     ) -> Result<OperationSuccess, RequestFailure> {
         self.require_physical_instance_alias(instance_alias)?;
         let hold = match self.require_realtime_hold(instance_alias, hold_reason) {
@@ -496,7 +535,7 @@ impl HostShared {
                 }
                 None => Ok(completed(normal(instance_alias))),
             },
-            RealtimeAction::Resume | RealtimeAction::Step { .. } => {
+            RealtimeAction::Resume | RealtimeAction::Step { .. } | RealtimeAction::Press { .. } => {
                 match self.realtime_row(instance_alias, &hold)? {
                     Some(row) => {
                         let declared = self.realtime_observer(instance_alias, &row)?;
@@ -599,7 +638,7 @@ impl HostShared {
         context: RealtimeRequest<'_>,
         alias: &str,
         hold: &Hold,
-        action: RealtimeAction,
+        action: &RealtimeAction,
     ) -> Result<OperationSuccess, RequestFailure> {
         let (game, server) = self.realtime_identity(alias)?;
         let checked = self.checked_declaration(alias, &game, &server)?;
@@ -1039,13 +1078,14 @@ impl HostShared {
     /// declaration), written as the request's terminal record with the package judged by once the
     /// lease was let go; a judgement that fell short fails the request with its code, the answer on
     /// the failed receipt, and a failure after a press is that code's `caused_by` (S3 item 1). The
-    /// package goes back to memory whatever the end.
+    /// package goes back to memory whatever the end. Since 0.12.195 a press in one action whose
+    /// record cannot be written answers all the same ([`unrecorded`]).
     fn judged(
         &self,
         context: RealtimeRequest<'_>,
         (alias, hold): (&str, &Hold),
         mut declared: RealtimeObserver,
-        action: RealtimeAction,
+        action: &RealtimeAction,
         declaration: Option<RealtimeDeclarationView>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let judged = self.judged_under_lease(context, (alias, hold), &mut declared, action);
@@ -1057,14 +1097,7 @@ impl HostShared {
             lease_id,
             fault,
         } = judged?;
-        let answer = RealtimeControlAnswer {
-            instance_alias: alias.to_owned(),
-            mode: RealtimeMode::Realtime,
-            declaration,
-            judgement: judgements.judgement.map(Box::new),
-            resumed: judgements.resumed.map(Box::new),
-            ran_ms: judgements.ran_ms,
-        };
+        let answer = judgements.into_answer(alias, declaration);
         // S3 item 1: a failure after a press is the cause of the shortfall it ended; one with no
         // shortfall to carry it (none is made so) fails the request with its own code.
         let failure = match (shortfall_error(&answer), fault) {
@@ -1073,32 +1106,33 @@ impl HostShared {
             (None, Some(fault)) => return Err(fault),
             (None, None) => None,
         };
+        let mut failure_outcome = failure.map(|error| error.receipt_outcome());
         let record = RealtimeControlRecord {
             schema_version: REALTIME_CONTROL_RECORD_SCHEMA.to_owned(),
             request_id: context.original.request_id(),
             instance_id,
-            action,
+            action: action.clone(),
             package_id,
             answer,
         };
-        let bytes = serde_json::to_vec(&record)
-            .map_err(|_| observation_integrity_failure(HostCode::LabTerminalEncodeFailed))?;
-        let (_, verified) = self.persist_observation_artifact(
-            &bytes,
-            context.request.artifact_links(),
-            context
-                .request
-                .event_links(Some(instance_id), Some(lease_id), None),
-        )?;
-        let answer = record.answer;
-        let failure_outcome = failure.map(|error| error.receipt_outcome());
+        let written = self.persist_realtime_record(context, &record, lease_id);
+        let mut answer = record.answer;
+        let recorded = match written {
+            Ok(recorded) => Some(recorded),
+            Err(unwritten) => {
+                let (kept, failed) = unrecorded(action, answer, failure_outcome, unwritten)?;
+                answer = kept;
+                failure_outcome = Some(failed);
+                None
+            }
+        };
         Ok(OperationSuccess {
             state: if failure_outcome.is_some() {
                 RuntimeReceiptState::Failed
             } else {
                 RuntimeReceiptState::Completed
             },
-            terminal: Some(terminal(&verified)),
+            terminal: recorded,
             result: RuntimeResult::RealtimeControlled {
                 answer: Box::new(answer),
             },
@@ -1106,20 +1140,66 @@ impl HostShared {
         })
     }
 
+    /// Writes `record`, the request's terminal record, under the lease it judged under; answers the
+    /// event that verified it.
+    fn persist_realtime_record(
+        &self,
+        context: RealtimeRequest<'_>,
+        record: &RealtimeControlRecord,
+        lease_id: LeaseId,
+    ) -> Result<TerminalEvent, RequestFailure> {
+        #[cfg(test)]
+        if self
+            .realtime_record_refusal_for_test
+            .swap(false, Ordering::AcqRel)
+        {
+            return Err(RequestFailure::request(
+                RuntimeHostError::request(
+                    SharedCode::CapacityAdmissionRefused,
+                    OPERATION,
+                    RuntimeErrorCode::InvalidRequest,
+                ),
+                RuntimeReceiptState::Failed,
+                None,
+            ));
+        }
+        let bytes = serde_json::to_vec(record)
+            .map_err(|_| observation_integrity_failure(HostCode::LabTerminalEncodeFailed))?;
+        let (_, verified) = self.persist_observation_artifact(
+            &bytes,
+            context.request.artifact_links(),
+            context
+                .request
+                .event_links(Some(record.instance_id), Some(lease_id), None),
+        )?;
+        Ok(terminal(&verified))
+    }
+
     /// The lease, the judgements and the lease let go: a failure of the judgement before any press
     /// is the request's with its own code, a failure to let the lease go after it its cleanup. S3
     /// item 1: a failure after a press comes with the judgements, which it ended unconfirmed, and so
     /// does a lease that could not be let go once a judgement pressed (the last press then
-    /// unconfirmed); a failure that stops the Runtime never does.
+    /// unconfirmed); a failure that stops the Runtime never does ([`ends_request`]).
     fn judged_under_lease(
         &self,
         context: RealtimeRequest<'_>,
         (alias, hold): (&str, &Hold),
         declared: &mut RealtimeObserver,
-        action: RealtimeAction,
+        action: &RealtimeAction,
     ) -> Result<LeaseJudged, RequestFailure> {
         let resolved = self.resolve_instance(alias)?;
         let (instance_id, provenance) = (resolved.instance_id(), resolved.provenance());
+        // Since 0.12.195: a press may judge longer than the scheduler's own lease time (two whole
+        // judgements, the agent's own input and its time between them), and it takes one lease; every
+        // other action keeps the scheduler's.
+        let lease_ttl_ms = match action {
+            RealtimeAction::Press { .. } => Some(
+                action
+                    .judging_bound_ms()
+                    .saturating_add(MAX_INPUT_DURATION_MS),
+            ),
+            _ => None,
+        };
         let lease = self.acquire_lease(RuntimeLeaseAcquisition {
             request: context.request,
             request_id: context.original.request_id(),
@@ -1127,7 +1207,7 @@ impl HostShared {
             holder_id: context.holder_id,
             connection_id: context.connection_id,
             run_links: None,
-            lease_ttl_ms: None,
+            lease_ttl_ms,
             kind: ClaimKind::LabOperation,
         })?;
         let RuntimeResult::LeaseGranted { token } = lease.result else {
@@ -1137,6 +1217,7 @@ impl HostShared {
         };
         let mut judging = Judging {
             host: self,
+            action,
             context,
             alias,
             hold,
@@ -1149,9 +1230,16 @@ impl HostShared {
             last_round_begun: None,
             fault: None,
         };
-        let judged = judging.run(action);
+        let judged = judging.run();
         let fault = judging.fault.take();
-        let released = self.release_realtime_lease(context, &token, &judged);
+        let ended = judged
+            .as_ref()
+            .is_err_and(|failure| ends_request(action, failure));
+        let released = if ended {
+            Ok(())
+        } else {
+            self.release_realtime_lease(context, &token)
+        };
         let lease_id = token.lease_id();
         match (judged, released) {
             (Ok(judgements), Ok(())) => Ok(LeaseJudged {
@@ -1161,11 +1249,11 @@ impl HostShared {
                 fault,
             }),
             (Ok(mut judgements), Err(cleanup))
-                if judgements.pressed() && !stops_runtime(&cleanup) =>
+                if judgements.pressed() && !ends_request(action, &cleanup) =>
             {
                 judgements.unconfirm_last_press();
                 let fault = match fault {
-                    Some(fault) => fault.with_cleanup_failure(*cleanup.error),
+                    Some(fault) => followed_by(fault, &cleanup),
                     None => cleanup,
                 };
                 Ok(LeaseJudged {
@@ -1175,23 +1263,23 @@ impl HostShared {
                     fault: Some(fault),
                 })
             }
+            (Ok(judgements), Err(cleanup)) if judgements.agent_input_left() => {
+                Err(unanswered(cleanup))
+            }
             (Ok(_), Err(cleanup)) => Err(cleanup),
             (Err(failure), Ok(())) => Err(failure),
             (Err(failure), Err(cleanup)) => Err(failure.with_cleanup_failure(*cleanup.error)),
         }
     }
 
-    /// Lets the request's lease go, as a Lab operation's end does, unless the judgement failed in a
-    /// way that stops the Runtime or fences the instance, which leaves the lease to that fence.
+    /// Lets the request's lease go, as a Lab operation's end does. Not asked where the judgement
+    /// failed in a way that stops the Runtime or fences the instance ([`ends_request`]), which leaves
+    /// the lease to that fence.
     fn release_realtime_lease(
         &self,
         context: RealtimeRequest<'_>,
         token: &LeaseToken,
-        judged: &Result<Judgements, RequestFailure>,
     ) -> Result<(), RequestFailure> {
-        if judged.as_ref().is_err_and(stops_runtime) {
-            return Ok(());
-        }
         let still_owned = lock(&self.scheduler, OPERATION)?
             .active_tokens()
             .iter()
@@ -1215,11 +1303,98 @@ fn stops_runtime(failure: &RequestFailure) -> bool {
     failure.poison_runtime || failure.error.is_fatal()
 }
 
+/// Whether `failure` ends a request of `action` as itself, never as a judgement: for every action but
+/// a press in one action, one that [`stops_runtime`]. Since 0.12.195 a press reads the severity of a
+/// device's failure as what it is, its own work's alone (an emulator's input and capture fail so), and
+/// answers it with what became of the agent's input; only a failure that poisons the Runtime ends it,
+/// and one whose outcome the catalog calls fatal, which no shortfall's code can carry as its cause.
+fn ends_request(action: &RealtimeAction, failure: &RequestFailure) -> bool {
+    match action {
+        RealtimeAction::Press { .. } => {
+            failure.poison_runtime || failure.error.outcome().holds_fatal()
+        }
+        _ => stops_runtime(failure),
+    }
+}
+
+/// Since 0.12.195: `failure`, which ends a press whose agent's input was handed to its device and
+/// carries no answer to say so: Failed, whose reading is that nothing is known of the input, never
+/// Denied, whose reading is that nothing of it was sent.
+fn unanswered(mut failure: RequestFailure) -> RequestFailure {
+    failure.state = RuntimeReceiptState::Failed;
+    failure
+}
+
+/// `first` with `later`, a failure that came after it in the same request, as its cleanup's: the first
+/// one leads, however severe the later one was.
+fn followed_by(mut first: RequestFailure, later: &RequestFailure) -> RequestFailure {
+    let error = first
+        .error
+        .as_ref()
+        .clone()
+        .with_related_failure("cleanup", &later.error);
+    first.error = Box::new(error);
+    first
+}
+
+/// Since 0.12.195: the answer of a request whose terminal record could not be written, `unwritten`
+/// saying why, with the failure it then ends on, `failure` where it fell short already. What a press
+/// in one action sent is never lost: its answer goes out without the record, a shortfall it had kept
+/// with `unwritten` beside it, else its last press ended unconfirmed by `unwritten`, as by a lease
+/// that could not be let go. A press that pressed nothing, and every other action, fails with
+/// `unwritten` itself.
+fn unrecorded(
+    action: &RealtimeAction,
+    answer: RealtimeControlAnswer,
+    failure: Option<Outcome>,
+    unwritten: RequestFailure,
+) -> Result<(RealtimeControlAnswer, Outcome), RequestFailure> {
+    if !matches!(action, RealtimeAction::Press { .. }) {
+        return Err(unwritten);
+    }
+    if ends_request(action, &unwritten) {
+        return Err(unanswered(unwritten));
+    }
+    let cause = unwritten.error.outcome();
+    if let Some(failure) = failure {
+        return Ok((answer, failure.link(CauseRelation::Secondary, cause)));
+    }
+    let alias = answer.instance_alias.clone();
+    let mut judgements = Judgements::of_answer(answer);
+    judgements.unconfirm_last_press();
+    let answer = judgements.into_answer(&alias, None);
+    match shortfall_error(&answer) {
+        Some(error) => Ok((answer, error.with_caused_by(cause).receipt_outcome())),
+        None => Err(unwritten),
+    }
+}
+
+/// Since 0.12.195: whether every point `input` touches lies on `frame`, the frame it is sent on.
+fn on_frame(input: &InputAction, frame: &InputFrameReference) -> bool {
+    let on = |x: i32, y: i32| {
+        u32::try_from(x).is_ok_and(|x| x < frame.width)
+            && u32::try_from(y).is_ok_and(|y| y < frame.height)
+    };
+    match input {
+        InputAction::Tap { x, y } | InputAction::LongTap { x, y, .. } => on(*x, *y),
+        InputAction::Swipe { x1, y1, x2, y2, .. } => on(*x1, *y1) && on(*x2, *y2),
+        _ => true,
+    }
+}
+
 /// The failure of an answer whose judgement fell short: `realtime_not_pressed` or
 /// `realtime_unconfirmed` of that judgement (a step's resume before its pause), with every frame
 /// it read counted and the bound that ended it, where one did; `None` for an answer that did not
-/// fall short.
+/// fall short. Since 0.12.195 the agent's own input of a press comes between the two
+/// ([`agent_press_error`]).
 fn shortfall_error(answer: &RealtimeControlAnswer) -> Option<RuntimeHostError> {
+    let resume_fell_short = answer
+        .resumed
+        .as_deref()
+        .is_some_and(RealtimeJudgement::fell_short);
+    if !resume_fell_short && answer.agent_press_fell_short() {
+        return agent_press_error(answer);
+    }
     let judged = [&answer.resumed, &answer.judgement]
         .into_iter()
         .flatten()
@@ -1260,6 +1435,46 @@ fn shortfall_error(answer: &RealtimeControlAnswer) -> Option<RuntimeHostError> {
                 .presses(judged.presses)
                 .captures(judged.captures)
                 .waited_ms(judged.waited_ms)))
+        }),
+    };
+    Some(error)
+}
+
+/// Since 0.12.195: the failure of a press whose agent's own input fell short, both of
+/// `realtime_press` `agent`, with the set, the frames and the time of the resume before it, which saw
+/// the battle run: `realtime_not_pressed` (`input_refused`) where nothing of it was sent,
+/// `realtime_unconfirmed` where it was sent or may have been. `presses` counts it only where its
+/// input returned, as a judgement counts its own.
+fn agent_press_error(answer: &RealtimeControlAnswer) -> Option<RuntimeHostError> {
+    let press = answer.agent_press?;
+    let resumed = answer.resumed.as_deref()?;
+    let values = |outcome: Outcome| {
+        let outcome = outcome
+            .alias(answer.instance_alias.as_str())
+            .realtime_press(RealtimePress::Agent)
+            .captures(resumed.captures)
+            .waited_ms(resumed.waited_ms);
+        match resumed.set_id.as_deref() {
+            Some(set_id) => outcome.realtime_set(set_id),
+            None => outcome,
+        }
+    };
+    let error = match press {
+        RealtimeAgentPress::NotSent => RuntimeHostError::request(
+            RealtimeCode::NotPressed,
+            OPERATION,
+            RuntimeErrorCode::RecognitionFailed,
+        )
+        .with_outcome_values(|outcome| {
+            values(outcome).realtime_evidence(RealtimeEvidence::InputRefused)
+        }),
+        RealtimeAgentPress::Sent | RealtimeAgentPress::Uncertain => RuntimeHostError::request(
+            RealtimeCode::Unconfirmed,
+            OPERATION,
+            RuntimeErrorCode::RecognitionFailed,
+        )
+        .with_outcome_values(|outcome| {
+            values(outcome).presses(u64::from(press == RealtimeAgentPress::Sent))
         }),
     };
     Some(error)
@@ -1332,7 +1547,7 @@ fn resolved_click(
     set: usize,
     press: RealtimePress,
 ) -> Option<(InputAction, &Geometry)> {
-    let geometry = round.clicks.get(click_index(set, press))?.as_ref()?;
+    let geometry = round.clicks.get(click_index(set, press)?)?.as_ref()?;
     let Geometry::Tap { point, .. } = geometry else {
         return None;
     };
@@ -1433,11 +1648,13 @@ struct Judged {
 }
 
 /// What an action's judging answers: the judgement of the action, a step's resume and the time
-/// the step let the battle run.
+/// the step let the battle run; since 0.12.195 a press's too, with what became of the agent's own
+/// input.
 struct Judgements {
     judgement: Option<RealtimeJudgement>,
     resumed: Option<RealtimeJudgement>,
     ran_ms: Option<u64>,
+    agent_press: Option<RealtimeAgentPress>,
 }
 
 impl Judgements {
@@ -1446,20 +1663,81 @@ impl Judgements {
             judgement: Some(judged.judgement),
             resumed: None,
             ran_ms: None,
+            agent_press: None,
         }
     }
 
-    /// Whether a judgement of it pressed.
+    /// The answer of the realtime takeover of `alias` that carries them, with `declaration` for a
+    /// declaration.
+    fn into_answer(
+        self,
+        alias: &str,
+        declaration: Option<RealtimeDeclarationView>,
+    ) -> RealtimeControlAnswer {
+        RealtimeControlAnswer {
+            instance_alias: alias.to_owned(),
+            mode: RealtimeMode::Realtime,
+            declaration,
+            judgement: self.judgement.map(Box::new),
+            resumed: self.resumed.map(Box::new),
+            ran_ms: self.ran_ms,
+            agent_press: self.agent_press,
+        }
+    }
+
+    /// Those `answer` carries ([`Self::into_answer`]).
+    fn of_answer(answer: RealtimeControlAnswer) -> Self {
+        Self {
+            judgement: answer.judgement.map(|judged| *judged),
+            resumed: answer.resumed.map(|judged| *judged),
+            ran_ms: answer.ran_ms,
+            agent_press: answer.agent_press,
+        }
+    }
+
+    /// Since 0.12.195: whether the agent's own input was sent or may have been.
+    fn agent_input_left(&self) -> bool {
+        matches!(
+            self.agent_press,
+            Some(RealtimeAgentPress::Sent | RealtimeAgentPress::Uncertain)
+        )
+    }
+
+    /// Whether a judgement of it pressed, or the agent's own input was sent or may have been.
     fn pressed(&self) -> bool {
-        [&self.judgement, &self.resumed]
-            .into_iter()
-            .flatten()
-            .any(|judged| judged.presses > 0)
+        self.agent_input_left()
+            || [&self.judgement, &self.resumed]
+                .into_iter()
+                .flatten()
+                .any(|judged| judged.presses > 0)
     }
 
     /// S3 item 1: the last judgement that pressed (a step's pause before its resume), ended
-    /// unconfirmed by a failure that came after it, unless it fell short already.
+    /// unconfirmed by a failure that came after it, unless it fell short already. Since 0.12.195 the
+    /// agent's own input is the last press where the pause after it pressed nothing: one that was
+    /// sent then keeps no judgement of a pause, which is how its answer falls short, unless that
+    /// judgement fell short itself.
     fn unconfirm_last_press(&mut self) {
+        let paused_pressed = self
+            .judgement
+            .as_ref()
+            .is_some_and(|judged| judged.presses > 0);
+        if !paused_pressed && let (Some(press), Some(resumed)) = (self.agent_press, &self.resumed) {
+            if press.fell_short(resumed, self.judgement.is_some()) {
+                return;
+            }
+            if press == RealtimeAgentPress::Sent {
+                if self
+                    .judgement
+                    .as_ref()
+                    .is_some_and(|judged| !judged.fell_short())
+                {
+                    self.judgement = None;
+                    self.ran_ms = None;
+                }
+                return;
+            }
+        }
         let last = [&mut self.judgement, &mut self.resumed]
             .into_iter()
             .flatten()
@@ -1482,25 +1760,53 @@ struct LeaseJudged {
     fault: Option<RequestFailure>,
 }
 
-/// How one judgement goes: whether its press is confirmed by the page it leads to, and whether it
-/// is a step's pause after the step's own resume was pressed (S3 item 9: the set's paused page
-/// decides nothing there until the entry's `settle_within_ms`).
+/// How one judgement goes: whether its press is confirmed by the page it leads to, whether it is a
+/// step's pause after the step's own resume was pressed (S3 item 9: the set's paused page decides
+/// nothing there until the entry's `settle_within_ms`), and, since 0.12.195, whether it is a
+/// press's pause after its own resume led to a page that is no set's (another page decides nothing
+/// there until then: the battle may come after it).
 #[derive(Debug, Clone, Copy)]
 struct JudgeMode {
     confirm: bool,
     after_own_resume: bool,
+    past_other_pages: bool,
 }
 
 impl JudgeMode {
     const CONFIRMED: Self = Self {
         confirm: true,
         after_own_resume: false,
+        past_other_pages: false,
     };
+}
+
+/// Since 0.12.195: what became of the agent's own input of a press ([`Judging::agent_input`]): sent,
+/// with when it returned on the Runtime's clock; refused before anything was sent; or failed at or
+/// after its device.
+enum AgentInput {
+    Sent(u64),
+    NotSent(RequestFailure),
+    Uncertain(RequestFailure),
+}
+
+/// The reference of the committed frame `frame`, on which an input is sent.
+fn input_frame_of(frame: &LabOperationFrame) -> Option<InputFrameReference> {
+    frame
+        .observation
+        .artifact()
+        .frame_id()
+        .copied()
+        .map(|frame_id| InputFrameReference {
+            frame_id,
+            width: frame.observation.width(),
+            height: frame.observation.height(),
+        })
 }
 
 /// One request's judging under its lease, by the declaration kept for the application.
 struct Judging<'a> {
     host: &'a HostShared,
+    action: &'a RealtimeAction,
     context: RealtimeRequest<'a>,
     alias: &'a str,
     /// The hold the request runs under, read again before each press (S3 item 9).
@@ -1522,13 +1828,15 @@ struct Judging<'a> {
 }
 
 impl Judging<'_> {
-    fn run(&mut self, action: RealtimeAction) -> Result<Judgements, RequestFailure> {
+    fn run(&mut self) -> Result<Judgements, RequestFailure> {
+        let action = self.action;
         self.bound_at = self
             .host
             .monotonic_ms()?
             .saturating_add(action.judging_bound_ms());
         match action {
-            RealtimeAction::Step { run_ms } => self.step(run_ms),
+            RealtimeAction::Step { run_ms } => self.step(*run_ms),
+            RealtimeAction::Press { input, run_ms } => self.press_in_one(input, *run_ms),
             RealtimeAction::Resume => Ok(Judgements::one(
                 self.judge(RealtimePress::Resume, JudgeMode::CONFIRMED)?,
             )),
@@ -1544,7 +1852,7 @@ impl Judging<'_> {
     fn step(&mut self, run_ms: u64) -> Result<Judgements, RequestFailure> {
         let unconfirmed = JudgeMode {
             confirm: false,
-            after_own_resume: false,
+            ..JudgeMode::CONFIRMED
         };
         let mut resumed = self.judge(RealtimePress::Resume, unconfirmed)?;
         let running_from = match (resumed.judgement.verdict, resumed.first_press, resumed.set) {
@@ -1558,6 +1866,7 @@ impl Judging<'_> {
                     judgement: None,
                     resumed: Some(resumed.judgement),
                     ran_ms: None,
+                    agent_press: None,
                 });
             }
         };
@@ -1567,7 +1876,11 @@ impl Judging<'_> {
         let due = running_from
             .saturating_add(run_ms)
             .saturating_sub(self.first_round_ms.unwrap_or(0));
-        let paused = match self.pause_after_wait(due, own_resume) {
+        let mode = JudgeMode {
+            after_own_resume: own_resume,
+            ..JudgeMode::CONFIRMED
+        };
+        let paused = match self.pause_after_wait(due, mode) {
             Ok(paused) => paused,
             Err(fault) if own_resume && !stops_runtime(&fault) => {
                 self.fault = Some(fault);
@@ -1577,6 +1890,7 @@ impl Judging<'_> {
                     judgement: None,
                     resumed: Some(resumed.judgement),
                     ran_ms: None,
+                    agent_press: None,
                 });
             }
             Err(fault) => return Err(fault),
@@ -1592,12 +1906,174 @@ impl Judging<'_> {
             judgement: Some(paused.judgement),
             resumed: Some(resumed.judgement),
             ran_ms: Some(ran_until.saturating_sub(running_from)),
+            agent_press: None,
         })
     }
 
-    /// A step's wait until `due`, with no lock held, then its lease and its hold read again (S3
-    /// item 9) and the judgement of its pause.
-    fn pause_after_wait(&mut self, due: u64, own_resume: bool) -> Result<Judged, RequestFailure> {
+    /// Since 0.12.195, a press in one action (see the module's description): the resume judged with
+    /// its confirmation, the agent's own `input` sent once the battle was seen running and its
+    /// countdown is over, and the pause judged, its press landing `run_ms` after the input returned.
+    /// A failure after the resume's press or around the input is kept as the request's cause, the
+    /// first one leading. Where the resume was pressed and the battle was not seen, the input is not
+    /// sent and the pause is judged all the same: the battle may run.
+    fn press_in_one(
+        &mut self,
+        input: &InputAction,
+        run_ms: u64,
+    ) -> Result<Judgements, RequestFailure> {
+        // The resume ends at one judgement's bound of its own: the rest is the pause's.
+        let whole = self.bound_at;
+        self.bound_at = self
+            .host
+            .monotonic_ms()?
+            .saturating_add(REALTIME_JUDGEMENT_BOUND_MS);
+        let mut resumed = self.judge(RealtimePress::Resume, JudgeMode::CONFIRMED)?;
+        self.bound_at = whole;
+        let mut fault = self.fault.take();
+        let running = resumed.judgement.saw_battle_run();
+        if !running && resumed.first_press.is_none() {
+            // Not in battle, or not pressed: nothing is running that this request resumed.
+            return Ok(Judgements {
+                judgement: None,
+                resumed: Some(resumed.judgement),
+                ran_ms: None,
+                agent_press: Some(RealtimeAgentPress::NotSent),
+            });
+        }
+        let running_from = self.running_from(&resumed);
+        let mut agent_press = RealtimeAgentPress::NotSent;
+        // The pause is judged at once, but for the time a press lets the battle run on.
+        let mut pause_due = 0;
+        if running {
+            let shown = resumed
+                .judgement
+                .frames
+                .last()
+                .and_then(|shown| input_frame_of(&shown.frame));
+            match self.agent_input(input, shown, running_from)? {
+                AgentInput::Sent(returned) => {
+                    agent_press = RealtimeAgentPress::Sent;
+                    // As a step's pause: its first frame begins early by the time this request's
+                    // first frame took, so that its press lands at `run_ms`.
+                    pause_due = returned
+                        .saturating_add(run_ms)
+                        .saturating_sub(self.first_round_ms.unwrap_or(0));
+                }
+                AgentInput::NotSent(refusal) => fault = Some(refusal),
+                AgentInput::Uncertain(failure) => {
+                    // The lease ended with the device's failure: nothing more can be judged.
+                    self.fault = Some(failure);
+                    return Ok(Judgements {
+                        judgement: None,
+                        resumed: Some(resumed.judgement),
+                        ran_ms: None,
+                        agent_press: Some(RealtimeAgentPress::Uncertain),
+                    });
+                }
+            }
+        }
+        let out_of_battle = resumed.judgement.pressed_out_of_battle();
+        let mode = JudgeMode {
+            after_own_resume: resumed.judgement.fell_short(),
+            past_other_pages: out_of_battle,
+            ..JudgeMode::CONFIRMED
+        };
+        let (judgement, ran_ms, later) = match self.pause_after_wait(pause_due, mode) {
+            Ok(paused) => {
+                let ran_until = paused.first_press.unwrap_or(paused.last_ended);
+                (
+                    Some(paused.judgement),
+                    Some(ran_until.saturating_sub(running_from)),
+                    self.fault.take(),
+                )
+            }
+            Err(later) if self.ends_request(&later) => {
+                return Err(match agent_press {
+                    RealtimeAgentPress::NotSent => later,
+                    RealtimeAgentPress::Sent | RealtimeAgentPress::Uncertain => unanswered(later),
+                });
+            }
+            Err(later) => {
+                if out_of_battle {
+                    // As a step's: a failure after the resume's press ends it unconfirmed.
+                    resumed.judgement.verdict = None;
+                    resumed.judgement.shortfall =
+                        Some(RealtimeShortfall::Unconfirmed { limit: None });
+                }
+                (None, None, Some(later))
+            }
+        };
+        self.fault = match (fault, later) {
+            (Some(fault), Some(later)) => Some(followed_by(fault, &later)),
+            (fault, later) => fault.or(later),
+        };
+        Ok(Judgements {
+            judgement,
+            resumed: Some(resumed.judgement),
+            ran_ms,
+            agent_press: Some(agent_press),
+        })
+    }
+
+    /// Since 0.12.195: when the battle a press's resume judged runs: the set's `resume_lead_ms` after
+    /// the application's last resume, this request's or, for a battle found running, an earlier
+    /// one's, but then no sooner than the frame that found it running.
+    fn running_from(&self, resumed: &Judged) -> u64 {
+        let found_running = match resumed.first_press {
+            Some(_) => 0,
+            None => resumed.last_ended,
+        };
+        match (self.declared.last_press, resumed.set) {
+            (Some((RealtimePress::Resume, at)), Some(set)) => at
+                .saturating_add(self.declared.entry.sets[set].resume_lead_ms)
+                .max(found_running),
+            _ => resumed.last_ended,
+        }
+    }
+
+    /// Since 0.12.195: the agent's own `input`, sent as it was given on the frame `shown`, which
+    /// showed the battle running, once `running_from` is past, the lease and the hold were read
+    /// again and every point of it lies on that frame (`invalid_input_coordinate` otherwise: the
+    /// backends of most devices fail such a point as their device's fault, which ends the lease and
+    /// would leave the battle running). Refused before it reached its device (that, a denial, or the
+    /// lease or the hold gone) it was not sent; any other failure, however severe, leaves its sending
+    /// unknown; one that poisons the Runtime is the request's.
+    fn agent_input(
+        &self,
+        input: &InputAction,
+        shown: Option<InputFrameReference>,
+        running_from: u64,
+    ) -> Result<AgentInput, RequestFailure> {
+        match self.wait_until(running_from) {
+            Ok(()) => {}
+            Err(fault) if self.ends_request(&fault) => return Err(fault),
+            Err(fault) => return Ok(AgentInput::NotSent(fault)),
+        }
+        if shown.is_some_and(|frame| !on_frame(input, &frame)) {
+            return Ok(AgentInput::NotSent(denied(RuntimeHostError::request(
+                RuntimeContractCode::InvalidInputCoordinate,
+                OPERATION,
+                RuntimeErrorCode::InvalidRequest,
+            ))));
+        }
+        match self.send(input, shown) {
+            Ok(returned) => Ok(AgentInput::Sent(returned)),
+            Err(fault) if self.ends_request(&fault) => Err(unanswered(fault)),
+            Err(fault) if fault.state == RuntimeReceiptState::Denied => {
+                Ok(AgentInput::NotSent(fault))
+            }
+            Err(fault) => Ok(AgentInput::Uncertain(fault)),
+        }
+    }
+
+    /// Whether `failure` ends this request as itself ([`ends_request`]).
+    fn ends_request(&self, failure: &RequestFailure) -> bool {
+        ends_request(self.action, failure)
+    }
+
+    /// The wait until `due`, with no lock held, then the request's lease and its hold read again (S3
+    /// item 9).
+    fn wait_until(&self, due: u64) -> Result<(), RequestFailure> {
         let now = self.host.monotonic_ms()?;
         if due > now {
             // No owner or instance lock is held while waiting on the request thread.
@@ -1608,25 +2084,25 @@ impl Judging<'_> {
             self.token,
             self.context.connection_id,
         )?;
-        self.check_hold()?;
-        self.judge(
-            RealtimePress::Pause,
-            JudgeMode {
-                confirm: true,
-                after_own_resume: own_resume,
-            },
-        )
+        self.check_hold()
+    }
+
+    /// A step's wait until `due` ([`Self::wait_until`]) and the judgement of its pause in `mode`;
+    /// since 0.12.195 a press's too.
+    fn pause_after_wait(&mut self, due: u64, mode: JudgeMode) -> Result<Judged, RequestFailure> {
+        self.wait_until(due)?;
+        self.judge(RealtimePress::Pause, mode)
     }
 
     /// One judgement of `press` (see the module's description). S3 item 1: once it pressed, a
-    /// failure that does not stop the Runtime ends it unconfirmed, the failure kept as the
-    /// request's cause; before a press the failure is the judgement's.
+    /// failure that does not stop the Runtime ([`ends_request`]) ends it unconfirmed, the failure
+    /// kept as the request's cause; before a press the failure is the judgement's.
     fn judge(&mut self, press: RealtimePress, mode: JudgeMode) -> Result<Judged, RequestFailure> {
         let started = self.host.monotonic_ms()?;
         let mut log = JudgementLog::new(press, started);
         let ending = match self.judging(&mut log, mode) {
             Ok(ending) => ending,
-            Err(fault) if log.presses > 0 && !stops_runtime(&fault) => {
+            Err(fault) if log.presses > 0 && !self.ends_request(&fault) => {
                 self.fault = Some(fault);
                 Err(RealtimeShortfall::Unconfirmed { limit: None })
             }
@@ -1647,8 +2123,10 @@ impl Judging<'_> {
             .started
             .saturating_add(self.declared.entry.settle_within_ms);
         let mut lacked = RealtimeEvidence::Unrecognized;
-        // S3 item 9: after a step's own resume, the set's paused page shown on the last frame.
-        let mut still_paused = false;
+        // What the last frame shows where its page decides nothing before the time to look ends: S3
+        // item 9, the set's paused page after a step's own resume; since 0.12.195 another page after
+        // a press's.
+        let mut still = None;
         // Look: frame after frame, the first at once, until a page decides it.
         let set = loop {
             if log.captures > 0 {
@@ -1661,8 +2139,8 @@ impl Judging<'_> {
                     None
                 };
                 if let Some(limit) = limit {
-                    if still_paused {
-                        return Ok(Ok(RealtimeVerdict::AlreadyPaused));
+                    if let Some(verdict) = still {
+                        return Ok(Ok(verdict));
                     }
                     let evidence = lacked;
                     return Ok(Err(RealtimeShortfall::NotPressed {
@@ -1673,12 +2151,19 @@ impl Judging<'_> {
             }
             let round = self.round()?;
             log.read(&round);
-            still_paused = false;
+            still = None;
             match (
                 seen(&self.declared.entry, round.complete, &round.pages),
                 press,
             ) {
-                (Seen::Nothing, _) => lacked = RealtimeEvidence::Unrecognized,
+                // No judgement is about the agent's own input: nothing would decide one.
+                (Seen::Nothing, _) | (_, RealtimePress::Agent) => {
+                    lacked = RealtimeEvidence::Unrecognized;
+                }
+                (Seen::Elsewhere, _) if mode.past_other_pages => {
+                    still = Some(RealtimeVerdict::NotInBattle);
+                    lacked = RealtimeEvidence::Unrecognized;
+                }
                 (Seen::Elsewhere, _) => return Ok(Ok(RealtimeVerdict::NotInBattle)),
                 (Seen::Ambiguous, _) => {
                     return Ok(Err(RealtimeShortfall::NotPressed {
@@ -1691,7 +2176,7 @@ impl Judging<'_> {
                     if !mode.after_own_resume {
                         return Ok(Ok(RealtimeVerdict::AlreadyPaused));
                     }
-                    still_paused = true;
+                    still = Some(RealtimeVerdict::AlreadyPaused);
                     lacked = RealtimeEvidence::Unrecognized;
                 }
                 (Seen::Battle(set), RealtimePress::Resume) => {
@@ -1880,13 +2365,12 @@ impl Judging<'_> {
         press: RealtimePress,
         (action, geometry): (InputAction, &Geometry),
     ) -> Result<u64, RequestFailure> {
-        let index = click_index(set, press);
         let sent = {
             let observer = &self.declared.observer;
             // Workflow #522 S4c, S4d: a click that follows a target leaves in the anchor its
             // element would; a fixed box in none.
-            let anchor = self.declared.clicks[index]
-                .target_id()
+            let anchor = click_index(set, press)
+                .and_then(|index| self.declared.clicks[index].target_id())
                 .and_then(|target_id| {
                     observer.element_display_anchor(&serde_json::json!({ "target_id": target_id }))
                 });
@@ -1902,21 +2386,22 @@ impl Judging<'_> {
                 Some(geometry),
             )?
         };
-        let input_frame = round
-            .frame
-            .observation
-            .artifact()
-            .frame_id()
-            .copied()
-            .map(|frame_id| InputFrameReference {
-                frame_id,
-                width: round.frame.observation.width(),
-                height: round.frame.observation.height(),
-            });
+        let returned = self.send(&sent, input_frame_of(&round.frame))?;
+        self.declared.last_press = Some((press, returned));
+        Ok(returned)
+    }
+
+    /// Sends `action` under the request's lease on the frame `input_frame`; answers when its input
+    /// returned.
+    fn send(
+        &self,
+        action: &InputAction,
+        input_frame: Option<InputFrameReference>,
+    ) -> Result<u64, RequestFailure> {
         self.host.input(
             self.context.request,
             self.token,
-            &sent,
+            action,
             self.context.connection_id,
             self.provenance,
             RuntimeInputContext {
@@ -1927,9 +2412,7 @@ impl Judging<'_> {
                 ..RuntimeInputContext::default()
             },
         )?;
-        let returned = self.host.monotonic_ms()?;
-        self.declared.last_press = Some((press, returned));
-        Ok(returned)
+        self.host.monotonic_ms().map_err(RequestFailure::from)
     }
 }
 
@@ -1960,5 +2443,32 @@ impl RuntimeHost {
         shared
             .write_realtime_holds(alias, &hold, row)
             .map_err(|failure| *failure.error)
+    }
+
+    /// Since 0.12.195: the artifact store refuses the next terminal record of a `RealtimeControl`.
+    pub(crate) fn refuse_realtime_record_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(OPERATION)?
+            .realtime_record_refusal_for_test
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Since 0.12.195: what takes the pause of `alias` out of the pause table whenever it is called,
+    /// as its hand-back does; a fake device's thread calls it while a request judges.
+    pub(crate) fn pause_lift_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Box<dyn Fn() + Send + Sync>> {
+        self.shared_ref(OPERATION)?;
+        let owner = self.shared.as_ref().map(Arc::downgrade);
+        let alias = alias.to_owned();
+        Ok(Box::new(move || {
+            let Some(shared) = owner.as_ref().and_then(std::sync::Weak::upgrade) else {
+                return;
+            };
+            let lifted = lock(&shared.scheduling_pause, OPERATION)
+                .and_then(|mut pauses| pauses.lift_instance(&alias));
+            assert!(lifted.is_ok(), "the pause is lifted: {lifted:?}");
+        }))
     }
 }

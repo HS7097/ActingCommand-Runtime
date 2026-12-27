@@ -152,6 +152,11 @@
 // reads it and the rows that state it (revision 25 its floor, revision 41 the range); the second asks
 // the update from the build before this one, now [18, 40], and the way back to it; the third asks the
 // same refused edge on [18, 41] (I [18, 41] in the refused row).
+// The press in one action (0.12.195; the `runtime-client` row of revision 42) raises `max` to 42 and
+// keeps the floor: this build declares [18, 42]. The first test, renamed for the range it asserts,
+// reads it and the rows that state it (revision 25 its floor, revision 42 the range); the second asks
+// the update from the build before this one, now [18, 41], and the way back to it; the third asks the
+// same refused edge on [18, 42] (I [18, 42] in the refused row).
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -222,23 +227,23 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_41_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 41]));
+fn pg2e_the_build_declares_runtime_client_18_to_42_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 42]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(41).contains("declares [18, 41]"),
-        "the row of revision 41 states the range"
+        client_row(42).contains("declares [18, 42]"),
+        "the row of revision 42 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build before Workflow #522 BOOK-B5-3 (External runners E4's [18, 40]), for the interfaces
-    // these edges read.
-    let previous = with_client([18, 40]);
+    // The build before the press in one action (Workflow #522 BOOK-B5-3's [18, 41]), for the
+    // interfaces these edges read.
+    let previous = with_client([18, 41]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -279,7 +284,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 41]},
+                {"party": "I", "source": "declaration", "range": [18, 42]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

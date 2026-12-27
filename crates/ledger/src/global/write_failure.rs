@@ -15,7 +15,7 @@ use super::{
     LedgerScrubPolicy, Sha256SecretFingerprinter,
 };
 use crate::PersistedEvent;
-use crate::codes::{LedgerCode, LedgerLocation};
+use crate::codes::{LedgerCode, LedgerLocation, PriorEpochRefusal};
 use crate::fact::DumpedDraft;
 use actingcommand_contract::outcome::{CauseRelation, CodeStr, IoKind, IoOp, Location, Outcome};
 use actingcommand_contract::{
@@ -868,6 +868,8 @@ impl WriteFailureState {
 pub(crate) struct HeldRecord {
     capture_seq: Option<u64>,
     draft: DumpedDraft,
+    /// Since 0.12.195 (§9.3): the writer was writing this record itself, no capture brought it.
+    own: bool,
 }
 
 impl HeldRecord {
@@ -876,6 +878,7 @@ impl HeldRecord {
         Self {
             capture_seq: None,
             draft,
+            own: true,
         }
     }
 
@@ -884,6 +887,7 @@ impl HeldRecord {
         Self {
             capture_seq: Some(capture_seq),
             draft,
+            own: false,
         }
     }
 
@@ -1036,7 +1040,7 @@ fn record_lines(records: &[HeldRecord]) -> Result<Vec<(u64, Vec<u8>)>, DumpFailu
         .iter()
         .map(|record| {
             let capture_seq = record.capture_seq.unwrap_or(0);
-            record_line(capture_seq, &record.draft)
+            record_line(capture_seq, record)
                 .map(|line| (capture_seq, line))
                 .map_err(|_| DumpFailure::Io(IoOp::Write, IoKind::Other))
         })
@@ -1130,6 +1134,10 @@ struct RecordOut<'a> {
     event_id: &'a EventId,
     category: DumpCategory,
     captured_at_unix_ms: u64,
+    /// Written only when true (`HeldRecord::own`): the import tells the writer's own prior-epoch
+    /// record from a captured one by it (§9.4).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    own: bool,
     draft: &'a DumpedDraft,
 }
 
@@ -1162,13 +1170,15 @@ fn json_line<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
     Ok(line)
 }
 
-/// The record line of `draft`, the `capture_seq`-th record of the dump.
-fn record_line(capture_seq: u64, draft: &DumpedDraft) -> Result<Vec<u8>, serde_json::Error> {
+/// The record line of `held`, the `capture_seq`-th record of the dump.
+fn record_line(capture_seq: u64, held: &HeldRecord) -> Result<Vec<u8>, serde_json::Error> {
+    let draft = &held.draft;
     let record = serde_json::to_string(&RecordOut {
         capture_seq,
         event_id: draft.event_id(),
         category: DumpCategory::of(draft),
         captured_at_unix_ms: draft.timestamp_unix_ms(),
+        own: held.own,
         draft,
     })?;
     let sha256 = format!("{:x}", Sha256::digest(record.as_bytes()));
@@ -1252,6 +1262,9 @@ struct LineIn<'a> {
 #[derive(Deserialize)]
 struct RecordIn {
     capture_seq: u64,
+    /// The writer of the dump was writing this record itself (`HeldRecord::own`).
+    #[serde(default)]
+    own: bool,
     draft: DumpedDraft,
 }
 
@@ -1269,8 +1282,10 @@ enum DumpEnd {
 
 /// A dump as the import reads it: the records that verified, in file order.
 struct ReadDump {
+    /// The owner epoch whose writer wrote the dump, by its header.
+    owner_epoch: Option<OwnerEpoch>,
     started_at_unix_ms: Option<u64>,
-    records: Vec<(u64, DumpedDraft)>,
+    records: Vec<RecordIn>,
     lines: Sha256,
     end: DumpEnd,
 }
@@ -1304,6 +1319,7 @@ fn read_line(line: &[u8]) -> Option<Line> {
 /// untouched (`ledger_dump_unsupported`); every other damage is the dump's end.
 fn read_dump(bytes: &[u8]) -> GlobalLedgerResult<ReadDump> {
     let mut read = ReadDump {
+        owner_epoch: None,
         started_at_unix_ms: None,
         records: Vec::new(),
         lines: Sha256::new(),
@@ -1331,6 +1347,9 @@ fn read_dump(bytes: &[u8]) -> GlobalLedgerResult<ReadDump> {
         )
         .with_detail(format!("dump_version={version}")));
     }
+    read.owner_epoch = header
+        .get("owner_epoch")
+        .and_then(|owner| serde_json::from_value(owner.clone()).ok());
     read.started_at_unix_ms = header
         .get("started_at_unix_ms")
         .and_then(serde_json::Value::as_u64);
@@ -1349,7 +1368,7 @@ fn read_dump(bytes: &[u8]) -> GlobalLedgerResult<ReadDump> {
             Some(Line::Trailer(found)) => trailer = Some(found),
             Some(Line::Record(record)) => {
                 read.lines.update(line);
-                read.records.push((record.capture_seq, record.draft));
+                read.records.push(*record);
             }
             None => {
                 read.end = DumpEnd::Invalid;
@@ -1413,18 +1432,66 @@ pub(super) fn import_dumps<B: DurableStorage>(
     Ok(complete)
 }
 
+/// Since 0.12.195 (§9.4): how the import admits a record of a dump (`EventStore::place_dumped`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DumpedAdmission {
+    /// As every imported record.
+    Plain,
+    /// A record closing a prior owner that the dump's writer was writing itself: as the reconcile
+    /// admits its own.
+    OwnClose,
+    /// Another record closing a prior owner: it is refused, for this reason.
+    Refused(PriorEpochRefusal),
+}
+
+/// The codes with which a start refuses a dump for a record closing a prior owner (§9.4).
+const PRIOR_EPOCH_DUMP_REFUSALS: [LedgerCode; 4] = [
+    LedgerCode::PriorEpochCloseAdmissionConflict,
+    LedgerCode::PriorEpochImportPrefixConflict,
+    LedgerCode::PriorEpochImportMissing,
+    LedgerCode::PriorEpochScopePrefixConflict,
+];
+
+/// Since 0.12.195 (§9.4): `error`, met at a record of the dump at `path`, with the values a person
+/// needs to act on it: one of [`PRIOR_EPOCH_DUMP_REFUSALS`] names the dump, and `refusal`, when the
+/// import found why the record is not its writer's own, beside it. Every other error stays as it is.
+fn refused_dump(
+    error: GlobalLedgerError,
+    path: &Path,
+    refusal: Option<PriorEpochRefusal>,
+) -> GlobalLedgerError {
+    let Some(code) = PRIOR_EPOCH_DUMP_REFUSALS
+        .into_iter()
+        .find(|code| code.as_str() == error.code())
+    else {
+        return error;
+    };
+    // The retention index raises all four, at its one location.
+    let outcome = match error.outcome_values() {
+        Some(values) => values.clone(),
+        None => Outcome::new(code).operation(LedgerLocation::ArtifactRetention),
+    };
+    let outcome = match refusal {
+        Some(refusal) => outcome.prior_epoch_refusal(refusal),
+        None => outcome,
+    };
+    error.with_outcome(outcome.path(path))
+}
+
 /// Imports one dump (§9.4 steps 3-6). Workflow #383 AO-2: each imported record keeps its
 /// capture; whether the dump ended its epoch complete (its trailer, its last record
-/// `runtime.failed`) is returned (§10: no tail gap for such an epoch).
+/// `runtime.failed`) is returned (§10: no tail gap for such an epoch). Since 0.12.195 the record
+/// that closes a prior owner, which the dump's writer was writing when it gave up, is imported
+/// too, at its place in the ledger (`EventStore::place_dumped`).
 fn import_dump<B: DurableStorage>(
     store: &mut EventStore<B>,
     path: &Path,
     mut read: ReadDump,
     modified_unix_ms: Option<u64>,
 ) -> GlobalLedgerResult<bool> {
-    read.records.sort_by_key(|(capture_seq, _)| *capture_seq);
-    let ends_failed = read.records.last().is_some_and(|(_, draft)| {
-        draft.payload().event_type() == actingcommand_contract::EventType::RuntimeFailed
+    read.records.sort_by_key(|record| record.capture_seq);
+    let ends_failed = read.records.last().is_some_and(|record| {
+        record.draft.payload().event_type() == actingcommand_contract::EventType::RuntimeFailed
     });
     let mut imported = 0_u64;
     let mut duplicates = 0_u64;
@@ -1433,13 +1500,21 @@ fn import_dump<B: DurableStorage>(
     // dump's start when no record verified.
     let mut latest_verified_unix_ms: Option<u64> = None;
     let mut end = read.end;
-    for (capture_seq, draft) in read.records {
+    for RecordIn {
+        capture_seq,
+        own,
+        draft,
+    } in read.records
+    {
         let captured_at = draft.timestamp_unix_ms();
         if store.history().contains_event_id(draft.event_id())? {
             duplicates += 1;
             latest_verified_unix_ms = latest_verified_unix_ms.max(Some(captured_at));
             continue;
         }
+        let (draft, admission) = store
+            .place_dumped(draft, own, read.owner_epoch)
+            .map_err(|error| refused_dump(error, path, None))?;
         let source = draft.source().copied();
         // A record that verified but is not a valid record ends the import as a damaged line.
         let Ok(event) = draft.into_event(store.next_sequence).and_then(|event| {
@@ -1452,7 +1527,13 @@ fn import_dump<B: DurableStorage>(
             end = DumpEnd::Invalid;
             break;
         };
-        store.persist_imported(event)?;
+        let refusal = match admission {
+            DumpedAdmission::Refused(refusal) => Some(refusal),
+            DumpedAdmission::Plain | DumpedAdmission::OwnClose => None,
+        };
+        store
+            .persist_imported(event, admission == DumpedAdmission::OwnClose)
+            .map_err(|error| refused_dump(error, path, refusal))?;
         imported += 1;
         latest_verified_unix_ms = latest_verified_unix_ms.max(Some(captured_at));
     }
@@ -1491,7 +1572,7 @@ fn import_dump<B: DurableStorage>(
             PersistedEvent::from_sanitized(store.next_sequence, draft).map_err(|error| {
                 GlobalLedgerError::fatal(error.code(), LedgerLocation::ImportLedgerDump.location())
             })?;
-        store.persist_imported(event)?;
+        store.persist_imported(event, false)?;
     }
     let draft = ledger_draft(
         LedgerPayloadDraft::dump_imported(
@@ -1508,7 +1589,7 @@ fn import_dump<B: DurableStorage>(
     let event = PersistedEvent::from_sanitized(store.next_sequence, draft).map_err(|error| {
         GlobalLedgerError::fatal(error.code(), LedgerLocation::ImportLedgerDump.location())
     })?;
-    store.persist_imported(event)?;
+    store.persist_imported(event, false)?;
     // The import is committed: the dump goes, or a damaged one is kept for a person.
     let removed = match &kept {
         Some(kept) => fs::rename(path, kept),
@@ -1556,7 +1637,7 @@ pub(super) fn append_tail_gap<B: DurableStorage>(
     let event = PersistedEvent::from_sanitized(store.next_sequence, draft).map_err(|error| {
         GlobalLedgerError::fatal(error.code(), LedgerLocation::LedgerTailGap.location())
     })?;
-    store.persist_imported(event).map(|_| ())
+    store.persist_imported(event, false).map(|_| ())
 }
 
 /// `<dump file stem>.invalid-<unix_ms>.jsonl` beside the dump (§9.4).

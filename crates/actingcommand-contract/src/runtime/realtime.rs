@@ -25,9 +25,17 @@
 //! coordinator's rulings of 12-20 on S3, item 5). The longest a request judges is a bound of the
 //! format ([`RealtimeAction::judging_bound_ms`]), which a client's receipt wait reads
 //! ([`realtime_control_receipt_wait`], item 3). Ids are opaque strings; no game is named here.
+//!
+//! The press in one action (since 0.12.195, `runtime-client` 42; the owner's direction that
+//! resuming a paused battle, the agent's press and pausing again are one action; the coordinator's
+//! rulings of 12-27 on it): [`RealtimeAction::Press`] carries the agent's own input. Its answer says
+//! what became of that input ([`RealtimeAgentPress`]) beside the judgements of the resume before it
+//! and of the pause after it; one that was not sent though the battle was seen running, or whose
+//! sending or pause is not known, fails the request as a judgement that fell short does.
 
 use super::{
-    LabOperationFrame, RuntimeContractError, RuntimeContractResult, validate_instance_alias,
+    InputAction, LabOperationFrame, RuntimeContractError, RuntimeContractResult,
+    validate_instance_alias,
 };
 use crate::codes::RuntimeContractCode;
 use crate::standard_pack::MAX_STANDARD_PACK_PAGE_ID_BYTES;
@@ -45,7 +53,8 @@ use std::time::Duration;
 pub const REALTIME_HOLDS_FACT_KEY: &str = "host.realtime_holds";
 
 /// The longest `run_ms` of a `step` (the coordinator's rulings of 12-20, item 13: a contract
-/// constant); the shortest is 1.
+/// constant); the shortest is 1. Since 0.12.195 the longest `run_ms` of a `press` too, whose
+/// shortest is 0.
 pub const MAX_REALTIME_STEP_MS: u64 = 10_000;
 
 /// Realtime S3: the most frames one judgement's answer lists ([`RealtimeJudgement::frames`]), so
@@ -85,7 +94,7 @@ impl RealtimeMode {
 }
 
 /// What a `RealtimeControl` asks (`kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealtimeAction {
     /// Declares the takeover `realtime` (the game root's `realtime.json` read and held to the
@@ -99,15 +108,39 @@ pub enum RealtimeAction {
     /// Asks the Runtime to resume the battle for `run_ms` milliseconds (1 to
     /// [`MAX_REALTIME_STEP_MS`]) and pause it again.
     Step { run_ms: u64 },
+    /// Since 0.12.195 (`runtime-client` 42): asks the Runtime to resume the battle and see it run,
+    /// to send the agent's own `input` (a tap, a long tap, a swipe or a key, its coordinates the
+    /// device's pixels as an `Input`'s are), to let the battle run `run_ms` milliseconds more (0,
+    /// the default, to [`MAX_REALTIME_STEP_MS`]) and to pause it again, all under one lease.
+    Press {
+        input: InputAction,
+        #[serde(default)]
+        run_ms: u64,
+    },
 }
 
 impl RealtimeAction {
-    /// The action's own shape: a step's `run_ms` within 1 to [`MAX_REALTIME_STEP_MS`];
-    /// `invalid_realtime_control` otherwise.
+    /// The action's own shape: a step's `run_ms` within 1 to [`MAX_REALTIME_STEP_MS`], a press's
+    /// within that bound and its input a tap, a long tap, a swipe or a key;
+    /// `invalid_realtime_control` otherwise. A press's input keeps the rules of every input, each
+    /// under its own code ([`InputAction::validate`]).
     pub fn validate(&self) -> RuntimeContractResult<()> {
         match self {
             Self::Step { run_ms } if !(1..=MAX_REALTIME_STEP_MS).contains(run_ms) => {
                 Err(invalid_realtime_control())
+            }
+            Self::Press { input, run_ms } => {
+                let taken = matches!(
+                    input,
+                    InputAction::Tap { .. }
+                        | InputAction::LongTap { .. }
+                        | InputAction::Swipe { .. }
+                        | InputAction::Key { .. }
+                );
+                if !taken || *run_ms > MAX_REALTIME_STEP_MS {
+                    return Err(invalid_realtime_control());
+                }
+                input.validate()
             }
             _ => Ok(()),
         }
@@ -119,8 +152,9 @@ impl RealtimeAction {
     /// ([`REALTIME_JUDGEMENT_BOUND_MS`], 40 000) for a realtime declaration, an after-press and a
     /// resume; for a step its resume's look (`settle_within_ms` at its bound, 10 000), the
     /// countdown (`resume_lead_ms` at its bound, 5 000), its `run_ms` and its pause's judgement
-    /// (40 000). The Runtime ends a judgement that reaches it where it is (`realtime_limit`
-    /// `total`).
+    /// (40 000); for a press its resume's judgement (40 000), the countdown (5 000), the time its
+    /// input itself takes, its `run_ms` and its pause's judgement (40 000). The Runtime ends a
+    /// judgement that reaches it where it is (`realtime_limit` `total`).
     pub const fn judging_bound_ms(&self) -> u64 {
         match self {
             Self::Declare {
@@ -135,7 +169,23 @@ impl RealtimeAction {
                 .saturating_add(MAX_REALTIME_RESUME_LEAD_MS)
                 .saturating_add(*run_ms)
                 .saturating_add(REALTIME_JUDGEMENT_BOUND_MS),
+            Self::Press { input, run_ms } => REALTIME_JUDGEMENT_BOUND_MS
+                .saturating_add(MAX_REALTIME_RESUME_LEAD_MS)
+                .saturating_add(press_duration_ms(input))
+                .saturating_add(*run_ms)
+                .saturating_add(REALTIME_JUDGEMENT_BOUND_MS),
         }
+    }
+}
+
+/// How long the input of a press itself holds the touch: a long tap's and a swipe's own time; 0 for
+/// a tap, a key and every input a press does not take.
+const fn press_duration_ms(input: &InputAction) -> u64 {
+    match input {
+        InputAction::LongTap { duration_ms, .. } | InputAction::Swipe { duration_ms, .. } => {
+            *duration_ms
+        }
+        _ => 0,
     }
 }
 
@@ -209,27 +259,69 @@ pub struct RealtimeControlAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judgement: Option<Box<RealtimeJudgement>>,
     /// Realtime S3: a step's start, the judgement of its resume, which is not confirmed on its own:
-    /// the frames of its pause tell.
+    /// the frames of its pause tell. Since 0.12.195 a press's start too, whose resume is confirmed
+    /// before the agent's input is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed: Option<Box<RealtimeJudgement>>,
     /// Realtime S3: how long a step let the battle run, in milliseconds on the Runtime's clock:
     /// from its resume's input with the set's `resume_lead_ms` after it (or the frame that found
     /// the battle running) to its pause's first input (or the frame that ended the step); present
-    /// whenever the step's pause was judged.
+    /// whenever the step's pause was judged. Since 0.12.195 a press's too, from its resume's last
+    /// input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_ms: Option<u64>,
+    /// Since 0.12.195 (`runtime-client` 42): what became of the agent's own input, in the answer of
+    /// a press alone and in every one of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_press: Option<RealtimeAgentPress>,
+}
+
+/// Since 0.12.195 (`runtime-client` 42): what became of the agent's own input of a press
+/// ([`RealtimeAction::Press`]), as its answer says it. A receipt without an answer says it by its
+/// state: Denied, the request was refused and nothing of its input was sent; Failed, it is not
+/// known, as for [`Self::Uncertain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RealtimeAgentPress {
+    /// It was sent, once: never send it again.
+    Sent,
+    /// Nothing of it was sent: the battle was not seen running, or the input was refused before
+    /// anything was sent.
+    NotSent,
+    /// Its sending failed at or after the device: it may have been sent; look before sending it
+    /// again.
+    Uncertain,
+}
+
+impl RealtimeAgentPress {
+    /// Whether a press that ended so fell short, `resumed` the judgement of its resume and `paused`
+    /// whether its pause was judged: an input that was not sent though the battle was seen
+    /// running, one that may have been sent, or one that was sent with no judgement of the pause
+    /// after it. An input held back because the battle was not seen running is none: `resumed`
+    /// says why, and falls short itself where it does.
+    pub const fn fell_short(self, resumed: &RealtimeJudgement, paused: bool) -> bool {
+        match self {
+            Self::Sent => !paused,
+            Self::NotSent => resumed.saw_battle_run(),
+            Self::Uncertain => true,
+        }
+    }
 }
 
 impl RealtimeControlAnswer {
     /// The answer's own shape: a valid alias; with the mode `normal` nothing more; with
     /// `realtime` a declaration or a judgement, each that holds together, a step's resume a
     /// judgement of the resume beside the judgement of a pause, and `ran_ms` exactly when both
-    /// are there; `invalid_realtime_control` otherwise.
+    /// are there; `agent_press` only beside a judgement of the resume that allows it
+    /// (`agent_press_holds`); `invalid_realtime_control` otherwise.
     pub fn validate(&self) -> RuntimeContractResult<()> {
         validate_instance_alias(&self.instance_alias)?;
         let holds = match (self.mode, &self.declaration) {
             (RealtimeMode::Normal, None) => {
-                self.judgement.is_none() && self.resumed.is_none() && self.ran_ms.is_none()
+                self.judgement.is_none()
+                    && self.resumed.is_none()
+                    && self.ran_ms.is_none()
+                    && self.agent_press.is_none()
             }
             (RealtimeMode::Realtime, declaration) => {
                 declaration
@@ -249,6 +341,7 @@ impl RealtimeControlAnswer {
                             .as_ref()
                             .is_none_or(|judged| judged.press == RealtimePress::Pause))
                     && self.ran_ms.is_some() == (self.resumed.is_some() && self.judgement.is_some())
+                    && self.agent_press_holds()
             }
             _ => false,
         };
@@ -259,16 +352,54 @@ impl RealtimeControlAnswer {
         }
     }
 
+    /// Whether `agent_press`, where it is there, agrees with the judgements beside it: an input was
+    /// sent, or may have been, only after a resume that saw the battle run; none was judged a pause
+    /// after an input whose sending failed; and a pause is judged after an input that was not sent
+    /// only where the battle may run (it was seen running, or its resume was pressed and not
+    /// confirmed, or led to a page that is no set's).
+    fn agent_press_holds(&self) -> bool {
+        let Some(press) = self.agent_press else {
+            return true;
+        };
+        let Some(resumed) = self.resumed.as_deref() else {
+            return false;
+        };
+        match press {
+            RealtimeAgentPress::Sent => resumed.saw_battle_run(),
+            RealtimeAgentPress::Uncertain => resumed.saw_battle_run() && self.judgement.is_none(),
+            RealtimeAgentPress::NotSent => {
+                self.judgement.is_none()
+                    || resumed.saw_battle_run()
+                    || resumed.pressed_out_of_battle()
+                    || matches!(
+                        resumed.shortfall,
+                        Some(RealtimeShortfall::Unconfirmed { .. })
+                    )
+            }
+        }
+    }
+
+    /// Since 0.12.195: whether the agent's own input of a press fell short
+    /// ([`RealtimeAgentPress::fell_short`]).
+    pub fn agent_press_fell_short(&self) -> bool {
+        match (self.agent_press, self.resumed.as_deref()) {
+            (Some(press), Some(resumed)) => press.fell_short(resumed, self.judgement.is_some()),
+            _ => false,
+        }
+    }
+
     /// Realtime S3 (the coordinator's rulings of 12-20, item 1): whether a judgement of the action
     /// fell short (`realtime_not_pressed`, `realtime_unconfirmed`), which fails the request, its
     /// answer carried on its failed receipt. A declaration's judgement too (the coordinator's
     /// rulings of 12-20 on S3, item 5): its request fails so, and its row stands, as the answer's
-    /// declaration and mode say.
+    /// declaration and mode say. Since 0.12.195 the agent's own input of a press too
+    /// ([`Self::agent_press_fell_short`]).
     pub fn fell_short(&self) -> bool {
-        [&self.judgement, &self.resumed]
-            .into_iter()
-            .flatten()
-            .any(|judged| judged.fell_short())
+        self.agent_press_fell_short()
+            || [&self.judgement, &self.resumed]
+                .into_iter()
+                .flatten()
+                .any(|judged| judged.fell_short())
     }
 }
 
@@ -276,7 +407,9 @@ crate::outcome_vocabulary! {
     /// Realtime S3 (vocabulary `realtime_press`): the click of a set a judgement is about: its
     /// pause (after a press, at a realtime declaration, at a step's end) or its resume (a resume, a
     /// step's start). The value `realtime_press` of `realtime_not_pressed` and
-    /// `realtime_unconfirmed`, and a judgement's [`RealtimeJudgement::press`].
+    /// `realtime_unconfirmed`, and a judgement's [`RealtimeJudgement::press`]. Since 0.12.195 the
+    /// value also names the agent's own input of a press, which is no set's click: no judgement is
+    /// about it.
     #[derive(Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum RealtimePress: "realtime_press" {
@@ -284,6 +417,8 @@ crate::outcome_vocabulary! {
         Pause => "pause",
         /// The set's `resume` click.
         Resume => "resume",
+        /// Since 0.12.195: the agent's own input of a press ([`RealtimeAction::Press`]).
+        Agent => "agent",
     }
 }
 
@@ -308,6 +443,10 @@ crate::outcome_vocabulary! {
         /// set's `repress_after_ms` had passed since the application's last press of the same click
         /// (in this request or an earlier one), so it was not pressed again yet.
         PressedRecently => "pressed_recently",
+        /// Since 0.12.195, of the agent's own input of a press alone (`realtime_press` `agent`): the
+        /// screen lacked nothing, the battle was seen running, and the input was refused before
+        /// anything was sent; the code's `caused_by` says why.
+        InputRefused => "input_refused",
     }
 }
 
@@ -445,7 +584,23 @@ impl RealtimeJudgement {
         self.shortfall.is_some()
     }
 
-    /// Whether it holds together: a verdict of its click or a shortfall, never both; no press
+    /// Since 0.12.195: whether it is of a resume that ended with the battle seen running, resumed by
+    /// it or running before.
+    pub const fn saw_battle_run(&self) -> bool {
+        matches!(
+            self.verdict,
+            Some(RealtimeVerdict::Resumed | RealtimeVerdict::AlreadyRunning)
+        )
+    }
+
+    /// Since 0.12.195: whether its click was pressed and a page that is no set's came after it: the
+    /// battle may be over, or that page may only stand between the click and the battle.
+    pub fn pressed_out_of_battle(&self) -> bool {
+        self.verdict == Some(RealtimeVerdict::NotInBattle) && self.presses > 0
+    }
+
+    /// Whether it holds together: of a set's own click, never of the agent's input; a verdict of
+    /// its click or a shortfall, never both; no press
     /// before `already_paused`, `already_running` or `not_pressed`, at least one before `paused`,
     /// `resumed` and `unconfirmed`, never more than [`MAX_REALTIME_PRESSES`]; a set, with its flag,
     /// for every verdict and shortfall but `not_in_battle` and an `unrecognized` or `ambiguous`
@@ -461,7 +616,7 @@ impl RealtimeJudgement {
                 RealtimeVerdict::NotInBattle => (true, false),
             },
             (None, Some(RealtimeShortfall::NotPressed { evidence, .. })) => (
-                self.presses == 0,
+                self.presses == 0 && evidence != RealtimeEvidence::InputRefused,
                 matches!(
                     evidence,
                     RealtimeEvidence::TargetMissing | RealtimeEvidence::PressedRecently
@@ -471,6 +626,7 @@ impl RealtimeJudgement {
             _ => (false, false),
         };
         presses_fit
+            && self.press != RealtimePress::Agent
             && self.presses <= MAX_REALTIME_PRESSES
             && self.set_id.is_some() == self.operable_while_paused.is_some()
             && (!needs_set || self.set_id.is_some())

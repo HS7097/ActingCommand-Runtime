@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::super::write_failure::DumpedAdmission;
 use super::*;
+use crate::codes::PriorEpochRefusal;
+use crate::fact::DumpedDraft;
 use crate::owner_journal::{OwnerEpochBlock, RuntimeOwnerJournal};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CommandPayload, EventQuery, OwnerResourceDisposition, PriorEpochCloseBasis,
     PriorEpochCloseFact, PriorEpochOwnerImport, PriorEpochScope, PriorEpochScopeClose,
-    UnprovenReason,
+    SanitizedEventDraft, UnprovenReason,
 };
 use std::{sync::Arc, time::Instant};
 
@@ -39,12 +43,60 @@ impl ClosureScope {
 }
 
 pub(super) fn fact<E: LedgerEventRead>(event: &E) -> Option<&PriorEpochCloseFact> {
-    match event.payload() {
-        EventPayload::Runtime(RuntimePayload::LifecycleObserved(payload)) => {
-            payload.prior_epoch_close()
-        }
+    recorded(event.payload()).map(|(_, fact)| fact)
+}
+
+/// The prior-epoch fact of `payload` and the owner that wrote it.
+fn recorded(payload: &EventPayload) -> Option<(OwnerEpoch, &PriorEpochCloseFact)> {
+    match payload {
+        EventPayload::Runtime(RuntimePayload::LifecycleObserved(payload)) => payload
+            .prior_epoch_close()
+            .map(|fact| (payload.owner_epoch(), fact)),
         _ => None,
     }
+}
+
+/// The sanitized record of `fact`, written by `writer`, with fresh identifiers and dated now.
+fn prior_epoch_draft(
+    writer: OwnerEpoch,
+    fact: PriorEpochCloseFact,
+) -> GlobalLedgerResult<SanitizedEventDraft> {
+    use actingcommand_contract::{
+        EventActor, EventDraft, EventLinksDraft, EventOrigin, IdentifierIssuer, OriginModule,
+        RuntimePayloadDraft,
+    };
+    let issue = || invalid(LedgerCode::PriorEpochIdentifierFailed.code());
+    let ids = IdentifierIssuer::new().map_err(|_| issue())?;
+    let links = EventLinksDraft::default()
+        .with_request_id(ids.mint_request_id().map_err(|_| issue())?)
+        .with_correlation_id(ids.mint_correlation_id().map_err(|_| issue())?)
+        .with_action_id(ids.mint_action_id().map_err(|_| issue())?);
+    EventDraft::new(
+        ids.mint_event_id().map_err(|_| issue())?,
+        retention_now()?,
+        EventSeverity::Info,
+        EventOrigin::new(
+            EventSource::Runtime,
+            OriginModule::GlobalLedger,
+            EventActor::Runtime,
+        ),
+        links,
+        RuntimePayloadDraft::prior_epoch_close(writer, fact).into(),
+    )
+    .sanitize(&super::super::Sha256SecretFingerprinter::new(
+        b"actingcommand-ledger-owner-close-v1",
+    )?)
+    .map_err(|_| invalid(LedgerCode::PriorEpochSanitizeFailed.code()))
+}
+
+/// `prior_epoch_close_admission_conflict` with why in its values.
+fn refused(refusal: PriorEpochRefusal) -> GlobalLedgerError {
+    let code = LedgerCode::PriorEpochCloseAdmissionConflict;
+    invalid(code.code()).with_outcome(
+        Outcome::new(code)
+            .operation(LedgerLocation::ArtifactRetention)
+            .prior_epoch_refusal(refusal),
+    )
 }
 
 impl RetentionIndex {
@@ -65,9 +117,13 @@ impl RetentionIndex {
         };
         let writer = recorded_owner(event)
             .ok_or_else(|| invalid(LedgerCode::PriorEpochWriterMissing.code()))?;
-        if !guarded
-            || self.owner_at(self.through_sequence) != Some(writer)
-            || event.origin().source() != EventSource::Runtime
+        if !guarded {
+            return Err(invalid(LedgerCode::PriorEpochCloseAdmissionConflict.code()));
+        }
+        if self.owner_at(self.through_sequence) != Some(writer) {
+            return Err(refused(PriorEpochRefusal::WriterNotLatest));
+        }
+        if event.origin().source() != EventSource::Runtime
             || event.origin().module() != actingcommand_contract::OriginModule::GlobalLedger
             || event.origin().actor() != actingcommand_contract::EventActor::Runtime
             || event.links().instance_id().is_some()
@@ -78,7 +134,7 @@ impl RetentionIndex {
             || event.links().correlation_id().is_none()
             || event.links().action_id().is_none()
         {
-            return Err(invalid(LedgerCode::PriorEpochCloseAdmissionConflict.code()));
+            return Err(refused(PriorEpochRefusal::RecordFormDiffers));
         }
         observation
             .validate(writer)
@@ -491,37 +547,70 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
         fact: PriorEpochCloseFact,
         deadline: Instant,
     ) -> GlobalLedgerResult<PersistedEvent> {
-        use actingcommand_contract::{
-            EventActor, EventDraft, EventLinksDraft, EventOrigin, IdentifierIssuer, OriginModule,
-            RuntimePayloadDraft,
-        };
         deadline_check(deadline)?;
-        let issue = || invalid(LedgerCode::PriorEpochIdentifierFailed.code());
-        let ids = IdentifierIssuer::new().map_err(|_| issue())?;
-        let links = EventLinksDraft::default()
-            .with_request_id(ids.mint_request_id().map_err(|_| issue())?)
-            .with_correlation_id(ids.mint_correlation_id().map_err(|_| issue())?)
-            .with_action_id(ids.mint_action_id().map_err(|_| issue())?);
-        let draft = EventDraft::new(
-            ids.mint_event_id().map_err(|_| issue())?,
-            retention_now()?,
-            EventSeverity::Info,
-            EventOrigin::new(
-                EventSource::Runtime,
-                OriginModule::GlobalLedger,
-                EventActor::Runtime,
-            ),
-            links,
-            RuntimePayloadDraft::prior_epoch_close(writer, fact).into(),
-        )
-        .sanitize(&super::super::Sha256SecretFingerprinter::new(
-            b"actingcommand-ledger-owner-close-v1",
-        )?)
-        .map_err(|_| invalid(LedgerCode::PriorEpochSanitizeFailed.code()))?;
+        let draft = prior_epoch_draft(writer, fact)?;
         let event = PersistedEvent::from_sanitized(self.next_sequence, draft)
             .map_err(|error| invalid(error.code()))?;
         deadline_check(deadline)?;
         self.persist_retention_checked(event, true)
+    }
+
+    /// Since 0.12.195 (`contracts/ledger-observer.md` §9.4): `draft`, the next record of a dump
+    /// this start imports, at its place in the ledger, and how it is admitted: as
+    /// `append_prior_epoch_fact` admits its own records only when it is a prior-epoch record that
+    /// the writer of the dump was writing itself: its line is marked so (`own`,
+    /// `HeldRecord::own`), and it names the dump's owner (`dump_owner`) as its writer. What the
+    /// record says is then checked against the ledger as at any append (`validate_prior_epoch`);
+    /// every other prior-epoch record, a captured one of another drafter included, is refused
+    /// there, for the reason given here.
+    ///
+    /// An owner import seals the ledger's prefix right before it. The records captured until the
+    /// dump was written come before it in the dump (it got its number last) and are in the ledger
+    /// by now, so that prefix is longer: the import is written with the prefix at its place, as
+    /// its writer would have written it here, or replay would refuse it. Only that number moves,
+    /// and only forward from a prefix that ended in its writer's own epoch; its evidence and the
+    /// end of its subject's epoch stay, and are checked. A scope close names its import, committed
+    /// before it, and needs no change.
+    pub(in crate::global) fn place_dumped(
+        &self,
+        draft: DumpedDraft,
+        own: bool,
+        dump_owner: Option<OwnerEpoch>,
+    ) -> GlobalLedgerResult<(DumpedDraft, DumpedAdmission)> {
+        let Some((writer, fact)) = recorded(draft.payload()) else {
+            return Ok((draft, DumpedAdmission::Plain));
+        };
+        if !own {
+            let refusal = PriorEpochRefusal::NotMarkedOwn;
+            return Ok((draft, DumpedAdmission::Refused(refusal)));
+        }
+        if dump_owner != Some(writer) {
+            let refusal = PriorEpochRefusal::DumpOwnerDiffers;
+            return Ok((draft, DumpedAdmission::Refused(refusal)));
+        }
+        let PriorEpochCloseFact::OwnerImported(import) = fact else {
+            return Ok((draft, DumpedAdmission::OwnClose));
+        };
+        let through = self.retention.through_sequence;
+        if import.through_sequence == through {
+            return Ok((draft, DumpedAdmission::OwnClose));
+        }
+        if import.through_sequence > through
+            || self.retention.owner_at(import.through_sequence) != Some(writer)
+        {
+            return Err(invalid(LedgerCode::PriorEpochImportPrefixConflict.code()));
+        }
+        let placed = prior_epoch_draft(
+            writer,
+            PriorEpochCloseFact::OwnerImported(PriorEpochOwnerImport {
+                through_sequence: through,
+                ..import.clone()
+            }),
+        )?;
+        Ok((
+            draft.with_payload(placed.payload().clone()),
+            DumpedAdmission::OwnClose,
+        ))
     }
 }
 
