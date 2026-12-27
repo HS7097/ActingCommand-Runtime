@@ -366,6 +366,19 @@ impl PerformanceMonitor {
         Ok(())
     }
 
+    /// Workflow #513, tests: the admission the Artifact store asks before it writes bytes. Asked
+    /// without this monitor's lock, as the store asks it.
+    #[cfg(test)]
+    pub(crate) fn artifact_admission_for_test(
+        &self,
+    ) -> RuntimeHostResult<Arc<dyn ArtifactCapacityAdmission>> {
+        let capacity = self
+            .capacity
+            .as_ref()
+            .ok_or_else(|| failure(SharedCode::CapacityOwnerMissing))?;
+        Ok(Arc::clone(&capacity.projection) as Arc<dyn ArtifactCapacityAdmission>)
+    }
+
     /// Workflow #513 (`contracts/capacity-admission.md`, "Changing the thresholds"): takes the
     /// thresholds in effect. A pair other than the monitor's is in force at once: one fresh sample
     /// is judged by it and recorded through the monitor's own commit

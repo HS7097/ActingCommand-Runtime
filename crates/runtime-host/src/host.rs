@@ -3297,6 +3297,10 @@ impl RuntimeHost {
             // before any instance is prepared.
             if let Some(config_manifest) = &config.config_manifest {
                 shared.start_runtime_config(config_manifest, config.config_selection.as_ref())?;
+                // Workflow #513: the capacity thresholds in effect, an instruction value included,
+                // as soon as they are restored; the start's first capacity check
+                // (`preflight_capacity`) read the file's.
+                shared.refresh_capacity_thresholds()?;
                 // Workflow #454 (register §1.348): `config.start`, what this start found, with the
                 // configuration facts: the installer reads it before a stop, so that the next
                 // start's designed seeding (LN-4) passes its check `no_seeding`.
@@ -3324,9 +3328,6 @@ impl RuntimeHost {
             shared.refresh_ledger_scrub_rate()?;
             // Workflow #407 PF-1: the stream chunk in effect, an instruction value included.
             shared.refresh_stream_admit_chunk()?;
-            // Workflow #513: the capacity thresholds in effect, an instruction value included; the
-            // start's first capacity check (`preflight_capacity`) read the file's.
-            shared.refresh_capacity_thresholds()?;
             // The console's live view, S6 (since 0.12.190): the entries of
             // `live_view.display_stream.instances` in effect that do nothing, a daemon line each.
             shared.warn_unusable_displays()?;

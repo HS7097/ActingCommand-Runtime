@@ -1558,7 +1558,10 @@ impl PerformanceMonitor {
             .config
             .as_ref()
             .ok_or_else(|| performance_fatal(HostCode::PerformanceMonitorDisabled, operation))?;
-        Ok(duration_ms(config.sample_interval)?.saturating_mul(config.control_freshness_multiplier))
+        Ok(
+            duration_ms(config.sample_interval)?
+                .saturating_mul(config.control_freshness_multiplier),
+        )
     }
 
     pub(crate) fn record_event_reference(

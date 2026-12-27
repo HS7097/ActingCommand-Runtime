@@ -239,6 +239,21 @@ impl super::HostShared {
     }
 }
 
+/// Workflow #513, tests: the dedup switches a pass of the host's cleaner would begin with now, over
+/// `held`, those the cleaner holds.
+#[cfg(test)]
+impl super::RuntimeHost {
+    pub(crate) fn frame_dedup_switches_for_test(
+        &self,
+        held: FrameRetentionSwitches,
+    ) -> RuntimeHostResult<FrameRetentionSwitches> {
+        Ok(self
+            .shared_ref(HostLocation::MaintainFrameRetention)?
+            .frame_cleaner_settings(held)?
+            .switches)
+    }
+}
+
 /// The publication sink calls this while the original material publication guard is held.
 pub(super) fn pin_published_frames(
     ledger: &GlobalLedger,

@@ -1073,6 +1073,28 @@ impl RuntimeHost {
             .sample_performance(|| Ok(clock_unix_ms))
     }
 
+    /// Workflow #513: one business admission now, as every one is taken (`admit_capacity`).
+    pub(crate) fn admit_capacity_for_test(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_contract::CapacityDecision> {
+        self.shared_ref(HostLocation::AdmitCapacity)?
+            .admit_capacity()
+    }
+
+    /// Workflow #513: what the Artifact store is answered now for `bytes` at `path`.
+    pub(crate) fn admit_artifact_bytes_for_test(
+        &self,
+        path: &Path,
+        bytes: u64,
+    ) -> RuntimeHostResult<actingcommand_contract::CapacityDecision> {
+        let shared = self.shared_ref(HostLocation::AdmitCapacity)?;
+        let admission = lock(&shared.performance, HostLocation::AdmitCapacity)?
+            .artifact_admission_for_test()?;
+        admission
+            .decide(path, bytes)
+            .map_err(RuntimeHostError::artifact)
+    }
+
     /// Workflow #513: how long the monitor's loop would sleep after the last tick
     /// (`next_sample_interval`).
     pub(crate) fn next_sample_interval_for_test(

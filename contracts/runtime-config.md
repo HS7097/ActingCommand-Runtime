@@ -88,7 +88,8 @@ One row per key ([v012-register.md](v012-register.md) §5 lists the sections):
 | `reader`, `since` | the slice that reads it; the release from which it has this row |
 
 D1b's rows: every key the start-up manifest reported before it (none settable, M387 §12
-question 2: change it in the file, commit, restart) and the per-instance `stuck_recovery`
+question 2: change it in the file, commit, restart; four of them settable since 0.12.197, "Keys a
+start read once" below) and the per-instance `stuck_recovery`
 (boolean) and `stuck_recovery_cooldown_secs` (integer 1..=86400), settable, default
 `section:recovery_ladder.enabled` and `section:recovery_ladder.cooldown_secs` (D1c). D1c's rows:
 the `recovery_ladder` and `host_claims` sections below (all settable, default `file`) and
@@ -187,6 +188,22 @@ file that names `allow_env_overrides` or `governance` is refused as an unknown m
 (`config_decode_failed`), as is one that names `governance_capability` or
 `vision_provider_manifest`, two older keys that had codes of their own
 ([actingd-check-config.md](actingd-check-config.md), "Retired members").
+
+**Keys a start read once, settable since 0.12.197** (Workflow #513; no new key, no `actingd-config`
+revision). Setting or clearing one by instruction needs no restart; a changed configuration file
+still takes effect at the next start, where the file's change wins over an instruction as for every
+key ("Restore at start" below):
+
+| Key | Type, default | In force |
+|---|---|---|
+| `frame_retention_dedup_error`, `frame_retention_dedup_lab` | boolean, `code` (`true`, `false`) | from the frame cleaner's next pass start; a pass under way keeps those it began with ([ledger-store.md](ledger-store.md), "Frame cleaner") |
+| `capacity_thresholds.hard_bytes`, `capacity_thresholds.soft_bytes` | integer from 1, `code` (536870912, 2147483648) | before the request is answered; a start's first capacity check reads the file's pair, whatever an instruction set ([capacity-admission.md](capacity-admission.md), "Changing the thresholds") |
+| `performance.monitor.sample_interval_ms` | milliseconds `1000..=5000`, `file` (2000) | from the next performance tick, the freshness windows with it ([performance-control.md](performance-control.md), "The sampling period") |
+
+The two thresholds are checked as a pair, at start and after every instruction: `hard_bytes` not below
+`soft_bytes` is `config_value_invalid` (`section_check`, `config_key` `capacity_thresholds.hard_bytes`).
+To move both past one of the present values, name both in one request.
+
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,
@@ -438,7 +455,7 @@ configuration nor any installer writes a performance key.
 
 | Subsection (file) | Keys | Read by |
 |---|---|---|
-| `performance.monitor.*`, `performance.load.*`, `performance.pressure.*`, `performance.pressure_start_samples`, `performance.pressure_end_samples` (`src/performance/monitor.rs`) | PERF §10.1, 15 keys: sampling period (1 000..=5 000 ms), context window, summary interval, sample bounds, process coverage, failures, control freshness, stutter gap, heavy load threshold, the two pressure streaks (1..=30), `pressure.thresholds` and `pressure.severity` (objects), `pressure.gpu_aggregate` (`max_engine_type` \| `sum`) | every key, read once by the start-up assembly (`MonitorSettings`, Workflow #385 PM-CFG) and handed to the performance monitor, its host sampler (process thresholds and coverage) and the performance controller (`load.heavy_threshold_milli`, which the controller's resource overlay hands to the policy evaluator, so both judge heavy work by it); the streaks keep their file members |
+| `performance.monitor.*`, `performance.load.*`, `performance.pressure.*`, `performance.pressure_start_samples`, `performance.pressure_end_samples` (`src/performance/monitor.rs`) | PERF §10.1, 15 keys: sampling period (1 000..=5 000 ms), context window, summary interval, sample bounds, process coverage, failures, control freshness, stutter gap, heavy load threshold, the two pressure streaks (1..=30), `pressure.thresholds` and `pressure.severity` (objects), `pressure.gpu_aggregate` (`max_engine_type` \| `sum`) | every key, read once by the start-up assembly (`MonitorSettings`, Workflow #385 PM-CFG) and handed to the performance monitor, its host sampler (process thresholds and coverage) and the performance controller (`load.heavy_threshold_milli`, which the controller's resource overlay hands to the policy evaluator, so both judge heavy work by it); since 0.12.197 (Workflow #513) the sampling period alone is read again, at every performance tick; the streaks keep their file members |
 | `performance.responsiveness.*` (`src/performance/responsiveness.rs`) | PERF §10.2, 37 keys: window, smoothing, staleness, the timer and message probes, the capture, touch, recognition and page-settle signals (per-backend initial baselines are objects with a `default` member), the baseline; and since 0.12.179 (`actingd-config` 59) twelve more, `signals.touch_response.slow.*` and `signals.capture_acquire.slow.*`, each `enabled` (default true), `ratio_milli` (5 000), `floor_us` (300 000 and 400 000), `quantile` (50), `sustain_ms` (600 000), `recover_ms` (120 000): the slow judgment ([performance-control.md](performance-control.md), "Slow judgment"); and since `actingd-config` 60 two more, `signals.touch_response.slow.exempt_host_score` and `signals.capture_acquire.slow.exempt_host_score` (default true): a signal judged slow scores no host responsiveness until it recovers ([performance-control.md](performance-control.md), "Responsiveness input") | P-m |
 | `performance.pacing.*` (`src/performance/pacing.rs`) | PERF §10.3, 26 keys: `mode` (`observe` \| `pace` \| `full`; default `pace` since 0.12.31, Workflow #429 R-2 and Alice's ruling 98, `observe` before), `interpolate`, `curve` (a list of at most 70 points), the factor cap, hysteresis and sustains, pause timing, waits and gaps, `pressure_floor.*`, `tax_exempt_from_stage`, `heavy_dispatch_limit.normal` / `.paused`, `clock_jump_ms`, `hold.*`, `pause_probe.*`; and Workflow #427-B's optional `max_concurrent_runs` (an integer `1..=65535`, **no default**: a configuration that does not name it has no such limit and no `config.parameters` row; since 0.12.22; settable since 0.12.31, whether or not the file names it, Workflow #429 R-1 and R-2) | `clock_jump_ms`: the performance controller, handed over by the start-up assembly (P-c; before, code constants). `heavy_dispatch_limit.*` and `max_concurrent_runs` (from #427-B: at most that many policy dispatches admitted or running across every instance, those chosen earlier in the round included; `1` runs one at a time; [scheduling/README.md](scheduling/README.md), "Shared Run Limits"): handed over by the start-up assembly too, and since 0.12.31 (Workflow #429 R-2) read from the configuration in effect at every policy evaluation and forward projection, the heavy limits by the controller's resource overlay and `max_concurrent_runs` by the policy host; the assembly's values hold only for a key the configuration does not carry (a host without actingd's manifest, or `max_concurrent_runs` unset, which is no limit as at assembly). `pre_input_wait_base_ms`, `curve[].extra_retries` and `pressure_floor.extra_retries`: P-k (the pre-input wait and the extra wait rounds each step is handed, Workflow #385 P-k S5); `mode`: P-m at every evaluation; the rest: P-m, P-k, P-s, P-h |
 | `performance.presets` (`src/performance/presets.rs`; Workflow #429 R-2, since 0.12.31) | one key, an object: preset name → `{mode, max_concurrent_runs?, heavy_dispatch_limit_normal, parallel_enabled}` (below, "Presets") | read once at assembly, checked with the section; the CLI, MCP and the console read it from `config.parameters.performance` |
@@ -447,14 +464,16 @@ configuration nor any installer writes a performance key.
 - **Settable:** `performance.pacing.curve` and `performance.pacing.hold.*` (M387 §5.5), and since
   0.12.31 (Workflow #429 R-2, design `429-A-runtime.md` A.1 契约 1) `performance.pacing.mode`,
   `performance.pacing.max_concurrent_runs` and `performance.pacing.heavy_dispatch_limit.normal` /
-  `.paused`; every other key is read once at assembly and changes by the file, a commit and a
-  restart. Each settable key takes effect where it is read, and no run in progress is cut:
+  `.paused`, and since 0.12.197 (Workflow #513) `performance.monitor.sample_interval_ms`; every other
+  key is read once at assembly and changes by the file, a commit and a restart. Each settable key
+  takes effect where it is read, and no run in progress is cut:
 
   | Key | Read again | A run in progress |
   |---|---|---|
   | `mode` | by P-m at every evaluation of the shadow measurement | its next step's `step_pacing()` answer carries the factor of the new mode; the factor segments before stay as they were ([performance-control.md](performance-control.md), "Step pacing") |
   | `max_concurrent_runs` | by the policy host at every evaluation, from the configuration in effect | not cancelled; a lower limit defers the next round's extra candidates, `policy_concurrent_runs_deferred` with the new `limit_count` |
   | `heavy_dispatch_limit.normal` / `.paused` | by the controller's resource overlay at every evaluation and forward projection | as above; the next round's heavy-scene slots follow |
+  | `monitor.sample_interval_ms` | by the performance tick, for the sleep after it | not touched |
 
   `mode` `full` stays a file-only choice: an instruction that sets it is `config_value_invalid`
   with `config_value_problem` `out_of_range` (its learning phase, P-a, is no state to switch to and
@@ -1080,8 +1099,9 @@ ends; it is written no earlier than a day after a whole-file check fell due
 ledger opens (not settable); a value outside its range is `config_value_invalid` (`out_of_range`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
-settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,
-which Workflow #513 A1 retired) is the age, by a frame's
+settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each
+pass start too, and once beside `frame_retention_enabled`, which Workflow #513 A1 retired) is the
+age, by a frame's
 ingestion time, at which the cleaner removes an evidence frame in `kept\` that no agent or
 person confirmed reading; a confirmed one goes at its next pass, whatever its age. The
 cleaner takes it at each pass start, so an instruction takes effect at the next pass; a value

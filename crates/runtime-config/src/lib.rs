@@ -348,6 +348,10 @@ mod gate_ln7c_q;
 #[cfg(test)]
 mod gate_diag_evict;
 
+// Workflow #513: the dedup switches, the capacity thresholds and the sampling period, settable.
+#[cfg(test)]
+mod gate_513_hot2;
+
 // STORE-FG-2 (T10): the `store_foreground` section's key.
 #[cfg(test)]
 mod gate_store_fg2;
