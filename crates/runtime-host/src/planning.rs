@@ -9,7 +9,7 @@ use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{
     EventPayload, EventQuery, FactPayload, FactScope, PolicyPayload, RuntimeErrorCode,
 };
-use actingcommand_ledger::GlobalLedger;
+use actingcommand_ledger::{GlobalLedger, GlobalLedgerError};
 use actingcommand_policy::{
     ConfidenceEvidence, DurationEvidence, MAX_MAINTENANCE_SAMPLES, MaintenanceEvidence,
     MaintenanceTrendPolicy,
@@ -134,7 +134,7 @@ pub(crate) fn collect_maintenance_evidence(
     query.validate()?;
     let latest_ledger_position = ledger
         .latest_sequence()
-        .map_err(|_| fatal(HostCode::MaintenanceLedgerPositionQueryFailed))?;
+        .map_err(|error| read_error(&error, HostCode::MaintenanceLedgerPositionQueryFailed))?;
     if query.as_of_ledger_position() > latest_ledger_position {
         return Err(request(HostCode::MaintenanceLedgerPositionInvalid));
     }
@@ -151,7 +151,7 @@ pub(crate) fn collect_maintenance_evidence(
         query.as_of_ledger_position(),
         ledger.history_page_events(),
     )
-    .map_err(|_| fatal(HostCode::MaintenanceLedgerQueryFailed))?;
+    .map_err(|error| read_error(&error, HostCode::MaintenanceLedgerQueryFailed))?;
     let mut durations = Vec::new();
     // Each confidence sample keeps the source snapshot it was published under, so that a
     // persisted invalidation of that snapshot removes it (Workflow #317 item G).
@@ -229,6 +229,14 @@ pub(crate) fn collect_maintenance_evidence(
             .map(|(_, confidence)| confidence)
             .collect(),
     })
+}
+
+/// Incident 12-27: a failed read of the evidence. A read the writer did not answer in time, or
+/// stopped at its budget, fails only the assessment that asked, with the ledger's code
+/// (`ledger_read_error`); any other failure stays the fatal `code`.
+fn read_error(error: &GlobalLedgerError, code: HostCode) -> RuntimeHostError {
+    let read = crate::host::ledger_read_error(error, ContractLocation::AssessPredictiveMaintenance);
+    if read.is_fatal() { fatal(code) } else { read }
 }
 
 fn request(code: impl Into<Code>) -> RuntimeHostError {

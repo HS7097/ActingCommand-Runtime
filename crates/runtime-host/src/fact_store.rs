@@ -519,6 +519,21 @@ pub(crate) fn fact_transaction_error(
     }
 }
 
+/// Incident 12-27: a failed read of [`InstanceFactStore::active_records_at`]. A read the writer did
+/// not answer in time, or stopped at its budget, fails only the request that projects the facts at a
+/// position, with the ledger's code (`ledger_read_error`); any other failure stays fatal.
+fn fact_history_read_error(error: &actingcommand_ledger::GlobalLedgerError) -> RuntimeHostError {
+    let read = crate::host::ledger_read_error(error, HostLocation::ProjectFactHistory);
+    if read.is_fatal() {
+        fact_fatal(
+            HostCode::FactStoreQueryFailed,
+            HostLocation::ProjectFactHistory,
+        )
+    } else {
+        read
+    }
+}
+
 fn original_at(ledger: &GlobalLedger, sequence: u64) -> RuntimeHostResult<PersistedEvent> {
     // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the store cannot go on without the
     // record, so a busy writer makes the read late, not failed.
@@ -753,12 +768,9 @@ impl InstanceFactStore {
         ledger: &GlobalLedger,
         ledger_position: u64,
     ) -> RuntimeHostResult<Vec<FactRecord>> {
-        let latest = ledger.latest_sequence().map_err(|_| {
-            fact_fatal(
-                HostCode::FactStoreQueryFailed,
-                HostLocation::ProjectFactHistory,
-            )
-        })?;
+        let latest = ledger
+            .latest_sequence()
+            .map_err(|error| fact_history_read_error(&error))?;
         if ledger_position == 0 || ledger_position > latest {
             return Err(fact_fatal(
                 HostCode::FactLedgerPositionInvalid,
@@ -775,12 +787,7 @@ impl InstanceFactStore {
             ledger_position,
             ledger.history_page_events(),
         )
-        .map_err(|_| {
-            fact_fatal(
-                HostCode::FactStoreQueryFailed,
-                HostLocation::ProjectFactHistory,
-            )
-        })?;
+        .map_err(|error| fact_history_read_error(&error))?;
         let mut projection = HistoricalFactProjection::default();
         for event in events {
             projection.replay(&event)?;

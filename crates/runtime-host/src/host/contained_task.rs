@@ -10555,10 +10555,10 @@ impl HostShared {
                     lease_id: Some(lease_id),
                     ..EventQuery::default()
                 })
-                .map_err(|_| {
-                    RequestFailure::poison_without_terminal(ledger_error(
-                        HostLocation::QueryContainedTaskLeaseTerminal,
-                    ))
+                // Incident 12-27: as the read above, one the writer did not answer in time fails only
+                // this request.
+                .map_err(|error| {
+                    ledger_read_failure(&error, HostLocation::QueryContainedTaskLeaseTerminal)
                 })?;
             let lease_terminals = lease_events
                 .iter()
