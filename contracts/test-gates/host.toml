@@ -8695,3 +8695,12 @@ tests = [
     "actingcommand-host-metrics::lib::tcp_listener::tests::the_listener_of_the_loopback_address_is_told_from_others_of_its_port",
 ]
 incident = ["another program's adb stops the shared server"]
+
+# The device-link watch under a Windows adb (since 0.12.197; contracts/runtime-config.md, "The device_link section"; production, 2026-12-28: every handset unwatched from each start on): the 121 bytes a Windows adb 37.0.1 wrote for six devices, its serials replaced, whose length counts each newline once while each is written as a carriage return and a newline, decode into the six at device whole, cut anywhere and a byte at a time, alike between other frames, an empty one and one written with newlines alone; a carriage return without its newline and a length that counts the carriage returns are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_windows_adbs_carriage_returns_decode_alike_wherever_the_reads_cut",
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_carriage_return_without_its_newline_is_protocol_invalid",
+]
+incident = ["12-28 handsets unwatched"]

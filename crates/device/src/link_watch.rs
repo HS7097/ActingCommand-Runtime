@@ -10,6 +10,11 @@
 //!   [`TrackedDevices`] list; a frame cut by a read waits for its rest. A length that is not four
 //!   hexadecimal digits, a payload that is not text, or a line that is not a serial, a tab and a
 //!   state is [`TrackDevicesProtocolInvalid`]: nothing is guessed (§4.1).
+//! - **Windows.** There adb's standard output is in text mode (seen on 2026-12-28 with adb
+//!   37.0.1): each `\n` of a frame arrives as `\r\n`, while the length still counts the `\n`
+//!   alone. The decoder takes `\r\n` as `\n` before it reads a length or cuts a payload, wherever
+//!   the reads cut the output; an output that writes `\n` alone decodes as it is. A `\r` that no
+//!   `\n` follows is no part of either and is [`TrackDevicesProtocolInvalid`].
 //! - **States.** Only adb's state word decides, never a sentence (spec §7): `device`, `offline`,
 //!   `unauthorized` and `no permissions…` have their own link state, every other word is `other`.
 //!   A bound serial the list does not name is `absent`.
@@ -108,7 +113,10 @@ pub struct TrackDevicesProtocolInvalid;
 /// The incremental decoder of `adb track-devices` output.
 #[derive(Debug, Default)]
 pub struct TrackDevicesDecoder {
+    /// The bytes of the frame not yet whole, each `\r\n` of the output already a `\n`.
     pending: Vec<u8>,
+    /// Whether the last byte read was a `\r`, whose `\n` must come next.
+    carriage_return: bool,
 }
 
 impl TrackDevicesDecoder {
@@ -123,7 +131,7 @@ impl TrackDevicesDecoder {
         &mut self,
         bytes: &[u8],
     ) -> Result<Vec<TrackedDevices>, TrackDevicesProtocolInvalid> {
-        self.pending.extend_from_slice(bytes);
+        self.take_newlines(bytes)?;
         let mut lists = Vec::new();
         while self.pending.len() >= LENGTH_DIGITS {
             let length = frame_length(&self.pending[..LENGTH_DIGITS])?;
@@ -138,6 +146,22 @@ impl TrackDevicesDecoder {
             lists.push(list);
         }
         Ok(lists)
+    }
+
+    /// Keeps `bytes` with each `\r\n` as `\n`. A `\r` at the end of the read waits for the next
+    /// one's first byte; a `\r` followed by any other byte is not adb's.
+    fn take_newlines(&mut self, bytes: &[u8]) -> Result<(), TrackDevicesProtocolInvalid> {
+        self.pending.reserve(bytes.len());
+        for &byte in bytes {
+            if self.carriage_return && byte != b'\n' {
+                return Err(TrackDevicesProtocolInvalid);
+            }
+            self.carriage_return = byte == b'\r';
+            if !self.carriage_return {
+                self.pending.push(byte);
+            }
+        }
+        Ok(())
     }
 }
 
