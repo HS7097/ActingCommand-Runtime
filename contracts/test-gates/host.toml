@@ -2617,6 +2617,14 @@ tests = [
 ]
 incident = ["#420 ROUT-L RL-1b"]
 
+# A proposal in composer mode (since 0.12.197; contracts/runtime-interface.md, "Option one, authoring"): a client's CompileProposal against the active composed generation, its report verified, is Denied proposal_catalog_composed, not fatal, where before it stopped the Runtime; nothing latches, no stop is requested, the active generation stays, the next request on the same connection completes and the next cycle still decides the composed rule
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_rl1b::rl1b_a_proposal_compiled_against_a_composed_catalog_is_refused_alone",
+]
+incident = ["#420 ROUT-L RL-1b"]
+
 # LN-2 (Workflow #422, LEAN-L model v1.0 §3.2 step 5, §5.1 row LN-2, §7 A3 and A6; contracts/ledger-observer.md §11.3, §11.5; register §1.183): the instance fact store loads from the tagged `state` rows and equals the whole-ledger replay (active records with their sources, latest_observed, input boundaries, the latest tombstone of each key without an active record, pending invalidations, position) on the synthetic ledger and on fixtures with input boundaries, with no whole-ledger query and no read larger than the tagged rows; a row that disagrees with its record stops the load with the fatal ledger_tag_index_mismatch
 [[gate]]
 coverage = "Y"

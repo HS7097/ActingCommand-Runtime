@@ -1152,6 +1152,90 @@ fn rl1b_item1_a_stale_pool_reading_never_stops_the_other_games() {
     bench.close();
 }
 
+/// A client's `CompileProposal` against the active composed generation, its report verified, is
+/// refused alone (contracts/runtime-interface.md, "Option one, authoring"): Denied
+/// `proposal_catalog_composed`, not fatal. Nothing latches, no stop is requested and the active
+/// generation stays; the next request on the same connection completes and the next cycle still
+/// decides R1.
+#[test]
+fn rl1b_a_proposal_compiled_against_a_composed_catalog_is_refused_alone() {
+    let bench = Bench::new(&[BOUND_A], &[POOL_A], true, None);
+    bench.place(
+        GAME_A,
+        SERVER_A,
+        &[PACKAGE_1],
+        Some(&schedule_a(&[(RULE_1, PACKAGE_1, 100)])),
+    );
+    bench.cycle(POLICY_NOW_UNIX_MS, 0);
+    let composed = bench.active();
+    assert_eq!(composed.catalog_id(), STANDARD_PACKS_CATALOG_ID);
+    let report = bench
+        .host
+        .store_test_report(b"synthetic immutable strategy report")
+        .expect("strategy report");
+    let proposal = CatalogProposal::new(
+        composed.catalog_hash(),
+        composed.catalog_version(),
+        composed.catalog_version() + 1,
+        vec![report],
+        ProposalKind::ParameterInstantiation {
+            instantiation: TaskTemplateInstantiation::new(
+                RULE_1,
+                "fixture.observe-copy",
+                INSTANCE_A,
+                Some(110),
+                Some(1_100),
+            )
+            .expect("template instantiation"),
+        },
+    )
+    .expect("a proposal");
+
+    let mut client = TestClient::connect(&bench.host);
+    let request = client.agent_request(RuntimeOperation::CompileProposal {
+        proposal: Box::new(proposal),
+    });
+    let refused = client.send(&request);
+    assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
+    assert_eq!(
+        refused.outcome().code().as_str(),
+        HostCode::ProposalCatalogComposed.as_str(),
+        "{refused:?}"
+    );
+    assert!(
+        !refused
+            .error_projection()
+            .expect("the request's refusal")
+            .fatal,
+        "{refused:?}"
+    );
+    assert!(
+        bench.host.fatal_error().expect("health").is_none(),
+        "nothing latched"
+    );
+    assert!(
+        !bench.host.is_shutdown_requested().expect("shutdown flag"),
+        "no stop requested"
+    );
+    assert_eq!(bench.active(), composed, "the active generation stays");
+
+    // The Runtime goes on: the next request completes and the next cycle decides R1.
+    let health = client.request(RuntimeOperation::Health);
+    let answered = client.send(&health);
+    assert_eq!(
+        answered.state(),
+        RuntimeReceiptState::Completed,
+        "{answered:?}"
+    );
+    let next = bench.cycle(POLICY_NOW_UNIX_MS, INTERVAL_MS);
+    assert!(
+        decided(&next, RULE_1, INSTANCE_A),
+        "R1 is decided: {next:#?}"
+    );
+    drop(client);
+    bench.close();
+}
+
 // ---------------------------------------------------------------------------------------------
 // #428 CW-1 (register §1.290; coordinator work order rd-1110/brief-cw1.md): the composed
 // catalog's compile warnings are recorded with the activation and held for the overview

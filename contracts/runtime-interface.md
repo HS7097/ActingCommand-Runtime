@@ -458,6 +458,12 @@ stood until Workflow #434 LAB-6S1b (0.12.58) deleted them with every origin gate
 | RecognizeArtifact, MatchDiagnosticSignatures, DebugPackage, ExportEvidence | option one | read (package tools; an export writes a copy only) | actinglab `recognize-artifact`, `lab signatures match`, `lab debug-package`, `lab export-evidence` | yes |
 | RecordAuthoringEvent | option one | operation (resource-authoring event) | actinglab's resource-authoring session | yes |
 
+In composer mode (a `policy` section without `catalog`) the catalog is composed only from the
+packages' schedule files, so `CompileProposal` and `PromoteProposal` are both refused (`Denied`,
+before the proposal's reports are read): `CompileProposal` with `proposal_catalog_composed` since
+0.12.197 (until then it stopped the Runtime), `PromoteProposal` with `proposal_promotion_invalid`.
+Only the request is refused; the Runtime goes on.
+
 **Option two, debugging (15)**
 
 | Kind | Block | Class | Sent by | G14 |

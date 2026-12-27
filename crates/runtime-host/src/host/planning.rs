@@ -331,6 +331,16 @@ impl HostShared {
         &self,
         proposal: &CatalogProposal,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // In composer mode the active catalog is composed from the packages' schedule files and
+        // keeps no source document in memory, so no proposal is compiled against it: the request
+        // is refused before its reports are read, as `promote_proposal` refuses it.
+        if self.standard_packs.schedule.is_some() {
+            return Err(proposal_request_failure(RuntimeHostError::request(
+                HostCode::ProposalCatalogComposed,
+                ContractLocation::CompileProposal,
+                RuntimeErrorCode::InvalidRequest,
+            )));
+        }
         self.verify_proposal_reports(proposal)?;
         let prepared = {
             let policy = lock(self.policy()?, ContractLocation::CompileProposal)?;
