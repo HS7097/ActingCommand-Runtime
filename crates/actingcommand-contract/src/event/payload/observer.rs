@@ -237,7 +237,7 @@ pub enum LedgerSegmentEdge {
 }
 
 /// `ledger.health_observed` (register L2): one probe finding; the finding's values travel in
-/// `outcome`.
+/// `outcome`. Ledger revision 21 (since 0.12.196): or one info the ledger records of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerHealthPayload {
@@ -270,10 +270,15 @@ impl LedgerHealthPayload {
     }
 
     /// A finding is a warning or an error (ledger observer §14.1); a probe without one writes
-    /// nothing.
+    /// nothing. Ledger revision 21 (since 0.12.196; ledger observer §15): what the ledger records of
+    /// its own background check is an info. A Runtime whose `ledger` ends at 20 refuses such a record
+    /// wherever it reads it.
     pub(super) fn validate(&self) -> Result<(), SanitizationError> {
         if self.action != EventAction::LedgerProbe
-            || !matches!(self.outcome.category(), Category::Warning | Category::Error)
+            || !matches!(
+                self.outcome.category(),
+                Category::Info | Category::Warning | Category::Error
+            )
         {
             return Err(invalid_ledger_record("ledger_health"));
         }

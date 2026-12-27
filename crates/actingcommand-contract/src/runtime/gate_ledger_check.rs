@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// How far the ledger's background check is, in the performance status (since 0.12.195,
-// `runtime-client` 42; contracts/performance-control.md, "Status read"): the request member
+// How far the ledger's background check is, in the performance status (since 0.12.196,
+// `runtime-client` 43; contracts/performance-control.md, "Status read"): the request member
 // `PerformanceStatus.with_ledger_check` and the answer member `ledger_check`.
 // - k1: a request that does not ask is byte for byte the one of revision 41, and a reader of revision
 //   41 passes over the member of one that does.

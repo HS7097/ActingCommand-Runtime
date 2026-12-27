@@ -1359,7 +1359,7 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// read snapshot back (`ledger_whole_file_check_stopped`, info), and the start or the end of a
     /// stretch in which the write-ahead log is not copied back (`ledger_wal_checkpoint_failed`) or
     /// stays over its limit (`ledger_wal_over_limit`, again each time it doubled), both errors. At
-    /// the close, a copy of the log it left behind (`ledger_close_timeout`, error). Since 0.12.195
+    /// the close, a copy of the log it left behind (`ledger_close_timeout`, error). Since 0.12.196
     /// also, once at each open, how far the background check is (`ledger_check_progress`, info), the
     /// end of a round of it (`ledger_check_round_ended`, info) and, once a day, that none has ended
     /// for too long (`ledger_check_overdue`, a warning). Nothing is latched and the Runtime keeps

@@ -313,7 +313,7 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// ledger_whole_file_check_stopped wal_bytes=…`, `ERROR actingd: ledger_wal_checkpoint_failed
     /// segment_edge=…`, `ERROR actingd: ledger_wal_over_limit segment_edge=…` (without the edge
     /// each time the log doubled meanwhile), and at the close `ERROR actingd: ledger_close_timeout
-    /// timeout_ms=… stage=ledger_wal_checkpoint`. Since 0.12.195 at each open `INFO actingd:
+    /// timeout_ms=… stage=ledger_wal_checkpoint`. Since 0.12.196 at each open `INFO actingd:
     /// ledger_check_progress at=open checked_at_unix_ms=… phase=… rows_checked=… rows_total=…`, when
     /// the background check last ended and where it goes on, `INFO actingd:
     /// ledger_check_round_ended …` and, once a day while no round ends, `WARN actingd:

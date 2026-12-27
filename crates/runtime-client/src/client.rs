@@ -1609,7 +1609,7 @@ impl RuntimeClient {
     /// Reads the shadow measurement's status (`PerformanceStatus`, Workflow #385 P-m, PERF §4.6;
     /// register §1.61 W15): the host row, one row per registered instance, both views and the
     /// stage that takes effect. Read-only: the Runtime reads and records nothing in the ledger.
-    /// Since 0.12.195 it asks how far the ledger's background check is too (`ledger_check`); a
+    /// Since 0.12.196 it asks how far the ledger's background check is too (`ledger_check`); a
     /// Runtime of `runtime-client` 41 or lower passes over that and answers without it.
     pub fn performance_status(
         &self,

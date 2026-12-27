@@ -3809,7 +3809,7 @@ impl RuntimeHost {
         // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
         shared.report_ledger_run_facts();
         // Since 0.12.193 (ledger-observer.md §15): the whole-file checks that gave their snapshot
-        // back and the edges of the write-ahead log's background copy; since 0.12.195 how far the
+        // back and the edges of the write-ahead log's background copy; since 0.12.196 how far the
         // scrub stood at the open, its rounds and a missing one; nothing is latched.
         shared.report_ledger_storage();
         // #422 QR-1 fix 1 (review L-6): a reader of the ledger's pool that ended, and the writer
@@ -10342,7 +10342,7 @@ fn ledger_failure_plan(
     })
     .map_err(refused)?
     .with_wal_checkpoint(wal)
-    // Since 0.12.195: the scrub goes on over a restart where it stood, and says a round that is
+    // Since 0.12.196: the scrub goes on over a restart where it stood, and says a round that is
     // missing for too long.
     .with_progress(
         actingcommand_ledger::LedgerScrubProgressPolicy::new(

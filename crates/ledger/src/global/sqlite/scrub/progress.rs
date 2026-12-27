@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the background scrub knows of itself from one open of the ledger to the next (since
-//! 0.12.195, `contracts/ledger-observer.md` §15). Before it, a restart began a pass at the first
+//! 0.12.196, `contracts/ledger-observer.md` §15). Before it, a restart began a pass at the first
 //! record and counted the whole-file check's interval from the open, so a ledger whose pass takes
 //! longer than its Runtime runs never had its last records read, and nobody could see it.
 //!

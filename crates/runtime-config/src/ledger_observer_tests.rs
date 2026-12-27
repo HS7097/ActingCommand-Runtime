@@ -171,7 +171,7 @@ fn ao1_keys_every_ledger_observer_key_has_its_contract_default() {
     // LN-WS's `read_check_vm_steps` and `history_scan_rows`, #422 LN-7c Q's
     // `frame_query_steps_per_second` and `frame_query_chunk_frames`, 0.12.193's
     // `scrub_whole_file_check_interval_ms`, `wal_checkpoint_interval_ms`, `wal_limit_bytes` and
-    // `wal_over_limit_ms`, and 0.12.195's `scrub_progress_interval_ms` and `scrub_overdue_days`.
+    // `wal_over_limit_ms`, and 0.12.196's `scrub_progress_interval_ms` and `scrub_overdue_days`.
     assert_eq!(
         parameters
             .iter()
@@ -776,7 +776,7 @@ fn wal_c1_the_log_keys_default_take_explicit_values_and_refuse_out_of_range_valu
     }
 }
 
-// Since 0.12.195 (`actingd-config` revision 73): how often the scrub records its progress and after
+// Since 0.12.196 (`actingd-config` revision 73): how often the scrub records its progress and after
 // how many days a missing round is said are read from the defaults file and from explicit values, are
 // read when the ledger opens (an instruction is refused), and are refused outside their ranges.
 #[test]

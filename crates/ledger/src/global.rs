@@ -2485,7 +2485,7 @@ impl GlobalLedger {
             .unwrap_or_default()
     }
 
-    /// Since 0.12.195 (`contracts/ledger-observer.md` §15): how far the background scrub is: the end
+    /// Since 0.12.196 (`contracts/ledger-observer.md` §15): how far the background scrub is: the end
     /// of its latest round, the pass under way and the latest whole-file check that was cut off.
     /// `None` for a ledger without a scrub or whose scrub keeps no progress, and until the scrub has
     /// read where the one before this open stood. Does not enqueue a writer command.
@@ -2497,7 +2497,7 @@ impl GlobalLedger {
 
     /// What the ledger's storage threads said since the previous call (`contracts/ledger-observer.md`
     /// §15): the scrub's whole-file checks that gave their snapshot back
-    /// (`ledger_whole_file_check_stopped`), since 0.12.195 with where the scrub stood at the open
+    /// (`ledger_whole_file_check_stopped`), since 0.12.196 with where the scrub stood at the open
     /// (`ledger_check_progress`), a round's end (`ledger_check_round_ended`) and a round missing for
     /// too long (`ledger_check_overdue`), then the edges of the write-ahead log's background copy
     /// (`ledger_wal_checkpoint_failed`, `ledger_wal_over_limit`), which are records of the ledger

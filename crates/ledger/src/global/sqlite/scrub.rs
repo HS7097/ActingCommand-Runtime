@@ -25,7 +25,7 @@
 //!   one before it started. It gives its snapshot back once the log is longer than
 //!   `ledger_observer.wal_limit_bytes`: it found nothing then, which is said as
 //!   `ledger_whole_file_check_stopped` (info), and it starts anew at the end of the next pass.
-//! - **From one open to the next** (since 0.12.195, [`progress`]). A scrub whose policy says so
+//! - **From one open to the next** (since 0.12.196, [`progress`]). A scrub whose policy says so
 //!   ([`LedgerScrubPolicy::with_progress`], the Runtime's) records in the ledger how far it is. The
 //!   next open goes on after the last row the pass had authenticated, once that row is read and
 //!   authenticated again, and counts the whole-file check's interval from the end of the latest
@@ -192,7 +192,7 @@ impl LedgerScrubPolicy {
         self
     }
 
-    /// Since 0.12.195: the scrub records in the ledger how far it is, goes on from there at the
+    /// Since 0.12.196: the scrub records in the ledger how far it is, goes on from there at the
     /// next open and says a round that is missing for too long.
     pub fn with_progress(mut self, progress: LedgerScrubProgressPolicy) -> Self {
         self.progress = Some(progress);
@@ -235,7 +235,7 @@ pub(super) fn process_clock() -> Arc<dyn LedgerScrubClock> {
 pub trait LedgerScrubClock: Send + Sync {
     /// Now, in milliseconds.
     fn now_ms(&self) -> u64;
-    /// Since 0.12.195: now, in milliseconds since the Unix epoch: the time the scrub records, which
+    /// Since 0.12.196: now, in milliseconds since the Unix epoch: the time the scrub records, which
     /// the next open reads.
     fn now_unix_ms(&self) -> u64 {
         capture::now_unix_ms()
@@ -327,10 +327,10 @@ struct ScrubShared {
     /// The write-ahead log's length and limit, which the whole-file check watches; `None` for a
     /// writer that copies its log at its commits.
     wal: Option<Arc<WalShared>>,
-    /// The whole-file checks that gave their snapshot back, and since 0.12.195 where the scrub stood
+    /// The whole-file checks that gave their snapshot back, and since 0.12.196 where the scrub stood
     /// at the open, its rounds and a round missing for too long, for actingd.
     reports: Mutex<Vec<LedgerStorageReport>>,
-    /// Since 0.12.195: whether the scrub records its progress, through the capture queue, and how
+    /// Since 0.12.196: whether the scrub records its progress, through the capture queue, and how
     /// far it is now, for the Runtime's status (`None` until the open has read it).
     progress: Option<LedgerScrubProgressPolicy>,
     queue: Arc<CaptureQueue>,
@@ -398,7 +398,7 @@ impl ScrubThread {
         lock(&self.shared.frame_refs_finding).clone()
     }
 
-    /// Since 0.12.195: how far the scrub is; `None` for one that keeps no progress, and until it has
+    /// Since 0.12.196: how far the scrub is; `None` for one that keeps no progress, and until it has
     /// read where the one before this open stood.
     pub(in crate::global) fn status(&self) -> Option<LedgerCheckStatus> {
         *lock(&self.shared.status)
@@ -526,7 +526,7 @@ fn passes(
     }
 }
 
-/// Waits until the next pass is `due`, or less once the stop is raised. Since 0.12.195: on the way
+/// Waits until the next pass is `due`, or less once the stop is raised. Since 0.12.196: on the way
 /// the scrub records its progress and says a missing round, each when it is due.
 fn wait_for_pass(shared: &ScrubShared, progress: Option<&mut Progress>, due: u64) {
     let clock = &*shared.clock;
@@ -562,7 +562,7 @@ struct ScrubCursor {
 }
 
 /// One pass on `connection`; returns early, without a finding, once the stop is raised. Since
-/// 0.12.195 it starts where `progress` says, whose first row is authenticated on its own, against its
+/// 0.12.196 it starts where `progress` says, whose first row is authenticated on its own, against its
 /// predecessor's stored hash, as every first row of a read is.
 fn walk(
     shared: &ScrubShared,
@@ -789,7 +789,7 @@ fn end(cursor: &ScrubCursor) -> GlobalLedgerResult<()> {
 /// pass's end starts it anew. A file that does not check, or a statement that fails for any other
 /// cause, is the scrub's finding, as every failure of it is; one that ended because the stop was
 /// raised is the stop's. A check that found the file sound is due again an interval after it began.
-/// Since 0.12.195 `progress` records both ends.
+/// Since 0.12.196 `progress` records both ends.
 fn whole_file_check(
     shared: &Arc<ScrubShared>,
     connection: &Connection,
@@ -843,7 +843,7 @@ fn whole_file_check(
 
 /// `ledger_whole_file_check_stopped`: how long the log was when the check gave its snapshot back
 /// (left out when its length could not be read), its limit, and how long the check had run. Since
-/// 0.12.195 a scrub that keeps its progress records it too.
+/// 0.12.196 a scrub that keeps its progress records it too.
 fn whole_file_check_stopped(
     shared: &ScrubShared,
     over: WalOverLimit,
@@ -895,7 +895,7 @@ pub struct SteppingScrubClock {
 #[derive(Default)]
 struct Stepping {
     now_ms: u64,
-    /// Since 0.12.195: the Unix time at the clock's 0.
+    /// Since 0.12.196: the Unix time at the clock's 0.
     unix_at_zero_ms: u64,
     /// Waits due at or before it return at once; `None` until the test lets the clock run.
     limit_ms: Option<u64>,
@@ -925,7 +925,7 @@ impl SteppingScrubClock {
         Arc::new(Self::default())
     }
 
-    /// Since 0.12.195: such a clock whose 0 is `unix_ms`: a start of the Runtime at that time.
+    /// Since 0.12.196: such a clock whose 0 is `unix_ms`: a start of the Runtime at that time.
     pub fn starting_at(unix_ms: u64) -> Arc<Self> {
         let clock = Self::default();
         lock(&clock.state).unix_at_zero_ms = unix_ms;

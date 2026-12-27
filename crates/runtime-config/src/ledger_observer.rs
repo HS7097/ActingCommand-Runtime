@@ -117,10 +117,10 @@ pub const SCRUB_PASS_INTERVAL_MS: &str = "ledger_observer.scrub_pass_interval_ms
 /// from the ledger's open to the first, in milliseconds. A due check runs at the end of a pass.
 pub const SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS: &str =
     "ledger_observer.scrub_whole_file_check_interval_ms";
-/// Since 0.12.195: how often at most the background scrub records how far its pass is, in
+/// Since 0.12.196: how often at most the background scrub records how far its pass is, in
 /// milliseconds: what the next open of the ledger may read twice.
 pub const SCRUB_PROGRESS_INTERVAL_MS: &str = "ledger_observer.scrub_progress_interval_ms";
-/// Since 0.12.195: after how many days without a round of the background scrub, a pass over every
+/// Since 0.12.196: after how many days without a round of the background scrub, a pass over every
 /// record and the whole-file check at its end, `ledger_check_overdue` says so, once a day.
 pub const SCRUB_OVERDUE_DAYS: &str = "ledger_observer.scrub_overdue_days";
 /// Since 0.12.193: the time from one background copy of the database's write-ahead log into the
@@ -192,13 +192,13 @@ const SCRUB_WHOLE_FILE_CHECK_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
     max: 2_592_000_000,
 };
 
-/// Since 0.12.195: the scrub records its progress at most once a minute and at least once a day.
+/// Since 0.12.196: the scrub records its progress at most once a minute and at least once a day.
 const SCRUB_PROGRESS_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
     min: 60_000,
     max: 86_400_000,
 };
 
-/// Since 0.12.195: a missing round is said after a day at the earliest and a year at the latest.
+/// Since 0.12.196: a missing round is said after a day at the earliest and a year at the latest.
 const SCRUB_OVERDUE_DAYS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 365 };
 
 /// Since 0.12.193: the write-ahead log is copied ten times a second at most and once a minute at
@@ -358,7 +358,7 @@ pub struct LedgerObserverFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wal_over_limit_ms: Option<Value>,
     // Interface anchor `actingd-config` revision 73 (contracts/component-interfaces.md): a Runtime
-    // before 0.12.195 refuses a file that names one, because the section denies unknown members; a
+    // before 0.12.196 refuses a file that names one, because the section denies unknown members; a
     // file that names none keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scrub_progress_interval_ms: Option<Value>,
@@ -710,12 +710,12 @@ pub(crate) static ROWS: &[KeyRow] = &[
         "WAL-1227",
         "0.12.193",
     ),
-    // Since 0.12.195: read when the ledger opens, as the scrub's other limits are.
+    // Since 0.12.196: read when the ledger opens, as the scrub's other limits are.
     row_since(
         SCRUB_PROGRESS_INTERVAL_MS,
         SCRUB_PROGRESS_INTERVAL_RANGE,
         "SCRUB-1227",
-        "0.12.195",
+        "0.12.196",
     ),
     KeyRow {
         name: KeyName::Exact(SCRUB_OVERDUE_DAYS),
@@ -725,7 +725,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         default: DefaultSource::File,
         settable: AT_OPEN,
         reader: "SCRUB-1227",
-        since: "0.12.195",
+        since: "0.12.196",
     },
 ];
 
@@ -815,9 +815,9 @@ pub struct LedgerObserverConfig {
     pub wal_limit_bytes: u64,
     /// Since 0.12.193: how long the log may stay over its limit before it is reported.
     pub wal_over_limit_ms: u64,
-    /// Since 0.12.195: how often at most the scrub records its progress.
+    /// Since 0.12.196: how often at most the scrub records its progress.
     pub scrub_progress_interval_ms: u64,
-    /// Since 0.12.195: after how many days a missing round of the scrub is said.
+    /// Since 0.12.196: after how many days a missing round of the scrub is said.
     pub scrub_overdue_days: u64,
 }
 

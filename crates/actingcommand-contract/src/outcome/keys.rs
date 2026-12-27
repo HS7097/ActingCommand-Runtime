@@ -1161,7 +1161,7 @@ outcome_keys! {
     last_press_changed: boolean,
     close_words_shown: integer,
     choice_words_shown: integer,
-    // ---- The ledger's background check (since 0.12.195; contracts/ledger-observer.md §15): what an
+    // ---- The ledger's background check (since 0.12.196; contracts/ledger-observer.md §15): what an
     // open of the ledger needs to go on where the check before it stood. Every record the check
     // writes of itself carries all of it: the last record its pass authenticated, what comes next,
     // the end of the latest round (or, while none has ended, since when they are counted), when a

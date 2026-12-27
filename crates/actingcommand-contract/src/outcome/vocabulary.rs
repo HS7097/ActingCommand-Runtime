@@ -421,7 +421,7 @@ impl VocabularyToken for LedgerSegmentEdge {
     }
 }
 
-/// Since 0.12.195 (`contracts/ledger-observer.md` §15): where the ledger's background check stands,
+/// Since 0.12.196 (`contracts/ledger-observer.md` §15): where the ledger's background check stands,
 /// in its own records. The tokens are the wire's own spellings.
 impl VocabularyToken for LedgerCheckPhase {
     const VOCABULARY: &'static str = "ledger_check_phase";
@@ -435,7 +435,7 @@ impl VocabularyToken for LedgerCheckPhase {
     }
 }
 
-/// Since 0.12.195: what ended the ledger's latest unfinished whole-file check, in its own records.
+/// Since 0.12.196: what ended the ledger's latest unfinished whole-file check, in its own records.
 /// The tokens are the wire's own spellings.
 impl VocabularyToken for LedgerCheckInterruption {
     const VOCABULARY: &'static str = "ledger_check_interruption";

@@ -2018,7 +2018,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.195",
+      "since": "0.12.196",
       "description": "No round of the ledger's background check has ended for elapsed_ms, longer than limit_ms (ledger_observer.scrub_overdue_days, or the interval of the whole-file check when that is longer). A round is a pass over every record and the check of the whole database file at its end. Nothing wrong was found; what was not read is not known to be sound. It is said again once a day until a round ends, also over restarts.",
       "common_causes": "The write-ahead log passes its limit whenever the whole-file check runs, so that it gives way each time (interrupted_by log_over_limit), or the Runtime is restarted before a pass and its check end, or the ledger grew so long that a pass takes days at ledger_observer.scrub_rows_per_second.",
       "handling": "Look at the ledger_check member of the performance status: how far the pass is and what cut off the latest whole-file check. Leave the Runtime running without tasks for an hour when a check is due, or check the file while the Runtime is stopped. Raise the rate when the pass itself is too slow."
@@ -2046,7 +2046,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.195",
+      "since": "0.12.196",
       "description": "How far the ledger's background check is. As a record it marks a stretch that its pass has read and authenticated, so that the next open of the ledger goes on after check_position; the daemon log has it once at each open. ledger_sequence, when it is there, is an earlier such record that this open could not use because it does not hold together: the pass then started again at the first record.",
       "common_causes": "The ordinary course of the check, at most one record in ledger_observer.scrub_progress_interval_ms. With ledger_sequence: that record was written by a build that keeps its progress in another form.",
       "handling": "None."
@@ -2074,7 +2074,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.195",
+      "since": "0.12.196",
       "description": "A round of the ledger's background check ended with the ledger found sound: every record was read and authenticated, and after them the whole database file was checked, which took elapsed_ms. The next whole-file check is due ledger_observer.scrub_whole_file_check_interval_ms later, whatever restarts lie between.",
       "common_causes": "The ordinary course of the check.",
       "handling": "None."
@@ -3126,7 +3126,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.193",
-      "description": "The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read). It found nothing wrong up to there and says nothing about the rest. It is no error; the check starts anew at the end of the scrub's next pass. Since 0.12.195 it is a record of the ledger too, with how far the background check is.",
+      "description": "The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read). It found nothing wrong up to there and says nothing about the rest. It is no error; the check starts anew at the end of the scrub's next pass. Since 0.12.196 it is a record of the ledger too, with how far the background check is.",
       "common_causes": "Many commits while the check ran: the log cannot be copied past the check's snapshot, so it grows until the check ends.",
       "handling": "None by itself. A Runtime that is always this busy never finishes the check, which ledger_check_overdue then says; run ledger-maintenance verify --full while it is stopped to check the whole file."
     },
@@ -8114,7 +8114,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.14",
-      "description": "Validating the background scrub's settings, at startup or when its rate changes, and running its thread: each pass walks the whole ledger chain in paced chunks on a read-only connection of its own, and at an interval of its own a pass ends with a quick check of the whole database file. Since 0.12.195 it also reads, at each open, how far the check before that open was."
+      "description": "Validating the background scrub's settings, at startup or when its rate changes, and running its thread: each pass walks the whole ledger chain in paced chunks on a read-only connection of its own, and at an interval of its own a pass ends with a quick check of the whole database file. Since 0.12.196 it also reads, at each open, how far the check before that open was."
     },
     "build_lab_relations": {
       "owner": "ledger",

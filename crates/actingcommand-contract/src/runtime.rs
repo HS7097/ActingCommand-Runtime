@@ -237,10 +237,11 @@ pub use task_pause_lift::*;
 // 0.12.193): the request member `GoalPageView.with_book` and the member `booked_pools` of the row
 // `set` of its part `needs` (`goals.rs`), which only a page that asks for the book sends and gets (a
 // page without it is byte for byte that of 40, its answer too); `min` stays 18, declared [18, 41].
-// Revision 42 (since 0.12.195): the request member `PerformanceStatus.with_ledger_check` and the
-// answer member `ledger_check` (`performance_status.rs`), which only a request that asks for the
-// ledger's background check sends and gets (a request without it is byte for byte that of 41, its
-// answer too); `min` stays 18, declared [18, 42].
+// Revision 43 (since 0.12.196; 42 is the number of another change under way): the request member
+// `PerformanceStatus.with_ledger_check` and the answer member `ledger_check`
+// (`performance_status.rs`), which only a request that asks for the ledger's background check sends
+// and gets (a request without it is byte for byte that of 41, its answer too); `min` stays 18,
+// declared [18, 43].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4464,7 +4465,7 @@ pub enum RuntimeOperation {
     /// a general read from memory that reads and records nothing in the ledger. The answer is
     /// `RuntimeResult::PerformanceStatus`.
     ///
-    /// Since 0.12.195 (`runtime-client` 42): `with_ledger_check` asks how far the ledger's background
+    /// Since 0.12.196 (`runtime-client` 43): `with_ledger_check` asks how far the ledger's background
     /// check is too ([`LedgerCheckStatus`], the answer's `ledger_check`). Absent (false), the request
     /// serializes, and is answered, byte for byte as under revision 41. A Runtime of 41 or lower does
     /// not know the member and answers as if it were absent (an internally tagged unit variant
@@ -5057,7 +5058,7 @@ impl RuntimeOperation {
         }
     }
 
-    /// Since 0.12.195 (`runtime-client` 42): the performance status with how far the ledger's
+    /// Since 0.12.196 (`runtime-client` 43): the performance status with how far the ledger's
     /// background check is.
     pub const fn performance_status_with_ledger_check() -> Self {
         Self::PerformanceStatus {
@@ -8049,8 +8050,8 @@ mod gate_goal_page_book;
 #[cfg(test)]
 mod gate_fact_prefix;
 
-// Since 0.12.195: the request member `PerformanceStatus.with_ledger_check` and the answer member
-// `ledger_check` (`runtime-client` 42).
+// Since 0.12.196: the request member `PerformanceStatus.with_ledger_check` and the answer member
+// `ledger_check` (`runtime-client` 43).
 #[cfg(test)]
 mod gate_ledger_check;
 

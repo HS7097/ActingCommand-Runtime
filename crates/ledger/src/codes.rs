@@ -115,14 +115,14 @@ actingcommand_contract::outcome_codes! {
         /// writer is left behind so the process can end. A restart clears it. Since 0.12.193 also
         /// the background copy of the write-ahead log (`stage` `ledger_wal_checkpoint`) that did
         /// not end within the same bound: it is left behind, and the close does not fail.
-        /// Warning (since 0.12.195, `contracts/ledger-observer.md` §15). No round of the background
+        /// Warning (since 0.12.196, `contracts/ledger-observer.md` §15). No round of the background
         /// check, a pass over every record and the check of the whole database file, has ended for
         /// `ledger_observer.scrub_overdue_days`; said once a day until one ends.
         LedgerCheckOverdue => "ledger_check_overdue": warning / none,
-        /// Info (since 0.12.195). How far the background check is: recorded as its pass goes on, so
+        /// Info (since 0.12.196). How far the background check is: recorded as its pass goes on, so
         /// that the next open goes on there, and said at each open.
         LedgerCheckProgress => "ledger_check_progress": info / none,
-        /// Info (since 0.12.195). A round of the background check ended: every record and the whole
+        /// Info (since 0.12.196). A round of the background check ended: every record and the whole
         /// database file were read, and the ledger is sound.
         LedgerCheckRoundEnded => "ledger_check_round_ended": info / none,
         LedgerCloseTimeout => "ledger_close_timeout": error / none,

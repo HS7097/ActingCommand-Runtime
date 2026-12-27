@@ -735,7 +735,7 @@ impl HostShared {
     /// `RuntimeOperation::PerformanceStatus` (Workflow #385 P-m, PERF §4.6; register §1.61
     /// W15): the shadow measurement's rows, read from memory. Nothing is read from or appended
     /// to the ledger. #407 PERF-READ (§1.280): with the memory parts by owner and the vision
-    /// times, read before the performance lock, the last lock the status read takes. Since 0.12.195:
+    /// times, read before the performance lock, the last lock the status read takes. Since 0.12.196:
     /// with how far the ledger's background check is, for a request that asks (`with_ledger_check`).
     pub(super) fn performance_status_read(
         &self,
@@ -755,7 +755,7 @@ impl HostShared {
         // #422 W1-8 (P29; QR-1 review L-4 follow-up): the ledger reader pool's pages and their
         // times, read from the ledger's memory without a writer command; absent without a pool.
         status.ledger_read_pages = self.ledger.reader_pool_pages().map(ledger_read_pages);
-        // Since 0.12.195 (`runtime-client` 42): a reader of 41 or lower refuses the member, and
+        // Since 0.12.196 (`runtime-client` 43): a reader of 41 or lower refuses the member, and
         // never asks for it.
         if with_ledger_check {
             status.ledger_check = self.ledger.check_status();

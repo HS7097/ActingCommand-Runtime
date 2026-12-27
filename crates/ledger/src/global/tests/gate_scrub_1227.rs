@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How far the background scrub is lies in the ledger, and a restart goes on there (since 0.12.195,
+//! How far the background scrub is lies in the ledger, and a restart goes on there (since 0.12.196,
 //! `contracts/ledger-observer.md` §15).
 //!
 //! - p1: a stretch of a pass is recorded; the next open says where it stands and reads from the last

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How far the ledger's background check is (since 0.12.195, `contracts/ledger-observer.md` §15), the
+//! How far the ledger's background check is (since 0.12.196, `contracts/ledger-observer.md` §15), the
 //! host's part: a host opens its ledger with the scrub's progress, by
 //! `ledger_observer.scrub_progress_interval_ms`; each start says one line in the daemon's log; a
 //! restart goes on counting from the first start; and the performance status shows it, to a request

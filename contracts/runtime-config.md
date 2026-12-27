@@ -953,8 +953,8 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.wal_checkpoint_interval_ms` (0.12.193) | milliseconds `100..=60000` | `1000` | no |
 | `ledger_observer.wal_limit_bytes` (0.12.193) | integer `16777216..=17179869184` (bytes) | `1073741824` | no |
 | `ledger_observer.wal_over_limit_ms` (0.12.193) | milliseconds `1000..=86400000` | `300000` | no |
-| `ledger_observer.scrub_progress_interval_ms` (0.12.195) | milliseconds `60000..=86400000` | `600000` | no |
-| `ledger_observer.scrub_overdue_days` (0.12.195) | integer `1..=365` (days) | `7` | no |
+| `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
+| `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1041,7 +1041,7 @@ start (not settable). A value outside its range is `config_value_invalid` (`out_
 0.12.193 (`actingd-config` revision 69; the production stop of 2026-12-27,
 [ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
 `scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
-checks (until 0.12.195 also from each open of the ledger to the first; since then a restart does not
+checks (until 0.12.196 also from each open of the ledger to the first; since then a restart does not
 start it again); a due check runs at the end of a pass, and on a busy Runtime it does not end
 (`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
 `wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
@@ -1051,7 +1051,7 @@ stay longer than that before `ledger_wal_over_limit` says so (again each time it
 are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`).
 
-0.12.195 (`actingd-config` revision 73;
+0.12.196 (`actingd-config` revision 73;
 [ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
 `scrub_progress_interval_ms` is how often at most the scrub records how far its pass is, so that a
 restart goes on there; a shorter one lets a restart read less twice and writes more records.

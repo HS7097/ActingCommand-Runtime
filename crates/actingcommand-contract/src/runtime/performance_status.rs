@@ -146,7 +146,7 @@ impl LedgerReadPagesStatus {
     }
 }
 
-/// Since 0.12.195 (`runtime-client` 42; `contracts/ledger-observer.md` §15): what the ledger's
+/// Since 0.12.196 (`runtime-client` 43; `contracts/ledger-observer.md` §15): what the ledger's
 /// background check does now, in the answer's `ledger_check` and in its own records (vocabulary
 /// `ledger_check_phase`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,7 +160,7 @@ pub enum LedgerCheckPhase {
     Waiting,
 }
 
-/// Since 0.12.195: what ended a check of the whole database file before it had read all of it
+/// Since 0.12.196: what ended a check of the whole database file before it had read all of it
 /// (vocabulary `ledger_check_interruption`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -171,7 +171,7 @@ pub enum LedgerCheckInterruption {
     RuntimeEnded,
 }
 
-/// Since 0.12.195: the latest interruption of a whole-file check.
+/// Since 0.12.196: the latest interruption of a whole-file check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerCheckInterrupted {
@@ -179,7 +179,7 @@ pub struct LedgerCheckInterrupted {
     pub by: LedgerCheckInterruption,
 }
 
-/// Since 0.12.195 (`runtime-client` 42; `contracts/ledger-observer.md` §15): how far the ledger's
+/// Since 0.12.196 (`runtime-client` 43; `contracts/ledger-observer.md` §15): how far the ledger's
 /// background check is, from memory. A round is a pass over every record and the check of the whole
 /// database file at its end. `checked_at_unix_ms` is the end of the latest round that found the
 /// ledger sound; while none has ended, `unchecked_since_unix_ms` is when the first Runtime that
@@ -399,8 +399,8 @@ fn valid_model_ref(model_ref: &str) -> bool {
 /// ledger has no reader pool. #407 PERF-READ (§1.280, since 0.12.41; `runtime-client` 6):
 /// `memory`, the process's memory and the parts its owners hold, and `vision`, each vision
 /// model's lock waits and inference times since the start (absent while no model was asked);
-/// `perf_memory_unavailable` among the warnings when `memory.process` is absent. Since 0.12.195
-/// (`runtime-client` 42): `ledger_check`, only in the answer to a request that asks for it
+/// `perf_memory_unavailable` among the warnings when `memory.process` is absent. Since 0.12.196
+/// (`runtime-client` 43): `ledger_check`, only in the answer to a request that asks for it
 /// (`PerformanceStatus.with_ledger_check`), absent when the Runtime's ledger has no background
 /// check and until that check has read where the one before it stood.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -365,7 +365,7 @@ takes the factor of the new mode. `full` is set only in the configuration file.
   `ledger_read_pages {pages, total_ms, longest_ms, last_ms}`, the view pages the ledger's
   reader pool read since the Runtime started and their summed, longest and last time in
   milliseconds, read from the ledger's memory without a writer command; it is absent without a
-  reader pool. Since 0.12.195 (`runtime-client` 42) a request with `with_ledger_check` also gets the
+  reader pool. Since 0.12.196 (`runtime-client` 43) a request with `with_ledger_check` also gets the
   optional `ledger_check {checked_at_unix_ms? | unchecked_since_unix_ms?, phase, rows_checked,
   rows_total, interrupted? {at_unix_ms, by}}`, how far the ledger's background check is
   ([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)): the end of
