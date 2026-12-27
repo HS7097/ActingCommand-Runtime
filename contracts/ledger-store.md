@@ -308,8 +308,9 @@ Observational: `provider.startup_observed`; `monitor.probe_requested`,
 `failed`, `pressure_changed`, `dedup_window`, `policy_changed`;
 `recognition.requested`, `completed`, `failed`; `artifact.verified`,
 `artifact.pin_recorded`; `runtime.fact_recorded` and `runtime.fact_invalidated`
-with an instance scope; `runtime.lifecycle_observed` carrying `device.self_check`
-or the phases `backend_open_observed`, `adb_target_recovery` and
+with an instance scope; `runtime.lifecycle_observed` carrying `device.self_check`,
+`live_view_ended` (the end of a live view, since 0.12.193; its open, a
+`command.received`, is durable) or the phases `backend_open_observed`, `adb_target_recovery` and
 `device_diagnostic_detail`. Everything else is durable, including
 `perf.balance_changed`, `artifact.created`, Runtime-scoped runtime facts (the
 configuration inventory) and every other lifecycle phase (`vendor_stdio_close`

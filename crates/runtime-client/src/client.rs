@@ -2325,7 +2325,8 @@ impl RuntimeClient {
     /// frames a second and the lease. Answers the view, its surface, its source, cap and lease. A
     /// request the contract refuses is not sent (`runtime_request_invalid`); an answer that does not
     /// hold together is unexpected; the Runtime's refusals come with their code (served since S2,
-    /// 0.12.182; `contracts/live-view.md`, "Refusals"). Read-only; the Runtime records nothing.
+    /// 0.12.182; `contracts/live-view.md`, "Refusals"). A read; since 0.12.193 the Runtime records
+    /// that the view opened and that it ended ("The two records of a view" there).
     /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later: one that
     /// does not know the request drops the connection, which this call reports as
     /// `runtime_operation_unsupported`.

@@ -4251,3 +4251,7 @@ mod gate_501_l1;
 // its round trip, and a new intent without it.
 #[path = "gate_named_tap_read.rs"]
 mod gate_named_tap_read;
+// The console's live view, S5 (ledger revision 20): the two records of a view, their round trips,
+// their closed shapes and their public projection.
+#[path = "gate_live_view_s5.rs"]
+mod gate_live_view_s5;

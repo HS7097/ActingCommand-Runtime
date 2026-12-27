@@ -13,8 +13,9 @@
 //! - **What it sends**, on one connection: one `Status` read that resolves the instance, one
 //!   `OpenLiveView` (the rate and the edge asked, the request's own default for each not asked,
 //!   the default lease), one `RenewLiveView` each third of that lease, and at the end one
-//!   `LiveViewStatus` of the view and one `CloseLiveView`. The four requests of a view record
-//!   nothing in the Runtime; the row's own record is its line, as every Lab row's.
+//!   `LiveViewStatus` of the view and one `CloseLiveView`. Since 0.12.193 the Runtime records that
+//!   the view opened and that it ended, as of any view, and nothing of the other requests; the
+//!   row's own record is its line, as every Lab row's.
 //! - **What it reads**: the surface's header and the latest frame's members
 //!   (`SurfaceReader::read_latest_meta`), each under its seqlock, as the reader of the surface
 //!   crate reads them; a read the writer was in is counted (`torn_reads`), never used. Not a byte

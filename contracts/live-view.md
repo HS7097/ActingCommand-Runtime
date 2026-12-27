@@ -8,9 +8,11 @@ numbers and synchronisation are [live-view-surface.md](live-view-surface.md)'s. 
 **since 0.12.182 (S2) the Runtime serves the four requests** with the frames the device's sessions
 take (below), and **(S3) shows a device whose capture backend keeps a continuous stream from that
 stream** ("The stream", below); **since 0.12.185 (S6) the Runtime may open a stream of an emulator
-for its views alone** ("The managed stream", below; for no application by default); frames taken
-for an idle view are a later slice's. Nothing is recorded. Shapes: `crates/actingcommand-contract`,
-`runtime/live_view.rs`; the hub: `crates/runtime-host`, `host/live_view.rs` and
+for its views alone** ("The managed stream", below; for no application by default); **since 0.12.193
+(S5) that a view opened and that it ended are recorded** ("The two records of a view", below), and
+nothing else of a view is; frames taken for an idle view are a later slice's. Shapes:
+`crates/actingcommand-contract`, `runtime/live_view.rs` and `event/payload/live_view_ended.rs`; the
+hub: `crates/runtime-host`, `host/live_view.rs`, `host/live_view_record.rs` and
 `host/display_stream.rs`; the stream's handle: `crates/device`, `capture/live_stream.rs`. The
 coordinator's rulings of 12-20 on S2 (items 1 to 11), on S3 (items 1 to 12) and on S6 (items 1 to 9),
 and of 12-25 on the S6 review, shaped what follows.
@@ -225,8 +227,9 @@ name.
 - `surface.layout` is `actingcommand.live-view.v1` and `surface.slots` 3; `source` (where the
   frames come from as the view opens) and `capture_backend` (the backend the instance's session
   uses, above) are closed words.
-- All four are general reads that record nothing ([runtime-interface.md](runtime-interface.md),
-  "New request kinds"). They are on the UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
+- All four are general reads ([runtime-interface.md](runtime-interface.md), "New request kinds"); an
+  open that opened is recorded since S5, the other three record nothing of their own. They are on the
+  UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
   the `lab` entry takes them too. Since 0.12.183 the Lab's debugging row `live-view probe`
   (`ac_live_view_probe`) sends all four, and no other row does: it opens a view of a device, reads
   its surface for some seconds without copying a picture, renews it each third of its lease and
@@ -310,6 +313,53 @@ name.
 - The surface's heartbeat moves about every 250 ms with or without a new frame, so the console
   tells a still picture (the heartbeat moves) from a stopped writer (it stops). A writer that
   follows a stream wakes at least that often too.
-- Nothing of a view is kept: the table of views lives in the Runtime's memory and ends with it, no
-  frame reaches the ledger, a file or the frame store, and nothing outlives a restart. The paging
-  file and crash dumps are outside this guarantee (the coordinator's rulings of 12-20, item 14).
+- Nothing of a view is kept but its two records (below): the table of views lives in the Runtime's
+  memory and ends with it, no frame reaches the ledger, a file or the frame store, and no view
+  outlives a restart. The paging file and crash dumps are outside this guarantee (the coordinator's
+  rulings of 12-20, item 14).
+
+## The two records of a view (S5)
+
+Since 0.12.193 (`ledger` 20, one way; the coordinator's rulings of 12-20, questions 4 and 5). A view
+leaves two records, so that who watched which device, for how long, how many frames it got and why it
+ended can be looked up afterwards. Renewals, status reads, frames, the frames taken for a view and
+the managed stream's own opens and closes are not recorded; an open that is refused is only in its
+receipt. While no view is opened the ledger is byte for byte what it was.
+
+| Record | Event type, action | Members |
+|---|---|---|
+| the open | `command.received`, `runtime.live_view` | `view_id` (integer from 1); `channel` (`ui`, `lab`, `cli`, `mcp`) and `via` (`mcp` or `ui`, on `lab` only), as on every command record |
+| the end | `runtime.lifecycle_observed`, `runtime.live_view`, payload kind `live_view_ended` | `view_id`; `end`, a word of the list above; `channel?` and `via?`, those of the open; `frames_delivered` and `frames_dropped` (integers), the counts `CloseLiveView` answers; `idle_captures?` and `captures_failed?` (integers), kept for the frames taken for an idle view and written by no Runtime yet: absent, never 0, while nothing counts them |
+
+- Both carry the links of the request that opened the view: its `request_id`, its `correlation_id`
+  and the `instance_id` of the application it named. **Pair them by `request_id`**: a `view_id` starts
+  at 1 again with each start of the Runtime. How long the view was open is the difference of the two
+  records' times.
+- **Every way to end a view is recorded**, once, with its word: a close, a lease that ran out, the
+  connection that ended, the application removed, a frame that outgrew the surface, a failure of the
+  view, the shutdown. They all pass the hub's one end of a view. No view replaces another, so there
+  is no word for that, and `stream_failed` is still used by no slice.
+- **Neither record is waited for.** The Runtime hands them to the ledger's capture queue
+  ([ledger-observer.md](ledger-observer.md) sections 2 and 7), which numbers them and returns; the
+  open is answered, and a view ends, without a commit or the ledger's reply. A ledger that is slow or
+  does not answer holds up no view, no request, no end of a connection and no shutdown, and gives
+  this path nothing that could stop the Runtime. A record's time is when it was handed over; a
+  record the ledger's check refused leaves the ledger's gap record in its place
+  (`ledger.gap_recorded`, `record_rejected`). A write the ledger gives up on for good stops the
+  Runtime as for any record (section 9.2 there); a view adds no other way.
+- **An open without an end.** A Runtime that died, or was killed, before a view ended leaves the open
+  alone. Read an open that no `live_view_ended` follows under its `request_id` before the next
+  `runtime.started` or `runtime.takeover` as a view that ended with its Runtime, at a time and with
+  counts not known; after the latest start, as a view still open. The next start makes up no end. It
+  treats the open as it treats every command such a Runtime left without its end
+  ([ledger-store.md](ledger-store.md), "Prior-epoch scope close"): it closes the scope of the open's
+  request, one `prior_epoch_scope_closed` whose `subject` names that `request` and whose
+  `scope_source` is the open, unless a session of the application whose close was confirmed in that
+  epoch closed the scope already. That record alone does not say that the end is missing: the scope
+  of a view that did end is closed the same way, as every recorded request's is.
+- **Reading them.** A `forensic` page carries both whole (the Lab's `events` reads so); `lab` and
+  `verbose` carry the open whole and of the end the event type and the action alone, as of every
+  `runtime.lifecycle_observed`; `ui` and `normal` carry the event type and the action of both
+  ([global-ledger-query.md](global-ledger-query.md)). A console that reads only to `ledger` 19
+  cannot decode a page that holds either record, whatever the page's profile but `cli` and
+  `concise`: it is upgraded first.

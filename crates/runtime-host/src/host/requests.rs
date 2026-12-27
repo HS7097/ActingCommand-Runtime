@@ -989,12 +989,12 @@ impl HostShared {
             ),
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20) gave the four requests of a view their wire shapes; S2 (`live_view.rs`) serves
-            // them: general reads that record nothing, a view owned by the request's connection,
-            // which alone renews and closes it.
+            // them: general reads, a view owned by the request's connection, which alone renews and
+            // closes it. S5 (`live_view_record.rs`): a view's open and its end are recorded.
             RuntimeOperation::OpenLiveView {
                 instance_alias,
                 request,
-            } => self.open_live_view(connection_id, instance_alias, request),
+            } => self.open_live_view(connection_id, validated, instance_alias, request),
             RuntimeOperation::RenewLiveView { view_id } => {
                 self.renew_live_view(connection_id, *view_id)
             }

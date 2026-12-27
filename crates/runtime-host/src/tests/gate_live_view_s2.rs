@@ -10,10 +10,12 @@
 //   growing, the device's size, the picture's and the alias of the session that took them; the
 //   answer names the backend the session uses.
 // - s2_g2: the same task run on two hosts, one with a view open (opened, renewed, read and closed
-//   around the run) and one without: each host's whole ledger, every record's whole content with
-//   its ids, times, positions and temporary root normalised, is the same record by record; no
-//   record names the open, the renew, the read or the close; the device took the same frames and
-//   inputs (the rulings on S2, item 2).
+//   around the run) and one without: the host without one holds no record of a view, the other the
+//   view's own two and no third (since S5: its open and its end, both under the open's request;
+//   none names the renew, the read or the close); those two left aside, each host's whole ledger,
+//   every record's whole content with its ids, times, positions and temporary root normalised, is
+//   the same record by record; the device took the same frames and inputs (the rulings on S2, item
+//   2).
 // - s2_g3: the connection that opened a view ends: the view ends `connection_closed`.
 // - s2_g4: the manual clock past a view's lease ends it `expired`; renewed, it does not end.
 // - s2_g5: views open up to `live_view.max_streams`; one more is refused; a connection that did
@@ -25,16 +27,17 @@
 //   refused `live_view_unknown`.
 // - s2_g10: another application's session on the same device takes a frame: it reaches the view.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock.
-// The helpers marked `pub(super)` serve the S3 and S6 gates too (`gate_live_view_s3`,
-// `gate_live_view_s6`), so the gates open, read and compare views and ledgers the same way;
+// The helpers marked `pub(super)` serve the S3, S5 and S6 gates too (`gate_live_view_s3`,
+// `gate_live_view_s5`, `gate_live_view_s6`), so the gates open, read and compare views and ledgers
+// the same way;
 // `gate_unknown_screen_s2` compares two hosts' ledgers by the same normalisation
 // (`normalised_ledger`).
 
 use super::*;
 use actingcommand_contract::{
-    InstanceStuckRecovery, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason, LiveViewOpened,
-    LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry,
-    MAX_LIVE_VIEW_TTL_MS,
+    EventAction, InstanceStuckRecovery, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason,
+    LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState,
+    LiveViewStatusEntry, MAX_LIVE_VIEW_TTL_MS,
 };
 use actingcommand_live_view_surface::{
     EndWord, FrameRead, FrameSource, HeaderRead, HeaderSnapshot, LiveFrame, PauseWord, SurfaceName,
@@ -522,10 +525,15 @@ fn json_shard(text: String) -> String {
     }
 }
 
+/// Whether `event` is one of a view's two records (S5), its open or its end.
+pub(super) fn of_a_view(event: &PersistedEvent) -> bool {
+    event.payload().action() == EventAction::RuntimeLiveView
+}
+
 /// What one host did, the view open or not: every record of its whole ledger, whole and
-/// normalised, but the frame cleaner's retention records, which it writes on its own time; the
-/// run's answer and whether the task succeeded; the frames the device took and its inputs; where
-/// the view's frames came from as it opened, when one was open.
+/// normalised, but the view's own two and the frame cleaner's retention records, which it writes on
+/// its own time; the run's answer and whether the task succeeded; the frames the device took and
+/// its inputs; where the view's frames came from as it opened, when one was open.
 pub(super) struct RunTrace {
     records: Vec<Value>,
     answer: RuntimeReceiptState,
@@ -536,7 +544,8 @@ pub(super) struct RunTrace {
 }
 
 /// Every record of `host`'s whole ledger, whole and normalised ([`Normaliser`]), its temporary root
-/// `root`, but the frame cleaner's retention records, which it writes on its own time.
+/// `root`, but a view's own two (S5; the caller looks at those) and the frame cleaner's retention
+/// records, which it writes on its own time.
 pub(super) fn normalised_ledger(host: &RuntimeHost, root: &TempDir) -> Vec<Value> {
     let mut normaliser = Normaliser {
         roots: root_texts(root),
@@ -546,7 +555,7 @@ pub(super) fn normalised_ledger(host: &RuntimeHost, root: &TempDir) -> Vec<Value
         .query_persisted_events_for_test(EventQuery::default())
         .expect("the whole ledger")
         .iter()
-        .filter(|event| event.payload().artifact_retention().is_none())
+        .filter(|event| event.payload().artifact_retention().is_none() && !of_a_view(event))
         .map(|event| {
             let machine: &[&str] = if event.event_type() == EventType::PerformanceSummary {
                 &MACHINE_SAMPLES
@@ -570,7 +579,8 @@ pub(super) type OnceOpen<'a> = &'a dyn Fn(&RuntimeHost, &IdentifierIssuer, Conne
 
 /// The neutral task run once on a fresh host of the fake device `state` after an observation,
 /// with a view open around it (opened before the run; renewed, read and closed after it) or
-/// without. With the view, no record names any of its four requests.
+/// without. With the view, its open is named by the view's two records and by no other, and no
+/// record names another of its requests; without one, no record is a view's.
 pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace {
     traced_run_in(state, with_view, &lone_host, &|_, _, _, _| {})
 }
@@ -638,18 +648,34 @@ pub(super) fn traced_run_in(
             "the open, the renew, the read and the close"
         );
     }
-    for request in &view_requests {
-        assert!(
-            host.query_persisted_events_for_test(EventQuery {
+    // S5: the open and the end, both under the open's request; nothing of the other three.
+    for (index, request) in view_requests.iter().enumerate() {
+        let recorded = host
+            .query_persisted_events_for_test(EventQuery {
                 request_id: Some(request.request_id()),
                 ..EventQuery::default()
             })
             .expect("the request's records")
-            .is_empty(),
-            "a request of the view recorded nothing: {:?}",
-            request.operation().kind()
-        );
+            .iter()
+            .map(PersistedEvent::event_type)
+            .collect::<Vec<_>>();
+        let expected: &[EventType] = if index == 0 {
+            &[
+                EventType::CommandReceived,
+                EventType::RuntimeLifecycleObserved,
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(recorded, expected, "{:?}", request.operation().kind());
     }
+    let of_views = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the whole ledger")
+        .iter()
+        .filter(|event| of_a_view(event))
+        .count();
+    assert_eq!(of_views, if with_view { 2 } else { 0 }, "a view's records");
     let records = normalised_ledger(&host, &root);
     host.close().expect("close host");
     RunTrace {

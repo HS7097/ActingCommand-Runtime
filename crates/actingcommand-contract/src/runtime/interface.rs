@@ -517,16 +517,17 @@ impl RuntimeOperationKind {
             // Workflow #468 S4b: one page of a window's runs, a general read that records nothing,
             // as `QueryEvents`; not on the UI list.
             | Self::QueryRuns
-            // The console's live view, S0: the four requests of a view, general reads that record
-            // nothing; on the UI list.
-            | Self::OpenLiveView
+            // The console's live view, S0: the renew, the close and the status of a view, general
+            // reads that record nothing of their own; on the UI list.
             | Self::RenewLiveView
             | Self::CloseLiveView
             | Self::LiveViewStatus => GENERAL_QUERY,
-            // General reads that record: looking at frames, instance discovery.
-            Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
-                GENERAL_RECORDED_READ
-            }
+            // General reads that record: looking at frames, instance discovery and (the console's
+            // live view, S5, `ledger` 20) the open of a view, on the UI list.
+            Self::ObserveReadonly
+            | Self::CaptureSequence
+            | Self::DiscoverInstances
+            | Self::OpenLiveView => GENERAL_RECORDED_READ,
             // General instructions: the Runtime itself does the work.
             Self::PauseScheduling
             | Self::ResumeScheduling
@@ -678,8 +679,8 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // `diagnose` and `report export`, which send it, stay whole on this entry.
             | Kind::QueryRuns
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
-            // 12-20): the four requests of a view, reads that record nothing, on the list before
-            // the console sends them; S2 (0.12.182) serves them.
+            // 12-20): the four requests of a view, reads, on the list before the console sends
+            // them; S2 (0.12.182) serves them, and since S5 (0.12.193) an open is recorded.
             | Kind::OpenLiveView
             | Kind::RenewLiveView
             | Kind::CloseLiveView
@@ -1112,8 +1113,8 @@ mod tests {
             // operation recorded through G14.
             K::RealtimeControl => (Lab(Debugging), Some(Operation), true),
             // The console's live view, S0 (`runtime-client` 34): the four requests of a view,
-            // general reads that record nothing.
-            K::OpenLiveView => (General, Some(Read), false),
+            // general reads; the open is recorded since S5 (`ledger` 20), the others are not.
+            K::OpenLiveView => (General, Some(Read), true),
             K::RenewLiveView => (General, Some(Read), false),
             K::CloseLiveView => (General, Some(Read), false),
             K::LiveViewStatus => (General, Some(Read), false),

@@ -4033,6 +4033,9 @@
         },
         "device.backend_switched": {
           "description": "An instance's touch and capture backends switched (#402 HS-2)."
+        },
+        "runtime.live_view": {
+          "description": "A live view of a device: its open (command.received) and its end (the runtime record live_view_ended) (the console's live view, S5, contracts/live-view.md \"The two records of a view\", since 0.12.193, ledger 20)."
         }
       }
     },

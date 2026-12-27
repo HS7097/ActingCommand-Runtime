@@ -1599,7 +1599,8 @@ fn live_view_surface_reaches_no_file_store_or_ledger() {
 /// a picture from the device crate's stream handle, through the hub into the surface and nowhere
 /// else. The tap's, the stream handle's and the hub's sources, and (S6, since 0.12.185) those of
 /// the stream managed for the views, name no file, no frame store, artifact or capture pipeline, no
-/// record write, no export and no print.
+/// record write, no export and no print. Since S5 (0.12.193) a view's open and its end are
+/// recorded, by a source of their own that names no frame, no picture, no stream and no surface.
 #[test]
 fn live_view_hub_and_tap_reach_no_file_store_or_record() {
     let root = workspace_root();
@@ -1635,6 +1636,25 @@ fn live_view_hub_and_tap_reach_no_file_store_or_record() {
             if source.contains(forbidden) {
                 findings.push(format!("{file} names {forbidden}"));
             }
+        }
+    }
+    let file = "crates/runtime-host/src/host/live_view_record.rs";
+    let path = root.join(file);
+    let source = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    for forbidden in [
+        "TappedFrame",
+        "FrameMailbox",
+        "LiveStream",
+        "Picture",
+        "ViewSurface",
+        "pixel",
+        "artifact",
+        "std::fs",
+        "fs::",
+    ] {
+        if source.contains(forbidden) {
+            findings.push(format!("{file} names {forbidden}"));
         }
     }
     assert!(

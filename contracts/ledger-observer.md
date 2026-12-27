@@ -175,7 +175,10 @@ sealed (§9.2: the process is stopping fatally), `writer_unavailable` once the w
 and `writer_response_timeout` when the writer does not answer the lookup. The ledger's
 implementation is `GlobalLedger::capture_handle`, whose `JointWork` is the ledger's
 `Box<dyn LedgerTransactionWork>`; `GlobalLedger::capture_status` reads the tier, both segments'
-records and bytes and the last capture number.
+records and bytes and the last capture number. The host's first caller of the capture interface,
+before AO-3's gates, is the console's live view (S5, 0.12.193; `host/live_view_record.rs`): the two
+records of a view, which wait for nothing ([live-view.md](live-view.md), "The two records of a
+view").
 
 ## 3 The fan-out point and the `observe_trigger` invariant (AO-3)
 

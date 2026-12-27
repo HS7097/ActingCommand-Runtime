@@ -24,6 +24,9 @@ pub use device_self_check::*;
 // #402 HS-2 (register §1.270): `device.backend_switched`.
 mod device_backend_switched;
 pub use device_backend_switched::*;
+// The console's live view, S5 (ledger revision 20): `live_view_ended`.
+mod live_view_ended;
+pub use live_view_ended::*;
 mod task_selection;
 pub use task_selection::*;
 // Workflow #383 SH-1 (register §1.1, §1.2, §1.4): the v0.12.0 shapes of the ledger observer,
@@ -405,6 +408,11 @@ pub struct ObservationPayload {
     /// revision-13 bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_step_action_id: Option<crate::ActionId>,
+    /// Ledger revision 20 (the console's live view, S5): the view an `OpenLiveView` opened, on the
+    /// `command.received` of the action `runtime.live_view`, which always names it; no other
+    /// record may carry it, so every other record keeps its revision-19 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view_id: Option<u64>,
     audit: SanitizedAudit,
 }
 
@@ -6787,6 +6795,11 @@ trait PayloadDetail {
     fn source_step_action_id(&self) -> Option<crate::ActionId> {
         None
     }
+
+    /// Ledger revision 20 (the console's live view, S5): the view an open's record names.
+    fn opened_view_id(&self) -> Option<u64> {
+        None
+    }
 }
 
 macro_rules! common_detail_accessors {
@@ -6830,6 +6843,12 @@ impl ObservationPayload {
     /// of records name it).
     pub const fn source_step_action_id(&self) -> Option<crate::ActionId> {
         self.source_step_action_id
+    }
+
+    /// Ledger revision 20 (the console's live view, S5): the view an `OpenLiveView` opened, on its
+    /// `command.received`; `None` on every other record.
+    pub const fn view_id(&self) -> Option<u64> {
+        self.view_id
     }
 }
 
@@ -7362,6 +7381,10 @@ impl PayloadDetail for ObservationPayload {
     fn source_step_action_id(&self) -> Option<crate::ActionId> {
         self.source_step_action_id
     }
+
+    fn opened_view_id(&self) -> Option<u64> {
+        self.view_id
+    }
 }
 
 impl PayloadDetail for InputIntentPayload {
@@ -7881,6 +7904,9 @@ struct ObservationDraft {
     /// was made for; only [`CapturePayloadDraft::requested_for_step`] and
     /// [`ApplicationPayloadDraft::intent_for_step`] set it.
     source_step_action_id: Option<crate::ActionId>,
+    /// Ledger revision 20 (the console's live view, S5): the view an open opened; only
+    /// [`CommandPayloadDraft::live_view_opened`] sets it.
+    view_id: Option<u64>,
     audit: AuditInput,
 }
 
@@ -9589,6 +9615,7 @@ impl ObservationDraft {
             device_diagnostics: None,
             channel: None,
             source_step_action_id: None,
+            view_id: None,
             audit,
         }
     }
@@ -9606,6 +9633,7 @@ impl ObservationDraft {
             // application intent name their step (Workflow #501 P2); every other record of the
             // two kinds keeps its revision-13 bytes.
             source_step_action_id: self.source_step_action_id,
+            view_id: self.view_id,
             audit: self.audit.sanitize(fingerprinter)?,
         })
     }
@@ -10124,6 +10152,7 @@ enum RuntimeDraftKind {
     FactSnapshot(RuntimeFactSnapshotDraft),
     DeviceSelfCheck(DeviceSelfCheckDraft),
     DeviceBackendSwitched(DeviceBackendSwitchedDraft),
+    LiveViewEnded(LiveViewEndedDraft),
 }
 
 struct RuntimeFactRecordedDraft {
@@ -10652,6 +10681,16 @@ impl CommandPayloadDraft {
     ) -> Self {
         let mut draft = ObservationDraft::new(action, audit);
         draft.channel = channel;
+        Self(CommandDraftKind::Received(draft))
+    }
+
+    /// Ledger revision 20 (the console's live view, S5; `contracts/live-view.md`, "The two records
+    /// of a view"): the `command.received` of an `OpenLiveView` that opened the view `view_id`,
+    /// action `runtime.live_view`, with the channel the door tagged the request with.
+    pub fn live_view_opened(view_id: u64, channel: Option<crate::ChannelBinding>) -> Self {
+        let mut draft = ObservationDraft::new(EventAction::RuntimeLiveView, AuditInput::new());
+        draft.channel = channel;
+        draft.view_id = Some(view_id);
         Self(CommandDraftKind::Received(draft))
     }
 
@@ -12305,6 +12344,9 @@ pub enum RuntimePayload {
     /// `device.backend_switched` (#402 HS-2), a switch of an instance's backends under the
     /// lifecycle event type.
     DeviceBackendSwitched(DeviceBackendSwitchedPayload),
+    /// `live_view_ended` (the console's live view, S5; ledger revision 20), the end of a view of a
+    /// device with its counts, under the lifecycle event type and the action `runtime.live_view`.
+    LiveViewEnded(LiveViewEndedPayload),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12658,6 +12700,7 @@ family_payload!(RuntimePayload, {
     FactSnapshot => EventType::RuntimeFactSnapshot,
     DeviceSelfCheck => EventType::RuntimeLifecycleObserved,
     DeviceBackendSwitched => EventType::RuntimeLifecycleObserved,
+    LiveViewEnded => EventType::RuntimeLifecycleObserved,
 });
 family_payload!(MonitorPayload, {
     Requested => EventType::MonitorProbeRequested,
@@ -12932,6 +12975,9 @@ impl EventPayloadDraft {
                 }
                 RuntimeDraftKind::DeviceBackendSwitched(detail) => {
                     RuntimePayload::DeviceBackendSwitched(detail.sanitize(fingerprinter)?)
+                }
+                RuntimeDraftKind::LiveViewEnded(detail) => {
+                    RuntimePayload::LiveViewEnded(detail.sanitize(fingerprinter)?)
                 }
             }),
             Self::Monitor(value) => EventPayload::Monitor(match value.0 {
@@ -13455,6 +13501,7 @@ impl EventPayload {
                         | RuntimePayload::FactSnapshot(_)
                         | RuntimePayload::DeviceSelfCheck(_)
                         | RuntimePayload::DeviceBackendSwitched(_)
+                        | RuntimePayload::LiveViewEnded(_)
                 )
                 | Self::Ledger(LedgerPayload::Signature(_))
         ) {
@@ -13659,6 +13706,20 @@ impl EventPayload {
         }
         if let Self::Runtime(RuntimePayload::DeviceBackendSwitched(payload)) = self {
             payload.validate()?;
+        }
+        if let Self::Runtime(RuntimePayload::LiveViewEnded(payload)) = self {
+            payload.validate()?;
+        }
+        // Ledger revision 20 (the console's live view, S5): the `command.received` of
+        // `runtime.live_view` names the view it opened, numbered from 1, and no other record does.
+        let opens_a_view = matches!(self, Self::Command(CommandPayload::Received(_)))
+            && detail.action() == EventAction::RuntimeLiveView;
+        let opened = detail.opened_view_id();
+        if opened.is_some() != opens_a_view || opened == Some(0) {
+            return Err(SanitizationError::new(
+                SanitizationCode::InvalidSanitizedPayload,
+                "view_id",
+            ));
         }
         if detail.touch_response_us().is_some()
             && !matches!(self, Self::Input(InputPayload::Committed(_)))

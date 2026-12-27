@@ -265,6 +265,9 @@ pub(crate) use display_stream::DisplayStreamForTest;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
+// The console's live view, S5 (`contracts/live-view.md`, "The two records of a view"): the record of
+// a view's open and the one of its end.
+mod live_view_record;
 mod material_read;
 // #407 PERF-READ: the performance status's memory parts and vision times, from their owners.
 mod memory_status;
@@ -7766,8 +7769,9 @@ impl RuntimeHost {
         }
         // The console's live view, S2: before the connections end, so every open view ends
         // `runtime_stopping` (not `connection_closed`); its writers are joined, and (S6) the
-        // streams managed for the views begin to close, beside every end below. It records nothing
-        // and cannot fail.
+        // streams managed for the views begin to close, beside every end below. Each end is handed
+        // to the ledger's queue (S5), which the ledger's close writes out; nothing here waits for
+        // the ledger or can fail.
         shared.stop_live_views();
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,

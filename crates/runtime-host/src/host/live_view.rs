@@ -13,10 +13,12 @@
 //!   of the device; the view reads the frame tap point of every application of the device
 //!   (`ExecutionKernel::frame_tap`), the named one's first, so a frame any of their sessions takes,
 //!   or the stream any of them handed, reaches the view, and its slot names that application.
-//! - **Nothing is recorded or kept.** No request of a view writes a record; a frame goes from the
-//!   tap's mailbox, or a picture from the stream, resampled to RGBA8, into the surface and nowhere
-//!   else: no file, frame store, artifact, record or log. The table lives in memory and ends with
-//!   the Runtime. The daemon's log has one line at each open and end of a view
+//! - **No frame is recorded or kept.** A frame goes from the tap's mailbox, or a picture from the
+//!   stream, resampled to RGBA8, into the surface and nowhere else: no file, frame store, artifact,
+//!   record or log. The table lives in memory and ends with the Runtime. Since S5 (0.12.193) a view
+//!   leaves two records, its open and its end, which `live_view_record.rs` hands to the ledger
+//!   without waiting for it; no renewal, no status and no frame leaves one. The daemon's log has
+//!   one line at each open and end of a view
 //!   (`live_view_surface_mapped`, `live_view_surface_released`): how many views are open and the
 //!   bytes their surfaces map, numbers alone (the rulings on S2, item 3).
 //! - **The stream** (S3). A tap point holds the live stream its application's session handed
@@ -88,8 +90,10 @@
 //! stream are taken alone, each released before the next and before any lock below; so are the
 //! locks of the managed streams (`display_stream.rs`), never under a view's. The table lock is not
 //! a leaf: an open holds it while it subscribes the view's mailbox to the device's tap
-//! points (each point's list of mailboxes, a leaf) and, when the view's writer does not start,
-//! while it ends the view (the view's state lock, then the mailbox's own locks). A view's follow
+//! points (each point's list of mailboxes, a leaf), when the view's writer does not start, while it
+//! ends the view (the view's state lock, then the mailbox's own locks), and while it hands the
+//! view's open to the ledger's capture queue (S5; the queue's lock, a leaf no commit is waited for
+//! under), so that no end of the view is recorded before it. A view's follow
 //! lock (the stream it follows, its buffer) is taken by a serve that reads the stream, with no
 //! other lock held, and under it the view's state lock and the stream's own; nothing else waits
 //! for it (an end and a serve of the tap only try it, to let the buffer go), so ending a view never
@@ -102,6 +106,7 @@
 //! other.
 
 use super::display_stream::{DisplayRead, DisplayStreams, ViewDisplay};
+use super::live_view_record::ViewRecord;
 use super::*;
 use crate::codes::{HostCode, LiveViewCode, LiveViewSurfaceStep};
 use crate::time::RuntimeClockSample;
@@ -141,6 +146,9 @@ pub(super) struct LiveViews {
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The streams the Runtime opens for the views alone (S6).
     pub(super) streams: DisplayStreams,
+    /// S5, tests: the ends of views are not recorded, as of a Runtime that died before them.
+    #[cfg(test)]
+    ends_lost: AtomicBool,
 }
 
 /// The views, open and ended.
@@ -254,6 +262,8 @@ struct View {
     /// The application `OpenLiveView` named, and its id.
     instance_alias: String,
     instance_id: InstanceId,
+    /// What its open's record and its end's share (S5).
+    record: ViewRecord,
     /// The tap points of the device's applications, the named application's first.
     taps: Vec<Arc<FrameTapPoint>>,
     mailbox: Arc<FrameMailbox>,
@@ -702,6 +712,12 @@ impl LiveViews {
             let _ = handle.join();
         }
     }
+
+    /// S5, tests: whether the ends of views are left unrecorded.
+    #[cfg(test)]
+    pub(super) fn ends_lost(&self) -> bool {
+        self.ends_lost.load(Ordering::Acquire)
+    }
 }
 
 impl View {
@@ -807,10 +823,11 @@ fn serve_view(host: &Weak<HostShared>, view: &Arc<View>) {
 
 impl HostShared {
     /// `OpenLiveView` (`contracts/live-view.md`): a view of the device of `instance_alias`, owned
-    /// by `connection_id`. See the module's description.
+    /// by `connection_id`, whose request is `validated`. See the module's description.
     pub(super) fn open_live_view(
         &self,
         connection_id: ConnectionId,
+        validated: &ValidatedRuntimeRequest<'_>,
         instance_alias: &str,
         request: &LiveViewRequest,
     ) -> Result<OperationSuccess, RequestFailure> {
@@ -934,6 +951,7 @@ impl HostShared {
             connection_id,
             instance_alias: instance_alias.to_owned(),
             instance_id,
+            record: self.live_view_record(validated, instance_id),
             taps,
             mailbox,
             request: *request,
@@ -987,6 +1005,9 @@ impl HostShared {
             }
         };
         table.last_id = view_id;
+        // S5: recorded under the table's lock, which every end takes before it is recorded, so the
+        // open is always the first of the view's two records.
+        self.record_live_view_opened(&view.record, view_id);
         table.open.insert(view_id, view);
         let line = table.memory_line(LiveViewCode::SurfaceMapped);
         drop(table);
@@ -1600,9 +1621,10 @@ impl HostShared {
     /// Ends `view` with `end`: the managed stream let go, it is unsubscribed from every tap, its
     /// mailbox closed (a frame still in it counted left out, its spares freed), its buffer of
     /// stream pixels freed unless a serve holds it (that serve frees it), its surface ended with
-    /// the last heartbeat `heartbeat_unix_ms`, and it leaves the open views (kept among the ended ones when
-    /// `keep_ended`), which the daemon's log says. Never waits for the view's writer. Returns its
-    /// final counts, `None` when it had ended already.
+    /// the last heartbeat `heartbeat_unix_ms`, and it leaves the open views (kept among the ended
+    /// ones when `keep_ended`), which its record (S5) and the daemon's log say. The one way a view
+    /// ends. Never waits for the view's writer or the ledger. Returns its final counts, `None` when
+    /// it had ended already.
     fn end_live_view(
         &self,
         view: &View,
@@ -1666,7 +1688,9 @@ impl HostShared {
             }
         }
         drop(table);
+        // Taken off the table by this end alone, so recorded once (S5) and said once.
         if let Some(line) = line {
+            self.record_live_view_ended(&view.record, view.id, end, counts);
             self.fatal.report_live_view_memory(&line);
         }
         Some(counts)
@@ -1706,6 +1730,31 @@ impl RuntimeHost {
             )
             .map(|_| ())
             .map_err(|error| RuntimeHostError::execution(operation, &error))
+    }
+
+    /// S5: ends the open view `view_id` with `end` as the hub ends any view, for the ends a test
+    /// cannot bring about from outside.
+    pub(crate) fn end_live_view_for_test(
+        &self,
+        view_id: u64,
+        end: LiveViewEnd,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(ContractLocation::LiveViewStatus)?;
+        let view = shared.live_views.table().open.get(&view_id).cloned();
+        if let Some(view) = view {
+            let at = shared.clock.sample()?.unix_ms;
+            shared.end_live_view(&view, end, at, true);
+        }
+        Ok(())
+    }
+
+    /// S5: from now on no end of a view is recorded, as if this Runtime had died before it.
+    pub(crate) fn lose_live_view_ends_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(ContractLocation::LiveViewStatus)?
+            .live_views
+            .ends_lost
+            .store(true, Ordering::Release);
+        Ok(())
     }
 }
 

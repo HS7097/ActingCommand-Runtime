@@ -59,7 +59,10 @@ pub(crate) fn commit_sync(payload: &EventPayload) -> CommitSync {
         // Classified by payload. The event type is derived from the payload, so the
         // other payload arms are unreachable by construction; they stay durable.
         EventType::RuntimeLifecycleObserved => match payload {
-            EventPayload::Runtime(RuntimePayload::DeviceSelfCheck(_)) => CommitSync::Normal,
+            // The console's live view, S5: a view's end is observed; nothing is decided by it.
+            EventPayload::Runtime(
+                RuntimePayload::DeviceSelfCheck(_) | RuntimePayload::LiveViewEnded(_),
+            ) => CommitSync::Normal,
             EventPayload::Runtime(RuntimePayload::LifecycleObserved(lifecycle)) => {
                 lifecycle_commit_sync(&lifecycle.phase())
             }
