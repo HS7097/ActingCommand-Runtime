@@ -573,7 +573,8 @@ impl ChainBench {
     }
 
     // A start of the Runtime over `root`: the instance on the fake device `state`, whose OCR shows
-    // `shown`, each task's procedure bound to its package, and each of the instance's switches `keys` on.
+    // `shown`, each task's procedure bound to its package, and of the instance's two resource book switches
+    // `keys` on. The configuration names both, as every start's does: an instruction sets no key it lacks.
     fn start(
         root: &TempDir,
         clock: &Arc<ManualRuntimeClock>,
@@ -593,7 +594,10 @@ impl ChainBench {
         }))
         .expect("procedure manifest");
         let mut manifest_of_config = no_progress_off_manifest(&instance);
-        for key in keys {
+        for key in [
+            actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED,
+            actingcommand_runtime_config::scheduling::RESOURCE_BOOK_SPENDING,
+        ] {
             manifest_of_config
                 .parameters
                 .push(actingcommand_contract::ConfigParameter {
@@ -601,15 +605,13 @@ impl ChainBench {
                         &crate::failure_identity::identifier_text(&instance),
                         key,
                     ),
-                    value: actingcommand_contract::FactScalar::Boolean(true),
+                    value: actingcommand_contract::FactScalar::Boolean(keys.contains(&key)),
                     source: actingcommand_contract::ConfigParameterSource::Explicit,
                     settable: false,
                 });
         }
-        if !keys.is_empty() {
-            actingcommand_runtime_config::annotate_settable(&mut manifest_of_config.parameters)
-                .expect("the switches are in the key table");
-        }
+        actingcommand_runtime_config::annotate_settable(&mut manifest_of_config.parameters)
+            .expect("the switches are in the key table");
         let mut configured = config(root)
             .with_policy_inputs(PolicyInputSnapshot::new(Self::facts(), Self::resources()))
             .with_runtime_clock(clock.clone())

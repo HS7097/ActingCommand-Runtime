@@ -329,12 +329,25 @@ impl Bench {
         on: &[&'static str],
         physical: bool,
     ) -> RuntimeHost {
+        // Workflow #522 BOOK-B4b-4b: with each instance's second switch, off: a start's configuration
+        // names every key, and an instruction sets none it lacks.
         let mut parameters = [A, B]
             .into_iter()
             .zip(ids)
-            .map(|(alias, id)| ConfigParameter {
-                key: switch_of(id),
-                value: FactScalar::Boolean(on.contains(&alias)),
+            .flat_map(|(alias, id)| {
+                let of = crate::failure_identity::identifier_text(&id);
+                let spending = actingcommand_runtime_config::scheduling::RESOURCE_BOOK_SPENDING;
+                [
+                    (switch_of(id), on.contains(&alias)),
+                    (
+                        actingcommand_runtime_config::instance_key(&of, spending),
+                        false,
+                    ),
+                ]
+            })
+            .map(|(key, on)| ConfigParameter {
+                key,
+                value: FactScalar::Boolean(on),
                 source: ConfigParameterSource::Explicit,
                 settable: false,
             })
