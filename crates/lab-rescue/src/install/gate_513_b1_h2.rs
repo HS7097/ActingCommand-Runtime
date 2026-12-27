@@ -52,6 +52,13 @@
 //   (the order of the two put-backs pinned: the other order leaves no row at that stop);
 // - `b1h2_t13_the_link_is_read_from_the_fact_snapshot_by_instance_id`: the records of a fact
 //   snapshot read as the checks read them: an instance's `device.link` found by its instance id.
+// Hot slice 1 (`gate_513_hot1`), of the handset's two files beside the emulators' entries:
+// - `b1h2_t14_files_put_back_by_hand_end_the_refused_apply`: an apply with no answer, the kept
+//   configuration copied back by hand, the new binding file left or taken away: `op resume` ends with
+//   the refusal, both files as before the command, nothing unfinished;
+// - `b1h2_t15_a_configuration_changed_between_the_two_swaps_has_the_binding_file_put_back`: stopped
+//   with only the binding file swapped, the configuration changed by another hand: `op resume` ends
+//   `config_base_changed`, that configuration left, the binding file put back, nothing applied.
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files, every key made up.
 
@@ -1647,6 +1654,87 @@ fn b1h2_t12_a_stop_after_the_configuration_is_put_back_resumes_to_the_refusal() 
     );
     assert!(!unfinished(&root));
     assert_eq!(request_words(&host), ["dry run", "apply"]);
+}
+
+#[test]
+fn b1h2_t14_files_put_back_by_hand_end_the_refused_apply() {
+    let temp = TempDir::new().expect("tempdir");
+    for bindings_too in [false, true] {
+        let label = if bindings_too { "both" } else { "config" };
+        let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
+        let root = running(temp.path(), label, &host, APPLIES);
+        let old = fs::read(root.join(CONFIG)).expect("the configuration");
+        let before = journals(&root);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied: false },
+        ]);
+        let (line, exit) = add(&host, &root);
+        assert_ne!(exit, 0, "{label}: {line}");
+        assert_both_new(&root, label);
+        let (id, journal) = new_replaces(&root, &before)[0].clone();
+        // A person copies the kept configuration back; with `bindings_too` the new binding file, of
+        // which there was none before, is taken away too.
+        let kept = journal["inputs"]["backup"].as_str().expect("the kept file");
+        fs::copy(kept, root.join(CONFIG)).expect("copied back by hand");
+        if bindings_too {
+            let file = binding_file(&root).expect("the binding file");
+            fs::rename(&file, file.with_extension("elsewhere")).expect("taken away by hand");
+        }
+
+        let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+        assert_eq!(exit, 1, "{label}: {resumed}");
+        assert_eq!(
+            top_value(&resumed, "install_refusal"),
+            "config_refused_by_target",
+            "{label}: {resumed}"
+        );
+        assert!(
+            refusal_of(&resumed["outcome"], "swap_not_reversed").is_none(),
+            "{label}: {resumed}"
+        );
+        assert_as_before(&root, &old, label);
+        let journal = journal_now(&root, &id);
+        assert_eq!(
+            step_rows(&journal),
+            hot_rows(["done", "done", "undone", "undone", "done"]),
+            "{label}: {journal}"
+        );
+        assert!(!unfinished(&root), "{label}");
+    }
+}
+
+#[test]
+fn b1h2_t15_a_configuration_changed_between_the_two_swaps_has_the_binding_file_put_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "base-changed", &host, APPLIES);
+    let before = journals(&root);
+    host.crash_after.set(Some(3));
+    let (line, exit) = add(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    assert!(binds_phone(&root), "{:?}", binding_rows(&root));
+    let id = new_replaces(&root, &before)[0].0.clone();
+    let other = rewrite(&root.join(CONFIG));
+
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+    assert_eq!(exit, 1, "{resumed}");
+    assert_eq!(
+        top_value(&resumed, "install_refusal"),
+        "config_base_changed",
+        "{resumed}"
+    );
+    // That hand's configuration whole, the binding file as before the command, nothing applied or
+    // under way.
+    assert_as_before(&root, &other, "base-changed");
+    let journal = journal_now(&root, &id);
+    assert_eq!(
+        step_rows(&journal),
+        hot_rows(["done", "done", "undone", "planned", "planned"]),
+        "{journal}"
+    );
+    assert_eq!(request_words(&host), ["dry run"]);
+    assert!(!unfinished(&root));
 }
 
 #[test]

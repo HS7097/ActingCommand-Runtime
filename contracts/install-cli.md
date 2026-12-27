@@ -1448,7 +1448,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
     and in place and the command's own hold kept (`next` its `release-hold`), as after a restart. The
     file's value of such a key is in use then: nothing is left to do unless the instruction is wanted
-    again (`config set` of the key).
+    again: since 0.12.195 `next` names that too, `config_set`, one `config set` of the dropped keys
+    with the values the instructions had (whoever runs it sets them over the file's).
     **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
     refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
     `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an
@@ -1473,6 +1474,23 @@ restore` ([lab-operations.json](lab-operations.json)).
     `undo` puts the file back before the apply is sent, or once no Runtime runs; while the Runtime
     runs on the new file, or the apply was sent, it is `change_applied`, `next` naming `op resume` of
     an unfinished operation and `config restore` of the kept file of an ended one.
+  - **The base, looked at again** (Workflow #513 hot slice 1, since 0.12.195), of `instance add` on
+    every path, `instance remove` and a change of one entry without a restart, in the command's own run
+    and in `op resume`. Until the configuration is swapped in, the live file is looked at before each
+    close, stage and swap: one that is no longer the file the candidate was composed from ends the
+    operation `config_base_changed` (`path` the live file), so that another hand's change is never
+    swapped over. That file stays as it is; a handset's binding file swapped in already is put back;
+    the operation's own pauses are handed back (after a close, with no Runtime running, they stay,
+    `next` naming `start` and `release_hold`); nothing is unfinished: `instance add` and `instance
+    remove` run again compose from the file as it is now, and the file of a `config replace` is to be
+    made anew from it. A live file that cannot be read says nothing: the operation stays, for `op
+    resume`.
+    **A file put back by hand.** When the Runtime refuses the apply of one of these three and another
+    hand put the file from before back already (`.prev-<ms>` copied over the live file; a first binding
+    file taken away), that is the put-back: the operation ends with the refusal and nothing unfinished
+    (before, `swap_not_reversed` at every `op resume`), the swap recorded `by_hand`. The candidate went
+    with the file it replaced, so no restart follows even for `unsupported_change`; `next` then names
+    the command again (`instance_add`, `instance_remove`, `config_replace` of the file given).
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -3499,7 +3517,10 @@ is absolute (the private binding file of `instance add --handset` and `instance 
 the root) names that path as it is; a relative one is below the root, as before. Workflow #513
 B1-H2 (since 0.12.134): the `apply_change` of an Android handset added without a restart names
 the binding file's swap too (`bindings_swap`, before the configuration's), which a refused apply
-puts back after the configuration's ("An Android handset without a restart").
+puts back after the configuration's ("An Android handset without a restart"). Workflow #513 hot slice
+1 (since 0.12.195): a `close`, `stage_file` or `swap_file` of `instance add`, `instance remove` or a
+change of one entry runs, resumed or not, only while the live configuration is the one its candidate
+was composed from ("The base, looked at again").
 
 `<ms2>` is the undo's own Unix milliseconds. Crash points: before the first swap the live tree is
 untouched (resume restages, undo abandons the parts); between swaps every file is old or new,
@@ -3904,6 +3925,10 @@ the fragment registers, names the command.
   the existing `files` (each file of the two swaps as it is now, its `.prev-<ms>` and its part)
   beside the `swap_not_reversed` link of each such file, and the existing `next` with `undo`; no
   code or key is new.
+- **Workflow #513 hot slice 1** (since 0.12.195; "The base, looked at again"): the existing
+  `config_base_changed` (`path`) also ends an operation of `instance add`, `instance remove` or a
+  change of one entry before its swap, `op resume`'s run too; `next` has the forms `config_set` and
+  `instance_remove`; no code, location or key is new.
 - **#503 INST-DISK** (since 0.12.132; "The state disk before a restart"): `install_refusal`
   `state_disk_low` (`path`, `free_bytes`, `limit_bytes`) and `state_disk_unreadable` (`path`,
   `limit_bytes`, the read's failure as the cause), of `install_update_plan`,

@@ -92,8 +92,15 @@
 //!   its undo is allowed as an addition's (before the apply is sent, or once it was with no Runtime
 //!   running), but refused `change_applied` while the running Runtime uses the new file, naming
 //!   `config restore` of the kept file ([`way_back`]).
+//! - **Hot slice 1** (Workflow #513, since 0.12.195), of all three kinds: a file from before that
+//!   another hand put back already (the kept copy copied over it) needs no put-back
+//!   (`config_swap::back_already`), so a refused apply ends with its refusal and nothing unfinished;
+//!   the candidate is gone with it, so no restart follows and `next` names the command again. A check
+//!   `instructions` that failed has `next` name `config set` of the dropped ones ([`set_again`]). And
+//!   the live file is looked at again before every step up to the configuration's swap, `op resume`'s
+//!   above all (`config_swap::base_changed`): another hand's change since is never swapped over.
 
-use super::config_swap::{self, Candidate};
+use super::config_swap::{self, BY_HAND, Candidate};
 use super::deploy::StepEnd;
 use super::files;
 use super::host::Host;
@@ -171,6 +178,10 @@ const CHANGE_MEMBER: &str = "change";
 const QUIET_MEMBER: &str = "quiet";
 /// Workflow #513 B1-4: the `next` form of `config restore` of the file a change replaced.
 const CONFIG_RESTORE: &str = "config_restore";
+/// Workflow #513 hot slice 1: the `next` form of `config set` of the instructions an applied file
+/// dropped ([`set_again`]), and the one of a removal whose candidate is gone.
+const CONFIG_SET: &str = "config_set";
+const INSTANCE_REMOVE: &str = "instance_remove";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
 /// Runtime takes only with a restart, and the member that holds a change it answered.
 const RESTART_KEYS: &str = "restart_keys";
@@ -285,10 +296,12 @@ pub(crate) fn problem(outcome: &Outcome) -> Option<&str> {
 
 /// Fix round 1 (rulings 34 and 37): whether the hot path's operation that ended as `outcome`, its
 /// step `apply_change` having recorded `evidence`, sends the command to the restart path: the apply
-/// refused `unsupported_change` and the file put back.
+/// refused `unsupported_change` and the file put back. Workflow #513 hot slice 1: by the operation,
+/// not by another hand ([`BY_HAND`]): the candidate the restart would swap in is gone then, and that
+/// hand wants the file from before.
 pub(crate) fn restarts(outcome: &Outcome, evidence: &Value) -> bool {
-    problem(outcome) == Some(APPLY_RESTART_PROBLEM)
-        && evidence.get(PUT_BACK).and_then(Value::as_bool) == Some(true)
+    let says = |member: &str| evidence.get(member).and_then(Value::as_bool) == Some(true);
+    problem(outcome) == Some(APPLY_RESTART_PROBLEM) && says(PUT_BACK) && !says(BY_HAND)
 }
 
 /// What the dry run decided.
@@ -868,10 +881,43 @@ fn verify(
     if failed.contains(&INSTRUCTIONS)
         && let Some(compared) = instructions
     {
+        // Workflow #513 hot slice 1: and how to have an instruction again, for who still wants it.
+        if let Some(words) = set_again(&compared) {
+            next_form(&mut members, CONFIG_SET, words);
+        }
         members.insert(INSTRUCTIONS.to_owned(), compared);
     }
     members.insert("failed_checks".to_owned(), json!(failed));
     Ok(StepEnd::Ends(refusal, members))
+}
+
+/// Workflow #513 hot slice 1 (`contracts/install-cli.md`, "Replacing the configuration without a
+/// restart"): `config set` of every instruction the applied file dropped or superseded, as the check
+/// `compared` them (its `dropped` keys, each with the value its `expected` row recorded): one command,
+/// as the core row's words (`<key>=<json>`). The file's own value of such a key is in use until then,
+/// so it is for who still wants the instruction. `None` when none was dropped.
+fn set_again(compared: &Value) -> Option<Value> {
+    let dropped = compared.get("dropped")?.as_array()?;
+    let changes = compared
+        .get("expected")?
+        .as_array()?
+        .iter()
+        .filter(|row| {
+            row.get("config_key")
+                .is_some_and(|key| dropped.contains(key))
+        })
+        .filter_map(|row| {
+            let key = row.get("config_key")?.as_str()?;
+            let value = row.get("value_json")?.as_str()?;
+            Some(Value::String(format!("{key}={value}")))
+        })
+        .collect::<Vec<_>>();
+    if changes.is_empty() {
+        return None;
+    }
+    let mut words = vec![json!("config"), json!("set")];
+    words.extend(changes);
+    Some(Value::Array(words))
 }
 
 /// Rulings 28, 35, 36 and 37: the apply refused (`refused`, which `evidence` records on disk
@@ -954,12 +1000,20 @@ fn refused_apply(
             if left || undone {
                 continue;
             }
-            config_swap::put_back(operation, swap)
-                .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
-            operation.undone(swap, Some(json!({"put_back": true})))?;
+            // Workflow #513 hot slice 1: another hand put the file from before back already: that is
+            // the put-back.
+            let by_hand = config_swap::back_already(operation, swap)?;
+            if !by_hand {
+                config_swap::put_back(operation, swap)
+                    .map_err(|failure| failure.joined(CauseRelation::CausedBy, refused.clone()))?;
+            }
+            operation.undone(swap, Some(config_swap::put_back_record(by_hand)))?;
             host.after_undone(operation.id(), swap)?;
         }
     }
+    let by_hand = swaps
+        .iter()
+        .any(|&swap| config_swap::put_back_by_hand(operation.journal(), swap));
     // Workflow #513 B1-3b (ruling 91): then a removal's own pause handed back (Workflow #513 B1-4:
     // and a change's).
     let mut members = if intent.holds_target() {
@@ -989,14 +1043,21 @@ fn refused_apply(
         return Ok(StepEnd::Ends(refusal, members));
     }
     evidence[PUT_BACK] = Value::Bool(true);
+    // Workflow #513 hot slice 1: the operation's own version went with the file the other hand
+    // replaced, so no restart follows with it ([`restarts`]): the answer names the command again, as
+    // `op resume`'s does.
+    if by_hand {
+        evidence[BY_HAND] = Value::Bool(true);
+    }
+    let again = resuming || by_hand;
     operation.close_with_end(n, evidence);
-    if resuming
+    if again
         && problem(&refused) == Some(APPLY_RESTART_PROBLEM)
         && let Some(record) = operation.journal().inputs.get(config_swap::ADDED_INPUT)
     {
         next_form(&mut members, "instance_add", add_again(record));
     }
-    if resuming
+    if again
         && intent.change
         && problem(&refused) == Some(APPLY_RESTART_PROBLEM)
         && let Some(file) = replaced_with(operation.journal())
@@ -1021,7 +1082,15 @@ fn refused_apply(
                 members,
             ));
         }
-        if let Some(file) = replaced_with(operation.journal()) {
+        // Workflow #513 hot slice 1: put back by another hand, the candidate is gone: the removal
+        // again composes another and names it.
+        if by_hand {
+            next_form(
+                &mut members,
+                INSTANCE_REMOVE,
+                json!(["instance", "remove", intent.alias]),
+            );
+        } else if let Some(file) = replaced_with(operation.journal()) {
             next_form(&mut members, CONFIG_REPLACE, file);
         }
     }
