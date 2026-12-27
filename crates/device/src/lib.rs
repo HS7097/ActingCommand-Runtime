@@ -85,7 +85,9 @@ mod vendor_stdio_facts;
 
 pub use adb::*;
 pub use adb_bounds_diagnostic::*;
-pub use adb_server::{AdbServerProcess, AdbServerSystem, SystemAdbServer, adb_server_port};
+pub use adb_server::{
+    AdbServerProcess, AdbServerSystem, SystemAdbServer, adb_server_port, use_adb_server_port,
+};
 pub use backend_open::*;
 pub use capture::*;
 pub use codes::{

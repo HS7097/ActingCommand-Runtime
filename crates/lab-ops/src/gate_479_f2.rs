@@ -130,8 +130,8 @@ fn adb_of(root: &Path) -> PathBuf {
 }
 
 /// adb's listing, answered only for the adb at `adb`.
-fn listing_of(adb: PathBuf) -> impl Fn(&Path) -> AdbRun {
-    move |asked: &Path| {
+fn listing_of(adb: PathBuf) -> impl Fn(&Path, u16) -> AdbRun {
+    move |asked: &Path, _: u16| {
         if asked == adb.as_path() {
             AdbRun::Printed(LISTING.to_owned())
         } else {

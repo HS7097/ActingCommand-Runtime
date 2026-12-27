@@ -736,6 +736,7 @@ fn start_daemon(
         adb_requirement,
         emulator_autostart,
         process_priority: priorities,
+        adb_server_port,
         mismatched_handsets,
         device_bindings,
         device_groups,
@@ -751,6 +752,10 @@ fn start_daemon(
         &process_priority::apply(priorities, &process_priority::SystemProcessPriority),
         None,
     ));
+    // Since 0.12.195 (`contracts/runtime-config.md`, "The `adb_gate` section"): the adb server every
+    // adb command of this process uses, named before any of them runs. It is a value of the device
+    // layer and no variable of this process, whose environment other programs may inherit.
+    actingcommand_device::use_adb_server_port(adb_server_port);
     // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): a private
     // row of another device system than its handset's configuration names binds nothing; that
     // handset alone starts unbound, and the start says so in one warning daemon line each, its

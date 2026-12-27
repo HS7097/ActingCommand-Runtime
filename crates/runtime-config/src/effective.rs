@@ -40,9 +40,9 @@ use crate::table::{
 use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
-    agent_wake, device_link, device_state, display_safe_area, emulator_control, emulator_host,
-    execution, host, host_claims, idle, instance, ledger_observer, live_view, performance,
-    recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
+    adb_gate, agent_wake, device_link, device_state, display_safe_area, emulator_control,
+    emulator_host, execution, host, host_claims, idle, instance, ledger_observer, live_view,
+    performance, recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
@@ -728,6 +728,12 @@ impl EffectiveConfig {
     /// process at start, before the ledger opens.
     pub fn host_process(&self) -> Result<HostProcessConfig, ConfigFailure> {
         HostProcessConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// Since 0.12.195: `adb_gate.server_port` in effect, the port of the adb server the Runtime uses
+    /// from its start on; the start reads it once, at the assembly.
+    pub fn adb_server_port(&self) -> Result<u16, ConfigFailure> {
+        adb_gate::in_effect(&|key: &str| self.value_or_shipped(key))
     }
 
     /// STORE-FG-2: the `store_foreground` section in effect, the store applications a store
@@ -1473,6 +1479,9 @@ impl EffectiveConfig {
         }
         if sections.contains(host::SECTION) {
             self.host_process()?;
+        }
+        if sections.contains(adb_gate::SECTION) {
+            self.adb_server_port()?;
         }
         if sections.contains(store_foreground::SECTION) {
             self.store_foreground()?;

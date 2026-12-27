@@ -164,8 +164,8 @@ fn handset() -> Value {
 }
 
 /// adb lists the handset on USB as `usb:7`, its serial `serial`.
-fn listing(serial: &'static str) -> impl Fn(&Path) -> AdbRun {
-    move |_: &Path| {
+fn listing(serial: &'static str) -> impl Fn(&Path, u16) -> AdbRun {
+    move |_: &Path, _: u16| {
         AdbRun::Printed(format!(
             "List of devices attached\n{serial} device usb:1-1 product:neutral model:{MODEL} device:neutral transport_id:7\n"
         ))
@@ -174,11 +174,11 @@ fn listing(serial: &'static str) -> impl Fn(&Path) -> AdbRun {
 
 /// Fix round 1: [`listing`] when the adb run is the one at `adb`; any other adb is not started,
 /// so that a bind that lists the devices with another adb is refused `device_list_failed`.
-fn listing_of(adb: PathBuf, serial: &'static str) -> impl Fn(&Path) -> AdbRun {
+fn listing_of(adb: PathBuf, serial: &'static str) -> impl Fn(&Path, u16) -> AdbRun {
     let listed = listing(serial);
-    move |asked: &Path| {
+    move |asked: &Path, server_port: u16| {
         if asked == adb.as_path() {
-            listed(asked)
+            listed(asked, server_port)
         } else {
             AdbRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound))
         }

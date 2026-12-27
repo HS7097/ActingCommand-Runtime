@@ -381,7 +381,13 @@ Sharing the adb server (port 5037) with other tools:
 - An adb client reuses a running server whose protocol version equals its own
   (the third field of the first line of `adb version`, `41` for 37.0.1) and
   otherwise kills and restarts it. This has not been measured with several adb
-  versions; keep the tools that share port 5037 on the same adb version.
+  versions; keep the tools that share port 5037 on the same adb version. Since
+  0.12.195 a server the Runtime or the Lab starts is told not to end on another
+  client's request (`ADB_REJECT_KILL_SERVER`, adb's own switch): an adb of another
+  version then fails instead of replacing it, and such a server ends only with its
+  process, not by `adb kill-server`. The port is the configuration's
+  `adb_gate.server_port`, 5037 by default; `ANDROID_ADB_SERVER_PORT` of the
+  Runtime's environment is no longer read.
 
 ## Start, inspect and close
 

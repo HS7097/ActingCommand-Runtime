@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Test helper of `tests/guard_process.rs` and `tests/external_step.rs`: stands for the real adb. It
-//! notes each start of it in the file `FAKE_ADB_LOG` names, one line: its words, then, after ` | `,
-//! the values of adb's own variables it was given. It answers `devices` and `forward --list` with the
-//! texts `FAKE_ADB_DEVICES` and `FAKE_ADB_FORWARDS`, every other command with the text
-//! `FAKE_ADB_ANSWER` where one is given, else with `ran <the command>`, then hands its standard input
-//! on once that ended, and ends with the exit code `FAKE_ADB_EXIT`. It is no adb: it reaches no
+//! Test helper of `tests/guard_process.rs`, `tests/external_step.rs` and `tests/runtime_adb.rs`:
+//! stands for the real adb. It notes each start of it in the file `FAKE_ADB_LOG` names, one line: its
+//! words, then, after ` | `, the values of adb's own variables it was given. It answers `devices` and
+//! `forward --list` with the texts `FAKE_ADB_DEVICES` and `FAKE_ADB_FORWARDS`, every other command
+//! with the text `FAKE_ADB_ANSWER` where one is given, else with `ran <the command>`, then hands its
+//! standard input on once that ended (not while `FAKE_ADB_NO_INPUT` is set: a test's own standard
+//! input may never end), and ends with the exit code `FAKE_ADB_EXIT`. It is no adb: it reaches no
 //! device, no server and no network. Never shipped.
 
 use std::fs::OpenOptions;
@@ -23,6 +24,7 @@ fn main() {
         "ADB_SERVER_SOCKET",
         "ANDROID_ADB_SERVER_ADDRESS",
         "ANDROID_ADB_SERVER_PORT",
+        "ADB_REJECT_KILL_SERVER",
     ]
     .map(|name| format!("{name}={}", variable(name)))
     .join(" ");
@@ -45,9 +47,11 @@ fn main() {
         .and_then(|()| output.flush())
         .expect("write the answer");
     let mut input = Vec::new();
-    io::stdin()
-        .read_to_end(&mut input)
-        .expect("read the standard input");
+    if std::env::var_os("FAKE_ADB_NO_INPUT").is_none() {
+        io::stdin()
+            .read_to_end(&mut input)
+            .expect("read the standard input");
+    }
     output
         .write_all(&input)
         .and_then(|()| output.flush())

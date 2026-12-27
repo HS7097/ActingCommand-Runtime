@@ -10,6 +10,8 @@ publish = false
 
 [dependencies]
 actingcommand-contract = { path = "../actingcommand-contract" }
+# Since 0.12.195: which process listens on the adb server's port (`adb_server.rs`).
+actingcommand-host-metrics = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
 libloading = "0.8"
 # #402 RD-3: H.264 decoding for the scrcpy stream. The default `source` feature builds Cisco's
@@ -28,6 +30,5 @@ sha2 = { workspace = true }
 # Workflow #511 HOSTDESK-1: `Win32_System_StationsAndDesktops` for the window station's desktops
 # and their windows, `Win32_System_LibraryLoader` for ntdll's process query (a command line).
 # HOSTDESK-3: `Win32_System_JobObjects` for the job a started process must leave and
-# `Win32_System_Environment` for the user's default environment it starts with. Since 0.12.194:
-# `Win32_NetworkManagement_IpHelper` for the owner of the adb server's listening socket.
-windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_Storage_FileSystem","Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }
+# `Win32_System_Environment` for the user's default environment it starts with.
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem","Win32_Security", "Win32_System_RestartManager", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Environment"] }

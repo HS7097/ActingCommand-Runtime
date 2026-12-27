@@ -7723,17 +7723,32 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb guard (since 0.12.194), what the device crate reads and starts for it: the adb server is the owner of its port's listener in the system's table, told from a later process of its id by its creation time, on the port adb's own variable names or 5037, and on Windows the system names this test as the owner of a socket it listens on; a real program starts with the variables of its request, one of them in place of the user's of the same name, beside the user's others
+# The adb guard (since 0.12.194), what the device crate reads and starts for it: the adb server is the owner of its port's listener in the system's table (read by the host metrics crate since 0.12.195, for the deploy check too), told from a later process of its id by its creation time, and on Windows the system names this test as the owner of a socket it listens on; a real program starts with the variables of its request, one of them in place of the user's of the same name, beside the user's others
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-device::lib::adb_server::tests::the_server_is_the_owner_of_its_ports_listener",
+    "actingcommand-host-metrics::lib::tcp_listener::tests::the_owner_of_a_ports_row_is_the_ports_listener",
     "actingcommand-device::lib::adb_server::tests::a_process_is_told_from_a_later_one_of_its_id_by_its_creation_time",
-    "actingcommand-device::lib::adb_server::tests::the_port_is_adbs_variable_or_its_default",
     "actingcommand-device::lib::adb_server::tests::the_system_names_the_owner_of_a_listener_of_this_test",
     "actingcommand-device::lib::process_tree::tests::a_real_program_starts_with_the_requests_variables_and_the_users",
 ]
 incident = ["external programs and adb, 12-27"]
+
+# The adb gate, S0 (since 0.12.195; contracts/runtime-config.md, "The adb_gate section"): adb_gate.server_port is 5037 for a file without the section or the key, 1 to 65535 otherwise, the Runtime's read and the Lab's alike; 0, a negative number, one past 65535, a text, a fraction and a boolean are config_value_invalid naming the key. A program of the emulator's vendor run as an adb command is given nothing of adb's while adb is, and an external program's environment block holds none of adb's five variables whatever the case of their names, every other entry in its place. A devices listing and a bind ask the port of the selected or the candidate configuration, 5037 where none can be read, and a value that is no port refuses them before any adb runs; the guard adb judges as before on 5037, any adb.exe of the root being the server and no listener asked for, and on another port passes only while the root's adb.exe listens there, another program, an adb elsewhere and nobody being not_running with the port, a listener that cannot be read not_evaluated; the Lab's adb and the check's, started from a process that holds other values of adb's variables, are given the port, the switch that keeps a server from ending and none of the others
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::adb_gate::tests::the_port_is_adbs_own_unless_the_file_names_another",
+    "actingcommand-runtime-config::lib::adb_gate::tests::a_value_that_is_no_port_is_refused_naming_its_key",
+    "actingcommand-device::lib::adb::tests::a_program_that_is_no_adb_is_given_nothing_of_adbs",
+    "actingcommand-device::lib::process_tree::tests::a_programs_environment_holds_none_of_adbs_variables",
+    "actingcommand-lab-ops::lib::gate_adb_port::a_listing_and_a_bind_ask_the_configurations_adb_server",
+    "actingcommand-lab-ops::lib::gate_adb_port::the_labs_adb_is_given_the_port_and_the_switch_and_nothing_inherited",
+    "actingcommand-lab-rescue::lib::install::gate_adb_port::on_adbs_own_port_the_guard_judges_as_it_did",
+    "actingcommand-lab-rescue::lib::install::gate_adb_port::on_another_port_the_guard_judges_the_process_that_listens_there",
+    "actingcommand-lab-rescue::lib::install::gate_adb_port::the_checks_adb_is_given_the_port_and_the_switch_and_nothing_inherited",
+]
+incident = ["another program's adb stops the shared server"]
 
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]

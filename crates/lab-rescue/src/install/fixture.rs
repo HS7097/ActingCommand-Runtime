@@ -350,6 +350,15 @@ pub(super) struct FakeHost {
     /// Workflow #479 INST-HA: what every `adb devices -l` prints (none: the header alone, no
     /// device).
     pub(super) adb_listing: RefCell<Option<String>>,
+    /// Since 0.12.195: which process listens on which port (none by default), the ports asked for, in
+    /// order, and whether that read fails (never by default).
+    pub(super) listeners: RefCell<BTreeMap<u16, u32>>,
+    pub(super) ports_asked: RefCell<Vec<u16>>,
+    pub(super) listeners_unread: Cell<bool>,
+    /// Since 0.12.195: each run of the adb: its words, the port of its server, and what it prints and
+    /// ends with (`ok` and 0 by default).
+    pub(super) adb_runs: RefCell<Vec<(String, u16)>>,
+    pub(super) adb_answer: RefCell<(i32, String)>,
     /// Workflow #513 B1-2 fix round 1: taken once just before an operation's `current.json` is
     /// retired (none by default).
     pub(super) on_retire: RefCell<Option<OnceHook>>,
@@ -510,6 +519,11 @@ impl FakeHost {
             acib_calls: RefCell::new(Vec::new()),
             acib_environments: RefCell::new(Vec::new()),
             adb_listing: RefCell::new(None),
+            listeners: RefCell::new(BTreeMap::new()),
+            ports_asked: RefCell::new(Vec::new()),
+            listeners_unread: Cell::new(false),
+            adb_runs: RefCell::new(Vec::new()),
+            adb_answer: RefCell::new((0, "ok\r\n".to_owned())),
             on_retire: RefCell::new(None),
             disk_free: Cell::new(Some(1_u64 << 40)),
             disk_reads: RefCell::new(Vec::new()),
@@ -1182,13 +1196,45 @@ impl Host for FakeHost {
     }
 
     /// Workflow #479 INST-H: adb lists no device; Workflow #479 INST-HA: or what the test set.
-    fn run_adb(&self, _program: &Path) -> AdbRun {
+    fn run_adb(&self, _program: &Path, server_port: u16) -> AdbRun {
+        self.adb_runs
+            .borrow_mut()
+            .push(("devices -l".to_owned(), server_port));
         AdbRun::Printed(
             self.adb_listing
                 .borrow()
                 .clone()
                 .unwrap_or_else(|| "List of devices attached\n".to_owned()),
         )
+    }
+
+    fn run_adb_program(
+        &self,
+        _program: &Path,
+        arguments: &[OsString],
+        server_port: u16,
+        _timeout_ms: u64,
+    ) -> Result<Ran, NotRan> {
+        let words = arguments
+            .iter()
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.adb_runs.borrow_mut().push((words, server_port));
+        let (exit_code, printed) = self.adb_answer.borrow().clone();
+        Ok(Ran {
+            exit_code: Some(exit_code),
+            stdout: printed.into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome> {
+        self.ports_asked.borrow_mut().push(port);
+        if self.listeners_unread.get() {
+            return Err(Outcome::new(ActingctlCode::ProcessProbeFailed));
+        }
+        Ok(self.listeners.borrow().get(&port).copied())
     }
 }
 

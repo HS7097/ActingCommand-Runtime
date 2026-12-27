@@ -248,7 +248,7 @@ fn android_key(root: &Path) -> String {
     let listed = actingcommand_lab_ops::devices::list_with_acib(
         &request,
         None,
-        &|_: &Path| AdbRun::Printed(LISTING.to_owned()),
+        &|_: &Path, _: u16| AdbRun::Printed(LISTING.to_owned()),
         &|_: &Path, _: &AcibCall| {
             AcibRun::NotStarted(std::io::Error::from(std::io::ErrorKind::NotFound))
         },

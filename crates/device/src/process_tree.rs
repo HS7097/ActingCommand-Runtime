@@ -11,7 +11,7 @@
 //!   of the tree that fails with an unhandled exception dies at once instead of waiting on an error
 //!   dialog. The program starts with no window (`CREATE_NO_WINDOW`), with the user's default
 //!   environment (none of this process's own, as HOSTDESK-3's start in `desktop.rs`; since 0.12.194
-//!   with the variables the request names), and suspended
+//!   with the variables the request names, since 0.12.195 without adb's own), and suspended
 //!   until it is in the job, so nothing it starts is outside the job.
 //! - It inherits no handle but its own three standard handles: the start names them in a handle
 //!   list, so no other handle of the Runtime reaches the tree. The pipe ends it is given are
@@ -286,7 +286,9 @@ pub struct ProcessTreeRequest<'a> {
     /// Its working directory, by its absolute path.
     pub directory: &'a Path,
     /// Since 0.12.194: the variables, by name and value, it starts with besides the user's default
-    /// environment, each in place of the user's of the same name; empty: that environment as it is.
+    /// environment, each in place of the user's of the same name; empty: that environment alone.
+    /// Since 0.12.195 that environment is taken without adb's variables that choose a device or a
+    /// server or keep a server from ending.
     pub environment: &'a [(String, String)],
     /// The deadline: how long after the run's beginning the tree is ended, on the system's clock.
     pub time_limit: Duration,
@@ -983,7 +985,10 @@ fn quoted_argument(argument: &str) -> String {
 
 /// Since 0.12.194: an environment block (`name=value` texts in UTF-16, each ended by a NUL, then one
 /// more NUL) of `entries`, the user's own in their order, with `added` in place of any of the same
-/// name whatever its case; the block is kept in the order of the names, as the system asks.
+/// name whatever its case; the block is kept in the order of the names, as the system asks. Since
+/// 0.12.195 none of adb's variables the Runtime sets or clears for its own adb children
+/// (`actingcommand_contract::adb_child`) is among `entries` any more: a program run here is none of
+/// them, and what a person set for their own adb would point its adb at a server past the Runtime's.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn environment_block(entries: &[Vec<u16>], added: &[(String, String)]) -> Vec<u16> {
     // The name of an entry in upper case, as names are compared; a drive's own entry (`=C:=…`)
@@ -1002,6 +1007,9 @@ fn environment_block(entries: &[Vec<u16>], added: &[(String, String)]) -> Vec<u1
     let mut kept = entries
         .iter()
         .map(|entry| (name(entry), entry.clone()))
+        .filter(|(name, _)| {
+            !actingcommand_contract::adb_child::is_adb_variable(&String::from_utf16_lossy(name))
+        })
         .collect::<Vec<_>>();
     for (added_name, value) in added {
         let entry = format!("{added_name}={value}")
@@ -1359,13 +1367,8 @@ mod os {
     ) -> Result<StartedProcessTree, ProcessTreeStartError> {
         use ProcessTreeStartStep as Step;
         let environment = user_environment().map_err(|error| failed(Step::Environment, error))?;
-        // Since 0.12.194: the start's own variables; without any, the user's block as it is.
-        let own_block = (!start.environment.is_empty())
-            .then(|| environment_block(&environment.entries(), start.environment));
-        let environment_pointer = own_block.as_ref().map_or_else(
-            || environment.0.cast_const(),
-            |block| block.as_ptr().cast::<c_void>(),
-        );
+        // Since 0.12.194: the start's own variables; since 0.12.195 the user's without adb's.
+        let own_block = environment_block(&environment.entries(), start.environment);
         let job = new_job().map_err(|error| failed(Step::Job, error))?;
         let pipe_failed = |error: std::io::Error| failed(Step::Pipes, io_error_code(&error));
         let (input_reader, input_writer) = std::io::pipe().map_err(pipe_failed)?;
@@ -1428,7 +1431,7 @@ mod os {
                 null(),
                 1,
                 flags,
-                environment_pointer,
+                own_block.as_ptr().cast::<c_void>(),
                 directory.as_ptr(),
                 (&raw const startup).cast::<STARTUPINFOW>(),
                 &mut information,
@@ -1618,7 +1621,7 @@ mod tests {
     use super::{
         ProcessTreeChannel, ProcessTreeChannelIo, ProcessTreeChannelRead, ProcessTreeChannelWrite,
         ProcessTreeEnd, ProcessTreeRequest, ProcessTreeRun, ProcessTreeStdio, SystemProcessTree,
-        run_process_tree,
+        environment_block, run_process_tree,
     };
     use crate::desktop::{DesktopSystem, SystemDesktop};
     use std::path::{Path, PathBuf};
@@ -1884,6 +1887,39 @@ mod tests {
         assert_eq!(ends, [&ProcessTreeChannelRead::Ended], "{run:?}");
         assert!(matches!(run.end, ProcessTreeEnd::Exited { .. }), "{run:?}");
         assert!(run.cleanup.confirmed, "{run:?}");
+    }
+
+    // Since 0.12.195: what a person set of adb's for their own programs is not handed on, whatever
+    // the case of its name; every other entry is, in its order, with the request's own between them.
+    #[test]
+    fn a_programs_environment_holds_none_of_adbs_variables() {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let entries = [
+            "=C:=C:\\",
+            "ADB_REJECT_KILL_SERVER=1",
+            "ADB_SERVER_SOCKET=tcp:10.0.0.9:5037",
+            "ADB_VENDOR_KEYS=C:\\keys",
+            "Android_Adb_Server_Port=5038",
+            "ANDROID_ADB_SERVER_ADDRESS=10.0.0.9",
+            "ANDROID_HOME=C:\\sdk",
+            "ANDROID_SERIAL=SERIAL01",
+            "Path=C:\\tools",
+        ]
+        .map(wide);
+        let own = [("NEUTRAL".to_owned(), "own".to_owned())];
+        let block = String::from_utf16(&environment_block(&entries, &own)).expect("UTF-16 text");
+        assert_eq!(
+            block.split('\0').collect::<Vec<_>>(),
+            [
+                "=C:=C:\\",
+                "ADB_VENDOR_KEYS=C:\\keys",
+                "ANDROID_HOME=C:\\sdk",
+                "NEUTRAL=own",
+                "Path=C:\\tools",
+                "",
+                "",
+            ]
+        );
     }
 
     // Since 0.12.194: the command interpreter prints a variable the request names, one it names in

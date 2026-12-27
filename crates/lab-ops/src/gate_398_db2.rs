@@ -131,8 +131,8 @@ fn listing_text(ids: [u16; 4]) -> String {
 }
 
 /// The listing of `ids`, answered only for the adb at `adb`; any other adb is not started.
-fn listing_of(adb: PathBuf, ids: [u16; 4]) -> impl Fn(&Path) -> AdbRun {
-    move |asked: &Path| {
+fn listing_of(adb: PathBuf, ids: [u16; 4]) -> impl Fn(&Path, u16) -> AdbRun {
+    move |asked: &Path, _: u16| {
         if asked == adb.as_path() {
             AdbRun::Printed(listing_text(ids))
         } else {
@@ -693,7 +693,7 @@ fn db2_t6_an_installed_root_without_the_new_options_answers_todays_members() {
     )
     .expect("the configuration");
     let state = TempDir::new().expect("state root");
-    let run = |_: &Path| AdbRun::Printed(listing_text(FIRST));
+    let run = |_: &Path, _: u16| AdbRun::Printed(listing_text(FIRST));
     let root = Some(install.path());
 
     // Today's members, and each row's key under the installation's own secret.
@@ -738,7 +738,7 @@ fn db2_fix1_an_installed_root_whose_configuration_cannot_be_read_lists_its_rows_
     let state = TempDir::new().expect("state root");
     let config = text(&install.path().join("actingd.config.json"));
     let (install_text, state_text) = (text(install.path()), text(state.path()));
-    let run = |_: &Path| AdbRun::Printed(listing_text(FIRST));
+    let run = |_: &Path, _: u16| AdbRun::Printed(listing_text(FIRST));
 
     // The older MCP tool's call: the rows without a key, and the member that says why.
     let listed = devices::list(state.path(), Some(install.path()), &run)

@@ -35,7 +35,9 @@
 //!   ruling 69: the declared safe areas' directory and each instance's device model); `install`
 //!   (Workflow #421 INST-1, read by `actingctl install` from the configuration file,
 //!   [`install::settings`]); `host` (RB-2, Alice's ruling of 2026-10-29: the memory and I/O
-//!   priority actingd gives its own process at start); `store_foreground` (STORE-FG-2: the store
+//!   priority actingd gives its own process at start); `adb_gate` (since 0.12.195: the port of the
+//!   adb server the Runtime and its programs use, read by the Lab and the deploy check from the
+//!   configuration document, [`adb_gate::server_port`]); `store_foreground` (STORE-FG-2: the store
 //!   applications a store update package may tap in, only from the configuration file);
 //!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
 //!   each performance level allows them and the original tier's largest picture; S6: the stream
@@ -73,6 +75,8 @@
 
 // ACT-1, ACT-2 (Workflow #407): `execution.action_gap.*`, how a step goes on after its input.
 pub mod action_gap;
+// Since 0.12.195: `adb_gate.*`, the adb server the Runtime and its programs use.
+pub mod adb_gate;
 // Workflow #432 AGT-1a: `agent_wake.*`, whole or absent; no section, no keys and no rows.
 pub mod agent_wake;
 mod codes;
@@ -125,6 +129,7 @@ mod value;
 pub mod watchdog;
 
 pub use action_gap::{ActionGapConfig, ActionGapFile, ActionGapKind, ActionGapMode};
+pub use adb_gate::AdbGateFile;
 pub use agent_wake::{AgentWakeConfig, AgentWakeFile};
 pub use codes::{ConfigCode, ConfigValueProblem};
 pub use defaults::{

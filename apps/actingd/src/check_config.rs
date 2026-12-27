@@ -136,6 +136,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         // RB-2: check-config checks the `host` section (its rows are in the manifest) and
         // applies nothing; only the start sets its own priorities.
         process_priority: _,
+        // Since 0.12.195: nor any adb server; the port is in the manifest's row.
+        adb_server_port: _,
         device_groups,
         external_runners_unavailable,
         external_runners_unattached,

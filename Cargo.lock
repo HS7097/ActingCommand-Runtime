@@ -169,6 +169,7 @@ name = "actingcommand-device"
 version = "0.1.0"
 dependencies = [
  "actingcommand-contract",
+ "actingcommand-host-metrics",
  "image",
  "libloading 0.8.9",
  "openh264",

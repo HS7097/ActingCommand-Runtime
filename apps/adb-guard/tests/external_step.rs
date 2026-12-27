@@ -7,7 +7,8 @@
 //! the guard installed in a temporary install root, and the guard runs the instance's own, which is
 //! `actingcommand-adb-guard-fake-adb`. The instance is the test's own, its screen a page that follows
 //! what was done to it; the adb server is a socket the test listens on, read by the system's own
-//! table. No adb, no device and no adb server is reached.
+//! table, on the port the Runtime was told at its start (since 0.12.195, `adb_gate.server_port`). No
+//! adb, no device and no adb server is reached.
 
 #![cfg(windows)]
 
@@ -23,7 +24,7 @@ use actingcommand_contract::{
 use actingcommand_device::{
     CaptureBackend, CaptureBackendName, DeviceCloseAuthority, DeviceError,
     DeviceResourceCloseOutcome, DeviceResult, Frame, FrameMemoryBudget, InputBackend,
-    OpenedBackend, PixelFormat, SystemAdbServer,
+    OpenedBackend, PixelFormat, use_adb_server_port,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::{
@@ -46,6 +47,14 @@ const RUNNER: &str = "neutral_runner";
 const LENT: &str = "127.0.0.1:16384";
 const APPLICATION: &str = "neutral.application";
 const FAKE_ADB: &str = env!("CARGO_BIN_EXE_actingcommand-adb-guard-fake-adb");
+/// adb's variables as a person's shell may have left them to the Runtime's process.
+const INHERITED: [(&str, &str); 5] = [
+    ("ANDROID_SERIAL", "SERIAL01"),
+    ("ADB_SERVER_SOCKET", "tcp:10.0.0.9:5037"),
+    ("ANDROID_ADB_SERVER_ADDRESS", "10.0.0.9"),
+    ("ANDROID_ADB_SERVER_PORT", "5038"),
+    ("ADB_REJECT_KILL_SERVER", "0"),
+];
 
 /// The instance's screen: `home` (a red first pixel) until something was tapped, `list` (a white
 /// one) from then on, and `done` (a blue one) once the external program wrote what it saw.
@@ -387,9 +396,15 @@ fn write_package(directory: &Path) {
 // answer and exit code came back to the program; the two `kill-server` never did, and ended with 1;
 // and what was refused is one warning in the daemon's log with the command, its class and its count,
 // the guard's file taken away. The adb server is the same process throughout, so nothing else is
-// said.
+// said. Since 0.12.195: the port the Runtime uses, another than adb's own, reaches the guard's adb
+// alone; of adb's variables the external program is given none, whatever the Runtime's process
+// inherited, and that process's own are as they were.
 #[test]
 fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
+    for (name, value) in INHERITED {
+        // SAFETY: the one test of this program, before it starts any thread.
+        unsafe { std::env::set_var(name, value) };
+    }
     let folder = TempDir::new().expect("a temporary folder");
     let state_root = folder.path().join("state");
     let work_dir = state_root
@@ -401,6 +416,7 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
     write_package(&package);
     let server = TcpListener::bind(("127.0.0.1", 0)).expect("a local listener");
     let port = server.local_addr().expect("its address").port();
+    use_adb_server_port(port);
     let log = Arc::new(DaemonLog::default());
     let instance_id = *IdentifierIssuer::new()
         .expect("an identifier issuer")
@@ -411,7 +427,6 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
         RuntimeHostConfig::new(&state_root, b"adb-guard-external-step-salt")
             .with_config_manifest(configuration())
             .with_adb_guard_root(&install_root)
-            .with_adb_server_for_test(Arc::new(SystemAdbServer), port)
             .with_daemon_reporter(Arc::clone(&log) as Arc<dyn RuntimeDaemonReporter>),
         Arc::new(Provider {
             instance_id,
@@ -441,7 +456,7 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
     assert_eq!(
         fs::read_to_string(work_dir.join("seen.txt")).expect("what the program saw"),
         format!(
-            "handed {}\nkill-server ended Some(1) said \"\"\n\
+            "handed {}\ngiven []\nkill-server ended Some(1) said \"\"\n\
              {allowed} ended Some(0) said {:?}\nkill-server ended Some(1) said \"\"\n",
             guard.display(),
             format!("ran {allowed}\n"),
@@ -451,9 +466,12 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
         fs::read_to_string(work_dir.join("adb.log")).expect("the instance's own adb ran"),
         format!(
             "{allowed} | ANDROID_SERIAL= ADB_SERVER_SOCKET= ANDROID_ADB_SERVER_ADDRESS= \
-             ANDROID_ADB_SERVER_PORT={port}\n"
+             ANDROID_ADB_SERVER_PORT={port} ADB_REJECT_KILL_SERVER=1\n"
         )
     );
+    for (name, value) in INHERITED {
+        assert_eq!(std::env::var(name).as_deref(), Ok(value), "{name}");
+    }
     let told = log.external();
     let [(code, values)] = told.as_slice() else {
         panic!("one line of the external step: {told:#?}");
