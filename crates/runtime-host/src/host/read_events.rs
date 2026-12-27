@@ -56,6 +56,17 @@ impl HostShared {
         }
     }
 
+    /// Since 0.12.193 (`contracts/ledger-observer.md` §15): what the ledger's storage threads said,
+    /// in order, each to the daemon's log: a whole-file check that gave its read snapshot back
+    /// (`ledger_whole_file_check_stopped`), and the edges of a write-ahead log that is not copied
+    /// (`ledger_wal_checkpoint_failed`) or stays too long (`ledger_wal_over_limit`), which are
+    /// records of the ledger too. Nothing is latched: the Runtime keeps running.
+    pub(super) fn report_ledger_storage(&self) {
+        for report in self.ledger.take_storage_reports() {
+            self.fatal.report_ledger_storage(&report);
+        }
+    }
+
     fn report_ledger_reader_pool_finding(
         &self,
         what: &str,

@@ -62,6 +62,8 @@ pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::scrub::SteppingScrubClock;
 pub use sqlite::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop};
+// The background copy of the write-ahead log, and what the storage threads hand to actingd.
+pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
 pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};
 // Workflow #468 S4b: the hold of the run index's fill, for a Runtime host's tests.
@@ -1676,6 +1678,10 @@ pub struct GlobalLedger {
     /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): the run index's background fill,
     /// at the scrub's pace; a writer with a scrub has one.
     run_facts: Option<sqlite::run_facts::RunFactsThread>,
+    /// Since 0.12.193 (`contracts/ledger-observer.md` §15): the background copy of the write-ahead
+    /// log into the database file, which this writer's commits then do not make; a writer whose
+    /// scrub policy names it has one.
+    wal: Option<sqlite::wal_checkpoint::WalCheckpointThread>,
     /// #422 LN-7c Q: the database the frame cleaner's queries read on their own connection (a
     /// formal writer's), and how often a query looks at its stop inside a statement
     /// (`ledger_observer.read_check_vm_steps`).
@@ -2334,6 +2340,24 @@ impl GlobalLedger {
             .unwrap_or_default()
     }
 
+    /// What the ledger's storage threads said since the previous call (`contracts/ledger-observer.md`
+    /// §15): the scrub's whole-file checks that gave their snapshot back
+    /// (`ledger_whole_file_check_stopped`), then the edges of the write-ahead log's background copy
+    /// (`ledger_wal_checkpoint_failed`, `ledger_wal_over_limit`), which are records of the ledger
+    /// too. actingd writes each; nothing is latched. Empty for a ledger without a scrub. Does not
+    /// enqueue a writer command.
+    pub fn take_storage_reports(&self) -> Vec<LedgerStorageReport> {
+        let mut reports = self
+            .scrub
+            .as_ref()
+            .map(sqlite::scrub::ScrubThread::take_reports)
+            .unwrap_or_default();
+        if let Some(wal) = &self.wal {
+            reports.extend(wal.take_reports());
+        }
+        reports
+    }
+
     /// #422 LN-7c Q (final-query §1.2): a frame query on its own read-only connection to this
     /// writer's database, which `stop` interrupts within a statement. Only a formal writer has
     /// one; any other answers `writer_unavailable` (not fatal). Does not enqueue a writer command.
@@ -2515,6 +2539,13 @@ impl GlobalLedger {
             )
         });
         config.run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
+        // Since 0.12.193: the write-ahead log's background copy, whose measure of the log the
+        // scrub's whole-file check watches.
+        let wal = scrub.as_ref().and_then(|(policy, database)| {
+            policy.wal_checkpoint().map(|wal| {
+                sqlite::wal_checkpoint::WalShared::new(wal.clone(), Arc::clone(database))
+            })
+        });
         // #422 LN-7c Q: a formal writer's frame queries read the same database.
         let frame_query_database = config.scrub_database.clone();
         let read_check_vm_steps = config.read_check_vm_steps;
@@ -2666,9 +2697,15 @@ impl GlobalLedger {
                 // own connection and stops first at the close. Workflow #468 S2b: what it finds
                 // wrong with the run index goes to the run index's fill, which resets the index.
                 let scrub_run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
+                let scrub_wal = wal.clone();
                 let scrub = match scrub
                     .map(|(policy, database)| {
-                        sqlite::scrub::ScrubThread::start(database, policy, scrub_run_facts)
+                        sqlite::scrub::ScrubThread::start(
+                            database,
+                            policy,
+                            scrub_run_facts,
+                            scrub_wal,
+                        )
                     })
                     .transpose()
                 {
@@ -2692,6 +2729,12 @@ impl GlobalLedger {
                 let run_facts = run_facts.map(|(shared, database)| {
                     sqlite::run_facts::RunFactsThread::start(shared, database, history_page_rows)
                 });
+                // Since 0.12.193: the log's copy leaves the commits before the open returns, so no
+                // append of this ledger makes it; a copy that does not start is said, and the
+                // commits go on making it.
+                let wal = wal.map(|shared| {
+                    sqlite::wal_checkpoint::WalCheckpointThread::start(shared, &queue)
+                });
                 Ok(Self {
                     history_page_rows,
                     sender: Some(sender),
@@ -2707,6 +2750,7 @@ impl GlobalLedger {
                     writer_work,
                     scrub,
                     run_facts,
+                    wal,
                     frame_query_database,
                     read_check_vm_steps,
                     reader_pool,
@@ -3562,6 +3606,12 @@ impl GlobalLedger {
         // connection it sees the stop and writes nothing.
         if let Some((run_facts, started_ms)) = run_facts {
             run_facts.join(self.close_left(started_ms));
+        }
+        // Since 0.12.193: the log's copy ends after the writer, so the close's own commits make
+        // none either; it is interrupted at its next page. What is left in the log is copied by
+        // the last connection that closes, as before.
+        if let Some(wal) = self.wal.take() {
+            wal.finish();
         }
         // Workflow #383 AO-2: the spill thread stops after the writer drained the queue; then
         // the queue lets go of the writer's queue and wakes any waiter of the barrier.

@@ -2969,6 +2969,75 @@
       "common_causes": "An expected object is missing from a nonempty set, an extra object is present, or the stored SQL differs.",
       "handling": "Preserve the database and check the installed definitions against the intended build. Restart alone cannot replace a conflicting set. Use supported recovery to restore compatibility, verify the full set before reopening and recheck view queries afterward."
     },
+    "ledger_wal_checkpoint_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "segment_edge": "required",
+        "elapsed_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "The background copy of the database's write-ahead log into the database file failed (segment_edge started, its cause linked), or goes through again (ended, elapsed_ms since the first failure). No record is lost and no commit waits: the records are in the log. While it lasts the log grows. It is also said, without an end, when the copy could not start or its thread ended in a panic; the commits then copy the log themselves, as SQLite does by default.",
+      "common_causes": "The disk is full or refuses writes to the database file, or the file was changed from outside.",
+      "handling": "The copy is tried again at every ledger_observer.wal_checkpoint_interval_ms; nothing is to be done when it ends by itself. When it lasts, check the disk's free space and health and read the linked cause. Do not delete the log's file: it holds committed records that are nowhere else."
+    },
+    "ledger_wal_over_limit": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "segment_edge": "required",
+        "limit_bytes": "required",
+        "elapsed_ms": "required",
+        "actual_bytes": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms although it is copied in the background (segment_edge started), or no longer does (ended). elapsed_ms is how long it has been over the limit. Commits go on; reads slow down and the disk fills while it grows.",
+      "common_causes": "A reader holds one read snapshot for very long, so the log cannot be copied past it, or the copy fails (ledger_wal_checkpoint_failed beside it), or commits never leave the copy a moment to catch up.",
+      "handling": "Look for a long read beside it: an offline tool that has the database open, or a reader of the Runtime that does not end. Ending it lets the next round copy the log. When no reader is found, a restart in the ordinary way copies the log as it closes. Do not delete the log's file."
+    },
+    "ledger_whole_file_check_stopped": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "limit_bytes": "required",
+        "elapsed_ms": "required",
+        "actual_bytes": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read). It found nothing wrong up to there and says nothing about the rest. It is no error; the check starts anew at the end of the scrub's next pass.",
+      "common_causes": "Many commits while the check ran: the log cannot be copied past the check's snapshot, so it grows until the check ends.",
+      "handling": "None. A Runtime that is always this busy never finishes the check; run ledger-maintenance verify --full while it is stopped to check the whole file."
+    },
     "ledger_write_failed": {
       "category": "fatal",
       "ladder_class": "none",
@@ -7927,7 +7996,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.14",
-      "description": "Validating the background scrub's settings, at startup or when its rate changes, and running its thread: each pass walks the whole ledger chain in paced chunks on a read-only connection of its own and ends with a quick check of the whole database file."
+      "description": "Validating the background scrub's settings, at startup or when its rate changes, and running its thread: each pass walks the whole ledger chain in paced chunks on a read-only connection of its own, and at an interval of its own a pass ends with a quick check of the whole database file."
     },
     "build_lab_relations": {
       "owner": "ledger",
@@ -8000,6 +8069,14 @@
       "status": "active",
       "since": "0.12.176",
       "description": "Running the background fill of the run index once the writer is open: reading pages of records without rows, writing their rows and moving the extent, after resetting the index when a scrub finds it wrong or its extent cannot be trusted."
+    },
+    "ledger_wal_checkpoint": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Checking the settings of the write-ahead log's background copy, taking the copying over from the commits, and copying the log into the database file on a thread and a connection of its own."
     },
     "ledger_attempt_watch": {
       "owner": "ledger",

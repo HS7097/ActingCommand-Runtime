@@ -3334,3 +3334,8 @@ mod gate_rc26_lifecycle;
 // terminal holds no frame of its instance; the full view classes the frames as the query does.
 #[path = "tests/gate_run_lease_end.rs"]
 mod gate_run_lease_end;
+// The production stop of 2026-12-27 (register §1.574): no commit copies the write-ahead log back, the
+// background copy does, and the scrub's whole-file check keeps its own interval and gives its
+// snapshot back once the log passes its limit.
+#[path = "tests/gate_wal_1227.rs"]
+mod gate_wal_1227;

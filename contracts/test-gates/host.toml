@@ -2658,6 +2658,15 @@ tests = [
 ]
 incident = ["#422 LN-9"]
 
+# The production stop of 2026-12-27 (register §1.574; since 0.12.193; actingd-config 69; contracts/ledger-observer.md §15): `ledger_observer.scrub_whole_file_check_interval_ms` (86 400 000, 3600000..=2592000000), `wal_checkpoint_interval_ms` (1 000, 100..=60000), `wal_limit_bytes` (1 GiB, 16777216..=17179869184) and `wal_over_limit_ms` (300 000, 1000..=86400000) are read from the defaults file and from explicit values, refuse an instruction (read when the ledger opens) and a value out of range (c1); a host whose manifest sets the log's three keys copies its log at that interval, and a log over the configured limit for the configured time is one daemon line ledger_wal_over_limit with its values, nothing latched, the Runtime running on (h1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::ledger_observer_tests::wal_c1_the_log_keys_default_take_explicit_values_and_refuse_out_of_range_values",
+    "actingcommand-runtime-host::lib::tests::gate_wal_1227::wal_h1_a_log_over_the_configured_limit_is_one_daemon_line_and_the_runtime_keeps_running",
+]
+incident = ["12-27 stop"]
+
 # LN-VERIFY (#422; brief rd-1031/brief-ln-verify.md tests 2 to 5; register §1.241; since 0.12.36): on a real closed root whose tail (ledger_observer.open_verify_tail_records from the manifest) is shorter than its history, through RuntimeHost::maintain_ledger: ledger-maintenance verify without flags refuses a damaged keyed meta row, head record, head row and tail record with the code, operation and category --full gives, and a gap in the sequences older than the tail as sequence_discontinuity, a failure of the read with its ledger_open_measured note link; it passes a damaged old record, which --full and --frame-query refuse (ledger_record_mismatch), and a damaged page no statement of it reads, which --full refuses (state_database_corrupt); on a sound root it answers verified-sqlite-bounded, changes no file but the owner journal and reports the ledger --full reports (verified-sqlite); --full with another operation is maintenance_arguments_invalid before the root is touched
 [[gate]]
 coverage = "Y"

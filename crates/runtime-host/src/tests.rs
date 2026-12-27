@@ -1168,6 +1168,9 @@ mod gate_427a_m1;
 mod gate_ln_tune;
 // #422 LN-9: a finding of the ledger's scrub stops the Runtime as a Global failure.
 mod gate_ln9;
+// The production stop of 2026-12-27 (register §1.574): the host's ledger copies its write-ahead log
+// in the background by `ledger_observer.wal_*`, and what the copy says is a daemon line.
+mod gate_wal_1227;
 // #422 LN-VERIFY: `ledger-maintenance verify` without flags is the start's bounded check; the
 // complete read moved behind `--full`.
 mod gate_ln_verify;

@@ -58054,6 +58054,61 @@ stop the emulator, so the hand-off's look after the Stop refuses the instance.
 - (Closed by fix round 1: for an instance no wake can bring back, the race after its Stop with the
   gate open.)
 
+### 1.574 The production stop of 2026-12-27 (0.12.193): no commit copies the write-ahead log back, and the scrub's whole-file check has an interval of its own and gives its snapshot back when the log grows (the rulings are the coordinator's of 12-27, not the owner's words; coordinator work order `rd-1123/brief-ledger-scrub-wal-1227.md` after a read-only study of the stop; on main `17677bc6`, the code of v0.12.192)
+
+[ledger-observer.md](ledger-observer.md) §15 (the 0.12.193 bullet, the four keys), §9.1 and §14.1,
+[runtime-database.md](runtime-database.md) ("The write-ahead log") and
+[runtime-config.md](runtime-config.md) ("The `ledger_observer` section") are the contract.
+
+**The incident** (production, about 21.7 million records). The Runtime stopped at 07:10:55 and was
+back 23 minutes later. The scrub's first pass had ended about ten hours after the start, and the
+whole-file `quick_check` at its end held one read snapshot for about 41 minutes. The write-ahead log
+could not be copied past it and grew to about 16 GiB with some 113 000 commits. When the check
+ended, the next commit copied all of it on its way out and took 21.46 s; two appends behind it
+waited out the 10 s reply limit, and the host stopped. §1.527, finding (b), had named both halves
+in November: nothing copies the log but the commits, and the scrub's check is the longest snapshot.
+
+**What the code showed.** One connection commits, the shared one: the ledger's writer, the State
+store, the run index's fill and the frame index's marker all write on it. Every other connection
+of the Runtime is read-only (the reader pool's, the scrub's one a pass, the fill's, the frame
+cleaner's). No code set `wal_autocheckpoint` or ran a checkpoint, so SQLite's default held: the
+commit that leaves 1 000 pages or more in the log copies what no snapshot holds, and the last
+connection to close copies the rest.
+
+**The rules as built.**
+- *The check's own interval* (`scrub.rs`, `whole_file_check`): a day by default, at the end of the
+  first pass that ends after it; over `wal_limit_bytes` (1 GiB) it gives its snapshot back, says
+  `ledger_whole_file_check_stopped` (info) and starts anew at the next pass's end. What it finds
+  stops the Runtime as before.
+- *The log's copy off the commits* (`wal_checkpoint.rs`): a thread with a read-write connection of
+  its own runs SQLite's passive checkpoint every second; the shared connection's commits copy
+  nothing while it runs, and again once it ended. `ledger_wal_checkpoint_failed` and
+  `ledger_wal_over_limit` (over the limit for five minutes) say when the log is not copied.
+- *Unchanged*: the ledger's records and their shapes, what a commit guarantees, the row reads of a
+  pass and their pace, every other background thread, the close.
+
+`actingd-config` rises to 69. No other interface, no ledger revision, schema or index changes; three
+outcome codes and one location are new.
+
+**Tests.** `crates/ledger/src/global/tests/gate_wal_1227.rs` (t1 to t7, on real roots; the gate map's
+row says what each shows), `crates/runtime-host/src/tests/gate_wal_1227.rs` (h1) and
+`crates/runtime-config/src/ledger_observer_tests.rs` (c1). `ln9_c` keeps its name; the pass it runs
+no longer includes the whole-file check.
+
+**Known limits.**
+- The check's interval is the process's. A Runtime restarted more often than that never runs the
+  check, and one that is always busy gives it up each time; `ledger-maintenance verify --full` is
+  the check that ends.
+- The check still reads the whole file through the system's file cache while it runs.
+- While a long copy runs, its writes and syncs share the disk with the commits' own syncs. Not
+  measured on production.
+- A start after an unclean end still copies what the last process left in the log with one of the
+  open's own commits, before the background copy begins; nothing waits for that commit.
+- The log's file keeps its largest length until the Runtime closes.
+
+**At deploy.** Nothing to configure. After the first day the longest commit of `perf.summary`
+(`writer_lifetime_write_sync_max_ns`) says whether a commit still pays.
+
 ## 2 Removals and changes of option 丙 (M-PKG §4.3, §4.4)
 
 Deleted outright, no old-version reader (M-PKG §7). The slice named deletes the field and its

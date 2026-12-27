@@ -778,6 +778,10 @@ pub struct RuntimeHostConfig {
     /// monotonic clock.
     #[cfg(test)]
     ledger_scrub_clock_for_test: Option<Arc<dyn actingcommand_ledger::LedgerScrubClock>>,
+    /// Test only: the clock the background copy of the ledger's write-ahead log is paced on in
+    /// place of the process's monotonic clock.
+    #[cfg(test)]
+    ledger_wal_clock_for_test: Option<Arc<dyn actingcommand_ledger::LedgerScrubClock>>,
     /// #411 A65, test only: the start fails right after it appended its start event and the
     /// `runtime.instance_bound` events.
     #[cfg(test)]
@@ -918,6 +922,8 @@ impl RuntimeHostConfig {
             #[cfg(test)]
             ledger_scrub_clock_for_test: None,
             #[cfg(test)]
+            ledger_wal_clock_for_test: None,
+            #[cfg(test)]
             fail_after_start_event_for_test: false,
             #[cfg(test)]
             contained_settlement_unrecorded_for_test: false,
@@ -1034,6 +1040,16 @@ impl RuntimeHostConfig {
         clock: Arc<dyn actingcommand_ledger::LedgerScrubClock>,
     ) -> Self {
         self.ledger_scrub_clock_for_test = Some(clock);
+        self
+    }
+
+    /// Test only: the background copy of the ledger's write-ahead log is paced on `clock`.
+    #[cfg(test)]
+    pub(crate) fn with_ledger_wal_clock_for_test(
+        mut self,
+        clock: Arc<dyn actingcommand_ledger::LedgerScrubClock>,
+    ) -> Self {
+        self.ledger_wal_clock_for_test = Some(clock);
         self
     }
 
@@ -3715,6 +3731,9 @@ impl RuntimeHost {
         // Workflow #468 S2a (ledger-observer.md §11.9): the run index's background fill and the
         // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
         shared.report_ledger_run_facts();
+        // Since 0.12.193 (ledger-observer.md §15): the whole-file checks that gave their snapshot
+        // back and the edges of the write-ahead log's background copy; nothing is latched.
+        shared.report_ledger_storage();
         // #422 QR-1 fix 1 (review L-6): a reader of the ledger's pool that ended, and the writer
         // reading the pages once no reader is left, are warnings, said once; nothing is latched.
         shared.report_ledger_reader_pool_findings();
@@ -10190,18 +10209,36 @@ fn ledger_failure_plan(
     }
     // LN-9 (#422, LEAN-L §6, Alice's ruling 57): the paced background scrub of the whole chain;
     // a value the ledger does not take is refused when it opens (`invalid_ledger_config`).
-    let scrub = actingcommand_ledger::LedgerScrubPolicy::new(
-        section.scrub_rows_per_second,
-        usize::try_from(section.scrub_chunk_rows).unwrap_or(usize::MAX),
-        section.scrub_pass_interval_ms,
-    )
-    .map_err(|error| {
+    // Since 0.12.193 (the production stop of 2026-12-27): its whole-file check has an interval of
+    // its own, and the writer's log is copied back in the background, never by a commit.
+    let refused = |error: actingcommand_ledger::GlobalLedgerError| {
         RuntimeHostError::relayed_fatal(
             error.code(),
             error.operation(),
             RuntimeErrorCode::LedgerFailure,
         )
-    })?;
+    };
+    let wal = actingcommand_ledger::LedgerWalPolicy::new(
+        section.wal_checkpoint_interval_ms,
+        section.wal_limit_bytes,
+        section.wal_over_limit_ms,
+    )
+    .map_err(refused)?;
+    #[cfg(test)]
+    let wal = match &config.ledger_wal_clock_for_test {
+        Some(clock) => wal.with_clock(Arc::clone(clock)),
+        None => wal,
+    };
+    let scrub = actingcommand_ledger::LedgerScrubPolicy::new(
+        section.scrub_rows_per_second,
+        usize::try_from(section.scrub_chunk_rows).unwrap_or(usize::MAX),
+        section.scrub_pass_interval_ms,
+    )
+    .and_then(|scrub| {
+        scrub.with_whole_file_check_interval_ms(section.scrub_whole_file_check_interval_ms)
+    })
+    .map_err(refused)?
+    .with_wal_checkpoint(wal);
     #[cfg(test)]
     let scrub = match &config.ledger_scrub_clock_for_test {
         Some(clock) => scrub.with_clock(Arc::clone(clock)),

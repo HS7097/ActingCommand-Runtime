@@ -696,6 +696,20 @@ tests = [
 ]
 incident = ["#422 LN-9"]
 
+# The production stop of 2026-12-27 (register §1.574; since 0.12.193; contracts/ledger-observer.md §15): no commit pays for a long read. On real formal roots, the scrub and the background copy each on a stepping clock: the commit after a long snapshot copies no frame out of the write-ahead log and does not touch the database file, whether 8 MiB waited or 64, and the next round copies all of it (t1); once copied whole the log starts again at the next commit, and its file does not grow with 16 MiB more (t2); a whole-file check whose snapshot holds the log past its limit gives it back, says ledger_whole_file_check_stopped (info) with the log's length, finds nothing and runs again at the end of the next pass (t3); a copy that fails in SQLite is one ledger.health_observed record and one report ledger_wal_checkpoint_failed with its cause until one goes through (t4), and a log over its limit for the set time ledger_wal_over_limit until it no longer is (t5), nothing latched; a clean close gives the shared connection its level back, copies what waits and leaves no log (t6); the whole-file check runs at its own interval, not at each pass's end, and what it finds is state_database_corrupt of ledger_scrub, fatal (t7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t1_the_commit_after_a_long_snapshot_copies_nothing_however_much_waited",
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t2_the_background_copy_takes_what_waited_and_the_log_starts_again",
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t3_a_whole_file_check_gives_its_snapshot_back_over_the_limit_and_runs_again",
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t4_a_copy_that_fails_is_a_recorded_error_until_one_goes_through",
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t5_a_log_that_stays_over_its_limit_is_a_recorded_error_until_it_no_longer_does",
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t6_a_clean_close_copies_what_waits_and_leaves_no_log",
+    "actingcommand-ledger::lib::global::tests::gate_wal_1227::wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_scrub",
+]
+incident = ["12-27 stop"]
+
 # LN-8d (#422; brief rd-1026/brief-open-stall.md; the v0.12.14 start on the production ledger, 10-26): a history page of a link set with no other row condition picks its sequences in each dimension's own index, ordered and limited there, so its plan sorts nothing at its top and its SQLite work does not follow the linked records after the page (v0.12.14 sorted every linked record after the page, n²/(2·rows) visits); the writer open reads a link set's dimensions in one read, so its SQLite work per record read does not grow with a history whose live frames span it; the open's deadline (`ledger_observer.open_timeout_ms`) stops its retention read with `ledger_read_budget_exceeded`
 [[gate]]
 coverage = "Y"

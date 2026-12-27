@@ -166,6 +166,18 @@ actingcommand_contract::outcome_codes! {
         LedgerTailUnconfirmed => "ledger_tail_unconfirmed": warning / none,
         LedgerTransactionOwnerMismatch => "ledger_transaction_owner_mismatch": error / none,
         LedgerViewSchemaMismatch => "ledger_view_schema_mismatch": error / none,
+        /// Error (the production stop of 2026-12-27). The background copy of the write-ahead log
+        /// into the database file failed (`segment_edge` `started`, with its cause) or goes through
+        /// again (`ended`); the copy is tried again at every round, and no commit waits for it.
+        LedgerWalCheckpointFailed => "ledger_wal_checkpoint_failed": error / none,
+        /// Error. The write-ahead log stayed longer than `ledger_observer.wal_limit_bytes` for
+        /// `ledger_observer.wal_over_limit_ms` although it is copied in the background
+        /// (`started`), or no longer is (`ended`).
+        LedgerWalOverLimit => "ledger_wal_over_limit": error / none,
+        /// Info. The scrub's whole-file check gave its read snapshot back because the write-ahead
+        /// log was longer than `ledger_observer.wal_limit_bytes`; it found nothing, and it starts
+        /// anew at the end of the next pass.
+        LedgerWholeFileCheckStopped => "ledger_whole_file_check_stopped": info / none,
         LedgerWriteFailed => "ledger_write_failed": fatal / none,
         LedgerWriteRetried => "ledger_write_retried": warning / none,
         MalformedOwnerMetadata => "malformed_owner_metadata": error / none,
@@ -449,6 +461,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #468 S2a: the run index's background fill (the gap above its extent, then the
         /// records below it) on its own read connection, each page written on the shared one.
         LedgerRunFactsFill => "ledger_run_facts_fill",
+        /// Copying the write-ahead log back into the database file on a thread and a connection of
+        /// its own, so that no commit does it.
+        LedgerWalCheckpoint => "ledger_wal_checkpoint",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",
         LockWriterWithoutMetadataWrite => "lock_writer_without_metadata_write",

@@ -1354,6 +1354,14 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// `extent=untrusted`. Nothing is latched and the Runtime keeps running.
     fn ledger_index_finding(&self, _outcome: &Outcome, _developer: &str) {}
 
+    /// Since 0.12.193 (`contracts/ledger-observer.md` §15): what a storage thread of the ledger
+    /// said, when the host first sees it, with its developer text: a whole-file check that gave its
+    /// read snapshot back (`ledger_whole_file_check_stopped`, info), and the start or the end of a
+    /// stretch in which the write-ahead log is not copied back (`ledger_wal_checkpoint_failed`) or
+    /// stays over its limit (`ledger_wal_over_limit`), both errors. Nothing is latched and the
+    /// Runtime keeps running.
+    fn ledger_storage(&self, _outcome: &Outcome, _developer: &str) {}
+
     /// The console's live view, S2 (the coordinator's rulings of 12-20 on S2, item 3): at each
     /// open and each end of a view, how many views are open and the bytes their surfaces map
     /// (`live_view_surface_mapped`, `live_view_surface_released`, with `count` and
@@ -1687,6 +1695,14 @@ impl FatalState {
         finding: &actingcommand_ledger::GlobalLedgerError,
     ) {
         self.hand_ledger_index_finding(finding);
+    }
+
+    /// Since 0.12.193 (`contracts/ledger-observer.md` §15): hands what a storage thread of the
+    /// ledger said to the daemon's log, its outcome and its developer text. Nothing is latched.
+    pub(crate) fn report_ledger_storage(&self, report: &actingcommand_ledger::LedgerStorageReport) {
+        if let Some(reporter) = self.reporter.as_ref() {
+            reporter.ledger_storage(&report.outcome, &report.developer);
+        }
     }
 
     /// A ledger index finding's code and operation, and the developer text `operation=<operation>

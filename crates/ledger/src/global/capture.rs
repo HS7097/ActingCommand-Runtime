@@ -839,6 +839,15 @@ impl CaptureQueue {
         self.release(state);
     }
 
+    /// The start or the end of a stretch another thread of the ledger watches (the background copy
+    /// of the write-ahead log, §15), written in capture order; once the close has begun it is not
+    /// reported, as the queue's own edges are not.
+    pub(super) fn capture_segment_edge(&self, outcome: Outcome, edge: LedgerSegmentEdge) {
+        let mut state = self.lock();
+        self.push_finding(&mut state, outcome, Some(edge));
+        self.release(state);
+    }
+
     /// Pushes a finding while the lock is held. A finding whose event id cannot be issued is
     /// not written (the issuer's numbers are spent).
     fn push_finding(
