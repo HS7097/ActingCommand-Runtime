@@ -85,11 +85,15 @@
 //! - An agent's new takeover (a tool's hold with a deadline) takes the place of the pause
 //!   (`policy_dispatch.rs`, `pause_scheduling`): the looks end with it, and the pauses beside it stand,
 //!   until that takeover takes those applications too or their deadline comes, so that none of them
-//!   takes the agent's game from the front.
+//!   takes the agent's game from the front. One that cannot hold the device gives the place back
+//!   ([`HostShared::put_run_out_back`]): the pause it displaced comes back in the step that would have
+//!   lifted its hold, with its reason, its start and its deadline, and the battle's row where another
+//!   write dropped it meanwhile. The looks go on as after a restart: they press nothing, and count anew.
 
 use super::super::host_claims::{HostClaimWork, HostKey};
 use super::super::lease::HostClaim;
 use super::super::pause_expiry::{EarlyEnd, ExpiringPause, sweep_error};
+use super::super::policy_dispatch::KeptPause;
 use super::super::scheduling_pause::PauseOrigin;
 use super::*;
 use crate::codes::HostLocation;
@@ -207,6 +211,14 @@ fn replace_holds(
         table.set_expiry(member, pause.expires_at_unix_ms);
     }
     Ok(())
+}
+
+/// Since 0.12.197: the pause of one application under which a battle runs out, as a new takeover that took
+/// its place found it: the pause, and the row the looks go by where the battle is this application's
+/// own.
+pub(in crate::host) struct RunOutGivenWay {
+    kept: KeptPause,
+    row: Option<HoldRow>,
 }
 
 /// What one look at a battle that runs out saw.
@@ -470,6 +482,60 @@ impl HostShared {
             instance_aliases,
             watched,
         }))
+    }
+
+    /// Since 0.12.197: what a new takeover of `alias` takes the place of: `kept`, its pause under which a
+    /// battle runs out until `due_unix_ms`. Called under the persist gate, before the change. Rows that
+    /// cannot be read give no row: no look reads them either, and the look says why.
+    pub(in crate::host) fn run_out_giving_way(
+        &self,
+        alias: &str,
+        due_unix_ms: u64,
+        kept: KeptPause,
+    ) -> Result<RunOutGivenWay, RequestFailure> {
+        let row = match self.realtime_row(alias, &running_out_until(due_unix_ms)?) {
+            Ok(row) => row,
+            Err(failure) if failure.poison_runtime => return Err(failure),
+            Err(_) => None,
+        };
+        Ok(RunOutGivenWay { kept, row })
+    }
+
+    /// Since 0.12.197: the new takeover of `alias` whose hold has `revision` could not hold the device:
+    /// `gave_way`, the pause it took the place of, takes its place again (the module's description).
+    /// `false` where that hold is gone already, ended by a person's pause or its deadline: nothing is
+    /// changed then. A row that cannot be written is the warning of every such row, said in the daemon's
+    /// log: the pause then ends at its deadline.
+    pub(in crate::host) fn put_run_out_back(
+        &self,
+        alias: &str,
+        revision: u64,
+        gave_way: &RunOutGivenWay,
+    ) -> RuntimeHostResult<bool> {
+        // A watch the sweep has not forgotten yet may have rounds left; the one it begins for the pause
+        // that comes back has none.
+        lock(&self.realtime_run_outs, OPERATION)?.remove(alias);
+        if !self.lift_failed_instance_pause(alias, revision, Some(&gave_way.kept))? {
+            return Ok(false);
+        }
+        let Some(row) = &gave_way.row else {
+            return Ok(true);
+        };
+        match self.write_realtime_holds(alias, &row.hold, Some(row.clone())) {
+            Ok(()) => Ok(true),
+            Err(failure) if ends_request(&RealtimeAction::HandOver, &failure) => {
+                Err(sweep_error(failure))
+            }
+            // The pause that came back ended meanwhile, and its battle's row counts for nothing.
+            Err(failure) if failure.error.code() == RealtimeCode::HoldMissing.as_str() => Ok(true),
+            Err(failure) => {
+                self.fatal.report_warning(
+                    &unwatched_warning(alias, row.hold.due_unix_ms)
+                        .caused_by(failure.error.outcome()),
+                );
+                Ok(true)
+            }
+        }
     }
 
     /// The aliases of the applications of `alias`'s device, itself among them.
@@ -970,7 +1036,7 @@ pub(super) fn look_request_invalid() -> RuntimeHostError {
     )
 }
 
-/// Since 0.12.197, tests only: where a hand-over's request, its battle judged, runs the hook a test set.
+/// Since 0.12.197, tests only: where a hand-over, its battle judged, runs the hook a test set.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HandOverMoment {
@@ -978,6 +1044,9 @@ pub(crate) enum HandOverMoment {
     LeaseLetGo,
     /// The persist gate taken, before the holds are read again.
     GateTaken,
+    /// The look at a takeover's deadline judged its battle: its claim still holds the device, and
+    /// nothing follows from the look yet (`at_deadline.rs`).
+    LookedAtDeadline,
 }
 
 /// Since 0.12.197, tests only: a hook and the moment of a hand-over it runs at.
@@ -987,7 +1056,10 @@ pub(in crate::host) type HandOverHook = (HandOverMoment, Box<dyn FnOnce() + Send
 #[cfg(test)]
 impl HostShared {
     /// Runs, once, the hook a test set for `moment` of a hand-over.
-    fn at_hand_over_moment_for_test(&self, moment: HandOverMoment) -> RuntimeHostResult<()> {
+    pub(super) fn at_hand_over_moment_for_test(
+        &self,
+        moment: HandOverMoment,
+    ) -> RuntimeHostResult<()> {
         let hook = lock(&self.hand_over_hook_for_test, OPERATION)?.take_if(|(at, _)| *at == moment);
         if let Some((_, hook)) = hook {
             hook();
@@ -999,8 +1071,8 @@ impl HostShared {
 /// Since 0.12.196, tests only.
 #[cfg(test)]
 impl RuntimeHost {
-    /// Since 0.12.197: `hook` run once, on the request's thread, when the next hand-over whose battle is
-    /// on reaches `moment`.
+    /// Since 0.12.197: `hook` run once, on the thread that gets there, when the next hand-over reaches
+    /// `moment` (a request's only with its battle on).
     pub(crate) fn run_in_hand_over_for_test(
         &self,
         moment: HandOverMoment,

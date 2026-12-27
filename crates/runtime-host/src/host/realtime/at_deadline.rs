@@ -19,10 +19,18 @@
 //! to the application meanwhile. After the second the sweep lifts the hold as it always did, reconnect
 //! and record `scheduling_pause_expired` included. The count is in memory: a restart begins it anew.
 //!
+//! **How long a look is waited for.** A device in use or a blackout keeps the looks away. Once the pause
+//! that would have taken the hold's place at the deadline would be over too, `run_out_within_ms` after it,
+//! nothing is looked at any more ([`may_still_run`]): the hold ends as any other, once its device is free
+//! and no blackout covers it, and the device's other pauses wait for it no longer.
+//!
 //! **Several applications of one device.** While a realtime takeover's battle is not settled no other
 //! due pause of its device is lifted ([`HostShared::battle_at_deadline`]), so that no other application's
 //! task takes the game from the front; the holds of the same takeover are replaced with its own. Of
-//! several takeovers declared realtime the one declared last, the one the agent played, comes first.
+//! several takeovers declared realtime the one declared last, the one the agent played, comes first. Two
+//! looks that showed its own game outside the battle settle every other application declared realtime
+//! under the same takeover: that game was at the front, so a look at another, whose package knows none of
+//! its pages, would only take them for a battle it cannot make out.
 //!
 //! **What says so.** Each application whose hold was replaced writes one `realtime_hand_over_at_deadline`,
 //! as every end of a pause is written, with the warning linked to the battle's own; the daemon's log says
@@ -33,8 +41,7 @@
 //! [`HostShared::run_out_begun_already`]), the claim here finds its hold gone and does nothing.
 //!
 //! **A restart** meanwhile brings the holds back though their deadline has come
-//! ([`HostShared::battle_outlasts_deadline`]), as long as the pause that would have taken their place
-//! would last.
+//! ([`HostShared::battle_outlasts_deadline`]), as long as a look is waited for.
 
 use super::super::host_claims::HostKey;
 use super::super::pause_expiry::{ExpiringPause, sweep_error};
@@ -60,6 +67,13 @@ impl BattleAtDeadline {
     }
 }
 
+/// Whether the battle of a takeover whose deadline `due_unix_ms` has come is still looked at, at
+/// `now_unix_ms`: the pause that would have taken its hold's place at the deadline, `within_ms` long, would
+/// not have ended yet.
+const fn may_still_run(due_unix_ms: u64, within_ms: u64, now_unix_ms: u64) -> bool {
+    now_unix_ms < due_unix_ms.saturating_add(within_ms)
+}
+
 /// What the look at a battle at its takeover's deadline pressed and saw, and why the battle was not seen
 /// running, where it was not.
 struct LookAtDeadline {
@@ -82,7 +96,8 @@ impl LookAtDeadline {
 impl HostShared {
     /// The realtime takeover of the device of `instance_id` whose battle is settled before any due pause
     /// of that device is lifted: declared realtime, its hold the application's pause, its deadline
-    /// come at `now_unix_ms`, and not yet seen outside the battle by two looks one after another. Of
+    /// come at `now_unix_ms` and not so long ago that its battle is looked at no more
+    /// ([`may_still_run`]), and not yet settled by two looks one after another outside the battle. Of
     /// several the one declared last; none under the Runtime's own `takeover.running_out`, whose deadline
     /// is the battle's end.
     pub(in crate::host) fn battle_at_deadline(
@@ -90,17 +105,16 @@ impl HostShared {
         instance_id: InstanceId,
         now_unix_ms: u64,
     ) -> Result<Option<BattleAtDeadline>, RequestFailure> {
-        let rows = self
-            .realtime_hold_rows()?
-            .into_iter()
-            .filter(|row| {
-                row.hold.due_unix_ms <= now_unix_ms
-                    && row.hold.reason.as_str() != TAKEOVER_RUNNING_OUT_PAUSE_REASON
-            })
-            .collect::<Vec<_>>();
+        let mut rows = self.realtime_hold_rows()?;
+        rows.retain(|row| {
+            row.hold.due_unix_ms <= now_unix_ms
+                && row.hold.reason.as_str() != TAKEOVER_RUNNING_OUT_PAUSE_REASON
+        });
         if rows.is_empty() {
             return Ok(None);
         }
+        let within_ms = self.realtime_run_out_config()?.run_out_within_ms;
+        rows.retain(|row| may_still_run(row.hold.due_unix_ms, within_ms, now_unix_ms));
         let device = self.device_aliases(instance_id)?;
         let mut due = Vec::new();
         {
@@ -177,11 +191,14 @@ impl HostShared {
         );
         self.keep_realtime_observer(alias, declared)
             .map_err(sweep_error)?;
+        #[cfg(test)]
+        self.at_hand_over_moment_for_test(HandOverMoment::LookedAtDeadline)?;
         let look = match judged {
             Ok(judgements) if judgements.found_no_battle() => {
                 let interval_ms = self.realtime_run_out_config()?.look_interval_ms;
                 let next_look = self.monotonic_ms()?.saturating_add(interval_ms);
-                self.count_look_outside_battle(pause, (CLEAR_LOOKS, next_look))?;
+                let takeover = self.pauses_of_takeover(row)?;
+                self.count_look_outside_battle(pause, &takeover, (CLEAR_LOOKS, next_look))?;
                 return self.release_host_key(key);
             }
             Ok(judgements) => {
@@ -210,6 +227,22 @@ impl HostShared {
         }
         self.hand_over_at_deadline(row, look)?;
         self.release_host_key(key)
+    }
+
+    /// The pauses of the takeover `row` names on its device, as they are held now: one reason and one
+    /// deadline.
+    fn pauses_of_takeover(&self, row: &HoldRow) -> RuntimeHostResult<Vec<ExpiringPause>> {
+        let device = self
+            .aliases_on_device_of(&row.instance_alias)
+            .map_err(sweep_error)?;
+        let table = lock(&self.scheduling_pause, PLACE)?;
+        let mut pauses = table.expiring();
+        pauses.retain(|pause| {
+            device.contains(&pause.alias)
+                && hold_of(&seen_pause(&table, &pause.alias), &row.hold.reason).as_ref()
+                    == Some(&row.hold)
+        });
+        Ok(pauses)
     }
 
     /// The holds of the takeover `row` names, whose deadline has come, replaced under the persist gate as
@@ -286,10 +319,9 @@ impl HostShared {
 
     /// Whether a start brings back the pause of `instance_id` of `reason` though its deadline
     /// `due_unix_ms` has come at `now_unix_ms`: it is a hold of a takeover declared realtime on that
-    /// device, whose battle nobody handed over, and the pause that would have taken its place at the
-    /// deadline would not have ended yet. The lease sweep then settles the battle, or lifts a hold whose
-    /// battle's application is held by it no more. Rows that cannot be read bring back nothing, which
-    /// the daemon's log says.
+    /// device, whose battle nobody handed over, and that battle is still looked at ([`may_still_run`]). The
+    /// lease sweep then settles the battle, or lifts a hold whose battle's application is held by it no
+    /// more. Rows that cannot be read bring back nothing, which the daemon's log says.
     pub(in crate::host) fn battle_outlasts_deadline(
         &self,
         instance_id: InstanceId,
@@ -313,7 +345,7 @@ impl HostShared {
         }
         let within_ms = self.realtime_run_out_config()?.run_out_within_ms;
         let device = self.device_aliases(instance_id)?;
-        Ok(now_unix_ms < due_unix_ms.saturating_add(within_ms)
+        Ok(may_still_run(due_unix_ms, within_ms, now_unix_ms)
             && rows.iter().any(|row| device.contains(&row.instance_alias)))
     }
 }

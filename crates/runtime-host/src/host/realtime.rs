@@ -192,7 +192,7 @@ mod run_out;
 pub(super) use run_out::HandOverHook;
 #[cfg(test)]
 pub(crate) use run_out::HandOverMoment;
-pub(super) use run_out::{PendingRunOutLook, RunOutWatches};
+pub(super) use run_out::{PendingRunOutLook, RunOutGivenWay, RunOutWatches};
 
 /// The location of every outcome of the request.
 const OPERATION: ContractLocation = ContractLocation::RealtimeControl;

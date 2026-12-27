@@ -4996,7 +4996,8 @@ actingcommand_contract::outcome_codes! {
         /// nothing looks at the battle, and the pause ends at `due_at_unix_ms`, not before. The cause
         /// of the completed request's success code, or beside `realtime_hand_over_unresumed` as its
         /// `secondary`; a line of the daemon's log too. Since 0.12.197 also at a takeover's deadline, as
-        /// `realtime_hand_over_unresumed` is.
+        /// `realtime_hand_over_unresumed` is; and, in the daemon's log alone, where a new takeover that
+        /// failed gave the battle its pause back and the row had to be written again.
         HandOverUnwatched => "realtime_hand_over_unwatched": warning / none,
         /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
         /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until

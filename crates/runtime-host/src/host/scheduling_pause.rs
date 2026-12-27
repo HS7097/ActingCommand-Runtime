@@ -7,7 +7,7 @@
 //! the gate from the fact before any instance is prepared and records the restored rows
 //! again; an installer-held start keeps its transition's pauses and records them.
 
-use super::policy_dispatch::SchedulingPauseTable;
+use super::policy_dispatch::{KeptPause, SchedulingPauseTable};
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::outcome::{Code, Outcome};
@@ -245,12 +245,20 @@ impl HostShared {
     /// pause the failed request set is still held at its `revision`, read under the persist gate
     /// (`true`); one a person's pause displaced or its deadline lifted meanwhile is no longer that
     /// request's, and nothing is lifted or recorded (`false`). Fix round 1 (the review's F1): the
-    /// note of how that pause ended is dropped then, its request answering its own failure.
+    /// note of how that pause ended is dropped then, its request answering its own failure. Since
+    /// 0.12.197 with `gave_way`, the pause the failed one took the place of, that pause takes its
+    /// place again in the lift's stead (`realtime/run_out.rs`, `put_run_out_back`), in the record and
+    /// under the one lock of the change: no reader finds the instance without a pause between them.
     pub(super) fn lift_failed_instance_pause(
         &self,
         instance_alias: &str,
         revision: u64,
+        gave_way: Option<&KeptPause>,
     ) -> RuntimeHostResult<bool> {
+        let end = |table: &mut SchedulingPauseTable| match gave_way {
+            Some(kept) => table.put_back(instance_alias, kept),
+            None => table.lift_instance(instance_alias).map(|_| ()),
+        };
         let _persist = lock(
             &self.scheduling_pause_persist_gate,
             HostLocation::PersistFailedInstancePause,
@@ -266,13 +274,13 @@ impl HostShared {
             }
             table.clone()
         };
-        prospective.lift_instance(instance_alias)?;
+        end(&mut prospective)?;
         let recorded = self.record_scheduling_pauses(&prospective);
         lock(
             &self.scheduling_pause,
             HostLocation::LiftFailedInstancePause,
         )
-        .and_then(|mut table| table.lift_instance(instance_alias))
+        .and_then(|mut table| end(&mut table))
         .and(recorded)
         .map(|()| true)
     }

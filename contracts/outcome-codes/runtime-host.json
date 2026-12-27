@@ -26497,7 +26497,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "The host lifted a failed quiet-or-lift pause without confirming the instance was quiet. The pause request still failed.",
+      "description": "The host lifted a failed quiet-or-lift pause without confirming the instance was quiet. The pause request still failed. Since 0.12.197 the pause takeover.running_out that such a hold had displaced holds the instance again.",
       "common_causes": "A drain or handback obstacle remained when the attempt ended and the matching pause was removed.",
       "handling": "Inspect in_the_way, pause_reason and the original failure. Confirm a new quiet pause and released ownership before accessing the device."
     },
@@ -26791,7 +26791,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.169",
-      "description": "A standing pause displaced an existing timed instance pause. Scheduling remains paused under the new request. The displaced pause request can also complete with this cause, which does not show that the device is quiet or released. Since 0.12.197 an agent's new takeover displaces one such pause too: the Runtime's own takeover.running_out.",
+      "description": "A standing pause displaced an existing timed instance pause. Scheduling remains paused under the new request. The displaced pause request can also complete with this cause, which does not show that the device is quiet or released. Since 0.12.197 an agent's new takeover displaces one such pause too: the Runtime's own takeover.running_out, which holds the instance again when that takeover fails.",
       "common_causes": "The host accepted a standing request for an instance already paused until a deadline, or (since 0.12.197) a timed tool's hold of one paused with takeover.running_out.",
       "handling": "Use pause_reason, due_at_unix_ms and any pause_stage to identify the old pause. Do not treat a completed pause request with this cause as a quiet device; check current ownership before using it. Check the current revision before requesting resume."
     },
@@ -27384,7 +27384,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.196",
-      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written. Since 0.12.197 also of a takeover that its deadline handed over, then linked to the application's realtime_hand_over_at_deadline in place of a request's success code.",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written. Since 0.12.197 also of a takeover that its deadline handed over, then linked to the application's realtime_hand_over_at_deadline in place of a request's success code; and of a battle whose pause came back because a new takeover failed, the row having to be written again, then in the daemon's log alone.",
       "common_causes": "The fact store refused the row, or the stored host.realtime_holds is not a record this version writes (invalid_runtime_state_fact).",
       "handling": "Do not hand the takeover over again: it is over. Nothing has to be done for the application to come back; it does at due_at_unix_ms. To have it back sooner, make sure the battle is over and resume the application's scheduling. Settle the linked cause before the next realtime takeover, whose declaration writes the same fact."
     },

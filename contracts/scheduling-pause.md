@@ -912,7 +912,8 @@ close, a failed check, a shutdown, a fatal error: the receipt and the fact recor
 restored pause, at the restart or later (the restore's fact record and stdout line; PAUSE-EXPIRY:
 a persisted hold whose deadline had come, which the start does not restore, writes
 `scheduling_pause_expired`); a lift at a deadline that failed and is tried again (the daemon's log
-says it once per pause and code). The global
+says it once per pause and code); since 0.12.197 `takeover.running_out` put back for a takeover that
+failed (the fact record of that lift has its row again, unchanged). The global
 pause has no stages and writes none. An iOS handset is the exception to the resume of a pause
 already `released` and of a fenced instance ([device-binding.md](device-binding.md), "An iOS
 handset"): its resume runs no reconnect, its receipt has the cause
@@ -1133,13 +1134,15 @@ themselves, so a pause without a deadline stands until a resume, as before.
   again, while every other pause's goes on; the pause holds as before meanwhile. Only a failure of
   the whole (a poisoned lock, a latched condition, a write the ledger gave up on) is returned. The
   claim's run on the worker keeps the same rule, its key released.
-- **Displaced by a person's pause, and only by one** (fix round 1, the coordinator's ruling). A
-  person's pause (`stand`, which never carries a deadline) for an instance a hold with a deadline
+- **Displaced by a person's pause**, and by no tool's but for one pause (fix round 1, the
+  coordinator's ruling; the one since 0.12.197: an agent's new takeover takes the place of the
+  Runtime's own `takeover.running_out`, "A battle that runs out"). A person's pause (`stand`, which
+  never carries a deadline) for an instance a hold with a deadline
   holds is not refused: it takes the hold's place. Under the persist gate the hold is forgotten and
   the person's pause set at the scope's next revision with its own reason and mode and no deadline
   (its rows recorded first), so nothing lifts it by itself; one record `scheduling_pause_displaced`
   (`pause_reason` and `due_at_unix_ms` the hold's, `pause_stage` the stage it had reached) is
-  written under the hold's request's links: that record is where the displacement is said. A
+  written under the hold's request's links: that record is where the displacement is said. Any other
   tool's pause (`quiet_or_lift`, with a deadline or without one) of such an instance is refused,
   nothing changed: `scheduling_pause_held_until_deadline` (`Denied`), a code of its own, so that no
   tool takes it for a pause it may borrow, which would end by itself in the middle of its work (fix
@@ -1228,7 +1231,8 @@ whose other members keep the device busy without a free tick between them waits 
   `scheduling_pause_persist_failed` (`Failed`, `LedgerFailure`) and the gate stays as it was; a
   failed append poisons the Runtime as every runtime-fact append does. A process that dies
   between the record and the gate change restarts on the side the operator asked for. A failed
-  instance pause stage lifts its gate and records the rows without it; if that record fails
+  instance pause stage lifts its gate and records the rows without it (since 0.12.197 with the
+  `takeover.running_out` it had displaced in its place); if that record fails
   the request poisons the Runtime. Since 0.12.72 (#480 PG-1 fix round 1) a hand-back a shutdown
   interrupted while the Runtime's own automatic emulator start alone (since 0.12.73, #480 PG-2b,
   or its ladder alone) was in the way (fix round 2:
@@ -1302,7 +1306,10 @@ hold on every application of the device is then replaced by an instance pause of
   takes the place of this one pause with a deadline, as a person's pause does
   (`scheduling_pause_displaced`): the looks end, and a declaration writes the battle's row anew for the
   new takeover. The pauses of the device's other applications stand until the takeover takes them too, or
-  their deadline comes.
+  their deadline comes. A takeover whose hold fails (the instance not quiet in its caller's time, say)
+  gives the battle its pause back in the step that lifts that hold, reason, start and deadline as they
+  were, so nothing is dispatched in between. The looks then go on as after a restart: they press
+  nothing and count anew.
 - **The applications beside it.** The pause of an application that only stood beside the battle's ends
   with the battle's own: when the battle is seen over and at the deadline, and since 0.12.197 also when
   a person resumes the battle's application or pauses it (one record `realtime_battle_let_go`). A
@@ -1349,15 +1356,24 @@ says, unchanged.
 - **Between the two looks** the holds stand past their deadline, as a hold whose device is in use does:
   nothing is dispatched, the status shows them as before, and a hand-back, a hand-over or a person's
   pause meets them as before.
+- **For how long.** A device in use and a blackout keep the looks away, but no longer than
+  `scheduling.realtime.run_out_within_ms` after the deadline, when the pause in the holds' place would
+  be over too. From then on nothing is looked at: each hold is lifted as any hold at its deadline, and
+  one that still waits (for its own blackout) keeps the device's others no longer.
 - **The device's other applications** are not released before the battle is settled, whatever their own
   deadline, so that no task of theirs takes the game from the front. Of several takeovers declared
-  realtime on one device the one declared last is looked at first.
+  realtime on one device the one declared last is looked at first, and two looks that show its game
+  outside the battle settle every application held by the same takeover: that game was at the front.
 - **`hand_over` at the same moment.** Whichever replaces the holds first, the other finds them replaced:
-  the request answers the pause in their place, the deadline does nothing.
-- **Under the global pause** the deadline does the same, as it ends every other hold there.
+  the request answers the pause in their place, the deadline does nothing. While a look holds the device
+  the request is refused `lease_busy`, the hold still the takeover's: asked again after it, it answers
+  as ever, or `realtime_hold_missing` with `takeover.running_out` where the look replaced the hold.
+- **Under the global pause** the deadline looks and presses all the same, while the looks at a battle
+  that runs out rest there ("A battle that runs out"). The global pause holds back what is dispatched;
+  the deadline's look is the end of a takeover, without which the first task after the global pause
+  would lose the battle. To have everything quiet is what a blackout is for, and this look keeps to it.
 - **After a restart** the looks begin anew. A hold whose deadline came longer ago than
-  `scheduling.realtime.run_out_within_ms` is not restored, as before: the pause in its place would be
-  over too.
+  `scheduling.realtime.run_out_within_ms` is not restored, as before.
 
 ## Pauses held at a first start
 

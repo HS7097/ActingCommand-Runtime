@@ -34,20 +34,31 @@
 //! - m: a deadline that comes while no Runtime runs: the start brings the hold back and the battle is
 //!   resumed; one that came so long ago that the pause in its place would be over is not restored.
 //! - n: under the global pause the deadline does the same, and that pause stands.
+//! - o: a device in use at the second look keeps it away; it comes once the device is free.
+//! - p: so does a blackout of A alone, C's hold waiting with A's, but only while the pause that would have
+//!   taken the hold's place would last: past that C's hold ends at once and A's after the blackout, neither
+//!   looked at.
+//! - q: a hand-over while the look holds the device is `lease_busy`, the hold still the takeover's; one
+//!   after it finds the pause the look put in its place, or judges a battle that is over as ever.
+//! - r: of two applications declared realtime under one takeover, two looks outside the battle of the one
+//!   declared last end both holds: nothing looks for the other's battle.
+//! - s: a new takeover that cannot hold the device gives the battle its pause back in the same step, the
+//!   pause as it was and its row too; the looks go on and press nothing.
 //!
 //! Every game, server, package, page and target is made up.
 
 use super::gate_realtime_hand_over::{
     Done, LOOK_MS, OUT, OUTSIDE, PAUSED, RUN_OUT_MS, RUNNING, RUNS_ONCE_RESUMED, UNKNOWN,
-    await_lifted, captures, global_pause, look, moments, pause_globally, pause_of, tick, watched,
+    await_lifted, captures, end_lease, global_pause, look, moments, pause_globally, pause_of,
+    person_lease, send_on, tick, watched,
 };
 use super::gate_realtime_press::fail_capture;
 use super::gate_realtime_s2::{
-    A, C, DUEL_PACK, HOLD, MINUTE_MS, Realtime, SERVER, answered, assert_refused, declaration,
-    declare, entry,
+    A, C, DUEL_PACK, HOLD, MINUTE_MS, Realtime, SERVER, Setup, answered, assert_refused,
+    declaration, declare, entry, icon, value,
 };
 use super::gate_realtime_s3::{
-    RESUME_TAP, act, assert_let_go, declared, field, inputs, one_set, pause_box, show,
+    RESUME_TAP, act, assert_let_go, declared, field, inputs, judgement, one_set, pause_box, show,
 };
 use super::instance_workers::wait_until;
 use super::*;
@@ -56,10 +67,10 @@ use crate::host::HandOverMoment;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    FactScalar, RealtimeAction, RealtimeMode, SchedulingPauseMode, SchedulingPauseReason,
-    SchedulingPauseScope,
+    FactScalar, InstancePauseState, RealtimeAction, RealtimeMode, RealtimeVerdict,
+    SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
 };
-use actingcommand_scheduler::ClaimGate;
+use actingcommand_scheduler::{ClaimGate, DEFAULT_MAXIMUM_QUEUE_TIMEOUT_MS};
 use serde_json::json;
 
 /// Test plan v2.2 §2.1 guard 3: the one bound of a cross-thread wait in this file.
@@ -82,7 +93,15 @@ fn taken_over() -> (Realtime, u64) {
 
 /// A and C on one device under one takeover, A's declared realtime, and its deadline.
 fn both_taken_over() -> (Realtime, u64) {
-    let held = Realtime::start_on(true);
+    both_taken_over_in(Setup {
+        one_device: true,
+        ..Setup::default()
+    })
+}
+
+/// [`both_taken_over`] on the harness of `setup`.
+fn both_taken_over_in(setup: Setup) -> (Realtime, u64) {
+    let held = Realtime::start_with(setup);
     held.declare_file(&one_set(field(pause_box(), 1, 0)));
     let due = held.now() + 10 * MINUTE_MS;
     held.hold(A, due);
@@ -122,6 +141,14 @@ fn run_out_from(held: &Realtime, due: u64) -> u64 {
 fn await_look(held: &Realtime, before: usize) {
     wait_until("the look at the deadline", || captures(held) > before);
     await_idle(held);
+}
+
+/// The first look at A's battle at the deadline `due` of its hold, on a screen outside it.
+fn look_once_outside(held: &Realtime, due: u64) {
+    show(held, OUTSIDE);
+    let before = captures(held);
+    move_to(held, due);
+    await_look(held, before);
 }
 
 /// Three ticks of the lifts and of the looks, beside the lease sweep's own.
@@ -354,12 +381,11 @@ fn deadline_d_whatever_keeps_the_battle_from_being_seen_running_replaces_the_hol
     held.close();
 }
 
-#[test]
-fn deadline_e_no_reader_finds_an_application_without_a_pause_while_both_holds_are_replaced() {
-    let (held, due) = both_taken_over();
-    show(&held, RUNNING);
+/// `during` run while another thread reads the pauses of A and C: no read finds either without one, or
+/// open to the scheduler.
+fn paused_throughout<T>(held: &Realtime, during: impl FnOnce() -> T) -> T {
     let (done, reading) = (AtomicBool::new(false), Barrier::new(2));
-    let out = thread::scope(|scope| {
+    thread::scope(|scope| {
         let watcher = scope.spawn(|| {
             reading.wait();
             loop {
@@ -374,7 +400,7 @@ fn deadline_e_no_reader_finds_an_application_without_a_pause_while_both_holds_ar
                         "{alias} is paused at every read"
                     );
                     assert_eq!(
-                        gate(&held, alias),
+                        gate(held, alias),
                         ClaimGate::RoutineHeld,
                         "nothing is dispatched to {alias}"
                     );
@@ -386,11 +412,18 @@ fn deadline_e_no_reader_finds_an_application_without_a_pause_while_both_holds_ar
         });
         let ending = Done(&done);
         reading.wait();
-        let out = run_out_from(&held, due);
+        let answer = during();
         drop(ending);
         watcher.join().expect("every read found both pauses");
-        out
-    });
+        answer
+    })
+}
+
+#[test]
+fn deadline_e_no_reader_finds_an_application_without_a_pause_while_both_holds_are_replaced() {
+    let (held, due) = both_taken_over();
+    show(&held, RUNNING);
+    let out = paused_throughout(&held, || run_out_from(&held, due));
     let beside = pause_of(&held, C).expect("C is paused");
     assert_eq!(beside.pause_reason.as_str(), OUT);
     assert_eq!(
@@ -679,5 +712,223 @@ fn deadline_n_under_the_global_pause_the_battle_is_handed_over_all_the_same() {
     assert_eq!(inputs(&held), [RESUME_TAP]);
     replaced_at_deadline(&held, due, 1);
     assert_eq!(global_pause(&held), global, "the global pause stands");
+    held.close();
+}
+
+#[test]
+fn deadline_o_a_device_in_use_keeps_the_second_look_away_until_it_is_free() {
+    let (held, due) = taken_over();
+    look_once_outside(&held, due);
+    let connection = ConnectionId::new(7_000).expect("a test connection");
+    let token = person_lease(&held, connection);
+    show(&held, RUNNING);
+    let before = captures(&held);
+    held.clock.advance(LOOK_MS);
+    ticks(&held);
+    assert_eq!(deadline_of(&held, A), due, "the hold stands");
+    assert_eq!(captures(&held), before, "no look while a person uses A");
+    // It comes with no more time, and finds the battle running.
+    end_lease(&held, connection, token);
+    run_out_from(&held, due);
+    replaced_at_deadline(&held, due, 0);
+    held.close();
+}
+
+#[test]
+fn deadline_p_a_blackout_keeps_the_second_look_away_and_no_hold_waits_past_the_battles_own_time() {
+    // How long A's blackout lasts after the deadline: less than the battle's own time, and more.
+    for quiet_ms in [5 * MINUTE_MS, RUN_OUT_MS + 5 * MINUTE_MS] {
+        let (held, due) = both_taken_over_in(Setup {
+            one_device: true,
+            settings: true,
+            ..Setup::default()
+        });
+        look_once_outside(&held, due);
+        let (quiet_until, waited_until) = (due + quiet_ms, due + RUN_OUT_MS);
+        held.set_blackout(A, quiet_until);
+        show(&held, RUNNING);
+        let (holds, before) = ((pause_of(&held, A), pause_of(&held, C)), captures(&held));
+        move_to(&held, quiet_until.min(waited_until) - 1);
+        ticks(&held);
+        assert_eq!(
+            (pause_of(&held, A), pause_of(&held, C)),
+            holds,
+            "C waits with A"
+        );
+        assert_eq!(captures(&held), before, "no look in the blackout");
+        let replaced = RealtimeCode::HandOverAtDeadline.as_str();
+        if quiet_until < waited_until {
+            // The second look comes after it, and finds the battle running.
+            run_out_from(&held, quiet_until);
+            recorded(&held, replaced, (HOLD, due), 2);
+        } else {
+            move_to(&held, waited_until);
+            await_lifted(&held, C);
+            assert_eq!(deadline_of(&held, A), due, "A waits for its blackout alone");
+            move_to(&held, quiet_until);
+            await_lifted(&held, A);
+            let expired = HostCode::SchedulingPauseExpired.as_str();
+            recorded(&held, expired, (HOLD, due), 2);
+            assert!(
+                moments(&held, replaced).is_empty(),
+                "nothing looked at the battle any more"
+            );
+        }
+        held.close();
+    }
+}
+
+#[test]
+fn deadline_q_a_hand_over_during_the_look_is_refused_and_one_after_it_finds_what_the_look_did() {
+    for (screen, battle) in [(RUNNING, true), (OUTSIDE, false)] {
+        let (held, due) = taken_over();
+        show(&held, screen);
+        let (hook, looked, go) = hold_there();
+        held.host
+            .run_in_hand_over_for_test(HandOverMoment::LookedAtDeadline, hook)
+            .expect("the look's hook");
+        move_to(&held, due);
+        looked
+            .recv_timeout(GATE_WAIT)
+            .expect("the look at the deadline");
+        // Nothing tells the request that the deadline is being settled but that the device is in use.
+        let refused = act(&held, RealtimeAction::HandOver);
+        assert_refused(&refused, RuntimeErrorCode::LeaseBusy.as_str());
+        let pause = pause_of(&held, A).expect("the takeover's hold");
+        assert_eq!(pause.pause_reason.as_str(), HOLD);
+        assert_eq!(pause.expires_at_unix_ms, Some(due));
+        go.send(()).expect("the look goes on");
+        if battle {
+            let out = run_out_from(&held, due);
+            let after = act(&held, RealtimeAction::HandOver);
+            assert_refused(&after, RealtimeCode::HoldMissing.as_str());
+            assert_eq!(value(&after, "pause_reason"), Some(json!(OUT)));
+            assert_eq!(value(&after, "due_at_unix_ms"), Some(json!(out)));
+            replaced_at_deadline(&held, due, 0);
+        } else {
+            await_idle(&held);
+            let answer = answered(&act(&held, RealtimeAction::HandOver));
+            assert_eq!(
+                judgement(&answer).verdict,
+                Some(RealtimeVerdict::NotInBattle)
+            );
+            assert_eq!(answer.run_out, None);
+            assert_eq!(
+                deadline_of(&held, A),
+                due,
+                "the hold is the caller's to end"
+            );
+            held.resume(A);
+        }
+        assert!(inputs(&held).is_empty(), "nothing is pressed");
+        held.close();
+    }
+}
+
+#[test]
+fn deadline_r_two_looks_outside_the_battle_played_last_settle_the_other_one_declared_realtime() {
+    let held = Realtime::start_with(Setup {
+        one_device: true,
+        c_plays: true,
+        ..Setup::default()
+    });
+    held.declare_file(&one_set(field(pause_box(), 1, 0)));
+    let due = held.now() + 10 * MINUTE_MS;
+    held.hold(A, due);
+    held.hold(C, due);
+    // The agent played C first and A last.
+    for alias in [C, A] {
+        answered(&held.control(alias, HOLD, declare(RealtimeMode::Realtime)));
+        held.clock.advance(1_000);
+    }
+    assert_eq!(held.rows().map(|rows| rows.len()), Some(2));
+    // A's game is at the front: a look at C would find no page of C's package.
+    *held.states[C].pixel_script.lock().expect("pixel script") = Some(Arc::new(
+        |_capture: usize, _inputs: usize| -> Vec<(usize, [u8; 3])> {
+            let mut pixels = icon(false);
+            pixels.extend([(0, [0, 0, 0]), (1, [0, 0, 0])]);
+            pixels
+        },
+    ));
+    look_once_outside(&held, due);
+    ticks(&held);
+    assert_let_go(&held);
+    assert_eq!(deadline_of(&held, A), due);
+    assert_eq!(deadline_of(&held, C), due);
+    held.clock.advance(LOOK_MS);
+    await_lifted(&held, A);
+    await_lifted(&held, C);
+    let expired = HostCode::SchedulingPauseExpired.as_str();
+    recorded(&held, expired, (HOLD, due), 2);
+    assert!(
+        moments(&held, RealtimeCode::HandOverAtDeadline.as_str()).is_empty(),
+        "nothing looked for C's battle"
+    );
+    held.close();
+}
+
+#[test]
+fn deadline_s_a_takeover_that_does_not_get_the_device_gives_the_battle_its_pause_back() {
+    let (held, due) = both_taken_over();
+    show(&held, PAUSED);
+    let out = run_out_from(&held, due);
+    assert_eq!(watched(&held), Some((2, 0)), "two rounds are left");
+    // The pause of A but for its revision, the recorded pauses and the battles' rows.
+    let read = || {
+        let pause = pause_of(&held, A).map(|pause| InstancePauseState {
+            revision: 0,
+            ..pause
+        });
+        (
+            pause,
+            held.record_list("host.scheduling_pause"),
+            held.rows(),
+        )
+    };
+    let before = read();
+    // A person uses A and another client waits behind: a hold of A fails at its first check.
+    let person = ConnectionId::new(7_000).expect("a test connection");
+    let token = person_lease(&held, person);
+    let waiting = ConnectionId::new(7_001).expect("a test connection");
+    let holder = IdentifierIssuer::new()
+        .expect("issuer")
+        .mint_holder_id()
+        .expect("holder");
+    let policy = LeaseQueuePolicy::new(LeasePriority::Normal, DEFAULT_MAXIMUM_QUEUE_TIMEOUT_MS)
+        .expect("queue policy");
+    let queued = send_on(
+        &held,
+        waiting,
+        RuntimeOperation::queue_lease(A, holder, policy),
+    );
+    assert_eq!(queued.state(), RuntimeReceiptState::Queued, "{queued:?}");
+    let next = held.now() + 10 * MINUTE_MS;
+    let failed = paused_throughout(&held, || tools_pause(&held, A, HOLD, Some(next)));
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    recorded(
+        &held,
+        HostCode::SchedulingPauseDisplaced.as_str(),
+        (OUT, out),
+        1,
+    );
+    let lifted = moments(&held, HostCode::SchedulingPauseLiftedNotQuiet.as_str());
+    assert_eq!(lifted.len(), 1, "the new hold ended: {lifted:?}");
+    assert_eq!(read(), before, "the battle has its pause back");
+    assert_eq!(deadline_of(&held, C), out, "C stays paused beside it");
+    held.host
+        .end_connection_for_test(waiting)
+        .expect("the waiting client goes");
+    end_lease(&held, person, token);
+    // The looks go on, count anew and press nothing: the agent may have played meanwhile.
+    wait_until("A's battle is watched again", || {
+        watched(&held) == Some((0, 0))
+    });
+    assert_eq!(look(&held, PAUSED), Some((0, 0)));
+    assert_eq!(inputs(&held), [RESUME_TAP], "the look at the deadline's");
+    assert_eq!(look(&held, OUTSIDE), Some((0, 1)));
+    look(&held, OUTSIDE);
+    await_lifted(&held, A);
+    await_lifted(&held, C);
+    recorded(&held, RealtimeCode::BattleLeft.as_str(), (OUT, out), 2);
     held.close();
 }

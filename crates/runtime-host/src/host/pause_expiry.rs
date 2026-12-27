@@ -45,9 +45,9 @@
 //! battle"): a hold with a deadline that is a realtime takeover's is not lifted before the Runtime
 //! looked at its battle. The claim of its lift makes that look, on its own key, and either replaces the
 //! takeover's holds as a hand-over does or, after two looks one after another outside the battle, leaves
-//! them to this step, which lifts them as before. Until then the hold stands past its deadline, as one
-//! whose device is in use does, and every other due pause of the device waits for it. A hold of any
-//! other kind is lifted as it was.
+//! them to this step, which lifts them as before. Until then, and for `run_out_within_ms` at most, the
+//! hold stands past its deadline, as one whose device is in use does, and every other due pause of the
+//! device waits for it. A hold of any other kind is lifted as it was.
 //!
 //! Memory only: the attempts of the pauses due now, which of them wait for no deadline, and the looks
 //! counted. A restart restores a pause with its deadline and lifts nothing of one whose deadline had
@@ -84,7 +84,7 @@ pub(super) enum EarlyEnd {
 /// The attempts of one due pause's lift: its revision, the end of its rest after a failure (the
 /// Runtime's monotonic clock), the failures already said in the daemon's log, and whether a claim
 /// of its lift is queued or runs; since 0.12.196 why it is due before its deadline, if it is; since
-/// 0.12.197 how many looks one after another at the battle of the realtime takeover it is the hold of
+/// 0.12.197 how many looks one after another at the battle of the realtime takeover it is a hold of
 /// showed a page outside it, each but the last followed by a rest until the next.
 #[derive(Debug, Default)]
 pub(super) struct ExpiryAttempt {
@@ -655,10 +655,12 @@ impl HostShared {
     }
 
     /// Since 0.12.197: one more such look at the battle of `pause`; while they are fewer than `enough` its
-    /// lift rests until `next_look_monotonic_ms`, as after a failure.
+    /// lift rests until `next_look_monotonic_ms`, as after a failure. The one that makes them enough
+    /// settles every pause of `takeover` with it: those of the takeover that `pause` is a hold of.
     pub(super) fn count_look_outside_battle(
         &self,
         pause: &ExpiringPause,
+        takeover: &[ExpiringPause],
         (enough, next_look_monotonic_ms): (u32, u64),
     ) -> RuntimeHostResult<()> {
         let mut attempts = lock(
@@ -669,6 +671,10 @@ impl HostShared {
         attempt.looks_outside = attempt.looks_outside.saturating_add(1);
         if attempt.looks_outside < enough {
             attempt.rests_until_monotonic_ms = Some(next_look_monotonic_ms);
+            return Ok(());
+        }
+        for settled in takeover {
+            ExpiryAttempt::of(&mut attempts, settled).looks_outside = enough;
         }
         Ok(())
     }

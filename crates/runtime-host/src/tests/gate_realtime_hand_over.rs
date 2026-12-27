@@ -524,6 +524,40 @@ fn hand_over_f_without_a_frame_the_request_fails_and_the_hold_stands() {
     }
 }
 
+/// `operation` sent on `connection`.
+pub(super) fn send_on(
+    held: &Realtime,
+    connection: ConnectionId,
+    operation: RuntimeOperation,
+) -> RuntimeReceipt {
+    held.host
+        .process_request_for_test(&Realtime::request(operation), connection)
+        .expect("the request's receipt")
+}
+
+/// A person's lease of A, on `connection`.
+pub(super) fn person_lease(held: &Realtime, connection: ConnectionId) -> LeaseToken {
+    let holder = IdentifierIssuer::new()
+        .expect("issuer")
+        .mint_holder_id()
+        .expect("holder");
+    let leased = send_on(held, connection, RuntimeOperation::acquire_lease(A, holder));
+    let Some(RuntimeResult::LeaseGranted { token }) = leased.result() else {
+        panic!("a person's lease of A: {leased:?}");
+    };
+    token.clone()
+}
+
+/// The lease of `token`, taken on `connection`, let go.
+pub(super) fn end_lease(held: &Realtime, connection: ConnectionId, token: LeaseToken) {
+    let released = send_on(held, connection, RuntimeOperation::ReleaseLease { token });
+    assert_eq!(
+        released.state(),
+        RuntimeReceiptState::Completed,
+        "{released:?}"
+    );
+}
+
 /// Ends the watcher of a test however the test ends.
 pub(super) struct Done<'a>(pub(super) &'a AtomicBool);
 
@@ -803,29 +837,10 @@ fn hand_over_r_a_look_that_finds_the_device_in_use_is_none_and_comes_once_it_is_
     let (held, due) = handed_over(RUNNING);
     assert_eq!(look(&held, OUTSIDE), Some((0, 1)));
     let connection = ConnectionId::new(7_000).expect("a test connection");
-    let send = |operation: RuntimeOperation| {
-        held.host
-            .process_request_for_test(&Realtime::request(operation), connection)
-            .expect("the request's receipt")
-    };
-    let holder = IdentifierIssuer::new()
-        .expect("issuer")
-        .mint_holder_id()
-        .expect("holder");
-    let leased = send(RuntimeOperation::acquire_lease(A, holder));
-    let Some(RuntimeResult::LeaseGranted { token }) = leased.result() else {
-        panic!("a person's lease of A: {leased:?}");
-    };
+    let token = person_lease(&held, connection);
     assert_no_look(&held);
     assert_eq!(watched(&held), Some((0, 1)), "the look before still counts");
-    let released = send(RuntimeOperation::ReleaseLease {
-        token: token.clone(),
-    });
-    assert_eq!(
-        released.state(),
-        RuntimeReceiptState::Completed,
-        "{released:?}"
-    );
+    end_lease(&held, connection, token);
     // It comes with no more time, the second one after another outside the battle.
     await_lifted(&held, A);
     assert!(held.now() < due, "before its deadline");
