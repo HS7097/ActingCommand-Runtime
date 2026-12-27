@@ -993,8 +993,9 @@ pub struct GlobalLedgerConfig {
     /// #411 A51 (R2): the work budget of one read on the writer thread
     /// (`ledger_observer.read_budget_ms`); without one a read never stops.
     read_budget: Option<Duration>,
-    /// #411 A51 (R4): how long the close waits for the writer's answer and its end
-    /// (`ledger_observer.close_timeout_ms`); without one it waits as long as the writer runs.
+    /// #411 A51 (R4): how long the close waits for the writer's answer and its end, the replies of
+    /// the deferred appends included (`ledger_observer.close_timeout_ms`); without one it waits as
+    /// long as the writer runs.
     close_timeout: Option<Duration>,
     /// #411 A51: the writer's clock in milliseconds, which the read budget and the close bound
     /// are measured on (the failure plan's clock, the process's monotonic clock unless a test
@@ -2384,7 +2385,8 @@ impl GlobalLedger {
 
     /// #422 LN-TUNE: the wait bound of one writer reply this ledger uses
     /// (`ledger_observer.writer_reply_timeout_ms` for the Runtime's writer); boundaries
-    /// confirming deferred appends reuse it.
+    /// confirming deferred appends reuse it, but not the ledger's own close, which waits for them
+    /// within its close bound.
     pub fn reply_timeout(&self) -> Duration {
         self.reply_timeout
     }
@@ -2426,7 +2428,9 @@ impl GlobalLedger {
 
     /// The writer's reply to a read of `operation` (or to a retention command, which only a start
     /// must not lose to a slow writer): waited for at most the reply limit
-    /// (`writer_response_timeout` past it), or as a write's while the limit is waived.
+    /// (`writer_response_timeout` past it), or as a write's while the limit is waived. Past the
+    /// limit a sealed writer is not a slow one: nobody answers what was sent to it after the seal,
+    /// so the read is `ledger_write_failed`, fatal, as every sealed writer answers.
     fn receive_reply<T>(
         &self,
         receiver: Receiver<T>,
@@ -2435,7 +2439,13 @@ impl GlobalLedger {
         if self.reply_limit_waived() {
             return self.receive_written(receiver, operation);
         }
-        receive_response(receiver, operation, self.reply_timeout)
+        receive_response(receiver, operation, self.reply_timeout).map_err(|error| {
+            if !error.is_fatal() && self.queue.writer_sealed() {
+                write_failure::sealed_error()
+            } else {
+                error
+            }
+        })
     }
 
     /// Incident 12-27 (`contracts/ledger-observer.md` §9.1, §9.5): the writer's reply to a write of
@@ -3959,17 +3969,6 @@ impl GlobalLedger {
                 )
             })?;
         };
-        // Deferred appends are confirmed before the writer is asked to stop: a failed reply
-        // fails the close with that error and a still-pending reply is fatal, never dropped.
-        let deferred_result = self
-            .confirm_deferred(self.reply_timeout)
-            .and_then(|summary| match summary.failed.into_iter().next() {
-                Some(first) => Err(first),
-                None if summary.pending > 0 => {
-                    Err(self.deferred_unconfirmed(LedgerLocation::ShutdownWriter.location()))
-                }
-                None => Ok(()),
-            });
         // Workflow #383 AO-2 (§8.2): the writer drains the capture queue, the dump segment
         // first, before it closes the ledger; the drain takes as long as the queue holds, so the
         // reply is awaited without the reply limit (a stalled attempt is the probe's to stop).
@@ -3977,8 +3976,20 @@ impl GlobalLedger {
         // end are awaited at most the close bound together, on the writer's clock: a writer
         // still busy then (a read, or a drain, that does not end) is left behind and the close
         // ends with `ledger_close_timeout`, so the process can end and the watchdog can start
-        // it again.
+        // it again. Incident 12-27: the replies of the deferred appends are awaited within the
+        // same bound, and not at most the reply limit: a writer busy for longer than that limit
+        // writes them all the same.
         let started_ms = (self.clock)();
+        // Deferred appends are confirmed before the writer is asked to stop. That wait ends at the
+        // bound, or once the writer ended, which answers nothing after that; the writer is asked to
+        // stop all the same, and each way out below says what became of the replies
+        // (`deferred_at_close`).
+        let mut refused = None;
+        let _ = self.await_writer(started_ms, |wait| {
+            let ended = writer.is_finished();
+            let wait = if ended { Duration::ZERO } else { wait };
+            (self.deferred_answered(wait, &mut refused) || ended).then_some(())
+        });
         let (response, receiver) = mpsc::sync_channel(1);
         let mut pending = Some(WriterCommand::Shutdown { response });
         let send_result = match self.await_writer(started_ms, |wait| {
@@ -3999,7 +4010,9 @@ impl GlobalLedger {
             }
         }) {
             Ok(sent) => sent,
-            Err(timed_out) => return Err(timed_out.with_close_result(deferred_result)),
+            Err(timed_out) => {
+                return Err(timed_out.with_close_result(self.deferred_at_close(refused)));
+            }
         };
         drop(sender);
         let response_result = match send_result {
@@ -4015,7 +4028,9 @@ impl GlobalLedger {
                     }
                 }) {
                     Ok(reply) => reply,
-                    Err(timed_out) => return Err(timed_out.with_close_result(deferred_result)),
+                    Err(timed_out) => {
+                        return Err(timed_out.with_close_result(self.deferred_at_close(refused)));
+                    }
                 }
             }
             Err(error) => Err(error),
@@ -4028,6 +4043,7 @@ impl GlobalLedger {
                 None
             }
         }) {
+            let deferred_result = self.deferred_at_close(refused);
             return Err(timed_out.with_close_result(deferred_result.and(response_result)));
         }
         let join_result = writer.join().map_err(|_| {
@@ -4036,7 +4052,34 @@ impl GlobalLedger {
                 LedgerLocation::JoinWriter.location(),
             )
         })?;
-        deferred_result.and(response_result).and(join_result)
+        self.deferred_at_close(refused)
+            .and(response_result)
+            .and(join_result)
+    }
+
+    /// Whether every deferred append has its reply, those that have none yet waited for at most
+    /// `wait`. `refused` keeps the first failed reply the close met.
+    fn deferred_answered(&self, wait: Duration, refused: &mut Option<GlobalLedgerError>) -> bool {
+        let (failed, answered) = match self.confirm_deferred(wait) {
+            Ok(summary) => (summary.failed.into_iter().next(), summary.pending == 0),
+            Err(error) => (Some(error), true),
+        };
+        if refused.is_none() {
+            *refused = failed;
+        }
+        answered
+    }
+
+    /// What became of the deferred appends as the close ends, the replies that came since the wait
+    /// for them included: a failed reply (`refused`, the first the close met) fails the close with
+    /// that error, and a reply still missing is fatal, never dropped.
+    fn deferred_at_close(&self, mut refused: Option<GlobalLedgerError>) -> GlobalLedgerResult<()> {
+        let answered = self.deferred_answered(Duration::ZERO, &mut refused);
+        match refused {
+            Some(first) => Err(first),
+            None if answered => Ok(()),
+            None => Err(self.deferred_unconfirmed(LedgerLocation::ShutdownWriter.location())),
+        }
     }
 
     /// #411 A51 (R4): [`Self::await_close`] on the writer, naming what it is doing.

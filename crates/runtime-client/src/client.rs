@@ -3554,9 +3554,10 @@ impl RuntimeClient {
                 )
             })?;
         loop {
-            let status = self.contained_task_cancellation(
+            let status = self.contained_task_cancellation_by(
                 original.request_id(),
                 ClientLocation::RecoverContainedTaskTimeout.location(),
+                recovery_deadline,
             )?;
             match status {
                 ContainedTaskCancellationStatus::Terminal { .. } => break,
@@ -3625,7 +3626,8 @@ impl RuntimeClient {
 
     /// Stops a run another client may have submitted and lifts the touches it may still hold
     /// (Workflow #338 R2). It sends `CancelContainedTask` while the run is `Pending` until it is
-    /// `Terminal` or `wait` has elapsed; a still pending run is returned with no reset. The
+    /// `Terminal` or `wait` has elapsed; a still pending run is returned with no reset. A cancel
+    /// the Runtime's busy ledger did not answer in time is sent again within `wait` too. The
     /// instance is reset (`safe_reset`) only when this call saw the run pending and it ended
     /// cancelled by a client. `RecoveryRequired` is `runtime_contained_task_recovery_required`:
     /// the original request belongs to another process and cannot be resubmitted here.
@@ -3641,7 +3643,8 @@ impl RuntimeClient {
         })?;
         let mut saw_pending = false;
         loop {
-            let status = self.contained_task_cancellation(task_request_id, OPERATION)?;
+            let status =
+                self.contained_task_cancellation_by(task_request_id, OPERATION, deadline)?;
             match status {
                 ContainedTaskCancellationStatus::Pending { .. } => {
                     saw_pending = true;
@@ -3680,6 +3683,26 @@ impl RuntimeClient {
                         reset: Some(reset),
                     });
                 }
+            }
+        }
+    }
+
+    /// Incident 12-27 (`contracts/ledger-observer.md` §9.1): [`Self::contained_task_cancellation`]
+    /// for a caller that waits for the run's end until `deadline`, to reset the instance after it. An
+    /// answer that a ledger read was not answered in time ends no such wait: the cancel is sent
+    /// again, each time with a request id of its own. At the deadline that answer is the failure.
+    fn contained_task_cancellation_by(
+        &self,
+        task_request_id: RequestId,
+        operation: Location,
+        deadline: Instant,
+    ) -> RuntimeClientResult<ContainedTaskCancellationStatus> {
+        loop {
+            match self.contained_task_cancellation(task_request_id, operation) {
+                Err(error) if ledger_read_unanswered(&error) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                answered => return answered,
             }
         }
     }
@@ -8034,6 +8057,19 @@ const fn contained_task_cancelled_code(reason: ContainedTaskCancellationReason) 
         }
         ContainedTaskCancellationReason::PausedByOperator => ClientCode::RuntimeContainedTaskPaused,
     }
+}
+
+/// Incident 12-27 (`contracts/ledger-observer.md` §9.1): whether the Runtime answered a cancel that
+/// its ledger did not answer a read of it in time: `failed`, `runtime_unavailable`, not fatal. A
+/// Runtime that takes no more work answers that code too, but `denied`.
+fn ledger_read_unanswered(error: &RuntimeClientError) -> bool {
+    !error.is_fatal()
+        && error
+            .projection()
+            .is_some_and(|projection| projection.code == RuntimeErrorCode::RuntimeUnavailable)
+        && error.received_receipt().is_some_and(|receipt| {
+            receipt.state() == actingcommand_contract::RuntimeReceiptState::Failed
+        })
 }
 
 fn contained_task_recovery_outcome(

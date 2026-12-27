@@ -1012,8 +1012,9 @@ when the ledger opens (not settable); a value outside `1..=4096` is `config_valu
 
 #422 LN-TUNE (`actingd-config` revision 12): `writer_reply_timeout_ms` is how long a caller waits
 for one reply of the ledger writer (until LN-TUNE the ledger's fixed 10 s): every writer command,
-a subscription's replay page, the close's confirmation of deferred appends and the host's
-boundaries that confirm them wait it; one that runs out is `writer_response_timeout`
+a subscription's replay page and the host's boundaries that confirm deferred appends wait it (since
+0.12.197 not the ledger's close, which confirms them within `close_timeout_ms`); one that runs out
+is `writer_response_timeout`
 ([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)). Since
 0.12.193 an append, a scheduled settlement and the reads of a start do not, nor since 0.12.195 the
 reads the running Runtime cannot go on without (ledger-observer.md §9.1): they wait until the

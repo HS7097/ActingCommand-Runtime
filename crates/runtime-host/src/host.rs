@@ -439,10 +439,10 @@ use crate::recovery_timing::{
 };
 #[cfg(test)]
 pub(crate) use contained_task::{
-    AnsweredForTest, ContainedTaskCheckpointIdentity, ContainedTaskCheckpointPoint,
-    ContainedTaskCheckpointTestControl, RunObjectForTest, list_record_over_observation_bytes,
-    require_contained_task_sampling_run_seed, resource_reading_bundle_hash,
-    set_list_observation_bytes_for_test,
+    AROUND_CANCEL_LEASE_READ, AnsweredForTest, ContainedTaskCheckpointIdentity,
+    ContainedTaskCheckpointPoint, ContainedTaskCheckpointTestControl, RunObjectForTest,
+    list_record_over_observation_bytes, require_contained_task_sampling_run_seed,
+    resource_reading_bundle_hash, set_list_observation_bytes_for_test,
 };
 use contained_task::{
     ContainedRunControl, RuntimeArtifactEventSink, RuntimeContainedTask, task_outcome_event_type,
@@ -7492,6 +7492,15 @@ impl RuntimeHost {
         .map_err(|_| {
             ledger_error(crate::codes::test_spellings::TestLocation::QueryTestPersistedEvents)
         })
+    }
+
+    /// Incident 12-27, test only: whether the ledger writer's thread has ended, so that every
+    /// command sent to it from now on is refused at once.
+    #[cfg(test)]
+    pub(crate) fn ledger_writer_ended_for_test(&self) -> RuntimeHostResult<bool> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::QueryTestPersistedEvents)?;
+        Ok(shared.ledger.check_writer_health().is_err())
     }
 
     /// Workflow #411 B15 R4, test only: the remedy table in effect.

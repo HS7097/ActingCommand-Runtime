@@ -8696,6 +8696,26 @@ tests = [
 ]
 incident = ["12-27 production stop"]
 
+# A client's request whose ledger read a busy writer does not answer fails alone (since 0.12.197; the production stop of 2026-12-27; contracts/ledger-observer.md §9.1), with a reply limit of 3 s: with the ledger's writer held in one read of the request until it ended at the limit, the receipt is failed, writer_response_timeout with runtime_unavailable and the read's operation, host_halted false, nothing latches, no stop is requested, and the same request asked again completes: the cancel of an ended direct run in its read of the run's lease (h13), a project projection at the position of an earlier page in its two reads of the facts there (h14), a maintenance assessment in its two reads (h15). With the writer stuck in the assessment's read past flush_attempt_stall_ms the Runtime stops as before: ledger_writer_stuck told, and once the sealed writer ended the same request ends maintenance_ledger_position_query_failed, fatal, caused_by the ledger's writer_unavailable, and latches (h16)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h13_a_cancel_whose_lease_read_is_not_answered_in_time_fails_alone",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h14_a_projection_whose_fact_read_is_not_answered_in_time_fails_alone",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h15_an_assessment_whose_read_is_not_answered_in_time_fails_alone",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h16_a_client_request_read_of_a_stuck_writer_stops_the_runtime",
+]
+incident = ["12-27 production stop"]
+
+# What stays fatal in the reads of a client's cancel and projection (since 0.12.197; contracts/ledger-observer.md §9.1): the ledger's writer is judged stuck in another thread's read once the request reaches the read. A cancel's read of the ended run's lease, sent while the writer is still held and so answered by nobody, ends at the reply limit as the sealed writer's failure, ledger_failure of query_contained_task_lease_terminal, not as writer_response_timeout (h17); a project projection's read of the facts at an earlier position, of the head and of the records, sent once the writer ended, ends fact_store_query_failed, caused_by the ledger's writer_unavailable (h18); each receipt is failed and fatal, and the Runtime stops
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h17_a_cancel_whose_lease_read_meets_a_judged_writer_stops_the_runtime",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h18_a_projection_whose_fact_read_meets_an_ended_writer_stops_the_runtime",
+]
+incident = ["12-27 production stop"]
+
 # The adb gate, S2 (since 0.12.196), who listens where a client of 127.0.0.1 arrives, from the system's tables: the socket bound to that address whichever row comes first, else the one bound to every address, IPv4 before IPv6, never one at another address of the machine; two processes at one place are told as several, and a table that cannot be read is an error
 [[gate]]
 coverage = "Y"
