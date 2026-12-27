@@ -398,17 +398,27 @@ fn here_p3_a_dark_or_locked_screen_is_held_back_alike_and_told_once_until_work()
 // p4 (fix round 3, the second review's S3 and S4): the third move that fails since work was last on the
 // device gives the stretch up: its record names no time, and nothing moves for days after its hold, nor
 // once the upkeep of the connection acted on the device. Work begins the count anew, the row going on.
-// From a front left down a move names the member the last one had stopped, one whose claim could not be
-// queued keeping it; a member seen in front since, it names none.
+// A check while a move runs, once its startup package noted the member in front, ends neither the count
+// nor the row: that run may fail yet. From a front left down a move names the member the last one had
+// stopped, one whose claim could not be queued keeping it; a member seen in front since, it names none.
 #[test]
 fn here_p4_the_third_failed_move_gives_the_stretch_up_until_work() {
     let other = told_here(HereFront::Other, 0);
+    let starting = RestHere {
+        resting: true,
+        ..told_here(HereFront::Own, 0)
+    };
+    let leased = IdleView {
+        leased: true,
+        ..free()
+    };
     let mut planner = IdlePlanner::default();
     let mut at = T0;
     assert!(!moves(&mut planner, other, free(), DAY_MS, at));
     at += HOME_MS;
     for (left, hold_minutes) in [(2_u32, 10_u64), (1, 20)] {
         assert!(moves(&mut planner, other, free(), DAY_MS, at));
+        assert!(!moves(&mut planner, starting, leased, DAY_MS, at));
         let until = at + hold_minutes * MINUTE_MS;
         assert_eq!(
             planner
@@ -420,6 +430,7 @@ fn here_p4_the_third_failed_move_gives_the_stretch_up_until_work() {
         at = until + 1;
     }
     assert!(moves(&mut planner, other, free(), DAY_MS, at));
+    assert!(!moves(&mut planner, starting, leased, DAY_MS, at));
     assert_eq!(
         planner.here_failed(B, at, None),
         Some(HereSetAside {
