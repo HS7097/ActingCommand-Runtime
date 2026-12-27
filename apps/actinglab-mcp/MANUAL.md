@@ -354,6 +354,29 @@ naming this file.
   again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
   every press answers as before; so does every press where the installed Runtime does not declare
   `runtime-client` 35, which judges nothing.
+- Some battles take no press while they are paused (`operable_while_paused` false in the
+  declaration's sets). There give `ac_tap`, `ac_swipe`, `ac_long_tap` or `ac_key` `resume_first`
+  true (since 0.12.195): the Runtime resumes the battle, sends the press once it sees it running,
+  lets it run `run_ms` milliseconds more (0 to 10000, default 0) and pauses it again, all in one
+  request. Never do it as `ac_realtime_resume`, the press and `ac_realtime_pause`: the battle runs
+  on between them. It is refused with nothing sent without a takeover
+  (`lab_realtime_takeover_missing`), under a normal one (`realtime_not_declared`) and where the
+  installed Runtime does not declare `runtime-client` 42 (`runtime_operation_unsupported`); it goes
+  with `look` and `look_edge`, never with `record` or a look's timings. The answer, or a failure's
+  `details`, says what became of the press:
+  - `agent_press`, the Runtime's own word: `sent`, `not_sent` (no battle was on, its resume did not
+    take, or the press was refused: `details.outcome` says which) or `uncertain` (it failed at the
+    device). Absent where the Runtime gave no answer;
+  - `resend`: `never` (it was sent), `allowed` (nothing of it was sent) or `look_first` (it may have
+    been sent: look at the screen before you decide);
+  - `realtime`: `resumed`, the judgement of the resume, `judgement`, that of the pause after the
+    press, and `ran_ms`, how long the battle ran; `look`, the screen after the pause, its image
+    attached. With no battle on, the call succeeds with `status` `not_sent`.
+
+  A press whose battle was not paused again fails with the Runtime's code, `agent_press` `sent`: do
+  not send it again, look, then `ac_realtime_pause`. Where the battle may run on with no pause judged
+  (the press failed at its device), the call asks for the pause once more by itself, never for the
+  press: `realtime.judgement` is that one, `realtime_outcome` its outcome where it fell short too.
 - `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
   holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
   `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or

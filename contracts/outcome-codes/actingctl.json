@@ -3411,7 +3411,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request.",
+      "description": "Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request, and, since 0.12.195, no press that was to resume its battle first.",
       "common_causes": "There was no pause, or the pause reason and deadline did not identify the same takeover.",
       "handling": "Check the current pause and any pause_reason with its owner. Establish a valid realtime takeover before requesting control."
     },

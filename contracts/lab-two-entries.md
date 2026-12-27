@@ -1595,7 +1595,40 @@ expiry").
   Runtime's refusal of the input) asks nothing, as before. That a press not under a takeover
   answers byte for byte as before is pinned by the gates on the seam after the press
   (`gate_realtime_s5`); no golden of a press on the command line runs from an install root
-  (item 16). `resume_first` is not taken (an open point of the owner's).
+  (item 16).
+- **A press that resumes its battle first** (since 0.12.195; the owner's direction that resuming a
+  paused battle, the agent's press and pausing again are one action; the coordinator's rulings of
+  12-27 on it). `tap`, `swipe`, `long-tap` and `key` with `--resume-first` (MCP `resume_first`), and
+  beside it alone `--run-ms` (0 to 10000, default 0: how long the battle runs on after the press),
+  are the Runtime's one `RealtimeControl` `press` ([runtime-interface.md](runtime-interface.md)),
+  sent once and never put together of several requests; without the switch nothing changes. It is
+  refused before anything is sent, `details.input_outcome.input_stage` `not_submitted`: a value out
+  of its range, a dry run, `--record` or a timing of a look taken until still (`validation_failed`);
+  an install root whose manifest does not declare `runtime-client` 42 or later
+  (`runtime_operation_unsupported`); no takeover (`lab_realtime_takeover_missing`, after one status
+  read); a normal one (`realtime_not_declared`, after one read of `host.realtime_holds` on the same
+  connection). The answer is `{status, instance, action, run_ms, agent_press, resend, realtime,
+  look}`: `agent_press` is the Runtime's own word of the press, `sent`, `not_sent` or `uncertain`
+  (absent where it gave no answer), `resend` whether it may be sent again, `never`, `allowed` or
+  `look_first`, `realtime` its judgements and `ran_ms`, `look` as after any press. No battle on is no
+  failure: `status` `not_sent`, nothing pressed. One that fell short fails (exit 1) with the
+  receipt's code and those members but `status` in its details:
+
+  | What fell short | code (`realtime_press`) | `agent_press` | `resend` |
+  |---|---|---|---|
+  | the resume was not pressed | `realtime_not_pressed` (`resume`) | `not_sent` | `allowed` |
+  | the resume was not confirmed; the pause is judged all the same | `realtime_unconfirmed` (`resume`) | `not_sent` | `allowed` |
+  | the press was refused before it was sent, its refusal the `caused_by`; the battle is paused again | `realtime_not_pressed` (`agent`) | `not_sent` | `allowed` |
+  | the press failed at its device | `realtime_unconfirmed` (`agent`) | `uncertain` | `look_first` |
+  | the battle was not paused again | the pause's (`pause`) | `sent` | `never` |
+  | the Runtime refused the request | its own | absent | `allowed` |
+  | the Runtime failed it without an answer, or no receipt came (`request_sent`, `result_unknown`) | its own | absent | `look_first` |
+
+  Where the battle may run on with no pause judged (the press failed at its device, which ends the
+  request's lease; the lease or a capture was lost after the resume; no answer though the Runtime may
+  have pressed), one `after_press` follows, as after any press that may have been sent: its judgement
+  is `realtime.judgement`, its last frame the look, and where it fell short, was refused or got no
+  answer its outcome is `realtime_outcome`. The press itself is never sent again.
 - **The realtime rows** (Realtime S5). `realtime pause` (judge now and pause a running battle,
   pressing nothing else), `realtime resume` and `realtime step --ms <n>` (run the battle `n`
   milliseconds, 1 to 10000, and pause it again), actinglab's own commands of the debugging module,

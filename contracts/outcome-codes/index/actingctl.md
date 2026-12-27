@@ -77,7 +77,7 @@ column means. 217 codes.
 | `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | The caller did not obtain the Lab child's answer within the allowed wait. |
 | `lab_realtime_hold_borrowed` | error | none | 0.12.182 | active | settled | written | Lab refused realtime takeover because the named application already had an indefinite pause. |
 | `lab_realtime_status_unread` | warning | none | 0.12.182 | active | settled | written | Lab could not read status before a press that was or may have been sent. |
-| `lab_realtime_takeover_missing` | error | none | 0.12.182 | active | settled | written | Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request. |
+| `lab_realtime_takeover_missing` | error | none | 0.12.182 | active | settled | written | Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request, and, since 0.12.195, no press that was to resume… |
 | `lab_tool_failed` | error | none | 0.12.0 | active | settled | written | The Lab child returned an error envelope for the requested tool operation. |
 | `lab_tool_option_disabled` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.180. |
 | `lab_tool_unavailable` | error | none | 0.12.0 | active | settled | written | The draft operation could not locate the required Lab program in the selected installation. |
