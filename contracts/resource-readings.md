@@ -768,6 +768,22 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   balance once the claim is made) opens its row on a reading that already holds that change and
   books it twice; such a key is booked per confirmation of the operation before the reading, or
   not at all.
+
+  What regenerated (Workflow #522 BOOK-B4b-2, since 0.12.193; the coordinator's rulings of 12-26 on B4b,
+  question 6). Of a key whose regenerating pools all have one rule and one capacity `C`, all of exactly
+  the run's instance's scope ("Reconciliation" below, "A regenerating key"), what came back since the row
+  was last set is booked as well, before each change of the run and up to its end, whether the run
+  changes the key or only counts; on a row the run opens, since its reading was observed. Each stretch
+  between two changes counts its whole periods and drops the rest, so each entry may leave out up to
+  one period and never adds one; a value below `C` comes back up to `C` and no further, one at or above
+  it does not. A gain of the run counts here as if it had come when the run began, since it may have, and
+  a loss at its confirmation; a confirmation is never later than the run's end. So the row holds no more
+  than the key does while its bookings are right, and `spendable`, which leaves out the gains no
+  reading showed, holds no more even where a gain never came. The row's `regenerated` says how much was
+  booked so. The rule and the capacity are those of the catalog in force at the run's end. Of a key
+  that pools of different rules or of a wider scope regenerate, of one whose capacity cannot be read,
+  and while no catalog is in force, nothing is booked so: the row holds the changes alone, below what
+  the key holds.
 - **Adjustments** (the coordinator's rulings of 12-20, rulings 1 and 5). An adjustment writes its
   key exactly as without a book. When the key's row in force rests on the record it adjusted, its
   change (the amount the screen showed) is booked on the row too, whichever package adjusts and
@@ -839,10 +855,10 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   in it, the reading it rests on, when it was last set and how many runs were booked, or that the key
   waits for a reading and why ([runtime-interface.md](runtime-interface.md), "The pools of an
   application"; the Lab's `pools`). `current` there stays the reading. The booked amount of a pool that
-  regenerates is an estimate on the low side: it regenerates from when the row was last set, so what
-  the pool gained between the reading and then is not in it, and the next reading may be above it
-  though every booking was right. The forward projection and the strategy report go on reading the
-  real readings alone, whatever the switch.
+  regenerates is an estimate on the low side: every entry leaves out the part of a period before it
+  ("What regenerated" above), and the next reading may be above it though every booking was right. The
+  forward projection and the strategy report go on reading the real readings alone, whatever the
+  switch.
 - **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
   the book holds only what was booked, never an amount or a bound the package declared. Nothing of
   the book's path changes a run's terminal, its records or its readings: a write it cannot make
@@ -923,14 +939,16 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   each walked forward from the row's `as_of` through each change at its frame's instant to the
   reading's frame. On each stretch a value below `C` regenerates, up to `C` and no further, and a
   value at or above `C` does not; then the change is added, which `C` never holds back. The lower
-  bound starts at `V` (nothing regenerated before `as_of`) and counts each stretch's whole periods.
-  The upper bound starts at `V` with the most that could have regenerated between the row's base
-  and `as_of` (its periods rounded up) and one period more, not held to `C` (the row holds only
-  sums, and a gain may have taken the value past `C` after it regenerated), and counts each
-  stretch's periods rounded up. The rule and the capacity are read from the catalog in force at
-  the run's end, the capacity as an evaluation reads it (the number the catalog writes, or its
-  capacity fact with its offset). When pools that regenerate and pools that do not both read the
-  key, the regenerating pools' rule is the key's.
+  bound starts at `V` and counts each stretch's whole periods. The upper bound starts at `V` less the
+  row's `regenerated` (Workflow #522 BOOK-B4b-2: what was booked of regeneration is not counted twice),
+  with the most that could have regenerated between the row's base and `as_of` (its periods rounded up)
+  and one period more, not held to `C` (the row holds only sums, and a gain may have taken the value
+  past `C` after it regenerated), and counts each stretch's periods rounded up. When in its run a change
+  happened is known only as after the run began and by its confirmation, so the lower bound regenerates
+  as if the run's gains had come, and the upper as if its losses had, when it began. The rule and the
+  capacity are read from the catalog in force at the run's end, the capacity as an evaluation reads it
+  (the number the catalog writes, or its capacity fact with its offset). When pools that regenerate and
+  pools that do not both read the key, the regenerating pools' rule is the key's.
 - **Not compared.** A key that pools of different rules regenerate; one that a pool of a server's
   or a game's scope regenerates, which counts as wider than the instance whichever instances it
   covers; and, silently (no warning: none of them is a failure), every key while no catalog is in
@@ -963,8 +981,16 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   on the row and from the reading's own (from every content of the key when who booked on the row is
   not known). It is kept in memory alone: a start knows none, a package whose content changed is
   another content, and a write of the book the store refused proves nothing and still takes back.
-  Nothing reads it: no evaluation, admission or view differs by it. A regenerating key matches
-  anywhere in its range, so a match of it shows less the wider the range is.
+  Nothing reads it: no evaluation, admission or view differs by it.
+
+  A regenerating key (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, 21:12, G)
+  matches anywhere in its range, so a match proves a content only where the range is narrower than the
+  smallest change that content booked on the row, the reading's own run's changes included: there one
+  change booked too few or too many would have been a drift. Where it is not, the match counts as no
+  comparison: it proves nothing and takes nothing back. Where the capacity held a regeneration back, the
+  bounds lie close only because the key is full, whatever was spent before, so the width then counted
+  is all that may have regenerated since on top of the row's value. A reading outside its range is a
+  drift however wide the range is.
 - **Nothing of the run changes.** The readings are published, and the run's terminal, receipt and
   other records written, exactly as without a book: the comparison is planned in the book's write
   before the terminal, its warning written after it. What goes wrong on its path (a lock, a catalog
@@ -977,7 +1003,8 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   force. The catalog is read only for a run whose first record of such a key is a reading, and the
   clock only for such a key's capacity read from its fact or for a key a reset of the catalog
   names. Workflow #522 BOOK-B4a-3: a run that books or adjusts a key reads the catalog's resets for it
-  once too ("Stopping" above), the clock only for a key one of them names.
+  once too ("Stopping" above), the clock only for a key one of them names. BOOK-B4b-2: and the rule its
+  pools regenerate by ("What regenerated" above), the clock only for a capacity read from its fact.
 
 ## Scheduling connection
 

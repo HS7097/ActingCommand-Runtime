@@ -104,6 +104,12 @@
 //!   ([`HostShared::run_catalog_keys`]).
 //! - **What it found and booked** is noted with its package's content once the book's write is made
 //!   ([`BookUse::note_proof`], `crate::book_proof`), in memory only: a start knows none.
+//!
+//! Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, question 6): a run that books or
+//! adjusts a key books what the key regenerated since its row was last set too. The rule is the one its
+//! readings are compared by, read with it before the gate ([`HostShared::book_rules`]), and the run's
+//! begin is its activity's; `crate::resource_booking` counts by them. A key of no such rule books its
+//! changes alone.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
@@ -557,8 +563,9 @@ pub(super) struct RunBookNotes {
 }
 
 /// How the readings of one run's end are compared ([`HostShared::book_rules`]), read in one hold of
-/// the policy lock: each key's rule (Workflow #522 BOOK-B3), and (BOOK-B4a-1) when a timeline reset
-/// last cleared it by its reading's frame, for a key one did.
+/// the policy lock: each key's rule (Workflow #522 BOOK-B3; BOOK-B4b-2: and that of each key the run
+/// books or adjusts which regenerates), and (BOOK-B4a-1) when a timeline reset last cleared it by its
+/// reading's frame, for a key one did.
 #[derive(Debug, Default)]
 struct ReadingRules {
     rules: BTreeMap<String, BookRule>,
@@ -907,7 +914,8 @@ impl HostShared {
     /// rulings 2 and 6: for a run that books, the instants after which a reading may open a row.
     /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): for the readings
     /// to compare, if any, how each is compared ([`Self::book_rules`]); a catalog or a clock that
-    /// cannot be read compares none of them.
+    /// cannot be read compares none of them. Workflow #522 BOOK-B4b-2: and how each key the run books or
+    /// adjusts regenerates, with when the run began; what cannot be read books no regeneration.
     /// Nothing fails here: what could not be read is told once and books nothing.
     pub(super) fn run_book_before_gate(
         &self,
@@ -964,8 +972,10 @@ impl HostShared {
                 }
             }
         }
-        if !trails.readings.is_empty() {
-            match self.book_rules(&alias, &trails.readings) {
+        // Workflow #522 BOOK-B4b-2: a run that books or adjusts a key books what it regenerated too.
+        let changes_keys = !notes.booking.bookings.is_empty() || !notes.booking.adjusts.is_empty();
+        if !trails.readings.is_empty() || changes_keys {
+            match self.book_rules(&alias, &trails.readings, &notes.booking) {
                 Ok(read) => {
                     notes.booking.rules = read.rules;
                     notes.booking.resets = read.resets;
@@ -990,9 +1000,12 @@ impl HostShared {
                 }
             }
         }
-        if !notes.booking.bookings.is_empty() {
+        if changes_keys {
             let start_unix_ms = self.instance_facts_loaded_at_unix_ms.max(since_unix_ms);
             let quiet = self.instance_activities.quiet_of(instance_id, request_id);
+            if let Ok(Some(quiet)) = &quiet {
+                notes.booking.began_unix_ms = quiet.began_unix_ms;
+            }
             let taken_over = lock(&self.scheduling_pause, ResourceBookLocation::BookRun)
                 .map(|table| table.holds_instance(&alias));
             let (quiet_since_unix_ms, own_quiet_since_unix_ms) = match (quiet, taken_over) {
@@ -1103,12 +1116,15 @@ impl HostShared {
     /// of 12-26, ruling 6): with each key's rule, when a timeline reset of that catalog last cleared
     /// the key on the instance, at or before the reading's frame, as an evaluation judges a reset
     /// (`actingcommand_policy::latest_fact_reset`, the instance's server and game those the policy
-    /// names it by); the clock is read only for a key a reset of the catalog names. A catalog or a
-    /// clock that cannot be read fails the whole, and nothing is compared.
+    /// names it by); the clock is read only for a key a reset of the catalog names. Workflow #522
+    /// BOOK-B4b-2: with the same rule of each other key the run `booking` books or adjusts, where one
+    /// regenerates it, for what its row books of that. A catalog or a clock that cannot be read fails
+    /// the whole: nothing is compared, and the run books its changes alone.
     fn book_rules(
         &self,
         alias: &str,
         readings: &BTreeMap<String, BookReading>,
+        booking: &RunBooking,
     ) -> RuntimeHostResult<ReadingRules> {
         #[cfg(test)]
         self.book_use.refused_rules_for_test()?;
@@ -1146,6 +1162,21 @@ impl HostShared {
                 }
             }
             read.rules.insert(fact_key.clone(), rule);
+        }
+        let changed = booking
+            .bookings
+            .iter()
+            .map(|booking| booking.fact_key.as_str())
+            .chain(booking.adjusts.iter().map(String::as_str))
+            .filter(|fact_key| !readings.contains_key(*fact_key))
+            .collect::<BTreeSet<_>>();
+        for fact_key in changed {
+            if let KeyRegeneration::By { pool, projection } =
+                key_regeneration(pools, alias, fact_key)
+                && let Some(rule) = self.regeneration_rule(alias, pool, projection, &mut now)?
+            {
+                read.rules.insert(fact_key.to_owned(), rule);
+            }
         }
         Ok(read)
     }

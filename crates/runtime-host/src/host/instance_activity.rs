@@ -166,6 +166,8 @@ impl Moves {
 pub(super) struct Quiet {
     pub(super) before_unix_ms: u64,
     pub(super) during_unix_ms: u64,
+    /// Workflow #522 BOOK-B4b-2: when the activity itself began.
+    pub(super) began_unix_ms: u64,
 }
 
 /// Workflow #522 BOOK-B2 (ruling 2): what moved an instance besides an activity's begin.
@@ -344,6 +346,7 @@ impl InstanceActivities {
         let mut quiet = Quiet {
             before_unix_ms: entry.moved_before.at_unix_ms,
             during_unix_ms: if others { now.at_unix_ms } else { 0 },
+            began_unix_ms: entry.activity.since_unix_ms,
         };
         if let Some(held) = table.held_until.get(&instance_id) {
             if held.count <= entry.moved_before.count {

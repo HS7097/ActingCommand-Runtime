@@ -271,7 +271,7 @@ fn book_b3_p2_a_run_that_books_and_reads_the_key_expects_its_changes_before_the_
         "the confirmations on or before the frame"
     );
     assert_eq!(
-        expected_range(&live, &before, BookRule::Exact, NOW_MS - 20),
+        expected_range(&live, &before, BookRule::Exact, NOW_MS - 40, NOW_MS - 20),
         (70, 70)
     );
     let mut book = book_of(&[(KEY_A, live.clone())]);
@@ -394,17 +394,17 @@ fn book_b3_p4_a_regenerating_key_reads_within_a_range() {
     };
     let based = as_of - 3_500;
     assert_eq!(
-        expected_range(&row(50, based), &[], BookRule::Exact, READ_AT),
+        expected_range(&row(50, based), &[], BookRule::Exact, as_of, READ_AT),
         (50, 50)
     );
     // 50 with two whole periods (4); 50 with the four periods before as_of (8), one more (2) and
     // the three periods rounded up after it (6).
     assert_eq!(
-        expected_range(&row(50, based), &[], rule(100), READ_AT),
+        expected_range(&row(50, based), &[], rule(100), as_of, READ_AT),
         (54, 66)
     );
     assert_eq!(
-        expected_range(&row(50, as_of), &[], rule(100), READ_AT),
+        expected_range(&row(50, as_of), &[], rule(100), as_of, READ_AT),
         (54, 58),
         "no time between the base and as_of: the same lower bound, a narrower upper one"
     );
@@ -412,7 +412,7 @@ fn book_b3_p4_a_regenerating_key_reads_within_a_range() {
     // it, does not regenerate, and its upper bound keeps the period's margin above the capacity.
     for (value, range) in [(95, (99, 100)), (98, (100, 100)), (120, (120, 122))] {
         assert_eq!(
-            expected_range(&row(value, as_of), &[], rule(100), READ_AT),
+            expected_range(&row(value, as_of), &[], rule(100), as_of, READ_AT),
             range,
             "{value}"
         );
@@ -765,7 +765,12 @@ fn book_b3_p7_a_key_full_before_the_run_spends_from_it_does_not_drift() {
     )]);
     spends.rules = BTreeMap::from([(KEY_A.to_owned(), rule)]);
     let changes = expected_changes(&spends, &[&spent(8)], read_at).expect("counted");
-    assert_eq!(expected_range(&live, &changes, rule, read_at), (90, 91));
+    // Workflow #522 BOOK-B4b-2: the run began as it spent, so nothing came back between the two.
+    spends.began_unix_ms = spent_at;
+    assert_eq!(
+        expected_range(&live, &changes, rule, spends.began_unix_ms, read_at),
+        (90, 91)
+    );
     assert_eq!(drift_of(90, (90, 91)), None);
     let mut book = book_of(&[(KEY_A, live)]);
     let written = plan(
@@ -801,7 +806,7 @@ fn book_b3_p8_a_gain_past_the_capacity_after_regeneration_does_not_drift() {
         ("run-1", "run-1"),
         as_of,
     );
-    assert_eq!(expected_range(&live, &[], rule, READ_AT), (150, 161));
+    assert_eq!(expected_range(&live, &[], rule, as_of, READ_AT), (150, 161));
     let mut book = book_of(&[(KEY_A, live.clone())]);
     assert_eq!(
         plan(
@@ -882,7 +887,10 @@ fn book_b3_p9_a_capacity_read_from_its_fact() {
         ("run-1", "run-1"),
         READ_AT - 10_000,
     );
-    assert_eq!(expected_range(&row, &[], rule, READ_AT), (120, 120));
+    assert_eq!(
+        expected_range(&row, &[], rule, READ_AT, READ_AT),
+        (120, 120)
+    );
 }
 
 // ---- End to end: direct runs on the policy instance, on a manual Runtime clock. ----

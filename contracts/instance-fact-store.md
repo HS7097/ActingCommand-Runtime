@@ -1534,7 +1534,8 @@ one.
   whose own record the book never writes; `state` `in_force`, `ended` or `held`; `base_event` the
   `fact.published` event of the real reading the row rests on, `base_value` and `base_observed_at`
   (a timestamp) what it read and when; `regenerated` what the key regenerated since, as far as it
-  was booked (Workflow #522 BOOK-B4b-1: 0 on every row, as no writer books any yet); `gains` and
+  was booked (Workflow #522 BOOK-B4b-2, since 0.12.193: the whole periods up to `as_of`, by the one rule
+  of the key's pools, else 0; [resource-readings.md](resource-readings.md), "Bookings"); `gains` and
   `losses` the sums booked since, apart; `value` `base_value + regenerated + gains - losses`; `runs`
   the runs that booked, `first_run` and `last_run` there exactly when it is 1 or more; `as_of` (a
   timestamp) when the value was last set; `end_reason` (`run_unbooked`, `underflow`, `max_runs`,
@@ -1561,7 +1562,8 @@ one.
 - **What a row says to an evaluation** (Workflow #522 BOOK-B4a-3, since 0.12.190; the coordinator's
   rulings of 12-26), where the instance's switch is on. A row counts only while its `base_event` is
   the event of the key's active record and `runs` is 1 or more. `in_force`: the key holds `value`,
-  and a spending gate counts on `max(<the record's value>, base_value) - losses`, both from `as_of`.
+  and a spending gate counts on `max(<the record's value>, base_value) + regenerated - losses`, both
+  from `as_of`.
   `ended` for any reason but `drift`: the key is not known (`fact_stale`) until it is read. `ended`
   `drift`, `held`, no `runs`, or another record: the record is read as without a book. The record's
   own expiry, age and resets bound all of it, so a book never makes a reading last longer.

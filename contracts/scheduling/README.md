@@ -3386,9 +3386,10 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   a person set, the spend values) reads the lower of two amounts: the record's reading less the
   consumption dispatched since it, `r` as above, and the row's spendable value, projected from when
   the row was last set, less the consumption dispatched since then. The spendable value is the
-  record's value less the losses booked, plus what a page already showed taken since the base: a
-  gain only booked is not in it. Each gate takes the lower by its own count: the lines and a line a
-  person set of every task's dispatches, a reserve of the other tasks' ("Task Reserves"). A reading
+  record's value and what was booked of regeneration, less the losses booked, plus what a page already
+  showed taken since the base: a gain only booked is not in it. Each gate takes the lower by its own
+  count: the lines and a line a person set of every task's dispatches, a reserve of the other tasks'
+  ("Task Reserves"). A reading
   either rule above leaves unread stays unread by its record's own time, but for a run its row covers
   (next).
   Each reason that names the row's amount carries `pool_amount_source` `book` (`pool_line_held`,
@@ -3440,9 +3441,13 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   - *Candidates of one round.* One the lower amount holds takes no room from another, so another that
     it would have held passes, by its own reserves and lines.
   - *A goal's gap.* Losses booked on the goal's pool open it, and its producers are told more turns.
-  - *A pool that regenerates.* The row's amount regenerates from when the row was last set, not from
-    the record's reading before it, so between the two it may read less than the pool holds; a gate
-    then holds a run it could let through, never the reverse.
+  - *A pool that regenerates.* The row's amount regenerates from when the row was last set. What the
+    pool regenerated between the record's reading and then is booked on the row, both in its value and
+    in its spendable value (Workflow #522 BOOK-B4b-2, since 0.12.193;
+    [../resource-readings.md](../resource-readings.md), "Bookings"), in whole periods, up to the
+    capacity, the part of a period before each entry left out; of a pool whose key has no one rule of
+    the instance's own it is not booked at all. So it may read less than the pool holds; a gate then
+    holds a run it could let through, never the reverse.
   - *A trigger as the only brake.* A trigger reads the booked value, gains included, and lets a task
     run again as the row moves, where the reading alone let it run once. A task that consumes a key
     with neither a reserve nor a line on it has no floor there.
