@@ -287,9 +287,9 @@ impl FrameAnswers for Fake {
             .expect("a moved fake frame has its folder"))
     }
 
-    /// Statement D's rules: no row without a run; a Lab run's object kept until it is confirmed; a
-    /// referenced one kept; one younger than the age kept until it is confirmed; one whose run has
-    /// not ended running; else removed. A failure a test queued ends the statement instead.
+    /// Statement D's rules: no row without a run; a Lab run's object and a referenced one kept,
+    /// confirmed or not; one younger than the age kept until it is confirmed; one whose run has not
+    /// ended running; else removed. A failure a test queued ends the statement instead.
     fn answer_diagnostics(
         &mut self,
         objects: &[ArtifactId],
@@ -309,7 +309,7 @@ impl FrameAnswers for Fake {
             .filter_map(|object| {
                 let run_id = object.run?;
                 let at = object.reference.created_at_unix_ms;
-                let action = if object.lab && !object.confirmed {
+                let action = if object.lab {
                     DiagnosticQueryAction::KeepLab
                 } else if object.referenced {
                     DiagnosticQueryAction::KeepReferenced

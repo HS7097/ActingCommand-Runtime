@@ -1064,11 +1064,12 @@ The top-level key `frame_retention_diagnostic_max_age_days` (`actingd-config` re
 `1..=3650`, **no default anywhere**, settable, console tier `hidden`) is the age, by its ingestion
 time, at which the frame cleaner removes a diagnostic JSON object of an ended run with its use lock
 ([ledger-store.md](ledger-store.md), "Frame cleaner"); one of a run confirmed as read after it was
-written goes at the next pass, whatever its age, and a Lab run's goes only so. While neither the
-configuration file names it nor an instruction sets it, the cleaner lists, asks about and removes no
-JSON object, a confirmed run's neither; a file that does not name it renders no row of it. The
-cleaner takes the value in effect at each pass start, so an instruction, or clearing one, takes
-effect at the next pass; a value outside its range or of another type is `config_value_invalid`.
+written goes at the next pass, whatever its age, and a Lab run's never goes, confirmed or not. While
+neither the configuration file names it nor an instruction sets it, the cleaner lists, asks about
+and removes no JSON object, a confirmed run's neither; a file that does not name it renders no row
+of it. The cleaner takes the value in effect at each pass start, so an instruction, or clearing one,
+takes effect at the next pass; a value outside its range or of another type is
+`config_value_invalid`.
 
 ## The `device_link` section (Workflow #398 RD-2)
 

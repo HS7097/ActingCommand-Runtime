@@ -15,7 +15,8 @@
 //! confirmation is the interaction's only request, the binding's initiator naming where it came
 //! from. It refuses a target the ledger does not hold (`client_action_invalid`) and records nothing
 //! then. The ledger's frame index links the record to its target (`read_confirmed`), by which the
-//! frame cleaner may then remove what it names (`contracts/ledger-store.md`, "Frame cleaner").
+//! frame cleaner may then remove what it names (`contracts/ledger-store.md`, "Frame cleaner"), a
+//! Lab run's diagnostic JSON objects excepted. No confirmation can be taken back.
 //! Opening or reading a frame (`ac_run_evidence`, `ac_observe`) is no confirmation.
 //! Both sides answer `{target, event_id, sequence, covers}`, `target` being `{artifact_id}` or
 //! `{run_id}`; the CLI line's outcome is the completed receipt's code,

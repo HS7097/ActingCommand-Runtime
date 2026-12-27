@@ -13,17 +13,17 @@
 //! - Each condition that does not hold keeps an object with its lock: no row (an object the ledger
 //!   does not know, a diagnostic without a run), a run not ended, a Lab run, an object an index
 //!   row names, an object younger than the age. An object with no row is asked about at two pass
-//!   starts ten minutes apart, then no more; a referenced object never again, a Lab run's only
-//!   once its run is confirmed (below); a young one at its age (a shorter age at the next pass
-//!   start); a run not ended's when statement C names its run. An object answered `remove` at its
-//!   examination that a Lab use or an index row reaches before the round that removes it stays, and
-//!   is not asked about again.
+//!   starts ten minutes apart, then no more; a Lab run's and a referenced object never again; a
+//!   young one at its age (a shorter age at the next pass start); a run not ended's when
+//!   statement C names its run. An object answered `remove` at its examination that a Lab use or
+//!   an index row reaches before the round that removes it stays, and is not asked about again.
 //! - Viewed diagnostics: at the pass whose statement C names a read confirmation of a run, the run's
-//!   object, young or a Lab run's, is asked about and removed with its lock; no other object is
-//!   asked about or touched. One whose run goes on waits for the end of the run. One a failed
-//!   statement D took out of the work is asked about again at the next pass start, though C names a
-//!   confirmation once. While no pass of the process has completed, C has no head, and every kept
-//!   object is asked about again. Without the key a confirmation removes nothing.
+//!   young object is asked about and removed with its lock; no other object is asked about or
+//!   touched, a confirmed Lab run's neither. One whose run goes on waits for the end of the run.
+//!   One a failed statement D took out of the work is asked about again at the next pass start,
+//!   though C names a confirmation once. While no pass of the process has completed, C has no head,
+//!   and every object kept young is asked about again. Without the key a confirmation removes
+//!   nothing.
 //! - Frames first: a round's 16 objects go to its frames, and only the room they leave to queued
 //!   objects; the frames' counts are as without the key, and the pass completes with objects left,
 //!   which go between passes.
@@ -1353,25 +1353,25 @@ fn viewed_diag_a_confirmed_runs_object_goes_at_the_next_pass_and_no_other_is_tou
         assert_kept(object, "nobody confirmed its run");
     }
 
-    // The runs of three are confirmed: the next pass asks about the two that wait for it, and they
-    // go with their locks. The one an index row names stays, and is not asked about.
+    // The runs of three are confirmed: the next pass asks about the one that waits for it, and it
+    // goes with its lock. A Lab run's and the one an index row names stay, and are not asked about.
     confirm(&mut fake, &viewed, viewed_run);
     confirm(&mut fake, &lab_viewed, lab_viewed_run);
     confirm(&mut fake, &referenced, referenced_run);
     let second = NOW + SWEEP_INTERVAL_MS;
     let (looked, _) = whole_pass(&mut retention, &root, &mut fake, second, settings);
-    assert_eq!(looked, asked_twice(&[&viewed, &lab_viewed]));
+    assert_eq!(looked, asked_twice(&[&viewed]));
     assert_removed(&viewed, "its run was confirmed");
-    assert_removed(&lab_viewed, "its Lab run was confirmed");
     for (object, what) in [
         (&unviewed, "younger than the age, its run not confirmed"),
+        (&lab_viewed, "a Lab run's, confirmed"),
         (&lab_unviewed, "a Lab run's, not confirmed"),
         (&referenced, "an index row names it"),
     ] {
         assert_kept(object, what);
     }
 
-    // Nothing more is recorded: nothing is asked about, and the line counts the two.
+    // Nothing more is recorded: nothing is asked about, and the line counts the one.
     fake.changes = FrameChanges::default();
     let third = second + SWEEP_INTERVAL_MS;
     let (looked, report) = whole_pass(&mut retention, &root, &mut fake, third, settings);
@@ -1379,14 +1379,15 @@ fn viewed_diag_a_confirmed_runs_object_goes_at_the_next_pass_and_no_other_is_tou
     let report = report.expect("a pass after a removal prints its line");
     assert_eq!(
         (report.diagnostic_examined, report.diagnostic_removed),
-        (2, 2)
+        (1, 1)
     );
 
-    // At its age the young one goes as before; the Lab run's has none.
+    // At its age the young one goes as before; the Lab runs' have none.
     let aged = NOW + 2 * DAY_MS;
     let (looked, _) = whole_pass(&mut retention, &root, &mut fake, aged, settings);
     assert_eq!(looked, asked_twice(&[&unviewed]));
     assert_removed(&unviewed, "at its age");
+    assert_kept(&lab_viewed, "a Lab run's, confirmed");
     assert_kept(&lab_unviewed, "a Lab run's, not confirmed");
     assert_kept(&referenced, "an index row names it");
 }
@@ -1451,8 +1452,8 @@ fn viewed_diag_a_confirmation_is_not_lost_to_a_failed_statement_or_an_uncomplete
     assert_removed(&object, "asked about again at the next pass start");
 
     // The process's first pass ends without completing, and its objects are examined all the same;
-    // the confirmation comes then. The next pass has no head for statement C and asks about every
-    // kept object.
+    // the confirmation comes then. The next pass has no head for statement C and asks about both
+    // young objects.
     let mut root = Root::new();
     root.frame(FrameRetentionClass::Default, None, None, true);
     let mut fake = root.answers();
@@ -1510,11 +1511,15 @@ fn viewed_diag_without_the_key_a_confirmed_runs_object_stays() {
     assert_kept(&viewed, "without the key");
     assert_kept(&lab, "without the key");
 
-    // The key set later finds both at the first pass start that takes it, whatever its days.
+    // The key set later finds the confirmed one at the first pass start that takes it, whatever its
+    // days; the Lab run's, confirmed as long ago, is asked about once and stays.
     fake.changes = FrameChanges::default();
     let third = second + SWEEP_INTERVAL_MS;
     let (looked, _) = whole_pass(&mut retention, &root, &mut fake, third, with_days(3_650));
-    assert_eq!(looked, asked_twice(&[&viewed, &lab]));
+    let mut expected = asked_twice(&[&viewed]);
+    expected.push(lab.id);
+    expected.sort();
+    assert_eq!(looked, expected);
     assert_removed(&viewed, "its run was confirmed");
-    assert_removed(&lab, "its Lab run was confirmed");
+    assert_kept(&lab, "a Lab run's, confirmed before the key was set");
 }

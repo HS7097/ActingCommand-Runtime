@@ -19,11 +19,13 @@
 //
 // Viewed diagnostics ("what was read may go now, what was not stays its days"): a read confirmation
 // of the run (`client.action`, control `evidence_read_run`) recorded after the object's own
-// `artifact.verified` ends its age and its Lab keep, from `actinglab`'s command line (Lab, Lab) as
-// from the Lab's MCP server (Cli, Cli): `remove` once the run ended, `running` before. By the
-// ledger's order, never by time: one recorded while the run still wrote its diagnostic, whose
-// ingestion time is the run's start, does not count for it. A confirmation of another run, or of one
-// frame of the run, changes nothing, nor does any confirmation of an object an index row names.
+// `artifact.verified` ends its age, from `actinglab`'s command line (Lab, Lab) as from the Lab's MCP
+// server (Cli, Cli): `remove` once the run ended, `running` before. By the ledger's order, never by
+// time: one recorded while the run still wrote its diagnostic, whose ingestion time is the run's
+// start, does not count for it. So it is judged object by object: of a run's two diagnostics with a
+// confirmation between them, the one before it goes and the one after it stays its days. A
+// confirmation of another run, or of one frame of the run, changes nothing, nor does any
+// confirmation of an object of a Lab run or of one an index row names.
 
 use super::gate_ln7::{Corpus, DAY_MS, Frame, RunLinks, at};
 use super::missing_material::{formal_root, material_store};
@@ -500,7 +502,66 @@ fn viewed_diag_statement_d_removes_a_young_diagnostic_once_its_run_is_confirmed_
 }
 
 #[test]
-fn viewed_diag_statement_d_removes_a_lab_runs_diagnostic_only_once_confirmed() {
+fn viewed_diag_statement_d_judges_each_of_a_runs_two_diagnostics_against_a_confirmation_between() {
+    let root = tempfile::tempdir().expect("root");
+    let (_database, ledger) = formal_root(root.path());
+    let artifacts = material_store(root.path());
+    let corpus = Corpus::new(&ledger, &artifacts);
+    corpus.start(at(0));
+    corpus.owner_recorded(at(1));
+    use DiagnosticQueryAction::{Keep, Remove, Running};
+
+    // A small diagnostic the run finished on its way, the confirmation, then the run's main one,
+    // whose ingestion time is the run's start: by time the confirmation is after both.
+    let run = corpus.run(at(10));
+    let run_diagnostic = |seconds: u64| -> Frame {
+        corpus.diagnostic(
+            run.links.clone(),
+            run.correlation,
+            Some(run.id),
+            at(seconds),
+        )
+    };
+    let early = run_diagnostic(12);
+    let frame = corpus.run_frame(&run, at(13));
+    confirm(
+        &corpus,
+        COMMAND_LINE,
+        EVIDENCE_READ_RUN_CONTROL,
+        run.id.transport(),
+        at(14),
+    );
+    let main = run_diagnostic(10);
+    let objects = [early.id(), main.id()];
+    let now = at(200);
+    assert_eq!(
+        actions(&ledger, &objects, now, AGE_MS),
+        BTreeMap::from([(early.id(), Running), (main.id(), Keep)]),
+        "neither goes while the run goes on"
+    );
+    corpus.close(&run.links, &[&frame], at(20));
+    assert_eq!(
+        actions(&ledger, &objects, now, AGE_MS),
+        BTreeMap::from([(early.id(), Remove), (main.id(), Keep)]),
+        "the run ended: the one whole before the confirmation goes, the other stays its days"
+    );
+    // A confirmation after both ends the other's days too.
+    confirm(
+        &corpus,
+        COMMAND_LINE,
+        EVIDENCE_READ_RUN_CONTROL,
+        run.id.transport(),
+        at(21),
+    );
+    assert_eq!(
+        actions(&ledger, &objects, now, AGE_MS),
+        BTreeMap::from([(early.id(), Remove), (main.id(), Remove)])
+    );
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn viewed_diag_statement_d_keeps_a_lab_runs_diagnostic_confirmed_or_not() {
     let root = tempfile::tempdir().expect("root");
     let (_database, ledger) = formal_root(root.path());
     let artifacts = material_store(root.path());
@@ -515,7 +576,7 @@ fn viewed_diag_statement_d_removes_a_lab_runs_diagnostic_only_once_confirmed() {
             at(seconds),
         );
     };
-    use DiagnosticQueryAction::{KeepLab, KeepReferenced, Remove, Running};
+    use DiagnosticQueryAction::{KeepLab, KeepReferenced};
 
     let (viewed_run, viewed, _) = ended_run(&corpus, 10);
     in_lab_scope(&viewed_run, 13);
@@ -543,17 +604,18 @@ fn viewed_diag_statement_d_removes_a_lab_runs_diagnostic_only_once_confirmed() {
         lab_published.id(),
         published.id(),
     ];
+    let kept = BTreeMap::from([
+        (viewed.id(), KeepLab),
+        (unviewed.id(), KeepLab),
+        (open.id(), KeepLab),
+        (lab_published.id(), KeepLab),
+        (published.id(), KeepReferenced),
+    ]);
     // Far past the age: a Lab run's diagnostic has none.
     let old = at(60) + 100 * AGE_MS;
     assert_eq!(
         actions(&ledger, &objects, old, AGE_MS),
-        BTreeMap::from([
-            (viewed.id(), KeepLab),
-            (unviewed.id(), KeepLab),
-            (open.id(), KeepLab),
-            (lab_published.id(), KeepLab),
-            (published.id(), KeepReferenced),
-        ]),
+        kept,
         "no confirmation yet"
     );
     for run in [&viewed_run, &open_run, &lab_published_run, &published_run] {
@@ -565,16 +627,13 @@ fn viewed_diag_statement_d_removes_a_lab_runs_diagnostic_only_once_confirmed() {
             at(60),
         );
     }
-    let confirmed = BTreeMap::from([
-        (viewed.id(), Remove),
-        (unviewed.id(), KeepLab),
-        (open.id(), Running),
-        (lab_published.id(), KeepReferenced),
-        (published.id(), KeepReferenced),
-    ]);
-    // Young or old: a confirmation ends the Lab keep, never a reference's.
+    // Young or old: a confirmation ends neither the Lab keep nor a reference's.
     for now in [at(61), old] {
-        assert_eq!(actions(&ledger, &objects, now, AGE_MS), confirmed);
+        assert_eq!(
+            actions(&ledger, &objects, now, AGE_MS),
+            kept,
+            "confirmed, every answer is as before"
+        );
     }
     ledger.close().expect("close the writer");
 }

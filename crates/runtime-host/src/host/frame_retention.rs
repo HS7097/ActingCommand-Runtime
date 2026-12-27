@@ -546,17 +546,16 @@ struct Diagnostics {
     max_age_ms: Option<u64>,
     /// The pass start's clock of the last listing: statement D examines at it.
     listed_unix_ms: u64,
-    /// Objects removed or found absent by this process, kept for good (one an index row names), or
-    /// given no row at two pass starts at least `SWEEP_INTERVAL_MS` apart: never asked about again
-    /// by this process.
+    /// Objects removed or found absent by this process, kept for good (a Lab run's, or one an index
+    /// row names), or given no row at two pass starts at least `SWEEP_INTERVAL_MS` apart: never
+    /// asked about again by this process.
     done: BTreeSet<ArtifactId>,
     /// Objects whose removal failed: warned once and left until a restart, the key cleared and set
     /// again included.
     failed: BTreeSet<ArtifactId>,
     /// Objects D gave no row, with the pass start's time of the first such answer.
     unanswered: BTreeMap<ArtifactId, u64>,
-    /// Objects D kept, each with what it waits for: younger than the age, of a run that had not
-    /// ended, or of a Lab run.
+    /// Objects D kept: younger than the age, or of a run that had not ended.
     known: BTreeMap<ArtifactId, DiagnosticKnown>,
     /// Objects to examine, and objects queued to remove; `pending` holds both.
     examine: VecDeque<ArtifactId>,
@@ -570,35 +569,24 @@ struct Diagnostics {
     removed_bytes: u64,
 }
 
-/// A diagnostic JSON object statement D kept: its ingestion time, its run, and what can change D's
-/// answer for it.
+/// A diagnostic JSON object statement D kept: its ingestion time, its run, and whether its run had
+/// not ended (`running`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DiagnosticKnown {
     at: u64,
     run: RunId,
-    wait: DiagnosticWait,
-}
-
-/// What an object statement D kept waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DiagnosticWait {
-    /// Its age, or a read confirmation of its run (`keep`).
-    AgeOrConfirmation,
-    /// The end of its run (`running`).
-    RunEnd,
-    /// A read confirmation of its run alone: a Lab run's object has no age (`keep_lab`).
-    Confirmation,
+    running: bool,
 }
 
 impl DiagnosticKnown {
-    /// Whether statement C's answer `changes` names what the object waits for: the end of its run (a
-    /// terminal of the run, a start or a takeover), or a read confirmation of its run.
+    /// Whether statement C's answer `changes` names what the object waits for: one of a run that had
+    /// not ended, the end of its run (a terminal of the run, a start or a takeover); a young one,
+    /// beside its age, a read confirmation of its run.
     fn ended_by(&self, changes: &FrameChanges) -> bool {
-        match self.wait {
-            DiagnosticWait::RunEnd => changes.started || changes.runs.contains(&self.run),
-            DiagnosticWait::AgeOrConfirmation | DiagnosticWait::Confirmation => {
-                changes.confirmed_runs.contains(&self.run)
-            }
+        if self.running {
+            changes.started || changes.runs.contains(&self.run)
+        } else {
+            changes.confirmed_runs.contains(&self.run)
         }
     }
 }
@@ -641,10 +629,11 @@ impl Diagnostics {
 
     /// At a pass start at `now` with the age `max_age_ms`, over the listing `listed`: objects that
     /// left the store are forgotten, and those due join the objects to examine: one new to this
-    /// process or given no row once; one kept young whose age has come; and until a pass of this
-    /// process completed (`changes_known`) every object D kept, then one statement C names what it
-    /// waits for ([`Self::wake`]). An object a failed statement took out of the work is in neither
-    /// list: `pending` is made of the two lists again, so it is due again here.
+    /// process or given no row once; one kept young whose age has come; and one kept young or of a
+    /// run that had not ended at every pass until a pass of this process completed
+    /// (`changes_known`), then when statement C names what it waits for ([`Self::wake`]). An object
+    /// a failed statement took out of the work is in neither list: `pending` is made of the two
+    /// lists again, so it is due again here.
     fn begin(
         &mut self,
         listed: &BTreeSet<ArtifactId>,
@@ -666,9 +655,7 @@ impl Diagnostics {
                 continue;
             }
             let due = self.known.get(id).is_none_or(|known| {
-                !changes_known
-                    || (known.wait == DiagnosticWait::AgeOrConfirmation
-                        && known.at.saturating_add(max_age_ms) <= now)
+                !changes_known || (!known.running && known.at.saturating_add(max_age_ms) <= now)
             });
             if due {
                 self.examine.push_back(*id);
@@ -734,12 +721,12 @@ impl Diagnostics {
 
     /// Statement D's answer for an object it does not remove now: a young one is examined again at
     /// its age or when a read confirmation names its run, one of a run that had not ended when its
-    /// run can have ended, a Lab run's when a read confirmation names its run, one an index row
-    /// keeps never again; one answered `remove` is queued.
+    /// run can have ended, one a Lab scope or an index row keeps never again; one answered `remove`
+    /// is queued.
     fn decide(&mut self, answer: &DiagnosticAnswer) {
         let id = answer.artifact_id;
         self.unanswered.remove(&id);
-        let wait = match answer.action {
+        match answer.action {
             DiagnosticQueryAction::Remove => {
                 // From the objects to examine, which never hold a queued one (`pending`).
                 self.known.remove(&id);
@@ -747,24 +734,21 @@ impl Diagnostics {
                 self.queue.push_back(id);
                 return;
             }
-            DiagnosticQueryAction::KeepReferenced => {
+            DiagnosticQueryAction::Keep | DiagnosticQueryAction::Running => {
+                self.known.insert(
+                    id,
+                    DiagnosticKnown {
+                        at: answer.created_at_unix_ms,
+                        run: answer.run_id,
+                        running: answer.action == DiagnosticQueryAction::Running,
+                    },
+                );
+            }
+            DiagnosticQueryAction::KeepLab | DiagnosticQueryAction::KeepReferenced => {
                 self.known.remove(&id);
                 self.done.insert(id);
-                self.pending.remove(&id);
-                return;
             }
-            DiagnosticQueryAction::Keep => DiagnosticWait::AgeOrConfirmation,
-            DiagnosticQueryAction::Running => DiagnosticWait::RunEnd,
-            DiagnosticQueryAction::KeepLab => DiagnosticWait::Confirmation,
-        };
-        self.known.insert(
-            id,
-            DiagnosticKnown {
-                at: answer.created_at_unix_ms,
-                run: answer.run_id,
-                wait,
-            },
-        );
+        }
         self.pending.remove(&id);
     }
 }

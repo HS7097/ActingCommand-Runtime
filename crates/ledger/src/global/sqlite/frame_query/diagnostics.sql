@@ -10,7 +10,7 @@
 -- its run's start and its verified record is written once it is whole, so a confirmation recorded
 -- while it was still being written does not count for it. The action of a row: `keep_lab` when its
 -- run is in a Lab scope (a Lab record in a request or a correlation of the run, statement L's
--- `lab_runs`) and it is not confirmed; `keep_referenced` when an index row `published_artifact` or
+-- `lab_runs`), confirmed or not; `keep_referenced` when an index row `published_artifact` or
 -- `summary_pin` names it, confirmed or not; `keep` while it is younger than :max_age_ms by its
 -- ingestion time and not confirmed; `running` while its run has not ended (no terminal, a debug
 -- package's any terminal and any other run's semantic one, and no start or takeover after the
@@ -67,7 +67,7 @@ lab_runs AS MATERIALIZED (
                   AND (+ae.origin_source = 'lab' OR +ae.event_type = 'lab.request'))
 )
 SELECT d.artifact_id, d.at, d.run_id,
-  CASE WHEN lr.run_id IS NOT NULL AND NOT d.confirmed THEN 'keep_lab'
+  CASE WHEN lr.run_id IS NOT NULL THEN 'keep_lab'
        WHEN EXISTS (SELECT 1 FROM ledger_frame_refs xr
                     WHERE xr.target_kind = 'artifact' AND xr.target_id = d.artifact_id
                       AND xr.pointer IN ('summary_pin', 'published_artifact')) THEN 'keep_referenced'

@@ -1159,12 +1159,19 @@ CREATE TABLE ledger_frame_refs_extent (
   - **`ledger-maintenance verify --full`**, a tool run, still fails on the same difference with a non-zero
     exit. It marks the extent untrusted in the same way before it returns.
 - **Compatibility** (`final-query.md` §8): no name starts with `ledger_view_`, and `table_count`
-  counts only the four ledger tables, so an older build opens, writes and scrubs the database
-  unchanged; it writes no rows and leaves `through_sequence` behind, and the next open of this
-  release fills the gap. #422 LN-7c Q: the frame cleaner's statements L and K decide on the
-  rows, and run only while the extent covers `1..=` their snapshot's head; otherwise the pass
-  decides nothing (`actingd frame_retention pass skipped=frame_refs_incomplete`;
-  [ledger-store.md](ledger-store.md), "Frame cleaner"). No configuration key of the index.
+  counts only the four ledger tables, so a build older than the index opens, writes and scrubs the
+  database unchanged; it writes no rows and leaves `through_sequence` behind, and the next open of
+  this release fills the gap. **A build that has the index but gives no row for a (lab, lab)
+  confirmation does not scrub it unchanged** once `actinglab`'s command line recorded one here: its
+  scrub meets that record's row, finds a difference (`ledger_index_mismatch`, non-fatal, said once;
+  its `ledger-maintenance verify --full` fails on it) and marks the extent untrusted, so until its
+  next start rebuilds the index its frame cleaner decides nothing and removes nothing, frames
+  neither. Coming back to this release does the same once the other way, when the older build
+  rebuilt the index without those rows. Both ways less is removed, never more. #422 LN-7c Q: the
+  frame cleaner's statements L and K decide on the rows, and run only while the extent covers
+  `1..=` their snapshot's head; otherwise the pass decides nothing (`actingd frame_retention pass
+  skipped=frame_refs_incomplete`; [ledger-store.md](ledger-store.md), "Frame cleaner"). No
+  configuration key of the index.
 
 ### 11.8 The not-run history (Workflow 114-A, since 0.12.36; ledger revision 5)
 
