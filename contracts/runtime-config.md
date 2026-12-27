@@ -3562,7 +3562,9 @@ the coordinator's rulings of 12-06).
   that differs from the shown one only in a detail too, so the Runtime compares once until the
   frames it is meant for have been checked: the Lab's offline readings of saved frames, whose
   evaluator compares a second time by default, are that check (each match found so carries
-  `smoothed`), and the key is turned on once they show only the right marks.
+  `smoothed`), and the key is turned on once they show only the right marks. The layout probe's
+  calibration is not that check but a run's own question, so since 0.12.198 it compares as this
+  key's default says ("Live" below).
 - **What it changes.** The host reads it with an instance's template allowance and variants,
   whenever it prepares a package or an observation (the places "Template allowance" lists), so an
   instruction takes effect at the next preparation. On, a template target of a package that
@@ -3584,7 +3586,10 @@ the coordinator's rulings of 12-06).
   form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
   `config_value_invalid` with the key and its problem), before anything is captured. The offline
   readings of a saved frame larger than the base compare a second time, the evaluator's own
-  default, whatever the key says ("Why two defaults" above).
+  default, whatever the key says ("Why two defaults" above), but for `layout probe` with a
+  calibration root: since 0.12.198 its page check compares once, this key's default, and a second
+  time only with `--smoothed-retry`, given for a Runtime whose key is `true`; it reads no Runtime,
+  and its answer says which it was ([display-adapter.md](display-adapter.md) section 14).
 - **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
   going back.
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the

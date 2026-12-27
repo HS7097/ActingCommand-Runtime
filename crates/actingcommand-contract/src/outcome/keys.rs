@@ -795,6 +795,11 @@ outcome_keys! {
     // Since 0.12.198 (contracts/package-reference.md, `display-calibration.json`): the largest
     // display scale the places of a page's marks tell.
     factor_limit_milli: integer,
+    // Since 0.12.198 (contracts/display-adapter.md section 15): the target that kept a
+    // calibration's page from being recognised, why, and its score or confidence; never a text.
+    unmet_target_id: id,
+    unmet_target_problem: vocab(unmet_target_problem),
+    unmet_target_score_milli: integer,
     // ---- Workflow #392 DA-1: end ----
     // ---- RB-2 (actingd's own memory and I/O priority at start): begin ----
     memory_priority_requested: integer,

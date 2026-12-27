@@ -2607,6 +2607,18 @@
       "type": "integer",
       "description": "The largest display scale, in thousandths, the places of the marks of one page of a game root's display-calibration.json tell: how far they lie from their anchors; 0 where they tell none (contracts/package-reference.md, display-calibration.json; since 0.12.198)."
     },
+    "unmet_target_id": {
+      "type": "id",
+      "description": "The first target that kept the page page_id names from being recognised under a display calibration's factor: a required target that did not pass, the first target of an any_of group none of whose targets passed, or a forbidden one that did; of a check, its first member that did not pass (contracts/display-adapter.md section 15, since 0.12.198)."
+    },
+    "unmet_target_problem": {
+      "type": "vocab:unmet_target_problem",
+      "description": "Why unmet_target_id did (contracts/display-adapter.md section 15, since 0.12.198)."
+    },
+    "unmet_target_score_milli": {
+      "type": "integer",
+      "description": "The best score of the template or the confidence of the read behind unmet_target_problem, in thousandths, rounded down; for anchor_not_matched the score of the template that was not found; absent where there is none (contracts/display-adapter.md section 15, since 0.12.198)."
+    },
     "memory_priority_requested": {
       "type": "integer",
       "description": "The memory priority actingd asked the operating system for its own process at start, Windows' MEMORY_PRIORITY level: 5 for host.process_memory_priority normal, 2 for low (RB-2)."
@@ -5713,6 +5725,60 @@
         },
         "no_agreement": {
           "description": "The frames of a declared agreement did not read one value often enough."
+        }
+      }
+    },
+    "unmet_target_problem": {
+      "description": "Why a target kept its page from being recognised under a display calibration's factor (contracts/display-adapter.md section 15, \"What a failure measured\", since 0.12.198). No word says what was read.",
+      "source": {
+        "file": "crates/recognition-pack/src/codes.rs",
+        "enum": "UnmetTargetProblem"
+      },
+      "tokens": {
+        "template_below_threshold": {
+          "description": "The best place of the target's template scored below its threshold, less the instance's template allowance."
+        },
+        "color_mismatch": {
+          "description": "The target's colour, colour digest or colour share was not the expected one, or its template reached its threshold and the colour checked beside it was not."
+        },
+        "color_unplaced": {
+          "description": "The target's template reached its threshold where the place its colour is checked at leaves the frame."
+        },
+        "luma_below_floor": {
+          "description": "The target's template reached its threshold in a window darker or flatter than its luma_floor."
+        },
+        "match_not_unique": {
+          "description": "The target declares unique and was found at a second place within its margin."
+        },
+        "anchor_not_matched": {
+          "description": "A template the text target's region hangs on was not found, or, of a region between two templates, was found twice: no text was read."
+        },
+        "region_too_narrow": {
+          "description": "The two templates the text target's region lies between leave it less than its least width: no text was read."
+        },
+        "text_not_read": {
+          "description": "The text target's region was read and gave no text."
+        },
+        "text_mismatch": {
+          "description": "The text target's region was read and gave none of the expected texts, whatever the confidence."
+        },
+        "text_outside_cells": {
+          "description": "The text target found an expected text outside every cell it declares."
+        },
+        "label_missing": {
+          "description": "The classifier gave none of the labels the target takes."
+        },
+        "low_confidence": {
+          "description": "An expected text or label was read with less than the target's least confidence, or with none told."
+        },
+        "value_unresolved": {
+          "description": "A side of the value test could not be read as a value."
+        },
+        "value_not_met": {
+          "description": "The value test read its values and they do not compare as it asks."
+        },
+        "forbidden_passed": {
+          "description": "A target the page forbids was found."
         }
       }
     },
@@ -11223,7 +11289,7 @@
           "description": "Workflow #522 C3: qualifying matches fall outside the tolerance of their mapped places. Since 0.12.197 page_id names the declared page, factor_milli the candidate chosen, score_milli its lowest mark score, misplaced_px how far its farthest mark lies and target_id that mark."
         },
         "calibration_unverified": {
-          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape. Since 0.12.197 the same values as calibration_misplaced describe the candidate, and page_ids lists every page recognised, empty when none was; it is absent when the second frame had another shape and no page was judged."
+          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape. Since 0.12.197 the same values as calibration_misplaced describe the candidate, and page_ids lists every page recognised, empty when none was; it is absent when the second frame had another shape and no page was judged. Since 0.12.198, where the declared page is not among them, unmet_target_id names the first target that kept it from being recognised, unmet_target_problem why and unmet_target_score_milli its score or confidence; where it is, another whole page of page_ids was recognised too."
         },
         "calibration_undeclared": {
           "description": "Workflow #522 C3: no usable calibration declaration, page list or feature package of the run's server."

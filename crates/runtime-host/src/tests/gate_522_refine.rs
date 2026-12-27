@@ -23,8 +23,8 @@ use actingcommand_contract::{FactScalar, RuntimeLifecyclePhase, RuntimePayload};
 use serde_json::{Value, json};
 
 const FEATURES: &str = "neutral.test.features";
-const BASE: (u32, u32) = (176, 72);
-const FRAME: (u32, u32) = (288, 82);
+pub(super) const BASE: (u32, u32) = (176, 72);
+pub(super) const FRAME: (u32, u32) = (288, 82);
 const SIDE: u32 = 15;
 /// Each mark: its picture of 3x3 cells of 5x5 and its base place.
 const MARKS: [(&str, [&str; 3], (u32, u32)); 3] = [
@@ -34,9 +34,9 @@ const MARKS: [(&str, [&str; 3], (u32, u32)); 3] = [
 ];
 
 /// Where the marks are drawn, the device pixel of each one's first corner.
-type Layout = [(u32, u32); 3];
+pub(super) type Layout = [(u32, u32); 3];
 /// All three by 1.2226.
-const LAID_OUT: Layout = [(175, 10), (95, 54), (175, 54)];
+pub(super) const LAID_OUT: Layout = [(175, 10), (95, 54), (175, 54)];
 /// `first` and `second` by 1.2093, `third` by 1.2425, 187 from the left edge.
 const ONE_APART: Layout = [(173, 10), (97, 54), (178, 54)];
 
@@ -62,7 +62,7 @@ fn template(picture: [&str; 3]) -> Vec<u8> {
 }
 
 /// The frame of `layout` whose first corner shows the page's colour `page`.
-fn drawn(layout: Layout, page: [u8; 3]) -> Vec<(usize, [u8; 3])> {
+pub(super) fn drawn(layout: Layout, page: [u8; 3]) -> Vec<(usize, [u8; 3])> {
     let of = |from: u32, at: u32| {
         at.checked_sub(from)
             .map(|off| (2 * off + 1) * 5 / 12)
@@ -92,7 +92,7 @@ fn grown(at: u32, base: u32) -> (u32, u32) {
     (from, (at + SIDE + 48).min(base) - from)
 }
 
-fn root(temp: &TempDir) -> PathBuf {
+pub(super) fn root(temp: &TempDir) -> PathBuf {
     let mut root = GameRoot::new(temp.path());
     let templates = MARKS.map(|(id, _, at)| {
         let ((x, width), (y, height)) = (grown(at.0, BASE.0), grown(at.1, BASE.1));
@@ -169,10 +169,11 @@ fn of_the_places(outcome: &Outcome) -> bool {
     .contains(&outcome.code().as_str())
 }
 
-/// The one record of a factor the marks' places gave: what was observed, an Info record of the run,
-/// and none of the three record types a list of failures is made of (`actinglab diagnose`).
+/// The records of the factors the marks' places gave, in order: what was observed, each an Info
+/// record of the run, and none of the three record types a list of failures is made of
+/// (`actinglab diagnose`).
 #[track_caller]
-fn recorded(fixture: &Fixture) -> Outcome {
+pub(super) fn records(fixture: &Fixture) -> Vec<Outcome> {
     let events = fixture
         .host
         .query_persisted_events_for_test(EventQuery::default())
@@ -189,7 +190,7 @@ fn recorded(fixture: &Fixture) -> Outcome {
         }),
         "neither is a failure"
     );
-    let records = events
+    events
         .iter()
         .filter_map(|event| {
             let EventPayload::Runtime(RuntimePayload::LifecycleObserved(payload)) = event.payload()
@@ -206,7 +207,13 @@ fn recorded(fixture: &Fixture) -> Outcome {
             assert!(event.links().run_id().is_some(), "under the run's links");
             Some(outcome)
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// The one record of a factor the marks' places gave ([`records`]).
+#[track_caller]
+fn recorded(fixture: &Fixture) -> Outcome {
+    let records = records(fixture);
     let [record] = records.as_slice() else {
         panic!("one record of the places' factor: {records:?}")
     };
@@ -354,6 +361,17 @@ fn refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was() {
         Some(&json!("calibration_unverified")),
         "{record:?}"
     );
+    // The page's colour kept it from being recognised, which the failure, not of that, cannot say.
+    assert_eq!(
+        record.value("unmet_target_id"),
+        Some(&json!("home_light")),
+        "{record:?}"
+    );
+    assert_eq!(
+        record.value("unmet_target_problem"),
+        Some(&json!("color_mismatch")),
+        "{record:?}"
+    );
     let terminals = failed_terminals(&fixture.host);
     let [failure] = terminals.as_slice() else {
         panic!("one failure record: {terminals:?}")
@@ -367,6 +385,8 @@ fn refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was() {
         assert!(failure.value(key).is_some(), "{key}: {failure:?}");
         assert_eq!(failure.value(key), record.value(key), "{key}");
     }
-    assert_eq!(failure.value("refined_factor_milli"), None, "{failure:?}");
+    for key in ["refined_factor_milli", "unmet_target_id"] {
+        assert_eq!(failure.value(key), None, "{key}: {failure:?}");
+    }
     fixture.host.close().expect("close");
 }

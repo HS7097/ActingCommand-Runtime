@@ -837,6 +837,8 @@ mod gate_522_c3;
 // Workflow #522, since 0.12.198: the factor the places of a calibration's marks give, taken,
 // stored and recorded by a run.
 mod gate_522_refine;
+// Workflow #522, since 0.12.198: the target that kept a calibration's page from being recognised.
+mod gate_522_unmet;
 // Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
 // instance map by the row stored for their frame's shape, and store none.
 mod gate_522_stored;
