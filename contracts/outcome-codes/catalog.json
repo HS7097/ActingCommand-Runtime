@@ -3386,6 +3386,10 @@
       "type": "unix_ms",
       "description": "When a pass of the ledger's background check last ended: it had read and authenticated every record, whatever became of the check of the whole database file after it. Absent while none has (contracts/ledger-observer.md §15, since 0.12.196)."
     },
+    "check_tail_only": {
+      "type": "boolean",
+      "description": "True from the end of a pass of the ledger's background check, at rows_checked_at_unix_ms, until the check of the whole database file after it has ended; absent otherwise. An open that finds it reads only the records written since, which does not change rows_checked_at_unix_ms (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
     "check_missing": {
       "type": "vocab:ledger_check_part",
       "description": "Which part of a round of the ledger's background check has been missing for longer than limit_ms (contracts/ledger-observer.md §15, since 0.12.196)."
@@ -7837,13 +7841,16 @@
       }
     },
     "ledger_check_phase": {
-      "description": "What the ledger's background check does from the record that carries it on.",
+      "description": "What the ledger's background check does from the record or the daemon line that carries it on.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/performance_status.rs",
         "enum": "LedgerCheckPhase"
       },
       "tokens": {
+        "searching": {
+          "description": "The ledger was just opened, and the check looks among its health records for the newest one it wrote of itself. In the daemon log and the performance status alone; no record of the ledger carries it."
+        },
         "rows": {
           "description": "The pass goes on with the record after check_position."
         },

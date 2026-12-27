@@ -1360,8 +1360,8 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// stretch in which the write-ahead log is not copied back (`ledger_wal_checkpoint_failed`) or
     /// stays over its limit (`ledger_wal_over_limit`, again each time it doubled), both errors. At
     /// the close, a copy of the log it left behind (`ledger_close_timeout`, error). Since 0.12.196
-    /// also, once at each open, how far the background check is (`ledger_check_progress`, info), the
-    /// end of a round of it (`ledger_check_round_ended`, info) and, once a day, that none has ended
+    /// also, at each open, that the background check looks for its newest record and then how far it
+    /// is (`ledger_check_progress` twice, info), the end of a round of it (`ledger_check_round_ended`, info) and, once a day, that none has ended
     /// for too long (`ledger_check_overdue`, a warning). Nothing is latched and the Runtime keeps
     /// running.
     fn ledger_storage(&self, _outcome: &Outcome, _developer: &str) {}

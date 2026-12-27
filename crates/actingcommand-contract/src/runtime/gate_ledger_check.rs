@@ -6,7 +6,8 @@
 // - k1: a request that does not ask is byte for byte the one of revision 41, and a reader of revision
 //   41 passes over the member of one that does.
 // - k2: an answer without the member is the one of revision 41; one with it round-trips, and holds
-//   together only with exactly one of its two times and no more records read than there are.
+//   together only with exactly one of its two times, or with none while the check looks for its newest
+//   record (`searching`), and no more records read than there are.
 
 use super::*;
 use crate::{PerformanceMonitorHealth, PerformancePacingMode, PerformancePacingStage};
@@ -115,6 +116,22 @@ fn ledger_check_k2_the_answer_carries_it_only_when_it_is_there_and_it_holds_toge
         serde_json::from_value(wire).expect("the answer reads back");
     assert_eq!(read, answer);
 
+    // While it looks for where the check before it stood, it knows neither time.
+    let searching = LedgerCheckStatus {
+        unchecked_since_unix_ms: None,
+        phase: LedgerCheckPhase::Searching,
+        rows_checked: 0,
+        interrupted: None,
+        ..check
+    };
+    let answer = status(Some(searching));
+    answer.validate().expect("it holds together");
+    let wire = serde_json::to_value(&answer).expect("JSON");
+    assert_eq!(
+        wire.get("ledger_check"),
+        Some(&json!({"phase": "searching", "rows_checked": 0, "rows_total": 7}))
+    );
+
     for (case, broken) in [
         (
             "both times",
@@ -128,6 +145,13 @@ fn ledger_check_k2_the_answer_carries_it_only_when_it_is_there_and_it_holds_toge
             LedgerCheckStatus {
                 unchecked_since_unix_ms: None,
                 ..check
+            },
+        ),
+        (
+            "a time while it searches",
+            LedgerCheckStatus {
+                unchecked_since_unix_ms: Some(10),
+                ..searching
             },
         ),
         (

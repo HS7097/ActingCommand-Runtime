@@ -332,7 +332,7 @@ struct ScrubShared {
     /// at the open, its rounds and a round missing for too long, for actingd.
     reports: Mutex<Vec<LedgerStorageReport>>,
     /// Since 0.12.196: whether the scrub records its progress, through the capture queue, and how
-    /// far it is now, for the Runtime's status (`None` until the open has read it).
+    /// far it is now, for the Runtime's status (`None` until its thread has read the ledger's head).
     progress: Option<LedgerScrubProgressPolicy>,
     queue: Arc<CaptureQueue>,
     status: Mutex<Option<LedgerCheckStatus>>,
@@ -407,8 +407,9 @@ impl ScrubThread {
         lock(&self.shared.frame_refs_finding).clone()
     }
 
-    /// Since 0.12.196: how far the scrub is; `None` for one that keeps no progress, and until it has
-    /// read where the one before this open stood.
+    /// Since 0.12.196: how far the scrub is; `None` for one that keeps no progress, and until its
+    /// thread has read the ledger's head. While it looks for where the one before this open stood, its
+    /// phase says that.
     pub(in crate::global) fn status(&self) -> Option<LedgerCheckStatus> {
         *lock(&self.shared.status)
     }

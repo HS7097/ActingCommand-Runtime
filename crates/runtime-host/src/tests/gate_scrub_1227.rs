@@ -2,9 +2,9 @@
 
 //! How far the ledger's background check is (since 0.12.196, `contracts/ledger-observer.md` §15), the
 //! host's part: a host opens its ledger with the scrub's progress, by
-//! `ledger_observer.scrub_progress_interval_ms`; each start says one line in the daemon's log; a
-//! restart goes on counting from the first start; and the performance status shows it, to a request
-//! that asks for it alone.
+//! `ledger_observer.scrub_progress_interval_ms`; each start says in the daemon's log that it looks for
+//! the scrub's newest record, then where the scrub stands; a restart goes on counting from the first
+//! start; and the performance status shows it, to a request that asks for it alone.
 //!
 //! The scrub runs on a stepping clock whose Unix time the test chooses for each start, so nothing reads
 //! the time or waits for it. `GATE_WAIT` only bounds a broken run.
@@ -70,7 +70,7 @@ impl RuntimeDaemonReporter for DaemonLog {
     }
 }
 
-/// A start whose scrub has read where it stands, with the one line it said about that.
+/// A start whose scrub has read where it stands, with the line it said about that.
 fn start(root: &TempDir, clock: &Arc<SteppingScrubClock>) -> (RuntimeHost, String) {
     let log = Arc::new(DaemonLog::default());
     let host = RuntimeHost::start(
@@ -93,9 +93,14 @@ fn start(root: &TempDir, clock: &Arc<SteppingScrubClock>) -> (RuntimeHost, Strin
         );
     }
     let said = log.storage.lock().expect("daemon log").clone();
-    let [(outcome, developer)] = said.as_slice() else {
-        panic!("one daemon line for the open: {said:?}");
+    let [(searching, search), (outcome, developer)] = said.as_slice() else {
+        panic!("two daemon lines for the open: {said:?}");
     };
+    assert!(
+        searching.is(LedgerCode::LedgerCheckProgress),
+        "{searching:?}"
+    );
+    assert!(search.starts_with("at=search "), "{search}");
     assert!(outcome.is(LedgerCode::LedgerCheckProgress), "{outcome:?}");
     (host, developer.clone())
 }

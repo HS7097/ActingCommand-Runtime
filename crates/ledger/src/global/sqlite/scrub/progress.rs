@@ -18,9 +18,18 @@
 //!   not authenticate there is the scrub's finding, as it is anywhere in a pass. Progress that does
 //!   not hold together starts the pass at the first record, and that is recorded at once
 //!   (`ledger_check_progress` naming the record it could not use).
-//! - **The first open** that finds no such record counts from itself: nothing is overdue yet. It
-//!   writes its first record once it has been open for the record interval, not at the open. To know
-//!   that there is none it reads every health record the ledger has, at the pace of a pass.
+//! - **An open looks for that record** among the ledger's health records, newest first, at the pace
+//!   of a pass and in at most [`SEARCH_STATEMENTS`] statements. Meanwhile the status says so
+//!   ([`LedgerCheckPhase::Searching`]) and the daemon's log has a line, and another once the search
+//!   has ended.
+//! - **The first open** is one that finds no such record. It counts from itself: nothing is overdue
+//!   yet, and its pass starts at the first record. It writes its own first record at once when it
+//!   read other health records on the way, so that the next open has it in its first statement; a
+//!   ledger without any gives the next open nothing to read past, and its first record comes once it
+//!   has been open for the record interval, or with the end of a pass that a whole-file check follows.
+//! - **A pass reads every record once**, over as many opens as it takes. One that a restart left after
+//!   its last record, before its whole-file check had ended, still reads what was written since; that
+//!   is not another reading of the records before, and the time of the latest one stays as it was.
 //! - **The whole-file check stays away from an open**: a pass that ends within
 //!   [`WHOLE_FILE_CHECK_AFTER_OPEN_MS`] of it keeps its place and waits for the rest of that time
 //!   before a check that is due.
@@ -50,6 +59,13 @@ const DAY_MS: u64 = 86_400_000;
 /// speed, and after a restart that cut one off nothing but the newest records stands before it, so
 /// without this it would run beside the Runtime's start.
 const WHOLE_FILE_CHECK_AFTER_OPEN_MS: u64 = 600_000;
+
+/// How many statements of [`NEWEST_CHUNK_ROWS`] health records an open reads at most to find the
+/// scrub's newest record of itself: 4 096 records, about six seconds at the default rate. An open
+/// that has not found it by then takes it that there is none and starts at the first record: the pass
+/// reads records again, it leaves none out. Without a limit a ledger with many others was read to its
+/// oldest at every open, and a Runtime that ran for less than that took never began a pass.
+const SEARCH_STATEMENTS: usize = 16;
 
 /// That the scrub records its progress (`ledger_observer.scrub_progress_interval_ms`) and says that
 /// no round has ended for too long (`ledger_observer.scrub_overdue_days`). A scrub without it keeps
@@ -100,6 +116,10 @@ struct Kept {
     /// When a pass last ended: every record was read and authenticated, whatever became of the
     /// whole-file check after it.
     rows_checked_at: Option<u64>,
+    /// The pass under way is the one that ended at `rows_checked_at`: a restart left it between its
+    /// last record and the end of its whole-file check, so all it still reads is what was written
+    /// since, and its end is no new `rows_checked_at`.
+    tail_only: bool,
     /// When the round that is missing was last said.
     overdue_said_at: Option<u64>,
     interrupted: Option<LedgerCheckInterrupted>,
@@ -113,6 +133,7 @@ impl Kept {
             phase: LedgerCheckPhase::Rows,
             round: LastRound::NoneSince(now),
             rows_checked_at: None,
+            tail_only: false,
             overdue_said_at: None,
             interrupted: None,
         }
@@ -141,6 +162,9 @@ impl Kept {
         };
         if let Some(at) = self.rows_checked_at {
             outcome = outcome.rows_checked_at_unix_ms(at);
+        }
+        if self.tail_only {
+            outcome = outcome.check_tail_only(true);
         }
         if let Some(at) = self.overdue_said_at {
             outcome = outcome.overdue_said_unix_ms(at);
@@ -176,11 +200,19 @@ impl Kept {
             _ => return None,
         };
         let position = outcome.value("check_position")?.as_u64()?;
-        (position < sequence).then_some(Self {
+        let phase: LedgerCheckPhase =
+            serde_json::from_value(outcome.value("check_phase")?.clone()).ok()?;
+        let tail_only = match outcome.value("check_tail_only") {
+            None => false,
+            Some(value) => value.as_bool()?,
+        };
+        // An open that still searches knows nothing to keep, so no record says it.
+        (position < sequence && phase != LedgerCheckPhase::Searching).then_some(Self {
             position,
-            phase: serde_json::from_value(outcome.value("check_phase")?.clone()).ok()?,
+            phase,
             round,
             rows_checked_at: time(outcome, "rows_checked_at_unix_ms")?,
+            tail_only,
             overdue_said_at: time(outcome, "overdue_said_unix_ms")?,
             interrupted,
         })
@@ -199,26 +231,87 @@ fn time(outcome: &Outcome, key: &str) -> Option<Option<u64>> {
 /// together).
 type NewestRecord = Option<(u64, Option<Kept>)>;
 
-/// Reads the scrub's newest record of itself at or below `head`, newest first by the type index,
+/// An open's search for the scrub's newest record of itself, ended.
+struct Search {
+    /// `None`: it found none, or the stop was raised.
+    newest: NewestRecord,
+    /// The health records it read, the one it found included.
+    records: u64,
+    elapsed_ms: u64,
+    /// It read as many as an open does, and the ledger has older ones.
+    at_limit: bool,
+}
+
+impl Search {
+    /// The developer text of a line about it.
+    fn describe(&self) -> String {
+        let ended = if self.newest.is_some() {
+            "found"
+        } else if self.at_limit {
+            "limit"
+        } else {
+            "none"
+        };
+        format!(
+            "search={ended} searched_records={} search_ms={}",
+            self.records, self.elapsed_ms
+        )
+    }
+}
+
+/// Says that the open looks for the scrub's newest record of itself in a ledger of `rows` records, in
+/// the status and in the daemon's log. Until it has ended nothing else is known.
+fn say_searching(shared: &ScrubShared, rows: u64) {
+    let phase = LedgerCheckPhase::Searching;
+    *lock(&shared.status) = Some(LedgerCheckStatus {
+        checked_at_unix_ms: None,
+        unchecked_since_unix_ms: None,
+        phase,
+        rows_checked: 0,
+        rows_total: rows,
+        interrupted: None,
+    });
+    let outcome = Outcome::new(LedgerCode::LedgerCheckProgress)
+        .operation(LedgerLocation::LedgerScrub)
+        .check_position(0_u64)
+        .check_phase(phase);
+    say(
+        shared,
+        outcome,
+        format!(
+            "at=search phase={} rows_total={rows} limit_records={}",
+            phase.token(),
+            SEARCH_STATEMENTS * NEWEST_CHUNK_ROWS
+        ),
+    );
+}
+
+/// Looks for the scrub's newest record of itself at or below `head`, newest first by the type index,
 /// each record read authenticated on its own. It passes over the ledger's other health records, what
 /// its own watches found. Few lie after the newest of the scrub's, so its first statement has it;
-/// an open that finds none reads them all, and nothing bounds how many a ledger has. So each
-/// statement has a read transaction of its own, as a pass's chunks have, and starts no earlier than
-/// the one before plus its rows at the scrub's rate. `None` too once the stop is raised.
-fn newest_record(
+/// nothing bounds how many a ledger has, so an open that finds none reads [`SEARCH_STATEMENTS`]
+/// statements at most. Each has a read transaction of its own, as a pass's chunks have, and starts no
+/// earlier than the one before plus its rows at the scrub's rate. It ends early once the stop is
+/// raised.
+fn search(
     shared: &ScrubShared,
     database: &RuntimeDatabase,
     connection: &mut Connection,
     head: u64,
-) -> GlobalLedgerResult<NewestRecord> {
+) -> GlobalLedgerResult<Search> {
     let clock = &*shared.clock;
+    let search_started = clock.now_ms();
     let sql = newest_statement();
     let event_type = SqlValue::Text(views::key(EventType::LedgerHealthObserved)?);
+    let mut newest = None;
+    let mut records = 0_u64;
+    let mut statements = 0_usize;
+    let mut at_limit = false;
     let mut through = head;
     while through > 0 {
         let started = clock.now_ms();
         let mut read = 0_usize;
-        let found = in_read(connection, |connection| {
+        newest = in_read(connection, |connection| {
             let mut reader = RowReader::new(database, connection, None);
             let rows = read_rows_bound(
                 connection,
@@ -230,6 +323,7 @@ fn newest_record(
             )?;
             read = rows.len();
             for row in rows {
+                records += 1;
                 let (event, links, artifacts) = reader.authenticate(row, 1)?;
                 let sequence = event.sequence();
                 if let Some(outcome) = event.payload().outcome()
@@ -243,16 +337,26 @@ fn newest_record(
             Ok(None)
         })?;
         // A statement that is not full was the last one.
-        if found.is_some() || read < NEWEST_CHUNK_ROWS {
-            return Ok(found);
+        if newest.is_some() || read < NEWEST_CHUNK_ROWS {
+            break;
+        }
+        statements += 1;
+        if statements == SEARCH_STATEMENTS {
+            at_limit = through > 0;
+            break;
         }
         let due = shared.next_rows_due(started, u64::try_from(read).unwrap_or(u64::MAX));
         clock.wait_until(due, &shared.stop);
         if shared.stop.is_raised() {
-            return Ok(None);
+            break;
         }
     }
-    Ok(None)
+    Ok(Search {
+        newest,
+        records,
+        elapsed_ms: clock.now_ms().saturating_sub(search_started),
+        at_limit,
+    })
 }
 
 fn carries_progress(outcome: &Outcome) -> bool {
@@ -293,16 +397,17 @@ impl Progress {
         *lock(&shared.interrupt) = Some(connection.get_interrupt_handle());
         let found = in_read(&mut connection, |read| authenticated_head(database, read)).and_then(
             |(head, _)| {
-                let newest = newest_record(shared, database, &mut connection, head)?;
-                Ok((head, newest))
+                say_searching(shared, head);
+                let search = search(shared, database, &mut connection, head)?;
+                Ok((head, search))
             },
         );
         *lock(&shared.interrupt) = None;
-        let (rows, newest) = found.map_err(in_scrub)?;
+        let (rows, search) = found.map_err(in_scrub)?;
         if shared.stop.is_raised() {
             return Ok(None);
         }
-        let (recorded, unusable) = match newest {
+        let (recorded, unusable) = match search.newest {
             None => (None, None),
             Some((_, Some(kept))) => (Some(kept), None),
             Some((sequence, None)) => (None, Some(sequence)),
@@ -328,12 +433,15 @@ impl Progress {
         };
         progress.publish(shared);
         let mut outcome = Outcome::new(LedgerCode::LedgerCheckProgress);
-        let mut developer = format!("at=open {}", progress.describe());
+        let mut developer = format!("at=open {} {}", progress.describe(), search.describe());
         if let Some(sequence) = unusable {
             outcome = outcome.ledger_sequence(sequence);
             developer = format!("{developer} unusable_record={sequence}");
         }
-        let outcome = if cut_off || unusable.is_some() {
+        // An open that read other health records and found none of the scrub's writes one at once: the
+        // next one finds it in its first statement, and counts the days from this one.
+        let read_past_others = search.newest.is_none() && search.records > 0;
+        let outcome = if cut_off || unusable.is_some() || read_past_others {
             progress.record(shared, outcome)
         } else {
             progress.kept.stamp(outcome)
@@ -386,7 +494,10 @@ impl Progress {
     ) {
         self.rows_read = self.rows;
         self.kept.position = self.rows;
-        self.kept.rows_checked_at = Some(shared.clock.now_unix_ms());
+        if !self.kept.tail_only {
+            self.kept.rows_checked_at = Some(shared.clock.now_unix_ms());
+            self.kept.tail_only = true;
+        }
         if whole_file_check_next {
             let from = opened_ms.saturating_add(WHOLE_FILE_CHECK_AFTER_OPEN_MS);
             if shared.clock.now_ms() < from {
@@ -464,6 +575,7 @@ impl Progress {
     fn wait_for_next_pass(&mut self) {
         self.kept.phase = LedgerCheckPhase::Waiting;
         self.kept.position = 0;
+        self.kept.tail_only = false;
     }
 
     fn record_due(&self) -> u64 {

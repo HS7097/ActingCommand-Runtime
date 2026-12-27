@@ -67,7 +67,7 @@ fn manifest() -> RuntimeConfigManifest {
 }
 
 /// The daemon's log, as actingd's reporter writes it: what the ledger's storage threads said, but for
-/// the line of each open about the scrub's progress, which is another gate's (`gate_scrub_1227`).
+/// the lines of each open about the scrub's progress, which are another gate's (`gate_scrub_1227`).
 #[derive(Default)]
 struct DaemonLog {
     storage: Mutex<Vec<(Outcome, String)>>,

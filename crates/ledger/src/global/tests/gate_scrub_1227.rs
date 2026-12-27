@@ -16,9 +16,14 @@
 //! - p7: a whole-file check that is due waits until the ledger has been open for ten minutes; the pass
 //!   before it keeps its place, over a restart too.
 //! - p8: a missing round says whether a pass is missing or only the whole-file check after one.
-//! - p9: an open that finds no record of the scrub reads the other health records at the scrub's pace.
+//! - p9: an open that finds no record of the scrub reads the other health records at the scrub's pace,
+//!   and the status and the daemon's log say so meanwhile.
 //! - p10: a whole-file check whose own interval is as long as the days a round may be missing is not
 //!   said to be missing when it falls due.
+//! - p11: that search ends at its limit: the pass begins, the open's record is written at once, and the
+//!   next open finds it in its first statement.
+//! - p12: a pass that a restart left after its last record reads only what was written since, and that
+//!   is not a time every record was read at; a whole pass is.
 //!
 //! Every root is a real formal root on disk, and a restart is a close and an open of the Runtime's
 //! writer over it. The scrub runs on a stepping clock the test drives, whose Unix time the test
@@ -27,8 +32,8 @@
 
 use crate::global::{
     GlobalLedger, LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerScrubClock,
-    LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerWalPolicy, LedgerWritePolicy,
-    Sha256SecretFingerprinter, SteppingScrubClock,
+    LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerStorageReport, LedgerWalPolicy,
+    LedgerWritePolicy, Sha256SecretFingerprinter, SteppingScrubClock,
 };
 use crate::{LedgerCode, LedgerLocation};
 use actingcommand_contract::outcome::{Category, Outcome};
@@ -64,6 +69,11 @@ const THIRD_CHUNK: u64 = 3 * CHUNK_ROWS;
 const OVERDUE_DAYS: u64 = 7;
 /// How long a ledger has been open before its whole-file check begins.
 const AFTER_OPEN_MS: u64 = 600_000;
+/// The health records an open reads in one statement (the tests' chunk of a newest-first read), the
+/// time they take at the scrub's rate, and how many statements it reads at most.
+const SEARCHED_ROWS: u64 = 4;
+const SEARCHED_MS: u64 = 1_000;
+const SEARCHES: u64 = 16;
 
 fn epoch() -> OwnerEpoch {
     *IdentifierIssuer::new()
@@ -279,6 +289,44 @@ fn status(ledger: &GlobalLedger) -> LedgerCheckStatus {
     ledger.check_status().expect("the scrub's status")
 }
 
+/// The two lines an open says for the daemon's log: that the scrub looks for its newest record, and
+/// what it found, which is returned.
+fn open_line(ledger: &GlobalLedger) -> LedgerStorageReport {
+    let mut lines = ledger.take_storage_reports();
+    let line = lines.pop().expect("a line for the open");
+    let [search] = lines.as_slice() else {
+        panic!("two lines for the open: {lines:?}, {line:?}");
+    };
+    assert_search_line(search);
+    assert!(line.outcome.is(LedgerCode::LedgerCheckProgress), "{line:?}");
+    assert!(line.developer.starts_with("at=open "), "{line:?}");
+    line
+}
+
+fn assert_search_line(line: &LedgerStorageReport) {
+    assert!(line.outcome.is(LedgerCode::LedgerCheckProgress), "{line:?}");
+    assert_eq!(word(&line.outcome, "check_phase"), Some("searching"));
+    assert!(
+        line.developer
+            .starts_with("at=search phase=searching rows_total="),
+        "{line:?}"
+    );
+}
+
+/// Writes `count` health records that are not the scrub's.
+fn other_findings(ledger: &GlobalLedger, count: u64) {
+    for _ in 0..count {
+        ledger.queue.capture_finding(
+            Outcome::new(LedgerCode::LedgerCaptureBufferBusy)
+                .segment_edge(LedgerSegmentEdge::Started),
+        );
+    }
+    assert_eq!(
+        u64::try_from(recorded(ledger, LedgerCode::LedgerCaptureBufferBusy).len()),
+        Ok(count)
+    );
+}
+
 /// The chunks a start's one pass read: the scrub waited for the pass, for each chunk and, last, for
 /// what comes after the pass, beside the wait of a whole-file check for its time after the open.
 fn chunks(clock: &SteppingScrubClock) -> u64 {
@@ -306,7 +354,7 @@ fn scrub_p1_a_stretch_of_a_pass_is_recorded_and_the_next_open_goes_on_there() {
     assert_eq!((first.rows_checked, first.interrupted), (0, None));
     assert!(
         recorded(&ledger, LedgerCode::LedgerCheckProgress).is_empty(),
-        "and writes nothing yet"
+        "and writes nothing yet: the ledger has no health record to read past"
     );
 
     // The third chunk is the first after the record interval; the fourth is not recorded.
@@ -328,15 +376,10 @@ fn scrub_p1_a_stretch_of_a_pass_is_recorded_and_the_next_open_goes_on_there() {
     let opened = status(&ledger);
     assert_eq!(opened.rows_checked, THIRD_CHUNK, "where the record says");
     assert_eq!(opened.unchecked_since_unix_ms, Some(AT_MS));
-    let lines = ledger.take_storage_reports();
-    let [line] = lines.as_slice() else {
-        panic!("one line for the open: {lines:?}");
-    };
-    assert!(line.outcome.is(LedgerCode::LedgerCheckProgress), "{line:?}");
     assert_eq!(
-        line.developer,
+        open_line(&ledger).developer,
         format!(
-            "at=open checked_at_unix_ms=never unchecked_since_unix_ms={AT_MS} phase=rows rows_checked={THIRD_CHUNK} rows_total={}",
+            "at=open checked_at_unix_ms=never unchecked_since_unix_ms={AT_MS} phase=rows rows_checked={THIRD_CHUNK} rows_total={} search=found searched_records=1 search_ms=0",
             opened.rows_total
         )
     );
@@ -651,10 +694,7 @@ fn scrub_p6_progress_that_does_not_hold_together_starts_the_pass_again_and_says_
         "{said:?}"
     );
     assert_eq!(integer(&said, "check_position"), Some(0));
-    let lines = ledger.take_storage_reports();
-    let [line] = lines.as_slice() else {
-        panic!("one line for the open: {lines:?}");
-    };
+    let line = open_line(&ledger);
     assert!(
         line.developer
             .ends_with(&format!(" unusable_record={unusable}")),
@@ -757,34 +797,50 @@ fn scrub_p9_an_open_that_finds_no_progress_reads_the_other_health_records_at_the
     // ledger's health records are other findings of its own.
     let clock = SteppingScrubClock::starting_at(AT_MS);
     let ledger = root.first_start(&clock, DAILY);
-    for _ in 0..10 {
-        ledger.queue.capture_finding(
-            Outcome::new(LedgerCode::LedgerCaptureBufferBusy)
-                .segment_edge(LedgerSegmentEdge::Started),
-        );
-    }
-    assert_eq!(
-        recorded(&ledger, LedgerCode::LedgerCaptureBufferBusy).len(),
-        10
-    );
+    other_findings(&ledger, 2 * SEARCHED_ROWS + 2);
     ledger.close().expect("close the writer");
 
-    // Read in statements of four (the tests' chunk of a newest-first read), a second each at four
-    // rows a second, the scrub's rate.
     let start = AT_MS + HOUR_MS;
     let clock = SteppingScrubClock::starting_at(start);
     let ledger = root.start(&clock, DAILY);
-    assert_eq!(clock.waits(), [1_000], "it waits after the first four");
-    assert_eq!(ledger.check_status(), None, "and does not know yet");
-    run(&ledger, &clock, 1_000);
-    assert_eq!(clock.waits(), [1_000, 2_000]);
-    assert_eq!(ledger.check_status(), None);
+    assert_eq!(clock.waits(), [SEARCHED_MS], "it waits after the first");
+    let searching = status(&ledger);
+    assert_eq!(searching.phase, LedgerCheckPhase::Searching);
+    assert_eq!(
+        (
+            searching.checked_at_unix_ms,
+            searching.unchecked_since_unix_ms
+        ),
+        (None, None),
+        "it does not know yet"
+    );
+    assert_eq!(searching.rows_checked, 0);
+    assert!(searching.rows_total > RECORDS, "{searching:?}");
+    let lines = ledger.take_storage_reports();
+    let [line] = lines.as_slice() else {
+        panic!("one line while it searches: {lines:?}");
+    };
+    assert_search_line(line);
+    run(&ledger, &clock, SEARCHED_MS);
+    assert_eq!(clock.waits(), [SEARCHED_MS, 2 * SEARCHED_MS]);
+    assert_eq!(status(&ledger), searching);
 
     // The last two are read: this is a first open, counted from its beginning, and its pass begins.
-    run(&ledger, &clock, 2_000);
+    run(&ledger, &clock, 2 * SEARCHED_MS);
     let opened = status(&ledger);
+    assert_eq!(opened.phase, LedgerCheckPhase::Rows);
     assert_eq!(opened.unchecked_since_unix_ms, Some(start));
     assert!(opened.rows_checked > 0, "{opened:?}");
+    let lines = ledger.take_storage_reports();
+    let [line] = lines.as_slice() else {
+        panic!("one line once it has ended: {lines:?}");
+    };
+    assert!(line.developer.starts_with("at=open "), "{line:?}");
+    assert!(
+        line.developer
+            .ends_with(" search=none searched_records=10 search_ms=2000"),
+        "{line:?}"
+    );
     ledger.close().expect("close the writer");
 }
 
@@ -805,5 +861,134 @@ fn scrub_p10_a_whole_file_check_that_only_now_falls_due_is_not_said_to_be_missin
         "the third pass ends with the check"
     );
     assert!(recorded(&ledger, LedgerCode::LedgerCheckOverdue).is_empty());
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn scrub_p11_the_search_for_progress_ends_at_its_limit_and_the_next_open_finds_a_record_at_once() {
+    let root = Root::new();
+    // More health records than an open reads, none of the scrub's.
+    let clock = SteppingScrubClock::starting_at(AT_MS);
+    let ledger = root.first_start(&clock, DAILY);
+    other_findings(&ledger, (SEARCHES + 4) * SEARCHED_ROWS);
+    ledger.close().expect("close the writer");
+
+    // The search reads its statements at the scrub's rate, and the last of them ends it.
+    let start = AT_MS + HOUR_MS;
+    let clock = SteppingScrubClock::starting_at(start);
+    let ledger = root.start(&clock, DAILY);
+    let search_ms = (SEARCHES - 1) * SEARCHED_MS;
+    run(&ledger, &clock, search_ms - 1);
+    let waited: Vec<u64> = (1..SEARCHES).map(|nth| nth * SEARCHED_MS).collect();
+    assert_eq!(clock.waits(), waited);
+    assert_eq!(status(&ledger).phase, LedgerCheckPhase::Searching);
+    assert!(recorded(&ledger, LedgerCode::LedgerCheckProgress).is_empty());
+
+    // The pass begins at the first record with no further wait, and the open's record is written.
+    run(&ledger, &clock, search_ms);
+    assert_eq!(clock.now(), search_ms);
+    let opened = status(&ledger);
+    assert_eq!(opened.phase, LedgerCheckPhase::Rows);
+    assert_eq!(opened.unchecked_since_unix_ms, Some(start));
+    assert_eq!(opened.rows_checked, CHUNK_ROWS, "the first chunk");
+    let records = recorded(&ledger, LedgerCode::LedgerCheckProgress);
+    let [(_, first)] = records.as_slice() else {
+        panic!("one record for the open: {records:?}");
+    };
+    assert_eq!(integer(first, "check_position"), Some(0));
+    assert_eq!(word(first, "check_phase"), Some("rows"));
+    assert_eq!(integer(first, "unchecked_since_unix_ms"), Some(start));
+    let line = open_line(&ledger);
+    let searched = SEARCHES * SEARCHED_ROWS;
+    assert!(
+        line.developer.ends_with(&format!(
+            " search=limit searched_records={searched} search_ms={search_ms}"
+        )),
+        "{line:?}"
+    );
+    ledger.close().expect("close the writer");
+
+    // The next open has that record in its first statement: it waits for nothing but its pass, and
+    // counts from the open before.
+    let clock = SteppingScrubClock::starting_at(start + HOUR_MS);
+    let ledger = root.start(&clock, DAILY);
+    assert_eq!(clock.waits(), [0], "the pass's own wait");
+    assert_eq!(status(&ledger).unchecked_since_unix_ms, Some(start));
+    let line = open_line(&ledger);
+    assert!(
+        line.developer
+            .ends_with(" search=found searched_records=1 search_ms=0"),
+        "{line:?}"
+    );
+    ledger.close().expect("close the writer");
+}
+
+#[test]
+fn scrub_p12_a_pass_that_reads_only_what_was_written_since_is_no_new_time_of_every_record_read() {
+    let rows_checked_at = |ledger: &GlobalLedger| {
+        integer(
+            &newest(ledger, LedgerCode::LedgerCheckProgress),
+            "rows_checked_at_unix_ms",
+        )
+    };
+    // Runs a start to its whole-file check, and ends it there.
+    let cut_off = |ledger: GlobalLedger, clock: &SteppingScrubClock| {
+        clock.hold_whole_file_check(true);
+        clock.run_until(HOUR_MS - 1);
+        assert!(
+            clock.wait_whole_file_check_held(GATE_WAIT),
+            "the whole-file check runs"
+        );
+        let checking = newest(&ledger, LedgerCode::LedgerCheckProgress);
+        assert_eq!(word(&checking, "check_phase"), Some("whole_file"));
+        assert_eq!(
+            checking
+                .value("check_tail_only")
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+        let read_at = rows_checked_at(&ledger);
+        ledger.close().expect("the close ends the check");
+        read_at
+    };
+    let root = Root::new();
+    let clock = SteppingScrubClock::starting_at(AT_MS);
+    let ledger = root.first_start(&clock, EACH_PASS);
+    root.furnish();
+    let whole_pass = cut_off(ledger, &clock).expect("a pass has read every record");
+    assert!((AT_MS..AT_MS + AFTER_OPEN_MS).contains(&whole_pass));
+
+    // A day later the pass goes on after its last record, and the check is cut off again.
+    let clock = SteppingScrubClock::starting_at(AT_MS + DAY_MS);
+    let ledger = root.start(&clock, EACH_PASS);
+    assert_eq!(
+        cut_off(ledger, &clock),
+        Some(whole_pass),
+        "it read only what was written since"
+    );
+
+    // Seven days after that every record but the newest is older than the limit: a pass is missing,
+    // not the check alone.
+    let start = AT_MS + 8 * DAY_MS;
+    let clock = SteppingScrubClock::starting_at(start);
+    let ledger = root.start(&clock, EACH_PASS);
+    run(&ledger, &clock, HOUR_MS - 1);
+    let said = recorded(&ledger, LedgerCode::LedgerCheckOverdue);
+    let [(_, overdue)] = said.as_slice() else {
+        panic!("said once: {said:?}");
+    };
+    assert_eq!(word(overdue, "check_missing"), Some("rows"));
+    assert_eq!(
+        integer(overdue, "rows_checked_at_unix_ms"),
+        Some(whole_pass)
+    );
+
+    // The check has run to its end now, and the next pass reads from the first record: a new time.
+    let round = newest(&ledger, LedgerCode::LedgerCheckRoundEnded);
+    assert_eq!(integer(&round, "rows_checked_at_unix_ms"), Some(whole_pass));
+    assert_eq!(round.value("check_tail_only"), None);
+    run(&ledger, &clock, 2 * HOUR_MS - 1);
+    let read_at = rows_checked_at(&ledger).expect("a pass has read every record");
+    assert!((start + HOUR_MS..start + 2 * HOUR_MS).contains(&read_at));
     ledger.close().expect("close the writer");
 }

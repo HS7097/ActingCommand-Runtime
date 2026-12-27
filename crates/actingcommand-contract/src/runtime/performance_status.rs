@@ -152,6 +152,10 @@ impl LedgerReadPagesStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerCheckPhase {
+    /// The ledger was just opened, and the check looks for its newest record of itself among the
+    /// ledger's health records: what it had read before is not known yet. In the status and the
+    /// daemon's log alone; no record of the ledger says it.
+    Searching,
     /// A pass reads the records one by one.
     Rows,
     /// The pass has read every record; the check of the whole database file runs, or starts next.
@@ -183,8 +187,9 @@ pub struct LedgerCheckInterrupted {
 /// background check is, from memory. A round is a pass over every record and the check of the whole
 /// database file at its end. `checked_at_unix_ms` is the end of the latest round that found the
 /// ledger sound; while none has ended, `unchecked_since_unix_ms` is when the first Runtime that
-/// keeps these times opened the ledger. Of the two exactly one is there. `rows_checked` of
-/// `rows_total` records are read by the pass under way, or by the latest one while none is.
+/// keeps these times opened the ledger. Of the two exactly one is there, and none in the phase
+/// `searching`, which does not know them yet. `rows_checked` of `rows_total` records are read by the
+/// pass under way, or by the latest one while none is; 0 while `searching`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerCheckStatus {
@@ -201,7 +206,9 @@ pub struct LedgerCheckStatus {
 
 impl LedgerCheckStatus {
     fn valid(&self) -> bool {
-        self.checked_at_unix_ms.is_some() != self.unchecked_since_unix_ms.is_some()
+        let times = usize::from(self.checked_at_unix_ms.is_some())
+            + usize::from(self.unchecked_since_unix_ms.is_some());
+        times == usize::from(self.phase != LedgerCheckPhase::Searching)
             && self.rows_checked <= self.rows_total
     }
 }
@@ -402,7 +409,8 @@ fn valid_model_ref(model_ref: &str) -> bool {
 /// `perf_memory_unavailable` among the warnings when `memory.process` is absent. Since 0.12.196
 /// (`runtime-client` 43): `ledger_check`, only in the answer to a request that asks for it
 /// (`PerformanceStatus.with_ledger_check`), absent when the Runtime's ledger has no background
-/// check and until that check has read where the one before it stood.
+/// check and until that check has opened the ledger; its phase is `searching` while it looks for
+/// where the one before it stood.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimePerformanceStatus {

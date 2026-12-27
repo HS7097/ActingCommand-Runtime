@@ -1742,15 +1742,23 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     record the pass authenticated; `check_phase` `rows`, `whole_file` or `waiting`, what comes next;
     `checked_at_unix_ms`, the end of the latest round, or while none has ended
     `unchecked_since_unix_ms`; `rows_checked_at_unix_ms`, the end of the latest pass, whatever became
-    of the check after it; `overdue_said_unix_ms`; and `interrupted_at_unix_ms` with
-    `interrupted_by`, the latest whole-file check that was cut off. An open reads the newest one
-    alone. To know that there is none, the first open reads every other `ledger.health_observed`
-    record of the ledger, on the scrub's thread and at `scrub_rows_per_second`, before its pass
-    begins; so does each one after it until the first record is written.
+    of the check after it; `check_tail_only`, true from that end until the check after it has ended;
+    `overdue_said_unix_ms`; and `interrupted_at_unix_ms` with
+    `interrupted_by`, the latest whole-file check that was cut off.
+  - **An open looks for the newest of them** among the ledger's `ledger.health_observed` records,
+    newest first, on the scrub's thread and at `scrub_rows_per_second`, before its pass begins. As a
+    rule it is among the first 256. The open reads 4 096 at most, about six seconds at the default
+    rate; if none of them is the scrub's, it takes it that there is none, and is a first open (below):
+    the pass starts at the first record, so records are read again and none is left out, and the days
+    of a missing round are counted anew. While it looks, the check's phase in the performance status
+    is `searching`.
   - **The next open goes on after `check_position`.** The first row it reads is that one, which is
     authenticated again as the first row of any read is, on its own and against its predecessor's
     stored hash; the pass goes on chained to its hash, up to the head of now. A row that does not
-    authenticate there is the scrub's finding, with the code and the stop of any other.
+    authenticate there is the scrub's finding, with the code and the stop of any other. A pass reads
+    each record once, over as many opens as it takes, and its end is `rows_checked_at_unix_ms`. With
+    `check_tail_only` the pass had ended before the restart: the open reads only what was written
+    since, and `rows_checked_at_unix_ms` stays the time of that end.
   - **A damaged record stops the Runtime again after every start.** The start itself succeeds,
     unless the damage is among the newest records, the only ones it reads. What is recorded is at
     most `scrub_progress_interval_ms` old, so the pass is at the damage again within about that time,
@@ -1784,11 +1792,17 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     none, so the ledger does not know of it. It does tell whether the file is sound where only
     `whole_file` is missing.
   - **The first open** that finds no record of the scrub counts from itself, so the version that
-    brings this says nothing before those days are over. It writes its first record when it has been
-    open for `scrub_progress_interval_ms`; an open that ends earlier leaves the count to the next.
-  - **Where it is seen.** Each open says one line in the daemon's log (`ledger_check_progress
-    at=open …`): when the latest round ended, or that none has, and how far this one is. The
-    performance status has it as `ledger_check` ([performance-control.md](performance-control.md)).
+    brings this says nothing before those days are over. If it read other health records on the way,
+    it writes its first record at once, so the next open has it at the first look and goes on
+    counting. In a ledger without any there is nothing to look through; the first record then comes
+    when the ledger has been open for `scrub_progress_interval_ms`, and an open that ends earlier
+    leaves the count to the next.
+  - **Where it is seen.** Each open says two lines in the daemon's log, both `ledger_check_progress`:
+    `at=search …` when it begins to look for the scrub's newest record, and `at=open …` once it has:
+    when the latest round ended, or that none has, how far this one is, and at its end how the search
+    ended (`search=` `found`, `none`, or `limit` when it read all it may), how many records it read
+    (`searched_records`) and how long it took (`search_ms`). The performance status has the check as
+    `ledger_check` ([performance-control.md](performance-control.md)).
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -1986,7 +2000,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_wal_checkpoint_failed` | error | no | `segment_edge`; `elapsed_ms`, the cause linked | 0.12.193 (§15) |
 | `ledger_wal_over_limit` | error | yes | `limit_bytes`, `elapsed_ms`; `segment_edge`, `actual_bytes` | 0.12.193 (§15) |
 | `ledger_whole_file_check_stopped` | info (until 0.12.196 daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes`, since 0.12.196 the members of `ledger_check_progress` | 0.12.193 (§15) |
-| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `rows_checked_at_unix_ms`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence` | 0.12.196 (§15) |
+| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `rows_checked_at_unix_ms`, `check_tail_only`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence` | 0.12.196 (§15) |
 | `ledger_check_round_ended` | info | no | `elapsed_ms`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 | `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`, `check_missing`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 

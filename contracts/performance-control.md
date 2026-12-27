@@ -370,9 +370,10 @@ takes the factor of the new mode. `full` is set only in the configuration file.
   rows_total, interrupted? {at_unix_ms, by}}`, how far the ledger's background check is
   ([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)): the end of
   its latest round, or since when none has ended; what it does (`rows`, `whole_file`, `waiting`; `rows`
-  with every record read: the check of the file waits until the ledger has been open for ten minutes) and
-  how many of the records its pass has read; and when the latest check of the whole database file was
-  cut off and by what (`log_over_limit`, `runtime_ended`). The Lab's reads ask for it. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
+  with every record read: the check of the file waits until the ledger has been open for ten minutes;
+  `searching`, as a rule for a moment after a start: it looks for where the check before the start
+  stood, so neither time is there and `rows_checked` is 0) and how many of the records its pass has
+  read; and when the latest check of the whole database file was cut off and by what (`log_over_limit`, `runtime_ended`). The Lab's reads ask for it. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
   more optional members, read from memory, nothing in the ledger:
   - `memory`: `process {private_bytes, working_set_bytes, peak_working_set_bytes}`, the
     Runtime process's own counters (Windows `GetProcessMemoryInfo` on itself), sampled after the

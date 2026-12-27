@@ -2487,8 +2487,9 @@ impl GlobalLedger {
 
     /// Since 0.12.196 (`contracts/ledger-observer.md` §15): how far the background scrub is: the end
     /// of its latest round, the pass under way and the latest whole-file check that was cut off.
-    /// `None` for a ledger without a scrub or whose scrub keeps no progress, and until the scrub has
-    /// read where the one before this open stood. Does not enqueue a writer command.
+    /// While the scrub looks for where the one before this open stood, its phase is `searching`.
+    /// `None` for a ledger without a scrub or whose scrub keeps no progress, and until the scrub's
+    /// thread has read the ledger's head. Does not enqueue a writer command.
     pub fn check_status(&self) -> Option<actingcommand_contract::LedgerCheckStatus> {
         self.scrub
             .as_ref()

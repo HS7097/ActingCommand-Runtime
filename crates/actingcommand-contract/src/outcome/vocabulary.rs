@@ -435,12 +435,14 @@ impl VocabularyToken for LedgerSegmentEdge {
 }
 
 /// Since 0.12.196 (`contracts/ledger-observer.md` §15): where the ledger's background check stands,
-/// in its own records. The tokens are the wire's own spellings.
+/// in its own records, and `searching` in its first daemon line of an open alone. The tokens are the
+/// wire's own spellings.
 impl VocabularyToken for LedgerCheckPhase {
     const VOCABULARY: &'static str = "ledger_check_phase";
 
     fn token(self) -> &'static str {
         match self {
+            Self::Searching => "searching",
             Self::Rows => "rows",
             Self::WholeFile => "whole_file",
             Self::Waiting => "waiting",
