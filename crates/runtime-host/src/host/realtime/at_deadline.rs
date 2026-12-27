@@ -204,6 +204,10 @@ impl HostShared {
             Err(failure) if failure.poison_runtime => return Err(sweep_error(failure)),
             Err(failure) => LookAtDeadline::failed(&failure),
         };
+        // A stop cut the look short: the holds stand, and the next start brings them back to look again.
+        if look.shortfall.is_some() && self.fatal.is_shutdown_requested() {
+            return self.release_host_key(key);
+        }
         self.hand_over_at_deadline(row, look)?;
         self.release_host_key(key)
     }
