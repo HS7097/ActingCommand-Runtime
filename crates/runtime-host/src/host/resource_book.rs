@@ -2967,6 +2967,16 @@ fn resource_book_digest(
 #[cfg(test)]
 pub(crate) type StoredResourceBook = Option<Result<ResourceBook, ResourceBookDefect>>;
 
+/// Workflow #522 BOOK-B4b-4b, test only: what an evaluation is given of one instance's book.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GivenBookForTest {
+    /// By key: what its row says, and the run it is marked by where it stands for the runs before it.
+    pub(crate) rows: BTreeMap<String, (GivenBook, Option<String>)>,
+    /// What of it the inputs' identity holds; `None` where no book is given.
+    pub(crate) identity: Option<String>,
+}
+
 #[cfg(test)]
 impl RuntimeHost {
     /// Workflow #522 BOOK-B1, test only: the Runtime's write of the instance `alias`'s book, from
@@ -3140,13 +3150,23 @@ impl RuntimeHost {
             .cloned())
     }
 
-    /// Workflow #522 BOOK-B4b-4b, test only: the keys of the instance `alias` whose rows an evaluation now
-    /// would be given as standing for the runs before them, each with the run it is marked by; read as the
-    /// evaluation reads them, and noting what it notes.
-    pub(crate) fn covering_runs_for_test(
+    /// Workflow #522 BOOK-B4b-4b, test only: notes `proof` beside the books as the end of a run on the
+    /// instance `alias`, of the package content `content`, does.
+    pub(crate) fn note_book_proof_for_test(
         &self,
         alias: &str,
-    ) -> RuntimeHostResult<BTreeMap<String, String>> {
+        content: &str,
+        proof: &RunProof,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(ResourceBookLocation::BookRun)?
+            .book_use
+            .note_proof(alias, Some(content), proof, false);
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B4b-4b, test only: what an evaluation now would be given of the instance
+    /// `alias`'s book, read as the evaluation reads it, and noting what it notes.
+    pub(crate) fn given_book_for_test(&self, alias: &str) -> RuntimeHostResult<GivenBookForTest> {
         let operation = HostLocation::ProjectPolicyFacts;
         let shared = self.shared_ref(operation)?;
         let policy = lock(shared.policy()?, operation)?;
@@ -3159,11 +3179,14 @@ impl RuntimeHost {
             shared.clock.sample()?.unix_ms,
             catalog.as_ref(),
         )?;
-        Ok(rows
-            .into_iter()
-            .flatten()
-            .filter_map(|(fact_key, row)| Some((fact_key, row.covering?)))
-            .collect())
+        Ok(GivenBookForTest {
+            identity: rows.as_ref().map(given_book_identity).transpose()?,
+            rows: rows
+                .into_iter()
+                .flatten()
+                .map(|(fact_key, row)| (fact_key, (row.book, row.covering)))
+                .collect(),
+        })
     }
 
     /// Workflow #522 BOOK-B4b-4a, test only: the guard of the book of the run of the request

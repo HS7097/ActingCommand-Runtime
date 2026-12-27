@@ -468,17 +468,24 @@ fn colour(id: &str, x: u32, expected: [u8; 3]) -> Value {
 /// The policy instance on a fake device, its host on a manual Runtime clock that the device's frames
 /// carry (each capture a millisecond on): `home` (red) until a run's own input, then `done` (white),
 /// every OCR read showing `shown`. Each task's procedure is bound to its package, and books are in use
-/// from the start but on a [`ChainBench::switched`] bench.
+/// from the start but on a bench of [`ChainBench::switched`] or [`ChainBench::with_keys`].
 struct ChainBench {
-    _root: TempDir,
+    root: TempDir,
     clock: Arc<ManualRuntimeClock>,
     state: Arc<FakeState>,
     inputs: Arc<AtomicUsize>,
     shown: Arc<AtomicU64>,
     packages: BTreeMap<&'static str, PathBuf>,
     approved: Cell<bool>,
+    instance: InstanceId,
+    /// The instance's resource book switches written on in its configuration.
+    keys: Vec<&'static str>,
     host: Arc<RuntimeHost>,
 }
+
+/// Workflow #522 BOOK-B4b-4b: the instance's recognition maintenance package in a bench's root, where a
+/// bench has one.
+const READER: &str = "recognition.zip";
 
 /// One run of a chain's task: its identifier's text, when it was dispatched and when it had settled.
 struct Ran {
@@ -504,6 +511,22 @@ impl ChainBench {
         packages: Vec<(&'static str, Vec<u8>)>,
         on: bool,
     ) -> Self {
+        let keys: &[&'static str] = if on {
+            &[actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED]
+        } else {
+            &[]
+        };
+        Self::with_keys(sources, packages, keys, None)
+    }
+
+    // Workflow #522 BOOK-B4b-4b: the bench with each of the instance's resource book switches `keys` on,
+    // and `reader` its recognition maintenance package where it is given one; no book in use yet.
+    fn with_keys(
+        sources: &CatalogSources,
+        packages: Vec<(&'static str, Vec<u8>)>,
+        keys: &[&'static str],
+        reader: Option<Vec<u8>>,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let packages = packages
             .into_iter()
@@ -513,16 +536,9 @@ impl ChainBench {
                 (task_id, path)
             })
             .collect::<BTreeMap<_, _>>();
-        let manifest = ProcedureManifest::new(packages.iter().map(|(task_id, path)| {
-            ProcedureBinding::new(
-                procedure_of(task_id),
-                "operation.observe",
-                vec!["after_observation".to_owned()],
-            )
-            .expect("procedure binding")
-            .with_package_path(path.to_string_lossy())
-        }))
-        .expect("procedure manifest");
+        if let Some(reader) = reader {
+            fs::write(root.path().join(READER), reader).expect("write the recognition package");
+        }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let state = Arc::new(FakeState::default());
         *state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(&clock));
@@ -537,46 +553,111 @@ impl ChainBench {
         ));
         let shown = Arc::new(AtomicU64::new(0));
         let instance = instance_id();
-        let mut manifest_of_config = no_progress_off_manifest(&instance);
-        if on {
-            manifest_of_config
-                .parameters
-                .push(actingcommand_contract::ConfigParameter {
-                    key: actingcommand_runtime_config::instance_key(
-                        &crate::failure_identity::identifier_text(&instance),
-                        actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED,
-                    ),
-                    value: actingcommand_contract::FactScalar::Boolean(true),
-                    source: actingcommand_contract::ConfigParameterSource::Explicit,
-                    settable: false,
-                });
-            actingcommand_runtime_config::annotate_settable(&mut manifest_of_config.parameters)
-                .expect("the switch is in the key table");
-        }
-        let host = RuntimeHost::start(
-            config(&root)
-                .with_policy_inputs(PolicyInputSnapshot::new(Self::facts(), Self::resources()))
-                .with_runtime_clock(clock.clone())
-                .with_config_manifest(manifest_of_config)
-                .with_procedure_manifest(manifest),
-            Arc::new(
-                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(&state))
-                    .with_vision_provider(Arc::new(ShownCount(Arc::clone(&shown))))
-                    .fixture_simulation(),
-            ),
-        )
-        .expect("runtime host");
+        let device = (&state, &shown);
+        let host = Self::start(&root, &clock, device, &packages, instance, keys);
         host.activate_policy_catalog(sources)
             .expect("the chain's catalog");
         clock.advance(1_000);
         Self {
-            _root: root,
+            root,
             clock,
             state,
             inputs,
             shown,
             packages,
             approved: Cell::new(false),
+            instance,
+            keys: keys.to_vec(),
+            host: Arc::new(host),
+        }
+    }
+
+    // A start of the Runtime over `root`: the instance on the fake device `state`, whose OCR shows
+    // `shown`, each task's procedure bound to its package, and each of the instance's switches `keys` on.
+    fn start(
+        root: &TempDir,
+        clock: &Arc<ManualRuntimeClock>,
+        (state, shown): (&Arc<FakeState>, &Arc<AtomicU64>),
+        packages: &BTreeMap<&'static str, PathBuf>,
+        instance: InstanceId,
+        keys: &[&'static str],
+    ) -> RuntimeHost {
+        let manifest = ProcedureManifest::new(packages.iter().map(|(task_id, path)| {
+            ProcedureBinding::new(
+                procedure_of(task_id),
+                "operation.observe",
+                vec!["after_observation".to_owned()],
+            )
+            .expect("procedure binding")
+            .with_package_path(path.to_string_lossy())
+        }))
+        .expect("procedure manifest");
+        let mut manifest_of_config = no_progress_off_manifest(&instance);
+        for key in keys {
+            manifest_of_config
+                .parameters
+                .push(actingcommand_contract::ConfigParameter {
+                    key: actingcommand_runtime_config::instance_key(
+                        &crate::failure_identity::identifier_text(&instance),
+                        key,
+                    ),
+                    value: actingcommand_contract::FactScalar::Boolean(true),
+                    source: actingcommand_contract::ConfigParameterSource::Explicit,
+                    settable: false,
+                });
+        }
+        if !keys.is_empty() {
+            actingcommand_runtime_config::annotate_settable(&mut manifest_of_config.parameters)
+                .expect("the switches are in the key table");
+        }
+        let mut configured = config(root)
+            .with_policy_inputs(PolicyInputSnapshot::new(Self::facts(), Self::resources()))
+            .with_runtime_clock(clock.clone())
+            .with_config_manifest(manifest_of_config)
+            .with_procedure_manifest(manifest);
+        let reader = root.path().join(READER);
+        if reader.exists() {
+            let bound = BTreeMap::from([(POLICY_INSTANCE_ALIAS.to_owned(), reader)]);
+            configured = configured.with_recognition_packages(bound);
+        }
+        let provider = FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(state))
+            .with_vision_provider(Arc::new(ShownCount(Arc::clone(shown))))
+            .fixture_simulation();
+        RuntimeHost::start(configured, Arc::new(provider)).expect("runtime host")
+    }
+
+    // Workflow #522 BOOK-B4b-4b: the same instance, packages and switches under another start of the
+    // Runtime, a second on.
+    fn restarted(self) -> Self {
+        let Self {
+            root,
+            clock,
+            state,
+            inputs,
+            shown,
+            packages,
+            approved,
+            instance,
+            keys,
+            host,
+        } = self;
+        let Ok(host) = Arc::try_unwrap(host) else {
+            panic!("the host is still shared");
+        };
+        host.close().expect("close the first host");
+        clock.advance(1_000);
+        let device = (&state, &shown);
+        let host = Self::start(&root, &clock, device, &packages, instance, &keys);
+        Self {
+            root,
+            clock,
+            state,
+            inputs,
+            shown,
+            packages,
+            approved,
+            instance,
+            keys,
             host: Arc::new(host),
         }
     }
@@ -632,7 +713,17 @@ impl ChainBench {
     // scheduler does. The device's counts show `shows`.
     fn admit(&self, task_id: &str, shows: u64) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
         self.clock.advance(5 * MINUTE_MS);
-        let (intent, reasons) = intent_of(&self.evaluate(), task_id);
+        let judged = intent_of(&self.evaluate(), task_id);
+        self.grant(&judged, shows)
+    }
+
+    // Admits the intent of `judged` with its task's package, or, of a fact refresh, the instance's
+    // recognition maintenance package. The device's counts show `shows`.
+    fn grant(
+        &self,
+        (intent, reasons): &(DispatchIntent, DecisionReasonChain),
+        shows: u64,
+    ) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
         self.shown.store(shows, Ordering::Release);
         self.inputs.store(
             self.state.input_count.load(Ordering::Acquire),
@@ -643,17 +734,23 @@ impl ChainBench {
             .expect("capacity owner")()
         .expect("capacity sample at the admission time");
         if !self.approved.replace(true) {
-            record_policy_approval(&self.host, &intent);
+            record_policy_approval(&self.host, intent);
         }
-        let request =
-            ContainedTaskRequest::new(self.packages[task_id].to_string_lossy().into_owned())
-                .expect("contained task request");
+        let refresh = self
+            .host
+            .fact_refresh_request(intent)
+            .expect("a fact refresh's request");
+        let request = refresh.unwrap_or_else(|| {
+            let package = &self.packages[intent.task_id.as_str()];
+            ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+                .expect("contained task request")
+        });
         let PolicyDispatchAdmission::Granted { context } = self
             .host
             .admit_scheduled_policy_dispatch(
-                &intent,
-                &reasons,
-                &policy_context(&self.host, &intent),
+                intent,
+                reasons,
+                &policy_context(&self.host, intent),
                 &request,
             )
             .expect("policy admission")

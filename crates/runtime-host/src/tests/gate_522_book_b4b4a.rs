@@ -28,6 +28,10 @@ use actingcommand_contract::{ResourceAdjustmentDeclaration, ResourceBookingDecla
 use actingcommand_execution_kernel::ContainedTaskTrace;
 use actingcommand_policy::GivenBookState;
 
+// Workflow #522 BOOK-B4b-4b: which rows stand for the runs before them, on this module's bench.
+#[path = "gate_522_book_b4b4b.rs"]
+mod gate_522_book_b4b4b;
+
 // ---- The plan of the run's end. ----
 
 // A booking of a loss of 30 of `resource.neutral_a` `per`.

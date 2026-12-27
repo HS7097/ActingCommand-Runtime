@@ -101,7 +101,8 @@ pub(crate) struct RowContents {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KeptRow<'a> {
     pub(crate) row: &'a RowContents,
-    proved: &'a BTreeSet<String>,
+    /// The package contents a real reading matched.
+    pub(crate) proved: &'a BTreeSet<String>,
 }
 
 impl KeptRow<'_> {

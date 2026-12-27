@@ -3472,6 +3472,60 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-4a"]
 
+# Workflow #522 BOOK-B4b-4b (0.12.198; contracts/resource-readings.md, "Bookings", A row that stands for the runs before it), the one function that says which row does: a row that stands is marked by its last run, and with any one of the things it takes missing, wrong or not known, all the others as they were, it is not (p1); the package that read the key back needs no proof on the row it opened, and it alone (p2); another catalog put in force while the row stood is never the row's again (p4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p1_any_one_condition_missing_leaves_a_row_unmarked",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p2_only_the_one_that_read_the_key_back_needs_no_proof",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p4_a_catalog_that_came_back_is_not_the_row_s_again",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Bookings", Stopping), a row a chain's head opened, no run on it yet: ended by a run (failed, an end not listed, turns not counted, below 0, no terminal) it is that run's, nothing booked, and ended by a start, a takeover or an outside input it counts as it is, so that its key is not known either way and the reading from before the step is not taken for what there is; in force it waits for a reading once something may have been left out since (p3); through the host's own path of a scheduled run, its step's lease gone while the step goes on, and the step failed with a terminal (n9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p3_a_row_of_no_run_that_ended_is_not_taken_for_its_reading",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n9_a_row_of_no_run_whose_step_did_not_end_well_waits_for_a_reading",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/instance-fact-store.md, "Projection into the evaluation", Marked rows): scheduling.resource_book.spending on alone reads no book and changes no decision and no identity of the inputs; beside scheduling.resource_book.enabled and off, what is given of a proved row has the identity it had before there were marks, on it is the same amounts, marked, under another, and off again the first (e1); trust taken back between an evaluation and the admission of its intents, the stored row and the record as they were, refuses that instance's intent alone, policy_facts_stale (e6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e1_switched_off_or_on_alone_the_inputs_are_those_of_before",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_522_book_b4b4b_refusal::book_b4b4b_e6_trust_taken_back_before_the_admission_refuses_that_instance_alone",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/scheduling/README.md, "Pool lines", A run its row covers), end to end on a manual Runtime clock beside what the instance truly holds, its recognition maintenance package run where the evaluation asks for it: a pool read once and proved is spent down to its reserve and never below it with no reading in between, by a package that books, through a chain and by one that reads the balance back, where the first switch alone reads the key after each run (e2); a drift takes the trust back and the next match restores it (e3); either switch turned off by an instruction reads the key once (e4); a start proves again (e5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e2_a_proved_pool_is_spent_to_its_reserve_on_one_reading",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e3_a_drift_takes_the_trust_back_and_a_match_restores_it",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e4_either_switch_turned_off_reads_the_key_once",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e5_a_start_proves_again",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Bookings", A row that stands for the runs before it), through the host's own path of a scheduled run, both switches on and everything else of the row as it takes: a head no reading matched and a select step (n1), a package not proved on a row another read back (n2), a last run that changed nothing (n3), another catalog in force, the first one back too (n4), a capacity read since the row was set (n5), a reading that never expires (n6), a run that goes on without its lease (n7) and a row whose first runs were not seen (n8) each leave the row unmarked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n1_a_head_not_proved_or_a_select_step_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n2_a_package_that_books_on_a_row_read_back_needs_its_own_proof",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n3_a_last_run_that_changed_nothing_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n4_another_catalog_in_force_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n5_a_capacity_that_moved_since_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n6_a_reading_that_never_expires_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n7_a_run_that_goes_on_without_its_lease_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n8_a_row_whose_first_runs_were_not_seen_is_not_marked",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
 # Workflow #522 BOOK-B4b-2 (0.12.193; the coordinator's rulings of 12-26 on B4b, question 6; contracts/resource-readings.md, "Bookings", What regenerated), the plan of a run's end on a key one rule regenerates: the whole periods since the row was last set, or since its reading on a row the run opens, are booked before each change and up to the run's end, the rest of each dropped; up to the capacity, nothing at or above it; before a spending, which stays in range; a frame stamped after the run's end counts to it; a gain past the capacity leaves what came back before the run began; an adjustment's row alike, and it is in the spendable value where an unread gain is not
 [[gate]]
 coverage = "Y"
@@ -3632,6 +3686,14 @@ tests = [
     "actingcommand-runtime-config::lib::gate_522_book_b4a::book_b4a_c1_the_switch_defaults_off_and_an_instance_overrides_it",
 ]
 incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/runtime-config.md, "The scheduling section"; actingd-config revision 77): scheduling.resource_book.spending defaults to false, for the section and for every instance; turned on alone, in the file or by an instruction, it is not in effect, and with scheduling.resource_book.enabled in effect for the instance it is; an instance's own value stands against the section's, and turning the first off turns both off
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_522_book_b4b4b::book_b4b4_c1_the_switch_defaults_off_and_does_nothing_alone",
+]
+incident = ["#522 BOOK-B4b-4b"]
 
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
