@@ -171,11 +171,11 @@ impl RealtimeAction {
     /// the longest the Runtime judges for this action under the format's bounds, in milliseconds,
     /// from its judging's start: none for a normal declaration; one judgement
     /// ([`REALTIME_JUDGEMENT_BOUND_MS`], 40 000) for a realtime declaration, an after-press, a
-    /// resume and a hand-over (its resume's); for a step its resume's look (`settle_within_ms` at its bound, 10 000), the
-    /// countdown (`resume_lead_ms` at its bound, 5 000), its `run_ms` and its pause's judgement
-    /// (40 000); for a press its resume's judgement (40 000), the countdown (5 000), the time its
-    /// input itself takes, its `run_ms` and its pause's judgement (40 000). The Runtime ends a
-    /// judgement that reaches it where it is (`realtime_limit` `total`).
+    /// resume and a hand-over (its resume's); for a step its resume's look (`settle_within_ms` at
+    /// its bound, 10 000), the countdown (`resume_lead_ms` at its bound, 5 000), its `run_ms` and
+    /// its pause's judgement (40 000); for a press its resume's judgement (40 000), the countdown
+    /// (5 000), the time its input itself takes, its `run_ms` and its pause's judgement (40 000).
+    /// The Runtime ends a judgement that reaches it where it is (`realtime_limit` `total`).
     pub const fn judging_bound_ms(&self) -> u64 {
         match self {
             Self::Declare {

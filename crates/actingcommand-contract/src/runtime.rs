@@ -4977,10 +4977,10 @@ pub enum RuntimeOperation {
     /// Declares the takeover of the application `instance_alias` realtime or normal, or asks what
     /// a realtime takeover does after a press, to resume, to step or, since revision 42, to press
     /// under a paused battle in one action, or, since revision 44, hands it over with its battle on
-    /// (`RealtimeControl`), under the hold whose pause reason is `hold_reason`: the application's own pause, that reason and a
-    /// deadline, or the request is refused before anything is read or written. `holder_id` is the
-    /// holder the request's own lease takes where an action judges and presses (Realtime S3). A
-    /// debugging operation; not on the UI list.
+    /// (`RealtimeControl`), under the hold whose pause reason is `hold_reason`: the application's own
+    /// pause, that reason and a deadline, or the request is refused before anything is read or
+    /// written. `holder_id` is the holder the request's own lease takes where an action judges and
+    /// presses (Realtime S3). A debugging operation; not on the UI list.
     RealtimeControl {
         instance_alias: String,
         holder_id: HolderId,
