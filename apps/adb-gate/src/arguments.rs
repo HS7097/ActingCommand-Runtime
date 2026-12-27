@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the gate's start names, each option with its value behind it:
+//!
+//! - `--port`: the port it stands on, 0 for one the system chooses;
+//! - `--server-port`: the port the real adb server listens on;
+//! - `--protected-adb` and `--protected-sha256`: the one adb that passes, its full path and the
+//!   SHA-256 its file is expected to have;
+//! - `--mode`: `enforce` (the default), `observe` or `off`;
+//! - `--allow <sha256>=<path>`, as often as needed: a program that speaks to the adb server itself
+//!   and passes too. An adb is none: only the protected one passes.
+
+use crate::judge::Mode;
+use crate::peer::{Digest, Known, NamedProgram, is_adb};
+use std::ffi::OsString;
+use std::fmt;
+use std::path::PathBuf;
+
+/// What the gate works with.
+#[derive(Debug)]
+pub(crate) struct Settings {
+    pub(crate) port: u16,
+    pub(crate) server_port: u16,
+    pub(crate) mode: Mode,
+    pub(crate) known: Known,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Problem {
+    Unknown,
+    Twice,
+    WithoutValue,
+    BadValue,
+    Missing,
+    ServerOnTheGatesPort,
+    AdbOnTheList,
+}
+
+/// Why the arguments are none of a start: the option and what is wrong with it.
+#[derive(Debug)]
+pub(crate) struct ArgumentError {
+    option: String,
+    problem: Problem,
+}
+
+impl fmt::Display for ArgumentError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let told = match self.problem {
+            Problem::Unknown => "is no option of the gate",
+            Problem::Twice => "is given twice",
+            Problem::WithoutValue => "has no value",
+            Problem::BadValue => "has a value it cannot have",
+            Problem::Missing => "is missing",
+            Problem::ServerOnTheGatesPort => "is the port the gate stands on",
+            Problem::AdbOnTheList => "names an adb; only the protected one passes",
+        };
+        write!(formatter, "{} {told}", self.option)
+    }
+}
+
+const OPTIONS: [&str; 6] = [
+    "--port",
+    "--server-port",
+    "--protected-adb",
+    "--protected-sha256",
+    "--mode",
+    "--allow",
+];
+
+pub(crate) fn read(
+    mut arguments: impl Iterator<Item = OsString>,
+) -> Result<Settings, ArgumentError> {
+    let (mut port, mut server_port, mut mode) = (None, None, None);
+    let (mut adb, mut digest, mut listed) = (None, None, Vec::new());
+    while let Some(option) = arguments.next() {
+        let option = option.to_string_lossy().into_owned();
+        let wrong = |problem| ArgumentError {
+            option: option.clone(),
+            problem,
+        };
+        if !OPTIONS.contains(&option.as_str()) {
+            return Err(wrong(Problem::Unknown));
+        }
+        let value = arguments
+            .next()
+            .ok_or_else(|| wrong(Problem::WithoutValue))?
+            .into_string()
+            .map_err(|_| wrong(Problem::BadValue))?;
+        match option.as_str() {
+            "--port" => take(&mut port, value.parse::<u16>().ok()),
+            "--server-port" => take(
+                &mut server_port,
+                value.parse::<u16>().ok().filter(|port| *port != 0),
+            ),
+            "--protected-adb" => take(&mut adb, full_path(&value)),
+            "--protected-sha256" => take(&mut digest, Digest::read(&value)),
+            "--mode" => take(&mut mode, Mode::named(&value)),
+            _ => listed_program(&value).map(|program| listed.push(program)),
+        }
+        .map_err(wrong)?;
+    }
+    let missing = |option: &str| ArgumentError {
+        option: option.to_owned(),
+        problem: Problem::Missing,
+    };
+    let port = port.ok_or_else(|| missing("--port"))?;
+    let server_port = server_port.ok_or_else(|| missing("--server-port"))?;
+    if port == server_port {
+        return Err(ArgumentError {
+            option: "--server-port".to_owned(),
+            problem: Problem::ServerOnTheGatesPort,
+        });
+    }
+    Ok(Settings {
+        port,
+        server_port,
+        mode: mode.unwrap_or(Mode::Enforce),
+        known: Known {
+            protected: NamedProgram {
+                path: adb.ok_or_else(|| missing("--protected-adb"))?,
+                digest: digest.ok_or_else(|| missing("--protected-sha256"))?,
+            },
+            listed,
+        },
+    })
+}
+
+/// Puts `value` in its empty place; `None` is a value the option cannot have.
+fn take<T>(place: &mut Option<T>, value: Option<T>) -> Result<(), Problem> {
+    if place.is_some() {
+        return Err(Problem::Twice);
+    }
+    *place = Some(value.ok_or(Problem::BadValue)?);
+    Ok(())
+}
+
+fn full_path(value: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(value)).filter(|path| path.is_absolute())
+}
+
+/// One program of the list, `<sha256>=<path>`.
+fn listed_program(value: &str) -> Result<NamedProgram, Problem> {
+    let (digest, path) = value.split_once('=').ok_or(Problem::BadValue)?;
+    let program = NamedProgram {
+        path: full_path(path).ok_or(Problem::BadValue)?,
+        digest: Digest::read(digest).ok_or(Problem::BadValue)?,
+    };
+    if is_adb(&program.path) {
+        return Err(Problem::AdbOnTheList);
+    }
+    Ok(program)
+}
