@@ -1626,16 +1626,7 @@ fn reverse_files(
     }
     // DEPLOY-READ (the coordinator's ruling of 12-20): the files of the previous build verified in
     // place, journalled for the operation's answer (`verified`).
-    let verified = match manifest::verify_build(&paths.root) {
-        Ok(build) if build.commit == to => build.listed_files(),
-        _ => {
-            return Err(super::adopt::verify_live(command, &paths)
-                .err()
-                .unwrap_or_else(|| {
-                    super::refusal(command, InstallRefusal::LiveBuildInvalid).path(&paths.root)
-                }));
-        }
-    };
+    let verified = super::adopt::verify_live_as(command, &paths, &to)?.listed_files();
     if let Some(mut rollback) = operation.journal().rollback.clone() {
         rollback.reversed_at_unix_ms = Some(operation.host().now_unix_ms());
         operation.record_rollback(rollback)?;

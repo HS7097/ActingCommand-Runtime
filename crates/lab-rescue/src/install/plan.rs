@@ -8,7 +8,7 @@
 //! it. Read-only. Workflow #429 RB-1: and whether the target names every subsystem the schedules
 //! a start of it would read require (`super::requires`), a failed edge row when it does not.
 
-use super::adopt::verify_live;
+use super::adopt::verify_live_without;
 use super::files::{self, join_relative};
 use super::host::{Blocked, Host, RunningImage};
 use super::journal;
@@ -32,6 +32,10 @@ pub(crate) const PLAN_SCHEMA: &str = "actingcommand.install-plan.v1";
 /// The configuration member that names the state root.
 pub(crate) const STATE_ROOT_MEMBER: &str = "state_root";
 const DEFAULTS_FILE: &str = "actingd.defaults.json";
+/// MCP-OPTIONAL (since 0.12.195): the plan document's member that lists the target's files the root
+/// does without (`tools/<file>`), by the choice its `state.json` records: they are no row of
+/// `files`, and one a hand put there is in `extra`. Absent when there is none.
+pub(crate) const NOT_PLACED: &str = "not_placed";
 /// The images that may be renamed aside while they run, by file name, in `tools\` and `runtime\`
 /// alike: Workflow #434 LAB-5G6 (the coordinator's ruling 5 on board #434), the Lab's MCP server
 /// `actinglab-mcp.exe`, which its client keeps running. `actinglab.exe` serves no MCP client and is
@@ -726,7 +730,8 @@ pub(crate) fn load(paths: &Paths, operation: InstallLocation) -> Result<Loaded, 
 
 /// The kept build `commit`, verified against its own manifests; the refusals are the command
 /// `operation`'s: `build_not_kept`, or `build_invalid` (with `count` and `files` when listed files
-/// differ).
+/// differ). MCP-OPTIONAL: without the files of the parts the root does without (`state`), which a
+/// build `adopt` kept lacks.
 pub(crate) fn kept_build(
     paths: &Paths,
     state: &InstallState,
@@ -744,7 +749,7 @@ pub(crate) fn kept_build(
             .commit_sha(commit.to_owned())
             .path(&base)
     };
-    match manifest::verify_build(&base) {
+    match manifest::verify_build_without(&base, &state.without) {
         Ok(build) if build.commit == commit => Ok(build),
         Ok(_) | Err(BuildProblem::Commits) => Err(invalid()),
         Err(BuildProblem::Manifest(_, cause)) => Err(match cause {
@@ -780,7 +785,7 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
         settings,
         state_root,
     } = load(paths, operation)?;
-    let live = verify_live(operation, paths)?;
+    let live = verify_live_without(operation, paths, &state.without)?;
     let target = kept_build(paths, &state, &inputs.commit, operation)?;
     let live_speaks = live.speaks().ok_or_else(|| {
         super::refusal(operation, InstallRefusal::LiveBuildInvalid).path(&paths.root)
@@ -810,7 +815,8 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
         ));
     }
     edges.push(known_keys_edge(&installer, &config));
-    // The file plan: every listed file of the target and both manifests, Tools first.
+    // The file plan: every listed file of the target and both manifests, Tools first; the files the
+    // root does without are taken out of the target already (`Build::leave_out`).
     let mut files_planned = Vec::new();
     let mut extra = Vec::new();
     for half in Half::TOOLS_FIRST {
@@ -1082,6 +1088,9 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
     });
     if !unnamed.is_empty() {
         document[requires::MEMBER] = json!(unnamed);
+    }
+    if !target.left_out.is_empty() {
+        document[NOT_PLACED] = json!(target.left_out);
     }
     let canonical = actingcommand_runtime_config::canonical_json(&document);
     let id = format!("plan-{}", &files::sha256_bytes(canonical.as_bytes())[..16]);

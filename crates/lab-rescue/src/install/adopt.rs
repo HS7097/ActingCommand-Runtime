@@ -5,10 +5,16 @@
 //! `tools\` are verified against their own manifests, exactly the listed files are kept as
 //! `install\builds\<live commit>`, and `state.json` records the live build, the pack register
 //! and the configuration's SHA-256.
+//!
+//! MCP-OPTIONAL (since 0.12.195; `contracts/install-cli.md`, "Without the MCP programs"): with
+//! `--mcp false` the live `tools\` is taken over without the two MCP programs: they are not looked
+//! at, there or not, not kept, and `state.json` records the choice (`without`). Every later check
+//! of the live tree ([`verify_live`]) goes by it. The choice stands for the live build it was recorded
+//! with: an adopt of that build with the other one is refused and changes nothing.
 
 use super::files::{self, join_relative};
 use super::journal::{self, Opening, Operation, PlannedStep, Previous, StepKind, StepState};
-use super::manifest::{self, BuildManifest, BuildProblem, Half};
+use super::manifest::{self, BuildManifest, BuildProblem, Half, OptionalPart};
 use super::state::{self, BuildOrigin, KeptBuild, LiveBuild, OperationKind, PackEntry, Paths};
 use super::{Answer, FlagLists, Flags, Host};
 use crate::codes::{InstallLocation, InstallRefusal};
@@ -33,14 +39,69 @@ fn live_build_modified(operation: InstallLocation, problems: &[manifest::FilePro
         .files(problems.iter().map(manifest::FileProblem::record))
 }
 
+/// MCP-OPTIONAL: the parts of a build the root does without, as its `state.json` records them; none
+/// without a state file. One that cannot be read refuses the command `operation` (`state_invalid`):
+/// it is never taken for a root that made no choice.
+pub(crate) fn parts_left_out(
+    operation: InstallLocation,
+    paths: &Paths,
+) -> Result<Vec<OptionalPart>, Outcome> {
+    state::load_state_or_default(paths)
+        .map(|state| state.without)
+        .map_err(|cause| journal::state_invalid(operation, paths.state(), Some(cause)))
+}
+
 /// The live build verified against its own manifests, for the command `operation`: the refusal
 /// `live_build_invalid` when a manifest cannot be read or the two name different commits,
-/// `live_build_modified` (`count`, `files`) when a listed file differs.
+/// `live_build_modified` (`count`, `files`) when a listed file differs. MCP-OPTIONAL: by the root's
+/// choice ([`parts_left_out`]).
 pub(crate) fn verify_live(
     operation: InstallLocation,
     paths: &Paths,
 ) -> Result<manifest::Build, Outcome> {
-    manifest::verify_build(&paths.root).map_err(|problem| match problem {
+    verify_live_without(operation, paths, &parts_left_out(operation, paths)?)
+}
+
+/// MCP-OPTIONAL: [`verify_live`] as the build `commit`, which an operation just put in place;
+/// another one there is `live_build_invalid` naming the root.
+pub(crate) fn verify_live_as(
+    operation: InstallLocation,
+    paths: &Paths,
+    commit: &str,
+) -> Result<manifest::Build, Outcome> {
+    verify_placed(operation, paths, commit, &parts_left_out(operation, paths)?)
+}
+
+/// MCP-OPTIONAL: [`verify_live_as`] by the choice `without`: the rescue module's `new`, whose
+/// `state.json` is written last, has it from its journal.
+pub(crate) fn verify_placed(
+    operation: InstallLocation,
+    paths: &Paths,
+    commit: &str,
+    without: &[OptionalPart],
+) -> Result<manifest::Build, Outcome> {
+    let live = verify_live_without(operation, paths, without)?;
+    if live.commit == commit {
+        Ok(live)
+    } else {
+        Err(super::refusal(operation, InstallRefusal::LiveBuildInvalid).path(&paths.root))
+    }
+}
+
+/// MCP-OPTIONAL: [`verify_live`] by the choice `without`, the one function every check of the live
+/// tree comes to.
+pub(crate) fn verify_live_without(
+    operation: InstallLocation,
+    paths: &Paths,
+    without: &[OptionalPart],
+) -> Result<manifest::Build, Outcome> {
+    manifest::verify_build_without(&paths.root, without)
+        .map_err(|problem| live_build_refused(operation, paths, problem))
+}
+
+/// The refusal of the command `operation` on a live tree that has `problem` ([`verify_live`]).
+fn live_build_refused(operation: InstallLocation, paths: &Paths, problem: BuildProblem) -> Outcome {
+    match problem {
         BuildProblem::Manifest(half, cause) => {
             let outcome = super::refusal(operation, InstallRefusal::LiveBuildInvalid)
                 .path(paths.root.join(half.dir()).join(manifest::MANIFEST_FILE));
@@ -53,7 +114,7 @@ pub(crate) fn verify_live(
             super::refusal(operation, InstallRefusal::LiveBuildInvalid).path(&paths.root)
         }
         BuildProblem::Files(problems) => live_build_modified(operation, &problems),
-    })
+    }
 }
 
 /// The configuration's SHA-256 (`sha256:<hex>`) and its document; both `None` without a
@@ -164,29 +225,63 @@ fn adopt_steps(commit: &str, ms: u64) -> Vec<PlannedStep> {
     ]
 }
 
+/// MCP-OPTIONAL: what an adopt was asked, as its journal keeps it: the parts the root does without
+/// (nothing when there is none), which `resume` goes on by, since `state.json` is written last.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdoptInputs {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    without: Vec<OptionalPart>,
+}
+
+/// MCP-OPTIONAL: the flag of `adopt` (and of `new`) that chooses the MCP programs.
+pub(crate) const MCP_FLAG: &str = "--mcp";
+
 /// The flags `install adopt` takes (Workflow #434 LAB-5B1c).
 pub(crate) static ADOPT_FLAGS: FlagLists = FlagLists {
-    with_value: &["--root"],
+    with_value: &["--root", MCP_FLAG],
     lists: &[],
     switches: &[],
 };
 
-/// `install adopt --root <root>`. Workflow #434 LAB-3: the rescue module's `adopt` runs it with its
-/// face, so its journal records the initiator.
+/// `install adopt --root <root> [--mcp true|false]`. Workflow #434 LAB-3: the rescue module's `adopt`
+/// runs it with its face, so its journal records the initiator. MCP-OPTIONAL: without `--mcp` the
+/// root's recorded choice stands, and a root with no state file made none: a missing file refuses.
+/// With the other choice than the one recorded for the very build that is live it is
+/// `actingctl_usage_invalid` (`--mcp`, `unusable`), nothing changed.
 pub(crate) fn adopt(words: &[&str], host: &dyn Host, face: super::Face) -> Result<Answer, Outcome> {
     let flags = Flags::parse_by(words, &ADOPT_FLAGS)?;
+    let asked = match flags.value(MCP_FLAG) {
+        None => None,
+        Some("true") => Some(OptionalPart::without_mcp(true)),
+        Some("false") => Some(OptionalPart::without_mcp(false)),
+        Some(_) => return Err(super::unusable(MCP_FLAG)),
+    };
     let paths = super::resolve_root(&flags)?;
     super::refuse_ab(InstallLocation::Adopt, &paths)?;
     if !paths.is_single_location() {
         return Err(refusal(InstallRefusal::NotSingleLocation).path(&paths.root));
     }
-    let live = verify_live(InstallLocation::Adopt, &paths)?;
-    read_config(&paths)?;
     let previous = state::load_state_or_default(&paths).map_err(|cause| {
         journal::state_invalid(InstallLocation::Adopt, paths.state(), Some(cause))
     })?;
+    let without = asked.unwrap_or_else(|| previous.without.clone());
+    // Taken over again with the other choice, the build recorded as live would lose the operation
+    // that installed it (`live.operation_id`, which a rollback goes by), and two programs in
+    // `tools\` would be left that no update replaces. Another build there is adopted as it is asked.
+    if without != previous.without
+        && let Some(recorded) = &previous.live
+    {
+        let placed = manifest::read_build(&paths.root)
+            .map_err(|problem| live_build_refused(InstallLocation::Adopt, &paths, problem))?;
+        if placed.commit == recorded.commit {
+            return Err(super::unusable(MCP_FLAG));
+        }
+    }
+    let live = verify_live_without(InstallLocation::Adopt, &paths, &without)?;
+    read_config(&paths)?;
     let build = paths.build(&live.commit);
-    let kept = manifest::verify_build(&build).is_ok_and(|kept| kept.commit == live.commit);
+    let kept = kept_as(&build, &live.commit, &without);
     if kept
         && previous.kept(&live.commit).is_some()
         && previous
@@ -208,11 +303,12 @@ pub(crate) fn adopt(words: &[&str], host: &dyn Host, face: super::Face) -> Resul
             .commit_sha(live.commit.clone())
             .path(&build));
     }
+    let inputs = AdoptInputs { without };
     let opening = Opening {
         kind: OperationKind::Adopt,
         initiator: face.initiator(),
         one_way: false,
-        inputs: Value::Object(serde_json::Map::new()),
+        inputs: serde_json::to_value(&inputs).map_err(|error| files::json_failure(&error))?,
         plan_id: None,
         plan: None,
         acknowledged: Vec::new(),
@@ -224,14 +320,23 @@ pub(crate) fn adopt(words: &[&str], host: &dyn Host, face: super::Face) -> Resul
     };
     let commit = live.commit.clone();
     let operation = Operation::open(host, &paths, opening, |ms| adopt_steps(&commit, ms))?;
-    run(operation, &live)
+    run(operation, &live, &inputs.without)
 }
 
-/// Continues an unfinished adopt: the live build is verified again first.
+/// Continues an unfinished adopt: the live build is verified again first, by the choice its journal
+/// holds.
 pub(crate) fn resume(operation: Operation<'_>) -> Result<Answer, Outcome> {
-    let live = verify_live(InstallLocation::Adopt, operation.paths())
+    let inputs: AdoptInputs = serde_json::from_value(operation.journal().inputs.clone())
+        .map_err(|error| operation.interrupted(files::json_failure(&error)))?;
+    let live = verify_live_without(InstallLocation::Adopt, operation.paths(), &inputs.without)
         .map_err(|cause| operation.interrupted(cause))?;
-    run(operation, &live)
+    run(operation, &live, &inputs.without)
+}
+
+/// Whether the build kept at `build` is `commit` and verifies, on a root that does without the parts
+/// `without`.
+fn kept_as(build: &Path, commit: &str, without: &[OptionalPart]) -> bool {
+    manifest::verify_build_without(build, without).is_ok_and(|kept| kept.commit == commit)
 }
 
 /// Copies exactly the listed files of `half` (and its manifest) from `from` to `to`.
@@ -247,14 +352,20 @@ fn copy_half(from: &Path, to: &Path, manifest: &BuildManifest) -> Result<(), Out
     Ok(())
 }
 
-fn run(mut operation: Operation<'_>, live: &manifest::Build) -> Result<Answer, Outcome> {
+/// The adopt's steps, for a root that does without the parts `without`: their files are in no step,
+/// so the build it keeps lacks them (its manifests, copied as they are, still list them).
+fn run(
+    mut operation: Operation<'_>,
+    live: &manifest::Build,
+    without: &[OptionalPart],
+) -> Result<Answer, Outcome> {
     let intent: AdoptIntent = operation
         .intent(1)
         .map_err(|cause| operation.interrupted(cause))?;
     let paths = operation.paths().clone();
     let part = paths.at(&intent.part);
     let build = paths.at(&intent.build);
-    let placed = || manifest::verify_build(&build).is_ok_and(|kept| kept.commit == live.commit);
+    let placed = || kept_as(&build, &live.commit, without);
     // 1. copy_build: the listed files into the part folder, verified there.
     if operation.journal().steps[0].state != StepState::Done {
         if !placed() {
@@ -269,7 +380,7 @@ fn run(mut operation: Operation<'_>, live: &manifest::Build) -> Result<Answer, O
                 )
                 .map_err(|cause| operation.interrupted(cause))?;
             }
-            if let Err(problem) = manifest::verify_build(&part) {
+            if let Err(problem) = manifest::verify_build_without(&part, without) {
                 // A live file changed while it was copied: the copy is abandoned and the adopt
                 // ends refused, as a changed live file refuses it.
                 let refused = match problem {
@@ -335,6 +446,7 @@ fn run(mut operation: Operation<'_>, live: &manifest::Build) -> Result<Answer, O
         });
         state.packs = packs;
         state.config_sha256 = config.map(|(sha256, _)| sha256);
+        state.without = without.to_vec();
         state::write_state(&paths, &state).map_err(|cause| operation.interrupted(cause))?;
         operation
             .done(3, None)

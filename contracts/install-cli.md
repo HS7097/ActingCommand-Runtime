@@ -225,7 +225,7 @@ that holds the other kind of release when a stage resumes ends it interrupted wi
 ## Adopt (INST-1)
 
 ```text
-actinglab adopt
+actinglab adopt [--mcp true|false]
 ```
 
 The first command on a root that scripts installed. It verifies `runtime\` and `tools\` against
@@ -237,7 +237,12 @@ repository and commit, `package_range: null`, since a placed root keeps no `inte
 the live configuration's SHA-256. A listed live file that differs from its manifest refuses
 `live_build_modified` (`count`, `files`). A second adopt of the same live build answers done
 with `installation_changed: false` (the member `unchanged: true`). Adopt is a journalled
-operation (`kind` `adopt`: `copy_build`, `place_build`, `record_state`).
+operation (`kind` `adopt`: `copy_build`, `place_build`, `record_state`). `--mcp false` (since
+0.12.195) takes the root over without the two MCP programs ("Without the MCP programs"); without
+`--mcp` a root not adopted yet that lacks them refuses `live_build_modified`, as before. An adopt of
+the build recorded as live with the other `--mcp` than the root has recorded refuses
+`actingctl_usage_invalid` (`argument` `--mcp`, `argument_problem` `unusable`) and changes nothing,
+whether the two programs are there or not; another build laid over the root is adopted as asked.
 
 ## Update and rollback (INST-1)
 
@@ -269,7 +274,8 @@ stopped, and until INST-3 it leaves the configuration alone.
   (`game`), a `note` link.
 - **File plan.** Per manifest file of the target, `new`, `replace` or `same` (by SHA-256);
   `BUILD-MANIFEST.json` too. Live files outside the target's manifests are listed as `extra` and
-  left in place.
+  left in place. The target's files the root does without are no row; the plan lists them as
+  `not_placed` ("Without the MCP programs").
 - **Defaults diff.** Each key whose default differs between the live and the target
   `runtime\actingd.defaults.json`, and each key added or removed, with the live configuration's
   source of the key: `file` when the configuration names it, else `default`. (Instruction values
@@ -963,7 +969,7 @@ install pack plan    --root <root> --zip <bundle.zip> --sums <SHA256SUMS> [--fac
 install pack place   --root <root> --zip … --sums … [--facts …] --plan <id> [--hot [--known-pause …]] [--accept-restart-needed] [--ack-guard <id>]...
 install pack remove  plan|apply --root <root> --game <game> [--plan <id>] [--hot]
 install pack restore --root <root> --operation <id>
-actinglab new <new_root> --build <kept build dir or verified release dir> [--new-state-root <dir>] [--mumu-root <dir>] [--lab-authoring true|false] [--watchdog]
+actinglab new <new_root> --build <kept build dir or verified release dir> [--new-state-root <dir>] [--mumu-root <dir>] [--lab-authoring true|false] [--mcp true|false] [--watchdog]
 ```
 
 These are the installer's commands as the model names them; the last line is the Lab's rescue
@@ -1558,8 +1564,8 @@ restore` ([lab-operations.json](lab-operations.json)).
 - **Fresh root** (INST-6; built by Workflow #453 S4, since 0.12.60; register, "Slice #453 S4"; the
   coordinator's rulings on board #453, not the owner's words). Only the Lab's rescue module serves
   it, as the row `new <new_root> --build <dir> [--new-state-root <dir>] [--mumu-root <dir>]
-  [--lab-authoring true|false] [--watchdog]`, so that the Lab's command line and its MCP server both
-  have it. The positional is `new_root` and
+  [--lab-authoring true|false] [--mcp true|false] [--watchdog]`, so that the Lab's command line and
+  its MCP server both have it. The positional is `new_root` and
   the state root's option is `--new-state-root` (parameter `new_state_root`), never `--state-root`:
   the module refuses a parameter named `root` or `state_root` on every row (the coordinator
   accepted the name after the review); the row declares every parameter. It is the one rescue
@@ -1653,6 +1659,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     shipped template has no `vision` section). It changes no start: a configuration without a
     `vision` section is never resolved against it, and with one, a missing root and an empty one
     are refused alike (`vision_root_unavailable`: the start lists `models\`, which neither holds).
+  - **`--mcp false`** (since 0.12.195): the two MCP programs have no `stage_file` and no `swap_file`
+    step, and `record_state` records it ("Without the MCP programs"). The kept build is whole.
   - **`--watchdog`**: after the operation ended and the writer lock is released, the rescue row
     `watchdog install` for the new root, last; it registers the task and starts nothing (a root
     that never started stays down, [runtime-watchdog.md](runtime-watchdog.md), row 3). Its report
@@ -1698,7 +1706,7 @@ with the rescue face. The rows that run the installer's commands:
 |---|---|
 | `install release verify` | `release verify <dir> [--facts <file>] [--expect-tag <tag>] [--expect-commit <hex>]` |
 | `install release stage` | `release stage <dir> [--facts <file>] [--expect-tag <tag>] [--expect-commit <hex>] [--local-build]` |
-| `install adopt` | `adopt` |
+| `install adopt` | `adopt [--mcp true\|false]` |
 | `install update plan --preview` | `deploy <tag\|commit> --plan` |
 | `install update apply --stop --hold --start` (with `release stage` of `--dir`) | `deploy <tag\|commit> [--dir <dir>] [--detach]`, the hold `lab-deploy-<ms>` |
 | `install rollback plan`, `install rollback apply` | `rollback [--to <tag\|commit>] [--plan] [--detach]` |
@@ -3388,6 +3396,9 @@ values appear only as the download check's evidence.
  "config_sha256": "sha256:<64 hex>" | null}
 ```
 
+A root that does without the MCP programs has one more member, `"without": ["mcp"]` ("Without the
+MCP programs", since 0.12.195); any other root has none.
+
 `live.operation_id` is the operation that installed the live build (`null` after `adopt`).
 Written to `state.json.part`, flushed and renamed; read back by the next command, which refuses
 any other schema (`state_invalid`).
@@ -3672,6 +3683,8 @@ form was:
     build, `path` the last place looked), with `tunables`: never a path that does not exist,
     never `actingctl.exe`. Another `--entry-protocol`, the first generation's 1 included, is refused
     `actingctl_usage_invalid` (`--entry-protocol`, `not_recognised`).
+    A root that does without the MCP programs refuses `mcp_not_installed` instead ("Without the MCP
+    programs", below), with the same members and `tunables`, once its live build verified.
   - **The sample.** `crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json` is one
     answer of `mcp plan`, for a made-up root `C:\ActingCommand` whose build carries the server in
     its Tools member and a current build of another commit. The row's test produces it from such
@@ -3694,6 +3707,37 @@ form was:
     client file and reads none. While the program is not placed in `g2\`, the answer still gives
     the snippet and carries the warning `install_caveat_noted` (`install_caveat`
     `mcp_entry_not_placed`, the program as `path`), a `note` of its outcome and its `warnings`.
+
+### Without the MCP programs
+
+Since 0.12.195 (the owner's decision that the installation wizard asks whether an agent will use
+MCP). `new` and `adopt` take `--mcp true|false`. With `false` the root does without two files of its
+Tools member, `actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe`; `actinglab.exe`, the command
+line, is always there. Without the option `new` places them, and `adopt` goes by what the root has
+recorded, a root not adopted yet having to hold them.
+
+- **The record** is `install\state.json`'s `without`, `["mcp"]`, written only by such a root; every
+  update, rollback, undo and stage keeps it. A `state.json` that cannot be read, this member's value
+  included, refuses (`state_invalid`); it is never taken for a root that made no choice. `op status`
+  answers the same member, absent when there is none. A build before 0.12.195 does not know the
+  member, so its installer refuses such a root (`state_invalid`): after a rollback to one, run a later
+  kept build's own `install\builds\<commit>\tools\actinglab.exe`, which acts on this root.
+- **A `state.json` that cannot be read** is set aside by hand and written anew by `adopt`, with
+  `--mcp false` on such a root (without it the missing files refuse `live_build_modified`). It then
+  lists the live build alone: no rollback until the next update.
+- **The checks.** Every check of the live tree (the plan of an update or a rollback, `verify_tree`,
+  an automatic rollback, `undo`, `up`, `mcp plan`) and of a kept build that is to be installed leaves
+  the two files out, there or not. An update or a rollback never puts them back: its plan lists them
+  as `not_placed` (`tools/<file>`, absent from any other plan). A copy a hand put into `tools\` is not
+  the installer's: it is listed in `extra` and neither replaced nor updated.
+- **`mcp plan`** refuses `mcp_not_installed`: the installation is whole and chose to do without.
+- **The kept builds.** `tools\` only is meant. A kept build that `new` or `release stage` made holds
+  the two files, and started by hand from `install\builds\<commit>\tools\` they work: this is a
+  choice, not a lock. The build that `adopt --mcp false` keeps is a copy of the live tree and holds
+  neither, though its manifests list them; updates, rollbacks and undos on that root take it as it
+  is, while `release stage` of that very commit refuses it (`build_invalid`). Whatever puts the
+  programs in later needs a whole build of the same commit as its source and, without one, has to
+  name the files that are missing.
 
 ## Outcome codes
 
@@ -3761,6 +3805,8 @@ the fragment registers, names the command.
   answers; `install_caveat` `mcp_entry_not_placed` (`path`). `mcp plan` and `mcp entries` answer
   with the existing locations `install_mcp_entry_plan` and `install_mcp_entry_list`; no code or key
   is new.
+- **Without the MCP programs** (since 0.12.195): `install_refusal` `mcp_not_installed` (`commit_sha`,
+  `path`), which only the rescue module's `mcp plan` answers; no code, location or key is new.
 - **Workflow #453 S5 and S6** (since 0.12.59; "The composition after a placement", "`place` while
   the Runtime is stopped"): with no Runtime answering, `install_pack_place` refuses with the
   existing `runtime_running` (`path`, `pid`), `owner_lock_held` (`path`) and

@@ -231,6 +231,17 @@ fn installer_lines() -> Vec<Pinned> {
             ],
         ),
         pin("adopt", json!({}), &["adopt", "--root", ROOT]),
+        // MCP-OPTIONAL: a boolean option, its value written either way.
+        pin(
+            "adopt",
+            json!({"mcp": false}),
+            &["adopt", "--root", ROOT, "--mcp", "false"],
+        ),
+        pin(
+            "adopt",
+            json!({"mcp": true}),
+            &["adopt", "--root", ROOT, "--mcp", "true"],
+        ),
     ]
 }
 
