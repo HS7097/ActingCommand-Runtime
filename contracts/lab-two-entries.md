@@ -1610,12 +1610,17 @@ expiry").
   connection). The answer is `{status, instance, action, run_ms, agent_press, resend, realtime,
   look}`: `agent_press` is the Runtime's own word of the press, `sent`, `not_sent` or `uncertain`
   (absent where it gave no answer), `resend` whether it may be sent again, `never`, `allowed` or
-  `look_first`, `realtime` its judgements and `ran_ms`, `look` as after any press. No battle on is no
-  failure: `status` `not_sent`, nothing pressed. One that fell short fails (exit 1) with the
-  receipt's code and those members but `status` in its details:
+  `look_first`, `realtime` its judgements and `ran_ms`, `look` as after any press. Only a press that
+  was sent, and after which the pause did not fall short, is a success (`status` `sent`). Every other
+  fails (exit 1), those members but `status` in its details, with the receipt's code where the
+  Runtime answered a shortfall. Where the Runtime answered none and the press was not sent all the
+  same, the screen was no running battle when its turn came: `lab_realtime_press_not_sent` with
+  `realtime_screen`, whose message says how to send it.
 
   | What fell short | code (`realtime_press`) | `agent_press` | `resend` |
   |---|---|---|---|
+  | a page outside the battle, from the start, or after the resume and still there at the end: send it without `resume_first` | `lab_realtime_press_not_sent`, `realtime_screen` `out_of_battle` | `not_sent` | `allowed` |
+  | the resume pressed, such a page, then the battle paused again: send it with `resume_first` | `lab_realtime_press_not_sent`, `realtime_screen` `paused_again` | `not_sent` | `allowed` |
   | the resume was not pressed | `realtime_not_pressed` (`resume`) | `not_sent` | `allowed` |
   | the resume was not confirmed; the pause is judged all the same | `realtime_unconfirmed` (`resume`) | `not_sent` | `allowed` |
   | the press was refused before it was sent, its refusal the `caused_by`; the battle is paused again | `realtime_not_pressed` (`agent`) | `not_sent` | `allowed` |

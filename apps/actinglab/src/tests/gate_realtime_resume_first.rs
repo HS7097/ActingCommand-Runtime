@@ -20,8 +20,11 @@
 // - d: `--run-ms` over 10000, negative or fractional, `--run-ms` without the switch, a dry run,
 //   `--record` and a timing of a look taken until still are refused before the Runtime is reached; 0
 //   and 10000 are taken; `text` takes neither flag.
-// - e: a completed press answers its members in their order, its look made from the paused frame; no
-//   battle on: nothing pressed, `not_sent`, which may be sent again, the look taken until still.
+// - e: a press that was sent answers its members in their order, its look made from the paused frame.
+//   One the Runtime completed without sending it fails, exit 1, `lab_realtime_press_not_sent`,
+//   `not_sent`, which may be sent again: `out_of_battle` where no battle was on, and where a page
+//   that came after the resume stayed, its message saying to press without the switch;
+//   `paused_again` where the battle showed after that page and was paused again, to press with it.
 // - f: each failure the Runtime's answer tells: the resume not pressed, the resume not confirmed, the
 //   press refused before it was sent (its cause beside it), the battle not paused again; its code,
 //   exit 1, what became of the press and whether it may be sent again, one request and no other.
@@ -469,18 +472,30 @@ fn resume_first_e_a_completed_press_answers_what_became_of_it() {
     let (temp, state, place) = state_root();
     let root = install_root(temp.path(), 42);
     let a = App::new(A);
+    let resumed_elsewhere = || RealtimeJudgement {
+        presses: 1,
+        ..of_the_resume(not_in_battle())
+    };
     let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let unsent = |resumed, pause| {
+            under_realtime(epoch, a).request(completed(press_answer(
+                resumed,
+                RealtimeAgentPress::NotSent,
+                pause,
+            )))
+        };
         vec![
             under_realtime(epoch, a).request(completed(press_answer(
                 resumed_once(),
                 RealtimeAgentPress::Sent,
                 Some(paused_once()),
             ))),
-            under_realtime(epoch, a).request(completed(press_answer(
-                of_the_resume(not_in_battle()),
-                RealtimeAgentPress::NotSent,
-                None,
-            ))),
+            // No battle from the start.
+            unsent(of_the_resume(not_in_battle()), None),
+            // The resume pressed, another page, then the battle, paused again.
+            unsent(resumed_elsewhere(), Some(paused_once())),
+            // The resume pressed, another page, which stays.
+            unsent(resumed_elsewhere(), Some(not_in_battle())),
         ]
     });
     let mut ports = Ports::new(temp.path().join("look"));
@@ -523,39 +538,93 @@ fn resume_first_e_a_completed_press_answers_what_became_of_it() {
     assert!(sent["look"]["path"].is_string(), "{sent}");
     assert_eq!(ports.framed, [32], "the paused frame");
 
-    // No battle on: nothing of the press was sent, which the answer says; it is no failure.
-    let unsent = press_resumed(
-        &place,
-        Some(root.as_path()),
-        &tap(),
-        Some(asked),
-        &mut ports,
-    )
-    .expect("no battle is no failure");
-    assert_eq!(members_of(&unsent), members, "{unsent}");
-    assert_eq!(unsent["status"], "not_sent", "{unsent}");
-    assert_eq!(unsent["agent_press"], "not_sent", "{unsent}");
-    assert_eq!(unsent["resend"], "allowed", "{unsent}");
+    // Completed and not sent: never a success, whatever the Runtime called the request.
+    for (screen, says, judged) in [
+        ("out_of_battle", "send it again without resume_first", None),
+        (
+            "paused_again",
+            "send it again with resume_first",
+            Some("paused"),
+        ),
+        (
+            "out_of_battle",
+            "send it again without resume_first",
+            Some("not_in_battle"),
+        ),
+    ] {
+        let error = press_resumed(
+            &place,
+            Some(root.as_path()),
+            &tap(),
+            Some(asked),
+            &mut ports,
+        )
+        .expect_err("a press that was not sent is no success");
+        assert_eq!(
+            error.code, "lab_realtime_press_not_sent",
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("the press was not sent") && error.message.contains(says),
+            "{}",
+            error.message
+        );
+        let details = error.details.clone().expect("its details");
+        assert_eq!(
+            members_of(&details),
+            [&members[1..], &["outcome"][..]].concat(),
+            "a success's members but status: {details}"
+        );
+        assert_eq!(details["agent_press"], "not_sent", "{details}");
+        assert_eq!(details["resend"], "allowed", "{details}");
+        assert_eq!(
+            details["outcome"]["values"],
+            json!({"alias": A, "realtime_screen": screen}),
+            "{details}"
+        );
+        assert_eq!(
+            details["realtime"]["resumed"]["verdict"], "not_in_battle",
+            "the Runtime's own judgement: {details}"
+        );
+        assert_eq!(
+            details["realtime"]["judgement"]["verdict"].as_str(),
+            judged,
+            "{details}"
+        );
+        assert!(details["look"].is_object(), "{details}");
+        let exit = own_line::exit(&CliResult::err("tap".to_owned(), error, true));
+        assert_eq!(exit.code, 1, "{screen}");
+        let line = exit.line.expect("the failure's line");
+        assert_eq!(
+            line["outcome"]["values"]["realtime_screen"], screen,
+            "{line}"
+        );
+        assert!(
+            line.get("status").is_none(),
+            "nothing says it was sent: {line}"
+        );
+    }
+    assert_eq!(ports.framed, [32, 32], "the battle's paused frames");
+    let settled = ports
+        .settled
+        .iter()
+        .map(|look| (look.after.after_ms, look.edge))
+        .collect::<Vec<_>>();
     assert_eq!(
-        members_of(&unsent["realtime"]),
-        ["resumed"],
-        "no pause judged: {unsent}"
+        settled,
+        [(0, 640), (0, 640)],
+        "out of battle: taken until still"
     );
-    assert_eq!(
-        unsent["realtime"]["resumed"]["verdict"], "not_in_battle",
-        "{unsent}"
-    );
-    assert_eq!(unsent["look"], json!({"settled": true}), "{unsent}");
-    let [settled] = ports.settled.as_slice() else {
-        panic!("one look taken until still: {:?}", ports.settled);
-    };
-    assert_eq!((settled.after.after_ms, settled.edge), (0, 640));
 
     let record = runtime.finish();
-    assert!(record.unscripted.is_empty(), "a connection beyond the two");
+    assert!(
+        record.unscripted.is_empty(),
+        "no after-press: nothing is left running"
+    );
     for connection in &record.connections {
         assert_eq!(operations(connection), wire(&[STATUS, FACTS, REALTIME]));
-        assert_eq!(realtime_asked(connection), [tap_asked()]);
+        assert_eq!(realtime_asked(connection), [tap_asked()], "sent once");
     }
 }
 
