@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #522, since 0.12.198 (the coordinator's rulings of 12-28 on the factor the marks'
+// places give; `contracts/display-adapter.md` section 15, "The factor the marks' places give"):
+// `CalibrationMatching::calibrate` on frames drawn here, through the real frame gate and
+// comparison. No device, no package and no clock but the comparison's own limit of 5 s.
+//
+// The base is 800x40, the frame 1350x60. A mark is a generated 24x24 picture of 3x3 cells, shown
+// 3/2 times as large with its first corner on a whole multiple of 3 device pixels, so that at 1500
+// (a 900x40 scale frame) the gate gives the template back exactly and the score peaks at 1.0: the
+// picture's size says 1500, whatever factor its place says. Each sweep is a calibration's three
+// steps over 1490 to 1510, falling back on 1000 to 8000. `far` lies 540 base pixels from the left
+// anchor and `near` 150 from the right one.
+//
+// - `refine_a_peak_a_little_off_is_mended_by_where_the_marks_lie` (1): `far`'s middle is drawn 807
+//   device pixels from the left edge, a factor of 1.4944, 0.37 % below the peak; `near` lies two
+//   scale-frame pixels low under every factor, so 1500 is no farther out of place than any other
+//   and its score places it. The marks give a factor within a thousandth of 1.4944, measured no
+//   farther out of place. A base point 740 from the left anchor lands within a scale-frame pixel
+//   of its place under that factor, and more than two off under 1500.
+// - `refine_a_misplaced_candidate_is_mended_and_no_time_left_ends_it` (2): laid out by 1.455, the
+//   best place of the sweep is 13 off, misplaced; the marks give about 1455, which no step had
+//   scored, a pixel off at most. The time up at that one measure more is the whole's error.
+// - `refine_a_factor_that_lies_farther_off_does_not_stand` (3): two marks laid out by 1.500 and one
+//   by 1.488: the sweep places the factor between them, 2 off; the least squares lean to the two,
+//   and the third is 3 off: refused, `calibration_misplaced`, and the placement as before.
+// - `refine_marks_near_their_anchors_give_none` (4): at offsets of 145 and 145 a pixel would move
+//   the factor by 0.0052: none is given, though the places say 1497 where 1496 was placed; at 155
+//   and 155 (0.0048) one is.
+// - `refine_a_factor_too_far_or_a_pure_scale_gives_none` (5): marks laid out by 1.350 around a peak
+//   at 1493, 0.140 from the candidate placed: none. On a 1200x60 frame, the base at 3/2, a mark
+//   drawn 4 pixels out of its place would give 1.490: none, since nothing there is moved by an
+//   anchor. In (4) and (5) the sweep and the placement are the plain sweep's.
+
+use crate::{
+    CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationMark, CalibrationMatching,
+    CalibrationMeasurement, CalibrationPlacement, CalibrationPlan, CalibrationPoint, LabBaseScene,
+    calibration_layout, lab_display_map_under, lab_scene_under, sweep_calibration,
+};
+use actingcommand_contract::{DisplayAnchor, StandardPackDisplayLayout, TemplateAllowance};
+use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
+use actingcommand_display_adapter::{Anchor, DisplayProblem, Point};
+use actingcommand_recognition::{MatchMetric, Scene, SearchClock};
+use serde_json::json;
+use std::convert::Infallible;
+
+const BASE: (u32, u32) = (800, 40);
+const FRAME: (u32, u32) = (1350, 60);
+/// A mark's side in the base; its cells are 8x8.
+const SIDE: u32 = 24;
+/// The gray of every pixel no mark covers.
+const BACKGROUND: u8 = 128;
+const PICTURES: [[&str; 3]; 3] = [
+    ["#.#", ".##", "#.."],
+    ["##.", "..#", ".#."],
+    [".#.", "#..", "#.#"],
+];
+
+/// A mark: which picture, its base place, its anchor, and the device pixel its first corner is
+/// drawn at.
+#[derive(Clone, Copy)]
+struct Mark {
+    picture: usize,
+    base: (u32, u32),
+    anchor: DisplayAnchor,
+    drawn: (u32, u32),
+}
+
+/// The middle 540 from the left edge.
+const fn far(x: u32, y: u32) -> Mark {
+    left(0, 540, (x, y))
+}
+
+/// The middle 150 from the right edge.
+const fn near(x: u32, y: u32) -> Mark {
+    right(1, 150, (x, y))
+}
+
+const fn left(picture: usize, offset: u32, drawn: (u32, u32)) -> Mark {
+    Mark {
+        picture,
+        base: (offset - SIDE / 2, 8),
+        anchor: DisplayAnchor::Left,
+        drawn,
+    }
+}
+
+const fn right(picture: usize, offset: u32, drawn: (u32, u32)) -> Mark {
+    Mark {
+        picture,
+        base: (BASE.0 - offset - SIDE / 2, 8),
+        anchor: DisplayAnchor::Right,
+        drawn,
+    }
+}
+
+/// The gray of the picture `picture` at (x, y) of its template.
+fn gray(picture: usize, x: u32, y: u32) -> u8 {
+    let row = PICTURES[picture][(y / 8) as usize].as_bytes();
+    if row[(x / 8) as usize] == b'#' {
+        255
+    } else {
+        0
+    }
+}
+
+fn template(picture: usize) -> Vec<u8> {
+    let pixels = (0..SIDE)
+        .flat_map(|y| (0..SIDE).map(move |x| gray(picture, x, y)))
+        .flat_map(|value| [value; 3])
+        .collect::<Vec<_>>();
+    Frame::from_pixels(
+        SIDE,
+        SIDE,
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("a picture")
+    .encode_png_fast()
+    .expect("its PNG")
+}
+
+/// The template's pixel the middle of the device pixel `at` lies in, for a mark drawn from `from`
+/// at 3/2.
+fn template_pixel(from: u32, at: u32) -> Option<u32> {
+    at.checked_sub(from)
+        .map(|off| (2 * off + 1) / 3)
+        .filter(|pixel| *pixel < SIDE)
+}
+
+fn drawn(size: (u32, u32), marks: &[Mark]) -> Scene {
+    let shown = |x: u32, y: u32| {
+        marks
+            .iter()
+            .find_map(|mark| {
+                let across = template_pixel(mark.drawn.0, x)?;
+                let down = template_pixel(mark.drawn.1, y)?;
+                Some(gray(mark.picture, across, down))
+            })
+            .unwrap_or(BACKGROUND)
+    };
+    let mut pixels = Vec::with_capacity((size.0 * size.1 * 3) as usize);
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            pixels.extend([shown(x, y); 3]);
+        }
+    }
+    Scene::from_rgb8(size.0, size.1, &pixels).expect("the frame")
+}
+
+/// An instance's rule on the screen; each candidate gives it its factor.
+fn rule() -> StandardPackDisplayLayout {
+    serde_json::from_value(json!({
+        "schema_version": "actingcommand.display-layout.v1",
+        "game": "neutral",
+        "scale": {"by": "height", "area": "screen"},
+        "anchor_area": "screen",
+        "correction": {"radius_px": 0}
+    }))
+    .expect("a display rule")
+}
+
+fn plan(range: (u32, u32)) -> CalibrationPlan {
+    CalibrationPlan::new(range, Some((1000, 8000)), CALIBRATION_STEPS_MILLI.to_vec())
+        .expect("a plan")
+        .follow_place()
+}
+
+/// What `take` makes of the comparison of `marks` and of the way the frame of `size` that shows
+/// them is brought under a factor.
+fn on_frame<T>(
+    size: (u32, u32),
+    marks: &[Mark],
+    take: impl FnOnce(&CalibrationMatching<'_>, &dyn Fn(u32) -> LabBaseScene) -> T,
+) -> T {
+    let (scene, rule, clock) = (drawn(size, marks), rule(), SearchClock::system());
+    let templates = marks
+        .iter()
+        .map(|mark| template(mark.picture))
+        .collect::<Vec<_>>();
+    let declared = marks
+        .iter()
+        .zip(&templates)
+        .map(|(mark, png)| CalibrationMark {
+            id: "mark",
+            template_png: png,
+            template: (SIDE, SIDE),
+            mask: None,
+            factors_milli: vec![1000],
+            threshold: 0.85,
+            base_place: (Some(i64::from(mark.base.0)), Some(i64::from(mark.base.1))),
+            anchor: Some(mark.anchor),
+        })
+        .collect::<Vec<_>>();
+    let matching = CalibrationMatching {
+        marks: &declared,
+        metric: MatchMetric::CorrelationCoefficientNormalized,
+        allowance: TemplateAllowance::NONE,
+        clock: &clock,
+    };
+    take(&matching, &|factor| {
+        lab_scene_under(BASE, &scene, Some(&calibration_layout(&rule, factor)), None)
+            .expect("the gate takes the frame")
+            .expect("its scale frame")
+    })
+}
+
+/// The calibration by `plan` of the frame of `size` that shows `marks`.
+fn measured(size: (u32, u32), plan: &CalibrationPlan, marks: &[Mark]) -> CalibrationMeasurement {
+    on_frame(size, marks, |matching, scale| {
+        matching
+            .calibrate(
+                plan,
+                |factor| -> Result<LabBaseScene, Infallible> { Ok(scale(factor)) },
+                |error| panic!("every candidate is searched: {error:?}"),
+            )
+            .unwrap_or_else(|never| match never {})
+    })
+}
+
+/// That `measured`, of the frame of `size` that shows `marks`, holds no refinement, and its sweep
+/// and placement are those of the plain sweep.
+#[track_caller]
+fn assert_as_without_places(
+    measured: &CalibrationMeasurement,
+    size: (u32, u32),
+    plan: &CalibrationPlan,
+    marks: &[Mark],
+) {
+    assert_eq!(measured.refinement, None);
+    let plain = on_frame(size, marks, |matching, scale| {
+        sweep_calibration(
+            plan,
+            |factor| -> Result<CalibrationPoint, Infallible> {
+                let frame = scale(factor);
+                Ok(matching
+                    .score(factor, &frame.map, &frame.scene)
+                    .expect("scored"))
+            },
+            || Ok(false),
+        )
+        .unwrap_or_else(|never| match never {})
+    });
+    assert_eq!(measured.sweep, plain);
+    assert_eq!(
+        measured.placement,
+        plain.placement(CALIBRATION_TOLERANCE_PX)
+    );
+}
+
+/// The device pixel the base point 740 from the left anchor lands at under `factor`.
+fn lands(factor: u32) -> i64 {
+    let map = lab_display_map_under(
+        BASE,
+        FRAME,
+        Some(&calibration_layout(&rule(), factor)),
+        None,
+    )
+    .expect("a map");
+    let at = map
+        .map_point(Point::new(740, 20), Some(Anchor::Left))
+        .expect("inside the scale frame");
+    map.device_point(at).x
+}
+
+#[test]
+fn refine_a_peak_a_little_off_is_mended_by_where_the_marks_lie() {
+    let measured = measured(FRAME, &plan((1490, 1510)), &[far(789, 12), near(1107, 15)]);
+    let refinement = measured.refinement.expect("the marks give a factor");
+    let (scored, refined) = (refinement.scored, refinement.refined);
+    assert_eq!(
+        (scored.factor_milli, scored.misplaced_px),
+        (1500, Some(2)),
+        "{measured:?}"
+    );
+    assert!(scored.score > 0.999, "{scored:?}");
+    assert_eq!(measured.placement, CalibrationPlacement::Placed(scored));
+
+    // 807 / 540 = 1.49444.
+    assert!(
+        (1494..=1495).contains(&refined.factor_milli),
+        "{refinement:?}"
+    );
+    assert_eq!(refinement.refused(), None, "{refinement:?}");
+    assert_eq!(refined.misplaced_px, Some(2), "{refinement:?}");
+
+    // The point's own place is 740 * 807 / 540 = 1105.89; in 540ths of a device pixel, a
+    // scale-frame pixel is at least 540 * 1.494 = 806 of them, and 810 under 1500.
+    let off = |factor: u32| (lands(factor) * 540 - 740 * 807).abs();
+    assert!(off(refined.factor_milli) <= 806, "{refinement:?}");
+    assert!(off(scored.factor_milli) > 2 * 810, "{refinement:?}");
+}
+
+#[test]
+fn refine_a_misplaced_candidate_is_mended_and_no_time_left_ends_it() {
+    // 786 / 540 = 1.4556 and (1350 - 1132) / 150 = 1.4533.
+    let (plan, marks) = (plan((1490, 1510)), [far(768, 12), near(1114, 12)]);
+    let measured = measured(FRAME, &plan, &marks);
+    let refinement = measured.refinement.expect("the marks give a factor");
+    assert_eq!(
+        measured.placement,
+        CalibrationPlacement::Misplaced(refinement.scored)
+    );
+    assert!(
+        refinement
+            .scored
+            .misplaced_px
+            .is_some_and(|off| off > 5 * CALIBRATION_TOLERANCE_PX),
+        "{refinement:?}"
+    );
+    assert!(
+        (1454..=1456).contains(&refinement.refined.factor_milli),
+        "{refinement:?}"
+    );
+    assert_eq!(refinement.refused(), None, "{refinement:?}");
+    assert!(
+        refinement.refined.misplaced_px.is_some_and(|off| off <= 1),
+        "{refinement:?}"
+    );
+
+    // Every candidate of the sweep is brought in time, and the one of the marks' factor is not.
+    let swept = measured.sweep.curve.len();
+    let mut brought = 0;
+    let ended = on_frame(FRAME, &marks, |matching, scale| {
+        matching.calibrate(
+            &plan,
+            |factor| {
+                if brought == swept {
+                    return Err("the time is up");
+                }
+                brought += 1;
+                Ok(scale(factor))
+            },
+            |error| panic!("every candidate is searched: {error:?}"),
+        )
+    });
+    assert_eq!(ended, Err("the time is up"));
+    assert_eq!(brought, swept);
+}
+
+#[test]
+fn refine_a_factor_that_lies_farther_off_does_not_stand() {
+    // (792 + 18) / 540 = (1350 - 540) / 540 = 1.5 and (726 + 18) / 500 = 1.488.
+    let marks = [
+        far(792, 12),
+        right(1, 540, (522, 12)),
+        left(2, 500, (726, 12)),
+    ];
+    let measured = measured(FRAME, &plan((1490, 1510)), &marks);
+    let refinement = measured.refinement.expect("the marks give a factor");
+    let (scored, refined) = (refinement.scored, refinement.refined);
+    assert_eq!(measured.placement, CalibrationPlacement::Placed(scored));
+    assert_eq!(scored.misplaced_px, Some(2), "{refinement:?}");
+    assert!(
+        refined.factor_milli > scored.factor_milli && refined.qualified,
+        "{refinement:?}"
+    );
+    assert_eq!(refined.misplaced_px, Some(3), "{refinement:?}");
+    assert_eq!(
+        refinement.refused(),
+        Some(DisplayProblem::CalibrationMisplaced)
+    );
+}
+
+#[test]
+fn refine_marks_near_their_anchors_give_none() {
+    let plan = plan((1490, 1510));
+    let marks = [left(0, 145, (199, 12)), right(1, 145, (1115, 12))];
+    let short = measured(FRAME, &plan, &marks);
+    assert!(
+        matches!(short.placement, CalibrationPlacement::Placed(_)),
+        "{short:?}"
+    );
+    assert_as_without_places(&short, FRAME, &plan, &marks);
+
+    let marks = [left(0, 155, (212, 12)), right(1, 155, (1102, 12))];
+    let enough = measured(FRAME, &plan, &marks);
+    assert!(enough.refinement.is_some(), "{enough:?}");
+}
+
+#[test]
+fn refine_a_factor_too_far_or_a_pure_scale_gives_none() {
+    // 729 / 540 = 1.35 and (1350 - 1147) / 150 = 1.3533.
+    let (wide, marks) = (plan((1490, 1510)), [far(711, 12), near(1129, 12)]);
+    let apart = measured(FRAME, &wide, &marks);
+    assert!(
+        matches!(apart.placement, CalibrationPlacement::Misplaced(_)),
+        "{apart:?}"
+    );
+    assert_as_without_places(&apart, FRAME, &wide, &marks);
+
+    // The base's own ratio at 3/2: one factor, and `far` at 524 where the base has it at 528.
+    let (pure, frame) = (plan((1500, 1500)), (1200, 60));
+    let marks = [far(786, 12), near(957, 12)];
+    let moved = measured(frame, &pure, &marks);
+    match moved.placement {
+        CalibrationPlacement::Misplaced(point) => {
+            assert_eq!((point.factor_milli, point.misplaced_px), (1500, Some(4)));
+        }
+        other => panic!("out of its place: {other:?}"),
+    }
+    assert_as_without_places(&moved, frame, &pure, &marks);
+}
