@@ -32,6 +32,10 @@ pub(super) struct FakeState {
     // is stamped at this manual Runtime clock's instant instead of the wall clock, so a reading a
     // run publishes and the Runtime clock it is judged at tell one time.
     capture_clock: std::sync::Mutex<Option<Arc<ManualRuntimeClock>>>,
+    // Since 0.12.194: the adb and the device the program of an external step would be handed, none
+    // when not set.
+    external_runner_device:
+        std::sync::Mutex<Option<actingcommand_execution_kernel::ExternalRunnerDevice>>,
     adb_recovery: std::sync::Mutex<Option<actingcommand_device::AdbTargetRecovery>>,
     input_selection: std::sync::Mutex<Option<actingcommand_device::InputSelectionContext>>,
     capture_selection: std::sync::Mutex<Option<actingcommand_device::CaptureSelectionContext>>,
@@ -2348,6 +2352,20 @@ impl ExecutionBackendProvider for FakeProvider {
             window: None,
             user,
         }])
+    }
+
+    // Since 0.12.194: as a test set them (`FakeState::external_runner_device`).
+    fn external_runner_device(
+        &self,
+        instance_alias: &str,
+    ) -> Option<actingcommand_execution_kernel::ExternalRunnerDevice> {
+        self.entries
+            .get(instance_alias)?
+            .state
+            .external_runner_device
+            .lock()
+            .expect("fake external runner device")
+            .clone()
     }
 
     // Workflow #437 MAPP-2a: the instance's assigned application, from memory.

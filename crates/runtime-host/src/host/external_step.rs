@@ -56,7 +56,8 @@
 //!   in use until then, with the fence itself (`HostShared::fence_unconfirmed_tree`), so no change
 //!   of the external runners gives that copy to another application (`runner_change.rs`).
 //! - **The arguments** ([`fill_argument`]): the configuration's fixed arguments first, then the
-//!   step's own, each placeholder filled: `{adb_path}` and `{device_address}` from the instance's
+//!   step's own, each placeholder filled: `{adb_path}` (since 0.12.194 the adb guard, never the
+//!   instance's own adb, `external_adb.rs`) and `{device_address}` from the instance's
 //!   binding, `{work_dir}` the runner's own folder under the state root's private area (External
 //!   runners R2: by its entry's identifier, so each copy of a program has its own),
 //!   `{var:<name>}` the run's value of a `choice` (its text) or an `integer` (in decimal) variable.
@@ -164,6 +165,10 @@ enum LendState {
 pub(super) struct ExternalSteps {
     /// `<state root>\private`.
     private_root: PathBuf,
+    /// Since 0.12.194: the install root whose Tools hold the adb guard (`external_adb.rs`).
+    install_root: Option<PathBuf>,
+    /// Since 0.12.194: where the machine's adb server is read (`external_adb.rs`).
+    adb_server: super::external_adb::AdbServerSource,
     lent: Mutex<BTreeMap<InstanceId, LendState>>,
     /// External runners R2, tests only: what the steps' programs are started among in place of this
     /// machine's processes.
@@ -182,13 +187,29 @@ pub(super) fn process_tree_of_test(given: &TestProcessTree) -> &dyn ProcessTreeS
 }
 
 impl ExternalSteps {
-    pub(super) fn new(private_root: PathBuf) -> Self {
+    pub(super) fn new(
+        private_root: PathBuf,
+        install_root: Option<PathBuf>,
+        adb_server: super::external_adb::AdbServerSource,
+    ) -> Self {
         Self {
             private_root,
+            install_root,
+            adb_server,
             lent: Mutex::new(BTreeMap::new()),
             #[cfg(test)]
             process_tree_for_test: Mutex::new(None),
         }
+    }
+
+    /// Since 0.12.194: where the machine's adb server is read.
+    pub(super) const fn adb_server(&self) -> &super::external_adb::AdbServerSource {
+        &self.adb_server
+    }
+
+    /// Since 0.12.194: the install root the Runtime runs from, if any.
+    pub(super) fn install_root(&self) -> Option<&Path> {
+        self.install_root.as_deref()
     }
 
     /// The working directory of the runner whose entry of `external_runners` is `registration` (C1:
@@ -533,6 +554,9 @@ pub(crate) struct LentStep<'a> {
     pub(crate) program: &'a Path,
     pub(crate) arguments: &'a [String],
     pub(crate) directory: &'a Path,
+    /// Since 0.12.194: the variables the adb guard reads (`external_adb.rs`), which the program
+    /// starts with besides the user's own environment.
+    pub(crate) environment: &'a [(String, String)],
     /// The step's limit: the least of the runner's `max_ms`, the step's own and the run's time
     /// left (less [`DEADLINE_MARGIN`]).
     pub(crate) limit: Duration,
@@ -839,6 +863,7 @@ pub(crate) fn run_lent_step<L: LendDevice, H>(
         program,
         arguments,
         directory,
+        environment,
         limit,
         handshake,
         server,
@@ -874,6 +899,7 @@ pub(crate) fn run_lent_step<L: LendDevice, H>(
             program,
             arguments,
             directory,
+            environment,
             time_limit: limit,
             stop: &stopped,
             output_limit: ERROR_OUTPUT_LIMIT,
@@ -1708,6 +1734,9 @@ pub(crate) fn run_proxy_step<S: ProxyService, H>(
             program,
             arguments,
             directory,
+            // Since 0.12.194: a proxy program reaches no device, so it is handed no adb, the
+            // guard neither.
+            environment: &[],
             time_limit: limit,
             stop: &stopped,
             output_limit: ERROR_OUTPUT_LIMIT,
@@ -1847,6 +1876,13 @@ pub(crate) enum StepDisposition {
     /// Workflow #501 P2: a gate of the run refused a proxy request: the run ends with that gate's
     /// own failure ([`LentRun::gate_failure`]).
     GateRefused,
+    /// Since 0.12.194 (`external_adb.rs`): the machine's adb server was not the same process once
+    /// the program's tree ended: the step fails with `external_adb_server_changed`, `replaced` the
+    /// process it was, `process_id` the one that listens in its place, if any.
+    AdbServerChanged {
+        replaced: u32,
+        process_id: Option<u32>,
+    },
 }
 
 /// The disposition of `run`: a tree not confirmed empty first, whatever else ended the program.
@@ -2318,6 +2354,17 @@ pub(super) fn run_failure(error: RuntimeHostError) -> RequestFailure {
     failure
 }
 
+/// Since 0.12.194 (`contracts/policy-suspension.md`, "A failure that pauses at its first
+/// occurrence"): as [`run_failure`], and the failure point's verdict that a scheduled run's task is
+/// held at it: no rerun before a person looked and lifted the pause (or its package changed).
+pub(super) fn holding_failure(error: RuntimeHostError) -> RequestFailure {
+    let mut failure = run_failure(error);
+    if let Some(evidence) = &mut failure.task_failure {
+        evidence.severe = true;
+    }
+    failure
+}
+
 /// The host's probe attachment: a `report.text` stream of the run, opened at its first line with
 /// its header line.
 pub(super) struct HostProbeWriter<'a> {
@@ -2442,9 +2489,20 @@ impl HostShared {
         outcome: Outcome,
         links: EventLinksDraft,
     ) -> Result<(), RequestFailure> {
+        self.record_external_step(EventSeverity::Warning, outcome, links)
+    }
+
+    /// Since 0.12.194: what [`Self::warn_external_step`] writes, of the severity `severity` (an
+    /// error for `external_adb_server_changed`).
+    pub(super) fn record_external_step(
+        &self,
+        severity: EventSeverity,
+        outcome: Outcome,
+        links: EventLinksDraft,
+    ) -> Result<(), RequestFailure> {
         let operation = HostLocation::RunExternalStep;
         self.append_event(
-            EventSeverity::Warning,
+            severity,
             EventSource::Runtime,
             OriginModule::Runtime,
             EventActor::Runtime,

@@ -26884,6 +26884,74 @@
       "common_causes": "The current greeting maps the frame level to the supported event level.",
       "handling": "Check external_runner and pack_operation_id and use the event trace. Do not expect frame evidence or repeat a device action to obtain it."
     },
+    "external_adb_command_refused": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "subcommand": "required",
+        "adb_refusal": "required",
+        "count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.194",
+      "description": "The program of an external step ran an adb command the Runtime's adb guard does not pass on, so the command never reached adb. One record for each subcommand and class of refusal, written once the program's processes ended; count is how often. The arguments are not kept. The refusal does not fail the step.",
+      "common_causes": "The program stops or restarts the adb server when it ends or loses its device (kill-server, start-server, reconnect), or it asks for something the guard does not allow: another device than the lent one, an install, a disconnect.",
+      "handling": "Nothing needs repair when the program did its work. When it failed because of the refusal, read adb_refusal: device_not_named and device_not_lent mean it did not use the device address the step gives it, or named a port forward it did not make; server_not_found means no adb server was there, so look for external_adb_server_changed of the same step; the others are commands an external program may not run here, so change the program's own settings. The guard cannot be turned off."
+    },
+    "external_adb_server_changed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "replaced_pid": "required",
+        "pid": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.194",
+      "description": "After an external step the machine's adb server was not the process it was before the step (replaced_pid): another one listens on its port (pid), or none does (no pid). Every device on this computer is reached through that one server, so every instance's adb connection was dropped. The step fails, whatever its program answered; the Runtime starts no server for it. A scheduled task is paused at this first failure and is not run again until a person lifts the pause or its package changes.",
+      "common_causes": "The external program stopped or restarted the server past the guard: with an adb of its own, often one of another version, or through the server's port. It may not be this step at all: an adb somebody else ran on this computer at that time, another external step that ran beside it, or a server that ended by itself looks the same, and the record cannot tell them apart.",
+      "handling": "Check that the other instances reach their devices again; the next adb command the Runtime runs starts a server when there is none. Find out who changed the server: compare replaced_pid and pid with what else ran on this computer then, and look for the same code on another instance at the same time. When it was not this step, lift the task's pause (task lift). When it was, change the external program first: it must use the adb it is handed and bring none of its own, since each run drops every connection. The program's own result is on the run's terminal record."
+    },
+    "external_adb_server_unknown": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "adb_port": "required",
+        "os_error": "optional",
+        "pack_operation_id": "optional",
+        "external_runner": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.194",
+      "description": "The Runtime cannot tell which process is this computer's adb server: nothing listens on its port (adb_port), or the system did not say (os_error). It is a line of the daemon's log alone, written once at the start of a Runtime whose configuration names an external runner, and again each time an external step is refused because of it or ends in it (pack_operation_id, external_runner). At the start nothing is refused: each step looks again.",
+      "common_causes": "No adb command ran on this computer yet, or none reached a server, as at a start with every emulator off. The adb server listens on another port than the Runtime's environment names (ANDROID_ADB_SERVER_PORT). The server ended a moment ago.",
+      "handling": "At a start with no device running nothing needs to be done. Otherwise check that an adb server runs and listens on adb_port, and that ANDROID_ADB_SERVER_PORT is the same for the Runtime and for what starts the server. A scheduled task whose step was refused is paused; once the server is there, lift the pause (task lift)."
+    },
     "realtime_hold_missing": {
       "category": "error",
       "ladder_class": "none",

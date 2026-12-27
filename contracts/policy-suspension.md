@@ -248,7 +248,9 @@ Only these failures can pause a task by repeating:
   these do, though it pauses at its first occurrence ("A failure that pauses at its first
   occurrence" below). Workflow #501 S3 (since 0.12.165): `external_run_exit_nonzero`, an
   external step whose process exited with another code than 0, accumulates as these do, its
-  identity naming the runner and the code; every other end of an external step is rerun only;
+  identity naming the runner and the code; every other end of an external step is rerun only, but
+  (since 0.12.194) one that failed by the machine's adb server or for want of the adb guard, which
+  pauses at its first occurrence ("An external step that failed by the adb server" below);
 - the `prepare` scope with a `contained_task_prerequisite_*` refusal: a reproducible
   configuration problem (a package the registry does not list, a package id that does not
   match, an incompatible package);
@@ -1258,6 +1260,27 @@ code and its values, `artifact_id` among them, `pause_cause` `unrecorded_screen`
 `suspended` rows and `failures_grouped` by the code), and in `ac_schedule` as a candidate row
 whose `why` is `policy_task_paused`. Since 0.12.163 it is also told once, in the daemon's log and
 a `runtime.failed` record of the instance, with the frame's `artifact_id` ("Telling a pause").
+
+**An external step that failed by the adb server** (since 0.12.194; [linear-steps.md](linear-steps.md),
+"External steps", "The adb guard"). A scheduled run whose external step ended with
+`external_adb_server_changed` (the machine's adb server was another process, or none, once the
+step's program ended), or with `external_run_spawn_failed` or `external_run_wait_failed` at the stage
+`adb_server` (which process the server is could not be told), pauses its pair at its first occurrence
+by the same verdict of the failure point (`failure_severe`), with or without a break-in: no rerun,
+`pause_cause` `severe_failure`, told as every pause is. Each run may drop every connection of the
+machine again, or meets the same server, and no rung of the ladder mends either:
+`external_adb_server_changed` has the ladder class `none`, so no trigger counts it. The other two
+codes keep their class `environment_fault`, which `stability_burst` counts once a run; the pause
+leaves a pair one such failure. The change of the server may be somebody else's doing (another tool,
+a server that ended by itself, another external step at the same time) and the record cannot tell:
+`replaced_pid` and `pid`, in the failure's values (`actingd suspended`, the daemon's log), are for a
+person to compare. It lifts as every pause does, by hand for a false alarm ("A lift by hand"). On a
+handset whose link the change took down the run keeps this code; it is not `device_link_lost`. A
+stop or a fence of the run stays its end and pauses nothing by this rule. A direct run pauses
+nothing. A scheduled run that no adb guard is ready for (`external_run_spawn_failed` at the stage
+`adb_guard`) pauses its pair the same way: the installed Tools are at fault, not the device. The
+failure with the guard's `state` is a line of the daemon's log too; a person installs the Tools
+again and lifts the pause.
 
 ## Why a pair is paused (Workflow #469 H2)
 

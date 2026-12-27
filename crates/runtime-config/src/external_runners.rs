@@ -126,6 +126,9 @@
 //! L1: and what no configuration is refused by, whether an argument names a folder beside the `home`
 //! ([`names_another_folder`]) or the one the program was moved from ([`names_folder_left`]).
 //!
+//! Since 0.12.194: [`adb_guard`] checks the adb guard the Runtime hands every external program in
+//! place of adb, the installation's own file, which no member of the section names.
+//!
 //! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
 //! of a run whose package has an external step, and again before each start of its program.
 
@@ -1264,6 +1267,43 @@ fn open_checked(file: &RunnerFile) -> Result<File, FileProblem> {
         Ok(handle)
     } else {
         Err(FileProblem::of(FileState::Sha256Mismatch))
+    }
+}
+
+/// Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"): the adb guard
+/// of the installation at `install_root`, checked now: the file at its one place
+/// (`actingcommand_contract::external_adb::adb_guard_path`) has the SHA-256 the Tools' own
+/// `BUILD-MANIFEST.json` lists for it. The guard's path when it passes, else its state: `missing`,
+/// `sha256_mismatch`, or `unreadable`, also for a manifest that does not read or does not list the
+/// guard, which leaves nothing to check it against. Nothing stays open. The guard belongs to the
+/// installation, not to the section: no member names it and none turns it off.
+pub fn adb_guard(install_root: &Path) -> Result<PathBuf, FileState> {
+    use actingcommand_contract::external_adb::{ADB_GUARD_FILE, adb_guard_path};
+    let path = adb_guard_path(install_root);
+    if !path.is_file() {
+        return Err(FileState::Missing);
+    }
+    let sha256 = std::fs::read(install_root.join("tools").join("BUILD-MANIFEST.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|manifest| {
+            manifest
+                .get("files")?
+                .as_array()?
+                .iter()
+                .find(|file| file.get(PATH).and_then(Value::as_str) == Some(ADB_GUARD_FILE))?
+                .get(SHA256)?
+                .as_str()
+                .map(str::to_ascii_lowercase)
+        })
+        .ok_or(FileState::Unreadable)?;
+    let guard = RunnerFile {
+        path,
+        sha256: Some(sha256),
+    };
+    match open_checked(&guard) {
+        Ok(_) => Ok(guard.path),
+        Err(problem) => Err(problem.state),
     }
 }
 

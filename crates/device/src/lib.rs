@@ -51,6 +51,9 @@ mod tests {
 
 pub mod adb;
 mod adb_bounds_diagnostic;
+// Since 0.12.194: which process the machine's adb server is, read by the host before and after an
+// external step.
+mod adb_server;
 mod backend_open;
 pub mod capture;
 pub mod codes;
@@ -82,6 +85,7 @@ mod vendor_stdio_facts;
 
 pub use adb::*;
 pub use adb_bounds_diagnostic::*;
+pub use adb_server::{AdbServerProcess, AdbServerSystem, SystemAdbServer, adb_server_port};
 pub use backend_open::*;
 pub use capture::*;
 pub use codes::{

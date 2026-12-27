@@ -7630,6 +7630,47 @@ tests = [
 ]
 incident = ["#501 P2"]
 
+# The adb guard (since 0.12.194; contracts/linear-steps.md, "External steps", "The adb guard"), the host's half, on a fake process tree that notes what it was asked to start, a fake read of the adb server and a guard of a few bytes in a temporary install root: the placeholder {adb_path} and an argument that is the instance's own adb are the guard; a lent step's process starts with the guard's four variables, a proxy step's with none; what the guard refused is one warning external_adb_command_refused for each command and class with its count, in the ledger and the daemon's log, and changes nothing of the step's end, and a step without a refusal over the same server records nothing; another process where the server was, a later one of the same id, or none is external_adb_server_changed and the step's failure, a stop keeping its own end; a read that fails names the stage adb_server; the guard passes only with the digest the Tools list
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_external_adb::every_adb_an_external_program_is_handed_is_the_guard",
+    "actingcommand-runtime-host::lib::tests::gate_external_adb::a_lent_program_starts_with_the_guards_variables_and_a_proxy_one_with_none",
+    "actingcommand-runtime-host::lib::tests::gate_external_adb::what_the_guard_refused_is_told_with_its_count_and_fails_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_external_adb::another_adb_server_after_the_step_fails_it",
+    "actingcommand-runtime-host::lib::tests::gate_external_adb::a_server_that_cannot_be_read_is_said",
+    "actingcommand-runtime-host::lib::tests::gate_external_adb::the_guard_is_ready_only_as_the_tools_list_it",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194; contracts/policy-suspension.md, "A failure that pauses at its first occurrence"), a run the policy dispatched on a fake device whose adb server's reads the test gives, no program started: a server that is another process once the external step ended fails the run with external_adb_server_changed, replaced_pid and pid the two processes; one that is not found right before the program would start fails it with external_run_spawn_failed at the stage adb_server, one external_adb_server_unknown in the daemon's log at the Runtime's start and one at the step; another file in the adb guard's place since the start fails it with that code at the stage adb_guard, its state sha256_mismatch, itself one line of the daemon's log. Each settles class severe and pauses its task at this first failure, no rerun scheduled, the pause told once in the daemon's log
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::a_run_that_fails_by_the_adb_server_holds_its_task_at_once",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194; contracts/policy-suspension.md, "An external step that failed by the adb server"), a direct run on a bound handset whose link is down, over an adb server whose reads the test gives: a server that is another process once the external step ended leaves the run its own external_adb_server_changed, not device_link_lost; over the same server a handset gone from the first step's tap on ends the run with device_link_lost, its state absent and the capture's failure its cause, and nothing is said of the server
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::a_changed_adb_server_is_told_on_a_handset_whose_link_is_down_and_a_lost_link_stays_one",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194), what the device crate reads and starts for it: the adb server is the owner of its port's listener in the system's table, told from a later process of its id by its creation time, on the port adb's own variable names or 5037, and on Windows the system names this test as the owner of a socket it listens on; a real program starts with the variables of its request, one of them in place of the user's of the same name, beside the user's others
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::adb_server::tests::the_server_is_the_owner_of_its_ports_listener",
+    "actingcommand-device::lib::adb_server::tests::a_process_is_told_from_a_later_one_of_its_id_by_its_creation_time",
+    "actingcommand-device::lib::adb_server::tests::the_port_is_adbs_variable_or_its_default",
+    "actingcommand-device::lib::adb_server::tests::the_system_names_the_owner_of_a_listener_of_this_test",
+    "actingcommand-device::lib::process_tree::tests::a_real_program_starts_with_the_requests_variables_and_the_users",
+]
+incident = ["external programs and adb, 12-27"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"

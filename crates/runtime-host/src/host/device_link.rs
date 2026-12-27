@@ -1025,12 +1025,16 @@ impl HostShared {
     /// would not open or operate, a capture that failed) is the link's, whether the device
     /// layer called it fatal or not: an adb command against a handset that left fails fatal.
     /// A failure whose resource close stayed unconfirmed keeps its own handling (Workflow #403).
+    /// Since 0.12.194 so does an external step during which the adb server changed
+    /// (`external_adb_server_changed`): that is what lost the link, not the other way round, and it
+    /// holds the run's task for a person, which a lost link does not.
     pub(super) fn device_link_lost(
         &self,
         instance_id: InstanceId,
         error: &RuntimeHostError,
     ) -> RuntimeHostResult<Option<RuntimeHostError>> {
         if error.lifecycle.resource_quiescence == Some(ResourceQuiescence::Unconfirmed)
+            || error.code() == HostCode::ExternalAdbServerChanged.as_str()
             || !matches!(
                 error.projection().code,
                 RuntimeErrorCode::BackendOperationFailed

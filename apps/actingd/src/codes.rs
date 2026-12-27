@@ -84,6 +84,12 @@ actingcommand_contract::outcome_codes! {
         /// refusal; a start goes on, and those handsets' captures answer `capture_ios_failed`
         /// `acib_missing`.
         DeviceAcibMissing => "device_acib_missing": warning / none,
+        /// Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"): the
+        /// configuration names external runners and the installation's adb guard is not there,
+        /// cannot be read or is not the one its Tools list (`program` the guard's place, `state`):
+        /// a check-config note and a start's warning, never a refusal; no external step runs until
+        /// it is back.
+        ExternalAdbGuardUnready => "external_adb_guard_unready": warning / none,
         /// Workflow #369 S6a: an instance names `start_emulator: true` but has no emulator the
         /// daemon can start: a fixture, or an instance not bound by discovery (`alias`).
         StartEmulatorRequiresDiscoveryBinding => "start_emulator_requires_discovery_binding": error / none,

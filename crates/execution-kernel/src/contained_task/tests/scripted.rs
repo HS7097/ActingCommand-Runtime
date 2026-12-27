@@ -225,6 +225,8 @@ pub(crate) struct ScriptedRuntime {
     external_requests: Vec<ExternalStepRequest>,
     // Workflow #501 P2 fix round 1.
     proxy_runners_on_a_handset: bool,
+    // Since 0.12.194: the state of the adb guard when it is not ready.
+    adb_guard_unready: Option<actingcommand_contract::outcome::FileState>,
 }
 
 // Workflow #463 U1, fix round 3: the operation error of a capture that `with_failing_capture_from`
@@ -289,6 +291,7 @@ impl ScriptedRuntime {
             external_answers: Vec::new(),
             external_requests: Vec::new(),
             proxy_runners_on_a_handset: false,
+            adb_guard_unready: None,
         }
     }
 
@@ -314,6 +317,18 @@ impl ScriptedRuntime {
     pub(crate) fn with_proxy_runners_on_a_handset(self) -> Self {
         Self {
             proxy_runners_on_a_handset: true,
+            ..self
+        }
+    }
+
+    // Since 0.12.194: the same device, whose adb guard is `state`: each runner its configuration
+    // names is answered `AdbGuardUnready`.
+    pub(crate) fn with_adb_guard_unready(
+        self,
+        state: actingcommand_contract::outcome::FileState,
+    ) -> Self {
+        Self {
+            adb_guard_unready: Some(state),
             ..self
         }
     }
@@ -672,6 +687,8 @@ impl ContainedTaskRuntime for ScriptedRuntime {
             ExternalRunnerSupport::Unknown
         } else if self.proxy_runners_on_a_handset {
             ExternalRunnerSupport::ProxyBackendUnsupported
+        } else if let Some(state) = self.adb_guard_unready {
+            ExternalRunnerSupport::AdbGuardUnready { state }
         } else {
             ExternalRunnerSupport::Configured
         })

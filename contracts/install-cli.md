@@ -3057,7 +3057,9 @@ caveat, no `mcp_clients_reconnect`. The premise, read from its own source: every
 ends by its own deadline (`--timeout-ms`, which every caller gives; the Runtime's are seconds, a
 gesture's at most its length and a margin), so the old image ends by itself. Only its name puts it
 on the list; every other image, `adb.exe` above all, is judged as before, and the plan document and
-its id do not change.
+its id do not change. Since 0.12.194 the adb guard `actingcommand-adb-guard.exe`
+([linear-steps.md](linear-steps.md), "The adb guard") is on the list too: an external program starts
+one per adb command, and the process tree of its step, which has a limit, holds each.
 
 ### The rollback gate
 

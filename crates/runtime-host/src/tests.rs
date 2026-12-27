@@ -1346,6 +1346,10 @@ mod gate_501_s4;
 // round 1: what comes while a capture waits taken at once, one request held; an answer not taken;
 // an application's action leaving no frame handed; a step that moved the device.
 mod gate_501_p2;
+// Since 0.12.194 (contracts/linear-steps.md, "External steps", "The adb guard"): every adb an
+// external program is handed is the guard, a `proxy` one none; what the guard refused is told and
+// counted; another adb server after the step fails it; no guard, no external step.
+mod gate_external_adb;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`
 // (FGBG-1: a `ui` connection is answered the kept read, reading nothing).

@@ -2014,6 +2014,11 @@ impl PreparedContainedTask {
                 ExternalRunnerSupport::ProxyBackendUnsupported => {
                     return Err(external.proxy_backend_unsupported(&operation.id).into());
                 }
+                // Since 0.12.194: no adb guard, no external step (`external_run_spawn_failed`,
+                // stage `adb_guard`).
+                ExternalRunnerSupport::AdbGuardUnready { state } => {
+                    return Err(external.adb_guard_unready(&operation.id, state).into());
+                }
             }
         }
         Ok(())

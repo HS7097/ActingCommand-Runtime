@@ -1454,6 +1454,14 @@ tests = [
 ]
 incident = ["TASK-LIFT"]
 
+# The adb guard (since 0.12.194; contracts/linear-steps.md, "External steps", "The adb guard"), what the host and the guard share: every refusal the guard can leave reads back from its line as itself, a line of anything else is none, and a subcommand adb does not have is kept as other, never by its text.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::external_adb::tests::a_refusal_reads_back_from_its_line_and_nothing_else_does",
+]
+incident = ["external programs and adb, 12-27"]
+
 # gate_color_evidence: the evidence of the two color judgements (`ledger` 19; the coordinator's rulings of 12-26, question 1; contracts/component-interfaces.md, the ledger row of revision 19; contracts/task-diagnostic-stream.md, the `target` row), shape and reader only, no writer: a target row without `color_share` and `color_compare` is byte for byte the literal a Runtime of revision 18 writes and reads back to itself (c1); a row with the share, with the comparison in luma and with the one per channel reads back typed and writes the same bytes (c2); in each a member too many, a member of the other measure and a missing one are refused, and an unknown measure (c3).
 [[gate]]
 coverage = "Y"

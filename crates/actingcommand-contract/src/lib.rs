@@ -21,6 +21,9 @@ pub mod codes;
 pub mod device_binding;
 pub mod emulator;
 pub mod event;
+// Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): what the host and the adb guard of
+// an external step share; not re-exported at the root.
+pub mod external_adb;
 // Workflow #501 P1: the line protocol between the Runtime and an external runner
 // (`contracts/external-proxy.md`, interface `external-proxy`); not re-exported at the root.
 pub mod external_proxy;
