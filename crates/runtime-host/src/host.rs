@@ -2465,6 +2465,8 @@ impl RuntimeHost {
         // Workflow #390 DISC-1: read the `startup_discovery` section while `config` is whole;
         // `HostShared` below moves some of its fields, and the provider startup uses this.
         let startup_discovery = startup_discovery_config(&config);
+        // Since 0.12.194: read while `config` is whole too.
+        let adb_server = config.adb_server();
         // Workflow #432 AGT-1b (design section 2): built with the shared state, before the start's
         // settlement writes records. AGT-T1: the real forwarder starts nothing when it is built.
         let agent_forward: Arc<dyn actingcommand_agent_forward::AgentForward> = Arc::new(
@@ -2585,7 +2587,7 @@ impl RuntimeHost {
             external_steps: external_step::ExternalSteps::new(
                 config.state_root.join("private"),
                 config.adb_guard_root.clone(),
-                config.adb_server(),
+                adb_server,
             ),
             instance_activities: instance_activity::InstanceActivities::default(),
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),

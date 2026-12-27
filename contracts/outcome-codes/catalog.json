@@ -16443,6 +16443,7 @@
     "actingd": "apps/actingd",
     "actinglab": "apps/actinglab",
     "actinglab-mcp": "apps/actinglab-mcp",
+    "adb-guard": "apps/adb-guard",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",

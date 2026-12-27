@@ -15,7 +15,7 @@ its fragment, retired ones included, sorted by code, with its category, ladder c
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
 within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1830
-locations are not in it, and 11 of the header's 40 owners have no fragment file and so no file here.
+locations are not in it, and 12 of the header's 41 owners have no fragment file and so no file here.
 
 ## Codes by status
 
