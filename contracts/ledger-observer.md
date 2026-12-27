@@ -1676,8 +1676,10 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     1 GiB in under three. Each attempt then ends in `ledger_whole_file_check_stopped`, and nothing
     says how long no check has ended. The scrub's own reads still find damage in the records; what
     only this check reads (the structure of the tables and indexes, the State store's tables) is
-    checked by `ledger-maintenance verify --full` on a stopped Runtime, and by nothing else, until
-    the check's schedule and limit are reworked.
+    checked by `ledger-maintenance verify --structure` on a stopped Runtime (since 0.12.195; it has
+    no time limit, [ledger-maintenance.md](ledger-maintenance.md)), and by nothing else, until the
+    check's schedule and limit are reworked. `verify --full` does not serve: on a ledger this large it
+    always fails at its deadline of 120 s (`maintenance_budget_exceeded`).
   - **The log is copied in the background.** The Runtime's writer has a thread and a read-write
     connection of its own for it (`wal_checkpoint.rs`). Before the writer's store opens, and so
     before the open's first commit, the commits on the shared connection, the ledger's and the State

@@ -422,6 +422,14 @@
       "status": "active",
       "since": "0.12.73",
       "description": "Clear inheritance on the current process's standard input handle, when present, before processing the output handles for child launches."
+    },
+    "process_console_interrupt_catch": {
+      "owner": "host-metrics",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "Take the first Ctrl+C or Ctrl+Break of the current process's console as a request to stop its long check, instead of the process's end."
     }
   }
 }

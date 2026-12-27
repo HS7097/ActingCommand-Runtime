@@ -26,7 +26,7 @@ const TAIL: u64 = 3;
 /// The instance facts a root holds; the first is older than the tail.
 const FACTS: u64 = 8;
 /// The owner journal in a state root (`contracts/owner-journal.md`).
-const OWNER_JOURNAL: &str = "owner.lock";
+pub(super) const OWNER_JOURNAL: &str = "owner.lock";
 
 fn fact(index: u64) -> FactRecord {
     FactRecord {
@@ -52,7 +52,7 @@ fn fact(index: u64) -> FactRecord {
 }
 
 /// A closed root that a Runtime started on and wrote `FACTS` instance facts to.
-fn closed_root() -> TempDir {
+pub(super) fn closed_root() -> TempDir {
     let root = TempDir::new().expect("tempdir");
     let host = RuntimeHost::start(
         config(&root),
@@ -110,7 +110,7 @@ fn verify(root: &TempDir, full: bool, frame_query: bool) -> Answer {
 }
 
 /// What a caller reads of a failure: its code, its operation and its category.
-fn shape(failure: &LedgerMaintenanceFailure) -> (String, Option<String>, String) {
+pub(super) fn shape(failure: &LedgerMaintenanceFailure) -> (String, Option<String>, String) {
     let outcome = failure.outcome();
     (
         outcome.code().as_str().to_owned(),
@@ -147,7 +147,7 @@ fn stored_sequences(root: &TempDir) -> (i64, i64) {
     (head, first_fact)
 }
 
-fn damage(root: &TempDir, sql: &str) {
+pub(super) fn damage(root: &TempDir, sql: &str) {
     let database = RuntimeDatabase::open_existing(root.path(), false).expect("state database");
     database
         .connection(DatabaseLocation::OpenExistingDatabase.location())
@@ -164,7 +164,7 @@ fn delete_row(stored: i64) -> String {
 }
 
 /// Every file under `root` with its bytes, but SQLite's own `-wal` and `-shm` sidecars.
-fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+pub(super) fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut directories = vec![root.to_path_buf()];
     while let Some(directory) = directories.pop() {

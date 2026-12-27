@@ -23,7 +23,7 @@ use tempfile::TempDir;
 const SALT: &str = "0123456789abcdef";
 
 /// A closed formal root: a Runtime without instances started on it and closed.
-fn closed_root(root: &Path) {
+pub(super) fn closed_root(root: &Path) {
     let provider = ExecutionBackendRegistry::from_assembly(ProviderAssembly {
         instances: Vec::new(),
         vision: None,
@@ -40,7 +40,7 @@ fn closed_root(root: &Path) {
 }
 
 /// The configuration file of `state_root`, with `extra`'s members, in `directory`.
-fn config_file(directory: &Path, state_root: &Path, extra: Value) -> std::path::PathBuf {
+pub(super) fn config_file(directory: &Path, state_root: &Path, extra: Value) -> std::path::PathBuf {
     let mut file = json!({
         "schema_version": "actingcommand.actingd.config.v1",
         "state_root": state_root,
@@ -62,7 +62,7 @@ fn config_file(directory: &Path, state_root: &Path, extra: Value) -> std::path::
 
 /// `actingd ledger-maintenance verify --config <path>` and `flags`: the report's status word, or
 /// the refusal.
-fn verify(path: &Path, flags: &[&str]) -> Result<(Outcome, Value), ActingdError> {
+pub(super) fn verify(path: &Path, flags: &[&str]) -> Result<(Outcome, Value), ActingdError> {
     let mut arguments = vec![
         OsString::from("ledger-maintenance"),
         OsString::from("verify"),

@@ -239,6 +239,15 @@ tests = [
 ]
 incident = ["#422 LN-VERIFY"]
 
+# `ledger-maintenance verify --structure`, actingd's side (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"): with --full or --frame-query it is maintenance_arguments_invalid before the root is touched and given twice maintenance_option_invalid; on a real closed root the report is status verified-structure and activated false alone, and once the file's header is overwritten state_database_corrupt, exit 1, with findings and findings_complete false (a1); a running check says how far it is at once and then at least thirty seconds after it last did, by the elapsed time it is given (a2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_ledger_structure::structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes_with_it",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_ledger_structure::structure_a2_a_running_check_says_how_far_it_is_at_once_and_then_every_thirty_seconds",
+]
+incident = ["12-27 stop"]
+
 # request-shutdown --wait waits for the exact owner epoch's close and its process's exit; another epoch's close never counts, and past its time it is shutdown_wait_timeout with the last state seen (Workflow #382 A-1 G11, injected poller and clock). Workflow #434 LAB-7: the wait is lab-ops' `shutdown_wait`, which the Lab's `shutdown --wait` runs; its three tests moved there from actingctl
 [[gate]]
 key = "18"

@@ -3036,7 +3036,7 @@
       "since": "0.12.193",
       "description": "The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read). It found nothing wrong up to there and says nothing about the rest. It is no error; the check starts anew at the end of the scrub's next pass.",
       "common_causes": "Many commits while the check ran: the log cannot be copied past the check's snapshot, so it grows until the check ends.",
-      "handling": "None. A Runtime that is always this busy never finishes the check; run ledger-maintenance verify --full while it is stopped to check the whole file."
+      "handling": "None. A Runtime that is always this busy never finishes the check; run ledger-maintenance verify --structure while it is stopped to check the whole file. It has no time limit; verify --full gives up after 120 seconds, too few for a large ledger."
     },
     "ledger_write_failed": {
       "category": "fatal",

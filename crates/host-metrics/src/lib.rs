@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 mod capacity;
 pub mod codes;
+// The first Ctrl+C of this process's console, taken as a request to stop (`ledger-maintenance verify
+// --structure`).
+pub mod console_interrupt;
 // RB-2: this process's own memory and I/O priority, set and read back at actingd's start.
 pub mod process_priority;
 // WD-MT (Workflow #421): this process's own stdout and stderr, made not inheritable at
