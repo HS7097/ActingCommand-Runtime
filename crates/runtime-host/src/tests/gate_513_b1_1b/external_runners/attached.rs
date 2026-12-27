@@ -507,8 +507,8 @@ fn r2_5_a_copy_whose_processes_may_still_run_stays_until_the_fence_is_lifted() {
 // (6) On the policy fixture's instance, with no runner registered, WAITS fails twice for want of the
 // kind ONE and waits a minute, and PAUSED once, which its own rule pauses. A copy of that kind attached
 // to another application releases nothing and names no task: WAITS waits on and nothing is dispatched.
-// A copy attached to the instance itself, under an identifier of its own, releases WAITS, its failures
-// in a row kept, and names PAUSED over the kind; the next evaluation dispatches WAITS.
+// A copy attached to the instance itself, under an identifier of its own, releases WAITS, none of its
+// failures counted any more, and names PAUSED over the kind; the next evaluation dispatches WAITS.
 #[test]
 fn r2_6_a_copy_attached_to_an_application_releases_that_applications_tasks_alone() {
     let root = TempDir::new().expect("tempdir");
@@ -552,7 +552,7 @@ fn r2_6_a_copy_attached_to_an_application_releases_that_applications_tasks_alone
             external_runner: ONE.to_owned(),
         }]
     );
-    assert_eq!(pair(host, WAITS), Some((2, 0, 0, false)), "released");
+    assert_eq!(pair(host, WAITS), Some((0, 0, 0, false)), "released");
     let free = evaluate_at(host, &clock, now + 2_000);
     assert_eq!(dispatched(&free), [WAITS], "{free:#?}");
     assert!(host.fatal_error().expect("runtime health").is_none());

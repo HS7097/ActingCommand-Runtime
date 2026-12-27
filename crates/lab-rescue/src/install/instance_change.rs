@@ -142,7 +142,7 @@ pub(crate) const CONFIG: &str = "config";
 const REFUSED: &str = "refused";
 pub(crate) const PUT_BACK: &str = "put_back";
 pub(crate) const VERIFIED: &str = "verified";
-const RESUMED: &str = "resumed";
+pub(crate) const RESUMED: &str = "resumed";
 /// Workflow #513 B1-H2: the intent member naming the binding file's swap, and the member of the
 /// checks' record that holds the handset's link as the fact snapshot showed it.
 const BINDINGS_SWAP: &str = "bindings_swap";

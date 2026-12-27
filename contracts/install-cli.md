@@ -2791,6 +2791,12 @@ The rescue face:
     in the finished change's answer and, for a removal undone, in the undo's `external_runner`; a
     person lifts one with `task lift`. They are asked of a Runtime whose manifest declares
     `runtime-client` 40; with an older one the change is made as before and nothing is said of them.
+    Since 0.12.195 `op resume` of such a change names them too, when a run of the apply was answered.
+    **`paused_tasks` `null`** there is not "none": the change took effect and its answer was lost, and
+    the Runtime, which refuses the apply of a file it uses, cannot be asked for them again. Read once
+    more then what each application waits for (`schedule`): a task of the runner's application held
+    `policy_task_paused` over `external_runner_unknown` or `external_runner_hash_mismatch` is one to
+    lift. An undo whose own apply got no answer names none of them either: read it there as well.
   - **It never restarts a Runtime.** What only a restart would take stops the row with nothing
     swapped, and `next` names `config replace` of the candidate, for a person to choose: a Runtime
     whose manifest declares less than `runtime-client` 38 is `interface_edge` (`edges`), not asked; a
@@ -2819,7 +2825,11 @@ The rescue face:
     under way. The answer's `external_runner` is `{runner, undone, applied, also_takes_effect?,
     paused_tasks?}`,
     `applied` whether a running Runtime took the file from before; the runners that took effect with
-    the change stay in effect and are named again.
+    the change stay in effect and are named again. An `undo` whose apply got no answer is run again:
+    since 0.12.195 `applied` is `true` when the Runtime used the change as that undo began and uses the
+    file from before now (up to 0.12.194 it said `false`), and `null` when it is not known: the Runtime
+    did not show the change then, so it may have taken it since and given it back or never have had it,
+    or none runs any more. The file and the Runtime are checked all the same.
   - **How long it can be undone.** As every undo, only the newest operation's, and `up` is one: a
     change made while no Runtime ran is undone before the `up` after it, or, when the watchdog or a
     start without the installer started the Runtime, as long as no other operation followed.
@@ -2838,9 +2848,13 @@ The rescue face:
     candidate (`--config`, `unusable`), and while which file that is cannot be told (the root's
     selection or configuration does not read) no file is one, that failure the cause; a root that has
     no configuration yet has none of its own. Another root's configuration the program knows only by
-    what is beside it: a file below the folder of an install root is refused `owner_lock_held` while
+    where it is: the `actingd.config.json` of an install root is refused `owner_lock_held` while
     the owner lock of the state root it names is held (`processes_unreadable` when that cannot be
-    read). The configuration of a root whose Runtime is stopped is not told from a candidate there:
+    read), `--plan` too. Since 0.12.195 that is the one file refused so, and any other file in that
+    folder, the program's own root's too, is a copy and a candidate while the Runtime runs, for a plan
+    and a change alike. Only where the root does not say which file its Runtime uses is every file
+    below it refused as before: a root without that file, and one with an install selection. The
+    configuration of a root whose Runtime is stopped is not told from a candidate there:
     use that root's own program without the option.
 - **`state-root claim [--new-identity]`** (Workflow #453 S12, since 0.12.60; register §1.368;
   [state-root-installation.md](state-root-installation.md), "Handing a state root over"; the

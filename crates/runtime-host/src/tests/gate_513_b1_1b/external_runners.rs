@@ -1405,6 +1405,18 @@ fn fail_runs(
     from: u64,
     runs: Vec<(&str, Outcome)>,
 ) -> u64 {
+    fail_runs_with(host, clock, from, runs, &|_| {})
+}
+
+/// [`fail_runs`], `meanwhile` called with each run's place, from 0, between its admission and its
+/// settlement.
+fn fail_runs_with(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    from: u64,
+    runs: Vec<(&str, Outcome)>,
+    meanwhile: &dyn Fn(usize),
+) -> u64 {
     let mut now = from;
     for (index, (task_id, outcome)) in runs.into_iter().enumerate() {
         now += 1_000;
@@ -1425,6 +1437,7 @@ fn fail_runs(
         else {
             panic!("{index}: {task_id} is granted");
         };
+        meanwhile(index);
         let identity = FailureIdentity {
             base: outcome.code().as_str().to_owned(),
             key: "0".repeat(12),
@@ -1493,9 +1506,12 @@ fn pair(host: &RuntimeHost, task_id: &str) -> Option<(u32, u32, u64, bool)> {
 // (8) With no runner registered, five tasks fail: PAUSED once over ONE and PAUSED_OTHERWISE once on a
 // page no package knows, each paused by its own rule; WAITS_FOR_TWO twice over TWO, WAITS_OTHERWISE
 // twice on such a page and WAITS twice over ONE, each then waiting a minute. Nothing is dispatched. ONE
-// is registered: WAITS alone is released, its failures in a row kept, and the next evaluation, a
+// is registered: WAITS alone is released, none of its failures counted any more (since 0.12.195), and
+// the next evaluation, a
 // second later and long before the minute's end, dispatches it; the two others wait on as they did,
-// and PAUSED stays paused, the one task the answer names. A restart of the applied file holds it
+// and PAUSED stays paused, the one task the answer names. ONE given another program by an apply that
+// does not ask for the tasks still paused: PAUSED is paused as before, and the answer names nothing.
+// A restart of the applied file holds it
 // paused as well.
 #[test]
 fn e4_8_a_runner_registered_releases_the_tasks_that_waited_for_it_and_names_those_a_rule_paused() {
@@ -1554,12 +1570,18 @@ fn e4_8_a_runner_registered_releases_the_tasks_that_waited_for_it_and_names_thos
             external_runner: ONE.to_owned(),
         }]
     );
-    assert_eq!(pair(host, WAITS), Some((2, 0, 0, false)), "released");
+    assert_eq!(pair(host, WAITS), Some((0, 0, 0, false)), "released");
     assert_eq!(
         [WAITS_FOR_TWO, WAITS_OTHERWISE].map(|task| pair(host, task)),
         others,
         "no other pair is touched"
     );
+
+    // An answer names no task unasked: a client of before knows no such member and takes none.
+    let registered = json!({ONE: copy(&programs, "one-again", POLICY_INSTANCE_ALIAS, "lent")});
+    bench.reader.answer(policy_file(id, &registered), &[ONE]);
+    let (unasked, _, _) = apply(host, CHANGED, None);
+    assert_changed(&unasked, &[ONE], false);
     let free = evaluate_at(host, &clock, now + 2_000);
     assert_eq!(dispatched(&free), [WAITS], "{free:#?}");
     for task in [WAITS_FOR_TWO, WAITS_OTHERWISE] {
@@ -1593,7 +1615,8 @@ fn e4_8_a_runner_registered_releases_the_tasks_that_waited_for_it_and_names_thos
 // (9) With ONE and TWO registered, WAITS fails twice over ONE and WAITS_FOR_TWO twice over TWO, a
 // file of each not the registered one, and each waits a minute. A label given to ONE, which no run
 // reads, releases nothing. ONE removed and TWO given another program in one file: the pair over TWO is
-// released and the one over ONE waits on, as a removal releases nothing. ONE registered again releases
+// released, none of its failures counted any more (since 0.12.195), and the one over ONE waits on, as a
+// removal releases nothing. ONE registered again releases
 // that one, and the other stays as it was left. No task is paused, so no answer names one. The next
 // evaluation dispatches WAITS, the first in rank, and so does the first one after a restart of the
 // applied file.
@@ -1625,7 +1648,7 @@ fn e4_9_a_removal_releases_nothing_and_a_replaced_runner_releases_the_task_that_
     );
     let over_one = Some((2, 0, now - 2_000 + FIRST_WAIT_MS, false));
     let over_two = Some((2, 0, now + FIRST_WAIT_MS, false));
-    let released = Some((2, 0, 0, false));
+    let released = Some((0, 0, 0, false));
     let steps: [(&str, Value, &[&str], _, _); 3] = [
         (
             "a label",
@@ -1667,6 +1690,59 @@ fn e4_9_a_removal_releases_nothing_and_a_replaced_runner_releases_the_task_that_
     let again = evaluate_at(&restarted.host, &clock, now + 6_000);
     assert_eq!(dispatched(&again), [WAITS], "{again:#?}");
     restarted.host.close().expect("close the restarted host");
+}
+
+// (12) Since 0.12.195: with no runner registered WAITS fails once, and ONE is registered while its
+// second run is under way, one that asked for its runner before. The run ended for want of ONE, which
+// its application has once it is settled: its pair stays as the first failure left it, with no wait,
+// and the next evaluation, a second later, dispatches the task. ONE attached to another application
+// is none of this one's, and a run that ended over a file of ONE does not say which entry it read: the
+// second failure of each sets its minute's wait and nothing is dispatched.
+#[test]
+fn e4_10_a_run_settled_once_the_runner_it_wanted_is_registered_sets_no_wait() {
+    for (case, outcome, alias, waits) in [
+        (
+            "registered since",
+            unregistered(ONE),
+            POLICY_INSTANCE_ALIAS,
+            false,
+        ),
+        ("another application's", unregistered(ONE), B, true),
+        ("a file of it", mismatched(ONE), POLICY_INSTANCE_ALIAS, true),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let programs = TempDir::new().expect("tempdir");
+        let id = instance_id();
+        let (bench, clock) = start_policy(&root, id, &json!({}), IN_USE, at(1, 7, 0));
+        let host = &bench.host;
+        host.activate_policy_catalog(&runner_tasks(&[(WAITS, false)]))
+            .expect("activate the catalog");
+        let section = json!({ONE: copy(&programs, "one", alias, "lent")});
+        bench.reader.answer(policy_file(id, &section), &[ONE]);
+        let now = fail_runs_with(
+            host,
+            &clock,
+            at(1, 7, 0),
+            vec![(WAITS, outcome.clone()), (WAITS, outcome)],
+            &|run| {
+                if run == 1 {
+                    let (applied, _, _) = apply(host, CHANGED, None);
+                    assert_changed(&applied, &[ONE], false);
+                }
+            },
+        );
+        let after = if waits {
+            (2, 0, now + FIRST_WAIT_MS, false)
+        } else {
+            (1, 0, 0, false)
+        };
+        assert_eq!(pair(host, WAITS), Some(after), "{case}");
+        let next = evaluate_at(host, &clock, now + 1_000);
+        let expected: &[&str] = if waits { &[] } else { &[WAITS] };
+        assert_eq!(dispatched(&next), expected, "{case}: {next:#?}");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
 }
 
 // External runners R2: what a runner's attachment to one application decides while the Runtime runs.
