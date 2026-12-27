@@ -21,9 +21,9 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4150 |
+| active | 4151 |
 | retired | 174 |
-| all | 4324 |
+| all | 4325 |
 
 ## Active codes by category
 
@@ -31,7 +31,7 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 |---|---:|
 | success | 127 |
 | info | 295 |
-| warning | 275 |
+| warning | 276 |
 | error | 3382 |
 | fatal | 71 |
 
@@ -39,12 +39,12 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4134 |
+| `common_causes` and `handling` both written | 4135 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 16 |
 | `settled` | 4068 |
-| `pending` | 82 |
-| all active codes | 4150 |
+| `pending` | 83 |
+| all active codes | 4151 |
 
 ## By owner
 
@@ -55,7 +55,7 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 44 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
-| [adb-gate-link](adb-gate-link.md) | 13 | 13 | 13 | 0 |
+| [adb-gate-link](adb-gate-link.md) | 14 | 14 | 14 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 78 | 78 |
 | [contract](contract.md) | 965 | 925 | 925 | 923 |
 | [device](device.md) | 40 | 40 | 40 | 40 |
@@ -80,4 +80,4 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4324 | 4150 | 4134 | 4068 |
+| all | 4325 | 4151 | 4135 | 4068 |
