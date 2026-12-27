@@ -1095,6 +1095,16 @@ impl RuntimeHost {
             .map_err(RuntimeHostError::artifact)
     }
 
+    /// Workflow #513: the performance monitor's lock, held until the returned guard drops, as a
+    /// sample whose disks do not answer holds it: a request answered meanwhile took no lock of
+    /// the monitor's and no sample.
+    pub(crate) fn hold_performance_monitor_for_test(
+        &self,
+    ) -> RuntimeHostResult<MutexGuard<'_, PerformanceMonitor>> {
+        let shared = self.shared_ref(HostLocation::AdmitCapacity)?;
+        lock(&shared.performance, HostLocation::AdmitCapacity)
+    }
+
     /// Workflow #513: how long the monitor's loop would sleep after the last tick
     /// (`next_sample_interval`).
     pub(crate) fn next_sample_interval_for_test(

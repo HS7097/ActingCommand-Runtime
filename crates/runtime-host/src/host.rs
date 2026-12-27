@@ -3300,7 +3300,7 @@ impl RuntimeHost {
                 // Workflow #513: the capacity thresholds in effect, an instruction value included,
                 // as soon as they are restored; the start's first capacity check
                 // (`preflight_capacity`) read the file's.
-                shared.refresh_capacity_thresholds()?;
+                shared.refresh_capacity_thresholds(None)?;
                 // Workflow #454 (register §1.348): `config.start`, what this start found, with the
                 // configuration facts: the installer reads it before a stop, so that the next
                 // start's designed seeding (LN-4) passes its check `no_seeding`.

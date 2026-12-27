@@ -30,8 +30,8 @@ use super::*;
 use crate::codes::{ConfigHostCode, ConfigHostLocation};
 use actingcommand_contract::{
     ApprovalTarget, CONFIG_CATALOG_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY,
-    CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_START_FACT_KEY, CatalogPayload, ConfigCatalog,
-    ConfigSelection, ConfigSettingChange, DeviceBackendSwitched, InstanceDeviceKind,
+    CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_START_FACT_KEY, CapacityThresholds, CatalogPayload,
+    ConfigCatalog, ConfigSelection, ConfigSettingChange, DeviceBackendSwitched, InstanceDeviceKind,
     InstanceStuckRecovery, config_parameters_fact_key,
 };
 use actingcommand_runtime_config::{
@@ -292,6 +292,7 @@ impl HostShared {
         &self,
         applied: EffectiveConfig,
     ) -> RuntimeHostResult<()> {
+        let thresholds_before = self.capacity_thresholds_in_effect()?;
         *lock(
             &self.runtime_config,
             ConfigHostLocation::RecordRuntimeConfig,
@@ -299,7 +300,7 @@ impl HostShared {
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
         self.refresh_stream_admit_chunk()?;
-        self.refresh_capacity_thresholds()
+        self.refresh_capacity_thresholds(thresholds_before)
     }
 
     /// Workflow #513 B1-4 (`instance_edit.rs`): [`Self::take_applied_config`] of one instance's entry
@@ -312,11 +313,12 @@ impl HostShared {
         &self,
         applied: EffectiveConfig,
     ) -> RuntimeHostResult<()> {
+        let thresholds_before = self.capacity_thresholds_in_effect()?;
         self.put_config_in_effect(applied)?;
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
         self.refresh_stream_admit_chunk()?;
-        self.refresh_capacity_thresholds()
+        self.refresh_capacity_thresholds(thresholds_before)
     }
 
     /// Workflow #454 (register §1.348): records `config.start`, what this start found: one row
@@ -630,6 +632,9 @@ impl HostShared {
             config, settings, ..
         } = applied;
         let config_version = config.version();
+        let thresholds_before = self
+            .capacity_thresholds_in_effect()
+            .map_err(RequestFailure::poison_without_terminal)?;
         self.put_config_in_effect(config)
             .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #387 D1c (§5.8): the next trigger, admission and renewal read the new values;
@@ -642,8 +647,9 @@ impl HostShared {
         // Workflow #407 PF-1: a stream opened from now on takes the chunk in effect.
         self.refresh_stream_admit_chunk()
             .map_err(RequestFailure::poison_without_terminal)?;
-        // Workflow #513: every capacity admission from here on is decided by the pair in effect.
-        self.refresh_capacity_thresholds()
+        // Workflow #513: every capacity admission from here on is decided by the pair in effect;
+        // a change that left the pair as it was waits for no sample of the monitor's.
+        self.refresh_capacity_thresholds(thresholds_before)
             .map_err(RequestFailure::poison_without_terminal)?;
         // The console's live view, S6 (since 0.12.190): an instruction that sets the list of the
         // managed streams is told which of its entries do nothing, as a start is.
@@ -1007,14 +1013,10 @@ impl HostShared {
         Ok(())
     }
 
-    /// Workflow #513: the `capacity_thresholds` pair in effect (settable), handed to the capacity
-    /// monitor at start, once the instruction values are restored, and with every change of the
-    /// configuration, before the request that changed it is answered. A pair other than the
-    /// monitor's is in force from its own sample, taken and recorded at once
-    /// (`PerformanceMonitor::take_capacity_thresholds`), so no admission after it is decided by the
-    /// pair before; the same pair samples nothing.
-    pub(super) fn refresh_capacity_thresholds(&self) -> RuntimeHostResult<()> {
-        let thresholds = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+    /// Workflow #513: the `capacity_thresholds` pair in effect (settable); `None` when the
+    /// configuration does not carry it (a host started without actingd's manifest).
+    fn capacity_thresholds_in_effect(&self) -> RuntimeHostResult<Option<CapacityThresholds>> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
             .capacity_thresholds()
             .map_err(|failure| {
                 RuntimeHostError::fatal(
@@ -1023,8 +1025,25 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 )
                 .with_outcome_values(|outcome| failure.with_values(outcome))
-            })?;
-        let Some(thresholds) = thresholds else {
+            })
+    }
+
+    /// Workflow #513: hands the capacity monitor the pair in effect at start, once the instruction
+    /// values are restored (`before` `None`), and with a change of the configuration that moved
+    /// it, before the request that made the change is answered (`before` the pair in effect until
+    /// then, read under the same hold of `config_override_gate`). The pair is in force from its
+    /// own sample, taken and recorded at once (`PerformanceMonitor::take_capacity_thresholds`), so
+    /// no admission after it is decided by the pair before. A change that left the pair as it was
+    /// does not take the monitor's lock, which a sample holds for as long as the disks take to
+    /// answer, and samples nothing.
+    pub(super) fn refresh_capacity_thresholds(
+        &self,
+        before: Option<CapacityThresholds>,
+    ) -> RuntimeHostResult<()> {
+        let Some(thresholds) = self
+            .capacity_thresholds_in_effect()?
+            .filter(|thresholds| before != Some(*thresholds))
+        else {
             return Ok(());
         };
         lock(&self.performance, HostLocation::AdmitCapacity)?.take_capacity_thresholds(

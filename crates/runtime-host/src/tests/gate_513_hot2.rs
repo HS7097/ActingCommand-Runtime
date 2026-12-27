@@ -7,8 +7,10 @@
 //! - The thresholds (`contracts/capacity-admission.md`, "Changing the thresholds"): once the request
 //!   is answered, a business admission, a lease and the Artifact store's bytes are decided by the
 //!   new pair, with no tick of the monitor's loop between them, whichever way it moved; a refused
-//!   change and an unchanged pair sample nothing. A start checks its capacity by the file's pair
-//!   first and by the restored one before it is ready; a file that changed the pair supersedes it.
+//!   change and an unchanged pair sample nothing. A change of any other key, or one that leaves the
+//!   pair as it was, is answered while the monitor's lock is held, as a sample of slow disks holds
+//!   it. A start checks its capacity by the file's pair first and by the restored one before it is
+//!   ready; a file that changed the pair supersedes it.
 //! - The sampling period (`contracts/performance-control.md`, "The sampling period"): the next tick
 //!   takes it for the sleep after it, its capacity sample stays fresh for two of it, and the
 //!   controller's window follows it from the tick after, so no sample is stale or fresh by a period
@@ -293,6 +295,48 @@ fn hot2_changed_thresholds_decide_every_admission_once_the_request_is_answered()
     // Cleared: the file's again.
     set(&mut client, &[(HARD_BYTES, None), (SOFT_BYTES, None)]);
     assert_eq!(decided(&host, &root), (SoftPressure, SoftPressure));
+    assert_eq!(thresholds(&host).last(), Some(&FILE));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    drop(client);
+    host.close().expect("close host");
+}
+
+#[test]
+fn hot2_a_change_that_leaves_the_thresholds_waits_for_no_sample_and_takes_none() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let host = start(&root, instance_id(), &clock, FILE);
+    sample_free(&host, FREE);
+    let mut client = TestClient::connect(&host);
+    let set_before = pair(5, 16);
+    set_pair(&mut client, set_before);
+    let before = recorded(&host).len();
+
+    // The monitor's lock is held throughout: a request that took it would not be answered.
+    let sampling = host
+        .hold_performance_monitor_for_test()
+        .expect("the monitor's lock");
+    set(&mut client, &[(DEDUP_LAB, Some(json!(true)))]);
+    set(&mut client, &[(SAMPLE_INTERVAL_MS, Some(json!(5_000)))]);
+    set(
+        &mut client,
+        &[(DEDUP_LAB, None), (SAMPLE_INTERVAL_MS, None)],
+    );
+    set_pair(&mut client, set_before);
+    drop(sampling);
+    assert_eq!(recorded(&host).len(), before);
+    assert_eq!(thresholds(&host).last(), Some(&set_before));
+
+    // A change that moves the pair beside another key takes its sample all the same.
+    set(
+        &mut client,
+        &[
+            (DEDUP_LAB, Some(json!(true))),
+            (HARD_BYTES, None),
+            (SOFT_BYTES, None),
+        ],
+    );
+    assert_eq!(recorded(&host).len(), before + 1);
     assert_eq!(thresholds(&host).last(), Some(&FILE));
     assert!(host.fatal_error().expect("runtime health").is_none());
     drop(client);

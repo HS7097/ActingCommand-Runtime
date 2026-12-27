@@ -27,7 +27,8 @@ judges it by the new pair and records it at once through the same `perf.summary`
 producer, whatever the summary-due rules say; every admission after it decides by that
 fact, so none is decided by the pair before, whichever way the pair moved, and the rules
 below are unchanged. A stream already open keeps the allowance its last decision gave it
-(at most one chunk, below). An unchanged pair samples nothing.
+(at most one chunk, below). A change that leaves the pair as it was, one of another key
+among them, samples nothing and does not wait for a sample under way.
 A start's first capacity check, its preflight, runs before any instruction value is
 restored, so it reads the pair of the configuration file, and so does what the start
 writes until the restore; the restored pair is taken as above before any instance is
