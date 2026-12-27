@@ -23978,7 +23978,7 @@
       "status": "active",
       "since": "0.12.105",
       "description": "The host stopped an emulator to relieve low commit headroom. This does not confirm how much memory was recovered.",
-      "common_causes": "A sustained shortage selected an eligible idle or entry-blocked instance, and available commit was still below the relief threshold when the host rechecked on the control claim.",
+      "common_causes": "A sustained shortage selected an eligible idle or entry-blocked instance, or with none of those left one whose idle action keeps its emulator on (relief_cause always_on), and available commit was still below the relief threshold when the host rechecked on the control claim.",
       "handling": "Check alias and relief_cause. Verify current commit and the scheduled wake before requesting any start; do not repeat the stop."
     },
     "emulator_relief_unavailable": {

@@ -3207,7 +3207,7 @@
     },
     "relief_cause": {
       "type": "vocab:relief_cause",
-      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, or it was idle between its tasks (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
+      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, it was idle between its tasks, or (since 0.12.195) its idle action keeps its emulator on and no other emulator was left to stop (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
     },
     "rounds_source": {
       "type": "vocab:rounds_source",
@@ -12782,7 +12782,7 @@
           "description": "A handset under return_home gave up this idle stretch because it could not rest when the rest was decided or on the rest's key: unbound, a device-link or device-state hold, a stored self-check not passed, a fence, or an Android screen not known to be awake. It still applies after the handset recovers, until work starts a new stretch. With operation run_idle_action the screen read dark or locked right before a device was to move to the member it is told to rest on; recorded once until the device is used again, however often the move is tried."
         },
         "failed_stop_hold": {
-          "description": "The backoff after a failed idle stop of the instance's emulator still runs, and it holds back a rest too. That stop was made under earlier settings that allowed stops, since the present idle action never stops an emulator; instance_idle_held_after_failed_stop carries the end of the hold."
+          "description": "The backoff after a failed idle stop of the instance's emulator still runs, and it holds back a rest too. That stop was made under earlier settings that allowed stops, or (since 0.12.195) by memory relief as its last resort, since the present idle action itself never stops an emulator; instance_idle_held_after_failed_stop carries the end of the hold."
         },
         "abandoned_on_key": {
           "description": "Unlike with every other word, this check did decide a rest. An earlier rest of the same idle stretch had been given up when its claim got the key, for example because a pause, a blackout or a queued request had come, the plan no longer left the gap, or the device's member in front had changed. The record does not say how the new rest ended."
@@ -12849,7 +12849,7 @@
       }
     },
     "relief_cause": {
-      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short, in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
+      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short, in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first, and last one whose idle action keeps its emulator on (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -12861,6 +12861,9 @@
         },
         "idle": {
           "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself."
+        },
+        "always_on": {
+          "description": "The last resort (since 0.12.195): the instance's idle action (none or return_home) keeps its emulator on, so no idle check ever stops it, but no emulator an idle action may stop was left to stop and commit was still short. The instance ran nothing, was blocked at its entry or idle; its next due task starts the emulator again, and its idle action stays as configured."
         }
       }
     },

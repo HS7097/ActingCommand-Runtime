@@ -178,8 +178,9 @@
 //! - **`return_home`** (Workflow #526 A1, `actingd-config` revision 57): `auto`'s rest alone, by
 //!   the same claim, run and records, from `idle.return_home_min_gap_ms` on however far the next
 //!   task is or with none. It closes and stops nothing, so an instance under it is no sleeper of
-//!   the policy (`idle_sleepers_for_policy`, as `none`), relief and the ladder rung never stop its
-//!   emulator, and a start that cannot read what the action left restores nothing closed for it.
+//!   the policy (`idle_sleepers_for_policy`, as `none`), the ladder rung never stops its emulator and
+//!   relief only as its last resort (0.12.195, `relief_pick`), and a start that cannot read what the
+//!   action left restores nothing closed for it.
 //!   Since 0.12.180 (the coordinator's ruling of 12-20; production: a device whose members all
 //!   name it
 //!   never rested, its plan's next wake always a regenerating pool's next step, closer than the
@@ -340,7 +341,9 @@ const BACK_IDLE_ACTION: &str = "rest_here_back";
 /// `host.contained_settlement` names it; review M-2 named the owner epoch); every further row is
 /// one instance, `instance_alias`, `action` (`close_app` or `stop_emulator`), when one is planned
 /// `wake_at_unix_ms`, and #405 O-2 `woken` (true) for an instance woken whose startup package has
-/// not run, its wake then the time it was woken. W2-B (0.12.26): after them, one row per instance
+/// not run, its wake then the time it was woken; relief's last resort (0.12.195): `always_on` (true)
+/// for one relief stopped though its idle action keeps its emulator on (`KeptIdle::always_on`).
+/// W2-B (0.12.26): after them, one row per instance
 /// whose startup package an emulator start queued behind a scheduling pause, `instance_alias` and
 /// `startup_package_queued` (true) alone. The idle planner's changes record it; a start restores
 /// the planner from it when the last start that completed its settlement wrote it, and records it
@@ -353,6 +356,7 @@ const KEPT_ALIAS: &str = "instance_alias";
 const KEPT_ACTION: &str = "action";
 const KEPT_WAKE: &str = "wake_at_unix_ms";
 const KEPT_WOKEN: &str = "woken";
+const KEPT_ALWAYS_ON: &str = "always_on";
 /// W2-B: the member of a `host.idle_state` row of a startup package queued behind a pause.
 const KEPT_STARTUP_QUEUED: &str = "startup_package_queued";
 
@@ -444,12 +448,14 @@ pub(super) struct IdleEndWatch {
 }
 
 /// #503 MEM-R (register §1.561): where an instance relief may stop stands in relief's order,
-/// smallest first: one blocked at its entry (`idle` false) before an idle one, the longest-blocked
-/// first, then the one whose next due time is farthest (`nearness`, `u64::MAX` less that time;
-/// `0` when none is planned, the farthest); by alias at last, so the choice is the same every
-/// time.
+/// smallest first: (relief's last resort, 0.12.195) every one its idle action may stop before one
+/// whose idle action keeps its emulator on (`always_on`); of either, one blocked at its entry (`idle`
+/// false) before an idle one, the longest-blocked first, then the one whose next due time is farthest
+/// (`nearness`, `u64::MAX` less that time; `0` when none is planned, the farthest); by alias at last,
+/// so the choice is the same every time.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct ReliefOrder {
+    always_on: bool,
     idle: bool,
     blocked_since_unix_ms: u64,
     nearness: u64,
@@ -469,8 +475,8 @@ struct ReliefCandidate {
 /// keeps: the closed instances by alias and (W2-B) the instances whose startup package waits
 /// queued behind a pause; none when the record is not of the shape this build writes (not the
 /// Runtime's own record list, no writer row first, a row without its alias, an action other than
-/// `close_app` or `stop_emulator`, a wake or a `woken` of another type, a woken row without its
-/// wake, a startup row with another member or not `true`).
+/// `close_app` or `stop_emulator`, a wake, a `woken` or an `always_on` of another type, a woken row
+/// without its wake, a startup row with another member or not `true`).
 fn kept_idle(record: &RuntimeFactRecord) -> Option<(u64, KeptState)> {
     if record.source != OriginModule::Runtime {
         return None;
@@ -518,12 +524,19 @@ fn kept_idle(record: &RuntimeFactRecord) -> Option<(u64, KeptState)> {
         if woken && wake_at_unix_ms.is_none() {
             return None;
         }
+        // Relief's last resort: none on every other row, and on a row an older build wrote.
+        let always_on = match row.get(KEPT_ALWAYS_ON) {
+            None => false,
+            Some(FactScalar::Boolean(always_on)) => *always_on,
+            Some(_) => return None,
+        };
         kept.insert(
             alias.clone(),
             KeptIdle {
                 action,
                 wake_at_unix_ms,
                 woken,
+                always_on,
             },
         );
     }
@@ -1485,6 +1498,9 @@ impl HostShared {
                 if kept.woken {
                     row.insert(KEPT_WOKEN.to_owned(), FactScalar::Boolean(true));
                 }
+                if kept.always_on {
+                    row.insert(KEPT_ALWAYS_ON.to_owned(), FactScalar::Boolean(true));
+                }
                 row
             }))
             .chain(state.startup_queued.iter().map(|alias| {
@@ -1619,7 +1635,11 @@ impl HostShared {
     /// startup package, which can only rest, and every member of its device; the plan's look ahead
     /// (#486 ASLEEP-3 and ASLEEP-4) names all of them too. Workflow #526 rest here: so is every member
     /// of a device told to rest on one of them, whatever its action: its move is decided by the same
-    /// plans. Read as a cycle starts, before the policy's lock; each lock is taken alone.
+    /// plans. Relief's last resort (0.12.195): so is each whose idle action is `none` and whose
+    /// emulator relief may stop all the same (`IdleView::emulator_wakeable`): nothing but relief reads
+    /// its plan, for its order and for the wake of its stop, and at a pool's next step alone the
+    /// stopped emulator would start again for no task. Read as a cycle starts, before the policy's
+    /// lock; each lock is taken alone.
     pub(super) fn idle_resters_for_policy(&self) -> RuntimeHostResult<BTreeSet<String>> {
         let instances = lock(&self.registered_instances, IdleLocation::Check)?
             .values()
@@ -1640,7 +1660,9 @@ impl HostShared {
             let rests = match config.action {
                 IdleAction::ReturnHome(_) => true,
                 IdleAction::Auto(_) => !self.has_startup_package(instance_id)?,
-                IdleAction::None | IdleAction::CloseApp | IdleAction::StopEmulator => false,
+                // Relief's last resort: it rests nothing, but relief may stop its emulator.
+                IdleAction::None => self.wakeable_view(instance_id)?.emulator_wakeable,
+                IdleAction::CloseApp | IdleAction::StopEmulator => false,
             };
             if rests || self.rest_here_in_effect(instance_id)?.is_some() {
                 resting.extend(self.device_members(instance_id));
@@ -3670,7 +3692,10 @@ impl HostShared {
     /// plans for, each whose emulator runs, whose idle action in effect may stop it and on which
     /// nothing runs or is held (`IdlePlanner::may_relieve`, on the view the idle check reads,
     /// `idle_view`) and no fence lies; first one blocked at its entry, the longest-blocked first,
-    /// then the one whose next wake is farthest (none counts as farthest). The one chosen takes
+    /// then the one whose next wake is farthest (none counts as farthest). Relief's last resort
+    /// (0.12.195, the owner's ruling of 12-27): with none of those left, by the same conditions and in
+    /// the same order one whose idle action in effect keeps its emulator on (`none`, `return_home`;
+    /// `IdlePlanner::may_relieve_always_on`), its stop told `always_on`. The one chosen takes
     /// the idle plan's stop: the planner acts on `stop_emulator` with its wake from the plan (its
     /// next due time less the wake lead) and the action's emulator-control claim is queued, as for
     /// an action the check decided, so the instance sleeps and its wake is an automatic start
@@ -3753,7 +3778,10 @@ impl HostShared {
             let hold = self.automatic_start_hold_as(&alias, IdleLocation::Check, false)?;
             let (plan, run_uncounted) = latest.get(&alias).copied().unwrap_or((None, false));
             let view = self.idle_view(instance_id, true, hold.is_some(), run_uncounted)?;
-            if !planner.may_relieve(&alias, &config, view, plan, now_unix_ms) {
+            // Relief's last resort: an instance is of one kind or the other by its idle action.
+            let always_on = !planner.may_relieve(&alias, &config, view, plan, now_unix_ms);
+            if always_on && !planner.may_relieve_always_on(&alias, &config, view, plan, now_unix_ms)
+            {
                 continue;
             }
             let Some(plan) = plan else {
@@ -3762,6 +3790,7 @@ impl HostShared {
             let (order, cause) = match blocked.get(&alias) {
                 Some(gate) => (
                     ReliefOrder {
+                        always_on,
                         idle: false,
                         blocked_since_unix_ms: gate.since_unix_ms,
                         nearness: 0,
@@ -3771,6 +3800,7 @@ impl HostShared {
                 ),
                 None => (
                     ReliefOrder {
+                        always_on,
                         idle: true,
                         blocked_since_unix_ms: 0,
                         // The farthest next due time first; none counts as farthest.
@@ -3779,6 +3809,11 @@ impl HostShared {
                     },
                     ReliefCause::Idle,
                 ),
+            };
+            let cause = if always_on {
+                ReliefCause::AlwaysOn
+            } else {
+                cause
             };
             if chosen.as_ref().is_none_or(|best| order < best.order) {
                 chosen = Some(ReliefCandidate {
@@ -3800,12 +3835,18 @@ impl HostShared {
         else {
             return Ok(ReliefPick::Unavailable);
         };
+        let always_on = order.always_on;
         let alias = order.alias;
         // The wake as after an action the check decided, from the plan's next due time (at once
         // when that is now or has passed).
         let next_due_unix_ms = plan.next_due_unix_ms();
         let wake_at_unix_ms = stop_wake_at(&config, next_due_unix_ms);
-        if !planner.relieve(&alias, wake_at_unix_ms) {
+        let taken = if always_on {
+            planner.relieve_always_on(&alias, wake_at_unix_ms)
+        } else {
+            planner.relieve(&alias, wake_at_unix_ms)
+        };
+        if !taken {
             return Ok(ReliefPick::Unavailable);
         }
         let pending = PendingIdleAction {

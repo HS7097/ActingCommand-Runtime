@@ -20,6 +20,10 @@
 //!   is back at the reserve: stopped below the line, started at or above the reserve. While the
 //!   stop is under way, and after it, the confirm time starts again, so a second emulator is
 //!   stopped only if the commit is still below the line for another confirm time.
+//! - **The last resort** (0.12.195, the owner's ruling of 12-27). With no such emulator left to stop,
+//!   one of an instance whose idle action keeps it always on (`none`, `return_home`;
+//!   `IdlePlanner::may_relieve_always_on`), on every same condition, by the same stop, told
+//!   `always_on`; its next due task starts it again as any other's does.
 //! - **Read again on the key** (fix round 1, ruling 4). Once the stop's claim holds the
 //!   instance's key, just before the stop, the commit is read once more with the same read: at or
 //!   above the line in effect, or when that read fails, the stop is abandoned as an idle action is
@@ -31,9 +35,9 @@
 //!   `runtime.failed` record (its severity the code's category) and the same report line, which
 //!   actingd writes as a daemon line, as the start gate's wait is told.
 //! - **Never.** A run, a dispatch, a recording, a lease, a person's or the Lab's hold, an emulator
-//!   the idle plan may not stop, the Runtime itself, any other program. An emulator a person
-//!   started by hand is not exempt (fix round 1, ruling 2): relief follows the idle plan's own
-//!   rule, and a person keeps one on by pausing its instance.
+//!   no wake could start again or whose idle action is `close_app`, the Runtime itself, any other
+//!   program. An emulator a person started by hand is not exempt (fix round 1, ruling 2), and a
+//!   person keeps one on by pausing its instance.
 //!
 //! Memory only, kept with the start gate's (`AutostartTurn`). A test build judges relief only when
 //! a test asks (`RuntimeHost::relieve_commit_for_test`), on the Runtime's manual clock.
@@ -63,8 +67,8 @@ pub(super) enum ReliefPick {
     /// Fix round 1 (ruling 5): no emulator of an instance the idle check plans for is on: nothing
     /// to stop and nothing told; the next sample asks again.
     NoneOn,
-    /// Emulators of such instances are on and none may be stopped: each runs or is held, or its
-    /// idle action may not stop it.
+    /// Emulators of such instances are on and none may be stopped: each runs or is held, or it is
+    /// one relief never stops (`HostShared::relief_pick`).
     Unavailable,
     /// The stop of this instance's emulator was asked for (or its claim failed to queue, which
     /// was recorded as the instance's failure).

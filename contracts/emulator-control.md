@@ -1900,6 +1900,14 @@ configuration does not carry it (a host started without actingd's manifest).
     longest-blocked first; then the one whose next due time is farthest (none counts as farthest).
     The gap to its next task, which keeps the idle check from stopping it, is what relief
     overrides.
+  - **the last resort** (since 0.12.195, the owner's ruling of 12-27). With none of those left to
+    stop, one whose idle action keeps its emulator always on (`none` or `return_home`), on every
+    other condition above and in the same order, provided its wake could bring it back (a startup
+    package and `start_emulator` on in effect). It is stopped and told in the same way, with
+    `relief_cause` `always_on`, and then sleeps as after any `stop_emulator`: its next due task
+    starts it again through the start gate, and until then its idle action, which never was the one
+    taken, does not wake it, across a restart too (`always_on` in `host.idle_state`). An instance
+    under `close_app` is still never taken.
   - **how.** By the idle action's own stop: the planner takes `stop_emulator` on the instance with
     its wake from the plan (its next due time less `idle.stop_emulator_wake_lead_ms`, at once when
     that has passed), and the action's emulator-control claim is queued; on its key the stop is
@@ -1936,7 +1944,7 @@ configuration does not carry it (a host started without actingd's manifest).
     report line, as the gate's wait is told): `emulator_stopped_commit_short` (warning; under the
     instance, after the stop's own records; `alias`, `commit_available_bytes` the reading taken on
     the stop's key, `commit_limit_bytes`, `commit_relief_bytes` the line then in effect,
-    `relief_cause` `entry_blocked` or `idle`) on each stop carried out;
+    `relief_cause` `entry_blocked`, `idle` or `always_on`) on each stop carried out;
     `emulator_relief_unavailable` (warning; under the system links; the read and the line) once
     per episode when the line was confirmed while emulators of the instances the idle check plans
     for are on and none of them could be stopped (relief goes on looking at every sample and stops
@@ -1949,11 +1957,12 @@ configuration does not carry it (a host started without actingd's manifest).
     nothing and opens no episode (the run of samples below the line starts again after it); the
     gate's `emulator_autostart_commit_unknown` says a failing read.
   - **never stopped:** a run in progress (relief never cuts one, however short the commit), a
-    dispatch admitted, a recording, a lease, a person's or the Lab's hold, an emulator the idle plan
-    may not stop, the Runtime itself, any other program. **An emulator started by hand is not
+    dispatch admitted, a recording, a lease, a person's or the Lab's hold, an emulator no wake could
+    start again or whose instance's idle action is `close_app`, the Runtime itself, any other
+    program. **An emulator started by hand is not
     exempt.** A person may stop or start an emulator by hand at any time, and a start by hand is
-    not held by the start gate; but relief stops any emulator that runs nothing and that the idle
-    plan may stop, whoever started it, since relief follows the idle plan's own rule, which also
+    not held by the start gate; but relief stops any emulator that runs nothing and that it may
+    stop, whoever started it, as the idle plan's own rule also
     stops an emulator a person started once nothing is due on it. To keep one on, a person pauses
     its instance (`PauseScheduling` with the instance's scope; the Lab's `pause <instance>`, which
     a recording's `record start` also takes) or pauses scheduling everywhere (the Lab's `pause`

@@ -125,9 +125,19 @@
 //! From `idle.return_home_min_gap_ms` on, however far the next work is or with none, the instance
 //! rests once per idle stretch by the rest above ([`IdleStep::Rest`]); no higher tier is ever
 //! taken, so it never closes, never stops, owes no wake and is never kept. A rest needs no way
-//! back, so nothing is missing for it ([`IdleView::missing`]); relief and the ladder rung may not
-//! stop its emulator ([`IdleView::may_stop_emulator`]); an instance idle after another action is
-//! woken at once when its action becomes `return_home` (a switched action).
+//! back, so nothing is missing for it ([`IdleView::missing`]); the ladder rung may not stop its
+//! emulator ([`IdleView::may_stop_emulator`]), and relief only as its last resort (below); an
+//! instance idle after another action is woken at once when its action becomes `return_home` (a
+//! switched action).
+//!
+//! Relief's last resort (0.12.195, the owner's ruling of 12-27; `contracts/emulator-control.md`,
+//! "Relief below the start gate"): `none` and `return_home` keep an instance's emulator always on,
+//! and no check here ever stops one. Relief may, when the host's commit is short and no emulator an
+//! idle action may stop is left to stop: on every condition it asks of those, and only where the
+//! instance can be brought back ([`IdlePlanner::may_relieve_always_on`]). The instance then sleeps as
+//! after any `stop_emulator`, and [`IdlePlanner::relieve_always_on`] marks that sleep, kept across a
+//! start: its action in effect never was the one taken, so while it still is one of the two it is no
+//! switch, and the instance's next due task wakes it, not the next check.
 //!
 //! Workflow #526 A2: a handset alone on its device has no emulator ([`IdleView::handset`]).
 //! `return_home` alone acts on it; every other action leaves it as it was (`close_app`, the
@@ -485,6 +495,21 @@ impl IdleView {
             IdleAction::None | IdleAction::CloseApp | IdleAction::ReturnHome(_) => false,
         }
     }
+
+    /// Relief's last resort (0.12.195, the owner's ruling of 12-27): whether the idle action `action`
+    /// in effect keeps the instance's emulator always on ([`keeps_always_on`]) while the instance
+    /// could be brought back after a stop of it, as after `stop_emulator`: relief may stop it once
+    /// no emulator [`Self::may_stop_emulator`] names is left to stop.
+    const fn may_stop_always_on(&self, action: IdleAction) -> bool {
+        keeps_always_on(action) && self.emulator_wakeable
+    }
+}
+
+/// Relief's last resort: whether the idle action `action` never closes the instance's application
+/// nor stops its emulator: `none` and `return_home`. `close_app` is none of them: it keeps the
+/// emulator on too, but relief leaves its instances as before.
+const fn keeps_always_on(action: IdleAction) -> bool {
+    matches!(action, IdleAction::None | IdleAction::ReturnHome(_))
 }
 
 /// IDLE-2: the tiers of `auto`, lowest first.
@@ -763,12 +788,15 @@ pub(crate) fn action_min_gap_ms(config: &IdleConfig, action: IdleAction) -> u64 
 /// IDLE-1P (#405): an instance the idle action closed, or is closing, as the Runtime keeps it
 /// across a start (`host.idle_state`): the action taken and the wake in effect (none: no task
 /// wakes, or the first plan after a start gives it). #405 O-2 (0.12.25): `woken`, the instance was
-/// woken and its startup package has not run yet; its wake is then the time it was woken.
+/// woken and its startup package has not run yet; its wake is then the time it was woken. Relief's
+/// last resort (0.12.195): `always_on`, relief stopped its emulator though the idle action in effect
+/// keeps it on ([`IdlePlanner::relieve_always_on`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeptIdle {
     pub(crate) action: IdleAction,
     pub(crate) wake_at_unix_ms: Option<u64>,
     pub(crate) woken: bool,
+    pub(crate) always_on: bool,
 }
 
 /// What the Runtime keeps across a start (`host.idle_state`): the instances the idle action
@@ -946,6 +974,10 @@ struct InstanceIdle {
     /// check found the emulator not running. Each way into a sleep sets it anew; a start that
     /// restores the instance does not know it.
     stopped_seen: bool,
+    /// Relief's last resort (0.12.195): its present sleep is a stop relief took though the idle
+    /// action in effect keeps its emulator on ([`IdlePlanner::relieve_always_on`]). Each way into a
+    /// sleep sets it anew; a start restores it with the sleep. Read only while it sleeps.
+    always_on_stop: bool,
     /// EMU-HANG H2: the instance's idle stops that failed in a row, while none is done since.
     failed_stops: Option<FailedStops>,
     /// Workflow #526 rest withheld: the watch of the present idle stretch, under an idle action
@@ -969,6 +1001,7 @@ impl InstanceIdle {
             unanswered: None,
             readings_apart: false,
             stopped_seen: false,
+            always_on_stop: false,
             failed_stops: None,
             rest_watch: RestWatch::new(),
             standby: StandbyWatch::new(),
@@ -1464,6 +1497,16 @@ impl UnansweredWake {
     fn withhold(&mut self, now_unix_ms: u64) {
         if self.warning == StopWarning::Unsaid {
             self.warning = StopWarning::Due;
+            self.hold_until_unix_ms = Some(now_unix_ms.saturating_add(self.hold_ms));
+        }
+    }
+
+    /// Relief's last resort (0.12.195): relief at `now_unix_ms` finds the stop of an emulator that is
+    /// always on withheld by this wake. No check of such an instance ever withholds an action
+    /// ([`Self::withhold`]), so the hold starts here, the first time, with no warning due; without
+    /// it a wake no scheduled run answers would keep relief from that emulator with no end.
+    fn start_hold(&mut self, now_unix_ms: u64) {
+        if self.hold_until_unix_ms.is_none() {
             self.hold_until_unix_ms = Some(now_unix_ms.saturating_add(self.hold_ms));
         }
     }
@@ -2384,12 +2427,60 @@ impl IdlePlanner {
             && settled(entry, view, plan, now_unix_ms).is_ok_and(|free| !free.stop_withheld)
     }
 
+    /// Relief's last resort (0.12.195, the owner's ruling of 12-27; `contracts/emulator-control.md`,
+    /// "Relief below the start gate"): whether relief, with no emulator [`Self::may_relieve`] allows
+    /// left to stop, may stop the one of `alias`, whose idle action in effect keeps it always on
+    /// ([`IdleView::may_stop_always_on`]). Every other condition is that function's, asked of the
+    /// same `view` and `plan`. An unanswered wake withholds this stop too, for its hold, which begins
+    /// at the first look that meets it ([`UnansweredWake::start_hold`]).
+    pub(crate) fn may_relieve_always_on(
+        &mut self,
+        alias: &str,
+        config: &IdleConfig,
+        view: IdleView,
+        plan: Option<IdlePlan>,
+        now_unix_ms: u64,
+    ) -> bool {
+        if !view.may_stop_always_on(config.action) || view.start_held {
+            return false;
+        }
+        let entry = self
+            .instances
+            .entry(alias.to_owned())
+            .or_insert_with(|| InstanceIdle::new(Phase::Active, false));
+        if entry.stop_failure_holds(config, now_unix_ms) {
+            return false;
+        }
+        let Ok(free) = settled(entry, view, plan, now_unix_ms) else {
+            return false;
+        };
+        if free.stop_withheld
+            && let Some(wake) = entry.unanswered.as_mut()
+        {
+            wake.start_hold(now_unix_ms);
+        }
+        !free.stop_withheld
+    }
+
     /// #503 MEM-R: relief takes the idle plan's stop on `alias`, which [`Self::may_relieve`]
     /// allowed: the instance is acting on `stop_emulator`, its wake `wake_at_unix_ms`, as after
     /// an action the check decided; the host reports the end as for one ([`Self::finished`],
     /// [`Self::abandoned`]). Whether it was taken (an instance acting, resting or idle already is
     /// not).
     pub(crate) fn relieve(&mut self, alias: &str, wake_at_unix_ms: Option<u64>) -> bool {
+        self.take_stop(alias, wake_at_unix_ms, false)
+    }
+
+    /// Relief's last resort (0.12.195): [`Self::relieve`] of an instance
+    /// [`Self::may_relieve_always_on`] allowed. Its sleep is marked: the idle action in effect, which
+    /// never was the one taken, is no switch while it still keeps the emulator on (`wake`), so the
+    /// instance sleeps until a wake of its own is due.
+    pub(crate) fn relieve_always_on(&mut self, alias: &str, wake_at_unix_ms: Option<u64>) -> bool {
+        self.take_stop(alias, wake_at_unix_ms, true)
+    }
+
+    /// [`Self::relieve`] and [`Self::relieve_always_on`] (`always_on`).
+    fn take_stop(&mut self, alias: &str, wake_at_unix_ms: Option<u64>, always_on: bool) -> bool {
         let entry = self
             .instances
             .entry(alias.to_owned())
@@ -2402,6 +2493,7 @@ impl IdlePlanner {
             wake_at_unix_ms,
         };
         entry.readings_apart = false;
+        entry.always_on_stop = always_on;
         true
     }
 
@@ -2442,6 +2534,7 @@ impl IdlePlanner {
         self.instances
             .iter()
             .filter_map(|(alias, entry)| {
+                let always_on = entry.always_on_stop;
                 let kept = match entry.phase {
                     Phase::Acting {
                         action,
@@ -2454,6 +2547,7 @@ impl IdlePlanner {
                         action,
                         wake_at_unix_ms,
                         woken: false,
+                        always_on,
                     },
                     Phase::Woken {
                         action,
@@ -2463,6 +2557,7 @@ impl IdlePlanner {
                         action,
                         wake_at_unix_ms: Some(woken_at_unix_ms),
                         woken: true,
+                        always_on,
                     },
                     // IDLE-2: a resting or rested instance is open, never kept.
                     Phase::Active
@@ -2555,17 +2650,16 @@ impl IdlePlanner {
     /// own time; a reading alone never); the time it was woken is kept in the record, never a planned
     /// wake.
     pub(crate) fn restore(&mut self, alias: &str, kept: KeptIdle) {
-        self.instances.insert(
-            alias.to_owned(),
-            InstanceIdle::new(
-                Phase::Idle {
-                    action: kept.action,
-                    wake_at_unix_ms: kept.wake_at_unix_ms,
-                },
-                // #484 IDLE-W2: a woken instance's wake is owed to the start.
-                kept.woken,
-            ),
+        let mut entry = InstanceIdle::new(
+            Phase::Idle {
+                action: kept.action,
+                wake_at_unix_ms: kept.wake_at_unix_ms,
+            },
+            // #484 IDLE-W2: a woken instance's wake is owed to the start.
+            kept.woken,
         );
+        entry.always_on_stop = kept.always_on;
+        self.instances.insert(alias.to_owned(), entry);
     }
 
     /// Review N-1, #484 IDLE-W2: a start that does not know what the idle action left restores
@@ -2775,6 +2869,8 @@ fn decide(
         action,
         wake_at_unix_ms,
     };
+    // Relief's last resort: this sleep is the idle action's own.
+    entry.always_on_stop = false;
     Ok(IdleStep::Act {
         action,
         next_due_unix_ms,
@@ -3020,7 +3116,9 @@ fn binds_wake(action: IdleAction, work: &[WakeWork], view: IdleView) -> bool {
 /// `start_held` is not queued; the instance stays idle with its wake ([`IdleStep::WakeHeld`]).
 /// IDLE-2: under `auto` the action is switched only when `auto` no longer allows the tier taken
 /// on the instance ([`IdleView::auto_allows`]), so the configured word `auto` beside a kept
-/// `close_app` or `stop_emulator` is no switch. #486 ASLEEP-3 (register §1.512, ruling 3): for an
+/// `close_app` or `stop_emulator` is no switch. Relief's last resort (0.12.195): nor is `none` or
+/// `return_home` after relief stopped the emulator such an action keeps on
+/// (`InstanceIdle::always_on_stop`). #486 ASLEEP-3 (register §1.512, ruling 3): for an
 /// instance owing its wake to the start, `current_unix_ms` (the start's time, or the time it was
 /// woken before the start) is no planned wake: its wake is the plan's, as a sleeping instance's, or
 /// at once for a task due or a switched action. Fix round 1 (ruling 1): a reading alone wakes it no
@@ -3048,6 +3146,9 @@ fn wake(
     let due_now = plan.is_some_and(|plan| plan.due_now);
     let switched = match config.action {
         IdleAction::Auto(_) => !view.auto_allows(action),
+        // Relief's last resort (0.12.195): relief took this stop under an action that keeps the
+        // emulator on, so such an action in effect is what it was, not a switch.
+        configured if entry.always_on_stop && keeps_always_on(configured) => false,
         configured => configured != action,
     };
     if switched || due_now || wake_at_unix_ms.is_some_and(|at| at <= now_unix_ms) {
