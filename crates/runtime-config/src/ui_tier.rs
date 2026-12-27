@@ -84,6 +84,8 @@ pub static UI_TIERS: &[(KeyName, UiTier)] = &[
     ),
     // Workflow #526 standby: the package an idle instance rests by, each instance's own.
     (KeyName::PerInstance(idle::STANDBY_PACKAGE), UiTier::Daily),
+    // Workflow #526 rest here: the member a device of several rests on, each instance's own.
+    (KeyName::PerInstance(idle::REST_DEVICE_HERE), UiTier::Daily),
     // FGBG-1: the desktop the emulator host program's next start belongs on, which the console
     // shows beside the status's `emulator_host`.
     (KeyName::Exact(emulator_host::NEXT_START), UiTier::Daily),

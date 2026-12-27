@@ -43,8 +43,9 @@ const HOLD_MS: u64 = 10 * MINUTE_MS;
 /// The planner's manual clock's first reading.
 const T0: u64 = 1_800_000_000_000;
 const NODE: &str = "node-a";
-/// The standby packages of the roots here.
-const STANDBY: &str = "neutral.test.standby";
+/// The standby packages of the roots here. Workflow #526 rest here: the first, the root, the
+/// instruction and the records are shared with `gate_526_standby_here` (`pub(super)`).
+pub(super) const STANDBY: &str = "neutral.test.standby";
 const SECOND: &str = "neutral.test.standby_second";
 /// A package that only walks and that its root registers as nothing.
 const WALKING: &str = "neutral.test.walking";
@@ -321,7 +322,7 @@ fn way_home() -> Pack<'static> {
 /// Writes the game root below `<base>/packages`: the return-home package, the two standby packages,
 /// each from `menu` to `done` (`from_away`: from `away` to `menu`), and one that walks as they do;
 /// `registered` of them registered as standby packages.
-fn write_root(base: &Path, from_away: bool, registered: &[&str]) -> PathBuf {
+pub(super) fn write_root(base: &Path, from_away: bool, registered: &[&str]) -> PathBuf {
     let mut root = StandardRoot::new(base);
     way_home().write(&root.list(RETURN_HOME));
     root.return_home(RETURN_HOME);
@@ -370,7 +371,7 @@ fn instance_text(instance: InstanceId) -> String {
 
 /// A `ConfigureSettings` that names `package_id` (none: names none) as the standby package of
 /// `instance`.
-fn name_standby(
+pub(super) fn name_standby(
     host: &RuntimeHost,
     instance: InstanceId,
     package_id: Option<&str>,
@@ -392,7 +393,7 @@ fn name_standby(
 }
 
 /// `instance_idle_action` of a rest on a standby package, as `idle_outcomes` writes it.
-fn standby_record() -> String {
+pub(super) fn standby_record() -> String {
     format!(
         "{} {} standby",
         IdleCode::Taken.as_str(),
@@ -401,7 +402,12 @@ fn standby_record() -> String {
 }
 
 /// The outcomes with the code `code` recorded under `instance` after `after`, in order.
-fn told(host: &RuntimeHost, instance: InstanceId, after: u64, code: IdleCode) -> Vec<Outcome> {
+pub(super) fn told(
+    host: &RuntimeHost,
+    instance: InstanceId,
+    after: u64,
+    code: IdleCode,
+) -> Vec<Outcome> {
     let events = all_events(host);
     phases(&events)
         .into_iter()
@@ -417,7 +423,7 @@ fn told(host: &RuntimeHost, instance: InstanceId, after: u64, code: IdleCode) ->
         .collect()
 }
 
-fn text<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
     outcome.value(key).and_then(Value::as_str)
 }
 

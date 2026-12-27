@@ -47,6 +47,12 @@
 //! section refuses it), no default: the package an instance rests by in place of its game's
 //! return-home package, by its `package_id`. It is no member of [`IdleConfig`]
 //! ([`instance_standby_package`] reads it), and no value of `idle.action` changes with it.
+//!
+//! Workflow #526 rest here (`actingd-config` revision 69; `contracts/device-group.md`, "The member the
+//! device rests on"): `idle.rest_device_here`, per instance only, no default (absent is `false`): the
+//! idle check rests the instance's device of several on this member. At most one member of a group
+//! has it `true` (`EffectiveConfig::check`, `section_check`); on an instance alone on its device it
+//! has no effect. No value of `idle.action` changes with it.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -77,6 +83,9 @@ pub const STOP_EMULATOR_MIN_GAP_MS: &str = "idle.stop_emulator_min_gap_ms";
 pub const STANDBY_PACKAGE: &str = "idle.standby_package";
 /// The longest `package_id` [`STANDBY_PACKAGE`] takes, in bytes (a bundle's own bound).
 pub const MAX_STANDBY_PACKAGE_BYTES: usize = 128;
+/// Workflow #526 rest here: whether the idle check rests the instance's device of several on this
+/// member; per instance only, none by default.
+pub const REST_DEVICE_HERE: &str = "idle.rest_device_here";
 
 /// The values of [`ACTION`]. IDLE-2 adds `auto`; Workflow #526 A1 (`actingd-config` revision 57)
 /// adds `return_home`.
@@ -133,11 +142,13 @@ pub struct IdleFile {
 }
 
 /// Workflow #526 standby: the `idle` member of an `instances[]` entry: the section's members and the
-/// entry's own `standby_package`; every member may be left out and none is unknown.
+/// entry's own `standby_package` and (Workflow #526 rest here) `rest_device_here`; every member may be
+/// left out and none is unknown.
 // Interface anchor `actingd-config` revision 68 (contracts/component-interfaces.md): `standby_package`,
 // which a Runtime of revision 67 or lower refuses (the member denies unknown members); an entry that
 // does not name it keeps its revision. The section's own type ([`IdleFile`]) refuses it at every
-// revision.
+// revision. Revision 69 (Workflow #526 rest here): the same for `rest_device_here`, which a Runtime of
+// revision 68 or lower refuses.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceIdleFile {
@@ -155,6 +166,8 @@ pub struct InstanceIdleFile {
     stop_emulator_min_gap_ms: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     standby_package: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rest_device_here: Option<Value>,
 }
 
 /// One section-level key of the section: its default is the defaults file's.
@@ -288,6 +301,30 @@ pub(crate) const INSTANCE_STANDBY_ROW: KeyRow = KeyRow {
     reader: "#526 standby",
     since: "0.12.192",
 };
+
+/// Workflow #526 rest here: whether the instance's device is rested on it; reported only for an entry
+/// that names it or an instruction that sets it (no default row: absent is `false`), so a
+/// configuration without it renders the rows it rendered before; settable, read at every idle check.
+pub(crate) const INSTANCE_REST_HERE_ROW: KeyRow = KeyRow {
+    name: KeyName::PerInstance(REST_DEVICE_HERE),
+    file_path: FilePath::InstanceMember,
+    value_type: ValueType::Boolean,
+    range: KeyRange::Any,
+    default: DefaultSource::None,
+    settable: Settable::Yes,
+    reader: "#526 rest here",
+    since: "0.12.193",
+};
+
+/// Workflow #526 rest here: the two gaps in effect of the member a device of several is rested on, by
+/// which the idle check moves the device to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestDeviceHere {
+    /// `idle.return_home_min_gap_ms`: how long the device has been in no one's use before it is moved.
+    pub return_home_min_gap_ms: u64,
+    /// `idle.min_gap_ms`: the least time to the device's next work for it to be moved.
+    pub min_gap_ms: u64,
+}
 
 /// IDLE-2: the two thresholds of `auto`'s tiers in effect, in milliseconds; `min_gap_ms` is the
 /// third (the `close_app` tier's).
@@ -512,6 +549,50 @@ pub(crate) fn instance_standby_package(
             ConfigValueProblem::WrongType,
         )),
     }
+}
+
+/// Workflow #526 rest here: whether the configuration rests the device of the instance whose registry
+/// id is `instance_id` on that instance; `false` when it does not name the key;
+/// `config_value_invalid` (`wrong_type`) for a value that is no boolean.
+pub(crate) fn instance_rests_device(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<bool, ConfigFailure> {
+    let key = crate::table::instance_key(instance_id, REST_DEVICE_HERE);
+    match value(&key) {
+        None => Ok(false),
+        Some(FactScalar::Boolean(here)) => Ok(here),
+        Some(_) => Err(ConfigFailure::invalid_value(
+            key,
+            ConfigValueProblem::WrongType,
+        )),
+    }
+}
+
+/// Workflow #526 rest here: the gaps by which the device of the instance whose registry id is
+/// `instance_id` is moved to it, each its own key's when the configuration carries it, else the
+/// section's, whatever its `idle.action`; none for an instance the device is not rested on
+/// ([`instance_rests_device`]).
+pub(crate) fn instance_rest_here(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<Option<RestDeviceHere>, ConfigFailure> {
+    if !instance_rests_device(value, instance_id)? {
+        return Ok(None);
+    }
+    let gap = |member: &str| {
+        let own = crate::table::instance_key(instance_id, member);
+        let key = if value(&own).is_some() {
+            own.as_str()
+        } else {
+            member
+        };
+        bounded(value, key, MIN_GAP_RANGE)
+    };
+    Ok(Some(RestDeviceHere {
+        return_home_min_gap_ms: gap(RETURN_HOME_MIN_GAP_MS)?,
+        min_gap_ms: gap(MIN_GAP_MS)?,
+    }))
 }
 
 /// The number of milliseconds `key` holds, within `range`; `config_value_invalid` for `key`

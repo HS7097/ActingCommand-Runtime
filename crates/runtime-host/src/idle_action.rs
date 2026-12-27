@@ -260,6 +260,21 @@
 //! aside** ([`IdlePlanner::standby_failed`]): the stretch goes on and its next rest is at home, and
 //! so are all until the hold has passed ([`doubling_hold_ms`], from 10 minutes), when it is tried
 //! again; its completion, another designation or a start ends the row of failures.
+//!
+//! Workflow #526 rest here (`actingd-config` revision 69; `contracts/device-group.md`, "The member the
+//! device rests on"): a device of several may be told to rest on one of its members
+//! ([`RestHere`], read of that member at each of its checks). While another member is in front, that
+//! member's check decides whether the device is moved to it now ([`IdlePlanner::rest_here`],
+//! [`IdleStep::RestHere`]), before its ordinary check, which it takes the place of when it does: the
+//! device has been in no one's use for the member's `idle.return_home_min_gap_ms`, and the device's
+//! next work is at least its `idle.min_gap_ms` away, or none is planned. Neither gap met, nothing
+//! changes: the member in front rests as it did. What counts as use is work: a claim held or queued
+//! that is not a rest of this module's own, and any act on the device ([`RestHere::worked`]); a look
+//! is none, but nothing is decided while one holds the device. The member's own `idle.action` is not
+//! asked, nor the front member's. Moved, the member is in front and its next check rests it by its own
+//! action. A move that failed is set aside as a standby package is ([`IdlePlanner::here_failed`],
+//! [`doubling_hold_ms`]), one given up or left alone on its key starts the device's quiet time anew
+//! ([`IdlePlanner::here_left`]). Without the key nothing here holds or decides anything.
 
 use crate::codes::{IdleHold, IdleWakeCause};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -338,6 +353,39 @@ pub(crate) enum MemberRest {
     /// down (it stopped the application in front, or a switch failed after its stops): no step as
     /// for `Withheld`, and nothing to say, since there is nothing to rest.
     Down,
+}
+
+/// Workflow #526 rest here (`contracts/device-group.md`, "The member the device rests on"): what the
+/// host reads, at a check of the member a device of several is told to rest on, for the move of the
+/// device to it ([`IdlePlanner::rest_here`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RestHere {
+    /// The member's `idle.return_home_min_gap_ms` in effect: how long the device has been in no one's
+    /// use before it is moved.
+    pub(crate) return_home_min_gap_ms: u64,
+    /// The member's `idle.min_gap_ms` in effect: the least time to the device's next work.
+    pub(crate) min_gap_ms: u64,
+    pub(crate) front: HereFront,
+    /// How often the device was acted on since the start, the idle check's own rests left out.
+    pub(crate) worked: u64,
+    /// A lease held on the device is a rest's, or a move's, of one of its members.
+    pub(crate) resting: bool,
+}
+
+/// Workflow #526 rest here: what is in front of a device told to rest on a member, as that member's
+/// check finds it, and so whether the device may be moved to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HereFront {
+    /// The member itself.
+    Own,
+    /// Another member, whom nothing holds: the device may be moved.
+    Other,
+    /// The Runtime left the front down: only a move of its own that failed is tried again from there.
+    Down,
+    /// The device is left as it is: nothing is known in front, the member in front is paused or in a
+    /// blackout, a member is held by a player or fenced, or nothing could be dispatched on the member
+    /// itself.
+    Held,
 }
 
 /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): whether a handset may
@@ -635,7 +683,8 @@ pub(crate) fn plan_holder<'a>(
         | IdleHold::DeviceCannotRest
         | IdleHold::HandsetUnready
         | IdleHold::FailedStopHold
-        | IdleHold::AbandonedOnKey => None,
+        | IdleHold::AbandonedOnKey
+        | IdleHold::OutsideInFront => None,
     }
 }
 
@@ -785,6 +834,18 @@ pub(crate) enum IdleStep {
         action: IdleAction,
         wake_at_unix_ms: Option<u64>,
     },
+    /// Workflow #526 rest here: move the device of several to this member, which it is told to rest
+    /// on: stop the member in front, run this one's startup package and note it in front, all on this
+    /// one's claim. `from`, what the check found in front ([`HereFront::Other`] or
+    /// [`HereFront::Down`]), which must still hold on the key; the device's next due time (none: no
+    /// task wakes); `min_gap_ms`, the gap the latest plan is held to again on the key; since when the
+    /// device has been in no one's use. No wake follows.
+    RestHere {
+        from: HereFront,
+        next_due_unix_ms: Option<u64>,
+        min_gap_ms: u64,
+        since_unix_ms: u64,
+    },
 }
 
 /// How the action the planner asked for ended, as the host reports it
@@ -833,6 +894,8 @@ enum Phase {
     /// IDLE-2: the instance rested in this idle stretch (whatever the rest's end): it owes no
     /// wake and rests no more until work holds it; a later plan may take a higher tier.
     Rested,
+    /// Workflow #526 rest here: its device was asked to be moved to it; the end is not reported yet.
+    Fronting,
 }
 
 #[derive(Debug, Clone)]
@@ -868,6 +931,9 @@ struct InstanceIdle {
     rest_watch: RestWatch,
     /// Workflow #526 standby: the instance's standby package, and where its last rest left it.
     standby: StandbyWatch,
+    /// Workflow #526 rest here: the quiet time of the device told to rest on the instance, and the
+    /// hold of its last failed move.
+    here: HereWatch,
 }
 
 impl InstanceIdle {
@@ -884,6 +950,7 @@ impl InstanceIdle {
             failed_stops: None,
             rest_watch: RestWatch::new(),
             standby: StandbyWatch::new(),
+            here: HereWatch::new(),
         }
     }
 
@@ -922,11 +989,58 @@ enum LeftOn {
 }
 
 /// Workflow #526 standby: a standby package set aside after `failures` rests in a row that did not
-/// complete: no rest runs it up to `until_unix_ms`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// complete: no rest runs it up to `until_unix_ms`. Workflow #526 rest here: the move of a device to
+/// the member it is told to rest on, after `failures` moves in a row that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SetAside {
     failures: u32,
     until_unix_ms: u64,
+}
+
+impl SetAside {
+    /// One more failure at `now_unix_ms` after `before` in a row: the hold [`doubling_hold_ms`] gives
+    /// with no first hold of its own.
+    fn again(before: Option<Self>, now_unix_ms: u64) -> Self {
+        let before = before.map_or(0, |aside| aside.failures);
+        Self {
+            failures: before.saturating_add(1),
+            until_unix_ms: now_unix_ms.saturating_add(doubling_hold_ms(0, before)),
+        }
+    }
+}
+
+/// Workflow #526 rest here: what the checks of the member a device is told to rest on keep of the
+/// device. In memory only: a start knows none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HereWatch {
+    /// Since when the device has been in no one's use: the first check that found it so; none before
+    /// one and while it is used.
+    quiet_since_unix_ms: Option<u64>,
+    /// [`RestHere::worked`] at the last check; none before one.
+    worked: Option<u64>,
+    /// The hold of the last move that failed, while none succeeded since.
+    set_aside: Option<SetAside>,
+}
+
+impl HereWatch {
+    /// A device not told to rest here, or just moved here.
+    const fn new() -> Self {
+        Self {
+            quiet_since_unix_ms: None,
+            worked: None,
+            set_aside: None,
+        }
+    }
+}
+
+/// Workflow #526 rest here: what the one record of a move set aside says
+/// ([`IdlePlanner::here_failed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HereSetAside {
+    /// The moves in a row that failed, this one among them.
+    pub(crate) failures: u32,
+    /// When it is tried again: a check strictly after it may move the device again.
+    pub(crate) next_eligible_unix_ms: u64,
 }
 
 /// Workflow #526 standby: what the one record of a standby package set aside says
@@ -1404,7 +1518,8 @@ impl IdlePlanner {
         let decided = match phase {
             // The host reports the action's end (`finished`, `abandoned`) before the instance is
             // free again (IDLE-2: a rest's once its key is released).
-            Phase::Acting { .. } | Phase::Resting => return None,
+            // Workflow #526 rest here: so is a move's.
+            Phase::Acting { .. } | Phase::Resting | Phase::Fronting => return None,
             // IDLE-2: work on a rested instance ends its idle stretch, as on an active one.
             Phase::Active | Phase::Failed | Phase::Rested if view.in_use() => {
                 entry.in_use_at_unix_ms = Some(now_unix_ms);
@@ -1629,23 +1744,14 @@ impl IdlePlanner {
         standby.left_on = None;
         // The package named by now may be another, which has failed nothing.
         let named = standby.designated.as_deref() == Some(package_id.as_str());
-        let before = standby
-            .set_aside
-            .as_ref()
-            .filter(|_| named)
-            .map_or(0, |aside| aside.failures);
-        let failures = before.saturating_add(1);
-        let next_eligible_unix_ms = now_unix_ms.saturating_add(doubling_hold_ms(0, before));
+        let aside = SetAside::again(standby.set_aside.filter(|_| named), now_unix_ms);
         if named {
-            standby.set_aside = Some(SetAside {
-                failures,
-                until_unix_ms: next_eligible_unix_ms,
-            });
+            standby.set_aside = Some(aside);
         }
         Some(StandbySetAside {
             package_id,
-            failures,
-            next_eligible_unix_ms,
+            failures: aside.failures,
+            next_eligible_unix_ms: aside.until_unix_ms,
         })
     }
 
@@ -1664,6 +1770,139 @@ impl IdlePlanner {
         entry.phase = Phase::Active;
         entry.standby.left_on = None;
         entry.rest_watch = RestWatch::new();
+    }
+
+    /// Workflow #526 rest here (`contracts/device-group.md`, "The member the device rests on"): the
+    /// check of `alias`, which its device of several is told to rest on as `here` says (none: it is
+    /// not, and nothing is kept of it), before its ordinary check: with what the member shows `view`
+    /// and the plans of the device read as one `plan` ([`device_plan`], `view.run_uncounted` theirs).
+    /// The step that moves the device to it, when every condition holds: another member is in front
+    /// and nothing holds the device as it is ([`HereFront::Other`]; [`HereFront::Down`] only while a
+    /// move of its own failed); no hold of a failed move lasts; the device has been in no one's use
+    /// for `here.return_home_min_gap_ms`; the member itself meets what a rest asks ([`settled`], but
+    /// for the device's rest being its own) and may rest as a handset; and no work of the device is
+    /// due, nor any closer than `here.min_gap_ms`. The member is then being moved to until the host
+    /// reports the end ([`Self::here_in_front`], [`Self::here_left`], [`Self::here_failed`]). The
+    /// member in front ends the row of failures, however it came there.
+    ///
+    /// The device's quiet time begins at the first check that finds it in no one's use: no claim held
+    /// but a rest's or a move's own (`here.resting`), none queued, and no act on it since the check
+    /// before (`here.worked`). A look, which holds the admission guard alone, does not end it.
+    pub(crate) fn rest_here(
+        &mut self,
+        alias: &str,
+        here: Option<RestHere>,
+        view: IdleView,
+        plan: Option<IdlePlan>,
+        now_unix_ms: u64,
+    ) -> Option<IdleStep> {
+        let Some(here) = here else {
+            if let Some(entry) = self.instances.get_mut(alias) {
+                entry.here = HereWatch::new();
+            }
+            return None;
+        };
+        let entry = self
+            .instances
+            .entry(alias.to_owned())
+            .or_insert_with(|| InstanceIdle::new(Phase::Active, false));
+        let watch = &mut entry.here;
+        let in_work = view.queued || (view.leased && !here.resting);
+        let worked = watch.worked.replace(here.worked);
+        if in_work || worked.is_some_and(|worked| worked != here.worked) {
+            watch.quiet_since_unix_ms = None;
+        }
+        if in_work {
+            return None;
+        }
+        let since_unix_ms = *watch.quiet_since_unix_ms.get_or_insert(now_unix_ms);
+        let may_move = match here.front {
+            HereFront::Own => {
+                watch.set_aside = None;
+                false
+            }
+            HereFront::Other => true,
+            HereFront::Down => watch.set_aside.is_some(),
+            HereFront::Held => false,
+        };
+        let held_back = watch
+            .set_aside
+            .is_some_and(|aside| now_unix_ms <= aside.until_unix_ms);
+        if !may_move
+            || held_back
+            || now_unix_ms.saturating_sub(since_unix_ms) < here.return_home_min_gap_ms
+            || view.handset == Some(HandsetRest::Unready)
+        {
+            return None;
+        }
+        let device = IdleView {
+            member: None,
+            ..view
+        };
+        let plan = settled(entry, device, plan, now_unix_ms).ok()?.plan;
+        let close = plan
+            .next_work_unix_ms()
+            .is_some_and(|due| due.saturating_sub(now_unix_ms) < here.min_gap_ms);
+        if plan.work_due() || close {
+            return None;
+        }
+        entry.phase = Phase::Fronting;
+        Some(IdleStep::RestHere {
+            from: here.front,
+            next_due_unix_ms: plan.next_wake_unix_ms,
+            min_gap_ms: here.min_gap_ms,
+            since_unix_ms,
+        })
+    }
+
+    /// Workflow #526 rest here: whether one of `aliases`, the members of one device, is resting or
+    /// being moved to: a lease held on the device is then that rest's or that move's.
+    pub(crate) fn rests_one_of(&self, aliases: &[String]) -> bool {
+        aliases.iter().any(|alias| {
+            self.instances
+                .get(alias)
+                .is_some_and(|entry| matches!(entry.phase, Phase::Resting | Phase::Fronting))
+        })
+    }
+
+    /// Workflow #526 rest here: the entry of `alias` while its device is being moved to it, active
+    /// again now that the move ended, the device's quiet time to begin anew; none otherwise.
+    fn end_move(&mut self, alias: &str) -> Option<&mut InstanceIdle> {
+        let entry = self
+            .instances
+            .get_mut(alias)
+            .filter(|entry| entry.phase == Phase::Fronting)?;
+        entry.phase = Phase::Active;
+        entry.here.quiet_since_unix_ms = None;
+        Some(entry)
+    }
+
+    /// Workflow #526 rest here: the device was moved to `alias`, or showed it in front already: an
+    /// idle stretch of its own begins, which its next check rests by its own action.
+    pub(crate) fn here_in_front(&mut self, alias: &str) {
+        if let Some(entry) = self.end_move(alias) {
+            entry.rest_watch = RestWatch::new();
+            entry.here = HereWatch::new();
+        }
+    }
+
+    /// Workflow #526 rest here: the move of the device to `alias` was given up on its key, or its
+    /// switch left the device as it was, or a person's pause stopped it: no failure.
+    pub(crate) fn here_left(&mut self, alias: &str) {
+        self.end_move(alias);
+    }
+
+    /// Workflow #526 rest here: the move of the device to `alias` failed, as the host reports at
+    /// `now_unix_ms`: no other is decided up to the end of its hold ([`SetAside::again`]). What the one
+    /// record says; none, and nothing changed, when none is under way.
+    pub(crate) fn here_failed(&mut self, alias: &str, now_unix_ms: u64) -> Option<HereSetAside> {
+        let watch = &mut self.end_move(alias)?.here;
+        let aside = SetAside::again(watch.set_aside, now_unix_ms);
+        watch.set_aside = Some(aside);
+        Some(HereSetAside {
+            failures: aside.failures,
+            next_eligible_unix_ms: aside.until_unix_ms,
+        })
     }
 
     /// Whether the lease sweep's idle check is due at `now_ms` (monotonic): at most once per
@@ -2127,7 +2366,11 @@ impl IdlePlanner {
                         woken: true,
                     },
                     // IDLE-2: a resting or rested instance is open, never kept.
-                    Phase::Active | Phase::Failed | Phase::Resting | Phase::Rested => return None,
+                    Phase::Active
+                    | Phase::Failed
+                    | Phase::Resting
+                    | Phase::Rested
+                    | Phase::Fronting => return None,
                 };
                 Some((alias.clone(), kept))
             })

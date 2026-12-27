@@ -4054,7 +4054,11 @@ actingcommand_contract::outcome_codes! {
         /// several it names), `task_id` (the task due, with `task_due`), `next_occurrence_unix_ms`
         /// (the plan's next work) and, since 0.12.188, `gate_code` (the code the task or the reading
         /// due waits with, with `task_due` and `reading_due`). A `device_state_observed` record under
-        /// the instance and the same report line.
+        /// the instance and the same report line. Workflow #526 rest here (since 0.12.193): with
+        /// `operation` `run_idle_action`, of the member its device is told to rest on
+        /// (`idle.rest_device_here`): the move to it was taken up and the device left as it was,
+        /// nothing stopped or started, for what `idle_hold` names (`outside_in_front`,
+        /// `other_in_front`, `front_unknown`, `handset_unready`).
         RestWithheld => "instance_idle_rest_withheld": warning / none,
         /// Warning (Workflow #526 standby, since 0.12.192). The instance's standby package
         /// (`package_id`) did not leave it on its screen: its run did not complete, or it was not
@@ -4067,6 +4071,16 @@ actingcommand_contract::outcome_codes! {
         /// person's pause stopped. Keys `alias`, `package_id`, `standby_problem`, `attempts`, `next_eligible_unix_ms`. A
         /// `device_state_observed` record under the instance and the same report line.
         StandbySetAside => "instance_idle_standby_set_aside": warning / none,
+        /// Warning (Workflow #526 rest here, since 0.12.193). The idle check could not move a device
+        /// of several to the member it is told to rest on (`alias`, `idle.rest_device_here`): the
+        /// switch failed, which its own `application_switch_failed` before this record says, or its
+        /// claim could not be queued. The move is set aside until the hold's end
+        /// (`next_eligible_unix_ms`: 10 minutes from this failure, doubled for each failure in a row
+        /// before it, at most two hours; `attempts`, the failures in a row); a dispatch switches the
+        /// device as before. Once per failure (`operation` `run_idle_action`, or
+        /// `check_idle_instances` for a claim that could not be queued). A `device_state_observed`
+        /// record under the instance and the same report line.
+        RestHereSetAside => "instance_idle_rest_here_set_aside": warning / none,
     }
 }
 
@@ -4723,6 +4737,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// request, a later plan or the device's member in front changed there), and the next
         /// check decided it again.
         AbandonedOnKey => "abandoned_on_key",
+        /// Workflow #526 rest here (since 0.12.193): the device to move to the member it is told to
+        /// rest on shows an application of none of its members, or its home screen; whoever uses the
+        /// device keeps it. Never the planner's word: the switch reads it on its key.
+        OutsideInFront => "outside_in_front",
     }
 }
 // ---- Workflow #526 rest withheld: end ----

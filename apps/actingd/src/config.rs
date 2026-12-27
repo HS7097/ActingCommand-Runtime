@@ -1204,7 +1204,8 @@ struct InstanceConfig {
     // for the entry's `idle.action` `auto` and its two new members; revision 57 (Workflow #526 A1)
     // for the entry's `idle.action` `return_home`; revision 58 (Workflow #526 A3a) for that value
     // on a member of a device group of several, which a Runtime before it refuses at assembly;
-    // revision 68 (Workflow #526 standby) for the entry's own `idle.standby_package`.
+    // revision 68 (Workflow #526 standby) for the entry's own `idle.standby_package`; revision 69
+    // (Workflow #526 rest here) for its own `idle.rest_device_here`.
     #[serde(default)]
     idle: Option<actingcommand_runtime_config::InstanceIdleFile>,
     /// Workflow #392 DA-4b-D: the device model the instance declares

@@ -72,7 +72,9 @@
 //! `idle.standby_package`, in the entry's `idle` member: the instance's standby package, no default
 //! (absent is the game's return-home package), settable, its form checked with the instance; an
 //! instruction names only a package the host judged fit (`EffectiveConfig::apply`, the check
-//! context's refused keys).
+//! context's refused keys). Workflow #526 rest here adds `idle.rest_device_here`, in the same member:
+//! whether the instance's device of several is rested on it, no default (absent is `false`),
+//! settable; at most one member of a group has it `true` (`EffectiveConfig::check`).
 
 use crate::codes::ConfigValueProblem;
 use crate::display_layout;
@@ -403,6 +405,8 @@ pub(crate) static ROWS: &[KeyRow] = &[
     execution::INSTANCE_TEMPLATE_VARIANTS_ROW,
     // Workflow #526 standby (`actingd-config` revision 68): the instance's standby package.
     idle::INSTANCE_STANDBY_ROW,
+    // Workflow #526 rest here (`actingd-config` revision 69): whether the device rests on it.
+    idle::INSTANCE_REST_HERE_ROW,
 ];
 
 /// Workflow #438 HELD-1: one instance's held-record member, named as the section-level key whose
@@ -726,6 +730,9 @@ pub(crate) fn check_instance(
     }
     // Workflow #526 standby: the instance's standby package, when it names one, is one package id.
     idle::instance_standby_package(&read, instance)?;
+    // Workflow #526 rest here: a boolean, when the instance names it; its device group's rule is the
+    // groups' own check.
+    idle::instance_rests_device(&read, instance)?;
     let reader = scheduling::Reader { value: &read };
     let delay_keys = [
         RANDOM_DELAY_ENABLED,

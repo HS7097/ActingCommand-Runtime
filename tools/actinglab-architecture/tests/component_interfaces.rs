@@ -174,7 +174,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `external_runners`, which an earlier Runtime refuses; revisions 5 to 66 are still read, so
 ///   [5, 67]. Workflow #526 standby raises it to 68: the member `idle.standby_package` of an
 ///   instance entry, which an earlier Runtime refuses; revisions 5 to 67 are still read, so
-///   [5, 68].
+///   [5, 68]. Workflow #526 rest here raises it to 69: the member `idle.rest_device_here` of an
+///   instance entry, which an earlier Runtime refuses; revisions 5 to 68 are still read, so
+///   [5, 69].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -536,7 +538,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 68]),
+    ("actingd-config", [5, 69]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),

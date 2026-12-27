@@ -122,6 +122,12 @@ the private binding file binds it to.
 | Every member declares a `startup_package`. The switch reaches the member's home only through it ("The switch before a run") | `startup_package` | `startup_package_missing` |
 | No member turns on a device-level action that slice 1 does not make group-aware ("Device-level actions"): `start_emulator` `true`; an `idle.action` in effect other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home` (the defaults file's `close_app` included, so a member names `none` or `return_home`); a ladder profile in effect whose rungs hold `emulator_restart`. The profile in effect is the member's `recovery_ladder_profile`, else its kind's profile, else the section's `rungs` ([emulator-control.md](emulator-control.md), "Ladder profiles"). An emulator names no profile by default and climbs the section's `rungs`, which hold that rung, so a member names a profile without it: the neutrally named profile MAPP-1 adds to the defaults file's `recovery_ladder.profiles` (a value of that existing key, with no `emulator_restart`; its name is MAPP-1's), or the defaults file's `handset` (`return_home`, `application_restart`). Under the default `rules.start_beyond_profile` `exhaust`, a trigger that starts beyond it (`navigation_exhausted`, start rung 3) ends `exhausted`, as on a handset | `start_emulator`, `idle.action`, `recovery_ladder_profile` | `device_action_unsupported` |
 
+Workflow #526 rest here (since 0.12.193, `actingd-config` revision 69): at most one member of a group
+has `idle.rest_device_here` `true` ("The member the device rests on"). This one is no rule of the
+table: a second is refused by the whole-instance check, in check-config, at start and with an
+instruction alike, `config_value_invalid` with `config_value_problem` `section_check` on that
+member's key.
+
 A member's setting that conflicts with its group is refused, never overridden: the file is
 corrected by a person (fail loud).
 
@@ -1120,7 +1126,9 @@ fact, a snapshot or a decision identity, and an instance alone on its device nev
   When the switch's own steps end with the member's application in front or started (its
   `Ok(Ok)`), the member is in front of its device, whether or not the run's lease renewal after
   the steps then fails (the device's state is what counts); when the switch is refused or fails
-  (its `Ok(Err)`), the device has none in front, since a stop may already have run. Both entries
+  (its `Ok(Err)`), the device has none in front, since a stop may already have run. Workflow #526
+  rest here: the idle check's switch to the member the device is told to rest on ("The member the
+  device rests on") writes it by the same rule. Both entries
   write it: the switch before a run (a policy run, a direct run) and the switch before a start
   outside a run (an `ApplicationLifecycle` `launch` or `restart`, the ladder's application restart
   rung). Since fix round 2 the writer is also called after a step of a member's own run launched
@@ -1145,7 +1153,8 @@ fact, a snapshot or a decision identity, and an instance alone on its device nev
   failed before its stops were done; and the *device* cases below. But for those, a front already
   down stays down until a switch or a start puts a member in front again, also through a switch
   whose foreground read failed, with two ends more. It is not known again once a switch read what is
-  in front and was then refused (the key's time, a stop that failed); and once a scheduling pause of
+  in front and was then refused (the key's time, a stop that failed; Workflow #526 rest here: or the
+  idle check's switch then left the device as it was); and once a scheduling pause of
   a member of the device, or the global one, ends (by a resume, which is also how a person hands an
   instance back, or at the pause's deadline; `front_after_pause`, `host/switch.rs`), since someone
   may have put an application in front by hand meanwhile. Nothing is read from the device for it.
@@ -1218,6 +1227,67 @@ switch writes nothing here: a group of one never reaches it, but an iOS handset'
 switch notes no member in front ("A group of one is today", "An iOS handset alone", "An instance
 alone that declares a startup package").
 
+## The member the device rests on (Workflow #526 rest here, built in Runtime 0.12.193)
+
+A device of several rests on its member in front, the one that worked last (row 3 of "Device-level
+actions"). `instance.<instance id>.idle.rest_device_here` `true` on one member D (at most one of a
+group; [runtime-config.md](runtime-config.md), "The member a device rests on") rests it on D instead:
+the idle check moves the device to D once it has been idle long enough, and D then rests by its own
+`idle.action` and `idle.standby_package`. Until then, and whenever a condition below fails, the
+member in front rests as without the key. Without the key nothing here happens.
+
+**When** (`IdlePlanner::rest_here`, `crates/runtime-host/src/idle_action.rs`; the gaps in effect are
+D's, its own or the section's, whatever its `idle.action`), all of it at one check:
+
+- nobody has used the device for `idle.return_home_min_gap_ms`. Use is work: a claim held or queued on
+  the device, any run, reconnect, self-check, ladder, input or application command on it, and a
+  person's pause and resume. The idle check's own rests are none, and neither is a look (an
+  observation, a monitor's probe). A start knows of no quiet time and begins one;
+- no work of the device is due, and its earliest next work, of any member whose plan a rest reads, is
+  at least `idle.min_gap_ms` away, or none is planned;
+- another member is known in front.
+
+**What keeps the device where it is**: the member in front paused, or in a blackout; D paused, in a
+blackout, not dispatchable (`IdleNotRun::undispatchable`) or a handset that may not rest; a member
+that waits for a person, is held by a player or is fenced; nothing known in front (after a start,
+until the next switch). Another member's pause does not, and neither does the member in front naming
+`idle.action` `none`: the key is the whole device's.
+
+**The move** (`HostShared::switch_to_rest`, `host/switch.rs`) runs on an idle action's claim of D, on
+whose key all of the above is read again. It is the switch before a run ("The switch before a run",
+steps 2 and 3) but for this:
+
+- *Somebody may be using the device.* The screen is read first: dark or locked, nothing is done
+  (`handset_unready`). Then the foreground read must find the member the Runtime holds in front. That
+  member, and no other, is stopped, and D's startup package run. Any other application or the home
+  screen (`outside_in_front`), another member (`other_in_front`) or no answer (`front_unknown`): no
+  application is stopped or started, nothing of what was read is recorded, one
+  `instance_idle_rest_withheld` (`operation` `run_idle_action`) says so, and what is in front is not
+  known any more, so nothing rests or moves until the device's next work has switched. An iOS handset
+  names no application but the one asked of; the member held in front is asked for itself, and the
+  device is moved only when it answers that it is.
+- *It is a rest.* D's startup package runs with the rest's mark: on a handset it wakes nothing,
+  dismisses no keyguard and holds nothing, whatever `device_state` says; a screen it finds dark ends it
+  `device_asleep`.
+- No switch cooldown starts, and it counts in no series of failed switches ("A switch that keeps
+  failing").
+
+Done, D is in front: one `instance_idle_action` (`idle_action` `rest_here`), and D's next check rests
+it. D in front already is noted so, with no record. Work of the device that comes meanwhile waits
+behind the claim, as behind any rest, and is dispatched after it; the order within the device then
+prefers D's work, as after any switch.
+
+**When it fails**, `application_switch_failed` is recorded under D with its step and cause, and the
+move is set aside: one `instance_idle_rest_here_set_aside`, no other move for 10 minutes, doubled for
+each failure in a row, at most two hours. The device stays as the failure left it, and its next
+dispatch switches as always. After the hold, and a quiet time anew, the move is tried again: from the
+member in front while the host still holds it there (a move that failed before it read what is in
+front leaves it so; one that failed after that and before its stop was done leaves the front not
+known), or, when the failed move had stopped it, from the home screen (or from D itself, which is
+then only noted in front; on an iOS handset, which cannot tell its home screen, from D alone). A
+front the Runtime left down otherwise is not moved from. D in front, the key cleared and a start end
+the row of failures. A move that a person's pause stopped is no failure.
+
 ## Identity on the device (MAPP, not built yet)
 
 On the device, a member is its `application_id` (the package name), with its `nemu_app_index` as
@@ -1251,7 +1321,7 @@ lists each action, where it is today, and what slice 1 does in a group of severa
 |---|---|---|---|
 | 1 | Configured start at daemon start (`start_emulator`) | `InstanceConfig::start_emulator`, config.rs:1118-1122; `resolve_emulator_autostart`, `enqueue_emulator_autostart`, `crates/runtime-host/src/host/emulator_autostart.rs:264`, `:350`; [emulator-control.md](emulator-control.md), "Configured start at daemon start" | **Refused**: `start_emulator` `true` (`device_action_unsupported`), and the instruction by `section_check` |
 | 2 | Emulator watch: status read, restart, binding recognition | `crates/runtime-host/src/host/emulator_watch.rs:1-40`; `request_watch_autostart`, `request_watch_recognition`, emulator_autostart.rs:536, :575; "Emulator watch" | The status read stays per member (read-only, under the device's guard). A restart never happens, because it needs `start_emulator` (row 1). A recognition stays per member, on the device's key |
-| 3 | Idle action (`close_app`, `stop_emulator`, `auto`) and its wake | `crates/runtime-host/src/host/idle.rs:1-125` (`idle_close_app` :1451, `idle_stop_emulator` :1623); [runtime-config.md](runtime-config.md), "The `idle` section" | **Refused**: `idle.action` in effect other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home`. The member in front rests by its own `idle.standby_package` when it names one (Workflow #526 standby); another member's never runs. A `close_app` wake runs the member's startup package ahead of the device's pick, and a stop stops every member's device. **`return_home` by device** (A3a): the device rests at the home of the member the Runtime holds in front ("The member in front"), by that member's own action and on every member's plan read together (any member's work due or closer than the rest's threshold, or a plan that does not count a member's last run, keeps it from resting; the rest's next due time is the device's earliest); nothing rests while none is known in front or a member is fenced or held by a player, the member in front's own pause holds it, another member's pause does not, and every other member's work waits in the device's queue while the rest holds the key. The plan of another member a scheduling pause holds is not read, nor its lack of one or a run it does not count, at the check and on the rest's key alike: its work waits for its pause, not for the device (a blackout is no such pause). Since 0.12.188 neither is the plan of another member on which the latest evaluation could dispatch nothing whatever the task (nothing selected, a decision held by `instance_unavailable`, `instance_entry_blocked` or `activity_profile_missing`), read again on the rest's key; the member in front so held itself keeps the device from resting as before |
+| 3 | Idle action (`close_app`, `stop_emulator`, `auto`) and its wake | `crates/runtime-host/src/host/idle.rs:1-125` (`idle_close_app` :1451, `idle_stop_emulator` :1623); [runtime-config.md](runtime-config.md), "The `idle` section" | **Refused**: `idle.action` in effect other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home`. The member in front rests by its own `idle.standby_package` when it names one (Workflow #526 standby); another member's never runs. Since 0.12.193 a member may be named that the idle device is moved to first ("The member the device rests on"). A `close_app` wake runs the member's startup package ahead of the device's pick, and a stop stops every member's device. **`return_home` by device** (A3a): the device rests at the home of the member the Runtime holds in front ("The member in front"), by that member's own action and on every member's plan read together (any member's work due or closer than the rest's threshold, or a plan that does not count a member's last run, keeps it from resting; the rest's next due time is the device's earliest); nothing rests while none is known in front or a member is fenced or held by a player, the member in front's own pause holds it, another member's pause does not, and every other member's work waits in the device's queue while the rest holds the key. The plan of another member a scheduling pause holds is not read, nor its lack of one or a run it does not count, at the check and on the rest's key alike: its work waits for its pause, not for the device (a blackout is no such pause). Since 0.12.188 neither is the plan of another member on which the latest evaluation could dispatch nothing whatever the task (nothing selected, a decision held by `instance_unavailable`, `instance_entry_blocked` or `activity_profile_missing`), read again on the rest's key; the member in front so held itself keeps the device from resting as before |
 | 4 | Ladder rung `emulator_restart` | [emulator-control.md](emulator-control.md), "Rungs" and "Ladder profiles"; `crates/runtime-host/src/host/recovery_ladder.rs` | **Refused**: a profile in effect whose rungs hold it. The rungs `return_home` and `application_restart` stay per member on the device's key; before the latter stops and starts the member's own application, it stops the member in front, or every other member with the front unknown (MAPP-2b, "The switch before a run") |
 | 5 | Operator emulator control (the Lab's `emu start`, `emu stop`, `emu restart`, on the command line and through MCP, and the console) | [emulator-control.md](emulator-control.md), "Operation and origin gate", "The operator's claim and the fence" (`ClaimKind::EmulatorControl`) | **Refused** before any device step with `device_group_action_refused` (registered by MAPP-1b; error, ladder class `none`, owner `runtime-host`; values `alias`, `operation` `control_emulator_instance`), before its intent. It would rebind and refresh only the asking member (`rebind_discovered_endpoint`, [device-binding.md](device-binding.md), "Backends") and leave the other members' endpoints and device facts as they were |
 | 6 | Device binding: the handset's private file, and the discovery binding | `apps/actingd/src/config/device_binding.rs`; provider_startup.rs:105-141; `bound_alias`, `crates/runtime-host/src/host/instance_discovery.rs:171-194` | **Handsets** were refused (`handset_member`) until Workflow #479 G1 (0.12.115), which binds one handset device to several members through the private binding file ("The configuration form"); the refusal of every group of several stands but for a group of handsets bound to one iOS device (G7, 0.12.116) or one Android device (#437 AG-1, 0.12.135). Discovery-bound members resolve the same index. The discovery answer and the startup record name one `bound_alias` per index (instance_discovery.rs takes the lowest instance id; provider_startup.rs keeps the last deferred entry). Slice 1 names the group's first member in alias order in both; the console slice decides how the others are shown |
@@ -1280,7 +1350,8 @@ session.
 **The limits of slice 1 on a device with several members.** The Runtime does not start, stop or
 restart that device's emulator (rows 1, 2 and 5); it does not close the application or the
 emulator when the device is idle (row 3; since Workflow #526 A3a it rests the device at the home of
-its member in front); and it does not restart the emulator after a major
+its member in front, and since Workflow #526 rest here stops that one to start the member the device
+is told to rest on); and it does not restart the emulator after a major
 failure (row 4). A person restarts it by hand in the emulator manager. These are limits of slice
 1, not of the design: the later slice "device-level actions by device" ("Later slices") lifts
 them, and it comes before the first real use of a group of several.

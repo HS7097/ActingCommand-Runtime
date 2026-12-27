@@ -175,7 +175,8 @@ fn r4_t4_changing_one_key_leaves_every_other_key_s_value_and_source_as_it_was() 
 // R-4 test 5 (A.6 rule 8): `ui_tier` key by key against the contract table: the eight daily keys
 // (each per-instance one for any instance; FGBG-1 adds `emulator_host.next_start`, the ninth;
 // Workflow #526 A1 each instance's `idle.return_home_min_gap_ms`, the tenth; Workflow #526 standby
-// each instance's `idle.standby_package`, the eleventh) and
+// each instance's `idle.standby_package`, the eleventh; Workflow #526 rest here each instance's
+// `idle.rest_device_here`, the twelfth) and
 // the eight advanced ones (#402 HS-1 adds each instance's two backends to the six); every other
 // key of the shipped configuration, a key the key table does not have and a malformed name are
 // hidden. The table holds exactly these rows, each a row of the key table, at most eight of them
@@ -213,6 +214,7 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
             "idle.action",
             "idle.return_home_min_gap_ms",
             "idle.standby_package",
+            "idle.rest_device_here",
         ] {
             table.push((format!("instance.{instance}.{member}"), UiTier::Daily));
         }
@@ -253,7 +255,7 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         }
     }
 
-    assert_eq!(UI_TIERS.len(), 19);
+    assert_eq!(UI_TIERS.len(), 20);
     for (name, _) in UI_TIERS {
         assert!(
             rows().any(|row| row.name == *name),
