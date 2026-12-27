@@ -31,7 +31,7 @@
 //! - [`entries`] is `list` of the same status files, both generations side by side, each row with
 //!   the generation its file states.
 
-use super::manifest::{self, Half};
+use super::manifest::{self, Half, OptionalPart};
 use super::state::{self, Paths};
 use super::{Answer, Flags, adopt, files, refusal, resolve_root};
 use crate::cli_line;
@@ -207,7 +207,7 @@ pub(super) fn list_with(words: &[&str], created_at: CreatedAt<'_>) -> Result<Ans
 /// (`actingcommand-mcp-entry-g2`) and the rescue row `mcp plan` (`entry_protocol` 2).
 pub(crate) const ENTRY_PROTOCOL_G2: u64 = 2;
 /// Workflow #434 LAB-5G5b: the second generation's child, the MCP server.
-const SERVER_PROGRAM: &str = "actinglab-mcp.exe";
+pub(super) const SERVER_PROGRAM: &str = "actinglab-mcp.exe";
 
 /// Workflow #434 LAB-5G5b: the rescue row `mcp plan` on the root `paths`, the module's own, with
 /// `current_build` the commit of the entry's current child when the entry names one. It answers
@@ -221,7 +221,9 @@ const SERVER_PROGRAM: &str = "actinglab-mcp.exe";
 /// unfinished operation, a held writer lock and a live build that does not verify refuse as
 /// there. A build whose manifests list no `actinglab-mcp.exe` refuses `mcp_server_not_in_build`
 /// (`commit_sha`, `path` the last place looked): never a path that does not exist, never another
-/// program.
+/// program. MCP-OPTIONAL (since 0.12.195): a root that does without the MCP programs by its choice
+/// (`state.json`'s `without`) refuses `mcp_not_installed` (the same members), whatever its build
+/// lists and whatever a hand put into `tools\`.
 pub(crate) fn plan_g2(paths: &Paths, current_build: Option<&str>) -> Result<Answer, Outcome> {
     let operation = InstallLocation::McpEntryPlan;
     super::refuse_ab(operation, paths)?;
@@ -254,12 +256,18 @@ fn planned_g2(
         return Err(refusal(operation, InstallRefusal::OperationUnfinished).path(paths.current()));
     }
     writer_lock_free(paths, operation)?;
-    let build = adopt::verify_live(operation, paths)?;
-    let server = carried_server(paths, &build).ok_or_else(|| {
-        refusal(operation, InstallRefusal::McpServerNotInBuild)
+    let without = adopt::parts_left_out(operation, paths)?;
+    let build = adopt::verify_live_without(operation, paths, &without)?;
+    let no_server = |why: InstallRefusal| {
+        refusal(operation, why)
             .commit_sha(build.commit.clone())
             .path(paths.root.join(Half::Tools.dir()).join(SERVER_PROGRAM))
-    })?;
+    };
+    if without.contains(&OptionalPart::Mcp) {
+        return Err(no_server(InstallRefusal::McpNotInstalled));
+    }
+    let server = carried_server(paths, &build)
+        .ok_or_else(|| no_server(InstallRefusal::McpServerNotInBuild))?;
     let manifest = paths.root.join("runtime").join("BUILD-MANIFEST.json");
     let manifest_bytes = files::read_all(&manifest).map_err(|cause| {
         refusal(operation, InstallRefusal::LiveBuildInvalid)
