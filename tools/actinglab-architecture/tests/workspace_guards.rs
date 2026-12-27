@@ -1599,7 +1599,7 @@ fn live_view_surface_reaches_no_file_store_or_ledger() {
 /// a picture from the device crate's stream handle, through the hub into the surface and nowhere
 /// else. The tap's, the stream handle's and the hub's sources, and (S6, since 0.12.185) those of
 /// the stream managed for the views, name no file, no frame store, artifact or capture pipeline, no
-/// record write, no export and no print. Since S5 (0.12.193) a view's open and its end are
+/// record write, no export and no print. Since S5 (0.12.194) a view's open and its end are
 /// recorded, by a source of their own that names no frame, no picture, no stream and no surface.
 #[test]
 fn live_view_hub_and_tap_reach_no_file_store_or_record() {

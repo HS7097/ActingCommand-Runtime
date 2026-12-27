@@ -680,7 +680,7 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             | Kind::QueryRuns
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20): the four requests of a view, reads, on the list before the console sends
-            // them; S2 (0.12.182) serves them, and since S5 (0.12.193) an open is recorded.
+            // them; S2 (0.12.182) serves them, and since S5 (0.12.194) an open is recorded.
             | Kind::OpenLiveView
             | Kind::RenewLiveView
             | Kind::CloseLiveView

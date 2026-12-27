@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The console's live view, slice S5 (since 0.12.193; `ledger` revision 20; the coordinator's
+//! The console's live view, slice S5 (since 0.12.194; `ledger` revision 20; the coordinator's
 //! rulings of 12-20, questions 4 and 5; `contracts/live-view.md`, "The two records of a view"): the
 //! two records of a view, its open and its end. Nothing else of a view is recorded: no renewal, no
 //! status, no frame and nothing of a stream managed for it.

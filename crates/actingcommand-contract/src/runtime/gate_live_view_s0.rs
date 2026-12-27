@@ -8,7 +8,7 @@
 //   view) round-trip on the wire; an unknown member of each structure, the original edge's
 //   included, a word outside the edge's kinds, a missing request and a member of the wrong type
 //   are refused; each kind is a general read on the UI list, with its own success code since S2
-//   serves it (0.12.182), and only the open is one that is recorded (S5, 0.12.193, `ledger` 20);
+//   serves it (0.12.182), and only the open is one that is recorded (S5, 0.12.194, `ledger` 20);
 //   an open names its alias for the door, and its Debug does not.
 // - c2: an open past a bound (an edge outside 320 to 1280, a rate outside 1 to 60, a lease outside
 //   2 000 to 30 000) is `invalid_live_view_request` naming the member, by the request, the

@@ -15,7 +15,7 @@
 //!   or the stream any of them handed, reaches the view, and its slot names that application.
 //! - **No frame is recorded or kept.** A frame goes from the tap's mailbox, or a picture from the
 //!   stream, resampled to RGBA8, into the surface and nowhere else: no file, frame store, artifact,
-//!   record or log. The table lives in memory and ends with the Runtime. Since S5 (0.12.193) a view
+//!   record or log. The table lives in memory and ends with the Runtime. Since S5 (0.12.194) a view
 //!   leaves two records, its open and its end, which `live_view_record.rs` hands to the ledger
 //!   without waiting for it; no renewal, no status and no frame leaves one. The daemon's log has
 //!   one line at each open and end of a view

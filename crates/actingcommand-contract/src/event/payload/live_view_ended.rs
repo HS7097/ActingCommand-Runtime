@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The console's live view, slice S5 (since 0.12.193; `ledger` revision 20; the coordinator's
+//! The console's live view, slice S5 (since 0.12.194; `ledger` revision 20; the coordinator's
 //! rulings of 12-20, question 4; `contracts/live-view.md`, "The two records of a view"):
 //! `live_view_ended`, the record of a view's end. Its open is a `command.received` of the same
 //! action, `runtime.live_view`, that names the view ([`CommandPayloadDraft::live_view_opened`]).

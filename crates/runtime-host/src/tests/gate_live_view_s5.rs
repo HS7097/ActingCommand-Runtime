@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The console's live view, slice S5 (since 0.12.193; `ledger` 20; the coordinator's rulings of
+// The console's live view, slice S5 (since 0.12.194; `ledger` 20; the coordinator's rulings of
 // 12-20, questions 4 and 5; contracts/live-view.md, "The two records of a view"), on a real host
 // with a fake device: the ledger read once the host is closed, when every end is handed over.
 // - s5_h1: a view closed, one whose lease ran out, one whose connection ended, one a frame outgrew,

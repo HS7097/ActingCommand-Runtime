@@ -8,7 +8,7 @@ numbers and synchronisation are [live-view-surface.md](live-view-surface.md)'s. 
 **since 0.12.182 (S2) the Runtime serves the four requests** with the frames the device's sessions
 take (below), and **(S3) shows a device whose capture backend keeps a continuous stream from that
 stream** ("The stream", below); **since 0.12.185 (S6) the Runtime may open a stream of an emulator
-for its views alone** ("The managed stream", below; for no application by default); **since 0.12.193
+for its views alone** ("The managed stream", below; for no application by default); **since 0.12.194
 (S5) that a view opened and that it ended are recorded** ("The two records of a view", below), and
 nothing else of a view is; frames taken for an idle view are a later slice's. Shapes:
 `crates/actingcommand-contract`, `runtime/live_view.rs` and `event/payload/live_view_ended.rs`; the
@@ -324,7 +324,7 @@ name.
 
 ## The two records of a view (S5)
 
-Since 0.12.193 (`ledger` 20, one way; the coordinator's rulings of 12-20, questions 4 and 5). A view
+Since 0.12.194 (`ledger` 20, one way; the coordinator's rulings of 12-20, questions 4 and 5). A view
 leaves two records, so that who watched which device, for how long, how many frames it got and why it
 ended can be looked up afterwards. Renewals, status reads, frames, the frames taken for a view and
 the managed stream's own opens and closes are not recorded; an open that is refused is only in its

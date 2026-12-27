@@ -328,7 +328,7 @@ Observational: `provider.startup_observed`; `monitor.probe_requested`,
 `recognition.requested`, `completed`, `failed`; `artifact.verified`,
 `artifact.pin_recorded`; `runtime.fact_recorded` and `runtime.fact_invalidated`
 with an instance scope; `runtime.lifecycle_observed` carrying `device.self_check`,
-`live_view_ended` (the end of a live view, since 0.12.193; its open, a
+`live_view_ended` (the end of a live view, since 0.12.194; its open, a
 `command.received`, is durable) or the phases `backend_open_observed`, `adb_target_recovery` and
 `device_diagnostic_detail`. Everything else is durable, including
 `perf.balance_changed`, `artifact.created`, Runtime-scoped runtime facts (the
@@ -473,7 +473,7 @@ else, so the scope holds no resource and no capture) gets no close. The start re
 that one record and passes over the scope, so the closes it writes do not grow with
 the client actions of the epoch. The scope stays among the scope sources, so the
 closes an earlier start wrote for such scopes still check on replay.
-Since 0.12.193 the same holds of a scope whose records are all a live view's own
+Since 0.12.194 the same holds of a scope whose records are all a live view's own
 ([live-view.md](live-view.md), "The two records of a view"): its open, and its end
 when it has one. The start reads the scope's first record and, only when that is a
 view's, the records of its request through the scope's last; one record among them

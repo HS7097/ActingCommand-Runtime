@@ -242,7 +242,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   stays. The evidence of two color judgements raises `max` to 19: the optional members
 ///   `color_share` and `color_compare` of a task-diagnostic target row, shapes and reader only;
 ///   revision-3 to revision-18 ledgers are still read, so [3, 19], one way. The console's live
-///   view, S5 (0.12.193), raises `max` to 20: the closed action `runtime.live_view` with the
+///   view, S5 (0.12.194), raises `max` to 20: the closed action `runtime.live_view` with the
 ///   member `view_id` of its `command.received`, a view's open, and the runtime payload
 ///   `live_view_ended`, its end; revision-3 to revision-19 ledgers are still read, so [3, 20], one
 ///   way.
