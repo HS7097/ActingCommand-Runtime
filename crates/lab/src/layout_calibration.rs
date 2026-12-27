@@ -27,6 +27,10 @@ pub struct LayoutCalibration {
     pub anchor_area: DisplayArea,
     pub insets: CaptureInsets,
     pub limit_s: u32,
+    /// Whether the page check compares a template short of its bar a second time, both sides
+    /// smoothed: what `execution.smoothed_retry.enabled` is on the Runtime whose run is asked
+    /// about. A run judges by that key, and the evaluator's own default is not it.
+    pub smoothed_retry: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +55,9 @@ pub struct LayoutCalibrationCandidate {
     /// `display_calibration_refinement_refused`); absent where they gave none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refinements: Vec<Outcome>,
+    /// Since 0.12.198: whether the page check compared a second time
+    /// ([`LayoutCalibration::smoothed_retry`]); a refusal's details say it too.
+    pub smoothed_retry: bool,
 }
 
 impl<P: LabPorts> Lab<P> {
@@ -67,7 +74,8 @@ impl<P: LabPorts> Lab<P> {
         })?;
         let package = PreparedContainedTask::from_bundle(bundle)
             .map_err(|error| LabError::package_invalid(error.to_string()))?
-            .with_template_allowance(allowance);
+            .with_template_allowance(allowance)
+            .with_smoothed_retry(options.smoothed_retry);
         let (declarations, whole_pages) = read_probe_calibration(&options.root, &package)?;
         let scene = load_scene(
             self,
@@ -151,7 +159,10 @@ impl<P: LabPorts> Lab<P> {
                         .base_width(base.0)
                         .base_height(base.1),
                 );
-                let mut details = json!({"outcome": outcome.envelope(Detail::Full)});
+                let mut details = json!({
+                    "outcome": outcome.envelope(Detail::Full),
+                    "smoothed_retry": options.smoothed_retry
+                });
                 if !refinements.is_empty() {
                     details["refinements"] = json!(refinements);
                 }
@@ -195,6 +206,7 @@ impl<P: LabPorts> Lab<P> {
             })?,
             tolerance_px: CALIBRATION_TOLERANCE_PX,
             refinements,
+            smoothed_retry: options.smoothed_retry,
         })
     }
 }

@@ -20,6 +20,9 @@
         "misplaced_px": "optional",
         "target_id": "optional",
         "page_ids": "optional",
+        "unmet_target_id": "optional",
+        "unmet_target_problem": "optional",
+        "unmet_target_score_milli": "optional",
         "pack_operation_id": "optional",
         "path": "optional",
         "other_path": "optional",
@@ -36,7 +39,7 @@
       "since": "0.12.15",
       "description": "A frame, region or input could not be mapped between the package's base size and the delivered frame, or the display's calibration could not be used; display_problem says why. The refused input was not sent, though a run may have sent earlier ones. At most that run or request ends; a display rule view reports it inside its answer.",
       "common_causes": "The display is no scale of the package's base and no display layout is declared, the display is smaller than the base, or it shows the other orientation. A safe-area or calibration declaration is missing or invalid, no calibration is stored, or a calibration failed. A region or an input box does not fit the mapped frame, or this path does not take a translated or cropped frame.",
-      "handling": "Read display_problem, stage and any caused_by. For layout_undeclared or scale_below_base compare frame_width and frame_height with base_width and base_height: declare a display layout for that display, or use one at least the base size. For orientation_mismatch see what was in front of the device. For the safe_area problems correct the file at path, other_path or json_pointer, or the instance's device model setting, which config_key names when given. For calibration_undeclared, also as the caused_by of calibration_missing, correct the declaration, pages, server feature package and marks. For any other calibration_missing a successful calibration in a run stores the factor; read-only lookups never measure. For the other calibration problems read what was measured, on page_id at factor_milli: score_milli the lowest mark score, misplaced_px and target_id the mark farthest from its place, page_ids the pages recognised; then check the declared pages and marks against that display. For translation_unsupported the layout is not at fault: press a Lab coordinate with the device-pixel commands, replace a Lab form that judges frames itself with observe --capture or do --capture on an element, and for a scan record the drag box the detail names in the zone of its tracking area; a Lab recording (record start, or a command with --record) is not made on such a display, so record on a display of the base size or on one the rule in effect maps by a pure scale; a cropped frame is not taken at all. For outside_frame, collapsed or between_zones check the box and anchor of target_id or pack_operation_id; collapsed at stage display_map_build names neither, so check the areas of the display layout and the safe-area insets. base_undeclared, base_not_unique and rotation_unknown come from the display rule view and do not say that a run would be refused."
+      "handling": "Read display_problem, stage and any caused_by. For layout_undeclared or scale_below_base compare frame_width and frame_height with base_width and base_height: declare a display layout for that display, or use one at least the base size. For orientation_mismatch see what was in front of the device. For the safe_area problems correct the file at path, other_path or json_pointer, or the instance's device model setting, which config_key names when given. For calibration_undeclared, also as the caused_by of calibration_missing, correct the declaration, pages, server feature package and marks. For any other calibration_missing a successful calibration in a run stores the factor; read-only lookups never measure. For the other calibration problems read what was measured, on page_id at factor_milli: score_milli the lowest mark score, misplaced_px and target_id the mark farthest from its place, page_ids the pages recognised; then check the declared pages and marks against that display. For calibration_unverified, unmet_target_id names the target that kept page_id from being recognised and unmet_target_problem why: correct that target, or what it hangs on, in the server's feature package; without it another whole page was recognised beside page_id. For translation_unsupported the layout is not at fault: press a Lab coordinate with the device-pixel commands, replace a Lab form that judges frames itself with observe --capture or do --capture on an element, and for a scan record the drag box the detail names in the zone of its tracking area; a Lab recording (record start, or a command with --record) is not made on such a display, so record on a display of the base size or on one the rule in effect maps by a pure scale; a cropped frame is not taken at all. For outside_frame, collapsed or between_zones check the box and anchor of target_id or pack_operation_id; collapsed at stage display_map_build names neither, so check the areas of the display layout and the safe-area insets. base_undeclared, base_not_unique and rotation_unknown come from the display rule view and do not say that a run would be refused."
     },
     "display_map_stale": {
       "category": "warning",
@@ -137,13 +140,16 @@
         "misplaced_px": "required",
         "refined_factor_milli": "required",
         "refined_misplaced_px": "optional",
+        "unmet_target_id": "optional",
+        "unmet_target_problem": "optional",
+        "unmet_target_score_milli": "optional",
         "operation": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.198",
       "description": "The factor the places of a display calibration's marks gave, refined_factor_milli, did not hold when it was measured on the same frame, so the factor the sweep had placed, factor_milli, was judged as if there had been none. display_problem says why it did not hold.",
-      "common_causes": "calibration_unmatched: a mark was not found under it, or not once. calibration_misplaced: its farthest mark lay beyond the tolerance or farther from its place than under factor_milli, as when the marks do not follow the anchors they declare. calibration_unverified: the page was not recognised alone under it.",
+      "common_causes": "calibration_unmatched: a mark was not found under it, or not once. calibration_misplaced: its farthest mark lay beyond the tolerance or farther from its place than under factor_milli, as when the marks do not follow the anchors they declare. calibration_unverified: the page was not recognised alone under it; unmet_target_id names the target that kept it from being recognised and unmet_target_problem why, where one did.",
       "handling": "When the run's calibration held, nothing needs to be done. When the run failed with calibration_misplaced, check the marks of page_id: each one's base place and the anchor it declares."
     }
   },

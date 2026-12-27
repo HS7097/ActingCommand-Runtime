@@ -100,7 +100,8 @@ runs do ([runtime-config.md](runtime-config.md), "A second comparison on a resam
 "Live"); a template evaluation of any answer that reached its bar only on that comparison carries
 `smoothed` `{sigma_milli, scale_milli, dx, dy}`. The offline readings of a saved frame larger than
 the base compare a second time, the evaluator's own default, whatever the Runtime's switch says:
-they are how saved frames are checked before the switch is turned on. Workflow #392 RM-1b: a
+they are how saved frames are checked before the switch is turned on (but `layout probe
+--calibration-root`, below). Workflow #392 RM-1b: a
 template read from one of the instance's variants is compared once, live and offline alike, as
 the instance's runs compare it.
 
@@ -140,7 +141,9 @@ list and calibration declaration, that server's feature package and one saved sc
 the template options, anchor area, insets and `--sweep-limit-s`, refusing a manual factor, page,
 tolerance or sweep. The run's three steps and page rules yield only a `first_frame_candidate`;
 expiry or a failed match yields no candidate. The Runtime alone takes a second frame and stores
-a verified result.
+a verified result. Since 0.12.198 its page check compares a template once, as the Runtime ships, and
+a second time only with `--smoothed-retry` (MCP `smoothed_retry`, for a Runtime whose
+`execution.smoothed_retry.enabled` is `true`); the answer says which.
 
 Workflow #522 C (0.12.183; [display-adapter.md](display-adapter.md) section 14, "The boxes of a
 page"): `layout boxes (--scene <png> | --frame-width-px <n> --frame-height-px <n>) (--package

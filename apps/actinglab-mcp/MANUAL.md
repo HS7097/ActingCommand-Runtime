@@ -989,7 +989,13 @@ naming this file.
   timeout or no match fails. Since 0.12.197 a refusal
   `display_map_unresolved` at `display_calibration` names in `details.outcome.values` what it
   measured: `page_id`, `factor_milli`, `score_milli`, `misplaced_px`, `target_id` (the mark that
-  far off) and, when the pages did not verify, `page_ids`. No input or fact is written;
+  far off) and, when the pages did not verify, `page_ids`; since 0.12.198 also `unmet_target_id`,
+  the target that kept the declared page from being recognised, `unmet_target_problem`, why
+  (`template_below_threshold`, `anchor_not_matched`, `text_not_read`, `text_mismatch`,
+  `low_confidence` and others, `contracts/display-adapter.md` section 15), and
+  `unmet_target_score_milli`, never a text that was read. The page check compares a template once,
+  as the Runtime ships; give `smoothed_retry` for a Runtime whose `execution.smoothed_retry.enabled`
+  is `true`, and read in the answer's `smoothed_retry` which it was. No input or fact is written;
   the Runtime must still verify a second frame.
 - **The boxes of a page** (Workflow #522 C, 0.12.183; `contracts/display-adapter.md` section 14,
   "The boxes of a page"). `ac_layout_boxes` (`scene`, or `frame_width_px` and `frame_height_px`

@@ -795,7 +795,7 @@ impl RuntimeContainedTask<'_> {
             shape.anchor_area,
             point.factor_milli,
         );
-        let refusal = |problem, recognised| {
+        let refusal = |problem, recognised, unmet| {
             features.failed(
                 verify,
                 &CalibrationRefusal {
@@ -803,12 +803,14 @@ impl RuntimeContainedTask<'_> {
                     page: Some(page),
                     point: Some(point),
                     recognised,
+                    unmet,
                 },
             )
         };
-        // No page is judged on a frame of another shape, so none is named as recognised.
+        // No page is judged on a frame of another shape, so none is named as recognised, and no
+        // target.
         if features.shape(verify, *rule) != *shape {
-            return Err(refusal(DisplayProblem::CalibrationUnverified, None));
+            return Err(refusal(DisplayProblem::CalibrationUnverified, None, None));
         }
         let verified = features
             .probe(verify)
@@ -818,6 +820,7 @@ impl RuntimeContainedTask<'_> {
             return Err(refusal(
                 DisplayProblem::CalibrationUnverified,
                 Some(verified.recognised),
+                verified.unmet,
             ));
         }
         self.ensure_active()?;
@@ -827,7 +830,7 @@ impl RuntimeContainedTask<'_> {
             score_milli: (point.score.clamp(0.0, 1.0) * 1_000.0).round() as u32,
             misplaced_px: point
                 .misplaced_px
-                .ok_or_else(|| refusal(DisplayProblem::CalibrationMisplaced, None))?,
+                .ok_or_else(|| refusal(DisplayProblem::CalibrationMisplaced, None, None))?,
             page: page.page.clone(),
             run: super::resource_book::book_identifier_text(self.run_id.transport())
                 .ok_or_else(encode_error)?,

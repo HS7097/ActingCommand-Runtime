@@ -8,8 +8,8 @@
 //! the declared marks, with the instance's template variants and allowance.
 
 use super::{
-    ContainedTaskError, PreparedContainedTask, contained_task_admission_error,
-    recognition_target_id,
+    ContainedTaskError, PreparedContainedTask, contained_task_admission_error, first_failed_target,
+    recognition_target_id, target_score_milli,
 };
 use crate::codes::ExecutionKernelCode;
 use crate::{
@@ -27,9 +27,11 @@ use actingcommand_contract::{
 };
 use actingcommand_device::Frame;
 use actingcommand_display_adapter::{DisplayCode, DisplayProblem};
+use actingcommand_page_detector::{PageEvaluation, PageTargetRole};
 use actingcommand_recognition::{Scene, SearchClock, score_milli};
 use actingcommand_recognition_pack::{
-    PackRegion, RecognitionTarget, TemplateTarget, searched_factors,
+    PackRegion, RecognitionTarget, TemplateTarget, UnmetTarget, UnmetTargetProblem,
+    searched_factors,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,6 +246,35 @@ impl PreparedContainedTask {
             self.resolution(),
         ))
     }
+
+    /// Since 0.12.198: the first target that kept the page of `evaluation` from being recognised
+    /// ([`first_failed_target`]) and why; `None` for a page that was.
+    fn unmet_target(&self, evaluation: &PageEvaluation) -> Option<UnmetTarget> {
+        let target = first_failed_target(evaluation)?;
+        if target.role == PageTargetRole::Forbidden {
+            return Some(UnmetTarget {
+                target_id: target.target_id.clone(),
+                problem: UnmetTargetProblem::ForbiddenPassed,
+                score_milli: target_score_milli(&target.evaluation),
+            });
+        }
+        self.evaluator.unmet_target(&target.evaluation)
+    }
+}
+
+/// `outcome` with the target that kept a page from being recognised, why, and its score or
+/// confidence. The target's id, a word and a number: never a text that was read.
+fn with_unmet_target(outcome: Outcome, unmet: Option<&UnmetTarget>) -> Outcome {
+    let Some(unmet) = unmet else {
+        return outcome;
+    };
+    let outcome = outcome
+        .unmet_target_id(unmet.target_id.as_str())
+        .unmet_target_problem(unmet.problem);
+    match unmet.score_milli {
+        Some(score) => outcome.unmet_target_score_milli(score),
+        None => outcome,
+    }
 }
 
 /// One template mark of a package as a calibration reads it.
@@ -321,7 +352,7 @@ pub struct CalibrationFirstFrame<'a> {
 
 /// The factor the places of a page's marks gave beside the candidate its sweep placed, and what
 /// became of it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CalibrationRefinedPage<'a> {
     pub page: &'a DisplayCalibrationPage,
     pub refinement: CalibrationRefinement,
@@ -329,13 +360,16 @@ pub struct CalibrationRefinedPage<'a> {
     /// (`CalibrationRefinement::refused`), or the page's rules did not recognise the page alone
     /// under it. `None` where it was taken.
     pub refused: Option<DisplayProblem>,
+    /// The target that kept the page from being recognised under it, where one did.
+    pub unmet: Option<UnmetTarget>,
 }
 
 impl CalibrationRefinedPage<'_> {
     /// What a run records of it: `display_calibration_refined`, or
     /// `display_calibration_refinement_refused` with the reason; both the page, the placed
     /// candidate's factor and how far its farthest mark lies, and the same of the factor the
-    /// places gave (no distance where a mark was not found, or not once).
+    /// places gave (no distance where a mark was not found, or not once), and the target that kept
+    /// the page from being recognised, where one did.
     pub fn outcome(&self) -> Outcome {
         let CalibrationRefinement { scored, refined } = &self.refinement;
         let mut outcome = match self.refused {
@@ -355,7 +389,7 @@ impl CalibrationRefinedPage<'_> {
         {
             outcome = outcome.refined_misplaced_px(off);
         }
-        outcome
+        with_unmet_target(outcome, self.unmet.as_ref())
     }
 }
 
@@ -373,6 +407,10 @@ pub struct CalibrationRefusal<'a> {
     /// For `calibration_unverified`, every page the verification recognised; `None` where no page
     /// was judged.
     pub recognised: Option<Vec<String>>,
+    /// Since 0.12.198, for `calibration_unverified`: the target that kept the declared page from
+    /// being recognised; `None` where that page was and another whole page too, or no page was
+    /// judged.
+    pub unmet: Option<UnmetTarget>,
 }
 
 impl CalibrationRefusal<'_> {
@@ -403,7 +441,8 @@ impl CalibrationRefusal<'_> {
 
     /// `outcome` with what was measured, as a run's failure and the layout probe's refusal both
     /// name it: the page, the candidate's factor and its lowest score, how far its farthest mark
-    /// lies and which mark that is, and the pages recognised. Ids and geometry, never a pixel.
+    /// lies and which mark that is, the pages recognised, and the target that kept the page from
+    /// being one of them. Ids, words and numbers, never a pixel nor a text that was read.
     /// Where nothing was placed a mark was not found, or not once, so no distance is told.
     pub fn measured(&self, outcome: Outcome) -> Outcome {
         let Some(page) = self.page else {
@@ -423,10 +462,10 @@ impl CalibrationRefusal<'_> {
                 }
             }
         }
-        match &self.recognised {
-            Some(pages) => outcome.page_ids(pages.iter().map(String::as_str)),
-            None => outcome,
+        if let Some(pages) = &self.recognised {
+            outcome = outcome.page_ids(pages.iter().map(String::as_str));
         }
+        with_unmet_target(outcome, self.unmet.as_ref())
     }
 }
 
@@ -436,6 +475,8 @@ pub struct CalibrationVerification {
     pub holds: bool,
     /// Every page recognised, overlays too, in the package's order, without the game's prefix.
     pub recognised: Vec<String>,
+    /// The first target that kept the declared page from being recognised, where it was not.
+    pub unmet: Option<UnmetTarget>,
 }
 
 pub struct CalibrationProbe<'a> {
@@ -453,17 +494,26 @@ impl CalibrationProbe<'_> {
     ) -> Result<CalibrationVerification, ContainedTaskError> {
         let pages = self.package.page_ids();
         let scale = self.image.under(self.package, layout)?;
-        let recognised = self
+        let evaluations = self
             .package
-            .matching_pages_on_scene(&scale.scene, &pages)?
+            .page_evaluations_on_scene(&scale.scene, &pages)?;
+        let anchor = |evaluation: &PageEvaluation| {
+            canonical_page_anchor(self.package.game(), &evaluation.page_id)
+        };
+        let recognised = evaluations
             .iter()
-            .map(|matched| canonical_page_anchor(self.package.game(), matched))
+            .filter(|evaluation| evaluation.matched)
+            .map(anchor)
             .collect::<Vec<_>>();
         let another = |anchor: &String| anchor != page && self.whole_pages.contains(anchor);
         Ok(CalibrationVerification {
             holds: recognised.iter().any(|anchor| anchor == page)
                 && !recognised.iter().any(another),
             recognised,
+            unmet: evaluations
+                .iter()
+                .find(|evaluation| !evaluation.matched && anchor(evaluation) == page)
+                .and_then(|evaluation| self.package.unmet_target(evaluation)),
         })
     }
 
@@ -488,6 +538,7 @@ impl CalibrationProbe<'_> {
             page: None,
             point: None,
             recognised: None,
+            unmet: None,
         };
         let mut refinements = Vec::new();
         for page in &declarations.pages {
@@ -504,18 +555,21 @@ impl CalibrationProbe<'_> {
             let widened = measured.sweep.widened;
             if let Some(refinement) = measured.refinement {
                 let point = refinement.refined;
-                let refused = match refinement.refused() {
-                    Some(problem) => Some(problem),
+                let (refused, unmet) = match refinement.refused() {
+                    Some(problem) => (Some(problem), None),
                     None => {
                         let mapped = calibration_layout(rule, point.factor_milli);
                         let verified = self.verify(&mapped, &page.page).map_err(&failure)?;
-                        (!verified.holds).then_some(DisplayProblem::CalibrationUnverified)
+                        let refused =
+                            (!verified.holds).then_some(DisplayProblem::CalibrationUnverified);
+                        (refused, verified.unmet)
                     }
                 };
                 refinements.push(CalibrationRefinedPage {
                     page,
                     refinement,
                     refused,
+                    unmet,
                 });
                 if refused.is_none() {
                     return Ok(CalibrationFirstFrame {
@@ -529,7 +583,7 @@ impl CalibrationProbe<'_> {
                 }
                 active()?;
             }
-            let (problem, point, recognised) = match measured.placement {
+            let (problem, point, verified) = match measured.placement {
                 CalibrationPlacement::Placed(point) => {
                     let mapped = calibration_layout(rule, point.factor_milli);
                     let verified = self.verify(&mapped, &page.page).map_err(&failure)?;
@@ -546,7 +600,7 @@ impl CalibrationProbe<'_> {
                     (
                         DisplayProblem::CalibrationUnverified,
                         Some(point),
-                        Some(verified.recognised),
+                        Some(verified),
                     )
                 }
                 CalibrationPlacement::Misplaced(point) => {
@@ -564,11 +618,16 @@ impl CalibrationProbe<'_> {
                     });
                 }
             };
+            let (recognised, unmet) = match verified {
+                Some(verified) => (Some(verified.recognised), verified.unmet),
+                None => (None, None),
+            };
             let refusal = CalibrationRefusal {
                 problem,
                 page: Some(page),
                 point,
                 recognised,
+                unmet,
             };
             if refusal.nearer_than(&nearest) {
                 nearest = refusal;
@@ -608,6 +667,7 @@ mod tests {
                 misplaced_mark: Some(1),
             }),
             recognised: None,
+            unmet: None,
         };
         for (nearer, farther) in [
             (refusal(Unverified, 0.96, 2), refusal(Misplaced, 1.0, 3)),

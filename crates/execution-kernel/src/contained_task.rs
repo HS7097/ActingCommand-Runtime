@@ -65,8 +65,8 @@ use actingcommand_contract::{
 use actingcommand_device::{Frame, PixelFormat};
 use actingcommand_pack_containment::{ContainmentError, LoadedBundle};
 use actingcommand_page_detector::{
-    PageBatchResult, PageDetector, PageEvaluation, PageOutcome, PageSet, PageTargetRole,
-    require_all_page_evaluations,
+    PageBatchResult, PageDetector, PageEvaluation, PageOutcome, PageSet, PageTargetEvaluation,
+    PageTargetRole, require_all_page_evaluations,
 };
 // Workflow #373 NAV-5: the runtime keeps the scene of an entry check's last frame for its
 // first locate (M-373 §5.2 item 1).
@@ -5566,6 +5566,21 @@ impl PreparedContainedTask {
         scene: &Scene,
         pages: &[&str],
     ) -> Result<Vec<String>, ContainedTaskError> {
+        Ok(self
+            .page_evaluations_on_scene(scene, pages)?
+            .into_iter()
+            .filter(|evaluation| evaluation.matched)
+            .map(|evaluation| evaluation.page_id)
+            .collect())
+    }
+
+    /// The evaluations [`Self::matching_pages_on_scene`] takes the matched pages from, matched or
+    /// not, in `pages` order, or its error.
+    fn page_evaluations_on_scene(
+        &self,
+        scene: &Scene,
+        pages: &[&str],
+    ) -> Result<Vec<PageEvaluation>, ContainedTaskError> {
         let results = {
             let context = self.evaluator.scene_context(scene);
             self.detector
@@ -5574,7 +5589,7 @@ impl PreparedContainedTask {
         let failure_code = page_batch_failure_code(&results);
         let unresolved = page_batch_unresolved(&results);
         let timed_out = page_batch_timed_out(&results);
-        let evaluations = results
+        results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
                     .with_ppocr_diagnostics(error.ppocr_diagnostics())
@@ -5586,12 +5601,7 @@ impl PreparedContainedTask {
                         .with_ppocr_diagnostics(error.ppocr_diagnostics());
                 failure.provider_timed_out = timed_out;
                 failure
-            })?;
-        Ok(evaluations
-            .into_iter()
-            .filter(|evaluation| evaluation.matched)
-            .map(|evaluation| evaluation.page_id)
-            .collect())
+            })
     }
 
     /// #411 A56 (P10): the pages a run of this package that the host starts itself recognises at
@@ -12045,7 +12055,7 @@ fn target_score_milli(evaluation: &TargetEvaluation) -> Option<u32> {
 /// `any_of` groups, `forbidden`), that ruled it out: a `required` target that did not pass, the
 /// first target of an `any_of` group none of whose targets passed, or a `forbidden` target that
 /// passed. A target the page recognition skipped rules nothing out, nor does a group holding one.
-fn first_failed_target_id(evaluation: &PageEvaluation) -> Option<String> {
+fn first_failed_target(evaluation: &PageEvaluation) -> Option<&PageTargetEvaluation> {
     let of_role = |role: PageTargetRole| {
         evaluation
             .target_results
@@ -12065,10 +12075,12 @@ fn first_failed_target_id(evaluation: &PageEvaluation) -> Option<String> {
         .and_then(|group| group.first().copied());
     let forbidden =
         of_role(PageTargetRole::Forbidden).find(|target| target.skipped.is_none() && target.passed);
-    required
-        .or(any_of_group)
-        .or(forbidden)
-        .map(|target| target.target_id.clone())
+    required.or(any_of_group).or(forbidden)
+}
+
+/// The id of [`first_failed_target`].
+fn first_failed_target_id(evaluation: &PageEvaluation) -> Option<String> {
+    first_failed_target(evaluation).map(|target| target.target_id.clone())
 }
 
 /// The rectangle the evaluator actually used, in frame pixels; `None` when it used no fixed one.

@@ -169,3 +169,43 @@ actingcommand_contract::outcome_vocabulary! {
         Parses => "parses",
     }
 }
+
+// Since 0.12.198 (`contracts/display-adapter.md` section 15, "What a failure measured").
+actingcommand_contract::outcome_vocabulary! {
+    /// Why a target kept its page from being recognised (`unmet_target_problem`).
+    pub enum UnmetTargetProblem: "unmet_target_problem" {
+        /// The template's best place scored below its bar.
+        TemplateBelowThreshold => "template_below_threshold",
+        /// A colour, a colour digest or a colour share was not the expected one, or the colour
+        /// checked beside a template that reached its bar was not.
+        ColorMismatch => "color_mismatch",
+        /// The place where a template that reached its bar has its colour checked left the frame.
+        ColorUnplaced => "color_unplaced",
+        /// The template reached its bar in a window darker or flatter than its floor.
+        LumaBelowFloor => "luma_below_floor",
+        /// A target that must be the only one of its kind was found at a second place.
+        MatchNotUnique => "match_not_unique",
+        /// A template the text's region hangs on was not found, so no text was read.
+        AnchorNotMatched => "anchor_not_matched",
+        /// The two templates the text's region lies between leave it too little width, so no text
+        /// was read.
+        RegionTooNarrow => "region_too_narrow",
+        /// The read gave no text.
+        TextNotRead => "text_not_read",
+        /// The read gave a text that is none of the expected ones, whatever its confidence.
+        TextMismatch => "text_mismatch",
+        /// The expected text was found outside every cell it may stand in.
+        TextOutsideCells => "text_outside_cells",
+        /// The classifier gave none of the labels the target takes.
+        LabelMissing => "label_missing",
+        /// The expected text or label was read with less than the least confidence, or with none
+        /// told.
+        LowConfidence => "low_confidence",
+        /// A side of a value test could not be read as a value.
+        ValueUnresolved => "value_unresolved",
+        /// The values of a value test were read and do not compare as it asks.
+        ValueNotMet => "value_not_met",
+        /// A target the page forbids was found.
+        ForbiddenPassed => "forbidden_passed",
+    }
+}
