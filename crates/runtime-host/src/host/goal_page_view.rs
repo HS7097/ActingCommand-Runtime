@@ -29,6 +29,10 @@
 //! store's lock alone the instance's two goal records (the page's version, when the records were
 //! set, the stored targets), and answer `crate::goal_page_needs::read_kept_part`; a page not in
 //! memory is answered as above.
+//!
+//! Workflow #522 BOOK-B5-3 (`runtime-client` 41): a page of `needs` asked with `with_book` also
+//! says which holdings of its numbers came from the instance's resource book. That is part of what
+//! the policy host keeps of the evaluation: no book is read for the page, and nothing is noted.
 
 use super::goals::{
     StoredRecord, goal_declaration, kept_remedy_table, page_in_memory, page_sources, page_version,
@@ -65,17 +69,19 @@ impl HostShared {
     /// `GoalPageView` (Workflow #455 RR4b-1): see the module's description. An alias no instance
     /// has is Denied `instance_unknown`; every refusal is Denied and records nothing. Workflow
     /// #455 RR4b-2: the parts `needs`, `items` and `lines` are read apart
-    /// ([`Self::goal_page_kept_read`]).
+    /// ([`Self::goal_page_kept_read`]). Workflow #522 BOOK-B5-3: `with_book` is asked of `needs`;
+    /// every other part answers as without it.
     pub(super) fn goal_page_view(
         &self,
         instance_alias: &str,
         part: &GoalPagePart,
         cursor: Option<&GoalPageCursor>,
         limit: Option<u32>,
+        with_book: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         self.resolve_instance(instance_alias)?;
         let read = if part.pages_set() {
-            self.goal_page_kept_read(instance_alias, part, cursor, limit)
+            self.goal_page_kept_read(instance_alias, part, cursor, limit, with_book)
         } else {
             self.goal_page_view_read(instance_alias, part, cursor, limit)
         };
@@ -102,6 +108,7 @@ impl HostShared {
         part: &GoalPagePart,
         cursor: Option<&GoalPageCursor>,
         limit: Option<u32>,
+        with_book: bool,
     ) -> RuntimeHostResult<GoalPageView> {
         let sample = self.runtime_clock_sample()?;
         let instance = self.page_instance(instance_alias)?;
@@ -194,6 +201,7 @@ impl HostShared {
                 records_set_at_unix_ms,
                 needs_tables.map(|(tables, _)| tables.as_ref()),
                 now.tables_sha256.as_deref(),
+                with_book,
             ),
         };
         let head = page_head(

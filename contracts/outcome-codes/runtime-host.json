@@ -17485,12 +17485,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports resource target view instance unconfigured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested instance had no matching policy entry for a target, goal or pool operation. The target view normally checks the same facts before the goal page rechecks them. A standalone target view refuses missing or mismatched policy inputs earlier, as policy_inputs_unconfigured or policy_instance_metadata_untrusted.",
+      "common_causes": "This Runtime may have no policy section configured; goal and pool operations then read an empty instance list. Otherwise the instance was removed while the request was being read, because startup refuses a policy instance list that differs from the configured instances.",
+      "handling": "Check whether the configuration in use has a policy section and whether the instance was just removed. If the same snapshot gives different lookup results, preserve both and report the inconsistency. Verify the intended instance before any edit."
     },
     "resource_target_view_internal": {
       "category": "error",
@@ -17505,12 +17505,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports resource target view internal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not encode an already decoded stored target into the resource target view. The target view, goal page or goal edit that needed the view was denied.",
+      "common_causes": "Not expected in this version: the stored targets were already read and checked before this step. Seeing it means an internal fault while encoding one of them.",
+      "handling": "Record the request and the Runtime version and report the fault. The operation always names resource_target_view, even when a goal page or goal edit met it. Do not infer from it that the catalog or the stored targets are wrong."
     },
     "resource_target_view_invalid": {
       "category": "error",
@@ -17525,12 +17525,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports resource target view invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The assembled resource target view failed the response contract. The host withheld the view.",
+      "common_causes": "Not expected in this version: a stored policy with a bad digest or too many targets is refused earlier as resource_target_view_policy_unreadable, and each reading is built together with its time. Seeing it means an internal invariant broke.",
+      "handling": "Record the request and the Runtime version and report the fault; the refused view is not returned. Do not infer an empty target list from this refusal."
     },
     "resource_target_view_policy_inconsistent": {
       "category": "error",
@@ -17545,12 +17545,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports resource target view policy inconsistent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The projected target policy could not be matched to the active fact revision for this instance. The host withheld the view.",
+      "common_causes": "Not expected in this version: the policy and its revision are read from the same store under one gate, and both digests are written from one value. Seeing it means the stored record did not come from a target or goal write, or an internal invariant broke.",
+      "handling": "Compare the instance's projected policy with the active revision and publication history. Resolve the discrepancy before relying on the view."
     },
     "resource_target_view_policy_unreadable": {
       "category": "error",
@@ -17625,12 +17625,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A session.resource_targets record the Runtime built is not one its readers take. In EditGoal (#503 GOAL-1, since 0.12.88; contracts/runtime-interface.md, \"Goal request kinds\") it is the refusal of that request alone, Denied with runtime_code invalid_request, when the record the edit composed does not read back: nothing is appended, the stored record is as it was, nothing is latched and the Runtime goes on; the daemon writes its ERROR line. Elsewhere (the fact record of an EditGoal or an ApplyResourceTargets that the Runtime could not encode, a publication of the key that is not one instance's record) it is fatal, a fault of the Runtime only. Until 0.12.88 the EditGoal case was fatal too and stopped the Runtime.",
-      "common_causes": "A fault of the Runtime's composition of a goal record; until 0.12.88, an EditGoal whose target named its pool by a composed copy's id.",
-      "handling": "In EditGoal: read the goal page and send the request again; if it is refused again, report it with the daemon's ERROR line. A fatal one stops the Runtime as every fatal condition does."
+      "description": "The host composed a resource target record that it could not validate or read back before publication. A goal edit is denied alone with runtime_code invalid_request: nothing is appended and the stored record is unchanged. A failed record construction or publication shape check halts the Runtime.",
+      "common_causes": "A fault in the Runtime's own composition of the record. The halting checks are not expected to fail in this version: the record's contents are checked before it is built, and neither writer passes through the publication shape check.",
+      "handling": "After a denied goal edit, read the goal page and send the request again; if it is refused again, report it with the daemon's ERROR line. If host_halted is true, an internal invariant broke: report it, and verify the active revision after restart before any new edit."
     },
     "restore_artifact_size_overflow": {
       "category": "error",
@@ -17745,12 +17745,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports restored projection mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The rebuilt ledger and artifact binding differs from the verified backup after restore. The target did not pass verification.",
+      "common_causes": "Not expected in this version: a copied file that differs from the backup is refused earlier as restored_material_mismatch, and the backup's own binding was verified first. Seeing it means something changed the target during the restore or an internal invariant broke.",
+      "handling": "Keep the target out of service. Compare both bindings and investigate differences before restoring to a fresh location."
     },
     "restored_state_mismatch": {
       "category": "error",
@@ -17765,12 +17765,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports restored state mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The reopened restore target has a state digest different from the verified backup. The host did not certify the copy.",
+      "common_causes": "Not expected in this version: a copied file that differs from the backup is refused earlier as restored_material_mismatch, and the state digest is computed only from the database contents. Seeing it means something changed the target during the restore or an internal invariant broke.",
+      "handling": "Keep the target out of service and preserve the backup. Verify the database and state digest before any fresh restore."
     },
     "run_id_issue_failed": {
       "category": "error",
@@ -17865,12 +17865,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime component already prepared.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Runtime preparation tried to set an initialized component or reuse closed instance admission. Startup could not complete.",
+      "common_causes": "Not expected in this version: startup sets each component once, and it admits every instance before it closes admission, in an order fixed in the program. Seeing it means an internal invariant broke.",
+      "handling": "Treat it as a fault of the Runtime itself: keep the startup log and report it with the Runtime version. No configuration change corrects it."
     },
     "runtime_component_not_prepared": {
       "category": "error",
@@ -17885,12 +17885,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime component not prepared.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime could not access required prepared state or adopt the instance configuration. This can abort startup or halt a live Runtime.",
+      "common_causes": "Not expected in this version: work that needs these components is admitted only after startup prepared them, and an applied configuration change adopts the file that the same request just read. Seeing it means an internal invariant broke.",
+      "handling": "Treat it as a fault of the Runtime itself: keep the daemon log and report it with the Runtime version. If host_halted is true, verify the registry and committed instance changes after restart before repeating an edit."
     },
     "runtime_connection_panicked": {
       "category": "error",
@@ -17965,12 +17965,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime debug context missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host found no debug run for the supplied correlation when recording a lab run event or exporting evidence. It denied the request.",
+      "common_causes": "Debug runs are kept only in memory, so a Runtime restart after the package check loses them. The run may also not have been initialized on this Runtime, or the request may refer to a different debug run.",
+      "handling": "After a restart the debug run cannot be restored; read the recorded events of its correlation in the ledger instead. To export, run the evidence export command again: it checks the package and exports in one new session, runs no task, and covers only that new session. Do not repeat the run to recreate evidence."
     },
     "runtime_debug_context_missing_after_terminal": {
       "category": "error",
@@ -18045,12 +18045,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime fact instance unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not link a Runtime fact change to a registered instance. It stopped before appending that change. During live settlement the refusal also halts the host.",
+      "common_causes": "The instance named by the fact scope is absent from the current registry. The host takes that scope from its own registered instances, so the instance was most likely removed while the write was in progress.",
+      "handling": "Check whether the instance was just removed, then read the result of the operation that was recording the fact. Only the host writes these facts, so there is no change to submit again. If host_halted is true, verify the instance registry and the recorded settlement after restart."
     },
     "runtime_fact_missing": {
       "category": "error",
@@ -18065,12 +18065,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime fact missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Invalidation found no Runtime fact for the selected scope and key. The host appended no invalidation for it.",
+      "common_causes": "Not expected in a result of this version: every caller either accepts an absent fact or checks that the key is present before it invalidates it. Seeing it means an internal invariant broke.",
+      "handling": "Treat it as a fault of the Runtime itself: keep the operation's records and report them with the Runtime version. Check the current scoped snapshot. If absence is the desired cleanup state, no repeat is needed."
     },
     "runtime_fact_snapshot_too_large_for_frame": {
       "category": "error",
@@ -18105,12 +18105,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An InstanceFactSnapshot read (Workflow #389 MCP-4) whose reply receipt would exceed the host's maximum_frame_bytes is refused (receipt state denied) instead of failing the frame write.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The encoded instance fact snapshot receipt exceeds one IPC frame for the requested selection. The host denied the read.",
+      "common_causes": "The selected records plus source and page metadata remain too large after any prefix or page constraints.",
+      "handling": "If the request had no page member, add one and follow the returned cursor, or narrow key_prefix. If a request with page is still refused, most likely a single record is too large; narrow key_prefix to avoid it. Check the returned page and source before drawing conclusions about missing records."
     },
     "runtime_read_too_large_for_frame": {
       "category": "error",
@@ -18149,12 +18149,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime fact stale. Since 0.12.52 (ISO-START-1), as the caused_by link of policy_settlement_facts_skipped, it carries observed_at_unix_ms: the observation of the record the store holds for the key.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A different fact already had an equal or later observation time for the same scope and key. During live settlement this refusal halts the host after the result is recorded. An emulator control can fail with it after the emulator was already started or stopped.",
+      "common_causes": "An older observation arrived late or different data reused the stored timestamp. The system clock may also have moved back.",
+      "handling": "Compare the incoming time with the stored observed_at_unix_ms when supplied. After a halt verify recovered facts and settlement history on restart. If host_halted is false, an outer action such as an emulator start or stop may already have been performed; check its own record and the emulator before sending it again. Do not retimestamp old data or replay settled work."
     },
     "runtime_fact_store_desync": {
       "category": "error",
@@ -18169,12 +18169,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime fact store desync.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Runtime fact changes reached the ledger but did not match the in-memory store. The failure halts live operation or interrupts takeover.",
+      "common_causes": "Not expected in this version: the store's rules are checked before the append under the same write gate, and takeover drops the same keys it logged. Seeing it means an internal invariant broke.",
+      "handling": "Preserve the committed facts. Verify replay and current records after restart before making further changes; do not append the original changes again."
     },
     "runtime_frame_encode_failed": {
       "category": "error",
@@ -18309,12 +18309,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime host closed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An operation could not obtain the host's live shared Runtime state and stopped before accessing it. In this build only a capacity recheck for a material write during the last step of shutdown could meet this.",
+      "common_causes": "Shutdown had already taken the shared state apart when a material write found its capacity sample out of date and asked for a fresh one. A host handle gives up its state only when it is closed or dropped, so a report from a handle still in use would mean a broken internal invariant.",
+      "handling": "Confirm the old owner's shutdown and locate the current Runtime. Treat a material being written at that moment as not saved until its record is verified, and reconcile any work already in progress. Report any operation other than admit_capacity as an internal defect."
     },
     "runtime_info_create_failed": {
       "category": "error",
@@ -18409,12 +18409,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime info remove failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Runtime shutdown, or the cleanup of a failed startup, could not remove the connection information file. The file may remain after service stops; after a failed startup it can be one that an earlier Runtime published.",
+      "common_causes": "File access or sharing restrictions may have prevented removal.",
+      "handling": "Treat any remaining endpoint as unverified. Check owner exit, cleanup failures and directory access before trusting a subsequent publication."
     },
     "runtime_info_replace_failed": {
       "category": "error",
@@ -18489,12 +18489,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime instance identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime could not reconcile instance identity across resolution, admission or retirement checks. A global failure can halt service.",
+      "common_causes": "An alias was removed and added again under another instance ID between two lookups of one lease request, or an emulator endpoint was rebound between the two checks of a live view open. The retirement and entry change checks should not fail in this build, because a change of an instance the host does not hold is refused first as unsupported_change.",
+      "handling": "Check registration, endpoint and any pending instance change. If halted, verify bindings and prior changes after restart before admitting work. Report a failed retirement or entry change check as an internal defect."
     },
     "runtime_instance_registry_incomplete": {
       "category": "error",
@@ -18509,12 +18509,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime instance registry incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An internal instance operation required a registry record that was absent. The failure can halt the Runtime.",
+      "common_causes": "Only removing an instance while the Runtime runs takes its record away, and that removal first refuses an instance with running or waiting work (instance_not_quiet) or in a device group (unsupported_change). Endpoint rebinding, self-check, availability probe and held preparation work should therefore still find its record. A fence recheck that comes due just while a removal is clearing the instance can miss it.",
+      "handling": "Check whether the instance was just removed, then current registration, pending claims and endpoint observations. Without such a removal, report an internal defect. After any halt, verify the rebuilt registry and actual device state before further control."
     },
     "runtime_listener_address_failed": {
       "category": "error",
@@ -18589,12 +18589,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime performance spawn failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Runtime startup could not launch the performance thread, which samples capacity, cleans up saved frames and seals fact snapshots. The host began startup cleanup.",
+      "common_causes": "The system refused to create the thread. Startup always creates it in this build, whether or not performance monitoring is configured.",
+      "handling": "Check thread resources. Confirm cleanup and a completed startup after restart."
     },
     "runtime_protocol_invalid": {
       "category": "error",
@@ -18609,12 +18609,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime protocol invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not complete a protocol step for a connection, request or read result. The operation identifies the failing boundary.",
+      "common_causes": "Socket setup or request decoding failed, or a request ID was reused on one connection for a different request; each of these closes that connection without a reply. Failure to construct a material or subscription result is an internal safeguard that request validation and the host's own limits should already prevent in this build.",
+      "handling": "Inspect the operation and original request. Reconcile earlier work before replay. If host_halted is true, an internal invariant broke while a result was built: preserve the evidence and report it, and verify service and read cursors after restart."
     },
     "runtime_reference_leaked": {
       "category": "error",
@@ -18756,12 +18756,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime status projection invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not construct valid instance or control-plane status and halted the Runtime. No valid status was returned.",
+      "common_causes": "A status read ran while a session close held the device's lease during its takeover cooldown; the status contract refuses an instance that shows both at once. Other instance, pause or aggregate values that fail that contract would also report it, but no path that stores such a value is known in this build.",
+      "handling": "Check registered instances, lease state and pause data. After restart verify a complete current status; do not treat the failed view as idle."
     },
     "runtime_status_queue_count_overflow": {
       "category": "error",
@@ -18836,12 +18836,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime task outcome conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Evidence export requested a task outcome different from the debug run's known terminal result. The host denied the export.",
+      "common_causes": "The requested outcome conflicts with the completed or failed run already recorded in context, or with the outcome that an earlier unfinished export in the same debug session recorded, which can also be cancelled.",
+      "handling": "Check the original task terminal and use its outcome for the export. Do not rerun the task to force agreement."
     },
     "runtime_task_terminal_missing": {
       "category": "error",
@@ -18856,12 +18856,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime task terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Evidence export could not find the expected task terminal in the projected run history. The Runtime halted before building the export.",
+      "common_causes": "No event matched both the run and the expected outcome type under the request correlation. The host records that terminal before this search, so this is not expected in normal operation and would mean that the stored record or an internal invariant broke.",
+      "handling": "Preserve the ledger and report the defect. After restart check the original run and ledger terminal before another export. Do not append a replacement terminal or repeat the task on this evidence."
     },
     "runtime_thread_panicked": {
       "category": "error",
@@ -18876,12 +18876,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime thread panicked.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A Runtime thread or guarded worker panicked. A panic found while the Runtime runs, in a pause release or in the reader of the device link watch, halts the host; a display panic can instead end only the stream.",
+      "common_causes": "A thread unwound before join, or display work or instance pause release panicked inside a guarded call.",
+      "handling": "Inspect the worker and panic detail. Verify stream cleanup, pause status and prior actions as applicable; after any halt confirm recovery before repeating work."
     },
     "safe_reset_action_id_missing": {
       "category": "error",
@@ -18896,12 +18896,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports safe reset action id missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Safe reset recovery found a reset commit followed by lease release but no action identifier on the commit. The Runtime halted.",
+      "common_causes": "The sole committed reset in the prior request history lacks its action link. The ledger refuses to write an input commit without its intent's action ID, so this would mean a damaged stored record or a broken internal invariant.",
+      "handling": "Preserve the ledger and report the defect. After restart verify the original input and release records. Do not resend a recorded reset to reconstruct its identifier."
     },
     "safe_reset_durable_state_inconsistent": {
       "category": "error",
@@ -19376,12 +19376,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports saved source links mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The saved artifact's own run or correlation link differs from the capture completion. The host refused OCR on that association.",
+      "common_causes": "The request's reference already matched the source ledger's creation and verification records, so the disagreement is inside that ledger: the artifact reference it stored names another run or correlation than its own capture events, or only one side has the link. The host normally writes the same links to both.",
+      "handling": "Preserve the source and report its inconsistent records, then use a different verified capture. Do not edit the reference to fit or splice links from different observations."
     },
     "saved_source_lock_unavailable": {
       "category": "error",
@@ -19576,12 +19576,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause drain deadline overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not calculate the instance pause drain deadline or its grace limit. It halted before persisting the new pause.",
+      "common_causes": "None in normal operation: request validation refuses a drain timeout above one hour with invalid_scheduling_pause_drain_timeout, and the checkpoint grace is a fixed 30 seconds. An overflow would mean a broken monotonic clock value or internal invariant.",
+      "handling": "Preserve the request and host clock evidence and report an internal defect; another timeout value does not address it. After restart confirm the current pause state before issuing another pause request."
     },
     "scheduling_pause_drain_incomplete": {
       "category": "error",
@@ -19857,12 +19857,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause revision overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not advance a scheduling pause revision without overflowing. The affected change failed and the Runtime halted.",
+      "common_causes": "A global or instance revision was already at the unsigned 64-bit maximum when setting or lifting a hold.",
+      "handling": "After restart compare the restored scope, reason and owner with durable pause records. Those records hold no revision and a restored pause starts again at revision 1, so a low revision is not lost data. Reassess the requested change before applying it."
     },
     "scheduling_pause_state_invalid": {
       "category": "error",
@@ -19877,12 +19877,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime could not establish a required instance startup hold. The failure can stop startup, or halt a running host while it adds an instance or lifts a pause that this hold replaces.",
+      "common_causes": "None in normal operation: the hold reasons are fixed valid names, and adding an instance whose alias already has a pause is refused first as unsupported_change. A refused reason, an invalid constructed hold or an unexpected existing hold would mean a broken internal invariant.",
+      "handling": "Preserve the startup hold, registration and configuration records and report an internal defect. After a halt verify the restored pause and any partially applied instance change before resuming."
     },
     "scheduling_pause_state_lost": {
       "category": "error",
@@ -19897,12 +19897,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host lost an instance pause's state, which stops the Runtime (runtime_code runtime_halted): an instance pause's stage move found the pause held at its request's revision in another stage than its own move left it in, or a release that held an application again with instance.added could not read the pause it had just set.",
-      "common_causes": "A defect of the Runtime's pause table.",
-      "handling": "The Runtime stopped: report its daemon log and the record with its request. A start restores the persisted pauses."
+      "description": "The host could not find the expected pause state during a stage transition or after reinstalling a startup hold. This fatal failure halts the Runtime.",
+      "common_causes": "The stored stage did not match the stage the transition expected, or the reinstalled hold was absent on read-back. Neither is expected in normal operation, so this code indicates a defect in the Runtime's pause table. A pause that is gone or held at another revision is handled as lifted or displaced and does not produce this code.",
+      "handling": "Preserve the daemon log and any failing request's record and report a Runtime defect. Check the persisted pause fact and current revision after restart. Verify any replacement hold before deciding whether to resume."
     },
     "startup_package_adb_not_ready": {
       "category": "error",
@@ -19977,12 +19977,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance a host package run was queued for is registered under another id now (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
-      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
-      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
+      "description": "A pending host package resolved to an instance different from the one recorded for the run. The host refused to prepare it.",
+      "common_causes": "The identity kept with the pending package disagreed with the current registration of its alias. Both come from the same instance registry, and an online removal requires that the instance holds no lease and ends its queued startup and ladder claims first, so a configuration change is not expected to cause this. It indicates an internal Runtime inconsistency.",
+      "handling": "Preserve the package failure record and the contained_task_breach_contained warning and report a Runtime defect. Only this package run is refused and this code does not halt the Runtime. Compare pending and current instance identities and check any earlier control actions. Prepare fresh work only for the verified target."
     },
     "startup_package_instance_unknown": {
       "category": "error",
@@ -20097,12 +20097,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports strategic evidence invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Strategic preparation rejected a malformed projected evidence reference before using it to substantiate the report.",
+      "common_causes": "No request is expected to reach this check with a malformed reference in this build. Request validation applies the same artifact reference check to every supplied reference first and refuses a malformed one as invalid_strategic_evidence. This code therefore indicates that the two checks disagree.",
+      "handling": "Preserve the request, its evidence references and the failure record and report an internal validation inconsistency. Do not retry the unchanged request. For the usual invalid_strategic_evidence refusal, correct the malformed reference against the original projected artifact instead."
     },
     "strategic_evidence_mismatch": {
       "category": "error",
@@ -20177,12 +20177,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports strategic report identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Strategic report reuse found different bytes under a matching digest, or commit returned an unexpected reference. The Runtime halted.",
+      "common_causes": "An internal invariant was broken; neither comparison is expected to fail. A stored report is selected by its digest and its length and digest are verified again while it is read, and commit returns the reference issued when the report was prepared. A damaged or missing stored report is refused as proposal_report_unavailable instead, which does not halt the Runtime.",
+      "handling": "Preserve the daemon log, the stored report and its verification records and report a Runtime defect. Check the failing operation and compare stored bytes, verification records and expected reference after recovery. Do not republish blindly."
     },
     "strategic_report_position_unavailable": {
       "category": "error",
@@ -20297,12 +20297,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports strategy patch invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A generated strategy task or activity profile addition did not fit the declaration patch contract. The host stopped building the proposal.",
+      "common_causes": "The JSON encoding of one added task or activity profile exceeded the 64 KiB limit for a single patch value. The addition copies a catalog entry used as a template and adds the report's eligibility condition or goals. Generated removals and patch paths use fixed valid forms and are not expected to fail this check in this build.",
+      "handling": "Check the size of the catalog task and activity profile entries that the report's templates name, and of the eligibility conditions and goals the report adds to them. Reduce the oversized input before preparing the plan again."
     },
     "strategy_plan_shape_invalid": {
       "category": "error",
@@ -20337,12 +20337,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports strategy proposal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The complete generated strategy diff did not form a valid catalog proposal. The host returned no prepared plan.",
+      "common_causes": "No input is known to reach this refusal in this build. Report validation, the active catalog match, the checks of the stored report and the limits on patch count and single patch size already cover the proposal's rules, and a projection large enough to exceed the total patch byte limit is refused earlier as planning_document_size_invalid. This code therefore indicates an internal inconsistency.",
+      "handling": "Preserve the strategic report, the identity of the active catalog and the failure record and report a host defect. Do not retry unchanged inputs or infer from this code that the report or catalog is wrong."
     },
     "strategy_version_patch_invalid": {
       "category": "error",
@@ -20438,12 +20438,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports synthetic request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host rejected an internal request for lease event links or a recovery observation. Construction validates the same message before rechecking it. This failure can halt the Runtime.",
+      "common_causes": "Neither the construction check nor the immediate recheck is expected to fail. Lease tokens and instance aliases were already validated when they were issued or registered, the request origin is fixed by the host, and the submission time comes from the clock and is rejected only when it reads exactly the Unix epoch. This code normally indicates an internal defect.",
+      "handling": "Preserve the failing operation, generated request metadata and validation results. Report an internal defect. After a halt verify prior lease and recovery actions on restart before proceeding."
     },
     "system_clock_overflow": {
       "category": "error",
@@ -20458,12 +20458,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports system clock overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A system or capture timestamp exceeded the unsigned 64-bit Unix millisecond range. The host could not use that time.",
+      "common_causes": "Conversion of elapsed milliseconds since the Unix epoch overflowed for the current clock or a captured frame. That range extends hundreds of millions of years past 1970, far beyond any time a working system clock reports, so this code is not expected in normal operation and indicates a clock source or internal conversion defect.",
+      "handling": "Report a clock source or conversion defect. Inspect the clock and capture timestamps. Check for an uncounted confirmation or a host halt; verify recorded work after recovery before repeating any action."
     },
     "task_id_issue_failed": {
       "category": "error",
@@ -20478,12 +20478,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports task id issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host issued a run identifier but failed to issue the task identifier for a new debug context. The Runtime halted.",
+      "common_causes": "The identifier issuer failed after package inspection and run identifier allocation.",
+      "handling": "After restart, inspect the command records under the original correlation identifier; this step recorded no task request or start. Then submit the package debug command again. Debug contexts are held only in memory and do not survive a restart."
     },
     "task_id_too_long_for_facts": {
       "category": "error",
@@ -20602,12 +20602,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A stuck-recovery rung ended because a Runtime shutdown was requested while the ladder held its instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A recovery holding check found the Runtime shutdown flag set. The ladder interrupted recovery instead of starting the next guarded step.",
+      "common_causes": "Shutdown was requested before a rung, between restart steps or while recovery was waiting. A fatal failure elsewhere that halts the Runtime sets the same flag, so nobody need have asked for a shutdown.",
+      "handling": "Check the daemon log for an earlier fatal failure that halted the Runtime and investigate that failure first if there is one. Let shutdown finish. Verify prior rung actions and current instance state after recovery before any further restart or input."
     },
     "recovery_ladder_drain_requested": {
       "category": "error",
@@ -20708,12 +20708,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Emulator control refused because the instance has no bound emulator control (fixture instance, explicit registration without discovery, or unregistered instance).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The provider denied emulator control because it held no discovered emulator binding for the instance. It did not call the manager for that step.",
+      "common_causes": "The instance is registered without emulator discovery, for example by an explicit registration, so no manager executable is bound to it. An alias missing from the provider registry produces the same code, but instance resolution normally refuses it earlier as instance_unknown; seeing that case here would mean that the host and provider registrations disagree.",
+      "handling": "Verify registration and discovery for the intended instance. Check prior restart steps and observed state before requesting control again."
     },
     "emulator_control_unsupported": {
       "category": "error",
@@ -20734,12 +20734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Emulator control refused because the provider does not support the requested control.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The selected execution provider does not implement emulator control. The host denied the step before a manager command ran.",
+      "common_causes": "The provider returned its unsupported-control diagnostic without command output. The provider of the production daemon implements emulator control, so that daemon does not emit this code in this build; seeing it means that the host was assembled with another provider.",
+      "handling": "Check the provider's supported operations. If the production daemon reported this code, preserve the record and report a build or provider assembly defect. Verify prior control steps and current state before using a supported binding."
     },
     "drain_timeout": {
       "category": "error",
@@ -21690,12 +21690,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A session.pack.schedule record breaks the pack schedule rules (field points at the offending member): its value is not a record_list of package_id, from_unix_ms, until_unix_ms (optional: without it a row is open-ended) and schedulable rows, a row ends at or before it starts, or two rows of one package overlap. The publication request is refused, or (Workflow #429 R-8, since 0.12.55) the EditPackSchedule, whose field points into the request (/package_id, /rows, /rows/<n>/until_unix_ms, /rows/<n>); nothing is appended. An evaluation that cannot read a stored list reports it once with this code as a warning of the cycle. Not fatal.",
-      "common_causes": "A client wrote overlapping periods for one package or swapped from and until.",
-      "handling": "Write the scope's whole list again with non-overlapping rows."
+      "description": "The host rejected invalid package scheduling rows or ignored an unreadable stored layer during policy evaluation.",
+      "common_causes": "The value is not an inline record list or has too many rows; a row lacks a required member, has an unknown member, a member of the wrong type or an unusable package name; or a period is empty, reversed or overlaps another period for the same package. An edit is also refused when the list already stored for its scope cannot be read, and field then points into that stored list.",
+      "handling": "Check fact_key and field, using the whole list when no member is identified. Correct the affected scope and verify its version before publishing or editing."
     },
     "standard_pack_registered": {
       "category": "info",
@@ -21719,12 +21719,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A standard-pack game root's registry (package id to package directory, from bundle.json) was read at startup, or a run's preparation read a registry that differs from the one read before (Workflow #373 NAV-6): count is its number of packages; the added and removed package ids are listed, at most 64 each with their totals. ROUT-L RL-1b: when the scheduler workbench composed a changed schedule.json of a game in use, the record also carries schedule_sha256 and the game's rules, held and unclassified package counts. #428 CW-1 (since 0.12.47): when the composed catalog the workbench activates compiled with warnings in that changed schedule.json (for example pool_lines_unvalued), the record carries them as compile_warnings (each warning's code and JSON pointer in that file, at most 64 with their total); a game whose file did not change gets no new record, and the active generation's warnings, its included, are in the program fact config.catalog_warnings.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host recorded a new or changed package registry, or a changed schedule after activating a composed catalog. This does not confirm task execution.",
+      "common_causes": "The Runtime read the game's registry for the first time since it started, which is recorded even when no file changed and reports every listed package as added. Otherwise the listed packages or return-home mappings changed since the last read, or an activated composition includes a different schedule digest.",
+      "handling": "Review count and any added or removed identifiers. When schedule_sha256 is present, check rule counts and any compile_warnings before relying on the schedule."
     },
     "standard_pack_root_unreadable": {
       "category": "error",

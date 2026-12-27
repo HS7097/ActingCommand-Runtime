@@ -704,11 +704,12 @@ fn t4_only_an_ended_run_of_the_instance_dispatched_before_the_row_was_set_is_cov
 /// What t4 gives a world of the run it was told of.
 type Given = fn(&mut World, &Outcome);
 
-/// A need's holding of `amount`, known until something else is read.
+/// A need's holding of `amount`, booked, known until something else is read.
 fn held(amount: u64) -> NeedHolding {
     NeedHolding::Known {
         held: amount,
         fresh_until_unix_ms: None,
+        booked: true,
     }
 }
 

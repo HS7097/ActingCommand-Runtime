@@ -260,6 +260,7 @@ fn request_timing_h2_every_lock_a_read_waits_for_is_in_its_wait() {
         part,
         cursor: None,
         limit: None,
+        with_book: false,
     };
     let cases = [
         (schedule_explanation(), 1),
