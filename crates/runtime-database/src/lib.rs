@@ -11,11 +11,13 @@ mod error;
 #[path = "tests/gate_l1.rs"]
 mod gate_l1;
 mod maintenance;
+mod structure;
 mod wal;
 pub use maintenance::*;
 
 pub use codes::{DatabaseCode, DatabaseLocation};
 pub use error::{RuntimeDatabaseError, RuntimeDatabaseResult};
+pub use structure::{StructureCheck, StructureDamage, StructureProgress};
 pub use wal::{CommitCheckpoint, WalCheckpointer, WalCopy};
 
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
@@ -240,7 +242,8 @@ impl RuntimeDatabase {
     /// of `GlobalLedger::open_metadata` (#422 LN-OFF-1), which authenticate every row
     /// they read, and the start's ledger format probe, which reads only the format
     /// (`user_version` and the ledger table count, Workflow #378 A3), and `ledger-maintenance
-    /// verify` without flags of a formal root (#422 LN-VERIFY); `ledger-maintenance verify --full`
+    /// verify` without flags of a formal root (#422 LN-VERIFY), and `verify --structure`, which then
+    /// runs that check itself (`check_structure`); `ledger-maintenance verify --full`
     /// opens through `open_existing`, which still runs the check, and the start through
     /// `open_existing_for_start` (LN-8).
     pub fn open_existing_unchecked(root: &Path) -> RuntimeDatabaseResult<Self> {
@@ -251,7 +254,7 @@ impl RuntimeDatabase {
     /// read-write, with every check of `open_existing(root, false)` except the whole-file
     /// `PRAGMA quick_check(1)`, whose time grows with the file. The start reads and authenticates
     /// only what it uses (the ledger's keyed meta row, its newest records and its indexes);
-    /// `ledger-maintenance verify --full` keeps the whole-file check.
+    /// `ledger-maintenance verify --full` and `verify --structure` keep the whole-file check.
     pub fn open_existing_for_start(root: &Path) -> RuntimeDatabaseResult<Self> {
         Self::open_existing_storage(root, false, false)
     }

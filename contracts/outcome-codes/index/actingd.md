@@ -79,7 +79,7 @@ column means. 158 codes.
 | `maintenance_config_invalid` | error | none | 0.12.0 | active | settled | written | An offline actingd maintenance command (ledger-maintenance) refused its configuration: the schema version is not the one this build reads, the state root is… |
 | `maintenance_config_missing` | error | none | 0.12.0 | active | settled | written | actingd ledger-maintenance was given no --config. |
 | `maintenance_operation_invalid` | error | none | 0.12.0 | active | settled | written | actingd ledger-maintenance was given an operation other than dry-run, import, verify, backup or restore. |
-| `maintenance_option_invalid` | error | none | 0.12.0 | active | settled | written | actingd ledger-maintenance was given an option other than --config, --backup, --target, --artifact-root or the flag --frame-query, an option twice, an empty… |
+| `maintenance_option_invalid` | error | none | 0.12.0 | active | settled | written | actingd ledger-maintenance was given an option other than --config, --backup, --target, --artifact-root or the flags --full, --frame-query and --structure, an… |
 | `maintenance_receipt_encode_failed` | error | none | 0.12.0 | active | settled | written | actingd ledger-maintenance could not encode its receipt as JSON; the report line then carries only this outcome; exit 1. |
 | `maintenance_usage_invalid` | error | none | 0.12.0 | active | settled | written | actingd ledger-maintenance was given fewer or more arguments than an operation with its options allows. |
 | `mumu_root_invalid` | error | none | 0.12.0 | active | settled | written | actingd's configuration member mumu_root is empty or not an absolute path. |

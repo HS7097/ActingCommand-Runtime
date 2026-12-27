@@ -252,7 +252,8 @@ naming this file.
   file; absent or false answers its text. `ac_frame` always writes the frame there and answers the
   file. `ac_report_export` (Workflow #467 RPT-1) always writes its problem report archive there,
   `problem-report-<YYYYMMDD-HHMMSS>Z-<8 hex>.zip`, and answers its `path`, `sha256` and `size`
-  (`contracts/problem-report.md`). None of them takes `out`: the server gives its own directory.
+  (`contracts/problem-report.md`); with `view` `run` and `id` it holds that one run. None of them
+  takes `out`: the server gives its own directory.
 - A file that cannot be written is `material_export_failed`; on a child's overflow and on a rescue
   tool's header (section 5; Workflow #434 PP-1) it is the first warning instead, and the answer
   has no `export`: the header's parts are all of the answer there is, and a header that does not
@@ -354,6 +355,37 @@ naming this file.
   again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
   every press answers as before; so does every press where the installed Runtime does not declare
   `runtime-client` 35, which judges nothing.
+- Some battles take no press while they are paused (`operable_while_paused` false in the
+  declaration's sets). There give `ac_tap`, `ac_swipe`, `ac_long_tap` or `ac_key` `resume_first`
+  true (since 0.12.195): the Runtime resumes the battle, sends the press once it sees it running,
+  lets it run `run_ms` milliseconds more (0 to 10000, default 0) and pauses it again, all in one
+  request. Never do it as `ac_realtime_resume`, the press and `ac_realtime_pause`: the battle runs
+  on between them. It is refused with nothing sent without a takeover
+  (`lab_realtime_takeover_missing`), under a normal one (`realtime_not_declared`) and where the
+  installed Runtime does not declare `runtime-client` 42 (`runtime_operation_unsupported`); it goes
+  with `look` and `look_edge`, never with `record` or a look's timings. The answer, or a failure's
+  `details`, says what became of the press:
+  - `agent_press`, the Runtime's own word: `sent`, `not_sent` (the screen was no running battle, its
+    resume did not take, or the press was refused: `details.outcome` says which) or `uncertain` (it
+    failed at the device). Absent where the Runtime gave no answer;
+  - `resend`: `never` (it was sent), `allowed` (nothing of it was sent) or `look_first` (it may have
+    been sent: look at the screen before you decide). A connection that ended during the call is
+    `look_first` too, `runtime_operation_unsupported` with `result_unknown` true;
+  - `realtime`: `resumed`, the judgement of the resume, `judgement`, that of the pause after the
+    press, and `ran_ms`, how long the battle ran; `look`, the screen after the pause, its image
+    attached.
+
+  The call succeeds only where the press was sent. `lab_realtime_press_not_sent` says that nothing of
+  it was sent because the screen was no running battle when its turn came, and its `realtime_screen`
+  how to send it: `out_of_battle` (another page: press without `resume_first`) or `paused_again` (the
+  battle showed after another page and is paused again: press with `resume_first`).
+
+  A press whose battle was not paused again fails with the Runtime's code, `agent_press` `sent`: do
+  not send it again, look, then `ac_realtime_pause`. Where the battle may run on and nobody judged
+  its pause, the call asks for the pause once more by itself, and never sends the press again: the
+  press failed at the device; the lease, the takeover or a capture was lost before the pause could be
+  judged; or the Runtime gave no answer. `realtime.judgement` is then that one's, `realtime_outcome`
+  its outcome where it fell short too.
 - `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
   holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
   `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or

@@ -570,6 +570,7 @@ fn stopped_planner(wake: Option<u64>) -> IdlePlanner {
             action: IdleAction::StopEmulator,
             wake_at_unix_ms: wake,
             woken: false,
+            always_on: false,
         },
     );
     planner
@@ -2490,6 +2491,7 @@ fn closed_planner() -> IdlePlanner {
             action: IdleAction::CloseApp,
             wake_at_unix_ms: None,
             woken: false,
+            always_on: false,
         },
     );
     planner
@@ -4825,6 +4827,7 @@ fn asleep5_h4_a_time_bound_gate_on_the_asleep_instance_makes_its_release_the_hos
             action: IdleAction::StopEmulator,
             wake_at_unix_ms: Some(release - LEAD_MS),
             woken: false,
+            always_on: false,
         },
     );
     for (case, plan, expected) in [
@@ -4890,6 +4893,7 @@ fn asleep5_h6_of_two_instances_the_asleep_one_names_no_time_and_the_working_one_
             action: IdleAction::StopEmulator,
             wake_at_unix_ms: None,
             woken: false,
+            always_on: false,
         },
     );
     let untimed = IdlePlan {

@@ -66,6 +66,9 @@ pub(super) fn run_variables(flags: &FlagArgs) -> CliOutcome<Value> {
 struct PackageCheckResponse {
     status: &'static str,
     package_id: String,
+    /// The server the package was made on (`contracts/package-reference.md`, "Self-contained source
+    /// layout").
+    server: String,
     entry_task_id: String,
     /// Workflow #411 B34: one `package_check_click_box_single_point` warning per click whose
     /// declared box is one point, in declaration order; empty when there is none. The package
@@ -189,6 +192,7 @@ pub(super) fn run_check(flags: &FlagArgs) -> CliOutcome<Value> {
     serialize_response(PackageCheckResponse {
         status: "admitted",
         package_id: descriptor.package_id().to_owned(),
+        server: descriptor.server().to_owned(),
         entry_task_id: descriptor.entry_task_id().to_owned(),
         warnings,
         loading,

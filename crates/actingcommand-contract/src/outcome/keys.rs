@@ -1150,6 +1150,9 @@ outcome_keys! {
     // Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, items 3 and 4): the bound
     // that ended such a judgement.
     realtime_limit: vocab(realtime_limit),
+    // ---- A press that resumes its battle first (since 0.12.195; contracts/lab-two-entries.md
+    // §9.3): what the screen was when the press was not sent (`lab_realtime_press_not_sent`). ----
+    realtime_screen: vocab(realtime_screen),
     // ---- A pause lifted by hand (since 0.12.183; contracts/policy-suspension.md, "Lifting
     // (R19)"): the closed word of why a person lifted a pause (`policy_task_pause_released`). ----
     lift_reason: vocab(lift_reason),

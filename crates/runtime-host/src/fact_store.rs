@@ -520,6 +520,9 @@ pub(crate) fn fact_transaction_error(
 }
 
 fn original_at(ledger: &GlobalLedger, sequence: u64) -> RuntimeHostResult<PersistedEvent> {
+    // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the store cannot go on without the
+    // record, so a busy writer makes the read late, not failed.
+    let _waits = ledger.waive_reply_limit_on_this_thread();
     let mut events = ledger
         .query(EventQuery {
             from_sequence: Some(sequence),
@@ -934,6 +937,9 @@ impl InstanceFactStore {
                 HostLocation::SynchronizeFactStore,
             )
         })?;
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the store follows the ledger or is
+        // of no use, so its reads wait for a busy writer as the append before them did.
+        let _waits = ledger.waive_reply_limit_on_this_thread();
         // LN-5 (#422, LEAN-L §3.3): the records since the last synchronization are read from the
         // store page by page at the head, never as one command over all of them.
         let events = read_through_head(
@@ -943,11 +949,12 @@ impl InstanceFactStore {
                 ..EventQuery::default()
             },
         )
-        .map_err(|_| {
+        .map_err(|error| {
             fact_fatal(
                 HostCode::FactStoreSyncFailed,
                 HostLocation::SynchronizeFactStore,
             )
+            .with_caused_by(crate::host::ledger_cause(&error))
         })?;
         for event in events {
             self.replay_event(&event, ledger)?;

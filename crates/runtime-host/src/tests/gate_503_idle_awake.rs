@@ -249,6 +249,7 @@ fn idle_awake_p3_a_wake_owed_to_the_start_keeps_its_own_branch() {
             action: IdleAction::StopEmulator,
             wake_at_unix_ms: Some(T0 - MINUTE),
             woken: true,
+            always_on: false,
         },
     );
     assert_eq!(woken.check(NODE, &STOP, stopped(), None, T0), None);
@@ -358,6 +359,7 @@ fn idle_awake_p6_a_restored_sleep_ends_only_once_a_check_read_its_emulator_stopp
                 action: IdleAction::StopEmulator,
                 wake_at_unix_ms: Some(wake),
                 woken: false,
+                always_on: false,
             },
         );
         planner

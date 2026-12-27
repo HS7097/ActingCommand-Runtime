@@ -94,19 +94,19 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// The application, and another of the status.
-const A: &str = "neutral.a";
+pub(super) const A: &str = "neutral.a";
 const B: &str = "neutral.b";
 /// A person's pause's reason, and the beginning of every takeover id.
-const PERSON: &str = "operator";
+pub(super) const PERSON: &str = "operator";
 const TAKEOVER_PREFIX: &str = "lab-takeover-";
 /// The Runtime's clock when it sampled the status, and the takeover's deadline.
 const NOW: u64 = 1_700_000_000_000;
-const DEADLINE: u64 = NOW + 30 * 60_000;
+pub(super) const DEADLINE: u64 = NOW + 30 * 60_000;
 /// The requests of every connection's handshake, and the others as the wire spells them.
 const HANDSHAKE: [&str; 2] = ["health", "bind_channel"];
-const STATUS: &str = "status";
-const FACTS: &str = "runtime_fact_snapshot";
-const REALTIME: &str = "realtime_control";
+pub(super) const STATUS: &str = "status";
+pub(super) const FACTS: &str = "runtime_fact_snapshot";
+pub(super) const REALTIME: &str = "realtime_control";
 /// The set and the pages of the made-up judgements.
 const SET: &str = "field";
 const BATTLE_PAGE: &str = "battle_field";
@@ -118,13 +118,13 @@ const PNG_HEIGHT: u32 = 9;
 
 /// One application of the scripted Runtime: its alias and its registry id.
 #[derive(Clone, Copy)]
-struct App {
+pub(super) struct App {
     alias: &'static str,
     id: InstanceId,
 }
 
 impl App {
-    fn new(alias: &'static str) -> Self {
+    pub(super) fn new(alias: &'static str) -> Self {
         let id = *IdentifierIssuer::new()
             .expect("identifier issuer")
             .mint_instance_id()
@@ -134,7 +134,7 @@ impl App {
     }
 
     /// Its status, holding `pause` when given.
-    fn status(&self, pause: Option<InstancePauseState>) -> RuntimeInstanceStatus {
+    pub(super) fn status(&self, pause: Option<InstancePauseState>) -> RuntimeInstanceStatus {
         RuntimeInstanceStatus::new(self.alias, self.id, false, 0, false, false, false)
             .expect("instance status")
             .with_pause(pause)
@@ -147,7 +147,7 @@ fn reason(text: &str) -> SchedulingPauseReason {
 }
 
 /// The takeover id of the takeover whose deadline is `deadline`.
-fn id_of(deadline: u64) -> String {
+pub(super) fn id_of(deadline: u64) -> String {
     format!("{TAKEOVER_PREFIX}{deadline}")
 }
 
@@ -157,7 +157,7 @@ fn takeover_id(deadline: u64) -> TakeoverId {
 }
 
 /// A pause of the reason `text`, until `due` when given.
-fn pause(text: &str, due: Option<u64>) -> Option<InstancePauseState> {
+pub(super) fn pause(text: &str, due: Option<u64>) -> Option<InstancePauseState> {
     Some(InstancePauseState {
         revision: 3,
         pause_reason: reason(text),
@@ -174,12 +174,12 @@ fn pause(text: &str, due: Option<u64>) -> Option<InstancePauseState> {
 }
 
 /// The takeover's hold on an application.
-fn held() -> Option<InstancePauseState> {
+pub(super) fn held() -> Option<InstancePauseState> {
     pause(&id_of(DEADLINE), Some(DEADLINE))
 }
 
 /// The answer to a `Status`: `instances` in `owner_epoch`, sampled at [`NOW`].
-fn status_at(
+pub(super) fn status_at(
     owner_epoch: OwnerEpoch,
     instances: Vec<RuntimeInstanceStatus>,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
@@ -249,7 +249,7 @@ fn frame(pages: &[&str], at_ms: u64, width: u32) -> RealtimeFrame {
 }
 
 /// A judgement of the pause that pressed it once and saw the paused page (its last frame 32 wide).
-fn paused_once() -> RealtimeJudgement {
+pub(super) fn paused_once() -> RealtimeJudgement {
     RealtimeJudgement {
         press: RealtimePress::Pause,
         verdict: Some(RealtimeVerdict::Paused),
@@ -279,7 +279,7 @@ fn already_paused() -> RealtimeJudgement {
 }
 
 /// A judgement that found a page of no set: no battle.
-fn not_in_battle() -> RealtimeJudgement {
+pub(super) fn not_in_battle() -> RealtimeJudgement {
     RealtimeJudgement {
         press: RealtimePress::Pause,
         verdict: Some(RealtimeVerdict::NotInBattle),
@@ -294,7 +294,7 @@ fn not_in_battle() -> RealtimeJudgement {
 }
 
 /// A judgement that recognised no page until its settle time: nothing pressed.
-fn not_pressed() -> RealtimeJudgement {
+pub(super) fn not_pressed() -> RealtimeJudgement {
     RealtimeJudgement {
         press: RealtimePress::Pause,
         verdict: None,
@@ -312,7 +312,7 @@ fn not_pressed() -> RealtimeJudgement {
 }
 
 /// A judgement that pressed the pause and did not see the paused page in time.
-fn unconfirmed() -> RealtimeJudgement {
+pub(super) fn unconfirmed() -> RealtimeJudgement {
     RealtimeJudgement {
         press: RealtimePress::Pause,
         verdict: None,
@@ -332,7 +332,7 @@ fn unconfirmed() -> RealtimeJudgement {
 }
 
 /// A judgement of the resume that pressed it once and saw the battle run (its last frame 40 wide).
-fn resumed_once() -> RealtimeJudgement {
+pub(super) fn resumed_once() -> RealtimeJudgement {
     RealtimeJudgement {
         press: RealtimePress::Resume,
         verdict: Some(RealtimeVerdict::Resumed),
@@ -347,7 +347,7 @@ fn resumed_once() -> RealtimeJudgement {
 }
 
 /// The Runtime's answer of a realtime takeover judged as `judgement`.
-fn judged(judgement: RealtimeJudgement) -> RealtimeControlAnswer {
+pub(super) fn judged(judgement: RealtimeJudgement) -> RealtimeControlAnswer {
     RealtimeControlAnswer {
         instance_alias: A.to_owned(),
         mode: RealtimeMode::Realtime,
@@ -383,7 +383,7 @@ fn normal() -> RealtimeControlAnswer {
 }
 
 /// A completed `RealtimeControl` answered `answer`.
-fn completed(
+pub(super) fn completed(
     answer: RealtimeControlAnswer,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
@@ -405,13 +405,21 @@ fn completed(
 }
 
 /// A failed `RealtimeControl` whose judgement fell short (`code`), `answer` on its receipt.
-fn fell_short(
+pub(super) fn fell_short(
     answer: RealtimeControlAnswer,
     code: &'static str,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    failed_with(answer, Outcome::relayed(code))
+}
+
+/// A failed `RealtimeControl` of the outcome `why`, `answer` on its receipt.
+pub(super) fn failed_with(
+    answer: RealtimeControlAnswer,
+    why: Outcome,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         let outcome = RuntimeErrorProjection::new(RuntimeErrorCode::RecognitionFailed, false)
-            .with_receipt_values(Outcome::relayed(code));
+            .with_receipt_values(why);
         let receipt =
             RuntimeReceipt::realtime_controlled(request, None, Box::new(answer), Some(outcome))
                 .expect("a failed receipt with the Runtime's answer");
@@ -420,7 +428,9 @@ fn fell_short(
 }
 
 /// The Runtime's refusal of a request with its own `code` (Denied), no answer on the receipt.
-fn denied(code: &'static str) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+pub(super) fn denied(
+    code: &'static str,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         ScriptedAnswer::failed(
             request,
@@ -432,7 +442,7 @@ fn denied(code: &'static str) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer 
 }
 
 /// A row of `host.realtime_holds` declaring [`A`] realtime under the takeover of `deadline`.
-fn hold_row(deadline: u64) -> BTreeMap<String, FactScalar> {
+pub(super) fn hold_row(deadline: u64) -> BTreeMap<String, FactScalar> {
     let text = |value: &str| FactScalar::String(value.to_owned());
     BTreeMap::from([
         ("instance_alias".to_owned(), text(A)),
@@ -451,7 +461,7 @@ fn hold_row(deadline: u64) -> BTreeMap<String, FactScalar> {
 
 /// The answer to a read of the Runtime's facts: `host.realtime_holds` holding `rows`, by prefix or
 /// whole as asked.
-fn holds(
+pub(super) fn holds(
     rows: Vec<BTreeMap<String, FactScalar>>,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
@@ -522,7 +532,7 @@ fn presses() -> [Value; 4] {
 }
 
 /// A press's look asked by `flags` (`--look` and its own), as the press reads it.
-fn look_of(flags: &[&str]) -> LookRequest {
+pub(super) fn look_of(flags: &[&str]) -> LookRequest {
     let words = flags
         .iter()
         .map(|word| (*word).to_owned())
@@ -560,15 +570,15 @@ fn screen() -> Vec<u8> {
 
 /// Made-up looks: the PNG of every judged frame, a look folder, and what was asked of them: the
 /// requests of the looks taken until still, and the width of each judged frame read back.
-struct Ports {
+pub(super) struct Ports {
     png: Vec<u8>,
     directory: PathBuf,
-    settled: Vec<LookRequest>,
-    framed: Vec<u32>,
+    pub(super) settled: Vec<LookRequest>,
+    pub(super) framed: Vec<u32>,
 }
 
 impl Ports {
-    fn new(directory: PathBuf) -> Self {
+    pub(super) fn new(directory: PathBuf) -> Self {
         Self {
             png: screen(),
             directory,
@@ -595,7 +605,7 @@ impl LookPorts for Ports {
 }
 
 /// A temporary state root a scripted Runtime serves, and the place of a press of [`A`] on it.
-fn state_root() -> (TempDir, PathBuf, PressPlace) {
+pub(super) fn state_root() -> (TempDir, PathBuf, PressPlace) {
     let temp = TempDir::new().expect("tempdir");
     let state = temp.path().join("state");
     fs::create_dir_all(&state).expect("the state root");
@@ -607,7 +617,7 @@ fn state_root() -> (TempDir, PathBuf, PressPlace) {
 }
 
 /// The operation of each request a connection received, as the wire spells it.
-fn operations(record: &ScriptedConnectionRecord) -> Vec<String> {
+pub(super) fn operations(record: &ScriptedConnectionRecord) -> Vec<String> {
     record
         .requests
         .iter()
@@ -621,7 +631,7 @@ fn operations(record: &ScriptedConnectionRecord) -> Vec<String> {
 }
 
 /// The handshake, then `then`.
-fn wire(then: &[&str]) -> Vec<String> {
+pub(super) fn wire(then: &[&str]) -> Vec<String> {
     HANDSHAKE
         .iter()
         .chain(then)
@@ -631,7 +641,9 @@ fn wire(then: &[&str]) -> Vec<String> {
 
 /// Every `RealtimeControl` a connection received: its application, its hold's reason and its
 /// action.
-fn realtime_asked(record: &ScriptedConnectionRecord) -> Vec<(String, String, RealtimeAction)> {
+pub(super) fn realtime_asked(
+    record: &ScriptedConnectionRecord,
+) -> Vec<(String, String, RealtimeAction)> {
     record
         .requests
         .iter()
@@ -652,7 +664,7 @@ fn realtime_asked(record: &ScriptedConnectionRecord) -> Vec<(String, String, Rea
 }
 
 /// The members of a line or an answer, in its order.
-fn members_of(value: &Value) -> Vec<String> {
+pub(super) fn members_of(value: &Value) -> Vec<String> {
     value
         .as_object()
         .expect("an object")
@@ -677,7 +689,7 @@ fn with(answer: &Value, members: &[(&str, Value)]) -> Value {
 }
 
 /// The `realtime` member of an answer whose judgement was `judgement` (as `takeover` answers it).
-fn paused_view() -> Value {
+pub(super) fn paused_view() -> Value {
     json!({"judgement": {
         "press": "pause",
         "verdict": "paused",
@@ -1374,6 +1386,7 @@ fn realtime_s5_r4_a_result_not_known_says_what_was_sent() {
         uncertain,
         text: "the receipt did not come in time".to_owned(),
         hold_gone: false,
+        may_have_run: uncertain,
     };
     let tap = presses()[0].clone();
 
@@ -1412,7 +1425,7 @@ fn realtime_s5_r4_a_result_not_known_says_what_was_sent() {
 
 /// A made-up install root below `base` whose `runtime\BUILD-MANIFEST.json` declares
 /// `runtime-client` [18, `max`].
-fn install_root(base: &Path, max: u64) -> PathBuf {
+pub(super) fn install_root(base: &Path, max: u64) -> PathBuf {
     let root = base.join(format!("install-{max}"));
     let runtime = root.join("runtime");
     fs::create_dir_all(&runtime).expect("the Runtime's folder");
@@ -1440,7 +1453,7 @@ fn do_answer() -> Value {
 }
 
 /// The Runtime's refusal of the lease a press asks for: nothing pressed.
-fn lease_refused(request: &RuntimeRequest) -> ScriptedAnswer {
+pub(super) fn lease_refused(request: &RuntimeRequest) -> ScriptedAnswer {
     assert!(
         matches!(request.operation(), RuntimeOperation::AcquireLease { .. }),
         "the press's lease: {:?}",

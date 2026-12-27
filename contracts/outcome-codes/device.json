@@ -743,7 +743,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An input met a screen that is no longer the frame it was decided on, so the input fails and a run ends there. With acipb_problem frame_stale nothing was pressed; with layout_changed the phone refused a touch, and the gesture may already have pressed. With ios_front_mismatch ios_orientation_differs (since 0.12.196) an iOS handset's interface is upright and the frame lies on its side, or the other way round: the input was denied and nothing was sent. In an outcome only the ACIPB touch of an Android handset and the touch of an iOS handset give this code. A scrcpy capture that gets no new enough frame uses the same name inside the device layer, but its failure is reported as capture_backend_operation_failed.",
+      "description": "An input met a screen that is no longer the frame it was decided on, so the input fails and a run ends there. With acipb_problem frame_stale nothing was pressed; with layout_changed the phone refused a touch, and the gesture may already have pressed. With ios_front_mismatch ios_orientation_differs (since 0.12.196) an iOS handset's interface is upright and the frame lies on its side, or the other way round: the input was denied and nothing was sent. In an outcome only the ACIPB touch of an Android handset and the touch of an iOS handset give this code. A scrcpy or ACIPB capture that gets no new enough frame uses the same name inside the device layer, but its failure is reported as capture_backend_operation_failed.",
       "common_causes": "The width, height or rotation the phone's touch module reports is not the frame's (frame_stale), or the module answered that the screen layout or touch device changed, at the press or during the moves and the lift after it (layout_changed). On an iOS handset the game closed or went to the background after the frame, so that the upright home screen or another application shows, or the interface was still turning.",
       "handling": "Do not send the gesture again. Read acipb_problem or ios_front_mismatch, take a new frame and decide from what it shows. After layout_changed see first whether the gesture already took effect: neither the value nor the input.failed record, whose effect is indeterminate for both causes, tells a refused press from one refused after it. The Runtime closes the touch session after the failure, so that the phone lets go of a contact still down. On an iOS handset see whether the game is still in front and start it again if it is not. If it comes back, find what turns or resizes the screen during the run."
     },
@@ -1107,6 +1107,14 @@
       "status": "active",
       "since": "0.12.170",
       "description": "Start the selected Android launcher component for the specified user and check both command output streams for an activity manager error."
+    },
+    "capture_acipb_stream_capture_wait": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "Wait for a frame new enough for one capture of an ACIPB frame stream until the time that capture has is up, over every stream it started meanwhile."
     },
     "capture_acipb_stream_close": {
       "owner": "device",

@@ -26,6 +26,8 @@ State view, and the range opening of the offline `actingledger events` and
 bounded offline snapshot of an SQLite root (`GlobalLedger::open_metadata`, #422
 LN-OFF-1, since 0.12.32), and `ledger-maintenance verify` without flags (#422
 LN-VERIFY, since 0.12.36): every row they read is authenticated on its own.
+`verify --structure` (since 0.12.195) opens through it too, reads no row's content and then
+runs the whole-file check itself (`check_structure`, below).
 Every other `ledger-maintenance` pass, `verify --full` and a root that is not formal
 among them, and the other forensic readers open through
 `open_existing` and keep the whole-file check.
@@ -50,6 +52,12 @@ caller's operation. On a read-only connection SQLite drops every `CHECK` constra
 schema, so there the check covers the tables' and indexes' structure, `NOT NULL` and the columns'
 types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-maintenance verify
 --full` uses, is such a connection too.
+
+`RuntimeDatabase::check_structure(look)` (since 0.12.195) is `ledger-maintenance verify
+--structure`: `PRAGMA quick_check(100)` on the owner's own connection, without a time limit. It asks
+`look` before it begins and every thousand steps, stops at the first `true`, and answers sound,
+damaged (SQLite's texts, a tree's table or index named, and whether the check ran to its end) or
+stopped ([ledger-maintenance.md](ledger-maintenance.md), "The structure of the whole file").
 
 State database construction preserves this order:
 

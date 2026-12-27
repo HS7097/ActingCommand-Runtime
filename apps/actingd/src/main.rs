@@ -56,6 +56,9 @@ mod gate_382_a1;
 // Test-only: #422 LN-VERIFY, the arguments of the installer give the bounded `verify`.
 #[cfg(test)]
 mod gate_ln_verify;
+// Test-only: `ledger-maintenance verify --structure`, its arguments, report and progress lines.
+#[cfg(test)]
+mod gate_ledger_structure;
 
 #[cfg(test)]
 mod gate_369_s6c;

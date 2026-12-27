@@ -70,8 +70,8 @@ pub enum CaptureBackendName {
     /// (no configuration selects it). Workflow #479 IOS-RUN (`ledger` 12): a run captures through
     /// it too, so a run's geometry record names it, with the source `acib_screenshot`.
     AcibScreenCapture,
-    /// Workflow #515 ACIPB-WIRE (`ledger` 16): an Android handset's frame through ACIPB, one
-    /// single-frame command per frame, an explicit choice on a handset only. A run's geometry
+    /// Workflow #515 ACIPB-WIRE (`ledger` 16): an Android handset's frame through ACIPB, one of its
+    /// stream of frames since 0.12.195, an explicit choice on a handset only. A run's geometry
     /// record names it, with the source `acipb_frame_header`.
     Acipb,
 }

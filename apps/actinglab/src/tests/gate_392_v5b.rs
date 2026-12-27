@@ -809,10 +809,18 @@ fn v5b_t5_package_check_answers_how_far_each_variant_covers_the_templates() {
             .cloned()
             .collect::<BTreeSet<_>>()
     };
-    let before =
-        BTreeSet::from(["entry_task_id", "package_id", "status", "warnings"].map(String::from));
+    let before = BTreeSet::from(
+        [
+            "entry_task_id",
+            "package_id",
+            "server",
+            "status",
+            "warnings",
+        ]
+        .map(String::from),
+    );
 
-    // Without variants: the members it answered before, no `template_variants`.
+    // Without variants: the members every admitted package has, no `template_variants`.
     let plain = package_check(&context.file("plain", checked_package_bytes(&[])));
     let shown = plain.envelope_json();
     assert_eq!(plain.exit_code(), 0, "{shown}");

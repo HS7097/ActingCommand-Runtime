@@ -3207,7 +3207,7 @@
     },
     "relief_cause": {
       "type": "vocab:relief_cause",
-      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, or it was idle between its tasks (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
+      "description": "Why relief chose the instance whose emulator it stopped, on emulator_stopped_commit_short: the instance was blocked at its entry, it was idle between its tasks, or (since 0.12.195) its idle action keeps its emulator on and no other emulator was left to stop. On instance_idle_stop_withheld (since 0.12.195): why relief would have chosen the instance, had an unanswered wake not withheld the stop from it; the idle check's own warning carries none (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105)."
     },
     "rounds_source": {
       "type": "vocab:rounds_source",
@@ -3341,6 +3341,10 @@
     "realtime_limit": {
       "type": "vocab:realtime_limit",
       "description": "The bound that ended a realtime judgement without its verdict, on realtime_not_pressed and realtime_unconfirmed; absent where a frame or a failure after a press ended it (Realtime S3, the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+    },
+    "realtime_screen": {
+      "type": "vocab:realtime_screen",
+      "description": "What the screen was, by the Runtime's judgements, when a press that was to resume its battle first was not sent, on lab_realtime_press_not_sent (contracts/lab-two-entries.md section 9.3 \"A press that resumes its battle first\", since 0.12.195)."
     },
     "lift_reason": {
       "type": "vocab:lift_reason",
@@ -8733,16 +8737,16 @@
           "description": "An answer the Runtime cannot read."
         },
         "no_answer": {
-          "description": "An answer did not come within its wait; the child was ended."
+          "description": "An answer did not come within its wait, or no frame of the capture's stream within its own; the child was ended."
         },
         "session_ended": {
-          "description": "The session ended before its answer."
+          "description": "The session ended before its answer, or the capture's stream of frames before the frame waited for."
         },
         "not_ended": {
           "description": "A child was ended and its end could not be confirmed; the instance's resources are unconfirmed."
         },
         "frame_unreadable": {
-          "description": "The single-frame command's bytes are no frame of the module's header and PNG picture."
+          "description": "The bytes of the capture's stream of frames are no frame of the module's header and PNG picture."
         },
         "picture_size_mismatch": {
           "description": "The PNG picture's size is not the one its header names (frame_width and frame_height the header's, picture_width and picture_height the picture's)."
@@ -12789,7 +12793,7 @@
           "description": "A handset under return_home gave up this idle stretch because it could not rest when the rest was decided or on the rest's key: unbound, a device-link or device-state hold, a stored self-check not passed, a fence, or an Android screen not known to be awake. It still applies after the handset recovers, until work starts a new stretch. With operation run_idle_action the screen read dark or locked right before a device was to move to the member it is told to rest on; recorded once until the device is used again, however often the move is tried."
         },
         "failed_stop_hold": {
-          "description": "The backoff after a failed idle stop of the instance's emulator still runs, and it holds back a rest too. That stop was made under earlier settings that allowed stops, since the present idle action never stops an emulator; instance_idle_held_after_failed_stop carries the end of the hold."
+          "description": "The backoff after a failed idle stop of the instance's emulator still runs, and it holds back a rest too. That stop was made under earlier settings that allowed stops, or (since 0.12.195) by memory relief as its last resort, since the present idle action itself never stops an emulator; instance_idle_held_after_failed_stop carries the end of the hold."
         },
         "abandoned_on_key": {
           "description": "Unlike with every other word, this check did decide a rest. An earlier rest of the same idle stretch had been given up when its claim got the key, for example because a pause, a blackout or a queued request had come, the plan no longer left the gap, or the device's member in front had changed. The record does not say how the new rest ended."
@@ -12856,7 +12860,7 @@
       }
     },
     "relief_cause": {
-      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short, in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
+      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short (since 0.12.195 also of instance_idle_stop_withheld, for an instance relief would have chosen), in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first, and last one whose idle action keeps its emulator on (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -12867,7 +12871,10 @@
           "description": "A scheduled run's failure at its entry blocked the instance (instance_entry_blocked), so nothing could be dispatched to it while its emulator held its memory."
         },
         "idle": {
-          "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself."
+          "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself. Its idle action may already have closed its application and left the emulator on (since 0.12.195)."
+        },
+        "always_on": {
+          "description": "The last resort (since 0.12.195): the instance's idle action (none, return_home or close_app) keeps its emulator on, so no idle check ever stops it, but no emulator an idle action may stop was free to stop and commit was still short a further confirm time later. The instance ran nothing, was blocked at its entry or idle; its next due task starts the emulator again, and its idle action stays as configured."
         }
       }
     },
@@ -13382,6 +13389,22 @@
         },
         "total": {
           "description": "The action's overall judging deadline was reached during settling or confirmation."
+        }
+      }
+    },
+    "realtime_screen": {
+      "description": "What the screen was when a press that was to resume its battle first was not sent, the value realtime_screen of lab_realtime_press_not_sent; it says how to send the press (contracts/lab-two-entries.md section 9.3 \"A press that resumes its battle first\", since 0.12.195).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "RealtimeScreen"
+      },
+      "tokens": {
+        "out_of_battle": {
+          "description": "A page of the declaration's package that is no battle's: from the start, or after the resume was pressed and still there when the judging ended. Send the press without resume_first."
+        },
+        "paused_again": {
+          "description": "The resume was pressed, another page came, and the battle that showed after it was paused again before the press could be sent. Send the press with resume_first."
         }
       }
     },

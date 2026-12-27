@@ -165,6 +165,9 @@ pub(super) struct FakeState {
     capture_floors: std::sync::Mutex<Vec<Option<actingcommand_device::CaptureFloor>>>,
     inputs_completed: std::sync::Mutex<Vec<(Instant, usize)>>,
     capture_error_after_input: std::sync::Mutex<Option<DeviceError>>,
+    // Workflow #515 S2d: the opens the next capture's frame carries (taken once), as those of a
+    // stream its backend started again inside that capture.
+    opened_in_capture: std::sync::Mutex<Vec<actingcommand_device::BackendOpenObservation>>,
     // ISO-2 (#419): the next capture panics inside the instance's session thread, as a backend
     // that panics on a dead emulator does (taken once).
     panic_capture_once: AtomicBool,
@@ -802,6 +805,13 @@ impl CaptureBackend for FakeCapture {
             return Err(error);
         }
         let mut frame = self.capture_timed()?;
+        frame.backend_open_observations.append(
+            &mut self
+                .state
+                .opened_in_capture
+                .lock()
+                .expect("opens in a capture"),
+        );
         if self.state.stream_capture.load(Ordering::Acquire) {
             frame.stream = Some(actingcommand_device::FrameStreamStamp {
                 sequence: self.state.capture_count.load(Ordering::Acquire) as u64,

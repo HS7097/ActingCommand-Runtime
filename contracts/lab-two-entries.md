@@ -45,7 +45,7 @@ answers above) wins wherever it differs from its earlier sections; coordinator w
 | LAB-6S4a | Runtime | the five kinds deleted; `install-control` [0, 0]. Built, 0.12.63 (register §1.287, "Slice LAB-6S4a"): `DeclareGovernanceIdentity`, `RecordApprovalDecision`, `InstallTransition`, `UpgradeState` and `UpgradeStateStatus` with their results, the host's handlers, the client's methods and the codes only they emitted (retired in 0.12.63); `actingctl install-transition` and actingd's `--install-held` start; the identity card and the client action the two MCP servers sent before a write, and the card of `evidence read` (the coordinator's ruling N8 on board #434: the initiator the binding carries replaces them; the client action after a capture stays). A request of a deleted kind does not decode: the connection is dropped without a receipt and `runtime_protocol_invalid` recorded once. Way back: yes |
 | LAB-6S4b | Runtime | `cli`, `mcp` and a `lab` without a word refused; `via` off the wire; `runtime-client` [8, 8]; `actingd-config` 30. Way back: yes |
 | LAB-6S5 | Runtime | the initiator in the ledger and in the settings rows; the next free `ledger` revision when it ships (9 went to Workflow #463 CH-1, Runtime 0.12.71). Way back: **no** |
-| LAB-6S2-E | Runtime | the envelope becomes the channel's (section 2.4: `lab` → `(Lab, Lab)`), and the map M and the receipt rule R end; with it the host's evidence-read confirmation and its index take `(Lab, Lab)`, the senders' identity card step having gone with LAB-6S4a, and the kept frames of CLI and MCP reads are decided. What a person then sees change comes with it, each the owner's to accept: the console's ledger page and Lab tab show the requests of `actingctl` and of both MCP servers as the Lab's, its settings page says "via Lab" for the rows they set, the runs they start have the origin `lab`, and the frames they read are kept as Lab frames. LAB-6S4b, which takes `via` off the wire, ends M's `via` cell with it. Way back: settled with the slice |
+| LAB-6S2-E | Runtime | the envelope becomes the channel's (section 2.4: `lab` → `(Lab, Lab)`), and the map M and the receipt rule R end; the host's evidence-read confirmation and its index take `(Lab, Lab)` already (built ahead of this slice, with the diagnostics a confirmed run lets go), the senders' identity card step having gone with LAB-6S4a, and the kept frames of CLI and MCP reads are decided. What a person then sees change comes with it, each the owner's to accept: the console's ledger page and Lab tab show the requests of `actingctl` and of both MCP servers as the Lab's, its settings page says "via Lab" for the rows they set, the runs they start have the origin `lab`, and the frames they read are kept as Lab frames. LAB-6S4b, which takes `via` off the wire, ends M's `via` cell with it. Way back: settled with the slice |
 | UI-L1 | UI | the console on `runtime-client` 8: Lab children instead of actingctl, refusals shown, no second press (the stop note stays beside the button, section 6); the settings page shows a row's initiator, else its channel (section 4.3); the READMEs' install line names the rescue module's command |
 | LAB-7 | Runtime | `apps/actingctl` deleted; `install-cli` 2 |
 | UI-L2 | UI | after UI-2a: acsetup as the graphical shell of the rescue module; its `status`, `discover`, `shutdown`, `check-config` and `ledger verify` through actinglab, and no `install-transition` |
@@ -204,7 +204,8 @@ capture, pacing, host shutdown handling) is no request and never passes the gate
   `targets set`; through `actinglab-mcp`, whose core rows send `(Cli, Cli)` until LAB-6S2,
   `targets set` and `facts publish` of a family without the origin exception. No program changes
   what it sends (LAB-6S2 does); `evidence read` from the Lab was still refused, by the host's
-  check of its identity card, until LAB-6S4a took the card off the row.
+  check of its identity card until LAB-6S4a took the card off the row, and then by its check of a
+  read confirmation's origin, which takes `(Lab, Lab)` now, as the ledger's frame index does.
 - Frame pins follow the channel as runtime-interface.md, "Blocks", says: a frame a `lab` request
   pins is pinned `Lab`, attached to its debug run and kept in `kept\`; a `ui` request's frames are
   pinned `Explicit`. So a manual run (`run start`) keeps its frames, the direction
@@ -964,14 +965,14 @@ sentence fails that test.
   - **`report export`** (Workflow #467 RPT-1, 0.12.61; register §1.379;
     [problem-report.md](problem-report.md)): a core row the CLI module serves, `lab_ops::report`
     called by `core_ops`, which reads its parameters itself (`core_reads::READ_HERE`). It writes
-    one problem report archive of the view `errors` into the directory `out` names, after it has
-    refused an output inside the installation root or the state root and before it reaches the
-    Runtime; it reads only through the rows' own read code (`status`, `runs`, `events`, `run
+    one problem report archive of the view `errors`, or since RPT-2 of the view `run` (one run by
+    its `id`, a success too), into the directory `out` names, after it has refused an output
+    inside the installation root or the state root and before it reaches the Runtime; it reads only through the rows' own read code (`status`, `runs`, `events`, `run
     show`, `run evidence`, `material`), each read that selects a record by a request id or by an
     instance with the window (the one read that selects none, the errors view's search's read of
     the ledger's head, a page whose range starts past every sequence, carries neither; fix round
     2), and confirms, captures and pins nothing. Its Runtime is required; the part that needs
-    none, and the views `package` and `run`, come with later slices. The words took the place of
+    none, and the view `package`, come with later slices. The words took the place of
     actinglab's own placeholder of the same words (the coordinator's ruling Q6).
   - `--envelope` is gone: nothing needs it once actinglab's own command lines answer as before.
   - The catalog holds no phrase for a code, so the line for people is the code with its values,
@@ -1595,7 +1596,60 @@ expiry").
   Runtime's refusal of the input) asks nothing, as before. That a press not under a takeover
   answers byte for byte as before is pinned by the gates on the seam after the press
   (`gate_realtime_s5`); no golden of a press on the command line runs from an install root
-  (item 16). `resume_first` is not taken (an open point of the owner's).
+  (item 16).
+- **A press that resumes its battle first** (since 0.12.195; the owner's direction that resuming a
+  paused battle, the agent's press and pausing again are one action; the coordinator's rulings of
+  12-27 on it). `tap`, `swipe`, `long-tap` and `key` with `--resume-first` (MCP `resume_first`), and
+  beside it alone `--run-ms` (0 to 10000, default 0: how long the battle runs on after the press),
+  are the Runtime's one `RealtimeControl` `press` ([runtime-interface.md](runtime-interface.md)),
+  sent once and never put together of several requests; without the switch nothing changes. It is
+  refused before anything is sent, `details.input_outcome.input_stage` `not_submitted`: a value out
+  of its range, a dry run, `--record` or a timing of a look taken until still (`validation_failed`);
+  an install root whose manifest does not declare `runtime-client` 42 or later
+  (`runtime_operation_unsupported`); no takeover (`lab_realtime_takeover_missing`, after one status
+  read); a normal one (`realtime_not_declared`, after one read of `host.realtime_holds` on the same
+  connection). The answer is `{status, instance, action, run_ms, agent_press, resend, realtime,
+  look}`: `agent_press` is the Runtime's own word of the press, `sent`, `not_sent` or `uncertain`
+  (absent where it gave no answer), `resend` whether it may be sent again, `never`, `allowed` or
+  `look_first`, `realtime` its judgements and `ran_ms`, `look` as after any press. Only a press that
+  was sent, and after which the pause did not fall short, is a success (`status` `sent`). Every other
+  fails (exit 1), those members but `status` in its details, with the receipt's code where the
+  Runtime answered a shortfall. Where the Runtime answered none and the press was not sent all the
+  same, the screen was no running battle when its turn came: `lab_realtime_press_not_sent` with
+  `realtime_screen`, whose message says how to send it.
+
+  | What fell short | code (`realtime_press`) | `agent_press` | `resend` |
+  |---|---|---|---|
+  | a page outside the battle, from the start, or after the resume and still there at the end: send it without `resume_first` | `lab_realtime_press_not_sent`, `realtime_screen` `out_of_battle` | `not_sent` | `allowed` |
+  | the resume pressed, such a page, then the battle paused again: send it with `resume_first` | `lab_realtime_press_not_sent`, `realtime_screen` `paused_again` | `not_sent` | `allowed` |
+  | the resume was not pressed | `realtime_not_pressed` (`resume`) | `not_sent` | `allowed` |
+  | the resume was not confirmed; the pause is judged all the same | `realtime_unconfirmed` (`resume`) | `not_sent` | `allowed` |
+  | the press was refused before it was sent, its refusal the `caused_by`; the battle is paused again | `realtime_not_pressed` (`agent`) | `not_sent` | `allowed` |
+  | the press failed at its device | `realtime_unconfirmed` (`agent`) | `uncertain` | `look_first` |
+  | the battle was not paused again | the pause's (`pause`) | `sent` | `never` |
+  | the Runtime refused the request | its own | absent | `allowed` |
+  | the Runtime failed it without an answer, or no receipt came (`request_sent`, `result_unknown`) | its own | absent | `look_first` |
+  | the connection ended while the request was written or before its receipt (`request_sent`, `result_unknown`) | the client's: `runtime_operation_unsupported` where the same Runtime answers again | absent | `look_first` |
+
+  A connection that ended says nothing of the press, though the same Runtime answers again (which
+  for every other request is read as not performed): look before you send it again. A
+  `runtime_operation_unsupported` refused before the request has `input_outcome` and no `resend`.
+
+  Where the battle may run on and nobody judged its pause, the call asks one `after_press` under the
+  same takeover, on a connection of its own. The press itself is never sent again. It asks it in
+  these cases, and in no other:
+
+  - the press failed at its device, which ends the request's lease;
+  - the press was sent, and the lease, the hold or a capture was lost before the pause could be
+    judged;
+  - the press was refused before it was sent, or the resume was pressed and not confirmed, and the
+    pause could not be judged for the same reasons;
+  - the Runtime gave no answer and may have done some of the request: the last two rows of the table.
+
+  It asks nothing where the Runtime judged the pause itself, though that judgement fell short, where
+  nothing was pressed (the resume not pressed, no battle on), and after a refusal. The after-press's
+  judgement is `realtime.judgement`, its last frame the look, and where it fell short, was refused or
+  got no answer its outcome is `realtime_outcome`; the row's own code stays the press's.
 - **The realtime rows** (Realtime S5). `realtime pause` (judge now and pause a running battle,
   pressing nothing else), `realtime resume` and `realtime step --ms <n>` (run the battle `n`
   milliseconds, 1 to 10000, and pause it again), actinglab's own commands of the debugging module,

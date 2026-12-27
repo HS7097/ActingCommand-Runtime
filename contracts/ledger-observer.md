@@ -552,6 +552,12 @@ its own.
   ledger's open until it returns (0.12.193): nearly every failed read there fails the start, so a
   busy writer makes it late, not failed. One read keeps it, whose failure the start takes for an
   answer: whether an unsettled dispatch was recorded before (`policy_settlement_dispatch_unsettled`).
+  Since 0.12.195 the running Runtime waits as long, on the thread that reads and nowhere else, for
+  the reads it cannot go on without: the fact store's, an evaluation's of its position and of the
+  completed runs, an admission's but for its approvals, a run's terminal check, a settlement's (the
+  reconciliation's only after it wrote), a catalogue's as it is composed or recorded, a Lab input's
+  evidence and a forward projection's. Every other read keeps the limit, on the same thread too: a
+  client's, and those a tick or an admission can do without.
 - **Waits for a write** (0.12.193: `append`, `append_transaction`, the scheduled settlement) have
   no limit of their own with the Runtime's writer: the caller waits until the record is written,
   or until the writer is sealed (§9.2; T8 judges a stuck writer), which is `ledger_write_failed`,
@@ -723,8 +729,9 @@ Runtime too, as an error (§8.2).
 AO-1 built the read half of the writer reply row (a read's wait ends in
 `writer_response_timeout`, an error); 0.12.193 built the write half: until then an append kept the
 reply limit, and the host took its timeout for a fatal failure though the record was written
-behind it. A host read whose failure is fatal by its own rule (a live settlement's after its
-commit) still keeps the limit and stays fatal. AO-1 also built the I/O error row (for the running
+behind it. 0.12.195 did the same for a host read whose failure is fatal by its own rule (a live
+settlement's after its commit): it waits (§9.1), and only a stuck or ended writer, or a ledger that
+cannot be read, still makes it fatal. AO-1 also built the I/O error row (for the running
 Runtime's writer), the latch row (`lifecycle_append_failed` is gone) and the read half of the
 frame retention row (a read the writer did not answer in time is an error of the cleaner's round,
 recorded, and the next round reads again). The `ingress_full`
@@ -1120,7 +1127,7 @@ CREATE TABLE ledger_frame_refs_extent (
 | same | a record whose content is an artifact | `('artifact', id, 'published_artifact')` |
 | `input.intent` | `provenance.before_frame_id` | `('frame', frame, 'before_frame')` |
 | `capture.dedup_window` | `preserved_frame_id` | `('frame', frame, 'preserved_frame')` |
-| `client.action` from (agent, adapter), (cli, cli) or (user, ui) | control `evidence_read_frame` / `evidence_read_run`, a path-safe value | `('artifact', id, 'read_confirmed')` / `('run', id, 'read_confirmed')` |
+| `client.action` from (agent, adapter), (cli, cli), (lab, lab) or (user, ui) | control `evidence_read_frame` / `evidence_read_run`, a path-safe value | `('artifact', id, 'read_confirmed')` / `('run', id, 'read_confirmed')` |
 
 - **The rule: the derived table never fails an open or an append.** It is derived from the
   records and can be rebuilt, and nothing reads it yet, so no state of it fails the writer open or
@@ -1184,12 +1191,19 @@ CREATE TABLE ledger_frame_refs_extent (
   - **`ledger-maintenance verify --full`**, a tool run, still fails on the same difference with a non-zero
     exit. It marks the extent untrusted in the same way before it returns.
 - **Compatibility** (`final-query.md` §8): no name starts with `ledger_view_`, and `table_count`
-  counts only the four ledger tables, so an older build opens, writes and scrubs the database
-  unchanged; it writes no rows and leaves `through_sequence` behind, and the next open of this
-  release fills the gap. #422 LN-7c Q: the frame cleaner's statements L and K decide on the
-  rows, and run only while the extent covers `1..=` their snapshot's head; otherwise the pass
-  decides nothing (`actingd frame_retention pass skipped=frame_refs_incomplete`;
-  [ledger-store.md](ledger-store.md), "Frame cleaner"). No configuration key of the index.
+  counts only the four ledger tables, so a build older than the index opens, writes and scrubs the
+  database unchanged; it writes no rows and leaves `through_sequence` behind, and the next open of
+  this release fills the gap. **A build that has the index but gives no row for a (lab, lab)
+  confirmation does not scrub it unchanged** once `actinglab`'s command line recorded one here: its
+  scrub meets that record's row, finds a difference (`ledger_index_mismatch`, non-fatal, said once;
+  its `ledger-maintenance verify --full` fails on it) and marks the extent untrusted, so until its
+  next start rebuilds the index its frame cleaner decides nothing and removes nothing, frames
+  neither. Coming back to this release does the same once the other way, when the older build
+  rebuilt the index without those rows. Both ways less is removed, never more. #422 LN-7c Q: the
+  frame cleaner's statements L and K decide on the rows, and run only while the extent covers
+  `1..=` their snapshot's head; otherwise the pass decides nothing (`actingd frame_retention pass
+  skipped=frame_refs_incomplete`; [ledger-store.md](ledger-store.md), "Frame cleaner"). No
+  configuration key of the index.
 
 ### 11.8 The not-run history (Workflow 114-A, since 0.12.36; ledger revision 5)
 
@@ -1514,7 +1528,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); since 0.12.193 it does not hold the read of every owner record, which ends with the history and says how far it is in the daemon's log (ledger-store.md, "Open, ownership and append durability"); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
 | `history_page_rows` | 256 | integer | rows of one page of a history read: the writer reads its history from SQLite a page at a time, and the Runtime's paged reads take as many events per page (at most a query page's 1 024); `1..=4096` (#422 LN-5) | LN-5, 0.12.13 |
-| `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for the ledger writer's reply to a read (was a fixed 10 s); one that runs out is `writer_response_timeout`; a write is waited for until it is written (§9.1, 0.12.193); `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
+| `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for the ledger writer's reply to a read (was a fixed 10 s); one that runs out is `writer_response_timeout`; a write is waited for until it is written (0.12.193), and so are the reads the running Runtime cannot go on without (0.12.195; §9.1); `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
 | `open_verify_tail_records` | 4 096 | integer | how many of the newest records the start's ledger open and `ledger-maintenance verify` without flags read and authenticate; older records are authenticated when they are read, by `ledger-maintenance verify --full` and by the background re-check; `1..=1000000` (#422 LN-8, LEAN-L §3.7) | LN-8, 0.12.14 |
 | `scrub_rows_per_second` | 625 | integer | rows a second the background scrub reads and authenticates: a chunk starts no earlier than the one before plus its rows at this rate, about 40 minutes a pass at 1.5 million records (Alice's ruling 57); `1..=100000`, settable, read after each chunk (#422 LN-9) | LN-9, 0.12.14 |
 | `scrub_chunk_rows` | 256 | integer | rows of one scrub chunk, each chunk in a read transaction of its own; `1..=4096` (#422 LN-9) | LN-9, 0.12.14 |
@@ -1607,7 +1621,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 - #422 LN-TUNE (the release after v0.12.12, `actingd-config` revision 12):
   `writer_reply_timeout_ms` is the wait of every caller of the writer, its replay pages and the
   confirmations of deferred appends included; it was the ledger's fixed 10 s. Since 0.12.193 it is
-  not the wait for a write, nor for a read of a start (§9.1). It is read when the
+  not the wait for a write, nor for a read of a start, nor since 0.12.195 for a read the running
+  Runtime cannot go on without (§9.1). It is read when the
   ledger opens (`false`); the section's check refuses a `read_budget_ms` not below it, as A51's
   check did against the fixed 10 s. A paged history read with a limit asks the store for no more
   rows than it can still return (at most `history_page_rows`), so each row is read and
@@ -1701,8 +1716,10 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     1 GiB in under three. Each attempt then ends in `ledger_whole_file_check_stopped`, and nothing
     says how long no check has ended. The scrub's own reads still find damage in the records; what
     only this check reads (the structure of the tables and indexes, the State store's tables) is
-    checked by `ledger-maintenance verify --full` on a stopped Runtime, and by nothing else, until
-    the check's schedule and limit are reworked.
+    checked by `ledger-maintenance verify --structure` on a stopped Runtime (since 0.12.195; it has
+    no time limit, [ledger-maintenance.md](ledger-maintenance.md)), and by nothing else, until the
+    check's schedule and limit are reworked. `verify --full` does not serve: on a ledger this large it
+    always fails at its deadline of 120 s (`maintenance_budget_exceeded`).
   - **The log is copied in the background.** The Runtime's writer has a thread and a read-write
     connection of its own for it (`wal_checkpoint.rs`). Before the writer's store opens, and so
     before the open's first commit, the commits on the shared connection, the ledger's and the State

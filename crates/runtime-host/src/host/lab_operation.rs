@@ -1169,6 +1169,9 @@ impl HostShared {
                 && event.links().lease_id() == identity.lease_id.as_ref()
         };
         let mut evidence = LabInputEvidence::default();
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the input was sent, so its evidence
+        // waits for a busy writer; this only reads.
+        let _waits = self.ledger.waive_reply_limit_on_this_thread();
         // Input has returned. These bounded native queries never select by proximity or latest.
         let intents = self
             .ledger

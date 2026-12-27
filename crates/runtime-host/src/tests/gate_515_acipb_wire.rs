@@ -22,6 +22,9 @@
 //   each its cause `acipb_problem`. One the session refuses after the admission lands on the same
 //   code, denied, its record saying its effect not performed. A busy seat or a sleeping phone at a
 //   self-check's open makes the instance unavailable with `device_in_use` or `device_asleep`.
+// - Workflow #515 S2d (contracts/backend-open-observation.md, "ACIPB"): the record of a stream of
+//   frames started again inside a capture is an info one whatever ended the stream before it, and
+//   its `warnings` say what did.
 //
 // The serial is a neutral fake, distinct from the other test modules', and no record names it.
 
@@ -33,13 +36,14 @@ use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{Code, CodeStr, LadderClass, Outcome};
 use actingcommand_contract::{
     BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource,
-    InputFrameReference, InstanceStuckRecovery, RuntimeConfigManifest, SchedulingResumeSelfCheck,
+    InputFrameReference, InstanceStuckRecovery, LifecycleNativeDetail, RuntimeConfigManifest,
+    RuntimePayload, SchedulingResumeSelfCheck,
 };
 use actingcommand_device::codes::DeviceStateCode;
 use actingcommand_device::{
-    AcipbFailure, AcipbProblem, AdbConfig, CaptureBackendChoice, CaptureBackendConfig, DeviceError,
-    DeviceSerial, DeviceStateRead, DeviceTarget, MaaTouchConfig, StreamCaptureCode,
-    TouchBackendChoice, TouchBackendConfig, handset_label,
+    AcipbFailure, AcipbProblem, AdbConfig, BackendOpenObservation, CaptureBackendChoice,
+    CaptureBackendConfig, DeviceError, DeviceSerial, DeviceStateRead, DeviceTarget, MaaTouchConfig,
+    StreamCaptureCode, TouchBackendChoice, TouchBackendConfig, handset_label,
 };
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, ladder_class_of, mechanism_rows, render_parameters,
@@ -579,4 +583,90 @@ fn acipb_wire_fix1_a_busy_or_sleeping_open_makes_its_instance_unavailable_with_i
         assert!(host.fatal_error().expect("runtime health").is_none());
         host.close().expect("close host");
     }
+}
+
+/// Workflow #515 S2d: a capture whose stream was started again records that open, as an info record
+/// in every case: the record carries no outcome, so its severity is its event type's category
+/// (`runtime.lifecycle_observed`: info). Why the stream was started again is in its `warnings`, word
+/// for word: `idle` (nobody asked for a frame for a while), `expired` (it gave all its frames),
+/// `broken`, `stuck`, and beside the first of them that the touch's times were dropped.
+#[test]
+fn acipb_s2d_a_stream_started_again_is_an_info_record_whose_warnings_say_why() {
+    const ALIAS: &str = "node.acipb.stream";
+    let cases: [(&[&str], EventSeverity); 5] = [
+        (&["stream_reopened idle"], EventSeverity::Info),
+        (&["stream_reopened expired"], EventSeverity::Info),
+        (&["stream_reopened broken"], EventSeverity::Info),
+        (&["stream_reopened stuck"], EventSeverity::Info),
+        (
+            &["stream_reopened idle", "phone_clock touch_dropped"],
+            EventSeverity::Info,
+        ),
+    ];
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let host = host_with_state(&root, ALIAS, Arc::clone(&state));
+    let mut client = TestClient::connect(&host);
+    for (words, _) in cases {
+        let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Capture);
+        report.source = BackendOpenSource::Native;
+        report.requested = "acipb".to_owned();
+        report.selected = Some("acipb".to_owned());
+        report.serial_configured = Some(true);
+        report.status = BackendObservationStatus::Passed;
+        report.connection = BackendObservationStatus::Passed;
+        report.capture_check = BackendObservationStatus::Passed;
+        report.frame_width = Some(4);
+        report.frame_height = Some(3);
+        report.warnings = words
+            .iter()
+            .map(|word| LifecycleNativeDetail::new(*word, false))
+            .collect();
+        state
+            .opened_in_capture
+            .lock()
+            .expect("opens in a capture")
+            .push(BackendOpenObservation::new(report));
+        let observe = client.request(RuntimeOperation::ObserveReadonly {
+            instance_alias: ALIAS.to_owned(),
+        });
+        let receipt = client.send(&observe);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{words:?}: {receipt:?}"
+        );
+    }
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger");
+    let recorded = events
+        .iter()
+        .filter_map(|event| {
+            let EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) = event.payload()
+            else {
+                return None;
+            };
+            let report = value
+                .backend_open()
+                .filter(|report| report.requested == "acipb")?;
+            let words = report
+                .warnings
+                .iter()
+                .map(|warning| warning.text().to_owned())
+                .collect::<Vec<_>>();
+            Some((words, event.severity()))
+        })
+        .collect::<Vec<_>>();
+    let expected = cases
+        .iter()
+        .map(|(words, severity)| {
+            let words = words.iter().map(|word| (*word).to_owned()).collect();
+            (words, *severity)
+        })
+        .collect::<Vec<(Vec<String>, EventSeverity)>>();
+    assert_eq!(recorded, expected);
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
 }

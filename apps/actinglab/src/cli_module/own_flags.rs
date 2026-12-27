@@ -318,9 +318,10 @@ pub(crate) fn accepted(row: &str) -> Option<Accepted> {
             &device_commands::DIRECT_TOUCH_SWITCHES,
             Positionals::exactly(3),
         ),
+        // Since 0.12.195: `--resume-first` a switch, `--run-ms` an option, as the three above.
         "key" => from_lists(
-            device_commands::DIRECT_INPUT_FLAGS,
-            &[],
+            device_commands::DIRECT_KEY_FLAGS,
+            &device_commands::DIRECT_KEY_SWITCHES,
             Positionals::exactly(1),
         ),
         "text" => from_lists(

@@ -10,7 +10,7 @@
 //! Every host here takes #503 MEM's commit seam (`with_commit_sample_for_test`: the value a test
 //! sets, each read counted), the Runtime's manual clock, internet access, the scripted emulators of
 //! `gate_idle1p` (emulator-controlled from their start, a startup package, `start_emulator` and the
-//! idle action `stop_emulator` or `close_app`, no stuck recovery, the emulator watch off). Relief is
+//! idle action the test names, no stuck recovery, the emulator watch off). Relief is
 //! judged where a test asks (`relieve_commit_for_test`, as at a sample of the performance monitor),
 //! with the plans the test gives. An entry block is set as a scheduled run's failure at its entry
 //! sets one (`block_entry_for_test`). Every wait returns as soon as what it waits for has happened;
@@ -33,24 +33,38 @@
 //! minutes after the plan, later than any time a test here sets the clock to, so the sweep finds
 //! no wake due whenever it runs, and an instance is woken only where a test asks (memr_3's due
 //! plan). Every read is one a test makes or causes.
+//!
+//! Relief's last resort (0.12.195, the owner's ruling of 12-27; tests 10 to 15): an emulator whose
+//! idle action (`none`, `return_home`, fix round 1 `close_app`) keeps it always on is stopped once no
+//! emulator an idle action may stop is left to stop, on the same conditions, told `always_on`, and its
+//! instance sleeps, across a restart too, until its next due task starts it again.
+//!
+//! Its fix round 1 (rd-1123/brief-emu-relief-always-on-fix1-1227.md; tests 16 to 21): the last resort
+//! always waits another whole confirm time; an instance asleep with its emulator on (its application
+//! closed by its idle action) is taken as an awake one, before the last resort when its idle action
+//! may stop its emulator, and sleeps on as before when the stop is not carried out; and a wake no run
+//! answered withholds relief for its hold from the wake on, said once.
 
 use super::emulator_controller::stopped_state;
 use super::gate_369_s6c::{GATE_WAIT, connectivity, instance_scope, pause, resume, send};
-use super::gate_idle1p::{emulator_starts, stops, x_state};
-use super::instance_workers::wait_until;
+use super::gate_idle1p::{emulator_starts, kept_rows, stops, x_state};
+use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
-use crate::codes::HostCode;
+use crate::codes::{HostCode, IdleCode, IdleWakeCause};
 use crate::host::{CommitReadForTest, CommitSampleForTest};
-use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView};
+use crate::idle_action::{
+    IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView, KeptIdle, WithheldStop,
+};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigSettingChange, InstanceStuckRecovery, RuntimeConfigManifest, RuntimePayload,
+    ConfigSettingChange, FactScalar, InstanceStuckRecovery, RuntimeConfigManifest,
+    RuntimeLifecyclePhase, RuntimePayload,
 };
 use actingcommand_host_metrics::{CommitSample, HostMetricsCode, NetworkConnectivity};
 use actingcommand_runtime_config::emulator_control::{RELIEF_COMMIT_BYTES, RELIEF_CONFIRM_MS};
 use actingcommand_runtime_config::{
-    AutoGaps, DefaultsFile, IdleAction, IdleConfig, annotate_settable, mechanism_rows,
-    render_parameters,
+    AutoGaps, DefaultsFile, IdleAction, IdleConfig, START_EMULATOR, annotate_settable,
+    instance_key, mechanism_rows, render_parameters,
 };
 use serde_json::{Value, json};
 
@@ -73,6 +87,7 @@ const MINUTE_MS: u64 = 60_000;
 /// The idle actions of the instances here.
 const STOP: &str = "stop_emulator";
 const CLOSE: &str = "close_app";
+const AUTO: &str = "auto";
 /// The relief's three codes.
 const RELIEF_CODES: [HostCode; 3] = [
     HostCode::EmulatorStoppedCommitShort,
@@ -431,7 +446,9 @@ fn memr_1_one_emulator_at_the_confirm_time_the_entry_blocked_first_a_second_only
 }
 
 // Instance A is held by a scheduling pause (a person's or the Lab's hold; a recording holds its
-// instance the same way) and B's idle action is close_app, which may not stop its emulator. Below
+// instance the same way) and B's idle action is close_app, which may not stop its emulator, with its
+// configured emulator start off, so that no wake could bring it back either (since the fix round 1 of
+// relief's last resort close_app alone does not keep relief from it). Below
 // the line for the confirm time nothing is stopped and emulator_relief_unavailable is recorded
 // once, with its values, under no instance; another confirm time adds nothing. Once A's pause is
 // lifted, relief, which goes on looking, stops A at the next sample.
@@ -450,6 +467,12 @@ fn memr_2_a_held_emulator_or_one_its_idle_plan_may_not_stop_is_never_stopped_una
         json!({}),
     );
     pause(&host, instance_scope(A), 6_201);
+    configure_key(
+        &host,
+        &instance_key(&id_text(b), START_EMULATOR),
+        json!(false),
+        6_203,
+    );
     let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
 
     relieve(&host, &both(NOW));
@@ -998,4 +1021,945 @@ fn memr_9_with_no_emulator_on_nothing_is_told_and_the_episode_ends_without_a_wor
     relieve(&host, &plans(&[(A, idle_plan(at + 2 * CONFIRM_MS))]));
     assert_eq!(reads(&commit), 4);
     assert_eq!(relief_count(&host), 0, "the episode ends without a word");
+}
+
+/// Relief's last resort (0.12.195): the idle actions that keep an instance's emulator on (fix round
+/// 1: `close_app` among them, which closes the application alone).
+const ALWAYS_ON: [&str; 3] = ["none", "return_home", CLOSE];
+
+/// `alias`'s row of `host.idle_state` while it sleeps after `action`, owing its wake at `wake`, not
+/// woken.
+fn asleep_row(alias: &str, action: &str, wake: u64) -> BTreeMap<String, FactScalar> {
+    BTreeMap::from([
+        (
+            "instance_alias".to_owned(),
+            FactScalar::String(alias.to_owned()),
+        ),
+        ("action".to_owned(), FactScalar::String(action.to_owned())),
+        ("wake_at_unix_ms".to_owned(), FactScalar::TimestampMs(wake)),
+    ])
+}
+
+/// [`asleep_row`] after a stop relief took as its last resort.
+fn always_on_row(alias: &str, wake: u64) -> BTreeMap<String, FactScalar> {
+    let mut row = asleep_row(alias, STOP, wake);
+    row.insert("always_on".to_owned(), FactScalar::Boolean(true));
+    row
+}
+
+/// The planner tests' idle keys under `action`.
+const fn idle_keys(action: IdleAction) -> IdleConfig {
+    IdleConfig {
+        action,
+        min_gap_ms: 30 * MINUTE_MS,
+        close_app_wake_lead_ms: 5 * MINUTE_MS,
+        stop_emulator_wake_lead_ms: 5 * MINUTE_MS,
+    }
+}
+
+/// The planner tests' `auto`.
+const AUTO_ACTION: IdleAction = IdleAction::Auto(AutoGaps {
+    return_home_min_gap_ms: 10 * MINUTE_MS,
+    stop_emulator_min_gap_ms: 120 * MINUTE_MS,
+});
+
+/// What a free instance shows, its emulator running and every wake able to bring it back.
+fn free_view() -> IdleView {
+    IdleView {
+        emulator_on: true,
+        app_wakeable: true,
+        emulator_wakeable: true,
+        ..IdleView::default()
+    }
+}
+
+/// [`free_view`] with the emulator off.
+fn off_view() -> IdleView {
+    IdleView {
+        emulator_on: false,
+        ..free_view()
+    }
+}
+
+// Relief's last resort (0.12.195, the owner's ruling of 12-27). A's idle action keeps its emulator
+// on, B's is stop_emulator; both are free, and A comes first by every other rule: it is blocked at
+// its entry and first by alias. At the confirm time B's emulator alone is stopped; with the commit
+// still at 4 GiB A's is stopped after another whole confirm time and not 1 ms sooner, told
+// always_on, and nothing is told unavailable.
+#[test]
+fn memr_10_an_always_on_emulator_is_stopped_only_once_none_an_idle_action_may_stop_is_left() {
+    for action in ALWAYS_ON {
+        let root = TempDir::new().expect("tempdir");
+        let (a, b) = (instance_id(), instance_id());
+        let (a_state, b_state) = (x_state(), x_state());
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let host = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &a_state, action), (B, b, &b_state, STOP)],
+            json!({}),
+        );
+        host.block_entry_for_test(A, "memr.task.a", NOW)
+            .expect("A blocked at its entry");
+        let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
+
+        relieve(&host, &both(NOW));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state)),
+            (0, 1),
+            "{action}: B's alone"
+        );
+        assert_stop_told(&host, B, b, 4 * GIB, RELIEF, "idle");
+
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        clock.advance(CONFIRM_MS - 1);
+        relieve(&host, &both(NOW + 2 * CONFIRM_MS - 1));
+        assert_eq!(
+            stops(&a_state),
+            0,
+            "{action}: not before another confirm time"
+        );
+        clock.advance(1);
+        relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+        assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state)),
+            (1, 1),
+            "{action}: then A's"
+        );
+        assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+        assert_eq!(relief_count(&host), 2, "{action}: the two stops alone told");
+    }
+}
+
+// Relief's last resort: with only always-on emulators on, A's under none and B's under close_app (the
+// defaults file's own action), relief told one emulator_relief_unavailable before; now it stops them,
+// each told always_on, and nothing is told unavailable. Fix round 1: the first not at the confirm time
+// but one whole confirm time after it, not 1 ms sooner; the second one confirm time after the first.
+#[test]
+fn memr_11_with_only_always_on_emulators_on_relief_stops_one_at_a_time_and_warns_of_none() {
+    let root = TempDir::new().expect("tempdir");
+    let (a, b) = (instance_id(), instance_id());
+    let (a_state, b_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(4 * GIB);
+    let host = relief_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, "none"), (B, b, &b_state, CLOSE)],
+        json!({}),
+    );
+    let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
+
+    relieve(&host, &both(NOW));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + CONFIRM_MS));
+    clock.advance(CONFIRM_MS - 1);
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS - 1));
+    assert_eq!(
+        (stops(&a_state), stops(&b_state), relief_count(&host)),
+        (0, 0, 0),
+        "nothing stopped or told before another confirm time"
+    );
+    clock.advance(1);
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!((stops(&a_state), stops(&b_state)), (1, 0), "one alone");
+    assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 3 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+    assert_eq!((stops(&a_state), stops(&b_state)), (1, 1), "then the other");
+    assert_stop_told(&host, B, b, 4 * GIB, RELIEF, "always_on");
+    assert_eq!(relief_count(&host), 2, "the two stops alone told");
+}
+
+// Relief's last resort stops no emulator the rules of before keep on. A, the one emulator on, is
+// always on and in turn leased (as a run or a client's session holds it), under keyless work (its
+// admission guard) and paused by a person: each time nothing is stopped and one
+// emulator_relief_unavailable is told for the episode, which a sample at 10 GiB ends. Once the pause
+// is lifted, relief stops A.
+#[test]
+fn memr_12_an_always_on_emulator_that_runs_or_is_held_is_not_stopped_and_relief_warns_as_before() {
+    for action in ALWAYS_ON {
+        let root = TempDir::new().expect("tempdir");
+        let a = instance_id();
+        let a_state = x_state();
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let host = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &a_state, action)],
+            json!({"relief_confirm_ms": 0}),
+        );
+        let idle = plans(&[(A, idle_plan(NOW))]);
+        let warned = |times: usize, what: &str| {
+            relieve(&host, &idle);
+            assert_eq!(stops(&a_state), 0, "{action}, {what}: nothing stopped");
+            assert_eq!(
+                relief_records(&host, HostCode::EmulatorReliefUnavailable).len(),
+                times,
+                "{action}, {what}: told once"
+            );
+            commit.available.store(10 * GIB, Ordering::Release);
+            relieve(&host, &idle);
+            commit.available.store(4 * GIB, Ordering::Release);
+        };
+
+        let mut client = TestClient::connect(&host);
+        let (_, token) = client.acquire(A);
+        warned(1, "leased");
+        let release = client.request(RuntimeOperation::ReleaseLease { token });
+        assert_eq!(
+            client.send(&release).state(),
+            RuntimeReceiptState::Completed
+        );
+
+        let admission = host
+            .instance_admission_for_test(A)
+            .expect("A's admission guard");
+        {
+            let _work = admission.lock().expect("hold A's admission guard");
+            warned(2, "under keyless work");
+        }
+
+        pause(&host, instance_scope(A), 6_211);
+        warned(3, "paused");
+
+        resume(&host, instance_scope(A), 6_212);
+        wait_until("relief stops A once it is free", || {
+            relieve(&host, &idle);
+            stops(&a_state) == 1
+        });
+        assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+    }
+}
+
+// Relief's last resort, the planner. Under none, return_home and (fix round 1) close_app it is allowed
+// on every condition memr_7 asks of the others, and refused as soon as one fails; never under
+// stop_emulator or auto. The sleep it leaves is no switched action while the action in effect is one
+// of the three (nothing wakes the instance before a wake is due); a sleep stop_emulator left is one
+// under none and under close_app as it was. Fix round 1: a wake no scheduled run answered withholds
+// relief's next stop, of either kind, for its hold of ten minutes from the wake on, whether relief
+// looked meanwhile or first six hours later, told once with that end, and no check's warning is due.
+#[test]
+fn memr_13_the_planner_asks_of_an_always_on_instance_what_it_asks_of_the_others_and_keeps_it_asleep()
+ {
+    let at = NOW;
+    let always_on = [
+        IdleAction::None,
+        IdleAction::ReturnHome(10 * MINUTE_MS),
+        IdleAction::CloseApp,
+    ];
+    let (free, off) = (free_view(), off_view());
+    let plan = Some(idle_plan(at));
+
+    let planner = IdlePlanner::default();
+    for action in always_on {
+        let (config, name) = (idle_keys(action), action.as_str());
+        assert!(
+            planner.may_relieve_always_on("x", &config, free, plan, at),
+            "{name}"
+        );
+        assert!(
+            !planner.may_relieve("x", &config, free, plan, at),
+            "{name}: its idle action may not stop it"
+        );
+        for (what, view, given) in [
+            (
+                "no wake could start it again",
+                IdleView {
+                    emulator_wakeable: false,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "a lease",
+                IdleView {
+                    leased: true,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "a queued request",
+                IdleView {
+                    queued: true,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "keyless work",
+                IdleView {
+                    manual: true,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "a pause",
+                IdleView {
+                    paused: true,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "an automatic start held",
+                IdleView {
+                    start_held: true,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "a dispatch in flight",
+                IdleView {
+                    run_uncounted: true,
+                    ..free
+                },
+                plan,
+            ),
+            (
+                "the emulator off",
+                IdleView {
+                    emulator_on: false,
+                    ..free
+                },
+                plan,
+            ),
+            ("no plan", free, None),
+        ] {
+            assert!(
+                !planner.may_relieve_always_on("x", &config, view, given, at),
+                "{name}: {what}"
+            );
+        }
+    }
+    for action in [IdleAction::StopEmulator, AUTO_ACTION] {
+        assert!(
+            !planner.may_relieve_always_on("x", &idle_keys(action), free, plan, at),
+            "{}",
+            action.as_str()
+        );
+    }
+
+    let asleep = |last_resort: bool| {
+        let mut planner = IdlePlanner::default();
+        let wake = Some(at + 5 * MINUTE_MS);
+        let taken = if last_resort {
+            planner.relieve_always_on("x", wake)
+        } else {
+            planner.relieve("x", wake)
+        };
+        assert!(taken, "relief takes the stop");
+        planner.finished("x", IdleEnd::Done);
+        planner
+    };
+    for action in always_on {
+        let (config, name) = (idle_keys(action), action.as_str());
+        let mut planner = asleep(true);
+        for given in [None, plan] {
+            assert_eq!(
+                planner.check("x", &config, off, given, at),
+                None,
+                "{name}: asleep, no switch"
+            );
+        }
+        assert!(planner.emulator_held_stopped("x"), "{name}");
+        assert!(
+            matches!(
+                planner.check("x", &config, off, Some(due_plan(at)), at),
+                Some(IdleStep::Wake { .. })
+            ),
+            "{name}: the due task wakes it"
+        );
+        assert_eq!(planner.woken_by("x"), Some(IdleWakeCause::TaskDue));
+    }
+    for action in [IdleAction::None, IdleAction::CloseApp] {
+        let mut planner = asleep(false);
+        assert!(
+            matches!(
+                planner.check("x", &idle_keys(action), off, plan, at),
+                Some(IdleStep::Wake { .. })
+            ),
+            "{}: a switched action",
+            action.as_str()
+        );
+        assert_eq!(planner.woken_by("x"), Some(IdleWakeCause::ActionChanged));
+    }
+
+    // Awake again, its wake at `at` unanswered; its next task, five minutes ahead, is too close for a
+    // check to take or withhold anything, whichever action is in effect.
+    let unanswered = |last_resort: bool, config: &IdleConfig| {
+        let mut planner = asleep(last_resort);
+        assert!(matches!(
+            planner.check("x", config, off, Some(due_plan(at)), at),
+            Some(IdleStep::Wake { .. })
+        ));
+        planner.wake_started_emulator("x");
+        let close = IdlePlan {
+            next_wake_unix_ms: Some(at + 5 * MINUTE_MS),
+            ..idle_plan(at + 1)
+        };
+        assert_eq!(
+            planner.check("x", config, free, Some(close), at + 1),
+            None,
+            "awake again, its wake unanswered"
+        );
+        planner
+    };
+    let held_through = at + 10 * MINUTE_MS;
+    for (last_resort, action) in [
+        (true, IdleAction::None),
+        (true, IdleAction::CloseApp),
+        (false, IdleAction::StopEmulator),
+        (false, AUTO_ACTION),
+    ] {
+        let (config, name) = (idle_keys(action), action.as_str());
+        // Whether relief may stop it at `now`, and whether that wake alone keeps relief from it.
+        let looked = |planner: &IdlePlanner, now: u64| {
+            let plan = Some(idle_plan(now));
+            let may = if last_resort {
+                planner.may_relieve_always_on("x", &config, free, plan, now)
+            } else {
+                planner.may_relieve("x", &config, free, plan, now)
+            };
+            (may, planner.relief_withheld("x", &config, free, plan, now))
+        };
+        let mut planner = unanswered(last_resort, &config);
+        for (now, expected) in [
+            (at + 1, (false, true)),
+            (held_through, (false, true)),
+            (held_through + 1, (true, false)),
+        ] {
+            assert_eq!(
+                looked(&planner, now),
+                expected,
+                "{name} at {now}, the hold ends at {held_through}"
+            );
+        }
+        let told = WithheldStop {
+            cause: IdleWakeCause::TaskDue,
+            task_id: None,
+            woken_at_unix_ms: at,
+        };
+        assert_eq!(
+            planner.take_relief_withheld("x"),
+            Some((told, held_through)),
+            "{name}"
+        );
+        assert_eq!(planner.take_relief_withheld("x"), None, "{name}: once");
+        assert_eq!(
+            planner.take_withheld_stop("x"),
+            None,
+            "{name}: no check's warning is due"
+        );
+
+        let six_hours_later = at + 360 * MINUTE_MS;
+        assert_eq!(
+            looked(&unanswered(last_resort, &config), six_hours_later),
+            (true, false),
+            "{name}: relief's first look long after the wake finds nothing withheld"
+        );
+    }
+}
+
+// Relief's last resort: the instance it stopped sleeps on. With the commit back at the reserve and
+// nothing due, an idle check leaves it asleep, owing the wake its stop took from the plan (its idle
+// action in effect is no switch), and its emulator off; its next due task wakes it, and its
+// configured start, an automatic start as any wake's, starts the emulator.
+#[test]
+fn memr_14_an_always_on_instance_relief_stopped_sleeps_until_its_next_due_task_starts_it_again() {
+    for action in ALWAYS_ON {
+        let root = TempDir::new().expect("tempdir");
+        let a = instance_id();
+        let a_state = x_state();
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let host = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &a_state, action)],
+            json!({"relief_confirm_ms": 0}),
+        );
+        relieve(&host, &plans(&[(A, idle_plan(NOW))]));
+        assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_eq!(stops(&a_state), 1, "{action}");
+        assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+
+        commit.available.store(RESERVE, Ordering::Release);
+        host.check_idle_instances_for_test(&plans(&[(A, idle_plan(NOW))]))
+            .expect("an idle check with nothing due");
+        assert_eq!(
+            kept_rows(&host),
+            Some(vec![always_on_row(A, NOW + 5 * MINUTE_MS)]),
+            "{action}: asleep, not woken"
+        );
+        assert_eq!(emulator_starts(&a_state), 0, "{action}: left off");
+
+        a_state.emulator.script_read(stopped_state());
+        host.check_idle_instances_for_test(&plans(&[(A, due_plan(NOW))]))
+            .expect("an idle check with a task due");
+        await_lines(&host, "A's start for its due task", |lines| {
+            lines
+                .iter()
+                .any(|line| of_alias(line, HostCode::EmulatorAutostartStarted, A))
+        });
+        assert_eq!(emulator_starts(&a_state), 1, "{action}: started again");
+    }
+}
+
+// Relief's last resort across a restart: the kept row says it, so the restart's first check, nothing
+// due, leaves the instance asleep with the wake it owed, and (fix round 1) the daemon start's
+// configured starts leave its emulator off; its next due task starts it.
+#[test]
+fn memr_15_a_restart_keeps_an_always_on_instance_relief_stopped_asleep_until_its_next_due_task() {
+    for action in ALWAYS_ON {
+        let root = TempDir::new().expect("tempdir");
+        let a = instance_id();
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let section = json!({"relief_confirm_ms": 0});
+        let state = x_state();
+        let first = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &state, action)],
+            section.clone(),
+        );
+        relieve(&first, &plans(&[(A, idle_plan(NOW))]));
+        assert_eq!(first.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_eq!(stops(&state), 1, "{action}");
+        first.close().expect("close the first host");
+
+        let restarted_at = NOW + MINUTE_MS;
+        clock.set_unix_ms(restarted_at);
+        commit.available.store(RESERVE, Ordering::Release);
+        let state = x_state();
+        state.emulator.rebind(None);
+        state.refuse_pending_opens.store(true, Ordering::Release);
+        let host = relief_host(&root, &clock, &commit, &[(A, a, &state, action)], section);
+        host.check_idle_instances_for_test(&plans(&[(A, idle_plan(restarted_at))]))
+            .expect("the restart's first check, nothing due");
+        assert_eq!(
+            kept_rows(&host),
+            Some(vec![always_on_row(A, NOW + 5 * MINUTE_MS)]),
+            "{action}: still asleep, not woken"
+        );
+        assert_eq!(
+            host.enqueue_emulator_autostart()
+                .expect("the daemon start's configured starts"),
+            0,
+            "{action}: none for it"
+        );
+        assert_eq!(emulator_starts(&state), 0, "{action}: left off");
+
+        state.emulator.script_read(stopped_state());
+        host.check_idle_instances_for_test(&plans(&[(A, due_plan(restarted_at))]))
+            .expect("an idle check with a task due");
+        await_lines(&host, "A's start after the restart", |lines| {
+            lines
+                .iter()
+                .any(|line| of_alias(line, HostCode::EmulatorAutostartStarted, A))
+        });
+        assert_eq!(emulator_starts(&state), 1, "{action}: started again");
+        host.close().expect("close the restarted host");
+    }
+}
+
+// Fix round 1, item 3: every emulator an idle action may stop is in use (B's admission guard is held,
+// as keyless work holds it), and A's, always on, is free. At the confirm time nothing is stopped and
+// nothing told; A's is stopped another whole confirm time later and not 1 ms sooner.
+#[test]
+fn memr_16_the_last_resort_waits_another_confirm_time_while_every_other_emulator_is_in_use() {
+    for action in ALWAYS_ON {
+        let root = TempDir::new().expect("tempdir");
+        let (a, b) = (instance_id(), instance_id());
+        let (a_state, b_state) = (x_state(), x_state());
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let host = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &a_state, action), (B, b, &b_state, STOP)],
+            json!({}),
+        );
+        let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
+        let admission = host
+            .instance_admission_for_test(B)
+            .expect("B's admission guard");
+        let _work = admission.lock().expect("hold B's admission guard");
+
+        relieve(&host, &both(NOW));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        clock.advance(CONFIRM_MS - 1);
+        relieve(&host, &both(NOW + 2 * CONFIRM_MS - 1));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state), relief_count(&host)),
+            (0, 0, 0),
+            "{action}: nothing stopped or told before another confirm time"
+        );
+        clock.advance(1);
+        relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+        assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_eq!((stops(&a_state), stops(&b_state)), (1, 0), "{action}: A's");
+        assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+        assert_eq!(relief_count(&host), 1, "{action}: that stop alone told");
+    }
+}
+
+// Fix round 1, item 3: the last resort's wait holds only while the commit stays below the line, and
+// gives way to any other emulator free by then. B's is in use as A's wait begins; a sample at 10 GiB
+// ends it, so that one confirm time after the commit fell again A's wait only begins anew and nothing
+// is stopped; with B free by its end B's is stopped, not A's, which follows after another confirm
+// time.
+#[test]
+fn memr_17_the_last_resorts_wait_ends_with_the_shortage_and_gives_way_to_another_emulator() {
+    let root = TempDir::new().expect("tempdir");
+    let (a, b) = (instance_id(), instance_id());
+    let (a_state, b_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(4 * GIB);
+    let host = relief_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, "none"), (B, b, &b_state, STOP)],
+        json!({}),
+    );
+    let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
+    let admission = host
+        .instance_admission_for_test(B)
+        .expect("B's admission guard");
+    {
+        let _work = admission.lock().expect("hold B's admission guard");
+        relieve(&host, &both(NOW));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        commit.available.store(10 * GIB, Ordering::Release);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        commit.available.store(4 * GIB, Ordering::Release);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state), relief_count(&host)),
+            (0, 0, 0),
+            "A's wait begins anew after the commit was back"
+        );
+    }
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 3 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!((stops(&a_state), stops(&b_state)), (0, 1), "B's, free now");
+    assert_stop_told(&host, B, b, 4 * GIB, RELIEF, "idle");
+
+    relieve(&host, &both(NOW + 3 * CONFIRM_MS));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 4 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+    assert_eq!((stops(&a_state), stops(&b_state)), (1, 1), "then A's");
+    assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+}
+
+// Fix round 1, item 1: B is under auto, which closed its application and left its emulator on: it
+// sleeps, owing its wake. A's idle action keeps its emulator on, and A comes first by every other
+// rule (blocked at its entry, first by alias). At the confirm time B's emulator is stopped, not A's,
+// and B sleeps on as after stop_emulator, its wake no later than the one it owed; A's follows after
+// another confirm time.
+#[test]
+fn memr_18_an_emulator_left_on_with_its_application_closed_is_stopped_before_any_always_on_one() {
+    for action in ALWAYS_ON {
+        let root = TempDir::new().expect("tempdir");
+        let (a, b) = (instance_id(), instance_id());
+        let (a_state, b_state) = (x_state(), x_state());
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let host = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &a_state, action), (B, b, &b_state, AUTO)],
+            json!({}),
+        );
+        host.block_entry_for_test(A, "memr.task.a", NOW)
+            .expect("A blocked at its entry");
+        let owed = NOW + 4 * MINUTE_MS;
+        host.close_application_by_idle_for_test(B, owed)
+            .expect("B asleep, its application closed");
+        let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
+
+        relieve(&host, &both(NOW));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state)),
+            (0, 1),
+            "{action}: B's alone"
+        );
+        assert_stop_told(&host, B, b, 4 * GIB, RELIEF, "idle");
+        assert_eq!(
+            kept_rows(&host),
+            Some(vec![asleep_row(B, STOP, owed)]),
+            "{action}: B sleeps on, its wake no later than it was"
+        );
+
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+        assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state)),
+            (1, 1),
+            "{action}: then A's"
+        );
+        assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+    }
+}
+
+// Fix round 1, items 1 and 2: A, under close_app, sleeps with its application closed and its emulator
+// on. A stop of it given up on its key (the commit back at the line there) leaves it asleep after
+// close_app, owing the same wake, with nothing told; the next one is carried out as the last resort
+// and it sleeps on as after stop_emulator, marked always_on, owing that wake still.
+#[test]
+fn memr_19_a_closed_application_whose_emulators_stop_is_given_up_sleeps_on_owing_the_same_wake() {
+    let root = TempDir::new().expect("tempdir");
+    let a = instance_id();
+    let a_state = x_state();
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    // A sample and the first stop's read on its key; every later read below the line.
+    let commit = commit_scripted(vec![Some(4 * GIB), Some(RELIEF)], 4 * GIB);
+    let host = relief_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, CLOSE)],
+        json!({"relief_confirm_ms": 0}),
+    );
+    let owed = NOW + 4 * MINUTE_MS;
+    host.close_application_by_idle_for_test(A, owed)
+        .expect("A asleep, its application closed");
+    let idle = plans(&[(A, idle_plan(NOW))]);
+
+    relieve(&host, &idle);
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!((stops(&a_state), relief_count(&host)), (0, 0), "given up");
+    assert_eq!(
+        kept_rows(&host),
+        Some(vec![asleep_row(A, CLOSE, owed)]),
+        "asleep as before, owing the same wake"
+    );
+
+    relieve(&host, &idle);
+    assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+    assert_eq!(stops(&a_state), 1);
+    assert_stop_told(&host, A, a, 4 * GIB, RELIEF, "always_on");
+    assert_eq!(kept_rows(&host), Some(vec![always_on_row(A, owed)]));
+}
+
+// Fix round 1, item 1, the planner. An instance asleep after close_app with its emulator on is
+// relief's to stop, under auto as any other and under close_app as the last resort. Its wake is then
+// no later than the one it owes, and its application counts as held closed until the stop has ended.
+// Given up or not performed the stop leaves it asleep as it was, owing the same wake (never active,
+// with a closed application), and one not performed holds the next one back for its hold; done, it
+// sleeps on as after stop_emulator and is not taken again. A wake the start owes names no planned
+// time. An instance rested as relief took it is rested still when the stop is given up.
+#[test]
+fn memr_20_the_planner_takes_a_closed_application_from_its_sleep_and_gives_it_back_as_it_was() {
+    let at = NOW;
+    let (free, off) = (free_view(), off_view());
+    let closed = KeptIdle {
+        action: IdleAction::CloseApp,
+        wake_at_unix_ms: Some(at + 4 * MINUTE_MS),
+        woken: false,
+        always_on: false,
+    };
+    let planned = Some(at + 5 * MINUTE_MS);
+    for (action, last_resort) in [(AUTO_ACTION, false), (IdleAction::CloseApp, true)] {
+        let (config, name) = (idle_keys(action), action.as_str());
+        let may = |planner: &IdlePlanner, now: u64| {
+            let plan = Some(idle_plan(now));
+            (
+                planner.may_relieve("x", &config, free, plan, now),
+                planner.may_relieve_always_on("x", &config, free, plan, now),
+            )
+        };
+        let allowed = (!last_resort, last_resort);
+        let take = |planner: &mut IdlePlanner| {
+            let wake = planner.relief_wake("x", planned);
+            assert_eq!(wake, closed.wake_at_unix_ms, "{name}: the wake it owes");
+            let taken = if last_resort {
+                planner.relieve_always_on("x", wake)
+            } else {
+                planner.relieve("x", wake)
+            };
+            assert!(taken && planner.acting("x"), "{name}: taken");
+            assert!(
+                planner.applications_held_closed().contains("x"),
+                "{name}: closed while its stop is under way"
+            );
+        };
+        let kept = |planner: &IdlePlanner| planner.closed().get("x").copied();
+
+        let mut planner = IdlePlanner::default();
+        planner.restore("x", closed);
+        assert_eq!(may(&planner, at), allowed, "{name}");
+        take(&mut planner);
+        planner.abandoned("x");
+        assert_eq!(kept(&planner), Some(closed), "{name}: given up");
+
+        take(&mut planner);
+        planner.finished_at("x", IdleEnd::NotPerformed, at);
+        assert_eq!(kept(&planner), Some(closed), "{name}: not performed");
+        let held_through = at + 10 * MINUTE_MS;
+        assert_eq!(
+            may(&planner, held_through),
+            (false, false),
+            "{name}: the failed stop's hold"
+        );
+        assert_eq!(may(&planner, held_through + 1), allowed, "{name}: past it");
+
+        take(&mut planner);
+        planner.finished("x", IdleEnd::Done);
+        assert_eq!(
+            kept(&planner),
+            Some(KeptIdle {
+                action: IdleAction::StopEmulator,
+                always_on: last_resort,
+                ..closed
+            }),
+            "{name}: done"
+        );
+        assert!(!planner.applications_held_closed().contains("x"), "{name}");
+        assert_eq!(
+            planner.check("x", &config, off, Some(idle_plan(at)), at),
+            None,
+            "{name}: sleeps on"
+        );
+        assert_eq!(may(&planner, at), (false, false), "{name}: not taken again");
+    }
+
+    let mut planner = IdlePlanner::default();
+    planner.restore_owed("x", IdleAction::CloseApp, at);
+    assert_eq!(planner.relief_wake("x", planned), planned, "the start's");
+
+    let home = idle_keys(IdleAction::ReturnHome(10 * MINUTE_MS));
+    let plan = Some(idle_plan(at));
+    let mut planner = IdlePlanner::default();
+    assert!(matches!(
+        planner.check("x", &home, free, plan, at),
+        Some(IdleStep::Rest { .. })
+    ));
+    planner.finished("x", IdleEnd::Done);
+    assert!(planner.relieve_always_on("x", planned));
+    planner.abandoned("x");
+    assert!(planner.rested("x"), "rested still");
+    assert_eq!(
+        planner.check("x", &home, free, plan, at),
+        None,
+        "no second rest in the stretch"
+    );
+}
+
+/// The `instance_idle_stop_withheld` records of the ledger, in order.
+fn stop_withheld_records(host: &RuntimeHost) -> Vec<Outcome> {
+    let events = all_events(host);
+    phases(&events)
+        .into_iter()
+        .filter_map(|(_, phase)| match phase {
+            RuntimeLifecyclePhase::DeviceStateObserved { outcome }
+                if outcome.is(IdleCode::StopWithheld) =>
+            {
+                Some(outcome)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// Fix round 1, item 4, through the host. Relief stops A, always on; its due task wakes it and its
+// emulator is started again, but no run is admitted. With the commit short again relief leaves A's
+// emulator on until ten minutes after the wake, and says so once: one instance_idle_stop_withheld with
+// relief_cause always_on and that end. One millisecond past it relief stops A's emulator again.
+#[test]
+fn memr_21_a_wake_no_run_answered_withholds_relief_for_its_hold_from_the_wake_and_is_told_once() {
+    let root = TempDir::new().expect("tempdir");
+    let a = instance_id();
+    let a_state = x_state();
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(4 * GIB);
+    let host = relief_host(
+        &root,
+        &clock,
+        &commit,
+        &[(A, a, &a_state, "none")],
+        json!({"relief_confirm_ms": 0}),
+    );
+    let idle = |at: u64| plans(&[(A, idle_plan(at))]);
+    relieve(&host, &idle(NOW));
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!(stops(&a_state), 1);
+
+    commit.available.store(RESERVE, Ordering::Release);
+    a_state.emulator.script_read(stopped_state());
+    host.check_idle_instances_for_test(&plans(&[(A, due_plan(NOW))]))
+        .expect("an idle check with a task due");
+    await_lines(&host, "A's start for its due task", |lines| {
+        lines
+            .iter()
+            .any(|line| of_alias(line, HostCode::EmulatorAutostartStarted, A))
+    });
+
+    // Once the wake's claims (its startup package) have ended, only the wake keeps relief from A.
+    commit.available.store(4 * GIB, Ordering::Release);
+    wait_until("relief is kept from A by its wake alone", || {
+        host.check_idle_instances_for_test(&idle(NOW))
+            .expect("an idle check with nothing due");
+        relieve(&host, &idle(NOW));
+        !stop_withheld_records(&host).is_empty()
+    });
+    let held_through = NOW + 10 * MINUTE_MS;
+    clock.advance(10 * MINUTE_MS);
+    relieve(&host, &idle(held_through));
+    assert_eq!(stops(&a_state), 1, "still held at the hold's end");
+    let told = stop_withheld_records(&host);
+    let [record] = &told[..] else {
+        panic!("one instance_idle_stop_withheld: {told:?}");
+    };
+    for (key, expected) in [
+        ("operation", json!("sample_performance")),
+        ("alias", json!(A)),
+        ("idle_action", json!(STOP)),
+        ("idle_wake_cause", json!("task_due")),
+        ("at_unix_ms", json!(NOW)),
+        ("next_eligible_unix_ms", json!(held_through)),
+        ("relief_cause", json!("always_on")),
+    ] {
+        assert_eq!(record.value(key), Some(&expected), "{key}");
+    }
+
+    clock.advance(1);
+    relieve(&host, &idle(held_through + 1));
+    assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+    assert_eq!(stops(&a_state), 2, "stopped again past the hold");
+    assert_eq!(stop_withheld_records(&host).len(), 1, "told once");
 }

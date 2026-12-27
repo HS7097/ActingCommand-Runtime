@@ -4,8 +4,8 @@
 //! what an Android handset's touch and frames through its InputBridge module are built from
 //! (Workflow #515 ACIPB-WIRE wires it in: [`acipb`]).
 //!
-//! - **The closed command set** ([`command`]): the seven commands the Runtime may send (six before
-//!   Workflow #515 S2c), each with its adb arguments. No other InputBridge command line can be built.
+//! - **The closed command set** ([`command`]): the six commands the Runtime may send, each with its
+//!   adb arguments. No other InputBridge command line can be built.
 //! - **The runner** ([`run`]): one adb child per command, started through a launcher
 //!   ([`InputBridgeLauncher`]: the system's processes, or a test's scripted ones), after the iOS
 //!   handset's `acib` runner. A one-shot command has its standard input from nowhere and its
@@ -69,8 +69,8 @@
 //! Workflow #515 ACIPB-WIRE: the module is wired in. An instance selects its touch and its frames
 //! with `touch_backend: "acipb"` and `capture_backend: "acipb"` ([`acipb`]): the touch's open is
 //! the self-check and one session's handshake, each gesture one session of [`gesture`], each frame
-//! one single-frame command of [`frame`]. Nothing of the module is left unused, so the allowance
-//! for unused code is gone.
+//! (until Workflow #515 S2d) one command of its own. Nothing of the module is left unused, so the
+//! allowance for unused code is gone.
 //!
 //! Workflow #515 FREE-TOUCH: the module's touch is free: it binds no application and checks no
 //! window focus, and the session's writer presses as soon as its handshake is done. Nothing binds
@@ -90,9 +90,13 @@
 //! slice can tell when a frame was taken on the host's clock. Nothing reads it yet.
 //!
 //! Workflow #515 S2c (since 0.12.193): the frames as one stream instead of one command each
-//! ([`stream`]): the seventh command of the set, its frames read as they come ([`frame`]), and a
-//! capture given only a frame taken after its floor, told by [`clock`]. Wired into no backend yet:
-//! the capture `acipb` still takes each frame by its own command.
+//! ([`stream`]): a command of the set of its own, its frames read as they come ([`frame`]), and a
+//! capture given only a frame taken after its floor, told by [`clock`].
+//!
+//! Workflow #515 S2d (since 0.12.195): the stream is the capture `acipb`
+//! ([`acipb::acipb_capture_backend`]) and the command for a single frame is gone from the set. The
+//! capture keeps a clock of its own, told by its stream's start alone, and one capture has a limit
+//! of its own over all it waits for.
 
 pub mod acipb;
 pub mod answer;
@@ -130,8 +134,6 @@ use std::time::{Duration, Instant};
 
 /// How long one status command may take before its child is ended.
 pub const INPUTBRIDGE_STATUS_WAIT_MS: u64 = 10_000;
-/// How long the one-frame command may take before its child is ended.
-pub const INPUTBRIDGE_FRAME_WAIT_MS: u64 = 10_000;
 /// How long a session's hello may take, from its child's start. Workflow #437 InputBridge S1a
 /// (the coordinator's rulings of 12-06, 26): 3 s; the phones' hello came in about 0.7 s, and a
 /// phone whose session another party holds sends none, so a short wait tells it.
@@ -187,7 +189,6 @@ const INPUTBRIDGE_BACKEND: &str = "inputbridge";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeBounds {
     pub status_wait: Duration,
-    pub frame_wait: Duration,
     pub hello_wait: Duration,
     pub answer_wait: Duration,
     pub close_wait: Duration,
@@ -206,7 +207,6 @@ impl InputBridgeBounds {
     pub const fn runtime() -> Self {
         Self {
             status_wait: Duration::from_millis(INPUTBRIDGE_STATUS_WAIT_MS),
-            frame_wait: Duration::from_millis(INPUTBRIDGE_FRAME_WAIT_MS),
             hello_wait: Duration::from_millis(INPUTBRIDGE_HELLO_WAIT_MS),
             answer_wait: Duration::from_millis(INPUTBRIDGE_ANSWER_WAIT_MS),
             close_wait: Duration::from_millis(INPUTBRIDGE_CLOSE_WAIT_MS),

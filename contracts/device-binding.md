@@ -210,11 +210,11 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
 ## The ACIPB backends (Workflow #515 ACIPB-WIRE)
 
 `acipb` (display name "ACIPB") is an Android handset's touch and capture through its InputBridge
-module, in the simplest form that works: the touch keeps one writer's session (since 0.12.183;
-one session per gesture before) and each frame is one single-frame command. Whether a phone runs
+module: the touch keeps one writer's session (since 0.12.183; one session per gesture before) and
+the capture one stream of frames (Workflow #515 S2d, since 0.12.195; one single-frame command per
+frame before), and either ends without the other. Whether a phone runs
 it is its handshake's alone: nothing reads the phone's model, kernel or properties, and no list of
-phones is kept. A kept stream of frames and keepalives are later slices; scrcpy, MaaTouch,
-minitouch and adb screencap are unchanged.
+phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
 
 - **Selection.** `touch_backend: "acipb"` and `capture_backend: "acipb"` (`actingd-config` 55), each
   an explicit choice of a bound Android handset alone, either beside any other backend a handset
@@ -288,14 +288,29 @@ minitouch and adb screencap are unchanged.
   The reset presses nothing. `touch-probe` sends one under a lease of its own (0.12.183), so the
   Runtime opens this touch for it (self-check and handshake) when it is not open; the probe
   answers by the reset's receipt, its code when it failed.
-- **A frame** is one single-frame command (`exec-out`): its 40-byte header and its PNG picture,
-  decoded. Its geometry is the header's width, height and rotation (`acipb_frame_header`, rotation
-  source `frame_header`, untransformed); the display's geometry is the last frame's, and no command
-  reads `wm size` or `dumpsys display`. A picture of another size than its header names is
-  `capture_frame_invalid` with both sizes (`picture_size_mismatch`; `frame_width`, `frame_height`
-  the header's, `picture_width`, `picture_height` the picture's); bytes that are no frame are
-  `frame_unreadable`. The open's first frame is the capture's handshake (`capture_check`). A
-  snapshot backend: taken after the call, a frame meets any lower bound.
+- **A frame** is one of the capture's stream (`exec-out`, one adb kept running: PNG, the screen's
+  own size, at most five a second): its 40-byte header and its PNG picture, decoded when it is
+  given. Its geometry is the header's width, height and rotation (`acipb_frame_header`, rotation
+  source `frame_header`, untransformed); the display's geometry is that of the frame given last, and
+  no command reads `wm size` or `dumpsys display`. The open's first frame is the capture's handshake
+  (`capture_check`). Which frame a capture gets, a stream backend's, is
+  [backend-open-observation.md](backend-open-observation.md), "Stream backends and frame freshness".
+- **The stream** (since 0.12.195) starts with a capture and is ended 10 s after the last one, by the
+  close, or by itself after 3,000 frames, so that none runs on on the phone for long whatever
+  happens to the Runtime; the next capture starts another. A picture of another size than its
+  header names, or one that is none, is passed over; three in a row, bytes that are no header, an
+  output that ends, no first frame within 10 s and none for 3 s after one break the stream. Its
+  start again, and why, is recorded as an open
+  ([backend-open-observation.md](backend-open-observation.md), "ACIPB"). When that does not help
+  the capture fails, its cause the `acipb_problem` `no_answer`, `session_ended` or `adb_not_started`,
+  or, with `capture_frame_invalid`, `frame_unreadable` or `picture_size_mismatch` with both sizes
+  (`frame_width`, `frame_height` the header's, `picture_width`, `picture_height` the picture's); a
+  capture that gets no new enough frame in time names the step it waited at instead. An adb that
+  cannot be confirmed ended is `not_ended`, and so is a reader of its output or its errors that is
+  still not at its end 3 s after the next capture or the close began to wait for it (on a busy
+  machine a reader may come to it well after its adb ended, which is no failure): no other stream
+  is started and the close fails with the resources unconfirmed. No other way to a frame stands
+  behind the stream; an instance whose stream does not work is set to `capture_backend: "adb"`.
 - **Device state.** A handset whose touch backend in effect is `acipb` is awake and unlocked by
   convention: the start gate's and the in-run screen checks read neither its power nor its
   keyguard and send it nothing (no wake, no dismissal), and a sample records `device.screen` and

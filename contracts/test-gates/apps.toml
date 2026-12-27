@@ -239,6 +239,15 @@ tests = [
 ]
 incident = ["#422 LN-VERIFY"]
 
+# `ledger-maintenance verify --structure`, actingd's side (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"): with --full or --frame-query it is maintenance_arguments_invalid before the root is touched and given twice maintenance_option_invalid; on a real closed root the report is status verified-structure and activated false alone, and once the file's header is overwritten state_database_corrupt, exit 1, with findings and findings_complete false (a1); a running check says how far it is at once and then at least thirty seconds after it last did, by the elapsed time it is given (a2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_ledger_structure::structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes_with_it",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_ledger_structure::structure_a2_a_running_check_says_how_far_it_is_at_once_and_then_every_thirty_seconds",
+]
+incident = ["12-27 stop"]
+
 # request-shutdown --wait waits for the exact owner epoch's close and its process's exit; another epoch's close never counts, and past its time it is shutdown_wait_timeout with the last state seen (Workflow #382 A-1 G11, injected poller and clock). Workflow #434 LAB-7: the wait is lab-ops' `shutdown_wait`, which the Lab's `shutdown --wait` runs; its three tests moved there from actingctl
 [[gate]]
 key = "18"
@@ -464,7 +473,7 @@ tests = [
 ]
 incident = ["#390 WD-1"]
 
-# Workflow #411 A5 (M-PKG §3.2, S5-T4; register §1.97 PC1, PC2): actinglab package check --package <path> gives the Runtime's own structural admission verdict (PreparedContainedTask::describe_path): for a content directory, the same content as a .zip or a .json container, a missing path, an unsupported file type, an unknown task-declaration member and a declared OCR model that is not installed locally it admits exactly what describe_path admits, answering {status: admitted, package_id, entry_task_id} with exit 0, and refuses with package_invalid (exit 2) whose details.code is the admission's own code, with its declaration; MCP ac_pack_check {package} runs actinglab --json --via mcp package check --package <package> and answers that command's data verbatim
+# Workflow #411 A5 (M-PKG §3.2, S5-T4; register §1.97 PC1, PC2): actinglab package check --package <path> gives the Runtime's own structural admission verdict (PreparedContainedTask::describe_path): for a content directory, the same content as a .zip or a .json container, a missing path, an unsupported file type, an unknown task-declaration member and a declared OCR model that is not installed locally it admits exactly what describe_path admits, answering {status: admitted, package_id, server, entry_task_id} with exit 0, and refuses with package_invalid (exit 2) whose details.code is the admission's own code, with its declaration; MCP ac_pack_check {package} runs actinglab --json --via mcp package check --package <package> and answers that command's data verbatim
 [[gate]]
 key = "71"
 coverage = "Y"
@@ -1827,6 +1836,18 @@ tests = [
     "actingcommand-lab-ops::lib::gate_467_rpt1::rpt1_fix3_a_name_of_one_or_two_characters_is_replaced_in_a_path_only",
 ]
 incident = ["#467 RPT-1"]
+
+# Workflow #467 RPT-2 (contracts/problem-report.md, the view run), on the made-up Runtime source of RPT-1: report export of one run by its request id or its run id. A run that ended normally is written in its own parts alone (its status, steps, scores, geometry, stream excerpt and at most three frames), the page naming the view, the run, its last step and page, the scores against their thresholds, the display line and the frames, with no listing, no errors view and no window (null in the manifest, the summary's data and the answer), no_frames and the size bound holding. A failed run's entries and summary row are the errors view's of the same run byte for byte. An id no run has is run_unknown, nothing else read and nothing written; a run whose frames and stream the cleaner removed is written, each part that is gone report_part_missing with runtime_refused and its cause. Every read names the run or a material reference, none an instance or a window. Through the row, before the Runtime is reached: instance, since, until_unix_ms and max_runs beside the view run, and an id beside the view errors (named or by default), are conflicting; the view run without an id is required and with text that is none not_recognised; max_mib and no_frames are taken
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_467_rpt1::rpt2_a_run_that_succeeded_is_exported_by_its_id",
+    "actingcommand-lab-ops::lib::gate_467_rpt1::rpt2_a_failed_run_is_written_as_the_errors_view_writes_it",
+    "actingcommand-lab-ops::lib::gate_467_rpt1::rpt2_an_unknown_run_and_a_run_whose_evidence_is_gone_answer_apart",
+    "actingcommand-lab-ops::lib::gate_467_rpt1::rpt2_every_read_of_the_view_run_names_the_run",
+    "actingcommand-lab-ops::lib::gate_467_rpt1::rpt2_a_parameter_of_the_other_view_is_refused_by_name",
+]
+incident = ["#467 RPT-2"]
 
 # Workflow #463 V3 (0.12.61; register §1.383; brief rd-1115/brief-463-v3-goals-view-edit.md; contracts/lab-two-entries.md), the MCP server on a scripted Runtime that refuses every goal request (denied, lease_busy): ac_goals, ac_goals_get, ac_goals_set (expected_version 0, value "item_a") and ac_goals_clear answer the line and exit the command line's code answers for goals, goals get, goals set and goals clear; the two reads run on the kept connection (status, goal_view; then health, status, goal_view), each write on a connection of its own after today's provenance (declare_governance_identity, record_client_action, status, edit_goal), the set sending op {kind: set, name, value_json "\"item_a\""} with expected_version 0; ac_package_variables of a package directory that is not there, through a serve child of the real actinglab, answers the line actinglab --json package variables prints, isError its non-zero exit
 [[gate]]
@@ -4229,6 +4250,14 @@ tests = [
 ]
 incident = ["#526 standby"]
 
+# The server a package was made on, shown (contracts/package-reference.md, "Self-contained source layout"): the Lab's packs lists a startup package's directory with the server of its control file, whatever server its instance is bound to, without a comparison or a warning; one that names none, or no text, is listed without it, and a package file is not opened (the composed rows' server is in the rows of the ROUT-L RL-1c and #429 R-11 tests, package check's in the #411 A5 gate)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::packs::tests::server_show_a_startup_row_names_the_server_its_package_was_made_on",
+]
+incident = ["the server a package was made on"]
+
 # gate_mcp_optional (since 0.12.195; contracts/install-cli.md, "Without the MCP programs"): the rescue rows new and adopt with --mcp false, on the fake host with its fake clock, into temporary roots. Without the option and with true every file is placed and state.json is byte for byte what it was; with false the two MCP programs are not placed, state.json records it, and up, an update, its verification, a rollback and its undo pass without putting them back, each plan naming them; the same for an adopted root whose kept build lacks them, and such a root without the option is refused live_build_modified as before; a copy put there by hand is neither checked, kept nor replaced and is listed in extra; a record that does not read is refused state_invalid; mcp plan refuses mcp_not_installed and op status answers without; an adopt of the build recorded as live with the other choice is refused actingctl_usage_invalid (--mcp, unusable) and changes nothing, another build laid over the root adopted as asked; a composite update whose new build does not start is rolled back by itself without them, the choice recorded and the root verifying; an adopt with false stopped before state.json is written and resumed records the choice its journal holds
 [[gate]]
 coverage = "Y"
@@ -4244,3 +4273,22 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_an_interrupted_adopt_goes_on_by_its_choice",
 ]
 incident = ["MCP-OPTIONAL"]
+
+# gate_realtime_resume_first (since 0.12.195; contracts/lab-two-entries.md section 9.3, "A press that resumes its battle first"): on the runtime client's scripted Runtime, from a made-up install root whose manifest declares runtime-client 42, tap, swipe, long-tap and key with --resume-first send, after one status read and one read of the realtime fact, one RealtimeControl press with their own input and run_ms (0 when not given), once, and no lease, input or capture (a); without the switch each sends its own path's requests as before (b); a manifest declaring 41, no root, no takeover, another party's pause and a normal takeover are refused, not_submitted, no press sent (c); run_ms out of 0 to 10000 or no whole number, run_ms without the switch, a dry run, record and a look's timings are refused before any connection, text takes neither flag (d); a press that was sent answers status, agent_press, resend, realtime and look, and one the Runtime completed unsent fails, exit 1, lab_realtime_press_not_sent with realtime_screen out_of_battle (no battle from the start, or a page after the resume that stays) or paused_again (a battle paused again after such a page), not_sent, resend allowed, its message saying how to send it (e); each shortfall the Runtime answers fails with its code, exit 1, what became of the press, whether it may be sent again and its look (f); a battle left running with no pause judged is followed by one after_press, whose judgement or outcome the details hold, the press never sent twice (g); a refusal without an answer sent nothing, a failure without one may have (h); the operation table's two parameters reach the four commands as their flags (i); a connection that ended before the receipt, the same Runtime answering again, leaves what became of the press unknown: look_first, one after_press, the press not sent again (j); a press refused before it was sent and a resume not confirmed, whose pause could not be judged, are followed by one after_press too (k); the four MCP tools take them, neither required, and no other press tool does (m1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_a_each_command_sends_the_runtimes_one_press_once",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_b_without_the_switch_each_command_sends_its_own_input",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_c_no_takeover_a_normal_one_and_an_old_runtime_are_refused_unsent",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_d_its_values_and_conflicts_are_refused_before_the_runtime",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_e_a_completed_press_answers_what_became_of_it",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_f_each_shortfall_says_what_became_of_the_press_and_the_battle",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_g_a_battle_left_running_is_judged_once_more_and_the_press_never_resent",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_h_a_request_without_an_answer_says_whether_it_may_have_pressed",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_i_the_tables_parameters_reach_the_commands_as_their_flags",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_j_a_connection_that_ended_says_nothing_of_the_press",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_resume_first::resume_first_k_a_press_not_sent_whose_pause_was_not_judged_is_judged_once_more",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_realtime_resume_first::resume_first_m1_the_four_presses_take_resume_first_and_run_ms",
+]
+incident = ["REALTIME-RESUME-FIRST"]
