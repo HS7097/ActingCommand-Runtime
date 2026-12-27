@@ -46,7 +46,10 @@ Ledger's background scrub runs it on its read-only snapshot connection
 (`read_snapshot_connection`), since 0.12.193 at an interval of its own and until the write-ahead
 log passes its limit ([ledger-observer.md](ledger-observer.md) §15). A file that does not check is
 `state_database_corrupt`, a failed statement `database_maintenance_sql_failed`, both of the
-caller's operation.
+caller's operation. On a read-only connection SQLite drops every `CHECK` constraint as it reads the
+schema, so there the check covers the tables' and indexes' structure, `NOT NULL` and the columns'
+types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-maintenance verify
+--full` uses, is such a connection too.
 
 State database construction preserves this order:
 
