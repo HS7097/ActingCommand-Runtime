@@ -39,10 +39,27 @@
 //!   the look's image, file and pruning) where the battle is paused, taken until still from there on
 //!   where the judgement found no battle (`look::settled_look`). Its image goes beside the line
 //!   (the MCP server attaches it), never into it, the ledger or an export.
-//! - **Not here**: `resume_first` (pressing a battle that takes no press while paused after
-//!   resuming it) waits for the owner; its place is before the press, beside
-//!   [`refuse_settle_timings`]. A hand-back resumes nothing.
+//! - **A press that resumes its battle first** (since 0.12.195; the owner's direction that resuming a
+//!   paused battle, the agent's press and pausing again are one action; the coordinator's rulings of
+//!   12-27 on it): `tap`, `swipe`, `long-tap` and `key` with `--resume-first`, and `--run-ms` (0 to
+//!   10000, default 0: how long the battle runs on after the press) only beside it ([`ResumeFirst`],
+//!   checked before anything is read). It is the Runtime's one `RealtimeControl` `press`, sent once,
+//!   never three requests of this side's ([`press_resumed`]): only a Runtime declaring
+//!   `runtime-client` 42 takes it (`takeover::realtime_press_served`), and only an application whose
+//!   takeover is declared realtime, which one status read and one read of its realtime fact show
+//!   first; none is `lab_realtime_takeover_missing`, a normal one `realtime_not_declared`, nothing
+//!   sent. The answer is `{status, instance, action, run_ms, agent_press, resend, realtime, look}`:
+//!   `agent_press` the Runtime's own word of the input (`sent`, `not_sent`, `uncertain`), `resend`
+//!   whether it may be sent again (`never`, `allowed`, `look_first`). Only a press that was sent is a
+//!   success. One the Runtime did not send because the screen was no running battle when its turn
+//!   came fails the row (exit 1) with `lab_realtime_press_not_sent`, whose `realtime_screen` says how
+//!   to send it ([`press_not_sent`]); one that fell short fails it with the receipt's outcome; each
+//!   with those members in its details. Where the battle may run on with no pause judged (the input
+//!   failed at its device, say, which ends the lease), one `after_press` follows and its judgement
+//!   takes the pause's place in `realtime`.
+//! - **Not here**: a hand-back resumes nothing.
 
+use crate::commands::device_commands::input_not_submitted;
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use crate::look::{self, LookPins, LookRequest};
 use crate::runtime_capture_backend::RuntimeCaptureEndpoint;
@@ -51,20 +68,23 @@ use crate::{
     resolve_instance_id, runtime_state_root,
 };
 use actingcommand_artifact_store::read_projected_verified;
-use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    EffectDisposition, FactScalar, FactValue, MAX_REALTIME_STEP_MS, REALTIME_HOLDS_FACT_KEY,
-    ReadonlyObservation, RealtimeAction, RealtimeControlAnswer, RealtimeMode, RealtimeVerdict,
+    EffectDisposition, FactScalar, FactValue, InputAction, MAX_REALTIME_STEP_MS,
+    REALTIME_HOLDS_FACT_KEY, ReadonlyObservation, RealtimeAction, RealtimeAgentPress,
+    RealtimeControlAnswer, RealtimeJudgement, RealtimeMode, RealtimeVerdict,
     RuntimeControlPlaneStatus, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
     RuntimeReceiptState,
 };
 use actingcommand_lab_ops::cli_line;
-use actingcommand_lab_ops::codes::ActingctlCode;
+use actingcommand_lab_ops::codes::{ActingctlCode, RealtimeScreen};
 use actingcommand_lab_ops::runtime_facts;
 use actingcommand_lab_ops::scheduling;
 use actingcommand_lab_ops::takeover::{self, Refusal, TakeoverId};
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, RuntimeClientErrorClass};
+use actingcommand_runtime_client::{
+    ClientCode, RuntimeClient, RuntimeClientError, RuntimeClientErrorClass,
+};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -76,6 +96,15 @@ const STEP_ROW: &str = "realtime step";
 /// `realtime step`'s one flag: how long the battle runs, in milliseconds.
 const MS: &str = "--ms";
 const MS_ARGUMENT: &str = "ms";
+/// Since 0.12.195, of `tap`, `swipe`, `long-tap` and `key`: the switch that resumes the battle before
+/// the press and pauses it again after it, and beside it alone how long the battle runs on after the
+/// press, in milliseconds (0 to `MAX_REALTIME_STEP_MS`, default 0).
+pub(crate) const RESUME_FIRST: &str = "--resume-first";
+pub(crate) const RUN_MS: &str = "--run-ms";
+const RESUME_FIRST_ARGUMENT: &str = "resume_first";
+const RUN_MS_ARGUMENT: &str = "run_ms";
+/// Why `--run-ms` is refused without `--resume-first`.
+const RESUME_FIRST_ONLY: &str = "resume_first_only";
 
 /// The read list of `realtime pause`: no flag of its own (its instance is actinglab's global
 /// `--instance`), no positional.
@@ -117,6 +146,16 @@ const INSTANCE: &str = "instance";
 /// beside `realtime`; and where details that are no object move.
 const REALTIME_OUTCOME: &str = "realtime_outcome";
 const DETAILS: &str = "details";
+/// Since 0.12.195, of a press with `--resume-first`: that it was sent (a success's), its words,
+/// what the Runtime says became of it, and whether it may be sent again: never (it was sent),
+/// allowed (nothing of it was sent), or only after a look at the screen (it may have been sent).
+const STATUS: &str = "status";
+const ACTION: &str = "action";
+const AGENT_PRESS: &str = "agent_press";
+const RESEND: &str = "resend";
+const RESEND_NEVER: &str = "never";
+const RESEND_ALLOWED: &str = "allowed";
+const RESEND_LOOK_FIRST: &str = "look_first";
 
 /// The flags of a press's look that time a screen taken until still, each with its argument's
 /// name: they conflict with a realtime takeover (the coordinator's rulings of 12-20 on S5, item 4).
@@ -235,13 +274,16 @@ pub(crate) fn answer_unlooked(
 /// A `RealtimeControl` the Runtime did not answer with its answer: the failure as one outcome,
 /// whether it may have been sent with its effect unknown (`uncertain`: a receipt that did not come
 /// in time, `runtime_receipt_timeout`), its text, and (a press's) whether one status read after a
-/// refusal showed the takeover's hold gone.
+/// refusal showed the takeover's hold gone. Since 0.12.195 also whether the Runtime may have done
+/// some of it (`may_have_run`: [`may_have_been_sent`], a request it took and failed too, or
+/// [`connection_ended`]), which a press in one action is read by.
 #[derive(Debug)]
 pub(crate) struct Unanswered {
     pub(crate) outcome: Outcome,
     pub(crate) uncertain: bool,
     pub(crate) text: String,
     pub(crate) hold_gone: bool,
+    pub(crate) may_have_run: bool,
 }
 
 impl Unanswered {
@@ -251,6 +293,21 @@ impl Unanswered {
             uncertain: error.disposition() == RuntimeClientErrorClass::Uncertain,
             text: error.to_string(),
             hold_gone: false,
+            may_have_run: may_have_been_sent(error) || connection_ended(error),
+        }
+    }
+
+    /// An answer to a press in one action that does not say what became of its input, or completes
+    /// though the input may have been sent, which no Runtime that takes the press gives: a result
+    /// that does not fit the request, nothing known.
+    fn without_its_press() -> Self {
+        Self {
+            outcome: Outcome::new(ClientCode::RuntimeResultUnexpected)
+                .operation(ContractLocation::RealtimeControl.location()),
+            uncertain: true,
+            text: "the Runtime's answer does not say what became of the press".to_owned(),
+            hold_gone: false,
+            may_have_run: true,
         }
     }
 }
@@ -381,13 +438,19 @@ pub(crate) fn refuse_settle_timings(
     if !declared_realtime(&read.snapshot, &place.instance, id) {
         return Ok(());
     }
-    Err(CliError::usage(format!(
+    Err(settle_timing_refused(argument))
+}
+
+/// The refusal of the timing `argument` of a look taken until still on a press of a realtime
+/// takeover.
+fn settle_timing_refused(argument: &str) -> CliError {
+    CliError::usage(format!(
         "--{} is not given to a press under a realtime takeover: the Runtime pauses the battle \
          after the press and its screen is answered as the look, which is never taken until \
          still; nothing was sent",
         argument.replace('_', "-")
     ))
-    .with_details(json!({"argument": argument, "reason": "conflicting"})))
+    .with_details(json!({"argument": argument, "reason": "conflicting"}))
 }
 
 /// Whether `snapshot` holds a row of `host.realtime_holds` declaring the application `instance`
@@ -487,6 +550,21 @@ pub(crate) fn may_have_been_sent(error: &RuntimeClientError) -> bool {
     }
 }
 
+/// Since 0.12.195 (the coordinator's ruling of 12-27 on the press in one action): whether a request
+/// that failed with `error` lost its connection while it was written or before its receipt. The
+/// client concludes that such a request was not performed when the same Runtime answers again
+/// (`runtime_operation_unsupported`), or when its frame was not written whole; for a press neither is
+/// proof enough to say it may be sent again, so what became of it counts as not known.
+fn connection_ended(error: &RuntimeClientError) -> bool {
+    error.received_receipt().is_none()
+        && [
+            ClientCode::RuntimeOperationUnsupported,
+            ClientCode::RuntimeRequestWriteFailed,
+        ]
+        .into_iter()
+        .any(|ended| error.code() == ended.code())
+}
+
 /// The coordinator's rulings of 12-20 on S5, item 14: whether a Lab operation (`do --capture`)
 /// that failed with `error` may have pressed: as its answer's operation record says when the
 /// Runtime answered (`effect` not `not_performed`), else as [`may_have_been_sent`] says.
@@ -520,6 +598,7 @@ fn ask(
                 outcome: refusal.outcome,
                 uncertain: false,
                 hold_gone: false,
+                may_have_run: false,
             }));
         }
     };
@@ -913,29 +992,36 @@ fn step_action(flags: &FlagArgs) -> CliOutcome<RealtimeAction> {
         ))
         .with_details(json!({"argument": MS_ARGUMENT, "reason": "required"})));
     };
+    running_ms(MS, MS_ARGUMENT, &value, 1).map(|run_ms| RealtimeAction::Step { run_ms })
+}
+
+/// How long a battle runs, `value` of the flag `flag` (`argument` its name through MCP): a whole
+/// number of milliseconds from `least` to `MAX_REALTIME_STEP_MS`, else `validation_failed` with
+/// `details{argument, reason}`: `wrong_type` (with `value`) or `range` (with `value`, `min`, `max`).
+fn running_ms(flag: &str, argument: &str, value: &str, least: u64) -> CliOutcome<u64> {
     let run_ms = value.parse::<u64>().map_err(|_| {
         CliError::usage(format!(
-            "{MS} takes a whole number of milliseconds, got {value}"
+            "{flag} takes a whole number of milliseconds, got {value}"
         ))
         .with_details(json!({
-            "argument": MS_ARGUMENT,
+            "argument": argument,
             "reason": crate::commands::device_commands::NOT_A_WHOLE_NUMBER,
             "value": value
         }))
     })?;
-    if !(1..=MAX_REALTIME_STEP_MS).contains(&run_ms) {
+    if !(least..=MAX_REALTIME_STEP_MS).contains(&run_ms) {
         return Err(CliError::usage(format!(
-            "{MS} (MCP ms) must be in 1..={MAX_REALTIME_STEP_MS}, got {run_ms}"
+            "{flag} (MCP {argument}) must be in {least}..={MAX_REALTIME_STEP_MS}, got {run_ms}"
         ))
         .with_details(json!({
-            "argument": MS_ARGUMENT,
+            "argument": argument,
             "reason": "range",
             "value": run_ms,
-            "min": 1,
+            "min": least,
             "max": MAX_REALTIME_STEP_MS
         })));
     }
-    Ok(RealtimeAction::Step { run_ms })
+    Ok(run_ms)
 }
 
 /// A realtime row on `place` (the coordinator's rulings of 12-20 on S5, items 2, 6, 7 and 9): one
@@ -956,6 +1042,51 @@ pub(crate) fn row_answer(
     action: RealtimeAction,
     ports: &mut impl LookPorts,
 ) -> CliOutcome<Value> {
+    let (client, id) = shown_takeover(place)?;
+    let mut details = Map::new();
+    details.insert(INSTANCE.to_owned(), json!(place.instance));
+    match ask(&client, &place.instance, &id, action, false) {
+        // The coordinator's rulings of 12-20 on S5, item 11: `realtime pause` under a normal
+        // takeover (the Runtime answers its mode at once, judging nothing) fails as the Runtime
+        // fails a `resume` or a `step` there, with the contract's code and its values.
+        Asked::Answered(answer) if answer.mode == RealtimeMode::Normal => Err(unanswered_error(
+            &not_declared(place, &id),
+            details,
+            "the application's takeover is normal, not realtime: nothing was judged or pressed; a \
+             normal takeover has nothing to pause",
+        )),
+        Asked::Answered(answer) => {
+            let realtime = takeover::realtime_view(&answer);
+            let look = realtime_look(&answer, None, LookPins::default(), ports);
+            Ok(with_realtime(Value::Object(details), realtime, look))
+        }
+        Asked::FellShort(answer, outcome) => {
+            let realtime = takeover::realtime_view(&answer);
+            let look = realtime_look(&answer, None, LookPins::default(), ports);
+            Err(fell_short_error(
+                &outcome,
+                with_realtime(Value::Object(details), realtime, look),
+                "the realtime takeover's judgement fell short: the game's state is as the \
+                 answer's image shows, not as asked; never send the row again before looking",
+            ))
+        }
+        Asked::Unanswered(unanswered) => Err(row_unanswered(&place.instance, &unanswered)),
+    }
+}
+
+/// The outcome of a request that needs a realtime takeover on the application of `place`, whose
+/// takeover `id` is normal: the contract's `realtime_not_declared` with its values, as the Runtime
+/// fails one there.
+fn not_declared(place: &PressPlace, id: &TakeoverId) -> Outcome {
+    Outcome::new(SharedCode::RealtimeNotDeclared)
+        .alias(place.instance.as_str())
+        .hold_reason(id.hold_reason().as_str())
+}
+
+/// One status read of the Runtime of `place` on a connection it hands on, whose application's pause
+/// gives the takeover id a realtime request is sent under; none is `lab_realtime_takeover_missing`,
+/// nothing sent.
+fn shown_takeover(place: &PressPlace) -> CliOutcome<(RuntimeClient, TakeoverId)> {
     let unreached = |error: RuntimeClientError| {
         runtime_error(
             &error,
@@ -988,40 +1119,7 @@ pub(crate) fn row_answer(
              under; take it over in realtime mode first; nothing was sent",
         ));
     };
-    let mut details = Map::new();
-    details.insert(INSTANCE.to_owned(), json!(place.instance));
-    match ask(&client, &place.instance, &id, action, false) {
-        // The coordinator's rulings of 12-20 on S5, item 11: `realtime pause` under a normal
-        // takeover (the Runtime answers its mode at once, judging nothing) fails as the Runtime
-        // fails a `resume` or a `step` there, with the contract's code and its values.
-        Asked::Answered(answer) if answer.mode == RealtimeMode::Normal => {
-            let outcome = Outcome::new(SharedCode::RealtimeNotDeclared)
-                .alias(place.instance.as_str())
-                .hold_reason(id.hold_reason().as_str());
-            Err(unanswered_error(
-                &outcome,
-                details,
-                "the application's takeover is normal, not realtime: nothing was judged or \
-                 pressed; a normal takeover has nothing to pause",
-            ))
-        }
-        Asked::Answered(answer) => {
-            let realtime = takeover::realtime_view(&answer);
-            let look = realtime_look(&answer, None, LookPins::default(), ports);
-            Ok(with_realtime(Value::Object(details), realtime, look))
-        }
-        Asked::FellShort(answer, outcome) => {
-            let realtime = takeover::realtime_view(&answer);
-            let look = realtime_look(&answer, None, LookPins::default(), ports);
-            Err(fell_short_error(
-                &outcome,
-                with_realtime(Value::Object(details), realtime, look),
-                "the realtime takeover's judgement fell short: the game's state is as the \
-                 answer's image shows, not as asked; never send the row again before looking",
-            ))
-        }
-        Asked::Unanswered(unanswered) => Err(row_unanswered(&place.instance, &unanswered)),
-    }
+    Ok((client, id))
 }
 
 /// The failure of a realtime row whose `RealtimeControl` got no answer of the Runtime's
@@ -1045,4 +1143,406 @@ pub(crate) fn row_unanswered(instance: &str, unanswered: &Unanswered) -> CliErro
         format!("the Runtime did not judge it: {}", unanswered.text)
     };
     unanswered_error(&unanswered.outcome, details, &message)
+}
+
+/// Since 0.12.195: what `--resume-first` asks of a press: how long the battle runs on after it
+/// before it is paused again (`--run-ms`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ResumeFirst {
+    run_ms: u64,
+}
+
+impl ResumeFirst {
+    /// What the flags of `tap`, `swipe`, `long-tap` or `key` ask, checked before anything is read or
+    /// sent: `None` without `--resume-first`, when `--run-ms` is refused (`resume_first_only`). Each
+    /// refusal is `validation_failed` with `details{argument, reason}`: `--run-ms` no whole number
+    /// (`wrong_type`) or out of 0 to `MAX_REALTIME_STEP_MS` (`range`); `conflicting` for a dry run,
+    /// which sends no press, for `--record`, whose press is the recording's, and for a timing of a
+    /// look taken until still, which no press of a realtime takeover takes.
+    pub(crate) fn of_press(flags: &FlagArgs, dry_run: bool) -> CliOutcome<Option<Self>> {
+        let given = flags.optional(RUN_MS);
+        if !flags.bool(RESUME_FIRST) {
+            return match given {
+                None => Ok(None),
+                Some(_) => Err(CliError::usage(format!(
+                    "{RUN_MS} is accepted only with {RESUME_FIRST}"
+                ))
+                .with_details(json!({
+                    "argument": RUN_MS_ARGUMENT,
+                    "reason": RESUME_FIRST_ONLY
+                }))),
+            };
+        }
+        let run_ms = given
+            .map(|value| running_ms(RUN_MS, RUN_MS_ARGUMENT, &value, 0))
+            .transpose()?
+            .unwrap_or(0);
+        if dry_run || flags.bool("--record") {
+            return Err(CliError::usage(format!(
+                "{RESUME_FIRST} is given neither with --record, whose press is a step of the \
+                 recording, nor with a dry run, which sends no press"
+            ))
+            .with_details(json!({"argument": RESUME_FIRST_ARGUMENT, "reason": "conflicting"})));
+        }
+        match settle_timing(flags) {
+            Some(argument) => Err(settle_timing_refused(argument)),
+            None => Ok(Some(Self { run_ms })),
+        }
+    }
+}
+
+/// Since 0.12.195: a press sent with `--resume-first`: its input, its words as the command's answer
+/// gives them (`action`), and what the switch asks.
+#[derive(Debug, Clone)]
+pub(crate) struct ResumedPress {
+    pub(crate) input: InputAction,
+    pub(crate) action: Value,
+    pub(crate) resume_first: ResumeFirst,
+}
+
+/// Since 0.12.195 (the coordinator's rulings of 12-27 on the press in one action): `press` on
+/// `place`, sent once as the Runtime's `RealtimeControl` `press`: the battle resumed and seen running,
+/// the input sent, the battle paused again, under one lease of the Runtime's. Refused before it, with
+/// nothing sent and the refusal of any press not submitted ([`realtime_takeover`]): a Runtime that
+/// does not take it, an application under no takeover or a normal one. `root` is the install root,
+/// `asked` the press's `--look`, whose edge the look takes.
+/// - **Sent**: `{status, instance, action, run_ms, agent_press, resend, realtime, look}`, `status` and
+///   `agent_press` `sent`.
+/// - **Not sent**, the Runtime having completed the request: the screen was no running battle when
+///   the press's turn came; the row fails with `lab_realtime_press_not_sent`, the same details as one
+///   that fell short ([`press_not_sent`]).
+/// - **Fell short**: the row fails with the receipt's outcome, `details{instance, action, run_ms,
+///   agent_press, resend, realtime, look, outcome}`. Where the battle may run on with no pause judged
+///   ([`may_run_unpaused`]) one after-press follows ([`paused_after`]): its judgement is
+///   `realtime.judgement` and its last frame the look, and where it fell short or got no answer its
+///   outcome is `realtime_outcome`.
+/// - **No answer**: [`press_unanswered`].
+pub(crate) fn press_resumed(
+    place: &PressPlace,
+    root: Option<&Path>,
+    press: &ResumedPress,
+    asked: Option<LookRequest>,
+    ports: &mut impl LookPorts,
+) -> CliOutcome<Value> {
+    let (client, id) = realtime_takeover(place, root).map_err(input_not_submitted)?;
+    let action = RealtimeAction::Press {
+        input: press.input.clone(),
+        run_ms: press.resume_first.run_ms,
+    };
+    let answered = ask(&client, &place.instance, &id, action, false);
+    drop(client);
+    let seen = Seen::TakenOver(id);
+    let (answer, fell_short) = match answered {
+        Asked::Answered(answer) => (answer, None),
+        Asked::FellShort(answer, outcome) => (answer, Some(outcome)),
+        Asked::Unanswered(unanswered) => {
+            return Err(press_unanswered(
+                place,
+                press,
+                &seen,
+                &unanswered,
+                asked,
+                ports,
+            ));
+        }
+    };
+    // An input that may have been sent never completes its request (`RealtimeControlAnswer`).
+    let told = answer
+        .agent_press
+        .filter(|told| fell_short.is_some() || *told != RealtimeAgentPress::Uncertain);
+    let Some(agent_press) = told else {
+        let unanswered = Unanswered::without_its_press();
+        return Err(press_unanswered(
+            place,
+            press,
+            &seen,
+            &unanswered,
+            asked,
+            ports,
+        ));
+    };
+    let members = press_members(place, press, Some(agent_press), resend(agent_press));
+    let Some(outcome) = fell_short else {
+        let realtime = takeover::realtime_view(&answer);
+        let look = realtime_look(&answer, asked.as_ref(), LookPins::default(), ports);
+        if agent_press != RealtimeAgentPress::Sent {
+            let details = with_battle(members, realtime, look, None);
+            return Err(press_not_sent(place, &answer, details));
+        }
+        let mut line = Map::new();
+        line.insert(STATUS.to_owned(), json!(agent_press));
+        line.extend(members);
+        return Ok(with_realtime(Value::Object(line), realtime, look));
+    };
+    let mut answer = *answer;
+    let (look, after) = if may_run_unpaused(&answer) {
+        let after = paused_after(place, &seen, asked, ports);
+        answer.judgement = after.answer.and_then(|after| after.judgement);
+        (after.look, after.outcome)
+    } else {
+        let look = realtime_look(&answer, asked.as_ref(), LookPins::default(), ports);
+        (look, None)
+    };
+    let message = fell_short_text(agent_press, &answer);
+    let realtime = takeover::realtime_view(&answer);
+    let details = with_battle(members, realtime, look, after.as_ref());
+    Err(fell_short_error(&outcome, Value::Object(details), &message))
+}
+
+/// The failure of a press with `--resume-first` whose request the Runtime completed without sending
+/// it (`answer`): the screen was no running battle when its turn came, which `realtime_screen` of
+/// `lab_realtime_press_not_sent` tells in two (the coordinator's rulings of 12-27 on it), its message
+/// how to send the press in each. The battle paused again after the resume led to another page is
+/// `paused_again`; every other such answer judged a page of the package that is no battle's, from the
+/// start or after the resume and to the end, `out_of_battle`. A resume that was not pressed or not
+/// confirmed, and a press that was refused, are the Runtime's own shortfalls and never come here.
+/// `details` are the members of a press that fell short.
+fn press_not_sent(
+    place: &PressPlace,
+    answer: &RealtimeControlAnswer,
+    details: Map<String, Value>,
+) -> CliError {
+    let paused = answer.judgement.as_deref().is_some_and(|judgement| {
+        matches!(
+            judgement.verdict,
+            Some(RealtimeVerdict::Paused | RealtimeVerdict::AlreadyPaused)
+        )
+    });
+    let (screen, message) = if paused {
+        (
+            RealtimeScreen::PausedAgain,
+            "the press was not sent: another page came after the resume, and the battle is paused \
+             again; to press it, send it again with resume_first",
+        )
+    } else {
+        (
+            RealtimeScreen::OutOfBattle,
+            "the press was not sent: the screen is not in a battle; to press it, send it again \
+             without resume_first",
+        )
+    };
+    let outcome = Outcome::new(ActingctlCode::LabRealtimePressNotSent)
+        .alias(place.instance.as_str())
+        .realtime_screen(screen);
+    fell_short_error(&outcome, Value::Object(details), message)
+}
+
+/// The takeover a press with `--resume-first` on `place` is sent under, with the connection that
+/// read it: the Runtime of the install root `root` takes the press
+/// (`takeover::realtime_press_served`), the application's status shows a takeover's hold
+/// ([`shown_takeover`]) and its realtime fact, read on the same connection, holds that takeover
+/// declared realtime; a normal one is `realtime_not_declared`, as the Runtime refuses it. Each
+/// refusal comes before the press is sent.
+fn realtime_takeover(
+    place: &PressPlace,
+    root: Option<&Path>,
+) -> CliOutcome<(RuntimeClient, TakeoverId)> {
+    takeover::realtime_press_served(root).map_err(|refusal| refusal_error(&refusal))?;
+    let (client, id) = shown_takeover(place)?;
+    let read = runtime_facts::read(
+        &client,
+        std::slice::from_ref(&REALTIME_HOLDS_FACT_KEY),
+        root,
+    )
+    .map_err(|error| {
+        runtime_error(
+            &error,
+            "the application's realtime fact could not be read, so whether its takeover is \
+             realtime (which resume_first needs) is not known; nothing was sent",
+        )
+    })?;
+    if declared_realtime(&read.snapshot, &place.instance, &id) {
+        return Ok((client, id));
+    }
+    Err(outcome_error(
+        &not_declared(place, &id),
+        ErrorKind::SafetyBlocked,
+        "the application's takeover is normal, not realtime, and only a realtime one resumes its \
+         battle and pauses it again: switch it with takeover mode, or press without resume_first; \
+         nothing was sent",
+    ))
+}
+
+/// The members of the answer, or of a failure's details, that say which press with `--resume-first`
+/// it is of: `{instance, action, run_ms, agent_press?, resend}`, `agent_press` as the Runtime said it
+/// (absent where it said nothing).
+fn press_members(
+    place: &PressPlace,
+    press: &ResumedPress,
+    agent_press: Option<RealtimeAgentPress>,
+    resend: &str,
+) -> Map<String, Value> {
+    let mut members = Map::new();
+    members.insert(INSTANCE.to_owned(), json!(place.instance));
+    members.insert(ACTION.to_owned(), press.action.clone());
+    members.insert(RUN_MS_ARGUMENT.to_owned(), json!(press.resume_first.run_ms));
+    if let Some(agent_press) = agent_press {
+        members.insert(AGENT_PRESS.to_owned(), json!(agent_press));
+    }
+    members.insert(RESEND.to_owned(), json!(resend));
+    members
+}
+
+/// Whether a press the Runtime answered with `agent_press` may be sent again.
+const fn resend(agent_press: RealtimeAgentPress) -> &'static str {
+    match agent_press {
+        RealtimeAgentPress::Sent => RESEND_NEVER,
+        RealtimeAgentPress::NotSent => RESEND_ALLOWED,
+        RealtimeAgentPress::Uncertain => RESEND_LOOK_FIRST,
+    }
+}
+
+/// Whether the battle of a press that fell short may run on with nobody having judged its pause: it
+/// was seen running, or its resume was pressed, and the Runtime judged no pause after it. So it is
+/// after a press that failed at its device, which ends the request's lease, and after any other
+/// press, sent or refused, or a resume not confirmed, where the lease, the hold or a capture was
+/// lost before the pause could be judged. A pause the Runtime judged is not asked again, though it
+/// fell short, and nothing is asked where nothing was pressed.
+fn may_run_unpaused(answer: &RealtimeControlAnswer) -> bool {
+    answer.judgement.is_none()
+        && answer
+            .resumed
+            .as_deref()
+            .is_some_and(|resumed| resumed.saw_battle_run() || resumed.presses > 0)
+}
+
+/// What the one after-press that follows such a press gave ([`paused_after`]): the Runtime's answer
+/// and the look made from it where it judged, and the outcome of a judgement that fell short, was
+/// refused or got no answer.
+struct PausedAfter {
+    answer: Option<Box<RealtimeControlAnswer>>,
+    look: Option<Value>,
+    outcome: Option<Outcome>,
+}
+
+/// The one judgement of the pause asked after a press that may have left its battle running, as after
+/// any press that was or may have been sent ([`judged_after`]).
+fn paused_after(
+    place: &PressPlace,
+    seen: &Seen,
+    asked: Option<LookRequest>,
+    ports: &mut impl LookPorts,
+) -> PausedAfter {
+    match judged_after(true, place, seen) {
+        Judged::Realtime { answer, fell_short } => PausedAfter {
+            look: realtime_look(&answer, asked.as_ref(), LookPins::default(), ports),
+            answer: Some(answer),
+            outcome: fell_short,
+        },
+        Judged::AsBefore(outcome) => PausedAfter {
+            answer: None,
+            look: None,
+            outcome,
+        },
+        Judged::Unanswered(unanswered) => PausedAfter {
+            answer: None,
+            look: None,
+            outcome: Some(unanswered.outcome),
+        },
+    }
+}
+
+/// `details` with what is known of the battle after the press: `realtime`, `look` and, of an
+/// after-press that did not see it paused, `realtime_outcome` (in full), each when there is one.
+fn with_battle(
+    mut details: Map<String, Value>,
+    realtime: Option<Value>,
+    look: Option<Value>,
+    after: Option<&Outcome>,
+) -> Map<String, Value> {
+    if let Some(realtime) = realtime {
+        details.insert(REALTIME.to_owned(), realtime);
+    }
+    if let Some(look) = look {
+        details.insert(LOOK.to_owned(), look);
+    }
+    if let Some(after) = after {
+        details.insert(
+            REALTIME_OUTCOME.to_owned(),
+            cli_line::outcome_value(after, Detail::Full),
+        );
+    }
+    details
+}
+
+/// The failure of a press with `--resume-first` whose request got no answer of the Runtime's
+/// (`unanswered`), its outcome as it is. One surely not taken (a refusal, no request sent) sent
+/// nothing: `details{instance, action, run_ms, resend: allowed, outcome}`. One the Runtime may have
+/// done some of (it failed it without an answer, its receipt did not come, or the connection ended,
+/// the same Runtime answering again or not) may have pressed:
+/// `resend` `look_first`, `request_sent` and `result_unknown` true, and one after-press follows
+/// ([`paused_after`]), its `realtime`, `look` and `realtime_outcome` as after a press that fell short.
+fn press_unanswered(
+    place: &PressPlace,
+    press: &ResumedPress,
+    seen: &Seen,
+    unanswered: &Unanswered,
+    asked: Option<LookRequest>,
+    ports: &mut impl LookPorts,
+) -> CliError {
+    if !unanswered.may_have_run {
+        return unanswered_error(
+            &unanswered.outcome,
+            press_members(place, press, None, RESEND_ALLOWED),
+            &format!(
+                "the Runtime did not take the press: nothing of it was sent ({})",
+                unanswered.text
+            ),
+        );
+    }
+    let mut members = press_members(place, press, None, RESEND_LOOK_FIRST);
+    members.insert(REQUEST_SENT.to_owned(), Value::Bool(true));
+    members.insert(RESULT_UNKNOWN.to_owned(), Value::Bool(true));
+    let after = paused_after(place, seen, asked, ports);
+    let judged = after.answer.as_deref();
+    let message = format!(
+        "what became of the press is not known ({}): it may have been sent; look at the screen \
+         before sending it again; {}",
+        unanswered.text,
+        battle_text(judged.and_then(|answer| answer.judgement.as_deref()))
+    );
+    let realtime = judged.and_then(takeover::realtime_view);
+    let details = with_battle(members, realtime, after.look, after.outcome.as_ref());
+    unanswered_error(&unanswered.outcome, details, &message)
+}
+
+/// The message of a press with `--resume-first` that fell short: what became of the press, whether it
+/// may be sent again, and how the battle was left, by `answer` (its pause's judgement the one of the
+/// after-press where one followed).
+fn fell_short_text(agent_press: RealtimeAgentPress, answer: &RealtimeControlAnswer) -> String {
+    let resumed = answer.resumed.as_deref();
+    let press = match agent_press {
+        RealtimeAgentPress::Sent => "the press was sent (never send it again)",
+        RealtimeAgentPress::NotSent if resumed.is_some_and(RealtimeJudgement::saw_battle_run) => {
+            "the press was refused before anything of it was sent (details.outcome says why)"
+        }
+        RealtimeAgentPress::NotSent => {
+            "the press was not sent: its battle was not seen running after the resume"
+        }
+        RealtimeAgentPress::Uncertain => {
+            "the press may have been sent: look at the screen before sending it again"
+        }
+    };
+    let untouched =
+        resumed.is_some_and(|resumed| !resumed.saw_battle_run() && resumed.presses == 0);
+    let battle = if untouched {
+        "nothing was pressed: the game is as the answer's image shows"
+    } else {
+        battle_text(answer.judgement.as_deref())
+    };
+    format!("{press}; {battle}")
+}
+
+/// How the last judgement of its pause left a battle, for a failure's message.
+fn battle_text(judgement: Option<&RealtimeJudgement>) -> &'static str {
+    match judgement.and_then(|judgement| judgement.verdict) {
+        Some(RealtimeVerdict::Paused | RealtimeVerdict::AlreadyPaused) => {
+            "the battle is paused again"
+        }
+        Some(RealtimeVerdict::NotInBattle) => "no battle is on any more",
+        _ => {
+            "the game may still run: look at the answer's image or the screen, then pause it with \
+             realtime pause"
+        }
+    }
 }

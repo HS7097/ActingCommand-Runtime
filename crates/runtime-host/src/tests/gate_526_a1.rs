@@ -15,10 +15,12 @@
 //!   those held stopped or closed, the sleepers) is the same under `return_home` as under `none`,
 //!   before and after a rest; under `close_app` the same instance is a sleeper. Since 0.12.180 (the
 //!   coordinator's ruling of 12-20) the set the idle plan alone reads as a sleeper's names it under
-//!   `return_home` (its rest's plan), and nothing under `none` or `close_app`.
-//! - (d) Relief may not stop it: of two idle emulators the one under `stop_emulator` is stopped
-//!   though the other comes first by alias, and with only `return_home` instances on, nothing is
-//!   stopped and `emulator_relief_unavailable` is told once.
+//!   `return_home` (its rest's plan), and nothing under `close_app`; since 0.12.195 (the owner's ruling
+//!   of 12-27, relief's last resort) it names it under `none` too.
+//! - (d) Relief stops it last (since 0.12.195, the owner's ruling of 12-27; before, never): of two idle
+//!   emulators the one under `stop_emulator` is stopped first though the other comes first by alias,
+//!   and with only `return_home` instances on, one after the other is stopped (fix round 1: the first
+//!   a whole confirm time after the one that would have stopped another).
 //! - (e) A game that declares no return-home package for the server: no run, one
 //!   `instance_idle_action_unsupported` (`return_home`, `maintenance`) across two stretches.
 //! - (g) The console's `ui` connection sets an instance's `idle.return_home_min_gap_ms`, now
@@ -331,7 +333,8 @@ fn a1_h1_a_rest_runs_once_however_far_the_next_task_and_nothing_is_stopped_or_ke
 // `close_app`, which may close the application, X is a sleeper. The coordinator's ruling of 12-20
 // (0.12.180): the instances whose plan a rest is decided by, which the idle plan alone reads as a
 // sleeper's (no wake from a gate without a time or a pool's next step), name X under `return_home`,
-// at the start and after the rest, and nothing under `none` or `close_app`.
+// at the start and after the rest, and nothing under `close_app`. Since 0.12.195 (relief's last
+// resort) they name X under `none` too: relief alone reads that plan, for the wake of its stop.
 #[test]
 fn a1_h2_the_scheduler_reads_it_as_none() {
     let inputs_of = |action: &str, ends: u64| {
@@ -394,7 +397,6 @@ fn a1_h2_the_scheduler_reads_it_as_none() {
             &home.held_stopped,
             &home.held_closed,
             &home.sleepers,
-            &none.resters,
         ] {
             assert!(set.is_empty(), "{at}: {home:?} {none:?}");
         }
@@ -403,30 +405,34 @@ fn a1_h2_the_scheduler_reads_it_as_none() {
             BTreeSet::from([X_ALIAS.to_owned()]),
             "{at}: the coordinator's ruling of 12-20, its rest's plan read as a sleeper's"
         );
+        assert_eq!(
+            none.resters,
+            BTreeSet::from([X_ALIAS.to_owned()]),
+            "{at}: under none, the plan relief's last resort reads"
+        );
     }
     let (close_start, _) = inputs_of("close_app", 0);
     assert!(close_start.sleepers.contains(X_ALIAS), "{close_start:?}");
     assert!(close_start.resters.is_empty(), "{close_start:?}");
 }
 
-// (d) The planner lets relief take no stop of an instance under `return_home`, however free (the
-// same view under `stop_emulator` it does). Through the host, the commit below the relief line for
-// the confirm time: of A (`return_home`) and B (`stop_emulator`), both idle alike, A first by
-// alias, B alone is stopped and nothing is told unavailable; with A and B both under `return_home`,
-// nothing is stopped and `emulator_relief_unavailable` is told once, nothing else.
+// (d) The planner lets relief stop an instance under `return_home` only as its last resort (the same
+// view under `stop_emulator` as any other; since 0.12.195, the owner's ruling of 12-27: before,
+// never). Through the host, the commit below the relief line for the confirm time: of A
+// (`return_home`) and B (`stop_emulator`), both idle alike, A first by alias, B alone is stopped;
+// with A and B both under `return_home`, nothing at the confirm time (fix round 1: the last resort
+// always waits another), A's is stopped after another, and B's after one more, and nothing is told
+// unavailable.
 #[test]
-fn a1_h3_relief_never_stops_it_and_with_only_it_on_says_unavailable() {
+fn a1_h3_relief_stops_it_only_once_no_other_is_left() {
     let planner = IdlePlanner::default();
     let at_rest = Some(idle_plan(NOW));
     assert!(!free().may_stop_emulator(return_home().action));
     assert!(!planner.may_relieve(A, &return_home(), free(), at_rest, NOW));
-    assert!(planner.may_relieve(
-        A,
-        &idle_keys(IdleAction::StopEmulator),
-        free(),
-        at_rest,
-        NOW
-    ));
+    assert!(planner.may_relieve_always_on(A, &return_home(), free(), at_rest, NOW));
+    let stop = idle_keys(IdleAction::StopEmulator);
+    assert!(planner.may_relieve(A, &stop, free(), at_rest, NOW));
+    assert!(!planner.may_relieve_always_on(A, &stop, free(), at_rest, NOW));
 
     let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
     {
@@ -475,19 +481,22 @@ fn a1_h3_relief_never_stops_it_and_with_only_it_on_says_unavailable() {
     relieve(&host, &both(NOW));
     clock.advance(CONFIRM_MS);
     relieve(&host, &both(NOW + CONFIRM_MS));
-    clock.advance(CONFIRM_MS);
-    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
     assert_eq!(
         (stops(&a_state), stops(&b_state)),
         (0, 0),
-        "nothing stopped"
+        "nothing at the confirm time"
     );
-    assert_eq!(
-        relief_records(&host, HostCode::EmulatorReliefUnavailable).len(),
-        1,
-        "one emulator_relief_unavailable"
-    );
-    assert_eq!(relief_count(&host), 1, "nothing else told");
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!((stops(&a_state), stops(&b_state)), (1, 0), "one alone");
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 3 * CONFIRM_MS));
+    assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+    assert_eq!((stops(&a_state), stops(&b_state)), (1, 1), "then the other");
+    assert!(relief_records(&host, HostCode::EmulatorReliefUnavailable).is_empty());
+    assert_eq!(relief_count(&host), 2, "the two stops alone told");
 }
 
 // (e) A game root that declares no return-home package for the server: under `return_home` no

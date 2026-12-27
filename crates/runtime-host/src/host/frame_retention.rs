@@ -578,6 +578,19 @@ struct DiagnosticKnown {
     running: bool,
 }
 
+impl DiagnosticKnown {
+    /// Whether statement C's answer `changes` names what the object waits for: one of a run that had
+    /// not ended, the end of its run (a terminal of the run, a start or a takeover); a young one,
+    /// beside its age, a read confirmation of its run.
+    fn ended_by(&self, changes: &FrameChanges) -> bool {
+        if self.running {
+            changes.started || changes.runs.contains(&self.run)
+        } else {
+            changes.confirmed_runs.contains(&self.run)
+        }
+    }
+}
+
 impl Diagnostics {
     /// Whether objects wait to be examined or removed.
     fn has_work(&self) -> bool {
@@ -616,11 +629,11 @@ impl Diagnostics {
 
     /// At a pass start at `now` with the age `max_age_ms`, over the listing `listed`: objects that
     /// left the store are forgotten, and those due join the objects to examine: one new to this
-    /// process or given no row once; one kept young whose age has come; one of a run that had not
-    /// ended at every pass until a pass of this process completed (`changes_known`), then when
-    /// statement C names its run, a start or a takeover ([`Self::wake`]). An object a failed
-    /// statement took out of the work is in neither list: `pending` is made of the two lists
-    /// again, so it is due again here.
+    /// process or given no row once; one kept young whose age has come; and one kept young or of a
+    /// run that had not ended at every pass until a pass of this process completed
+    /// (`changes_known`), then when statement C names what it waits for ([`Self::wake`]). An object
+    /// a failed statement took out of the work is in neither list: `pending` is made of the two
+    /// lists again, so it is due again here.
     fn begin(
         &mut self,
         listed: &BTreeSet<ArtifactId>,
@@ -642,11 +655,7 @@ impl Diagnostics {
                 continue;
             }
             let due = self.known.get(id).is_none_or(|known| {
-                if known.running {
-                    !changes_known
-                } else {
-                    known.at.saturating_add(max_age_ms) <= now
-                }
+                !changes_known || (!known.running && known.at.saturating_add(max_age_ms) <= now)
             });
             if due {
                 self.examine.push_back(*id);
@@ -655,18 +664,24 @@ impl Diagnostics {
         }
     }
 
-    /// Statement C's answer `changes`: the objects of a run that had not ended become due when it
-    /// names the run, a start or a takeover.
+    /// Statement C's answer `changes`: the objects it names what they wait for become due
+    /// ([`DiagnosticKnown::ended_by`]). Each is then as one new to this process until D answers for
+    /// it: C names a record once, so a statement D that fails before that must leave the object due
+    /// at the next pass start.
     fn wake(&mut self, changes: &FrameChanges) {
         if self.max_age_ms.is_none() {
             return;
         }
-        for (id, known) in &self.known {
-            if known.running
-                && (changes.started || changes.runs.contains(&known.run))
-                && self.pending.insert(*id)
-            {
-                self.examine.push_back(*id);
+        let due = self
+            .known
+            .iter()
+            .filter(|(_, known)| known.ended_by(changes))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        for id in due {
+            self.known.remove(&id);
+            if self.pending.insert(id) {
+                self.examine.push_back(id);
             }
         }
     }
@@ -705,8 +720,9 @@ impl Diagnostics {
     }
 
     /// Statement D's answer for an object it does not remove now: a young one is examined again at
-    /// its age, one of a run that had not ended when its run can have ended, one a Lab scope or an
-    /// index row keeps never again; one answered `remove` is queued.
+    /// its age or when a read confirmation names its run, one of a run that had not ended when its
+    /// run can have ended, one a Lab scope or an index row keeps never again; one answered `remove`
+    /// is queued.
     fn decide(&mut self, answer: &DiagnosticAnswer) {
         let id = answer.artifact_id;
         self.unanswered.remove(&id);

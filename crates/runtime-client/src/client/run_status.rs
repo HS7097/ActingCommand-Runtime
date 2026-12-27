@@ -303,6 +303,17 @@ pub struct WindowRunStatus {
     pub first_fact_unix_ms: Option<u64>,
 }
 
+/// Workflow #467 RPT-2: one run named by its request or its run id: its brief status and the two
+/// times a run list's row carries, without a listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedRunStatus {
+    pub status: ContainedRunStatus,
+    /// When the run recorded its first fact; absent when the ledger holds no run of that id.
+    pub first_fact_unix_ms: Option<u64>,
+    /// When the run recorded its terminal, once it has one.
+    pub terminal_unix_ms: Option<u64>,
+}
+
 /// The runs of one window, each once, oldest first by their first listing fact there, all read
 /// at `snapshot`. `complete` is false when the deadline ended a read before its last page.
 struct RunListing {
@@ -411,6 +422,24 @@ impl RuntimeClient {
         self.read_contained_run_status(key, mode, None, None)?
             .map(|read| read.status)
             .ok_or_else(|| status_error(ClientCode::RunStatusReadIncomplete))
+    }
+
+    /// Workflow #467 RPT-2: the run `key` names as `list_contained_runs` reads each run it lists,
+    /// its brief status and its two times, read by that id alone and never by a window; a run the
+    /// ledger does not hold is `not_found`. `None` when `deadline`, checked between pages, ended
+    /// the read. Read-only.
+    pub fn named_run_status(
+        &self,
+        key: RunKey,
+        deadline: Instant,
+    ) -> RuntimeClientResult<Option<NamedRunStatus>> {
+        Ok(self
+            .read_contained_run_status(key, RunStatusMode::Brief, None, Some(deadline))?
+            .map(|read| NamedRunStatus {
+                status: read.status,
+                first_fact_unix_ms: read.first_fact_timestamp_unix_ms,
+                terminal_unix_ms: read.terminal_timestamp_unix_ms,
+            }))
     }
 
     /// The newest `limit` (1-10) contained runs first recorded on `instance` since

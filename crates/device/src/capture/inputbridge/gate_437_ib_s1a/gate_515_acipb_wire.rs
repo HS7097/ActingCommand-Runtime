@@ -1,28 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #515 ACIPB-WIRE: the touch and capture backends `acipb` over S1a's scripted adb
-// (`super`): each child keeps its own time, moved only by the Runtime's waits for a line and its
-// pauses, so no clock is read and nothing sleeps; its lines are the samples of protocol version 2
-// with their identifiers replaced (`super::samples`). No device is reached; the serial is a neutral
-// fake and no phone is named. Workflow #515 ACIPB-KEEP: the touch keeps its open's session, so a
-// gesture's lines follow the open's on the fourth child, and the kept session answers them.
+// Workflow #515 ACIPB-WIRE: the touch backend `acipb` over S1a's scripted adb (`super`; the gate of
+// the capture `acipb` is Workflow #515 S2d's, on S2c's stage): each child keeps its own time, moved
+// only by the Runtime's waits for a line and its pauses, so no clock is read and nothing sleeps; its
+// lines are the samples of protocol version 2 with their identifiers replaced (`super::samples`). No
+// device is reached; the serial is a neutral fake and no phone is named. Workflow #515 ACIPB-KEEP:
+// the touch keeps its open's session, so a gesture's lines follow the open's on the fourth child,
+// and the kept session answers them.
 
-use super::super::acipb::{
-    AcipbTouchOpened, acipb_capture_backend, acipb_gesture_refusal, open_acipb_touch,
-};
+use super::super::acipb::{AcipbTouchOpened, acipb_gesture_refusal, open_acipb_touch};
 use super::super::command::InputBridgeCommand;
-use super::super::frame::INPUTBRIDGE_FRAME_MAGIC;
 use super::super::gesture::InputBridgeGesture;
 use super::{
     ALIAS, HELLO_AT, Reply, SERIAL, Script, ScriptedLauncher, Start, busy_session,
     capabilities_line, down_line, frame_line, marker, ping_line, samples, serial, source, up_line,
 };
 use crate::{
-    AcipbLanding, AcipbProblem, AdbConfig, CaptureBackend, CaptureBackendName, CaptureExtent,
-    CaptureFrameTransform, CaptureGeometryObservation, CaptureGeometrySource, CaptureRotation,
-    CaptureRotationObservation, CaptureRotationSource, DeviceError, DeviceErrorCategory, DeviceKey,
-    DeviceResult, Frame, InputBackend, InputFrameShape, PixelFormat, SegmentedSwipeEvent,
-    TouchBackendChoice, handset_label,
+    AcipbLanding, AcipbProblem, AdbConfig, CaptureRotation, DeviceError, DeviceKey, DeviceResult,
+    InputBackend, InputFrameShape, SegmentedSwipeEvent, TouchBackendChoice, handset_label,
 };
 use actingcommand_contract::{
     BackendInputGeometryObservation, BackendObservationStatus, FencedWrite,
@@ -526,115 +521,4 @@ fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
         .expect("within the idle time");
     assert_eq!(launcher.lines(3).len(), 6);
     assert_eq!(launcher.launches(), 4);
-}
-
-/// A frame of `width` x `height` turned `rotation`, its PNG picture `png`, as the single-frame
-/// command prints it.
-fn frame_bytes(width: i32, height: i32, rotation: i32, png: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&INPUTBRIDGE_FRAME_MAGIC.to_be_bytes());
-    bytes.extend_from_slice(&1_u16.to_be_bytes());
-    bytes.extend_from_slice(&2_u16.to_be_bytes());
-    bytes.extend_from_slice(&7_u64.to_be_bytes());
-    bytes.extend_from_slice(&123_456_789_000_u64.to_be_bytes());
-    bytes.extend_from_slice(&width.to_be_bytes());
-    bytes.extend_from_slice(&height.to_be_bytes());
-    bytes.extend_from_slice(&rotation.to_be_bytes());
-    let length = i32::try_from(png.len()).expect("a small picture");
-    bytes.extend_from_slice(&length.to_be_bytes());
-    bytes.extend_from_slice(png);
-    bytes
-}
-
-/// A 4 x 3 PNG picture.
-fn picture() -> Vec<u8> {
-    Frame::from_pixels(
-        4,
-        3,
-        vec![7_u8; 4 * 3 * 3],
-        PixelFormat::Rgb8,
-        CaptureBackendName::FixtureSimulation,
-    )
-    .expect("a frame")
-    .encode_png_fast()
-    .expect("its picture")
-}
-
-/// One capture is one single-frame command: its header and its picture read into a frame whose
-/// geometry is the header's width, height and rotation (`acipb_frame_header`, untransformed), and
-/// the display's geometry is that frame's; no command reads `wm size` or `dumpsys display`.
-#[test]
-fn acipb_wire_8_a_frame_is_one_command_its_geometry_the_headers() {
-    let png = picture();
-    let launcher = ScriptedLauncher::with(vec![Script::once(frame_bytes(4, 3, 1, &png))]);
-    let mut capture = acipb_capture_backend(source(&launcher));
-    let frame = capture.capture().expect("a frame");
-    assert_eq!((frame.width, frame.height), (4, 3));
-    assert_eq!(frame.backend_name, CaptureBackendName::Acipb);
-    assert_eq!(frame.original_png.as_deref(), Some(png.as_slice()));
-    let CaptureGeometryObservation::Observed(geometry) = &frame.geometry else {
-        panic!("the frame carries its geometry: {:?}", frame.geometry);
-    };
-    assert_eq!(geometry.backend, CaptureBackendName::Acipb);
-    assert_eq!(geometry.source, CaptureGeometrySource::AcipbFrameHeader);
-    assert_eq!(
-        geometry.logical_display_extent,
-        CaptureExtent::new(4, 3).expect("an extent")
-    );
-    assert_eq!(
-        geometry.rotation,
-        CaptureRotationObservation::Observed {
-            rotation: CaptureRotation::R90,
-            source: CaptureRotationSource::FrameHeader,
-        }
-    );
-    assert_eq!(
-        geometry.frame_transform,
-        Some(CaptureFrameTransform::Identity)
-    );
-    let observed = capture
-        .observe_geometry(samples::unreached_deadline())
-        .expect("the display's geometry");
-    assert_eq!(observed, frame.geometry);
-    assert_eq!(launcher.launches(), 1);
-    let arguments = launcher.arguments(0);
-    assert_eq!(
-        arguments,
-        InputBridgeCommand::OneFrame.adb_arguments(&serial())
-    );
-    for word in ["wm", "dumpsys", "size"] {
-        assert!(
-            arguments
-                .iter()
-                .all(|argument| !argument.split(' ').any(|part| part == word)),
-            "{arguments:?}"
-        );
-    }
-}
-
-/// A frame whose PNG picture is not of the size its header names is no frame: the capture fails as
-/// a frame of no usable layout (`capture_frame_invalid`) with both sizes, the header's and the
-/// picture's.
-#[test]
-fn acipb_wire_9_a_picture_of_another_size_than_its_header_carries_both_sizes() {
-    let png = picture();
-    let launcher = ScriptedLauncher::with(vec![Script::once(frame_bytes(3, 4, 0, &png))]);
-    let mut capture = acipb_capture_backend(source(&launcher));
-    let error = capture.capture().expect_err("no frame");
-    let failure = error.acipb_failure().expect("its cause");
-    assert_eq!(failure.problem, AcipbProblem::PictureSizeMismatch);
-    let sizes = failure.sizes.expect("both sizes");
-    assert_eq!(
-        (
-            sizes.header_width,
-            sizes.header_height,
-            sizes.picture_width,
-            sizes.picture_height
-        ),
-        (3, 4, 4, 3)
-    );
-    assert_eq!(
-        error.diagnostic().map(|diagnostic| diagnostic.category()),
-        Some(DeviceErrorCategory::FrameLayout)
-    );
 }

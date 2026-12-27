@@ -71,7 +71,8 @@
 //! its rows `realtime pause|resume|step` find the takeover of an application by its pause
 //! ([`TakeoverId::of_pause`]) and read the Runtime's answer as this module does
 //! ([`answered_on_failure`], [`realtime_view`]), each request under a holder of its own
-//! ([`issued_holder`]).
+//! ([`issued_holder`]). Since 0.12.195 a press that resumes its battle first is asked only of a
+//! Runtime that takes it in one request ([`realtime_press_served`]).
 
 use crate::cli_line::{self, Exit};
 use crate::codes::ActingctlCode;
@@ -103,6 +104,9 @@ pub const TAKEOVER_MODE: &str = "takeover mode";
 /// (Realtime S3, 0.12.182): a realtime declaration judged at once, its shortfall answered on a
 /// failed receipt. A Runtime of 33 or 34 knows `RealtimeControl` and judges nothing.
 pub const REALTIME_REVISION: u64 = 35;
+/// Since 0.12.195: the `runtime-client` revision from which a Runtime takes a press in one action
+/// (`RealtimeAction::Press`: the battle resumed, the agent's input sent, the battle paused again).
+pub const REALTIME_PRESS_REVISION: u64 = 42;
 /// The beginning of every takeover id (fix round 1): `lab-takeover-` and the takeover's deadline.
 pub const TAKEOVER_PREFIX: &str = "lab-takeover-";
 const MINUTE_MS: u64 = 60_000;
@@ -456,7 +460,8 @@ fn write_mode(answer: &mut Map<String, Value>, stands: &RealtimeControlAnswer) {
 /// pressed when it declared (`judgement_view`). Realtime S5: the same member of a press's
 /// answer and of the realtime rows', and for a step `resumed` (its resume's judgement, the same
 /// shape) and `ran_ms` beside `judgement`; an answer without them (every declaration's) is
-/// answered as before.
+/// answered as before. Since 0.12.195 a press in one action's the same way; what became of its
+/// input (`agent_press`) is not in this member: the press's answer holds it beside it.
 pub fn realtime_view(stands: &RealtimeControlAnswer) -> Option<Value> {
     let mut realtime = Map::new();
     if let Some(declaration) = &stands.declaration {
@@ -539,9 +544,31 @@ pub fn mode_named(word: &str) -> Option<RealtimeMode> {
 /// manifest, caused by the read's failure) when the manifest cannot be read; a manifest that
 /// declares less, or no manifest that declares any, is the refusal alone.
 pub fn realtime_served(root: Option<&Path>) -> Result<(), Refusal> {
-    const TEXT: &str = "the install root's Runtime does not declare runtime-client 35 or later, \
-                        which judges a realtime takeover: update the Runtime, or take the \
-                        application over in normal mode";
+    served_from(
+        root,
+        REALTIME_REVISION,
+        "the install root's Runtime does not declare runtime-client 35 or later, which judges a \
+         realtime takeover: update the Runtime, or take the application over in normal mode",
+    )
+}
+
+/// Since 0.12.195: whether the Runtime of the install root `root` takes a press in one action: its
+/// manifest declares `runtime-client` [`REALTIME_PRESS_REVISION`] or later. Any other root is
+/// refused as [`realtime_served`] refuses one, before anything is sent: the three steps are never
+/// put together of several requests for it.
+pub fn realtime_press_served(root: Option<&Path>) -> Result<(), Refusal> {
+    served_from(
+        root,
+        REALTIME_PRESS_REVISION,
+        "the installed Runtime's version does not support resume_first: it does not declare \
+         runtime-client 42 or later, which resumes the battle, sends the press and pauses it again \
+         in one request; update the Runtime, or press without resume_first",
+    )
+}
+
+/// Whether the manifest of the install root `root` declares `runtime-client` `revision` or later;
+/// else the refusal [`realtime_served`] describes, with `text`.
+fn served_from(root: Option<&Path>, revision: u64, text: &str) -> Result<(), Refusal> {
     let unsupported = || {
         Outcome::new(ClientCode::RuntimeOperationUnsupported)
             .operation(ContractLocation::RealtimeControl.location())
@@ -549,19 +576,19 @@ pub fn realtime_served(root: Option<&Path>) -> Result<(), Refusal> {
     let Some(root) = root else {
         return Err(Refusal::of(
             unsupported().caused_by(Outcome::new(ActingctlCode::InstallRootUnresolved)),
-            TEXT,
+            text,
         ));
     };
     match runtime_facts::runtime_client_max(root) {
-        Ok(Some(max)) if max >= REALTIME_REVISION => Ok(()),
-        Ok(_) => Err(Refusal::of(unsupported(), TEXT)),
+        Ok(Some(max)) if max >= revision => Ok(()),
+        Ok(_) => Err(Refusal::of(unsupported(), text)),
         Err(cause) => Err(Refusal::of(
             unsupported().caused_by(
                 Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
                     .path(runtime_facts::manifest_of(root))
                     .caused_by(cause),
             ),
-            TEXT,
+            text,
         )),
     }
 }

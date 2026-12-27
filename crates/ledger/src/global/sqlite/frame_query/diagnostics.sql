@@ -4,17 +4,25 @@
 -- `frame_retention_diagnostic_max_age_days` is set: whether the frame cleaner may remove each
 -- object at :now. :diagnostics is a JSON array of artifact ids. An object that is no
 -- `diagnostic.json` with an `artifact.verified` row and a run link gives no row (a manifest, a
--- report, a diagnostic without a run, an object this ledger does not know). The action of a row:
--- `keep_lab` when its run is in a Lab scope (a Lab record in a request or a correlation of the
--- run, statement L's `lab_runs`); `keep_referenced` when an index row `published_artifact` or
--- `summary_pin` names it; `keep` while it is younger than :max_age_ms by its ingestion time;
--- `running` while its run has not ended (no terminal, a debug package's any terminal and any
--- other run's semantic one, and no start or takeover after the run's first record: statement L's
--- `rw`, `rx` and `ry`); else `remove`. Integers are ordered-u64 (`encode`).
+-- report, a diagnostic without a run, an object this ledger does not know). An object is
+-- `confirmed` when a read confirmation names its run (index row `read_confirmed`) in a record after
+-- its own `artifact.verified`: by the ledger's order, never by time, because its ingestion time is
+-- its run's start and its verified record is written once it is whole, so a confirmation recorded
+-- while it was still being written does not count for it. The action of a row: `keep_lab` when its
+-- run is in a Lab scope (a Lab record in a request or a correlation of the run, statement L's
+-- `lab_runs`), confirmed or not; `keep_referenced` when an index row `published_artifact` or
+-- `summary_pin` names it, confirmed or not; `keep` while it is younger than :max_age_ms by its
+-- ingestion time and not confirmed; `running` while its run has not ended (no terminal, a debug
+-- package's any terminal and any other run's semantic one, and no start or takeover after the
+-- run's first record: statement L's `rw`, `rx` and `ry`); else `remove`. Integers are ordered-u64
+-- (`encode`).
 WITH
 listed(artifact_id) AS (SELECT value FROM json_each(:diagnostics)),
 d AS MATERIALIZED (
-  SELECT a.artifact_id, a.run_id, a.created_at_unix_ms AS at
+  SELECT a.artifact_id, a.run_id, a.created_at_unix_ms AS at,
+    EXISTS (SELECT 1 FROM ledger_frame_refs cr
+            WHERE cr.target_kind = 'run' AND cr.target_id = a.run_id
+              AND cr.pointer = 'read_confirmed' AND cr.sequence > a.sequence) AS confirmed
   FROM listed
   CROSS JOIN ledger_artifacts a INDEXED BY ledger_artifacts_artifact ON a.artifact_id = listed.artifact_id
   CROSS JOIN ledger_events e ON e.sequence = a.sequence
@@ -63,7 +71,7 @@ SELECT d.artifact_id, d.at, d.run_id,
        WHEN EXISTS (SELECT 1 FROM ledger_frame_refs xr
                     WHERE xr.target_kind = 'artifact' AND xr.target_id = d.artifact_id
                       AND xr.pointer IN ('summary_pin', 'published_artifact')) THEN 'keep_referenced'
-       WHEN d.at + :max_age_ms > :now THEN 'keep'
+       WHEN d.at + :max_age_ms > :now AND NOT d.confirmed THEN 'keep'
        WHEN (CASE WHEN r.debug THEN r.any_term ELSE r.sem_term END)
          OR (SELECT MIN(ne.sequence) FROM ledger_events ne INDEXED BY ledger_view_index_type_v1
              WHERE ne.event_type IN ('runtime.started', 'runtime.takeover')

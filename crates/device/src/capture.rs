@@ -69,8 +69,8 @@ pub use display_stream::{
 };
 pub use inputbridge::InputBridgeSource;
 pub use inputbridge::acipb::{
-    AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened, acipb_capture_backend,
-    acipb_frame_geometry, acipb_gesture_refusal, open_acipb_touch,
+    AcipbInputBackend, AcipbTouchOpened, acipb_capture_backend, acipb_frame_geometry,
+    acipb_gesture_refusal, open_acipb_touch,
 };
 // Workflow #515 S2b: what is known of a handset's clock, kept by its application's registration.
 pub use inputbridge::clock::InputBridgePhoneClock;
@@ -218,8 +218,8 @@ pub enum CaptureBackendChoice {
     /// ([`Self::allowed_on`]).
     Scrcpy,
     /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): an Android
-    /// handset's InputBridge module, one single-frame command per frame, an explicit choice of a
-    /// handset only ([`Self::allowed_on`]).
+    /// handset's InputBridge module, one stream of frames (Workflow #515 S2d), an explicit choice of
+    /// a handset only ([`Self::allowed_on`]).
     Acipb,
 }
 
@@ -288,14 +288,14 @@ pub struct CaptureFloor {
 /// Workflow #515 S2a: how old, when a capture asks for it, the latest frame of a stream backend
 /// may be where no input bounds it. scrcpy goes on delivering its latest frame whatever its age (a
 /// still screen sends none, so its latest frame is the screen as it is), and a snapshot backend's
-/// frame is never older than the call. The handset's stream (S2c, [`inputbridge::stream`], wired
-/// into no backend yet) is the one to hold it, in its own `capture_fresh`, and beside a floor as
-/// well as without one: `after` is the last input's completion however long ago that was, so an old
-/// one bounds no frame's age.
+/// frame is never older than the call. The handset's stream (S2c, [`inputbridge::stream`]) is the one
+/// to hold it, in its own `capture_fresh`, and beside a floor as well as without one: `after` is the
+/// last input's completion however long ago that was, so an old one bounds no frame's age.
 pub const STREAM_FRAME_MAX_AGE: Duration = Duration::from_secs(1);
 
 /// #398 R1 §5.2 (RD-3i): where a stream frame sits in its stream: its sequence (1, 2, ... per
-/// backend open), the device's presentation time and the host time the frame arrived.
+/// backend open; an ACIPB frame's goes on over every stream of the process), the device's
+/// presentation time (an ACIPB frame's capture time) and the host time the frame arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameStreamStamp {
     pub sequence: u64,
@@ -867,8 +867,10 @@ pub fn create_capture_backend_with_memory(
                 memory,
             )
         }
-        // Workflow #515 ACIPB-WIRE: one single-frame command per frame; the open's first frame
-        // (its prime, `capture_check`) is the capture's handshake.
+        // Workflow #515 ACIPB-WIRE: the open's first frame (its prime, `capture_check`) is the
+        // capture's handshake. S2d: that frame starts the stream every later one is of; the
+        // source's clock is its own, not the one the application's touch tells
+        // (`acipb_capture_backend`).
         CaptureBackendChoice::Acipb => {
             let serial = config.target.serial.clone().unwrap_or_else(|| {
                 crate::DeviceSerial::new(config.target.adb_arg(), config.target.label())
@@ -1610,11 +1612,30 @@ impl CaptureBackend for PrimedCaptureBackend {
     /// #398 R1 §5.2 (RD-3i): the primed frame of a snapshot backend meets any floor and is
     /// returned as before. A stream frame primed at open is handed back to the stream backend's
     /// own freshness check: the backend still holds it as its latest frame and returns it only
-    /// if it meets the floor.
+    /// if it meets the floor. Workflow #515 S2d: what the backend opened again for the primed frame
+    /// is told all the same, before what it opened for this one.
     fn capture_fresh(&mut self, floor: Option<CaptureFloor>) -> DeviceResult<Frame> {
-        match self.primed.take() {
-            Some(frame) if floor.is_none() || frame.stream.is_none() => Ok(frame),
-            _ => self.inner.capture_fresh(floor),
+        let mut opened = match self.primed.take() {
+            Some(frame) if floor.is_none() || frame.stream.is_none() => return Ok(frame),
+            Some(frame) => frame.backend_open_observations,
+            None => Vec::new(),
+        };
+        let captured = self.inner.capture_fresh(floor);
+        if opened.is_empty() {
+            return captured;
+        }
+        match captured {
+            Ok(mut frame) => {
+                opened.append(&mut frame.backend_open_observations);
+                frame.backend_open_observations = opened;
+                Ok(frame)
+            }
+            Err(mut error) => {
+                opened.append(&mut error.take_backend_open_observations());
+                Err(opened
+                    .into_iter()
+                    .fold(error, DeviceError::with_backend_open_observation))
+            }
         }
     }
 

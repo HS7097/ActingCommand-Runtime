@@ -3036,7 +3036,7 @@
       "since": "0.12.193",
       "description": "The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read). It found nothing wrong up to there and says nothing about the rest. It is no error; the check starts anew at the end of the scrub's next pass.",
       "common_causes": "Many commits while the check ran: the log cannot be copied past the check's snapshot, so it grows until the check ends.",
-      "handling": "None. A Runtime that is always this busy never finishes the check; run ledger-maintenance verify --full while it is stopped to check the whole file."
+      "handling": "None. A Runtime that is always this busy never finishes the check; run ledger-maintenance verify --structure while it is stopped to check the whole file. It has no time limit; verify --full gives up after 120 seconds, too few for a large ledger."
     },
     "ledger_write_failed": {
       "category": "fatal",
@@ -5995,7 +5995,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a critical policy read can halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written.",
+      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a few client requests' reads can still halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written. Since 0.12.195 neither does a read the running Runtime cannot go on without: it waits until the writer answers or is judged stuck.",
       "common_causes": "A response wait expired, or the reader pool refused queued work because it was full, out of time or out of workers.",
       "handling": "Check the operation and service capacity. Retry an unanswered read only when service is available. If host_halted is true, verify the ledger after restart. Reconcile any writes and artifact effects before resubmitting changes."
     },

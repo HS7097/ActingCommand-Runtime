@@ -59,8 +59,7 @@ use super::answer::{
 };
 use super::class::InputBridgeSessionExit;
 use super::clock::InputBridgePhoneClock;
-use super::command::{InputBridgeCommand, InputBridgeWay};
-use super::frame::INPUTBRIDGE_FRAME_HEADER_BYTES;
+use super::command::InputBridgeCommand;
 use super::gesture::INPUTBRIDGE_IDLE_MARGIN_MS;
 use super::{
     INPUTBRIDGE_BACKEND, INPUTBRIDGE_END_WAIT, InputBridgeBounds, InputBridgeInvocation,
@@ -384,29 +383,16 @@ fn end_child(
 }
 
 impl InputBridgeSource {
-    /// Runs one command of the set to its end: a status command within the bounds' status wait,
-    /// its output up to the status cap; the frame within the frame wait, its output up to a
-    /// header and the picture cap. Its standard input is from nowhere (a child given a pipe has it
-    /// closed at once); its output is kept whole and its errors apart, each on a reader of its
-    /// own; it is looked at every `poll`, and past its wait it is ended and its end confirmed.
+    /// Runs one command of the set to its end, a status command: within the bounds' status wait,
+    /// its output up to the status cap. Its standard input is from nowhere (a child given a pipe
+    /// has it closed at once); its output is kept whole and its errors apart, each on a reader of
+    /// its own; it is looked at every `poll`, and past its wait it is ended and its end confirmed.
+    /// Workflow #515 S2d: no frame comes this way any more ([`super::stream`]).
     pub fn run_once(
         &self,
         command: InputBridgeCommand,
     ) -> Result<InputBridgeOutput, InputBridgeRefused> {
-        let (wait, output_limit) = match command.way() {
-            InputBridgeWay::Shell => (self.bounds.status_wait, self.bounds.status_limit),
-            InputBridgeWay::ExecOut => (
-                self.bounds.frame_wait,
-                INPUTBRIDGE_FRAME_HEADER_BYTES.saturating_add(self.bounds.picture_limit),
-            ),
-        };
-        run_one_shot(
-            &*self.launcher,
-            &self.invocation(command),
-            &self.bounds,
-            wait,
-            output_limit,
-        )
+        run_one_shot(&*self.launcher, &self.invocation(command), &self.bounds)
     }
 
     /// Starts the session and reads its hello within the bounds' hello wait: a hello of the
@@ -496,13 +482,12 @@ impl InputBridgeSource {
     }
 }
 
-/// One-shot `invocation` through `launcher`, within `wait`, its output kept up to `output_limit`.
+/// One-shot `invocation` through `launcher`, within the status wait of `bounds`, its output kept up
+/// to their status cap.
 fn run_one_shot(
     launcher: &dyn InputBridgeLauncher,
     invocation: &InputBridgeInvocation,
     bounds: &InputBridgeBounds,
-    wait: Duration,
-    output_limit: usize,
 ) -> Result<InputBridgeOutput, InputBridgeRefused> {
     let mut process = launcher
         .launch(invocation)
@@ -517,8 +502,12 @@ fn run_one_shot(
             InputBridgeProblem::Child(InputBridgeChildProblem::AnswerUnreadable),
         ));
     };
-    let Ok(mut readers) = Readers::start(Some(output), output_limit, errors, bounds.errors_limit)
-    else {
+    let Ok(mut readers) = Readers::start(
+        Some(output),
+        bounds.status_limit,
+        errors,
+        bounds.errors_limit,
+    ) else {
         return Err(end_child(
             &mut *process,
             None,
@@ -538,7 +527,9 @@ fn run_one_shot(
         }
         let seen = match process.ended() {
             Ok(true) => break,
-            Ok(false) if process.elapsed() >= wait => InputBridgeChildProblem::NoAnswerInTime,
+            Ok(false) if process.elapsed() >= bounds.status_wait => {
+                InputBridgeChildProblem::NoAnswerInTime
+            }
             Ok(false) => match process.pause(bounds.poll) {
                 Ok(()) => continue,
                 Err(_) => InputBridgeChildProblem::StateUnreadable,

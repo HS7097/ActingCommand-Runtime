@@ -234,6 +234,12 @@ mod gate_realtime_s4;
 // fails it; `realtime pause|resume|step` answer their judgement and look.
 #[path = "gate_realtime_s5.rs"]
 mod gate_realtime_s5;
+// A press that resumes its battle first (since 0.12.195): `tap`, `swipe`, `long-tap` and `key` with
+// `--resume-first` send the Runtime's one realtime press, once, only under a realtime takeover, and
+// answer what became of the press and whether it may be sent again; without the switch nothing
+// changes.
+#[path = "gate_realtime_resume_first.rs"]
+mod gate_realtime_resume_first;
 // A pause lifted by hand (0.12.183): `task lift` sends one `LiftTaskPause` with its word (`checked`
 // when none is given) to a Runtime that serves it; a word of no list and a Runtime that does not
 // serve it are refused before anything is sent.

@@ -4,10 +4,11 @@
 //! read"): one trait, [`Source`], whose every method is a read, and the Runtime's
 //! ([`RuntimeSource`]), which reads through the code of the rows `status`, `runs`, `run show`,
 //! `run evidence`, `events` and `material`. Every read names a request id, or an instance with
-//! the report's window; none reads without one. No method writes, captures, pins or confirms
-//! anything: the trait has no such method. Fix round 1: a read that answers nothing says why
-//! ([`Missed`], vocabulary `report_part_reason`), and a listing or a search that stopped before
-//! its end says so ([`Listed::cut`], [`Errors::stopped`]).
+//! the report's window (Workflow #467 RPT-2: the view `run` names its run, by its request id or
+//! its run id, and never a window); none reads without one. No method writes, captures, pins or
+//! confirms anything: the trait has no such method. Fix round 1: a read that answers nothing says
+//! why ([`Missed`], vocabulary `report_part_reason`), and a listing or a search that stopped
+//! before its end says so ([`Listed::cut`], [`Errors::stopped`]).
 
 use super::READ_STEP;
 use crate::cli_line;
@@ -25,8 +26,8 @@ use actingcommand_contract::{
     TaskGeometryObservation, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
-    ClientCode, ContainedRunState, ListedContainedRun, RunListFilter, RuntimeClient,
-    RuntimeClientError,
+    ClientCode, ContainedRunState, ContainedRunStatus, ListedContainedRun, RunKey, RunListFilter,
+    RuntimeClient, RuntimeClientError,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -214,6 +215,10 @@ pub trait Source {
     /// The instances of the Runtime's status: the one `selector` names (alias, `instance_id` or
     /// ADB port), else every one.
     fn instances(&self, selector: Option<&str>) -> Result<Vec<Instance>, Outcome>;
+    /// Workflow #467 RPT-2: the one run `id` names, a request_id or a run_id as `run show` takes
+    /// it, as its instance's listing holds it, whatever it ended with; `run_unknown` when the
+    /// ledger holds no such run.
+    fn named(&self, id: &str) -> Result<RunRow, Outcome>;
     /// The runs of `instance` first recorded in `window`, newest first, at most `limit`.
     fn runs(
         &self,
@@ -519,7 +524,21 @@ fn semantic(event: &ProjectedEvent) -> Option<&TaskSemanticFact> {
 }
 
 fn row_of(run: &ListedContainedRun, alias: &str) -> RunRow {
-    let status = &run.status;
+    run_row(
+        &run.status,
+        run.first_fact_unix_ms,
+        run.terminal_unix_ms,
+        alias,
+    )
+}
+
+/// The row of the run `status` is of, with its two times, on the instance `alias`.
+fn run_row(
+    status: &ContainedRunStatus,
+    first_unix_ms: u64,
+    ended_unix_ms: Option<u64>,
+    alias: &str,
+) -> RunRow {
     let terminal = status.terminal.as_ref();
     RunRow {
         request_id: status.request_id.as_ref().map(text_of).unwrap_or_default(),
@@ -529,8 +548,8 @@ fn row_of(run: &ListedContainedRun, alias: &str) -> RunRow {
         package: status.package_label.clone(),
         ended_with: terminal.and_then(|terminal| terminal.failure_code.clone()),
         final_page: terminal.and_then(|terminal| terminal.final_page.clone()),
-        first_unix_ms: run.first_fact_unix_ms,
-        ended_unix_ms: run.terminal_unix_ms,
+        first_unix_ms,
+        ended_unix_ms,
     }
 }
 
@@ -575,6 +594,43 @@ impl Source for RuntimeSource<'_> {
                 id: Some(instance.instance_id()),
             })
             .collect())
+    }
+
+    /// Workflow #467 RPT-2: the run by its own id (`named_run_status`, the read a listing makes of
+    /// each of its runs), then one status read for its instance's alias; an instance the status no
+    /// longer lists is named by its instance_id. A read the step's time ended is
+    /// `call_budget_exhausted`.
+    fn named(&self, id: &str) -> Result<RunRow, Outcome> {
+        let key = run_show::by_request_id(id).or_else(|| run_show::by_run_id(id));
+        let given = match key {
+            Some(RunKey::RequestId(request_id)) => Some(request_id),
+            Some(RunKey::RunId(_)) | None => None,
+        };
+        let unknown = || run_evidence::Failure::RunUnknown { request_id: given }.outcome();
+        let spent = || Outcome::new(ActingctlCode::CallBudgetExhausted);
+        let key = key.ok_or_else(unknown)?;
+        let until = self.step().map_err(|_| spent())?;
+        let read = self
+            .client
+            .named_run_status(key, until)
+            .map_err(|error| error.outcome())?
+            .ok_or_else(spent)?;
+        let first_unix_ms = read.first_fact_unix_ms.ok_or_else(unknown)?;
+        let instance_id = read.status.instance_id;
+        let status = self.client.status().map_err(|error| error.outcome())?;
+        let alias = status
+            .instances()
+            .iter()
+            .find(|instance| Some(instance.instance_id()) == instance_id)
+            .map(|instance| instance.instance_alias().to_owned())
+            .or_else(|| instance_id.as_ref().map(text_of))
+            .unwrap_or_default();
+        Ok(run_row(
+            &read.status,
+            first_unix_ms,
+            read.terminal_unix_ms,
+            &alias,
+        ))
     }
 
     /// Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): the run index first,

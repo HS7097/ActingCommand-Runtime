@@ -318,8 +318,9 @@ fn not_run_code(decision: &TaskDecision) -> Option<Code> {
 /// by
 /// (`return_home`, and every member of such a member's device of several), whose rest the time
 /// would keep from ever coming; the application stays open, and the evaluation in which a task can
-/// be dispatched dispatches it. On every other instance (its idle action `none`, or none it can
-/// take) the plan is as before. Idle plan first slice (0.12.181, the coordinator's ruling of
+/// be dispatched dispatches it. Relief's last resort (0.12.195): so does one whose idle action is
+/// `none` and whose emulator relief may stop, which alone reads its plan. On every other instance (its
+/// idle action `none`, or none it can take) the plan is as before. Idle plan first slice (0.12.181, the coordinator's ruling of
 /// 12-20): on those same instances a decision a cooldown defers wakes at the cooldown's end
 /// (`TaskDecision::cooldown_until_unix_ms`), kept as a time named, not at the earlier trigger time
 /// the evaluation's wake carries.

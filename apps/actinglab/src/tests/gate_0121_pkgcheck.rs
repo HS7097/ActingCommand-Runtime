@@ -4,7 +4,8 @@
 // apps key 71): `actinglab package check --package <path>` gives the Runtime's own structural
 // admission verdict, the verdict of `PreparedContainedTask::describe_path` that check-config and
 // the daemon read. For the same package it admits exactly what `describe_path` admits, answering
-// `{status: "admitted", package_id, entry_task_id}` with exit 0, and refuses with top-level
+// `{status: "admitted", package_id, server, entry_task_id}` with exit 0, `server` the server the
+// package's control says it was made on, and refuses with top-level
 // `package_invalid` (exit 2) whose `details.code` is the admission's own code, with the
 // declaration a refused declaration names. A declared OCR model that is not installed locally
 // does not refuse. A directory, a `.zip` and a `.json` container of the same content have the
@@ -30,6 +31,7 @@ const PACKAGE_FILES: [&str; 3] = [
 ];
 /// What the fixture's control declares.
 const PACKAGE_ID: &str = "neutral.edit.source";
+const SERVER: &str = "test";
 const ENTRY_TASK_ID: &str = "task";
 
 /// One admission's verdict: admitted with what the package's control declares, or refused with
@@ -38,6 +40,7 @@ const ENTRY_TASK_ID: &str = "task";
 enum Verdict {
     Admitted {
         package_id: String,
+        server: String,
         entry_task_id: String,
     },
     Refused {
@@ -56,6 +59,7 @@ fn runtime_verdict(package: &Path) -> Verdict {
     ) {
         Ok(descriptor) => Verdict::Admitted {
             package_id: descriptor.package_id().to_owned(),
+            server: descriptor.server().to_owned(),
             entry_task_id: descriptor.entry_task_id().to_owned(),
         },
         Err(error) => Verdict::Refused {
@@ -66,7 +70,7 @@ fn runtime_verdict(package: &Path) -> Verdict {
 }
 
 /// The verdict `actinglab --json package check --package <package>` answers, after checking the
-/// answer's form: exit 0 with exactly `{status: "admitted", package_id, entry_task_id}` and
+/// answer's form: exit 0 with exactly `{status: "admitted", package_id, server, entry_task_id}` and
 /// (Workflow #411 B34) `warnings`, or exit 2 with `package_invalid` and `details.code`.
 fn check_verdict(label: &str, package: &Path) -> Verdict {
     let result = crate::run_cli(
@@ -92,12 +96,19 @@ fn check_verdict(label: &str, package: &Path) -> Verdict {
             // Workflow #411 B34 (slice E4): the answer also lists its warnings.
             assert_eq!(
                 members,
-                BTreeSet::from(["entry_task_id", "package_id", "status", "warnings"]),
+                BTreeSet::from([
+                    "entry_task_id",
+                    "package_id",
+                    "server",
+                    "status",
+                    "warnings"
+                ]),
                 "{label}: {envelope}"
             );
             assert_eq!(data["status"], "admitted", "{label}: {envelope}");
             Verdict::Admitted {
                 package_id: data["package_id"].as_str().unwrap().to_owned(),
+                server: data["server"].as_str().unwrap().to_owned(),
                 entry_task_id: data["entry_task_id"].as_str().unwrap().to_owned(),
             }
         }
@@ -245,6 +256,7 @@ fn package_check_gives_the_runtime_admission_verdict_for_every_package_form() {
                 checked,
                 Verdict::Admitted {
                     package_id: PACKAGE_ID.to_owned(),
+                    server: SERVER.to_owned(),
                     entry_task_id: ENTRY_TASK_ID.to_owned(),
                 },
                 "{label}"

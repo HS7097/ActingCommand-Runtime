@@ -89,6 +89,9 @@ Runtime on a real invocation, so `planned` is not an admission:
  "input_outcome":{"input_stage":"not_submitted","input_receipt":null}}
 ```
 
+With `--resume-first` (since 0.12.195) `tap`, `swipe`, `long-tap` and `key` have no preview: the flag
+is refused `validation_failed` (`argument` `resume_first`, `reason` `conflicting`), nothing sent.
+
 `config set`, exit 0, `config.json` unchanged: the key and value pass the same validation as the
 real command.
 

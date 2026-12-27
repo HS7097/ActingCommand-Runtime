@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::codes::{HostCode, HostLocation};
-use actingcommand_contract::BackendObservationStatus;
 use actingcommand_device::BackendOpenObservation;
 
 impl HostShared {
@@ -84,7 +83,8 @@ impl HostShared {
     /// The records of `observations`; with `self_check`, each recorded open then becomes its
     /// instance's self-check facts as well. Workflow #515 ACIPB-WIRE fix round 1: `landed`, the
     /// code a failed ACIPB touch open's cause landed on, is the code its instance is unavailable
-    /// with.
+    /// with. Every one is an info record, a failed open's too: it carries no outcome, so the ledger
+    /// gives it its event type's category (`record_severity`), and what went wrong is in its report.
     fn append_backend_open_records(
         &self,
         observations: &[BackendOpenObservation],
@@ -109,22 +109,7 @@ impl HostShared {
                 continue;
             }
             let event = self.append_event_under_fact_gate(
-                if observation.report.status == BackendObservationStatus::Failed
-                    || observation.report.capture_check == BackendObservationStatus::Failed
-                    || observation.report.input_check == BackendObservationStatus::Failed
-                {
-                    EventSeverity::Error
-                } else if !observation.report.warnings.is_empty()
-                    || observation
-                        .report
-                        .attempts
-                        .iter()
-                        .any(|attempt| attempt.status == BackendObservationStatus::Failed)
-                {
-                    EventSeverity::Warning
-                } else {
-                    EventSeverity::Info
-                },
+                EventSeverity::Info,
                 source,
                 module,
                 EventActor::Runtime,

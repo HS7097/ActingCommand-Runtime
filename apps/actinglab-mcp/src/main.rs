@@ -127,6 +127,10 @@ mod gate_517_look;
 // details' too, asked for or not; the three realtime rows' tools.
 #[cfg(test)]
 mod gate_realtime_s5;
+// Test-only: since 0.12.195, the four presses take `resume_first` and `run_ms`
+// (`resume_first_m1_the_four_presses_take_resume_first_and_run_ms`).
+#[cfg(test)]
+mod gate_realtime_resume_first;
 // Test-only: Workflow #503 LIST-A3, the offline list check's row is offered as
 // `ac_package_list_check`, served by a `serve` child
 // (`list_a3_the_list_check_is_offered_as_ac_package_list_check`).

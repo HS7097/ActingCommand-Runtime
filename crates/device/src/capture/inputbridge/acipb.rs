@@ -3,10 +3,10 @@
 //! Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends";
 //! `contracts/backend-open-observation.md`, "ACIPB"): an Android handset's touch and frames through
 //! its InputBridge module, the backends an instance selects with `touch_backend: "acipb"` and
-//! `capture_backend: "acipb"`, in the simplest form that works: one single-frame command per
-//! frame and (Workflow #515 ACIPB-KEEP) one writer's session kept by the touch. A kept stream of
-//! frames is a later slice. Whether the backends are used is their handshake's alone: nothing here
-//! reads the phone's model, kernel or properties, and no list of phones is kept.
+//! `capture_backend: "acipb"`: one writer's session kept by the touch (Workflow #515 ACIPB-KEEP) and
+//! one stream of frames kept by the capture (Workflow #515 S2d; one single-frame command per frame
+//! before), two lives that end apart. Whether the backends are used is their handshake's alone:
+//! nothing here reads the phone's model, kernel or properties, and no list of phones is kept.
 //!
 //! - **The touch's open is its handshake** ([`open_acipb_touch`]): the self-check first, which
 //!   holds a phone back only for a quarantine it says in so many words (what it noted goes into
@@ -37,10 +37,12 @@
 //! - **The back key** is the system's `input keyevent KEYCODE_BACK`, as `adb_shell_input` sends
 //!   it; every other key and every text are refused before anything is sent; the reset sends
 //!   nothing (the kept session holds no contact down).
-//! - **A frame** is one single-frame command ([`AcipbCaptureBackend`]): its header and its PNG
-//!   picture read, its geometry the header's width, height and rotation (never `wm size` or
-//!   `dumpsys display`); a picture of another size than its header names is refused with both
-//!   sizes (`capture_frame_invalid`). A snapshot: taken after the call, it meets any lower bound.
+//! - **A frame** is one of the capture's stream ([`acipb_capture_backend`], [`super::stream`]; its
+//!   rules are there): its header and its PNG picture read, its geometry the header's width, height
+//!   and rotation (never `wm size` or `dumpsys display`); a picture of another size than its header
+//!   names is none (three in a row, in two streams, are `capture_frame_invalid` with both sizes). It
+//!   is given only when it is shown to be of after the lower bound the caller names, by the stream's
+//!   own start alone: the touch's answers, which would tell its time closer, are not used for it.
 //!
 //! Every failure carries its cause and the handset's label ([`AcipbFailure`]), never a text the
 //! phone answered or its serial.
@@ -50,26 +52,26 @@ use super::answer::{InputBridgeAnswer, InputBridgeCapabilities};
 use super::check::{InputBridgeCheckNote, InputBridgeCheckProblem, inputbridge_self_check};
 use super::class::{InputBridgeStep, InputBridgeTouchFailure, InputBridgeTouchProblem};
 use super::command::InputBridgeCommand;
-use super::frame::{InputBridgeFrameProblem, read_inputbridge_frame};
+use super::frame::InputBridgeFrameFormat;
 use super::gesture::{
     AskEnd, INPUTBRIDGE_IDLE_MARGIN_MS, InputBridgeFrameSize, InputBridgeGesture, InputBridgePlan,
     InputBridgeStepFailed, inputbridge_asks, inputbridge_check_screen, inputbridge_close,
     inputbridge_open, inputbridge_read_screen, inputbridge_screen, inputbridge_stroke,
 };
 use super::run::{InputBridgeChildProblem, InputBridgeProblem, InputBridgeSession};
+use super::stream::AcipbFrameStream;
 use crate::{
-    AcipbFailure, AcipbFrameSizes, AcipbProblem, Adb, AdbConfig, BackendOpenObservation,
-    CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFrameTransform, CaptureGeometry,
-    CaptureGeometryObservation, CaptureGeometrySource, CaptureGeometryUnknownReason,
-    CaptureRotation, CaptureRotationObservation, CaptureRotationSource, DeviceCloseAuthority,
-    DeviceError, DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome, DeviceResult, Frame,
-    InputBackend, InputFrameShape, PreparedSegmentedSwipePlan,
+    AcipbFailure, AcipbProblem, Adb, AdbConfig, BackendOpenObservation, CaptureBackendName,
+    CaptureExtent, CaptureFrameTransform, CaptureGeometry, CaptureGeometrySource, CaptureRotation,
+    CaptureRotationObservation, CaptureRotationSource, DeviceCloseAuthority, DeviceError,
+    DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome, DeviceResult, InputBackend,
+    InputFrameShape, PreparedSegmentedSwipePlan,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendInputGeometryObservation, BackendObservationStatus, BackendOpenEntry,
     BackendOpenReport, BackendOpenSource, FencedWrite, LifecycleNativeDetail,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The most notes an open's report keeps; the rest are counted (`dropped_warnings`).
 const REPORT_WARNINGS: usize = 8;
@@ -175,7 +177,6 @@ const fn command_word(command: InputBridgeCommand) -> &'static str {
         InputBridgeCommand::TouchStatus => "touch_status",
         InputBridgeCommand::Session => "session",
         InputBridgeCommand::DisplayStatus => "display_status",
-        InputBridgeCommand::OneFrame => "one_frame",
         InputBridgeCommand::Stream { .. } => "stream",
     }
 }
@@ -703,26 +704,20 @@ impl InputBackend for AcipbInputBackend {
     }
 }
 
-/// Workflow #515 ACIPB-WIRE: the capture of the Android handset `source` reaches, one
-/// single-frame command per frame. It holds nothing between two frames; its open's first frame
-/// (the explicit choice's prime) is its handshake.
-pub fn acipb_capture_backend(source: InputBridgeSource) -> AcipbCaptureBackend {
-    let label = source.serial.label().to_owned();
-    AcipbCaptureBackend {
-        source,
-        label,
-        last: None,
-        close_result: None,
-    }
-}
-
-/// Workflow #515 ACIPB-WIRE: an Android handset's frames through ACIPB.
-pub struct AcipbCaptureBackend {
-    source: InputBridgeSource,
-    label: String,
-    /// The geometry of the last frame taken, its header's.
-    last: Option<CaptureGeometry>,
-    close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
+/// Workflow #515 S2d: the capture of the Android handset `source` reaches: one stream of its frames,
+/// PNG and of the screen's own size, started by the first capture ([`AcipbFrameStream`]). Its open's
+/// first frame (the explicit choice's prime) is its handshake.
+///
+/// `source` keeps a clock of its own ([`InputBridgeSource::new`]), not the one its application's
+/// touch tells: whether the touch's answers and the frames' headers are on one clock is not
+/// measured, and were they not, a frame of before an input could pass for one of after it. The
+/// stream's own start does not need it; it tells every frame's time some half a second early, which
+/// is waited longer. Either way a frame of before an input is held back only because the module
+/// stamps a header when the picture is taken, not once it is encoded, which was measured on a phone
+/// ([`super::clock`]). The way to one shared clock ([`InputBridgeSource::with_clock`]) is there for
+/// the day the other is measured too.
+pub fn acipb_capture_backend(source: InputBridgeSource) -> AcipbFrameStream {
+    AcipbFrameStream::new(source, InputBridgeFrameFormat::Png)
 }
 
 /// The geometry of an ACIPB frame of `extent`, its rotation `rotation` (0 to 3) as its header
@@ -752,94 +747,11 @@ pub fn acipb_frame_geometry(
     }
 }
 
-impl AcipbCaptureBackend {
-    /// The error of a frame whose bytes are no frame, `failure` its cause: a frame of no usable
-    /// layout (`capture_frame_invalid`).
-    pub(super) fn frame_error(failure: AcipbFailure) -> DeviceError {
-        acipb_error("frame", failure, None).with_diagnostic(
-            DeviceErrorCategory::FrameLayout,
-            crate::codes::DeviceStage::CaptureFrameLayout.location(),
-        )
-    }
-
-    /// One single-frame command, its header and its picture read into a frame.
-    fn take_frame(&mut self) -> DeviceResult<Frame> {
-        let output = self
-            .source
-            .run_once(InputBridgeCommand::OneFrame)
-            .map_err(|refused| {
-                let problem = match (refused.problem, &refused.unconfirmed) {
-                    (_, Some(_))
-                    | (InputBridgeProblem::Child(InputBridgeChildProblem::NotEnded), _) => {
-                        AcipbProblem::NotEnded
-                    }
-                    (InputBridgeProblem::Child(InputBridgeChildProblem::NotStarted), _) => {
-                        AcipbProblem::AdbNotStarted
-                    }
-                    (InputBridgeProblem::Child(InputBridgeChildProblem::NoAnswerInTime), _) => {
-                        AcipbProblem::NoAnswer
-                    }
-                    _ => AcipbProblem::AnswerUnreadable,
-                };
-                acipb_error(
-                    "frame",
-                    AcipbFailure::of(problem, self.label.as_str()),
-                    refused.unconfirmed,
-                )
-            })?;
-        let read = read_inputbridge_frame(&output.output, self.source.bounds.picture_limit)
-            .map_err(|problem| {
-                let mut failure = AcipbFailure::of(AcipbProblem::FrameUnreadable, &self.label);
-                if let InputBridgeFrameProblem::PictureSizeMismatch { header, picture } = problem {
-                    failure.problem = AcipbProblem::PictureSizeMismatch;
-                    failure.sizes = Some(AcipbFrameSizes {
-                        header_width: header.0,
-                        header_height: header.1,
-                        picture_width: picture.0,
-                        picture_height: picture.1,
-                    });
-                }
-                Self::frame_error(failure)
-            })?;
-        let header = read.header;
-        let unreadable =
-            || Self::frame_error(AcipbFailure::of(AcipbProblem::FrameUnreadable, &self.label));
-        let mut frame = Frame::from_png(read.png.to_vec(), CaptureBackendName::Acipb)
-            .map_err(|_| unreadable())?;
-        let extent = CaptureExtent::new(header.width, header.height).ok_or_else(unreadable)?;
-        let geometry = acipb_frame_geometry(extent, header.rotation, frame.captured_at);
-        frame.geometry = CaptureGeometryObservation::Observed(geometry.clone());
-        self.last = Some(geometry);
-        Ok(frame)
-    }
-}
-
-impl CaptureBackend for AcipbCaptureBackend {
-    fn capture(&mut self) -> DeviceResult<Frame> {
-        self.take_frame()
-    }
-
-    /// The display's geometry is the last frame's header's, read without another command (never
-    /// `wm size` or `dumpsys display`); before any frame it is unknown.
-    fn observe_geometry(&mut self, _deadline: Instant) -> DeviceResult<CaptureGeometryObservation> {
-        Ok(match &self.last {
-            Some(geometry) => CaptureGeometryObservation::Observed(geometry.clone()),
-            None => CaptureGeometryObservation::Unknown(
-                CaptureGeometryUnknownReason::ProducerObservationAbsent,
-            ),
-        })
-    }
-
-    fn close_once(
-        &mut self,
-        _authority: DeviceCloseAuthority,
-    ) -> DeviceResult<DeviceResourceCloseOutcome> {
-        if let Some(result) = &self.close_result {
-            return result.clone();
-        }
-        // It holds nothing between two frames.
-        let result = Ok(DeviceResourceCloseOutcome::confirmed(0));
-        self.close_result = Some(result.clone());
-        result
-    }
+/// The error of a frame whose bytes are no frame, `failure` its cause: a frame of no usable layout
+/// (`capture_frame_invalid`).
+pub(super) fn acipb_frame_error(failure: AcipbFailure) -> DeviceError {
+    acipb_error("frame", failure, None).with_diagnostic(
+        DeviceErrorCategory::FrameLayout,
+        crate::codes::DeviceStage::CaptureFrameLayout.location(),
+    )
 }

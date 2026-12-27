@@ -17,6 +17,13 @@
 //!   young one at its age (a shorter age at the next pass start); a run not ended's when
 //!   statement C names its run. An object answered `remove` at its examination that a Lab use or
 //!   an index row reaches before the round that removes it stays, and is not asked about again.
+//! - Viewed diagnostics: at the pass whose statement C names a read confirmation of a run, the run's
+//!   young object is asked about and removed with its lock; no other object is asked about or
+//!   touched, a confirmed Lab run's neither. One whose run goes on waits for the end of the run.
+//!   One a failed statement D took out of the work is asked about again at the next pass start,
+//!   though C names a confirmation once. While no pass of the process has completed, C has no head,
+//!   and every object kept young is asked about again. Without the key a confirmation removes
+//!   nothing.
 //! - Frames first: a round's 16 objects go to its frames, and only the room they leave to queued
 //!   objects; the frames' counts are as without the key, and the pass completes with objects left,
 //!   which go between passes.
@@ -96,6 +103,7 @@ fn object_at(root: &Root, fake: &mut Fake, at: u64, run: Option<RunId>, folder: 
             ended: true,
             lab: false,
             referenced: false,
+            confirmed: false,
         },
     );
     Object {
@@ -1261,4 +1269,257 @@ fn diag_evict_maintain_keeps_the_pass_query_while_objects_wait_and_drops_it_afte
     ledger
         .check_writer_health()
         .expect("the writer stays healthy");
+}
+
+/// An ended run's diagnostic an hour old at `NOW`, with its run.
+fn young_object(root: &Root, fake: &mut Fake) -> (Object, RunId) {
+    let run = *root.ids.mint_run_id().expect("run").transport();
+    (
+        object_at(root, fake, NOW - 3_600_000, Some(run), false),
+        run,
+    )
+}
+
+/// The object as statement D reads it, for a test to change.
+fn known<'a>(fake: &'a mut Fake, object: &Object) -> &'a mut FakeDiagnostic {
+    fake.diagnostics
+        .get_mut(&object.id)
+        .expect("an object statement D knows")
+}
+
+/// A read confirmation of `run`, recorded after its `object` was whole: statement D reads it, and
+/// the next statement C names it.
+fn confirm(fake: &mut Fake, object: &Object, run: RunId) {
+    known(fake, object).confirmed = true;
+    fake.changes.confirmed_runs.insert(run);
+}
+
+/// A pass over no frame at `now` and, between passes, its diagnostic work to the end; no warning.
+/// The objects statement D was asked about, in id order, each time it was asked; the pass's line.
+fn whole_pass(
+    retention: &mut FrameRetention,
+    root: &Root,
+    fake: &mut Fake,
+    now: u64,
+    settings: CleanerSettings,
+) -> (Vec<ArtifactId>, Option<SweepReport>) {
+    fake.asked_diagnostics.clear();
+    let mut warnings = Vec::new();
+    let report = pass(
+        retention,
+        root,
+        fake,
+        BTreeSet::new(),
+        now,
+        settings,
+        &mut warnings,
+    );
+    between(retention, root, fake, now, settings, &mut warnings);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut objects = asked(fake);
+    objects.sort();
+    (objects, report)
+}
+
+/// `objects` in id order, each twice: asked about at the examination and at the re-check of the
+/// round that removes them.
+fn asked_twice(objects: &[&Object]) -> Vec<ArtifactId> {
+    let mut ids = objects
+        .iter()
+        .flat_map(|object| [object.id, object.id])
+        .collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn viewed_diag_a_confirmed_runs_object_goes_at_the_next_pass_and_no_other_is_touched() {
+    let root = Root::new();
+    let mut fake = root.answers();
+    let (viewed, viewed_run) = young_object(&root, &mut fake);
+    let (unviewed, _) = young_object(&root, &mut fake);
+    let (lab_viewed, lab_viewed_run) = young_object(&root, &mut fake);
+    let (lab_unviewed, _) = young_object(&root, &mut fake);
+    let (referenced, referenced_run) = young_object(&root, &mut fake);
+    known(&mut fake, &lab_viewed).lab = true;
+    known(&mut fake, &lab_unviewed).lab = true;
+    known(&mut fake, &referenced).referenced = true;
+    let settings = with_days(2);
+    let mut retention = cleaner();
+    let all = [&viewed, &unviewed, &lab_viewed, &lab_unviewed, &referenced];
+    let (first, _) = whole_pass(&mut retention, &root, &mut fake, NOW, settings);
+    assert_eq!(first.len(), all.len(), "each is examined once");
+    for object in all {
+        assert_kept(object, "nobody confirmed its run");
+    }
+
+    // The runs of three are confirmed: the next pass asks about the one that waits for it, and it
+    // goes with its lock. A Lab run's and the one an index row names stay, and are not asked about.
+    confirm(&mut fake, &viewed, viewed_run);
+    confirm(&mut fake, &lab_viewed, lab_viewed_run);
+    confirm(&mut fake, &referenced, referenced_run);
+    let second = NOW + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, second, settings);
+    assert_eq!(looked, asked_twice(&[&viewed]));
+    assert_removed(&viewed, "its run was confirmed");
+    for (object, what) in [
+        (&unviewed, "younger than the age, its run not confirmed"),
+        (&lab_viewed, "a Lab run's, confirmed"),
+        (&lab_unviewed, "a Lab run's, not confirmed"),
+        (&referenced, "an index row names it"),
+    ] {
+        assert_kept(object, what);
+    }
+
+    // Nothing more is recorded: nothing is asked about, and the line counts the one.
+    fake.changes = FrameChanges::default();
+    let third = second + SWEEP_INTERVAL_MS;
+    let (looked, report) = whole_pass(&mut retention, &root, &mut fake, third, settings);
+    assert!(looked.is_empty(), "nothing has changed");
+    let report = report.expect("a pass after a removal prints its line");
+    assert_eq!(
+        (report.diagnostic_examined, report.diagnostic_removed),
+        (1, 1)
+    );
+
+    // At its age the young one goes as before; the Lab runs' have none.
+    let aged = NOW + 2 * DAY_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, aged, settings);
+    assert_eq!(looked, asked_twice(&[&unviewed]));
+    assert_removed(&unviewed, "at its age");
+    assert_kept(&lab_viewed, "a Lab run's, confirmed");
+    assert_kept(&lab_unviewed, "a Lab run's, not confirmed");
+    assert_kept(&referenced, "an index row names it");
+}
+
+#[test]
+fn viewed_diag_a_confirmed_run_that_goes_on_keeps_its_object_until_it_ends() {
+    let root = Root::new();
+    let mut fake = root.answers();
+    let (object, run) = young_object(&root, &mut fake);
+    known(&mut fake, &object).ended = false;
+    let settings = with_days(2);
+    let mut retention = cleaner();
+    whole_pass(&mut retention, &root, &mut fake, NOW, settings);
+    confirm(&mut fake, &object, run);
+    let second = NOW + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, second, settings);
+    assert_eq!(looked, vec![object.id], "asked about once: its run goes on");
+    assert_kept(&object, "its run goes on");
+    fake.changes = FrameChanges::default();
+    let third = second + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, third, settings);
+    assert!(looked.is_empty(), "it waits for the end of its run");
+    assert_kept(&object, "its run goes on");
+
+    known(&mut fake, &object).ended = true;
+    fake.changes.runs.insert(run);
+    let fourth = third + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, fourth, settings);
+    assert_eq!(looked, asked_twice(&[&object]));
+    assert_removed(&object, "its run ended, long before its age");
+}
+
+#[test]
+fn viewed_diag_a_confirmation_is_not_lost_to_a_failed_statement_or_an_uncompleted_pass() {
+    // Statement D fails for the object statement C just named: C names it no more, and the next
+    // pass start asks about it all the same.
+    let root = Root::new();
+    let mut fake = root.answers();
+    let (object, run) = young_object(&root, &mut fake);
+    let settings = with_days(2);
+    let mut retention = cleaner();
+    whole_pass(&mut retention, &root, &mut fake, NOW, settings);
+    confirm(&mut fake, &object, run);
+    let second = NOW + SWEEP_INTERVAL_MS;
+    pass(
+        &mut retention,
+        &root,
+        &mut fake,
+        BTreeSet::new(),
+        second,
+        settings,
+        &mut Vec::new(),
+    );
+    fake.diagnostic_failures.push_back(DiagnosticFailure::Error);
+    quiet_round(&mut retention, &root, &mut fake, second, settings)
+        .expect_err("a failed statement is the round's error");
+    assert_kept(&object, "after the failed statement");
+    fake.changes = FrameChanges::default();
+    let third = second + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, third, settings);
+    assert_eq!(looked, asked_twice(&[&object]));
+    assert_removed(&object, "asked about again at the next pass start");
+
+    // The process's first pass ends without completing, and its objects are examined all the same;
+    // the confirmation comes then. The next pass has no head for statement C and asks about both
+    // young objects.
+    let mut root = Root::new();
+    root.frame(FrameRetentionClass::Default, None, None, true);
+    let mut fake = root.answers();
+    let (viewed, viewed_run) = young_object(&root, &mut fake);
+    let (unviewed, _) = young_object(&root, &mut fake);
+    let mut retention = cleaner();
+    start(&mut retention, &root, &mut fake, root.live(), NOW, settings);
+    fake.incomplete = true;
+    let ended = retention
+        .round(
+            &mut fake,
+            &root.path,
+            clock(NOW, 0),
+            settings,
+            &|| false,
+            &mut |warning| panic!("no warning: {warning:?}"),
+        )
+        .expect("the round");
+    assert_eq!(ended, Some(PassEnd::Skipped), "the pass does not complete");
+    fake.incomplete = false;
+    between(
+        &mut retention,
+        &root,
+        &mut fake,
+        NOW,
+        settings,
+        &mut Vec::new(),
+    );
+    assert_kept(&viewed, "nobody confirmed its run yet");
+    confirm(&mut fake, &viewed, viewed_run);
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, second, settings);
+    assert!(fake.asked_changes.is_empty(), "no pass had completed");
+    let mut expected = asked_twice(&[&viewed]);
+    expected.push(unviewed.id);
+    expected.sort();
+    assert_eq!(looked, expected);
+    assert_removed(&viewed, "its run was confirmed");
+    assert_kept(&unviewed, "younger than the age, its run not confirmed");
+}
+
+#[test]
+fn viewed_diag_without_the_key_a_confirmed_runs_object_stays() {
+    let root = Root::new();
+    let mut fake = root.answers();
+    let (viewed, viewed_run) = young_object(&root, &mut fake);
+    let (lab, lab_run) = young_object(&root, &mut fake);
+    known(&mut fake, &lab).lab = true;
+    let mut retention = cleaner();
+    whole_pass(&mut retention, &root, &mut fake, NOW, SETTINGS);
+    confirm(&mut fake, &viewed, viewed_run);
+    confirm(&mut fake, &lab, lab_run);
+    let second = NOW + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, second, SETTINGS);
+    assert!(looked.is_empty(), "statement D never runs");
+    assert_kept(&viewed, "without the key");
+    assert_kept(&lab, "without the key");
+
+    // The key set later finds the confirmed one at the first pass start that takes it, whatever its
+    // days; the Lab run's, confirmed as long ago, is asked about once and stays.
+    fake.changes = FrameChanges::default();
+    let third = second + SWEEP_INTERVAL_MS;
+    let (looked, _) = whole_pass(&mut retention, &root, &mut fake, third, with_days(3_650));
+    let mut expected = asked_twice(&[&viewed]);
+    expected.push(lab.id);
+    expected.sort();
+    assert_eq!(looked, expected);
+    assert_removed(&viewed, "its run was confirmed");
+    assert_kept(&lab, "a Lab run's, confirmed before the key was set");
 }

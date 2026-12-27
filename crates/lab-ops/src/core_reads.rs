@@ -216,12 +216,14 @@ pub static READ_HERE: [Reads; 45] = [
         "live-view probe",
         &["instance", "seconds", "max_fps", "edge"],
     ),
-    // Workflow #467 RPT-1: the problem report of the errors view.
+    // Workflow #467 RPT-1: the problem report of the errors view; RPT-2: or of one run, by its
+    // id.
     reads(
         "report export",
         &[
             "instance",
             "view",
+            "id",
             "out",
             "since",
             "until_unix_ms",

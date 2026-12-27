@@ -9948,6 +9948,26 @@
       "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, or the root did not support frame queries.",
       "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root; verify the intended root before resubmission."
     },
+    "maintenance_check_interrupted": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "ledger-maintenance verify --structure was stopped before it reached the end of the database file. It says nothing about the file: neither that it is sound nor that it is damaged. Damage SQLite had listed before the interrupt is state_database_corrupt instead, but what its walk of the pages finds it lists only at the end of that walk.",
+      "common_causes": "Ctrl+C or Ctrl+Break in the console the check ran in.",
+      "handling": "Nothing was changed and the state root is given back. Run the check again when it can run to its end: it starts from the beginning, and its lines on stderr say how far it is."
+    },
     "maintenance_evidence_capacity_exceeded": {
       "category": "error",
       "ladder_class": "none",
@@ -23978,7 +23998,7 @@
       "status": "active",
       "since": "0.12.105",
       "description": "The host stopped an emulator to relieve low commit headroom. This does not confirm how much memory was recovered.",
-      "common_causes": "A sustained shortage selected an eligible idle or entry-blocked instance, and available commit was still below the relief threshold when the host rechecked on the control claim.",
+      "common_causes": "A sustained shortage selected an eligible idle or entry-blocked instance, or, with none of those free for a further confirm time, one whose idle action keeps its emulator on (relief_cause always_on), and available commit was still below the relief threshold when the host rechecked on the control claim.",
       "handling": "Check alias and relief_cause. Verify current commit and the scheduled wake before requesting any start; do not repeat the stop."
     },
     "emulator_relief_unavailable": {
@@ -24978,6 +24998,7 @@
         "idle_wake_cause": "required",
         "at_unix_ms": "required",
         "next_eligible_unix_ms": "optional",
+        "relief_cause": "optional",
         "task_id": "optional",
         "operation": "optional",
         "runtime_code": "optional",
@@ -24988,9 +25009,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.77",
-      "description": "The idle planner withheld another close or stop after a wake that had not led to a qualifying task admission.",
-      "common_causes": "The application or emulator started for an idle wake, but no later scheduled task admission answered it.",
-      "handling": "Review idle_wake_cause, at_unix_ms and any next_eligible_unix_ms. Check why no task was admitted. With unchanged settings the timer clears only after the hold end, not at equality; let the planner reassess before further control."
+      "description": "The idle planner withheld another close or stop after a wake that had not led to a qualifying task admission. With relief_cause it is memory relief that was kept from stopping the emulator.",
+      "common_causes": "The application or emulator started for an idle wake, but no later scheduled task admission answered it. With relief_cause, commit was also short enough for relief to have chosen the instance.",
+      "handling": "Review idle_wake_cause, at_unix_ms and any next_eligible_unix_ms. Check why no task was admitted. With unchanged settings the timer clears only after the hold end, not at equality; let the planner reassess before further control. With relief_cause, also check the host's commit: relief may stop the emulator after that end."
     },
     "instance_idle_held_after_failed_stop": {
       "category": "warning",

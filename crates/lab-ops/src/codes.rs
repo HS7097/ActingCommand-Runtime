@@ -293,6 +293,11 @@ actingcommand_contract::outcome_codes! {
         LabRealtimeStatusUnread => "lab_realtime_status_unread": warning / none,
         LabRealtimeTakeoverMissing => "lab_realtime_takeover_missing": error / none,
         // ---- end of Realtime S5
+        // ---- A press that resumes its battle first (since 0.12.195; actinglab's `realtime` module;
+        // the coordinator's rulings of 12-27 on it): it was not sent, the screen no running battle
+        // when its turn came (`realtime_screen` what it was).
+        LabRealtimePressNotSent => "lab_realtime_press_not_sent": error / none,
+        // ---- end of the press
         // ---- Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): a run reader's
         // question read the old way because the Runtime's run index does not answer it, and a
         // later page of a question the index answered that it no longer covers.
@@ -1110,3 +1115,23 @@ actingcommand_contract::outcome_vocabulary! {
 }
 
 // ---- The console's live view, the Lab's probe (end) ----
+
+// ---- A press that resumes its battle first (since 0.12.195; begin): the screen its code names. ----
+
+actingcommand_contract::outcome_vocabulary! {
+    /// What the screen was, by the Runtime's judgements, when a press that was to resume its battle
+    /// first was not sent (vocabulary `realtime_screen`, the value of
+    /// `lab_realtime_press_not_sent`; the coordinator's rulings of 12-27 on it): the caller sends the
+    /// press another way for each.
+    pub enum RealtimeScreen: "realtime_screen" {
+        /// A page of the declaration's package that is no battle's: from the start, or after the
+        /// resume was pressed and still there when the judging ended. The press is sent without
+        /// `resume_first`.
+        OutOfBattle => "out_of_battle",
+        /// The resume was pressed, another page came, and the battle that showed after it was
+        /// paused again. The press is sent with `resume_first`.
+        PausedAgain => "paused_again",
+    }
+}
+
+// ---- A press that resumes its battle first (end) ----

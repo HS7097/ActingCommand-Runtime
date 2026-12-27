@@ -121,8 +121,8 @@ type StoredRef = (u64, String, String, String, Option<String>);
 /// - `input.intent`: its provenance's before-frame (`before_frame`);
 /// - `capture.dedup_window`: the frame it preserves (`preserved_frame`);
 /// - `client.action` with the control `evidence_read_frame` or `evidence_read_run` from an agent
-///   through an adapter, the command line or a person through the UI: the artifact or the run its
-///   path-safe value names (`read_confirmed`).
+///   through an adapter, the command line, the Lab or a person through the UI: the artifact or the
+///   run its path-safe value names (`read_confirmed`).
 ///
 /// Two pointers of one record to the same target give one row (the run of a reading is the
 /// lowest named).
@@ -230,13 +230,16 @@ pub(crate) fn frame_refs<E: LedgerEventRead>(event: &E) -> GlobalLedgerResult<Ve
     Ok(refs)
 }
 
-/// The origins whose confirmation counts (`final-query.md` §4): an agent through MCP, the command
-/// line, a person through the UI.
+/// The origins whose confirmation counts (`final-query.md` §4): an agent through an adapter,
+/// (Cli, Cli), which the Lab's MCP server sends, (Lab, Lab), which `actinglab`'s command line sends,
+/// and a person through the UI. The host takes a confirmation from these same origins
+/// (`check_evidence_read`).
 fn confirmer(origin: &EventOrigin) -> bool {
     matches!(
         (origin.actor(), origin.source()),
         (EventActor::Agent, EventSource::Adapter)
             | (EventActor::Cli, EventSource::Cli)
+            | (EventActor::Lab, EventSource::Lab)
             | (EventActor::User, EventSource::Ui)
     )
 }

@@ -2970,6 +2970,7 @@ fn shutdown_waits_for_a_full_ingress_queue_to_drain() {
         reply_timeout: GlobalLedger::REPLY_TIMEOUT,
         // Incident 12-27: no read of it waives the reply limit.
         reply_limit_waivers: Arc::default(),
+        waived_threads: super::WaivedThreads::default(),
         probe: None,
         queue,
         spill: None,

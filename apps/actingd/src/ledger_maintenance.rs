@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use actingcommand_runtime_host::{LedgerMaintenanceOperation, LedgerMaintenanceRequest};
+use actingcommand_host_metrics::console_interrupt;
+use actingcommand_runtime_host::{
+    LedgerMaintenanceOperation, LedgerMaintenanceRequest, LedgerStructureProgress,
+    RuntimeHostConfig,
+};
 
 /// Workflow #378 A6a (model section 7.4): the ledger-maintenance report, the receipt's members
 /// with `outcome`; a failure is its outcome with `activated: false` (v1's `status: "failed"`
 /// and `error`).
 pub(super) const SCHEMA_VERSION: &str = "actingcommand.ledger-maintenance.v2";
+
+/// `verify --structure` says how far it is at least this long after it last did.
+const STRUCTURE_LINE_INTERVAL_MS: u64 = 30_000;
 
 pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, ActingdError> {
     if arguments.len() < 4 || arguments.len() > 10 {
@@ -34,6 +41,9 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     // #422 LN-VERIFY: `--full`, a flag without a value, at most once: `verify` of a formal root is
     // the complete read; the host refuses it for an operation other than `verify`.
     let mut full = false;
+    // `--structure`, a flag without a value, at most once: `verify` is the whole-file structure
+    // check alone, without a time limit; the host refuses it with another operation or flag.
+    let mut structure = false;
     let mut options = arguments[2..].iter();
     while let Some(option) = options.next() {
         let slot = match option.to_str() {
@@ -43,6 +53,10 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             }
             Some("--full") if !full => {
                 full = true;
+                continue;
+            }
+            Some("--structure") if !structure => {
+                structure = true;
                 continue;
             }
             Some("--config") => &mut config,
@@ -76,11 +90,13 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     let file = config::load_for(&config, purpose).map_err(ActingdError::config)?;
     // #422 LN-VERIFY: the bounded `verify` reads how many records the start authenticates; every
     // other pass reads no key through the configuration mechanism, as before.
-    let bounded_manifest =
-        (matches!(operation, LedgerMaintenanceOperation::Verify) && !full && !frame_query)
-            .then(|| file.maintenance_manifest())
-            .transpose()
-            .map_err(ActingdError::config)?;
+    let bounded_manifest = (matches!(operation, LedgerMaintenanceOperation::Verify)
+        && !full
+        && !frame_query
+        && !structure)
+        .then(|| file.maintenance_manifest())
+        .transpose()
+        .map_err(ActingdError::config)?;
     let mut config = file.maintenance_config().map_err(ActingdError::config)?;
     if let Some(manifest) = bounded_manifest {
         config = config.with_config_manifest(manifest);
@@ -97,6 +113,9 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         frame_query,
         full,
     };
+    if structure {
+        return verify_structure(config, &request);
+    }
     let receipt = RuntimeHost::maintain_ledger(config, request).map_err(|error| {
         ActingdError::maintenance(error).with_report("activated", serde_json::Value::Bool(false))
     })?;
@@ -122,16 +141,80 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             checked.accounted
         ));
     }
-    let data = match serde_json::to_value(&receipt) {
-        Ok(serde_json::Value::Object(data)) => data,
-        _ => {
-            return Err(ActingdError::process(
-                ActingdCode::MaintenanceReceiptEncodeFailed,
-            ));
+    completed(&receipt)
+}
+
+/// The report of a completed pass: the members of its receipt.
+fn completed(receipt: &impl serde::Serialize) -> Result<Reported, ActingdError> {
+    match serde_json::to_value(receipt) {
+        Ok(serde_json::Value::Object(data)) => Ok(Reported {
+            outcome: Outcome::new(ActingdCode::LedgerMaintenanceCompleted),
+            data,
+        }),
+        _ => Err(ActingdError::process(
+            ActingdCode::MaintenanceReceiptEncodeFailed,
+        )),
+    }
+}
+
+/// `verify --structure` (`contracts/ledger-maintenance.md`, "The structure of the whole file"): the
+/// check says on stderr how far it is, and the first Ctrl+C stops it, so that it still answers that
+/// it was interrupted and gives the state root back. The report of a file with damage lists it.
+fn verify_structure(
+    config: RuntimeHostConfig,
+    request: &LedgerMaintenanceRequest,
+) -> Result<Reported, ActingdError> {
+    if let Err(refused) = console_interrupt::catch() {
+        write_stderr(&format!(
+            "{}; Ctrl+C ends this check without an answer\n",
+            developer_line(&refused, None).trim_end()
+        ));
+    }
+    let started = Instant::now();
+    let mut lines = StructureLines::default();
+    let look = move |progress: LedgerStructureProgress| {
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(line) = lines.due(elapsed_ms, progress) {
+            write_stderr(&line);
         }
+        console_interrupt::requested()
     };
-    Ok(Reported {
-        outcome: Outcome::new(ActingdCode::LedgerMaintenanceCompleted),
-        data,
-    })
+    match RuntimeHost::verify_ledger_structure(config, request, look) {
+        Ok(receipt) => completed(&receipt),
+        Err(error) => {
+            let damage = error.structure_damage().cloned();
+            let refused = ActingdError::maintenance(error)
+                .with_report("activated", serde_json::Value::Bool(false));
+            Err(match damage {
+                Some(damage) => refused
+                    .with_report("findings", damage.findings.into())
+                    .with_report("findings_complete", damage.complete.into()),
+                None => refused,
+            })
+        }
+    }
+}
+
+/// When `verify --structure` says how far it is, and the line: the first at once, each other one
+/// at least [`STRUCTURE_LINE_INTERVAL_MS`] after the one before.
+#[derive(Default)]
+pub(super) struct StructureLines {
+    next_ms: u64,
+}
+
+impl StructureLines {
+    pub(super) fn due(
+        &mut self,
+        elapsed_ms: u64,
+        progress: LedgerStructureProgress,
+    ) -> Option<String> {
+        if elapsed_ms < self.next_ms {
+            return None;
+        }
+        self.next_ms = elapsed_ms.saturating_add(STRUCTURE_LINE_INTERVAL_MS);
+        Some(format!(
+            "INFO actingd: ledger-maintenance verify --structure is running, no answer yet: elapsed_ms={elapsed_ms} steps={} file_pages={}\n",
+            progress.steps, progress.file_pages
+        ))
+    }
 }

@@ -25,7 +25,9 @@
 //! whose business part is wrong adds its errors as warnings (`standard_pack_root_invalid`) and
 //! changes no row; a display defect is the warning `standard_pack_catalog_display_invalid` and
 //! that package shows with its id; a root that still holds `ui.json` gets the warning
-//! `standard_pack_ui_retired`, and nothing reads that file.
+//! `standard_pack_ui_retired`, and nothing reads that file. A composed row and a startup row whose
+//! control file is read also say the server the package was made on (`server`,
+//! `contracts/package-reference.md`, "Self-contained source layout"): shown, compared with nothing.
 
 use crate::budget::{self, Budget, Fitted};
 use crate::cli_line;
@@ -148,6 +150,9 @@ struct PackRow {
     role: Role,
     #[serde(skip_serializing_if = "Option::is_none")]
     package_id: Option<String>,
+    /// The server a startup package directory's control file says it was made on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
     path: String,
     readable: bool,
 }
@@ -179,14 +184,18 @@ struct StandardPackGameRow {
 }
 
 /// A binding of the installation. `readable` is present exactly when `path` is. R-11: a composed
-/// row (composer mode) also carries `task_ids` and, when they are known, `irreversible`, `ui` and
-/// `display` (Workflow #477 PC-1: from `pack-catalog.json`) and (PC-1) `catalog`; a configured
-/// binding (catalog mode) carries none of them.
+/// row (composer mode) also carries `server`, `task_ids` and, when they are known, `irreversible`,
+/// `ui` and `display` (Workflow #477 PC-1: from `pack-catalog.json`) and (PC-1) `catalog`; a
+/// configured binding (catalog mode) carries none of them.
 #[derive(Serialize)]
 struct InstallationRow {
     role: Role,
     #[serde(skip_serializing_if = "Option::is_none")]
     package_id: Option<String>,
+    /// The server the package was made on, as its game's `bundle.json` holds it from the package's
+    /// control file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -410,10 +419,14 @@ struct ScheduledExecution {
     package_path: Option<PathBuf>,
 }
 
-/// A package's control file, for its `package_id`.
+/// A package's control file, for its `package_id` and the server it was made on.
 #[derive(Deserialize)]
 struct ControlFile {
     package_id: String,
+    /// Any value: one that is no text is not shown, and its package is listed all the same (its
+    /// admission refuses it, not this listing).
+    #[serde(default)]
+    server: Option<Value>,
 }
 
 /// R-11: a package's control file, for its `provides` (contracts/remedies.md §2.2); every other
@@ -684,18 +697,22 @@ impl Rows {
             && let Some(startup) = &instance.startup_package
         {
             let path = self.resolve(&startup.package);
-            let package_id = startup_package_id(&path);
+            let control = startup_control(&path);
             let readable = match path_kind(&path) {
-                PathKind::Directory => package_id.is_some(),
+                PathKind::Directory => control.is_some(),
                 PathKind::File => true,
                 PathKind::Unreadable => false,
             };
             if !readable {
                 self.unreadable(&path, Some(&instance.alias));
             }
+            let (package_id, server) = control.map_or((None, None), |control| {
+                (Some(control.package_id), control.server)
+            });
             packs.push(PackRow {
                 role: Role::Startup,
                 package_id,
+                server: server.as_ref().and_then(Value::as_str).map(str::to_owned),
                 path: path.display().to_string(),
                 readable,
             });
@@ -711,6 +728,7 @@ impl Rows {
             packs.push(PackRow {
                 role: Role::ResourcePackage,
                 package_id: None,
+                server: None,
                 path: path.display().to_string(),
                 readable,
             });
@@ -758,6 +776,7 @@ impl Rows {
                     .strip_prefix(PROCEDURE_PACKAGE_PREFIX)
                     .filter(|package_id| !package_id.is_empty())
                     .map(str::to_owned),
+                server: None,
                 readable: bound.as_ref().map(|(_, readable)| *readable),
                 path: bound.map(|(path, _)| path),
                 procedure_ref: Some(binding.procedure_ref.clone()),
@@ -949,6 +968,10 @@ impl Rows {
                 InstallationRow {
                     role: Role::Procedure,
                     package_id: Some(procedure.package_id.clone()),
+                    server: read
+                        .get(&procedure.game_id)
+                        .and_then(|files| files.root.registry.get(&procedure.package_id))
+                        .map(|entry| entry.server.clone()),
                     path: Some(path.display().to_string()),
                     readable: Some(readable),
                     procedure_ref: Some(procedure.procedure_ref.clone()),
@@ -1423,9 +1446,9 @@ fn path_kind(path: &Path) -> PathKind {
     }
 }
 
-/// The `package_id` a package folder's control file names: one file read, no hash (M-PKG
+/// The control file of a package folder that names its `package_id`: one file read, no hash (M-PKG
 /// §4.3). A package file (a container) is not opened, so it has none here.
-fn startup_package_id(path: &Path) -> Option<String> {
+fn startup_control(path: &Path) -> Option<ControlFile> {
     let file = fs::File::open(path.join(CONTROL_FILE)).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_CONTROL_BYTES + 1)
@@ -1436,8 +1459,7 @@ fn startup_package_id(path: &Path) -> Option<String> {
     }
     serde_json::from_slice::<ControlFile>(&bytes)
         .ok()
-        .map(|control| control.package_id)
-        .filter(|package_id| !package_id.is_empty())
+        .filter(|control| !control.package_id.is_empty())
 }
 
 /// Runs `packs` when the first argument names it; `None` leaves every other command to the
@@ -1777,11 +1799,13 @@ mod tests {
                 .to_string()
         };
         // R-11 (register §1.240) adds `task_ids` to each composed row; neither package has a
-        // readable control.json, so neither row has `irreversible`.
+        // readable control.json, so neither row has `irreversible`. Its server is its game
+        // root's word.
         let row = |package: &str, readable: bool, task: &str| {
             serde_json::json!({
                 "role": "procedure",
                 "package_id": package,
+                "server": SERVER,
                 "path": place(GAME, package),
                 "readable": readable,
                 "procedure_ref": format!("package.{package}"),
@@ -1935,6 +1959,83 @@ mod tests {
         );
     }
 
+    /// The server a package was made on, in the rows of the instances: a startup package's
+    /// directory shows the `server` of its control file, whatever server its instance is bound to
+    /// (nothing is compared, and no warning says so); a control file without one, or with one that
+    /// is no text, leaves the row without it and as readable as before; a package file is not
+    /// opened, so it shows neither its id nor its server.
+    #[test]
+    fn server_show_a_startup_row_names_the_server_its_package_was_made_on() {
+        use crate::standard_pack_schedule_fixture::write_json;
+        let root = TempDir::new().expect("tempdir");
+        for (directory, control) in [
+            (
+                "made-elsewhere",
+                serde_json::json!({"package_id": FIRST, "server": "fixture-server-b"}),
+            ),
+            ("unsaid", serde_json::json!({"package_id": FIRST})),
+            (
+                "no-text",
+                serde_json::json!({"package_id": FIRST, "server": 7}),
+            ),
+        ] {
+            write_json(&root.path().join(directory).join(CONTROL_FILE), &control);
+        }
+        fs::write(root.path().join("container.zip"), b"not opened").expect("a package file");
+        let packages = ["made-elsewhere", "unsaid", "no-text", "container.zip"];
+        let config = root.path().join(ROOT_CONFIG_FILE);
+        let document = serde_json::json!({
+            "instances": packages
+                .iter()
+                .map(|package| serde_json::json!({
+                    "alias": package,
+                    "instance_id": format!("neutral-{package}"),
+                    "startup_package": {"package": package}
+                }))
+                .collect::<Vec<_>>(),
+            "policy": {"facts": {"instances": packages
+                .iter()
+                .map(|package| serde_json::json!({
+                    "instance_id": package, "game_id": GAME, "server_id": SERVER
+                }))
+                .collect::<Vec<_>>()}}
+        });
+        fs::write(&config, document.to_string()).expect("write configuration");
+
+        let answer = r11_answer(&config);
+
+        assert!(answer.warnings().is_empty(), "{:?}", answer.warnings());
+        let answered = serde_json::to_value(answer.packs()).expect("encode the answer");
+        let shown = answered["instances"]
+            .as_array()
+            .expect("the instances' rows")
+            .iter()
+            .map(|instance| {
+                let row = &instance["packs"][0];
+                (
+                    row["readable"].clone(),
+                    row.get("package_id").cloned(),
+                    row.get("server").cloned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let id = Some(Value::from(FIRST));
+        assert_eq!(
+            shown,
+            [
+                (
+                    Value::Bool(true),
+                    id.clone(),
+                    Some(Value::from("fixture-server-b"))
+                ),
+                (Value::Bool(true), id.clone(), None),
+                (Value::Bool(true), id, None),
+                (Value::Bool(true), None, None),
+            ],
+            "{answered}"
+        );
+    }
+
     // Workflow #429 R-11 (register §1.240; work order `rd-1031/brief-r11.md`, tests 3 to 5):
     // neutral packages whose `control.json` declares `provides` or not.
     const IRREVERSIBLE: &str = "fixture.irreversible";
@@ -2079,6 +2180,7 @@ mod tests {
             serde_json::json!({
                 "role": "procedure",
                 "package_id": package,
+                "server": SERVER,
                 "path": base.join("packages").join(GAME).join(package).display().to_string(),
                 "readable": true,
                 "procedure_ref": format!("package.{package}"),
