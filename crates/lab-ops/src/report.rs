@@ -14,6 +14,10 @@
 //! ledger's `errors` view of each instance in the window (at most [`ERRORS_PER_INSTANCE`]),
 //! read after the runs (fix round 1, item 7).
 //!
+//! The view `run` (Workflow #467 RPT-2): the one run its id names, a success too, in the parts a
+//! run has in the view `errors` and nothing beside them. It has no window: no listing and no
+//! errors view is read, and every read names the run ([`Source::named`] first).
+//!
 //! Read only, and nothing leaves the machine: the row refuses an output inside the
 //! installation root or the state root before it reads anything ([`refuse_output`]), reads
 //! only through [`Source`] (every read names a request id, or an instance with the window),
@@ -62,9 +66,10 @@ use std::time::Duration;
 pub const ROW: &str = "report export";
 /// The archive's schema.
 pub const SCHEMA: &str = "actingcommand.problem-report.v1";
-/// The one view this slice builds (the parameter `view`; `package` and `run` are reserved for
-/// a later slice).
+/// The views built (the parameter `view`; `package` is reserved for a later slice): the newest
+/// failed and unfinished runs of a window, and (Workflow #467 RPT-2) one run by its id.
 pub const VIEW_ERRORS: &str = "errors";
+pub const VIEW_RUN: &str = "run";
 /// The window when no `since` is given, and the longest one.
 pub const DEFAULT_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 pub const MAX_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -129,7 +134,7 @@ const NOT_YET: [(&str, &str); 7] = [
     ("the machine (host.json)", "RPT-3"),
     ("the plan of a report before it is written", "RPT-3"),
     ("a report while the Runtime is stopped", "RPT-3"),
-    ("the views package and run (successes included)", "RPT-2"),
+    ("the view package (successes included)", "RPT-2"),
 ];
 /// Why a part is left out.
 const WHY_SIZE: &str = "size_bound";
@@ -141,18 +146,58 @@ const SECRETS: &str = "the configuration is read for its standard_packs.root alo
      of it is written, its secret_fingerprint_salt included; the state root's key file and the \
      private device bindings are never opened; no device serial is read";
 
+/// What the view `errors` is asked for.
+#[derive(Debug, Clone)]
+pub struct ErrorsAsked {
+    /// The instance the caller named (alias, `instance_id` or ADB port); none: every instance.
+    pub instance: Option<String>,
+    pub window: Window,
+    pub max_runs: usize,
+}
+
+/// The view a report holds (Workflow #467 RPT-2), with what only that view takes.
+#[derive(Debug, Clone)]
+pub enum View {
+    /// [`VIEW_ERRORS`].
+    Errors(ErrorsAsked),
+    /// [`VIEW_RUN`]: the run this id names, a request_id or a run_id.
+    Run(String),
+}
+
+impl View {
+    /// The view's word, as the parameter, the manifest, the summary and the answer give it.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Errors(_) => VIEW_ERRORS,
+            Self::Run(_) => VIEW_RUN,
+        }
+    }
+
+    /// The window the view reads; the view `run` has none.
+    fn window(&self) -> Option<Window> {
+        match self {
+            Self::Errors(asked) => Some(asked.window),
+            Self::Run(_) => None,
+        }
+    }
+
+    /// The bound of the view's runs; the view `run` has none.
+    fn max_runs(&self) -> Option<usize> {
+        match self {
+            Self::Errors(asked) => Some(asked.max_runs),
+            Self::Run(_) => None,
+        }
+    }
+}
+
 /// One report's request, read by the row's code.
 #[derive(Debug, Clone)]
 pub struct Request {
-    /// The instance the caller named (alias, `instance_id` or ADB port); none: every instance.
-    pub instance: Option<String>,
+    pub view: View,
     /// The output directory, absolute.
     pub out: PathBuf,
-    pub since_unix_ms: u64,
-    pub until_unix_ms: Option<u64>,
     /// Now, which names the archive and ends the window when no `until_unix_ms` is given.
     pub now_unix_ms: u64,
-    pub max_runs: usize,
     /// The archive's bound in bytes.
     pub max_bytes: u64,
     /// Whether frames (and with them OCR text) go into the archive.
@@ -175,8 +220,11 @@ pub struct Exported {
     /// `sha256:<hex>` of the archive.
     pub sha256: String,
     pub size: u64,
+    /// The view's word ([`View::name`]).
+    pub view: &'static str,
     pub instances: Vec<String>,
-    pub window: Window,
+    /// The view's window; none for the view `run`.
+    pub window: Option<Window>,
     /// Each run: `{request_id, run_id?, alias, state, package?}`.
     pub runs: Vec<Value>,
     /// The frames the archive holds.
@@ -1276,15 +1324,12 @@ fn render(
         .collect::<Vec<_>>();
     let manifest = json!({
         "schema_version": SCHEMA,
-        "view": VIEW_ERRORS,
+        "view": request.view.name(),
         "tool": {"program": "actinglab", "lab_ops": env!("CARGO_PKG_VERSION")},
         "generated_unix_ms": request.now_unix_ms,
         "instances": read.aliases,
-        "window": window_json(Window {
-            since_unix_ms: request.since_unix_ms,
-            until_unix_ms: request.until_unix_ms,
-        }),
-        "max_runs": request.max_runs,
+        "window": request.view.window().map(window_json),
+        "max_runs": request.view.max_runs(),
         "max_bytes": request.max_bytes,
         "within_bound": fit == ReportFit::Fits,
         "runtime_online": true,
@@ -1313,35 +1358,37 @@ fn render(
     })
 }
 
-/// The report `request` asks for, read through `source`, with the installation's versions
-/// `installed`, written into the request's output directory with every text part masked by
-/// `mask`. The instances' read and a fatal read end it with that read's outcome; any other
-/// read that fails, or does not reach its end, names its part with the warning
-/// `report_part_missing`. The runs are read first, then each instance's errors view (fix round
-/// 1, item 7). The size bound is measured on the packed archive; the parts of [`drop_order`]
-/// are left out in turn until it fits, and when it does not fit with all of them left out the
-/// manifest, the summary and the answer say so (fix round 1, items 4 and 8).
-pub fn export(
+/// What a view read of the Runtime: the aliases it covers and its runs, each whole; and what only
+/// the view `errors` reads beside them (each instance's listing, the run before the newest, each
+/// instance's errors view).
+struct Collected {
+    aliases: Vec<String>,
+    listings: Vec<InstanceListing>,
+    reports: Vec<RunReport>,
+    previous: Option<RunRow>,
+    errors: Vec<InstanceErrors>,
+}
+
+/// The view `errors`: the instances, their failed and unfinished runs, each selected run whole and
+/// the run before the newest; then the errors view, instance by instance.
+fn collect_errors(
     source: &dyn Source,
     request: &Request,
-    installed: &Installed,
+    asked: &ErrorsAsked,
     mask: &Mask,
-) -> Result<Exported, Outcome> {
-    let window = Window {
-        since_unix_ms: request.since_unix_ms,
-        until_unix_ms: request.until_unix_ms,
-    };
-    let instances = source.instances(request.instance.as_deref())?;
+    warnings: &mut Vec<Outcome>,
+) -> Result<Collected, Outcome> {
+    let window = asked.window;
+    let instances = source.instances(asked.instance.as_deref())?;
     let aliases = instances
         .iter()
         .map(|instance| instance.alias.clone())
         .collect::<Vec<_>>();
-    let mut warnings = installed.warnings.clone();
     // The failed and unfinished runs, instance by instance, and each run whole.
-    let (candidates, listings) = list_runs(source, &instances, window, &mut warnings)?;
-    let selected = select(candidates, request.max_runs);
+    let (candidates, listings) = list_runs(source, &instances, window, warnings)?;
+    let selected = select(candidates, asked.max_runs);
     let previous = match selected.first() {
-        Some(newest) => run_before(source, &instances, newest, window, &mut warnings)?,
+        Some(newest) => run_before(source, &instances, newest, window, warnings)?,
         None => None,
     };
     let mut reports = Vec::new();
@@ -1385,6 +1432,63 @@ pub fn export(
             unread,
         });
     }
+    Ok(Collected {
+        aliases,
+        listings,
+        reports,
+        previous,
+        errors,
+    })
+}
+
+/// The view `run` (Workflow #467 RPT-2): the run `id` names, whole, read as each run of the view
+/// `errors` is; nothing of its instance or of a window is read.
+fn collect_run(
+    source: &dyn Source,
+    request: &Request,
+    id: &str,
+    mask: &Mask,
+    warnings: &mut Vec<Outcome>,
+) -> Result<Collected, Outcome> {
+    let row = source.named(id)?;
+    let aliases = vec![row.alias.clone()];
+    let report = run_report(source, row, request, mask)?;
+    warnings.extend(report.warnings.iter().cloned());
+    Ok(Collected {
+        aliases,
+        listings: Vec::new(),
+        reports: vec![report],
+        previous: None,
+        errors: Vec::new(),
+    })
+}
+
+/// The report `request` asks for, read through `source`, with the installation's versions
+/// `installed`, written into the request's output directory with every text part masked by
+/// `mask`. The instances' read (the view `errors`), the named run's own read (the view `run`: a
+/// run the ledger does not hold is `run_unknown`) and a fatal read end it with that read's
+/// outcome, nothing written; any other read that fails, or does not reach its end, names its part
+/// with the warning `report_part_missing`. The runs are read first, then each instance's errors
+/// view (fix round 1, item 7). The size bound is measured on the packed archive; the parts of
+/// [`drop_order`] are left out in turn until it fits, and when it does not fit with all of them
+/// left out the manifest, the summary and the answer say so (fix round 1, items 4 and 8).
+pub fn export(
+    source: &dyn Source,
+    request: &Request,
+    installed: &Installed,
+    mask: &Mask,
+) -> Result<Exported, Outcome> {
+    let mut warnings = installed.warnings.clone();
+    let Collected {
+        aliases,
+        listings,
+        reports,
+        previous,
+        errors,
+    } = match &request.view {
+        View::Errors(asked) => collect_errors(source, request, asked, mask, &mut warnings)?,
+        View::Run(id) => collect_run(source, request, id, mask, &mut warnings)?,
+    };
 
     // The parts, each measured once.
     let mut parts = vec![Part::json(
@@ -1484,8 +1588,9 @@ pub fn export(
         path,
         sha256: format!("sha256:{digest}"),
         size: bytes.len() as u64,
+        view: request.view.name(),
         instances: aliases,
-        window,
+        window: request.view.window(),
         runs: reports
             .iter()
             .map(|report| {
@@ -1507,10 +1612,10 @@ pub fn export(
 
 /// The row's line: `report_exported` with the archive's `path`, and `{view, path, sha256,
 /// size, within_bound, instances, window, runs, frames, left_out, not_in_this_report_yet,
-/// warnings?}`.
+/// warnings?}` (`window` null for the view `run`).
 pub fn line(exported: &Exported) -> Exit {
     let mut members = Map::new();
-    members.insert("view".to_owned(), json!(VIEW_ERRORS));
+    members.insert("view".to_owned(), json!(exported.view));
     members.insert(
         "path".to_owned(),
         json!(exported.path.display().to_string()),
@@ -1519,7 +1624,7 @@ pub fn line(exported: &Exported) -> Exit {
     members.insert("size".to_owned(), json!(exported.size));
     members.insert("within_bound".to_owned(), json!(exported.within_bound));
     members.insert("instances".to_owned(), json!(exported.instances));
-    members.insert("window".to_owned(), window_json(exported.window));
+    members.insert("window".to_owned(), json!(exported.window.map(window_json)));
     members.insert("runs".to_owned(), Value::Array(exported.runs.clone()));
     members.insert("frames".to_owned(), json!(exported.frames));
     members.insert(

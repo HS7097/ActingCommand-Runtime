@@ -67,8 +67,8 @@ mod run_status;
 pub use run_status::{
     ContainedRunEvidence, ContainedRunLease, ContainedRunPage, ContainedRunProgress,
     ContainedRunState, ContainedRunStatus, ContainedRunTerminal, ExternalStepProbe,
-    ListedContainedRun, RecentContainedRuns, RunDispatch, RunKey, RunListFilter, RunListPosition,
-    RunOrigin, RunStatusMode, WindowRun, WindowRunListing, WindowRunStatus,
+    ListedContainedRun, NamedRunStatus, RecentContainedRuns, RunDispatch, RunKey, RunListFilter,
+    RunListPosition, RunOrigin, RunStatusMode, WindowRun, WindowRunListing, WindowRunStatus,
 };
 // Workflow #429 R-7a (register §1.233): the player hold's methods and their settlement.
 mod player_hold;
