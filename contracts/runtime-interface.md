@@ -1171,7 +1171,7 @@ added whose entry declares `start_paused` (the first-start rule holds it: its id
 `host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
 B1-3a, since 0.12.137) one removed, as "A removal" below says, or (Workflow #513 B1-4, since
 0.12.192) one whose entry changed, as "A change of an entry" below says; anything else (no change,
-an iOS handset, an Android handset the file binds to no device) is
+an iOS handset added, an Android handset added that the file binds to no device) is
 `unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
 hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
@@ -1312,7 +1312,11 @@ already, which stays as after an instruction and which a start would settle anew
 already drawn for a due time (unless the change turns the delay off), a stuck-recovery cool-down
 already running, the settings and the profile of a ladder already admitted, and, of a resource book
 turned off, the keys booked meanwhile, unknown until they are read
-([runtime-config.md](runtime-config.md)). A setting changed starts nothing by itself: an emulator
+([runtime-config.md](runtime-config.md)). The cooldown a failed switch before a run started
+([device-group.md](device-group.md), "The member's switch cooldown"; five minutes by default) stays
+too, where a restart drops it: after a change that repairs the `startup_package` which failed the
+switch, the instance's scheduled tasks still wait for the cooldown's end, a person's direct run does
+not. A setting changed starts nothing by itself: an emulator
 whose `start_emulator` turned true is started when the emulator watch next finds it stopped (with
 the watch off, not before the next start), not at once as a start does. The members fall in three
 groups:
@@ -1350,11 +1354,13 @@ groups:
   applied to the instance (a start of the file would pause it). A file that leaves its two backends as
   they are but over which the backends in effect would be others is refused so too.
 
-A bound handset's entry (since 0.12.195; before, any change of it took a restart) is changed as an
-emulator's in every member of the first two groups but `application_id`, which a start checks with the
-handset's launch component; its `device`, its two backends and its private binding row must be as they
-were. Its link, its device state and its session are not touched, and the quiet is that instance's own:
-what another member of its device runs or waits for neither refuses the change nor ends for it.
+A bound handset's entry, an Android or an iOS one's alike (since 0.12.195; before, any change of it
+took a restart), is changed as an emulator's in every member of the first two groups but
+`application_id`, which a start checks with the handset's own members (an Android one's launch
+component); its `device`, its two backends (an iOS one names none) and its private binding row must
+be as they were. Its link, its device state and its session are not touched, and the quiet is that
+instance's own: what another member of its device runs or waits for neither refuses the change nor
+ends for it.
 
 A changed `application_id` takes the instance's admission guard, without waiting
 (`instance_not_quiet`), and closes the session the instance still holds, on a dedicated close lease,

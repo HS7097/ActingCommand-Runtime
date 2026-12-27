@@ -120,8 +120,9 @@ pub(crate) const APPLY_REVISION: u64 = 21;
 /// The interface whose declaration says which revisions a Runtime serves.
 const CLIENT_INTERFACE: &str = "runtime-client";
 /// The problems of a refused dry run that the restart path answers (ruling 27): a change of more
-/// than one instance, of the subsystems, or one this Runtime does not apply (a handset, an
-/// installed Runtime, a Runtime that serves the dry run alone).
+/// than one instance, of the subsystems, or one this Runtime does not apply (an iOS handset added, a
+/// handset removed, a member of an entry only a restart takes, an installed Runtime, a Runtime that
+/// serves the dry run alone).
 pub(crate) const RESTART_PROBLEMS: [&str; 3] = [
     "not_single_instance",
     "subsystems_changed",

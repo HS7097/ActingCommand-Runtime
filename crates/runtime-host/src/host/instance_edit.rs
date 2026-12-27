@@ -43,7 +43,8 @@
 //!   after an instruction. What the value of before settled stays settled, as after an instruction,
 //!   where a restart would settle it anew: a random delay already drawn for a due time (unless the
 //!   change turns the delay off), a stuck-recovery cool-down already running, the settings and the
-//!   profile of a ladder already admitted.
+//!   profile of a ladder already admitted, the cooldown a failed switch before a run started
+//!   (`switch.rs`).
 //! - **A realtime takeover** (fix round 1; [`REALTIME_MEMBERS`]). A takeover declared realtime loads
 //!   its package once, with the template settings and the display rule of that moment, and judges by
 //!   it until it ends (`realtime.rs`, "The package in memory"), so a change of `execution`,
