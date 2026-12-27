@@ -66,8 +66,8 @@ use actingcommand_contract::{
     RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseReason, TaskPauseLiftReason,
 };
 use actingcommand_runtime_client::{
-    ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
-    RuntimeFlowOutput,
+    ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientConfig,
+    RuntimeClientError, RuntimeFlowOutput,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -500,7 +500,9 @@ fn takeover_line(
     let client = connect(state_root, connection)?;
     let answered = match &given {
         Given::Take { minutes, mode } => takeover::take(&client, selector, *minutes, *mode, root),
-        Given::HandBack { id } => takeover::hand_back(&client, selector, id, root),
+        Given::HandBack { id } => takeover::hand_back(&client, selector, id, root, &|| {
+            connect_again(state_root, connection)
+        }),
         Given::Switch { id, mode } => takeover::switch(&client, selector, id, *mode),
     };
     Ok(match answered {
@@ -2316,11 +2318,30 @@ fn expired(
 /// call so, or the caller's kept one, whose detail is the caller's).
 fn connect<'a>(state_root: &Path, connection: Connection<'a>) -> Result<Reached<'a>, Exit> {
     connection
-        .reach(state_root, |config| match cli_line::detail() {
-            Ok(Detail::Codes) => config.with_detail(Detail::Codes),
-            _ => config,
-        })
+        .reach(state_root, in_detail)
         .map_err(|error| client_failed(&error))
+}
+
+/// `config` in the detail `ACTINGCOMMAND_DETAIL` asks for.
+fn in_detail(config: RuntimeClientConfig) -> RuntimeClientConfig {
+    match cli_line::detail() {
+        Ok(Detail::Codes) => config.with_detail(Detail::Codes),
+        _ => config,
+    }
+}
+
+/// Since 0.12.197: one more connection to the Runtime of `state_root`, of its own, for a read after a
+/// request that failed on the call's (`takeover::hand_back`), which that failure may have ended: made as
+/// the call's was, or, for a call on a connection its caller keeps, as the program in force connects.
+fn connect_again(
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<RuntimeClient, RuntimeClientError> {
+    let own = match connection {
+        Connection::Connect(_) => connection,
+        Connection::Kept(_) => Connection::per_call(),
+    };
+    own.reach(state_root, in_detail).map(Reached::into_client)
 }
 
 /// The alias of the instance `selector` names (alias, `instance_id` or ADB port), after one
