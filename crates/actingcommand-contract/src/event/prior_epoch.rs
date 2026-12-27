@@ -176,7 +176,9 @@ pub struct PriorEpochOwnerImport {
     /// Additive; absent in facts sealed before unproven closes existed, hence `Proven`.
     #[serde(default)]
     pub basis: PriorEpochCloseBasis,
-    /// The authenticated prefix at first import, never refreshed by a later startup.
+    /// The authenticated prefix at first import, never refreshed by a later startup: the record
+    /// right before this one, also when a later startup writes it from the ledger dump its own
+    /// writer left (`contracts/ledger-observer.md` §9.4).
     pub through_sequence: u64,
     pub scope_upper_sequence: u64,
 }

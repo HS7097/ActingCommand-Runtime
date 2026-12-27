@@ -4957,7 +4957,9 @@ actingcommand_contract::outcome_codes! {
         /// could be pressed safely within its declared time: what the screen lacked is
         /// `realtime_evidence`, over `captures` frames and `waited_ms` (`realtime_set` where a
         /// set's page was seen, `realtime_limit` the bound that ended it). Nothing was pressed;
-        /// the game may still be running. Failed, the answer on the receipt.
+        /// the game may still be running. Failed, the answer on the receipt. Since 0.12.195 also of
+        /// the agent's own input of a press (`realtime_press` `agent`, `input_refused`), refused
+        /// before anything was sent, the refusal its `caused_by`.
         NotPressed => "realtime_not_pressed": error / none,
         /// Error (since 0.12.182; Realtime S3, `runtime-client` 35; the coordinator's rulings of
         /// 12-20, item 1, and on S3, items 1, 3 and 4). A realtime judgement of the application
@@ -4965,7 +4967,9 @@ actingcommand_contract::outcome_codes! {
         /// and did not see the page the click leads to within the set's `confirm_within_ms` (or the
         /// request's bound, `realtime_limit`), over `captures` frames and `waited_ms`, or a failure
         /// came after the press (its `caused_by`). The press was sent; the game's state is not
-        /// known. Failed, the answer on the receipt.
+        /// known. Failed, the answer on the receipt. Since 0.12.195 also of the agent's own input of
+        /// a press (`realtime_press` `agent`): sent with no pause judged after it (`presses` 1), or
+        /// failed at its device (`presses` 0).
         Unconfirmed => "realtime_unconfirmed": error / none,
     }
 }

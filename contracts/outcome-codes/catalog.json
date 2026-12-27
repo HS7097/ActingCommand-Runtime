@@ -3320,11 +3320,11 @@
     },
     "realtime_press": {
       "type": "vocab:realtime_press",
-      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182), or, since 0.12.195, the agent's own input of a press."
     },
     "realtime_evidence": {
       "type": "vocab:realtime_evidence",
-      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182); since 0.12.195 also that the agent's own input was refused, where the screen lacked nothing."
     },
     "realtime_set": {
       "type": "id",
@@ -3365,6 +3365,10 @@
     "choice_words_shown": {
       "type": "integer",
       "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
+    },
+    "prior_epoch_refusal": {
+      "type": "vocab:prior_epoch_refusal",
+      "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
     }
   },
   "vocabularies": {
@@ -10546,6 +10550,9 @@
         "mcp_server_not_in_build": {
           "description": "The Lab's rescue module's mcp plan, the plan of the MCP entry's second generation, found no actinglab-mcp.exe in the manifests of the installed build, neither in its runtime\\ nor in its tools\\ (commit_sha the build, path the last place looked). It names no program that does not exist and no other program; every build before the server is packaged answers this. The refusal carries the tunables, as every refusal of the plan after its configuration read does. (Workflow #434 LAB-5G5b, since 0.12.57)"
         },
+        "mcp_not_installed": {
+          "description": "The Lab's rescue module's mcp plan, on a root that does without the two MCP programs by the choice new or adopt was given (--mcp false; contracts/install-cli.md, \"Without the MCP programs\"), which its install\\state.json records and op status answers as without. The installation is whole and its build may well list the programs: this is neither live_build_modified nor mcp_server_not_in_build (commit_sha the live build, path where the server would be). Result: no child is named and nothing changed, whether or not a hand put the file there. Operation: an MCP client has no server on this root; use actinglab.exe, or a root built or adopted with the programs. The refusal carries the tunables, as every refusal of the plan after its configuration read does. (since 0.12.195)"
+        },
         "emulator_discovery_failed": {
           "description": "The Lab's rescue module's emulators got no completed discovery from the live build's actingd discover of the root's configuration (contracts/emulator-control.md, \"Offline instance discovery\"): actingd refused (its outcome is the caused_by link: instance_discovery_unavailable, mumu_manager_version_unsupported, invalid_arguments, or a configuration refusal of check-config's), printed no discover report (a build before it, or a crash: foreign_other_error with the exit code and stderr), did not run, or was still running at its bound of 60 s and was ended there (timeout_ms the bound, no cause link; it is read only, so ending it loses nothing, and no actingd of the root is left running). Nothing was written. (Workflow #453 S10, since 0.12.59)"
         },
@@ -13331,6 +13338,9 @@
         },
         "resume": {
           "description": "The set's resume click: a resume and a step's start."
+        },
+        "agent": {
+          "description": "The agent's own input of a press, sent between the resume and the pause (since 0.12.195). It is no click of a set, and no judgement is about it."
         }
       }
     },
@@ -13353,6 +13363,9 @@
         },
         "pressed_recently": {
           "description": "The frame capture began before the minimum interval since the last press of the same kind had elapsed."
+        },
+        "input_refused": {
+          "description": "The screen lacked nothing: the battle was seen running, and the agent's own input was refused before anything was sent. The linked cause says why. It comes with realtime_press agent alone (since 0.12.195)."
         }
       }
     },
@@ -13499,6 +13512,28 @@
         },
         "not_applicable": {
           "description": "The file is a candidate named by --config; no Runtime was asked."
+        }
+      }
+    },
+    "prior_epoch_refusal": {
+      "description": "Why the ledger refused a record closing a prior owner before it read what the record says, the value prior_epoch_refusal of prior_epoch_close_admission_conflict (contracts/ledger-observer.md section 9.4, since 0.12.195). The first two are about the record's line in a ledger dump, so only a start that imports one gives them; a full read of the ledger can give the other two as well.",
+      "review": "pending",
+      "source": {
+        "file": "crates/ledger/src/codes.rs",
+        "enum": "PriorEpochRefusal"
+      },
+      "tokens": {
+        "not_marked_own": {
+          "description": "The dump does not mark the record as the one its writer was writing itself. A build before 0.12.195 marks none; in a dump of a later build it is a record another part of the program drafted, which no part of this build does."
+        },
+        "dump_owner_differs": {
+          "description": "The record is marked, but the dump's first line names another owner than the record names as its writer, or none. The Runtime writes no such dump: the file was changed."
+        },
+        "writer_not_latest": {
+          "description": "The record's writer is not the ledger's latest owner where the record would stand: another start wrote records after the writer's, or the ledger does not hold the writer's records at all. A record ahead of it in the dump that names the writer makes it the latest again, and the record goes in."
+        },
+        "record_form_differs": {
+          "description": "The record's origin is not the ledger's own, or it names an instance, a run, a lease or a frame, or it lacks its request, correlation or action identifier. The ledger writes no such record: the dump, or the stored record, was changed."
         }
       }
     }
@@ -16477,6 +16512,7 @@
     "actinglab": "apps/actinglab",
     "actinglab-mcp": "apps/actinglab-mcp",
     "adb-guard": "apps/adb-guard",
+    "adb-gate": "apps/adb-gate",
     "actingledger": "apps/ledger-forensics",
     "vision-provider-check": "apps/vision-provider-check",
     "contract": "crates/actingcommand-contract",

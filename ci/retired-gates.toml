@@ -4684,3 +4684,19 @@ test = "actingcommand-runtime-host::lib::tests::gate_526_a1::a1_h3_relief_never_
 ruling = "The owner's ruling of 12-27 (when the host's commit is short an emulator set to stay on may be stopped too, last; contracts/emulator-control.md, \"Relief below the start gate\", the last resort)"
 reason = "The behaviour it asserted in its second half is gone: with only emulators under return_home on, relief stopped none and told emulator_relief_unavailable. It now stops one at a time, so the name said a rule the Runtime no longer has."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_526_a1::a1_h3_relief_stops_it_only_once_no_other_is_left, in the same host.toml row: the one under stop_emulator is still stopped first, and with only return_home emulators on they are stopped one after the other, from a whole confirm time after the one that confirmed the line. That one that runs or is held is not stopped is actingcommand-runtime-host::lib::tests::gate_503_memr::memr_12_an_always_on_emulator_that_runs_or_is_held_is_not_stopped_and_relief_warns_as_before."
+
+# The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 42]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_41"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] the build declared since Workflow #522 BOOK-B5-3, while the test asserts [18, 42] (runtime-client max 42), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_42, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 42]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_41_and_its_rows_say_so"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] and the row of revision 41, while the test asserts the declaration [18, 42] and the rows of revision 25 (its floor 18) and 42 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_42_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 42], the row of revision 25 says min is 18 and the row of revision 42 declares [18, 42]."

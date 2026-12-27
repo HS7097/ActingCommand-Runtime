@@ -511,6 +511,13 @@ impl DumpedDraft {
         self
     }
 
+    /// The draft with `payload`, of the same type as its own, in its place: a dump import moved a
+    /// prior-owner import to its place in the ledger (`contracts/ledger-observer.md` §9.4).
+    pub(crate) fn with_payload(mut self, payload: EventPayload) -> Self {
+        self.payload = payload;
+        self
+    }
+
     pub(crate) const fn source(&self) -> Option<&SourceRevision> {
         self.source.as_ref()
     }

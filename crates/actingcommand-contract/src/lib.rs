@@ -11,6 +11,9 @@
 // Since 0.12.195 (`contracts/runtime-config.md`, "The `adb_gate` section"): the one start of an adb
 // program, its environment made here; not re-exported at the root.
 pub mod adb_child;
+// Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): what a request to the adb server
+// is, the one classification of the adb guard and the adb gate; not re-exported at the root.
+pub mod adb_request;
 pub mod agent;
 // Workflow #479 APP-SYS (since 0.12.116): a game root's applications table, a server's application
 // per device system.

@@ -971,7 +971,8 @@ impl HostShared {
             // Realtime S2 (`runtime-client` 33; `realtime.rs`): a takeover's realtime state under
             // its hold: a declaration written to `host.realtime_holds`, an after-press answer of a
             // normal takeover. Realtime S3: under a realtime takeover the judgement after a press,
-            // at the declaration, on a resume and on a step, under the request's own lease.
+            // at the declaration, on a resume and on a step, under the request's own lease. Since
+            // `runtime-client` 42 also the agent's press between a resume and a pause.
             RuntimeOperation::RealtimeControl {
                 instance_alias,
                 holder_id,
@@ -986,7 +987,7 @@ impl HostShared {
                 },
                 instance_alias,
                 hold_reason,
-                *action,
+                action,
             ),
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20) gave the four requests of a view their wire shapes; S2 (`live_view.rs`) serves

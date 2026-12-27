@@ -25,7 +25,6 @@ use super::files;
 use super::host::Host;
 use super::journal::{self, Operation, StepKind, StepState};
 use super::lock::WriterLock;
-use super::manifest;
 use super::place::{self, UndoneScheduling};
 use super::plan::{self, PlanInputs, PlanKind};
 use super::state::{self, CurrentState, OperationKind, Paths};
@@ -370,17 +369,8 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             .map_err(|cause| operation.interrupted(cause))?;
     }
     if changes_program && let Some(previous_commit) = &previous.live {
-        match manifest::verify_build(&paths.root) {
-            Ok(build) if build.commit == *previous_commit => {}
-            _ => {
-                let cause = super::adopt::verify_live(UNDO, &paths)
-                    .err()
-                    .unwrap_or_else(|| {
-                        super::refusal(UNDO, InstallRefusal::LiveBuildInvalid).path(&paths.root)
-                    });
-                return Err(operation.interrupted(cause));
-            }
-        }
+        super::adopt::verify_live_as(UNDO, &paths, previous_commit)
+            .map_err(|cause| operation.interrupted(cause))?;
     }
     // Workflow #513 B1-3b (the coordinator's rulings 95 and 100): an `instance remove` undone before
     // its apply was sent hands back the pause its hold set once the file is back, then records its

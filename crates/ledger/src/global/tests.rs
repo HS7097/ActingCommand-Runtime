@@ -3181,6 +3181,10 @@ mod gate_l5b;
 // Workflow #383 AO-1: retry, dump, fatal stop and import (test rows AO1-a to AO1-k).
 #[path = "tests/gate_383_ao1.rs"]
 mod gate_383_ao1;
+// Since 0.12.195 (contracts/ledger-observer.md §9.4): a start imports from a dump the record closing a
+// prior owner that the dump's own writer was writing, and refuses any other.
+#[path = "tests/gate_dump_prior_epoch.rs"]
+mod gate_dump_prior_epoch;
 // #411 A51 (ledger key 51): a Lab page is bounded by its candidates, a writer read stops at its
 // work budget, and the close waits for the writer at most its bound.
 #[path = "tests/gate_411_a51.rs"]
