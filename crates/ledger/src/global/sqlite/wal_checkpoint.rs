@@ -242,7 +242,7 @@ impl WalCheckpointThread {
     pub(in crate::global) fn start(shared: Arc<WalShared>, queue: &Arc<CaptureQueue>) -> Self {
         let thread = match take_over(&shared, queue) {
             Ok(thread) => Some(thread),
-            Err((cause, developer)) => {
+            Err(NotTakenOver { cause, developer }) => {
                 shared.say_failed(queue, cause, developer);
                 None
             }
@@ -301,22 +301,35 @@ fn left_behind(timeout: Duration) -> LedgerStorageReport {
     }
 }
 
+/// Why the copy was not taken over from the commits: the cause the report names, and its
+/// developer text.
+struct NotTakenOver {
+    cause: Outcome,
+    developer: String,
+}
+
 /// Opens the thread's connection, stops the commits' copying and starts the thread. On a failure
 /// the commits copy as before, and its cause and developer text are returned.
 fn take_over(
     shared: &Arc<WalShared>,
     queue: &Arc<CaptureQueue>,
-) -> Result<JoinHandle<()>, (Outcome, String)> {
+) -> Result<JoinHandle<()>, NotTakenOver> {
     let checkpointer = shared
         .database
         .wal_checkpointer(operation())
-        .map_err(|error| database_cause(&error))?;
+        .map_err(|error| {
+            let (cause, developer) = database_cause(&error);
+            NotTakenOver { cause, developer }
+        })?;
     shared
         .commits_copy(CommitCheckpoint::Never)
         .map_err(|error| {
             let restored = shared.commits_copy(CommitCheckpoint::Automatic);
             let (cause, developer) = database_cause(&error);
-            (cause, format!("{developer}; {}", restored_text(&restored)))
+            NotTakenOver {
+                cause,
+                developer: format!("{developer}; {}", restored_text(&restored)),
+            }
         })?;
     let (thread_shared, thread_queue) = (Arc::clone(shared), Arc::clone(queue));
     spawn_fault(shared.database.root())
@@ -327,14 +340,14 @@ fn take_over(
         })
         .map_err(|error| {
             let restored = shared.commits_copy(CommitCheckpoint::Automatic);
-            (
-                Outcome::new(LedgerCode::WriterSpawnFailed).operation(operation()),
-                format!(
+            NotTakenOver {
+                cause: Outcome::new(LedgerCode::WriterSpawnFailed).operation(operation()),
+                developer: format!(
                     "segment_edge=started cause={} {error}; {}",
                     LedgerCode::WriterSpawnFailed.as_str(),
                     restored_text(&restored)
                 ),
-            )
+            }
         })
 }
 
