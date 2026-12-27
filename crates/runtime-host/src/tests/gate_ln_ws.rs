@@ -20,8 +20,9 @@
 //!   can matter;
 //! - T7 (incident 12-27, `contracts/ledger-observer.md` §9.5; it replaces R4's, by which such an
 //!   append failed, fatal, naming `writer_response_timeout`): an append behind a writer held in a
-//!   read past a 3 s reply limit waits for it and commits; the read itself, and one sent while the
-//!   append waits, end at the limit; nothing latches and no stop is requested.
+//!   read past a 3 s reply limit waits for it and commits; the read itself, and one sent after it
+//!   while the append still waits, each end at the limit before the writer goes on; nothing latches
+//!   and no stop is requested.
 
 use super::lean_scale::{formal_root, scale_instance_id};
 use super::*;
@@ -291,13 +292,17 @@ fn ln_ws_t7_an_append_behind_a_writer_held_past_the_reply_limit_waits_and_commit
         let held = scope.spawn(move || host.query_persisted_events_for_test(EventQuery::default()));
         assert!(hold.wait_held(GATE_WAIT), "the writer is in a read");
         let appending = scope.spawn(move || append_approval(host, 0));
-        // A second read, sent once the append was, waits out the whole limit: the test's only real
-        // wait.
+        // The held read ends first, at its limit, with the writer still held: released before that,
+        // the writer could answer it within the limit, whichever read's limit began first.
+        let held = held.join().expect("the held read's thread");
+        // A second read, sent only now, waits out a whole limit of its own: the append, sent before
+        // the first limit ended, has then waited past its own. These two limits are the test's only
+        // real waits.
         let read = host.query_persisted_events_for_test(EventQuery::default());
         let waiting = !appending.is_finished();
         hold.release();
         (
-            held.join().expect("the held read's thread"),
+            held,
             read,
             waiting,
             appending.join().expect("the append's thread"),
