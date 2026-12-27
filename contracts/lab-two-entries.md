@@ -1558,6 +1558,10 @@ expiry").
   borrowed, another takeover holds it) is `already_gone`, no failure; so is one whose resume the
   Runtime denied and whose next status read shows that pause no more. One that still shows it
   after a denial is `kept` with the denial, and fails the row. Nothing goes back to a home page.
+  Since 0.12.198 an application a running Runtime removed meanwhile (Workflow #513) is `already_gone`
+  too: when it is the one named, its row says `registered` `false`, a `note` says so, and the members
+  handed back are those of the device this takeover still holds; only where its holds are on two
+  devices (two takeovers of one deadline) is the unknown name refused, `instance_unknown`.
 - **A battle still on at the hand-back** (since 0.12.197; the owner's direction that an application
   handed back while its battle still runs is resumed and marked as being operated; the coordinator's
   rulings of 12-28 on it). Where the takeover holds an application declared realtime (its row of

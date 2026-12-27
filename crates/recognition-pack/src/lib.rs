@@ -60,6 +60,7 @@ mod template_luma;
 // Workflow #396 REC-2.
 mod target_unique;
 mod text_locate;
+mod unmet_target;
 // Workflow #396 REC-6.
 mod value_test;
 // Workflow #411 B1 (slice BT-B1): a number's dictionary, and an agreement admitted.
@@ -124,9 +125,11 @@ pub use candidate_identity::{
 };
 
 pub use codes::{
-    RecognitionPackCode, RecognitionPackLocation, TargetMatchKind, TextReadBudget, ValueOp,
-    ValueProblem, ValueSide,
+    RecognitionPackCode, RecognitionPackLocation, TargetMatchKind, TextReadBudget,
+    UnmetTargetProblem, ValueOp, ValueProblem, ValueSide,
 };
+// Since 0.12.198: why a target that did not pass did not, in one word.
+pub use unmet_target::UnmetTarget;
 
 pub use candidate_layout::{
     CANDIDATE_FEATURE_FAILED, CANDIDATE_FEATURE_PROVIDER_MISSING, CANDIDATE_LAYOUT_UNKNOWN,

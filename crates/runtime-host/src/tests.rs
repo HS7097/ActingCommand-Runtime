@@ -357,6 +357,9 @@ mod gate_513_b1_1b;
 // switches change without a restart: every admission after the answer is decided by the new
 // thresholds, and no sample is stale or fresh by a period it was not taken in.
 mod gate_513_hot2;
+// The closed disk capacity gate (0.12.198): a due task waits with its reason and no dispatch intent,
+// no round writes a record, and the sample that opens the gate wakes the round that dispatches it.
+mod gate_capacity_closed;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;
@@ -831,6 +834,11 @@ mod gate_392_da5ab;
 mod gate_392_da2b_b;
 // Workflow #522 C3: calibrated runs and the instance record.
 mod gate_522_c3;
+// Workflow #522, since 0.12.198: the factor the places of a calibration's marks give, taken,
+// stored and recorded by a run.
+mod gate_522_refine;
+// Workflow #522, since 0.12.198: the target that kept a calibration's page from being recognised.
+mod gate_522_unmet;
 // Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
 // instance map by the row stored for their frame's shape, and store none.
 mod gate_522_stored;
@@ -1005,6 +1013,11 @@ mod gate_live_view_s5;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// The console's live view (0.12.198; `runtime-client` 45): a view that follows a run says the run's
+// host deadline, and a slot names the run and the frame the ledger holds (Windows only, as the
+// surface).
+#[cfg(windows)]
+mod gate_live_view_run;
 // The console's live view (0.12.190): a view opened before any session took a frame of its device
 // shows the first one (Windows only, as the surface).
 #[cfg(windows)]

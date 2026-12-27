@@ -3418,6 +3418,126 @@ tests = [
 ]
 incident = ["#522 BOOK-RB"]
 
+# Workflow #522 BOOK-B4b-4a (0.12.198; contracts/resource-readings.md, "Bookings", Stopping), a scheduled run that ends without a terminal, through the host's own path on a manual Runtime clock, with the instance's switch on and off: its lease gone when its end begins (e1), a failure that writes none, whose rows had ended when its lease did (e2), and a terminal the ledger refused after the run's book was written (e3) each end every row in force of the instance by the run (run_unbooked), one of a key the run never touches too; a panic writes nothing (e4); with the switch off, and after a panic, the stored book is as it was and what it holds is doubted in memory
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e1_a_run_whose_lease_is_gone_ends_every_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e2_a_failure_without_a_terminal_ends_every_row_before_its_lease",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e3_a_refused_terminal_ends_the_rows_the_run_had_just_booked",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e4_a_panic_leaves_the_rows_doubted",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a, what such an end does not reach: a run without a terminal whose package never began ends no row and doubts none (e5), and one that failed with its terminal ends the row of its own key alone, as before (e6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e5_a_run_whose_package_never_began_ends_no_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e6_a_failed_run_with_its_terminal_ends_its_own_keys_alone",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a (contracts/resource-readings.md, "Bookings", Not confirmed), the plan: which presses a run went on from with no page confirming them, and which keys they may have changed (p1); the row such a run would have booked on ends turns_uncounted, a new one or one a chain's head opened as the run's own so that its key is not known, while a failed run, an end not listed, another key's press and a run that failed at its entry are as before (p2); its reading of the key is compared with the row before only where its frame came before the first such press (p3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_p1_a_press_no_page_confirmed_is_told_from_one_that_was",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_p2_a_run_that_went_on_from_one_ends_the_row_uncounted",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_p3_only_a_reading_before_that_press_is_compared",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a, the same through the host's own path of a scheduled run: a tap made twice for one confirmation, as linear steps and as a page graph, booked per confirmation or per run (e7), and a round of again that did not take (e8) end the row turns_uncounted, where the same package whose tap took at once is booked; with the switch off the book is written as before and what it holds is doubted; a press that lands on an ending page is booked where the booking's on_outcomes lists that end and ends the row run_unbooked where it does not, as before (e9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e7_a_tap_made_twice_for_one_confirmation_is_not_counted",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e8_a_round_that_did_not_take_is_not_counted",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e9_a_press_that_lands_on_an_ending_page_counts_as_its_package_says",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a (contracts/resource-readings.md, "Reconciliation", Proved), what the memory of the proofs keeps of a row: the content of each chain's head on it, a changed head not covered by the proofs before it (k1) and measured by the smallest change on the row (k2); a row read back told apart from the same row of a run that confirmed nothing (k3); the last run and whether it changed anything (k4); a package with a select step and the one catalog in force at every end on it (k5); through the host, a chain's head and its step (e10) and the two ways to the same row (e11)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k1_a_changed_head_is_not_covered_by_the_proofs_before_it",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k2_a_head_is_measured_by_the_smallest_change_on_its_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k3_a_row_read_back_is_told_from_one_that_confirmed_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k4_a_last_run_that_changed_nothing_is_remembered",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k5_a_select_step_and_the_catalog_are_kept_with_the_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e10_a_chains_head_is_kept_with_the_row_its_step_books_on",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e11_the_host_tells_a_row_read_back_from_one_that_confirmed_nothing",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4b (0.12.198; contracts/resource-readings.md, "Bookings", A row that stands for the runs before it), the one function that says which row does: a row that stands is marked by its last run, and with any one of the things it takes missing, wrong or not known, all the others as they were, it is not (p1); the package that read the key back needs no proof on the row it opened, and it alone (p2); another catalog put in force while the row stood is never the row's again (p4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p1_any_one_condition_missing_leaves_a_row_unmarked",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p2_only_the_one_that_read_the_key_back_needs_no_proof",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p4_a_catalog_that_came_back_is_not_the_row_s_again",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Reconciliation", Proved, A row no reading was compared with): a price that rose since a package was proved: at the last run its max_runs allows the row stands for no more, the key is read and compared with it, and the drift takes the proof back (e8, on a manual Runtime clock beside what the instance truly holds, which stays above the reserve by the amounts chosen there, not by any rule); what was proved of the packages on a row that stopped, or whose record something else replaced, before a reading was compared with it goes once another row takes its place (p5, and through the host n10), and so does what a match in a range as wide as its change would not have shown wrong (p6); each is proved again by the next reading that matches
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e8_a_price_that_rose_is_found_at_the_row_s_last_run",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p5_a_row_no_reading_was_compared_with_takes_its_proofs_along",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n10_a_row_no_reading_was_compared_with_leaves_nothing_proved",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p6_a_match_that_would_not_show_a_wrong_price_takes_the_proof_back",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Bookings", Stopping), a row a chain's head opened, no run on it yet: ended by a run (failed, an end not listed, turns not counted, below 0, no terminal) it is that run's, nothing booked, and ended by a start, a takeover or an outside input it counts as it is, so that its key is not known either way and the reading from before the step is not taken for what there is; in force it waits for a reading once something may have been left out since (p3); through the host's own path of a scheduled run, its step's lease gone while the step goes on, and the step failed with a terminal (n9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p3_a_row_of_no_run_that_ended_is_not_taken_for_its_reading",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n9_a_row_of_no_run_whose_step_did_not_end_well_waits_for_a_reading",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/instance-fact-store.md, "Projection into the evaluation", Marked rows): scheduling.resource_book.spending on alone reads no book and changes no decision and no identity of the inputs; beside scheduling.resource_book.enabled and off, what is given of a proved row has the identity it had before there were marks, on it is the same amounts, marked, under another, and off again the first (e1); trust taken back between an evaluation and the admission of its intents, the stored row and the record as they were, refuses that instance's intent alone, policy_facts_stale (e6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e1_switched_off_or_on_alone_the_inputs_are_those_of_before",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_522_book_b4b4b_refusal::book_b4b4b_e6_trust_taken_back_before_the_admission_refuses_that_instance_alone",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/scheduling/README.md, "Pool lines", A run its row covers), end to end on a manual Runtime clock beside what the instance truly holds, its recognition maintenance package run where the evaluation asks for it: a pool read once and proved is spent down to its reserve and never below it with no reading in between, by a package that books, through a chain and by one that reads the balance back, where the first switch alone reads the key after each run (e2), and so is a pool that comes back meanwhile, what came back since the reading spent too (e7); a drift takes the trust back and the next match restores it (e3); either switch turned off by an instruction reads the key once (e4); a start proves again (e5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e2_a_proved_pool_is_spent_to_its_reserve_on_one_reading",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e3_a_drift_takes_the_trust_back_and_a_match_restores_it",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e4_either_switch_turned_off_reads_the_key_once",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e5_a_start_proves_again",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e7_a_proved_pool_that_comes_back_is_spent_to_its_reserve",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Bookings", A row that stands for the runs before it), through the host's own path of a scheduled run, both switches on and everything else of the row as it takes: a head no reading matched and a select step (n1), a package not proved on a row another read back (n2), a last run that changed nothing (n3), another catalog in force, the first one back too (n4), a capacity read since the row was set (n5), a reading that never expires (n6), a run that goes on without its lease (n7) and a row whose first runs were not seen (n8) each leave the row unmarked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n1_a_head_not_proved_or_a_select_step_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n2_a_package_that_books_on_a_row_read_back_needs_its_own_proof",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n3_a_last_run_that_changed_nothing_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n4_another_catalog_in_force_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n5_a_capacity_that_moved_since_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n6_a_reading_that_never_expires_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n7_a_run_that_goes_on_without_its_lease_keeps_the_mark_away",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n8_a_row_whose_first_runs_were_not_seen_is_not_marked",
+]
+incident = ["#522 BOOK-B4b-4b"]
+
 # Workflow #522 BOOK-B4b-2 (0.12.193; the coordinator's rulings of 12-26 on B4b, question 6; contracts/resource-readings.md, "Bookings", What regenerated), the plan of a run's end on a key one rule regenerates: the whole periods since the row was last set, or since its reading on a row the run opens, are booked before each change and up to the run's end, the rest of each dropped; up to the capacity, nothing at or above it; before a spending, which stays in range; a frame stamped after the run's end counts to it; a gain past the capacity leaves what came back before the run began; an adjustment's row alike, and it is in the spendable value where an unread gain is not
 [[gate]]
 coverage = "Y"
@@ -3450,7 +3570,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-2"]
 
-# Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G; contracts/resource-readings.md, "Reconciliation", Proved): a match proves a package content only where the range is narrower than the smallest change it booked on the row, the reading's own run's too; in a wider one it proves nothing and takes nothing back, and so where the capacity held the key at full since; a spending booked at a third of what it was drifts in a narrow range and takes its content's proof back, no other's
+# Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G; contracts/resource-readings.md, "Reconciliation", Proved): a match proves a package content only where the range is narrower than the smallest change it booked on the row, the reading's own run's too; in a wider one it proves nothing and leaves what is proved of a content not on the row, and so where the capacity held the key at full since; a spending booked at a third of what it was drifts in a narrow range and takes its content's proof back, no other's
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3482,7 +3602,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-2"]
 
-# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: a package's bookings of a regenerating key are proved by a reading that matches in a narrow range; four runs that each leave out most of a period widen it past what they gain, and the reading that matches then drifts nothing and proves nothing; the next, booked and read at once, proves theirs
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: a package's bookings of a regenerating key are proved by a reading that matches in a narrow range; four runs that each leave out most of a period widen it past what they gain, and the reading that matches then drifts nothing and proves nothing, nor is (0.12.198, Workflow #522 BOOK-B4b-4b) what was proved before of a package on that row; the next, booked and read at once, proves theirs
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3578,6 +3698,14 @@ tests = [
     "actingcommand-runtime-config::lib::gate_522_book_b4a::book_b4a_c1_the_switch_defaults_off_and_an_instance_overrides_it",
 ]
 incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4b-4b (contracts/runtime-config.md, "The scheduling section"; actingd-config revision 77): scheduling.resource_book.spending defaults to false, for the section and for every instance; turned on alone, in the file or by an instruction, it is not in effect, and with scheduling.resource_book.enabled in effect for the instance it is; an instance's own value stands against the section's, and turning the first off turns both off
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_522_book_b4b4b::book_b4b4_c1_the_switch_defaults_off_and_does_nothing_alone",
+]
+incident = ["#522 BOOK-B4b-4b"]
 
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
@@ -4442,6 +4570,15 @@ tests = [
     "actingcommand-live-view-surface::lib::gate_live_view_probe::probe_m2_a_write_begun_before_or_during_the_read_is_not_read",
 ]
 incident = ["LIVE-VIEW-PROBE"]
+
+# gate_live_view_run (surface): the console's live view, the run a frame is of (since 0.12.198; runtime-client 45; contracts/live-view-surface.md, "Layout v1", run_id and frame_id), one process, no clock: a slot gives back the run and the frame its frame names, each the text the ledger's records spell, and a later frame in the same slot that names neither leaves nothing of them (s1); the bytes a Runtime before 0.12.198 leaves zero read as no run and no frame, and a text cut short or another kind's identifier is reported, never read as one (s2). Adapted: the frames gate_live_view_s1, gate_live_view_probe and the Lab's gate_live_view_probe write name neither
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-live-view-surface::lib::gate_live_view_run::live_run_s1_a_slot_names_its_frames_run_and_frame_and_none_of_the_frame_before",
+    "actingcommand-live-view-surface::lib::gate_live_view_run::live_run_s2_zero_bytes_name_nothing_and_bytes_of_no_identifier_are_reported",
+]
+incident = ["live view run"]
 
 # Workflow #407 GPU-1 C (0.12.44; register §1.286; brief rd-1031/perf-407/brief-gpu1c.md; design rd-1031/perf-407/design-gpu1.md §2.4, §6.2 and §7 row C): the task diagnostic's post-admission OCR row of a DirectML request records requested_provider directml and resolved_provider directml, or cpu after a whole-model fallback, with the evidence's flags as they are (fallback not forbidden, observed) and no CUDA member, and the row round-trips in the ledger's existing free-text members (ledger 7)
 [[gate]]
@@ -7077,7 +7214,7 @@ tests = [
 ]
 incident = ["#513 B1-1b"]
 
-# #513 B1-H1 (0.12.134; the coordinator's work order on board #513 and rulings of 12-05 on adding a handset while the Runtime runs; runtime-client 21 unchanged; contracts/runtime-interface.md, Changing one instance while the Runtime runs; contracts/device-binding.md, The private binding file): the apply adds one Android handset the private binding file binds, which joins the device-link watch's machine and the device-state machine. On B1-1b's bench, C resolved as a bound handset (a made-up serial) with a fake device state, the fake provider's watches reporting nothing by themselves (a test hands the host a watch's list): (1) A and B drive no handset: C's add completes, C is in as an added instance is and in both machines, one watch opened and none stopped, the sampler started, and the close stops the watch. (2) B a bound handset whose watch the start opened: C's add opens a new watch first and stops the old one (two opened, one stopped; fix round 1: the fake's log has the new watch opened before the old one stopped), both machines hold B and C, nothing names B unwatched and no watch failed; the new watch's list moves C to device. (3) C with a dark screen, added and resumed: a direct run on C sends exactly one wake key before it runs and ends a success. (4) B bound at device, no watch can start: the apply completes, the running watch stays (one opened, none stopped), one device_watch_failed spawn_failed names C by device_label, C's device.link is unwatched and B's device, nothing names B; once a watch can start, a self-check of C has a tick start one and stop the old (two opened, one stopped). (5) The watch restarting (the Runtime clock held): C joins both machines, nothing opened or stopped or recorded of C, and at the restart's time a tick starts the watch again (device_watch_restarted); the watch failed: C joins unwatched with B, nothing opened or stopped and no other failure. (6) After C's add, a restart of the applied file leaves the apply's summary, the two machines' members (C) among it. (7) The apply stopped after each step from its first record on, the handset's joining of the device-link watch's machine the last (fix round 1: it joins the device-state machine with its memory): the Runtime halts, and a restart leaves the completed apply's restarted summary, C's applied row once. (8) The coordinator's ruling 48: C added, and C held at a start of the applied file, alike: nothing opened C's backends before, and once a list has C at device and the settle wait passed, the link's restore opens C's input and capture while C stays held by instance.added. (9) C a handset the file binds to no device: the apply is Denied unsupported_change naming C, the command's three records alone, nothing registered, no watch opened, the summary as it was. Fix round 1 (the coordinator's rulings 56, 58 and 59 of 12-05; the fake's watches log their opens and stops, and can hold an open, open none, or fail a stop): (10) C, the first handset, with a dark screen, added while its watch's open is held: with the apply waiting there, C is in the device-state machine and held by instance.added, and a direct run on C sends exactly one wake key before it goes on; let go, the apply completes, one watch opened. (11) B bound at device, the provider opening no watch: C's add completes, the running watch stays (one opened, none stopped), one device_watch_failed spawn_failed names C, C's device.link is unwatched and B's device, nothing names B. (12) B bound, C added and its watch in place of B's: a self-check of C and a tick open and stop nothing more until the close (the log opened 1, opened 2, stopped 1, stopped 2). (13) B bound, its sampler started at the start: C added starts no other (the sampler's thread the same). (14) B bound, the old watch's stop failing: the new watch is stopped first (the log opened 1, opened 2, stop failed 1, stopped 2), the apply fails, the Runtime halts and its close stops nothing more.
+# #513 B1-H1 (0.12.134; the coordinator's work order on board #513 and rulings of 12-05 on adding a handset while the Runtime runs; runtime-client 21 unchanged; contracts/runtime-interface.md, Changing one instance while the Runtime runs; contracts/device-binding.md, The private binding file): the apply adds one Android handset the private binding file binds, which joins the device-link watch's machine and the device-state machine. On B1-1b's bench, C resolved as a bound handset (a made-up serial) with a fake device state, the fake provider's watches reporting nothing by themselves (a test hands the host a watch's list): (1) A and B drive no handset: C's add completes, C is in as an added instance is and in both machines, one watch opened and none stopped, the sampler started, and the close stops the watch. (2) B a bound handset whose watch the start opened: C's add opens a new watch first and stops the old one (two opened, one stopped; fix round 1: the fake's log has the new watch opened before the old one stopped), both machines hold B and C, nothing names B unwatched and no watch failed; the new watch's list moves C to device. (3) C with a dark screen, added and resumed: a direct run on C sends exactly one wake key before it runs and ends a success. (4) B bound at device, no watch can start: the apply completes, the running watch stays (one opened, none stopped), one device_watch_failed spawn_failed names C by device_label, C's device.link is unwatched and B's device, nothing names B; once a watch can start, a self-check of C has a tick start one and stop the old (two opened, one stopped). (5) The watch restarting (the Runtime clock held): C joins both machines, nothing opened or stopped or recorded of C, and at the restart's time a tick starts the watch again (device_watch_restarted); the watch failed: C joins unwatched with B, nothing opened or stopped and no other failure. (6) After C's add, a restart of the applied file leaves the apply's summary, the two machines' members (C) among it. (7) The apply stopped after each step from its first record on, the handset's joining of the device-link watch's machine the last (fix round 1: it joins the device-state machine with its memory): the Runtime halts, and a restart leaves the completed apply's restarted summary, C's applied row once. (8) The coordinator's ruling of 12-28 in place of ruling 48 (since 0.12.198; contracts/scheduling-pause.md, Restore at start): C added, and C held at a start of the applied file, alike: once a list has C at device and the settle wait passed, the link's restore opens nothing of C while instance.added holds it, C's resume opens its input and capture, C is restored and nothing opens them again. (9) C a handset the file binds to no device: the apply is Denied unsupported_change naming C, the command's three records alone, nothing registered, no watch opened, the summary as it was. Fix round 1 (the coordinator's rulings 56, 58 and 59 of 12-05; the fake's watches log their opens and stops, and can hold an open, open none, or fail a stop): (10) C, the first handset, with a dark screen, added while its watch's open is held: with the apply waiting there, C is in the device-state machine and held by instance.added, and a direct run on C sends exactly one wake key before it goes on; let go, the apply completes, one watch opened. (11) B bound at device, the provider opening no watch: C's add completes, the running watch stays (one opened, none stopped), one device_watch_failed spawn_failed names C, C's device.link is unwatched and B's device, nothing names B. (12) B bound, C added and its watch in place of B's: a self-check of C and a tick open and stop nothing more until the close (the log opened 1, opened 2, stopped 1, stopped 2). (13) B bound, its sampler started at the start: C added starts no other (the sampler's thread the same). (14) B bound, the old watch's stop failing: the new watch is stopped first (the log opened 1, opened 2, stop failed 1, stopped 2), the apply fails, the Runtime halts and its close stops nothing more.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -7088,7 +7225,7 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_5_a_handset_added_while_the_watch_restarts_or_has_failed_waits_with_the_others",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_6_a_restart_after_a_handset_was_added_leaves_the_summary_the_apply_left",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_7_a_handsets_apply_stopped_after_any_step_restarts_to_the_completed_applys_state",
-    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_prepared_by_its_links_restore_as_after_a_restart",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_left_alone_until_its_resume_as_after_a_restart",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_9_a_handset_the_binding_file_binds_to_no_device_is_refused",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_10_a_direct_run_while_the_added_handsets_watch_opens_passes_the_start_gate",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_11_a_new_watch_the_provider_does_not_open_unwatches_the_added_handset",
@@ -7703,6 +7840,22 @@ tests = [
 ]
 incident = ["TASK-LIFT"]
 
+# The paused tasks a client reads (since 0.12.198; runtime-client 45; contracts/policy-suspension.md, "What a client reads"), on gate_task_lift's fixture: a pair paused on a screen its package never recorded is listed by actingd suspended on the closed root, and on the next start, which evaluated nothing yet, a ScheduleExplanation with with_paused_tasks on a connection bound to ui answers paused_tasks with that one pair, its dispatch, its pause_cause, its failure_code and the settlement's time as the report's row has them, tasks_total 1; without with_paused_tasks the answer has no such member; once the pause is lifted by hand the list is there, empty, tasks_total 0 (l5). Adapted: every ScheduleExplanation the host's gates send says with_paused_tasks false, asserting what it did
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l5_a_client_reads_the_paused_tasks_the_report_lists_before_any_evaluation",
+]
+incident = ["paused tasks read"]
+
+# Whether the catalog in use still has a paused task (since 0.12.198; runtime-client 45; contracts/policy-suspension.md, "What a client reads", in_catalog), on gate_372k5's generations of a catalog: four tasks of one application paused under generation 1 are each in_catalog true; under generation 2 the one it dropped and the one it gave to another application are false, the one it kept and the one another task continues (continues_from, held by that pause) true, all four still listed (l6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l6_a_row_says_whether_the_catalog_in_use_still_has_its_task",
+]
+incident = ["paused tasks read"]
+
 # RESUME-DEFER (the coordinator's rulings RD1 to RD9 and its tests T1 to T6; contracts/scheduling-pause.md, "A member whose device another member holds"): the resume of a member of a device group of several whose reconnect claim another member's lease keeps past its wait lifts the pause (and with person_dealt_with ends the wait), answers Completed with scheduling_resume_reconnect_deferred (info: holder_kind, timeout_ms) as its cause and writes that row's record, and queues the reconnect on a resume_reconnect claim of the Runtime's own that keeps the member's routine gate closed until it is granted; a fenced member and an instance alone on its device are refused lease_queue_expired as before. On gate_437_g1's shape (A and B one group, C alone, manual clock, stuck recovery off, a startup package on B only); the holder is A's own resume whose reconnect waits in its first input open (the ruling's fallback: the fixture has no catalog to hold a scheduled run of A). T1: B deferred, no pause, nothing prepared under the resume, one record; B's first lease is the reconnect's and every other lease of B, its startup package's included, follows its preparation by ledger sequence. T2: B fenced is refused, its pause unmoved. T3: C alone behind a person's lease is refused, its pause unmoved. T4: B deferred while A's resume reconnects; B's reconnect follows A's. T5: a failed deferred reconnect cancels B's startup claim and keeps the lift. T6: a resume with a person's word ends the wait and defers the reconnect. No existing test changes its expectations
 [[gate]]
 coverage = "Y"
@@ -7841,6 +7994,17 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
+# The adb gate, S4 (since 0.12.198; contracts/linear-steps.md, "External steps", "The adb gate"), the host's half, on a gate of the test's own: the gate goes by the job and the device of an external step while the step runs, by those of two while two run and of none once they ended; one that was started anew is told at the very next tick, once; one that does not answer as the step begins is said with why, stops nothing and is told as soon as it answers. What a step does not lend its program is in the refusal's record, in its count and in the fact's row by the guard's word, two words of one program each on its own. The job itself, on the system's own: a tree of three processes in a job that has a name is ended whole at its deadline, and the name is taken until the job is let go and free for another then; a job has a machine-wide name until every one is taken, then one of the session with the system's number for why, and either is seen as the gate looks for it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::process_tree::tests::a_tree_in_a_named_job_is_ended_at_its_deadline_and_the_name_is_free_again",
+    "actingcommand-device::lib::process_tree::tests::a_job_gets_a_name_of_the_session_once_no_machine_wide_one_is_left",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::an_external_step_is_known_to_the_gate_for_as_long_as_it_runs",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::what_a_step_does_not_lend_is_recorded_in_the_guards_words",
+]
+incident = ["external programs and adb, 12-27"]
+
 # The adb guard (since 0.12.194; contracts/policy-suspension.md, "A failure that pauses at its first occurrence"), a run the policy dispatched on a fake device whose adb server's reads the test gives, no program started: a server that is another process once the external step ended fails the run with external_adb_server_changed, replaced_pid and pid the two processes; one that is not found right before the program would start fails it with external_run_spawn_failed at the stage adb_server, one external_adb_server_unknown in the daemon's log at the Runtime's start and one at the step; another file in the adb guard's place since the start fails it with that code at the stage adb_guard, its state sha256_mismatch, itself one line of the daemon's log. Each settles class severe and pauses its task at this first failure, no rerun scheduled, the pause told once in the daemon's log
 [[gate]]
 coverage = "Y"
@@ -7901,6 +8065,19 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, S5 (since 0.12.198; contracts/runtime-config.md, "What the Runtime records of the gate"): what the gate is told by the system, that this test's own process listens on each of its ports, the ports of both families together, and the command line it was started with; and what the Runtime makes of what the gate says: another program's adb server it ended on another port is one record with that port, one it left is one warning with why, the port and the system's number, and how the gate stands says how many are left and names one that is another program's for sure before one nobody can tell, until it is gone; a program whose servers are ended over and over is one warning and in the fact at once, then one record an hour with how often by then, its adb at another place the same program, none in an hour without one, and past twenty programs the ones that grew least together; a server of the protected adb on another port is in how the gate stands with its port and process while it runs, and is no record
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-host-metrics::lib::tcp_listener::tests::every_process_that_listens_is_told_with_its_ports",
+    "actingcommand-host-metrics::lib::tcp_listener::tests::the_system_names_the_ports_this_test_listens_on",
+    "actingcommand-host-metrics::lib::windows::tests::a_processs_command_line_is_the_one_it_was_started_with",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_programs_server_that_was_left_is_recorded_and_shown_for_as_long_as_it_stands",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_program_whose_server_is_ended_over_and_over_is_one_record_and_then_one_an_hour",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs",
+]
+incident = ["another program's adb stops the shared server"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"
@@ -7948,6 +8125,27 @@ tests = [
 ]
 incident = ["#522"]
 
+# Workflow #522, since 0.12.198 (the coordinator's rulings of 12-28; contracts/display-adapter.md section 15, "The factor the marks' places give"; no interface revision; new codes display_calibration_refined and display_calibration_refinement_refused, new keys refined_factor_milli and refined_misplaced_px): a calibrated instance's run on marks laid out by 1.2226, whose sweep places a factor pixels out of place, takes the factor of their places, verifies it, stores it in a row its reader takes, maps its input by it and records both factors and distances in one Info runtime.lifecycle_observed record under its links, and no record type a list of failures is made of names it, here and in (2) and (3) (1); with one mark apart that factor is 3 pixels off where the placed one is 2: the placed one is stored, beside the record that says calibration_misplaced (2); where the other page shows, the run fails calibration_misplaced told of the placed candidate, sends and stores nothing, and its record says calibration_unverified (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_refine::refine_a_run_takes_stores_and_records_the_factor_of_the_marks_places",
+    "actingcommand-runtime-host::lib::tests::gate_522_refine::refine_a_factor_no_nearer_is_recorded_and_the_placed_one_is_stored",
+    "actingcommand-runtime-host::lib::tests::gate_522_refine::refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was",
+]
+incident = ["#522"]
+
+# Workflow #522, since 0.12.198 (contracts/display-adapter.md section 15, "What a failure measured"; no interface revision; new keys unmet_target_id, unmet_target_problem and unmet_target_score_milli, new vocabulary unmet_target_problem): a calibrated instance's run whose calibration placed its factor and recognised no page names, on the receipt and on its one failure record, the target that kept the declared page from being recognised. A template that scores 0.61 as it is and 0.90 when both sides are smoothed, at 0.75: template_below_threshold, 610; with execution.smoothed_retry.enabled true the same frame completes the run and stores its factor (1). A text: anchor_not_matched with the template's score and no read, text_not_read, text_mismatch and low_confidence with the read's confidence, and neither the text read nor the one expected anywhere in the outcome (2). A provider that is unavailable or out of its time ends the run contained_task_vision_provider_failed, not calibration_unverified, with no input and no fact, and names no target (3). A run that measures one frame after another after its application's restart, on the marks of gate_522_refine, records the refused factor once for two frames that differ in the read's confidence alone, with the first one's, and again for the frame whose word is another (4). Adapted: c3_a_failed_measurement_names_its_page_its_candidate_and_the_farthest_mark finds the target named where the second frame is the one not recognised, and refine_a_factor_the_page_does_not_verify_leaves_the_failure_as_it_was finds it on the record of the refused factor and not on the failure
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_unmet::unmet_a_template_is_named_with_its_score_unless_the_runs_switch_has_it_found",
+    "actingcommand-runtime-host::lib::tests::gate_522_unmet::unmet_a_text_is_told_by_its_word_and_confidence_and_never_by_what_was_read",
+    "actingcommand-runtime-host::lib::tests::gate_522_unmet::unmet_a_provider_that_is_unavailable_or_out_of_time_is_a_recognition_failure",
+    "actingcommand-runtime-host::lib::tests::gate_522_unmet::unmet_a_run_records_a_refused_factor_again_for_another_word_and_not_for_another_score",
+]
+incident = ["#522"]
+
 # Workflow #522 (contracts/display-adapter.md section 15, "The entries that only read"; the coordinator's rulings of 12-20 on the first-run calibration, items 21, 22 and 26): on a calibrated instance a Lab request (its press included), a ladder's comparison and DisplayRuleView map by the row a run stored for their frame's exact shape as by the factor given; without it calibration_missing, no input record and the fact as it was, byte for byte.
 [[gate]]
 coverage = "Y"
@@ -7958,6 +8156,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_stored::a_ladder_recognises_the_entry_page_under_the_stored_row",
     "actingcommand-runtime-host::lib::tests::gate_522_stored::a_ladder_without_its_frames_row_compares_nothing_and_holds",
     "actingcommand-runtime-host::lib::tests::gate_522_stored::the_three_readers_leave_the_fact_byte_for_byte",
+]
+incident = ["#522"]
+
+# The rotation of an observed frame (since 0.12.198; runtime-client 45; contracts/runtime-interface.md, "The rule a frame is judged under"; contracts/display-adapter.md sections 11 and 15): on a calibrated instance with a stored row a client that observed a frame and names it in DisplayRuleView (frame_id, no rotation) is answered as one that states the rotation the frame recorded, which frame_rotation says, although the display turned since; a frame that recorded another rotation, or none, is calibration_missing as when that is stated; an identity never answered and another size are answered as with the rotation unstated, without frame_rotation; no input record, the fact as it was. The host holds the latest 64 frames of each instance by identity and size, none of another instance or of a removed one, and no rotation of a frame that is a part of its display or turned from it. Adapted: every DisplayRuleView gate_392_rev22 sends says frame_id none, asserting what it did
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::the_rule_view_of_an_observed_frame_takes_the_rotation_that_frame_recorded",
+    "actingcommand-runtime-host::lib::host::observation::observe_mark_tests::the_rotations_of_an_instances_latest_frames_are_held_and_no_others",
+    "actingcommand-runtime-host::lib::host::observation::observe_mark_tests::a_frame_that_is_not_its_whole_display_has_no_rotation_to_hold",
 ]
 incident = ["#522"]
 
@@ -8392,6 +8600,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_live_first_frame::lff_h2_the_display_turned_after_the_first_frame_drops_none",
 ]
 incident = ["live view first frame"]
+
+# gate_live_view_run (host): the console's live view and the run on its device (since 0.12.198; runtime-client 45; contracts/live-view.md, "The words of a view"; contracts/live-view-surface.md, "Layout v1"), on gate_live_view_s2's fake device and manual clock, read through the surface's reader (Windows only): a view of a device a run holds is following_work with until_unix_ms, the run's host deadline as its answer names it, in the status and in the header, the same after the clock moved on, and none before the run and after it (a); the slot of a run's frame names the run and the frame its capture.completed links, the slot of an observation's names its own frame and no run (b)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_run::live_run_a_a_view_that_follows_a_run_says_the_runs_host_deadline",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_run::live_run_b_a_slot_names_the_run_and_the_frame_the_ledger_holds",
+]
+incident = ["live view run"]
 
 # gate_fg_gate_removed (0.12.185; the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate; contracts/application-lifecycle.md, "The foreground gate"; no new code, no ledger word, no configuration key, no interface revision), in the place of Workflow #515 FREE-TOUCH's row: no input of an emulator or an Android handset is refused by what is in front, and none reads it, on a fake device that counts each foreground and each window focus query. An emulator with another application in front sends a tap, a long tap, a swipe, two drags and the back key, each with one intent and one commit, no command.rejected, the front never read (s1). An Android handset whose default display's focus is another package's window, a system window, nothing, no block of it or a read that would fail sends a tap and the back key each time, neither the front nor the focus read (s2). With adb answering nothing a tap is sent, device.connected, application.foreground and task.page stay and the instance is not fenced (s3). (s4), a Lab tap while the application does not run, is hs5_a_lab_tap_before_the_application_runs_is_sent_and_recorded_performed, in HS-5e's row. A scheduled run whose one tap leaves a screen its package does not know, another application in front throughout, ends with the arrival wait's own code (contained_task_step_unconfirmed), and the shipped trigger item pack_logic starts one ladder for it (s5). The switch before a run writes application.foreground: the instance's own package when it changed and nothing when it did not, another one read in front and, once the startup run succeeded, the instance's own again, not after a startup run that failed (gate_mapp2b's s6); an iOS handset's writes none, its application in front or behind (s6). A store update package's own run on an Android handset with another application in front and holding the focus throughout completes on home, its store step's tap sent, neither the front nor the focus read; with no store allowed it is denied application_store_not_allowed before any capture or input (s7). Since 0.12.196 s1, s2, s5 and s7 also count that no input of an emulator or an Android handset, with a frame or without, reads an iOS handset's orientation
 [[gate]]
@@ -8858,3 +9075,52 @@ tests = [
     "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t4_a_lost_link_explains_the_devices_failures_and_none_of_the_display",
 ]
 incident = ["12-28 handsets unwatched"]
+
+# The closed disk capacity gate and the policy (since 0.12.198; contracts/capacity-admission.md, "While the gate is closed"; contracts/scheduling-blackout.md, "Order of the deferrals", position 2a), the performance loop held, the Runtime clock manual, the free space the test's: with no space free a due task waits with capacity_admission_refused, operation evaluate_policy_cycle, no wake and no dispatch intent, the schedule explanation names it and since when, and rounds minutes apart write no policy record, no failure, no summary and nothing of severity error; the sample that closes the gate and the one that opens it each wake the driver once, for one summary and one pressure record, the samples between them never, and the round after the opening is dispatched and granted; a threshold raised above the free space by instruction holds the task and clearing it wakes the driver and lets the next round dispatch; another volume that closes or opens the gate is recorded and wakes the driver within the material changes' floor, another with room waits for it; each closing, by a full volume, one that cannot be read (its cause) or a raised threshold, is one runtime.failed record capacity_gate_closed of severity error with the volume's uses, its free bytes and the hard line, each opening one capacity_gate_opened of severity info with how long it was closed, each handed to the daemon's log once, a changed threshold's before its request is answered, and with no space free the closing's is the one error; a start whose restored threshold closes the gate says so once more, its ticks and rounds never, and the opening counts from that start; an asleep instance has neither a due task nor a wake while the gate is closed and is woken in the round after it opened, an awake one's due task stays due.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_a_due_task_waits_with_its_reason_and_no_round_writes_a_record",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_the_opening_wakes_the_policy_once_and_the_next_round_dispatches",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_a_threshold_above_the_free_space_holds_the_due_task_until_it_is_cleared",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_a_start_that_finds_the_gate_closed_says_so_once_and_counts_from_there",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_another_volume_that_closes_or_opens_the_gate_is_recorded_and_wakes_at_once",
+    "actingcommand-runtime-host::lib::tests::gate_486_asleep::capacity_closed::capacity_closed_an_asleep_instance_is_woken_for_no_task_until_the_gate_opens",
+]
+incident = ["#513 hot 2"]
+
+# The device-link watch, what the review of its repair of 12-28 left (since 0.12.198; contracts/runtime-config.md, "The device_link section"). A first list that does not come: nothing told before its time, then one device_watch_failed (first_list_overdue) in the ledger and one line of the daemon's log, every handset unwatched and unavailable, the watch neither stopped nor opened again; the late list one device_watch_recovered, the handset at device restored after its settle wait with nobody asked, one that is gone waiting as gone (rd2_t8, through the host and in the machine); an overdue watch that ends is started again by the budget, and a person's self-check starts another, whose own overdue list makes the handset wait again. Lines: a serial keeps its spaces; a line without a tab, a serial or a printable state, or that is no text, is left out and counted wherever it stands and the bound handset beside it is read, while a payload of such a line alone stays protocol_invalid; they are told before their list, again only when there are more, as one device_watch_lines_skipped that moves no handset. A lost link: on a handset the watch sees gone, a spent recovery chain keeps contained_task_navigation_recovery_exhausted and a page for a person contained_task_person_required, no link state named; the fatal input of a scheduled run isolates the instance over the input's own failure while its handset is unwatched, and ends device_link_lost with nothing isolated when the watch sees it gone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_serial_with_spaces_is_kept_as_it_is_and_the_others_are_read",
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_line_that_names_no_device_is_left_out_and_counted_and_takes_no_other_with_it",
+    "actingcommand-runtime-host::lib::provider::tests::rd2_t1_lines_left_out_of_a_list_are_told_before_its_links_and_not_with_each_list",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t1_the_lines_a_list_leaves_out_are_recorded_and_move_no_handset",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t8_a_watch_without_a_first_list_is_told_and_its_late_list_brings_the_handset_back",
+    "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t8_a_first_list_that_does_not_come_is_told_once_until_it_comes",
+    "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t8_an_overdue_watch_is_started_again_by_its_end_or_a_persons_self_check",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t4_a_fatal_input_of_a_scheduled_run_isolates_an_unwatched_handset_and_not_one_that_left",
+    "actingcommand-runtime-host::lib::tests::gate_373_nav5::n5_7_a_spent_chain_on_a_handset_the_watch_sees_gone_keeps_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_479_person::person_a_run_meeting_the_page_on_a_handset_the_watch_sees_gone_still_waits_for_the_person",
+]
+incident = ["12-28 handsets unwatched"]
+
+# Every application of a phone comes back with it, and one an instance pause holds is left alone until the pause ends (since 0.12.198; contracts/runtime-config.md, "The device_link section"; contracts/scheduling-pause.md, Restore at start; contracts/device-group.md, Handsets of one Android device; production, 2026-12-28: after a start one of a phone's two applications stayed unavailable under unwatched, a state its link was not in, with no link record of it). Through the host, A and B two members on one made-up serial: a first list with the phone at device finds both available, nothing prepared again and no wait (h8); after a start that passed B over for its pause, B's stored self-check still passing, B's availability names the self-check and not the last Runtime's link state, the first list opens nothing of B's, and B's resume prepares it once and brings it back (h9); a member whose self-check fails is the only one unavailable, for that self-check, is taken up by the probes and comes back by the restore's next try (h10); the phone gone and back, both wait and both are restored, each prepared once, under the global pause too (h11); a late first list restores both with nobody asked (h12); a person's self-check of one makes it available and takes the other out of unwatched, and the watch started again restores both (h13); while the phone is held for an unconfirmed close of A's, B's restore stays owed, told once with A named, no claim refused and no try spent, and follows once A's fence is lifted (h14); B paused and A not, the phone gone and back or its first list late: A alone is prepared and restored, nothing of B's is opened until its resume, which prepares it once (h15); a pause that ends with no reconnect leaves B's preparation to the link's restore (h16); a thermal hold of the last Runtime gives way at the start to the self-check B still needs (h17). A handset alone goes through the steps it had: its start's preparation, and one more, one wait and one restore for its link's return; paused, it is left alone until its resume (rd2_t3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h8_a_start_that_finds_the_phone_listed_has_both_members_available",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h9_a_member_the_start_passed_over_is_left_alone_and_comes_back_at_its_resume",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h10_a_member_whose_self_check_fails_is_the_only_one_unavailable_and_for_that",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h11_a_phone_that_leaves_and_comes_back_brings_both_members_back",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h12_a_late_first_list_brings_both_members_back",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h13_a_persons_self_check_of_one_member_brings_both_back",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h14_a_member_waits_for_the_other_ones_hold_of_the_phone_and_comes_back_after_it",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h15_the_member_that_is_not_paused_comes_back_alone_and_the_paused_one_is_not_touched",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h16_a_pause_that_ends_with_no_reconnect_leaves_the_preparation_to_the_links_restore",
+    "actingcommand-runtime-host::lib::tests::gate_437_ag1::ag1_h17_a_device_state_hold_of_the_last_runtime_gives_way_at_the_start",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t3_a_handset_alone_is_prepared_by_its_start_and_once_by_its_links_return",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t3_a_paused_handset_alone_is_left_alone_until_its_resume",
+]
+incident = ["12-28 one of two applications back"]

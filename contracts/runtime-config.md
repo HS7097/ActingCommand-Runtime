@@ -209,12 +209,12 @@ To move both past one of the present values, name both in one request.
 A `hard_bytes` set by instruction above the space that is free now is taken as it is, and so is one
 a start restores. The Runtime does not stop, and a start prepares every instance as usual, but no
 new work is let in: a lease, a run or a monitor's probe is refused `capacity_admission_refused`, and
-a startup package is refused once and not queued again. The scheduler does not wait for the space.
-At every policy evaluation (every 60 s at the latest, sooner when a fact or a resource changes) each
-application with a task due is dispatched once and refused once, at most one task an application, and
-each time the ledger gets at least three records: `policy.dispatch_intent`, then
-`policy.dispatch_rejected` and `runtime.failed`, both of severity error. That goes on until the free
-space is at `hard_bytes` or above, or the value is lowered; a disk that is really full does the same.
+a startup package is refused once and not queued again. Since 0.12.198 the scheduler waits for the
+space: a due task is deferred with that code, dispatched by no evaluation and recorded by none, and
+the schedule explanation says so ([capacity-admission.md](capacity-admission.md), "While the gate is
+closed"); in 0.12.197 every evaluation dispatched it and had it refused, with three records or more.
+That lasts until the free space is at `hard_bytes` or above, or the value is lowered, and the next
+evaluation, which that change wakes, dispatches as usual; a disk that is really full does the same.
 To end it, clear the key (`config clear`, the file's value is in force again) or set a lower one:
 neither is held by the capacity check, and both are in force before the request is answered.
 
@@ -666,6 +666,7 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.evaluation.escalate_after` (ISO-PE, #419) | integer `1..=4294967295` | `3` |
 | `scheduling.no_progress.enabled` (SS-4, since 0.12.34) | boolean | `true` |
 | `scheduling.resource_book.enabled` (Workflow #522 BOOK-B4a-3, since 0.12.190) | boolean | `false` |
+| `scheduling.resource_book.spending` (Workflow #522 BOOK-B4b-4b, since 0.12.198) | boolean | `false` |
 | `scheduling.task_held.enabled` (Workflow #438 HELD-1, since 0.12.56) | boolean | `true` |
 | `scheduling.task_held.after_ms` (Workflow #438 HELD-1, since 0.12.56) | milliseconds `60000..=86400000` | `1800000` |
 | `scheduling.device_group.switch_failure_cooldown_ms` (Workflow #437 MAPP-2b, since 0.12.60) | milliseconds `1..=3600000` | `300000` |
@@ -804,9 +805,11 @@ also per instance, `instance.<instance id>.scheduling.resource_book.enabled`, in
 `scheduling.resource_book` member, default `section:scheduling.resource_book.enabled`; both are
 settable. `EffectiveConfig::resource_book_enabled(instance_id)` returns the value in effect, the
 instance's own or the section's, read for every instance of the snapshot at every evaluated policy
-cycle and every policy admission. The book is written the same either way, but that a run whose package
-leaves a key to its own later reading opens the key's row on it only with `true` (Workflow #522 BOOK-RB;
-[resource-readings.md](resource-readings.md), "Bookings", *Read back*). With `false`, never turned
+cycle and every policy admission. The book is written the same either way, but that only with `true` a
+run whose package leaves a key to its own later reading opens the key's row on it (Workflow #522 BOOK-RB;
+[resource-readings.md](resource-readings.md), "Bookings", *Read back*), and a run that went on from a press
+no page confirmed, or that ended without a terminal, stops rows for it (Workflow #522 BOOK-B4b-4a, since
+0.12.198; *Not confirmed* and *Stopping* there). With `false`, never turned
 on, no book is read, and every evaluation, admission and identity is the one before the key, and so is
 every record but the book and its warnings: whatever the switch, since the same version, a run books
 nothing on a reading a timeline reset has cleared ([resource-readings.md](resource-readings.md),
@@ -833,6 +836,23 @@ reading expires at the latest.
 *Going back to a version that does not know the switch* (`actingd-config` below 65), from an instance
 it is on for, is the same case, since that version reads no book: turn it off by an instruction, wait
 until every key a run had booked on was read once, and only then take the member out of the file.
+
+*Whether its rows stand for the runs before them* (Workflow #522 BOOK-B4b-4b, since 0.12.198;
+`actingd-config` revision 77). `scheduling.resource_book.spending` (boolean, default `false`), in the file
+the same `resource_book` member of the section and of an instance's own `scheduling`, also
+`instance.<instance id>.scheduling.resource_book.spending`, default
+`section:scheduling.resource_book.spending`; both settable, read with `enabled` at the same places. With it
+on, a spending gate goes on by a key's row where a run told its turns would else have the key read first,
+for the rows of which the Runtime knows enough ([resource-readings.md](resource-readings.md), "Bookings", *A
+row that stands for the runs before it*). **It decides what is spent, and what is spent cannot be taken
+back**: what to look at first is in [scheduling/README.md](scheduling/README.md), "Before its rows stand for
+the runs before them". It does nothing where `enabled` is off for the instance:
+`EffectiveConfig::resource_book_spending(instance_id)` returns `false` there, whatever is written.
+
+Turned off, by an instruction or in the file, the next evaluation has none of it: each key a run told its
+turns took since its reading is read once, and nothing is left to wait for, so the record alone never says
+too much by it. Going back to a version that does not know it (`actingd-config` below 77) takes the member
+out of the file and nothing else; going back below 65 is as above, by turning `enabled` off first.
 
 **Held records (Workflow #438 HELD-1, since 0.12.56; `actingd-config` revision 29,
 [component-interfaces.md](component-interfaces.md); [v012-register.md](v012-register.md) §1.327).**
@@ -1162,12 +1182,24 @@ link change, restore or timer. The values are starting points the real-device ch
   and unavailable until a person's self-check of a handset starts the watch again. Since 0.12.197
   each such record is also a line of the daemon's log, `ERROR actingd: device_watch_failed` with
   its `device_watch_problem`.
+- Since 0.12.198 a watch that runs and gives no first list is told too. adb writes the list as soon
+  as it is asked, so the watch has the time its adb has for one command from its opening, a restart's
+  included (`command_timeout_ms` of the first bound handset by alias, 12 000 ms by default; no key of
+  its own). Then it is one `device_watch_failed` with `first_list_overdue`, with its line in the
+  daemon's log, and every handset is `unwatched` and unavailable. The watch is left running: its
+  first list, when it comes, is `device_watch_recovered`, and each handset goes on by its state in
+  it, one at `device` through `settle_ms` and its preparation, with nobody asked. If the watch ends
+  instead it is started again as above; a person's self-check of a handset starts another at once.
 - The watch reads one frame each time the device list changes: four hexadecimal digits, the
   payload's length in bytes, then the payload, one line `<serial>`, a tab, `<state>` and a newline
   per device (`0000` for no device). A Windows adb writes each newline as a carriage return and a
   newline while the length still counts the newline alone; since 0.12.197 the pair is read as the
   newline (until 0.12.196 it was an output of unknown shape). A carriage return without its newline
-  still is one.
+  still is one. Since 0.12.198 a line is cut at its first tab and its serial kept as it is, spaces
+  included. A line that is no text, or has no serial or no printable state around that tab, is left
+  out and the others are read; a list with more such lines than the one before it is one
+  `device_watch_lines_skipped` with their `count`. A payload in which no line can be read is still an
+  output of unknown shape (until 0.12.197 one such line, or a serial with a space, made it one).
 - A run whose device fails (its capture or its input does not open or fails) while the watch sees
   its handset at another state than `device` ends with `device_link_lost`, that failure its cause.
   Since 0.12.197 two failures keep their own code: any met while the handset is `unwatched`, when
@@ -1181,9 +1213,37 @@ link change, restore or timer. The values are starting points the real-device ch
   ladder, which the link's guard stops at once; a direct run isolates nothing. The other
   applications of the handset are not touched. Either way a person's self-check of the handset is
   what brings it back, as before, when the watch failed.
+  Since 0.12.198 an end the run itself decided on what the handset had shown keeps its own code too,
+  whatever the link: its navigation's (`contained_task_navigation_*`), a page or a dialog's (an
+  interrupt page's limit or end, `contained_task_application_update_required`,
+  `contained_task_person_required`, `contained_task_maintenance`,
+  `contained_task_environment_reset`, a choice on a screen no page is recognised on), and a capture
+  pause for memory that the run's stop ended. A device failure met on the way there is still the
+  link's.
 - A handset back at `device` for `settle_ms` gets its preparation on a self-check claim; a failed
   one is tried again after each wait of `restore_retry_ms`, and when they are used up the Runtime
   waits for the next link change or a person's self-check.
+- Since 0.12.198 every application of one phone comes back with it, each by its own preparation, one
+  after the other on the phone's queue; one whose self-check fails is unavailable alone. The first
+  list finds a handset prepared only when this Runtime prepared it, whatever a self-check kept by a
+  clean restart says. While the phone is held for another member's unconfirmed close
+  ([device-group.md](device-group.md), "A failure stays where it belongs") a member's preparation
+  stays owed and spends no wait of `restore_retry_ms`; it is told once, by a
+  `device_held_for_member_close` record of that member with the other one as its `alias`.
+- Since 0.12.198 a handset an instance pause holds, in any stage, is left alone
+  ([scheduling-pause.md](scheduling-pause.md), "Restore at start"): the first list, a link that
+  comes back and a late first list queue no preparation of it and open nothing (until 0.12.197 they
+  prepared one without a passed self-check). It stays withheld until its self-check, and the
+  phone's other applications come back without it. The end of the pause prepares it: the reconnect
+  of its resume or of its deadline, after which nothing is owed, or, when the pause ended without
+  one or that reconnect failed, the link's own preparation at once. The global pause is no such
+  pause: under it a handset is prepared as ever.
+- Since 0.12.198 a handset's availability names a link state (`device_link:<state>`) only while its
+  link is in it. At a start, back at `device`, and once a person's self-check started the watch
+  again, the handset is withheld by the self-check gate instead (`backend_selfcheck:unchecked`,
+  `availability_source` `self_check`) until its preparation passes. One that fails is then the
+  reason, and the handset is probed as any instance its self-check made unavailable
+  ([scheduling/README.md](scheduling/README.md), "An unavailable instance is probed again").
 - `kick_once` sends one `adb -s <serial> reconnect` per `offline` episode (only that transport);
   `wait` sends nothing. No value makes the Runtime run `kill-server`, `reboot`, `usb` or `tcpip`.
   Workflow #437 AG-1 (since 0.12.135): the members of a device group bound to one serial share
@@ -2653,10 +2713,10 @@ which an adb prints and ends at.
   goes by the file's or by what it was told last. **So a mode or a list that `config set` alone set does
   not hold while the Runtime is restarted or a version is installed: the file's do, and a program they do
   not let pass is refused meanwhile, with its warning. The same goes for `off`: a gate that goes by a
-  file that says `enforce` or `observe` ends another program's adb server on 5037 as those modes do,
-  though an instruction had set `off`, each time the Runtime is restarted, a version is installed, no
-  Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to hold for good
-  belongs in the configuration file.**
+  file that says `enforce` or `observe` ends other programs' adb servers, on 5037 and on other ports, as
+  those modes do, though an instruction had set `off`, each time the Runtime is restarted, a version is
+  installed, no Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to
+  hold for good belongs in the configuration file.**
 - **The real server** is the one on the configured port. The gate takes it on where the protected adb
   listens there, whoever started it, and has the protected adb start one (`start-server`, with the port
   and the switch above) where nobody listens, at most once a minute and after it saw to 5037. It starts
@@ -2689,6 +2749,46 @@ which an adb prints and ends at.
   them is ten minutes ago: something starts it again, which ending it does not stop. Every server ended
   is a line of `adb-gate.log`, and the last one of the watchdog's log (`adb_gate_server_closed`). Nothing
   but the mode `off` turns this off.
+- **Other programs' servers on other ports** (since 0.12.198). An adb server another program starts on
+  any other port would take the phones on USB from the real one, so the gate looks every five seconds, as
+  long as it has its own port, at every process of the machine that listens, and ends such a server. **One
+  that is started again each time, as the tools another program brings along do, is ended each time, for
+  as long as the gate stands and however often that is: what that program needs an adb server of its own
+  for does not work any more, the tools of an emulator with an adb of theirs among it. The way to let such
+  servers live is `adb_gate.mode` `off`**, which switches the rest of the gate off too (*Modes* below) and
+  holds for good in the configuration file alone (above); there is none for one program. The Runtime is not
+  affected, since its own adb goes to the configured port directly. Whoever uses the protected adb instead
+  reaches the real server through the gate. A client is never ended. All of this has to be known, twice,
+  the second time while the gate holds the process:
+  - its mode is `enforce` or `observe`; by `off` it does not even look;
+  - its file goes by adb's own name and is not the protected adb, whose servers are never ended here, on
+    whichever port;
+  - its command line has an adb server's words before any command: `server` with `fork-server`, as an adb
+    starts its server, or with `nodaemon`;
+  - it listens on a TCP port, and none of its ports is the configured one. Another adb there may be what
+    the Runtime speaks to and is only said (`server_other_program`);
+  - its adb is not the one another installation of this software has, as above.
+
+  With one of them missing it is no such server and nothing is said; nor is anything of one that ended by
+  itself meanwhile. Where one cannot be told of what may be one, it is left and said (`elsewhere_untold`):
+  an adb whose process, file or command line cannot be read, as another user's, and a program of another
+  name that was started with an adb server's words. A process the system does not let the gate end is left
+  too (`elsewhere_close_refused`): the gate takes no more rights than it has, and tries that process again
+  after a minute, then after twice as long each time, up to an hour. What has a bound is what is said, not
+  what is ended: the first server ended of each program is `adb_gate_server_closed` with its port and one
+  line of `adb-gate.log`, and the further ones are counted (`closed` of the gate's counts); what is left is
+  `adb_gate_server_left`, once a day at most for each program and reason, and `left_servers` of the gate's
+  own answer has what the last look left.
+
+  *A server of the protected adb on another port than the configured one*, as the one from before that port
+  was changed, takes the phones too. It is never ended, and it is told: `protected_elsewhere` of the
+  gate's own answer has its process and its port for as long as it runs, and so has the fact below. End it
+  by hand once it is seen to be none that is used.
+
+  *Two installations that run at once, both on ports of their own*: the gate that stands on 5037 is one of
+  the two's. It knows the server of the other by its adb and leaves it. A server on the other's configured
+  port that another adb started there, as where an instance of that installation names one (`adb_path`), is
+  another program's to it and is ended, each time, and the devices of that installation are gone with it.
 - **An update** replaces the gate's file while it runs ([install-cli.md](install-cli.md), "the
   short-lived helpers"). The gate of the new build then takes the earlier one's place: that one stops
   listening and ends every connection it has, and ends itself once the new one has the port; when the
@@ -2697,14 +2797,15 @@ which an adb prints and ends at.
   recorded yet is in `adb-gate.log` alone.
 - **The control channel** is a named pipe only the current user can open. Over it a program asks how the
   gate stands, sets its rules, reads what was judged and what is to be recorded, says what of that is,
-  hands the port over and tells the gate to leave (`crates/adb-gate-link`). The gate keeps nothing across
+  says what an external step lends for as long as it holds the line (since 0.12.198), hands the port over
+  and tells the gate to leave (`crates/adb-gate-link`). The gate keeps nothing across
   its end.
 - **Telling it to leave.** `tools\actingcommand-adb-gate.exe --leave 5037` ends the gate that stands,
   which starts no adb server any more, and prints the process id of the one behind it, which runs on.
   Exit 0 once no gate stands, 1 with the reason else. Whoever keeps a gate starts another, so this is
   for when neither the Runtime nor the watchdog's task does.
-- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the server on
-  a port other than 5037; it does not end on request (above), only with its process.
+- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the protected
+  adb's server on a port other than 5037; it does not end on request (above), only with its process.
   - *From 5037 to a port of its own.* The gate ends the server on 5037 itself, takes the port and then
     starts one on the new port; only a server it leaves (`port_other_installation`, and with
     `adb_gate.mode` `off` any, `port_mode_off`) has to be ended by hand. So that there are never two
@@ -2740,6 +2841,11 @@ which an adb prints and ends at.
   protected adb: it is the process that listens on the server's port, and it connects to the gate
   only for a device with a way back to it. While nobody can say which process that is, nobody
   passes.
+- **The one exception: the programs of an external step** (since 0.12.198). What the Runtime itself
+  starts for an external step, and whatever that starts, is told by the job it runs in and not by its
+  file: it reaches the one device the step lends, the protected adb too, and is refused everything else
+  ([linear-steps.md](linear-steps.md), "The adb gate"). No other program is judged by who started it.
+  Where the system does not say whether a process is in such a job, who would pass is refused.
 - **What nobody may**, the protected adb included, in every mode: what touches the whole server.
   That is ending it (`host:kill`), clearing every forward or connection (`host:killforward-all`,
   `host:disconnect:` without an address, `host:reconnect-offline`), and a forward, a removal of one
@@ -2750,7 +2856,8 @@ which an adb prints and ends at.
   classification, `actingcommand_contract::adb_request`.
 - **It does not look after devices.** Whoever passes may do anything on any device, one the Runtime
   is using among them, exactly as without the gate: a shell, an install, `root`, a restart, taking a
-  device's connection away. Which device a request is for is neither judged nor recorded.
+  device's connection away. Which device a request is for is not judged but for the program of an
+  external step, and never recorded.
 - **Modes**: `enforce`; `observe`, which lets everyone through and counts who would be refused; `off`,
   by which a person switches the gate off: it keeps its port, lets everyone through, counts none of them
   and ends no adb server (above). What nobody may stays refused in all three.
@@ -2760,10 +2867,13 @@ which an adb prints and ends at.
   what is new to full rows is counted together in one, a refusal that is new to full first ones is not
   said, and that a table is full is one line. Since 0.12.197 the first refusals and what the gate itself
   did wait there until a Runtime recorded them, a thousand at most; how many more there were, with every
-  refusal that is new to full first ones, is counted as lost.
+  refusal that is new to full first ones, is counted as lost. Since 0.12.198 also, for a thousand programs
+  at most, how often it ended an adb server of theirs on another port, and the last one; each of a program
+  that is new to a full table is ended as well and counted as lost.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
-  device without an adb server, a server another adb is told to start on a third port, and one that
-  ends processes. It is no sandbox.
+  device without an adb server, a server another adb starts on a third port until the next look finds it,
+  one the protected adb is told to start there, which it only tells, one of an adb under another name, and
+  a program that ends processes. It is no sandbox.
 
 ### What the Runtime records of the gate
 
@@ -2785,16 +2895,27 @@ Runtime's:
   most one record an hour for each program and reason, the twenty that grew most apart and the others
   together. An hour after its start a Runtime records each count there is, also one the Runtime before it
   recorded. Under `observe` it is `adb_gate_refusals_observed`, of who would have been refused.
-- `adb_gate_server_closed` (warning), each adb server the gate ended; `adb_gate_server_started` and
-  `adb_gate_server_taken_on`, the real server it started or found; `adb_gate_relieved`, the earlier gate
-  whose place it took; `adb_gate_news_lost` (warning), how much it had no room to keep, when that is first
-  heard of and at most once an hour from then on. Past a thousand programs, each new place of one that
-  unpacks itself counted, that is where their refusals are seen, by their number alone, and
-  `counts_incomplete` of the fact below says that the counts are not whole.
+- `adb_gate_server_closed` (warning), each adb server the gate ended on 5037 and, since 0.12.198, the
+  first one of each program on another port; `adb_gate_closes_counted` (since 0.12.198), how many of that
+  program's it ended on other ports by now, for one that came back: at most one record an hour for each
+  program, told by its adb's bytes wherever they lie, the twenty that grew most apart and the others
+  together. The fact below has how many servers were ended and when the last one was, and, of the program
+  whose was ended last on another port, where its adb lies, how many and on which port.
+- `adb_gate_server_left` (warning, since 0.12.198), another program's it left on another port, once a day
+  at most for each program and reason, while the fact below says for as long as it stands there.
+- `adb_gate_server_started` and `adb_gate_server_taken_on`, the real server it started or found;
+  `adb_gate_relieved`, the earlier gate whose place it took; `adb_gate_news_lost` (warning), how much it
+  had no room to keep, when that is first heard of and at most once an hour from then on. Past a thousand
+  programs, each new place of one that unpacks itself counted, that is where their refusals are seen, by
+  their number alone, and `counts_incomplete` of the fact below says that the counts are not whole.
 - `adb_gate_not_standing` and `adb_gate_server_unready` (warning), once each for as long as it lasts, when
   the gate has not answered, or been without its port or its server, for half a minute. **While the gate
   does not answer nothing it refuses is recorded: no record of a refusal then does not mean that none was
   refused.**
+
+Since 0.12.198 a run says one thing of the gate itself, under its own links: `adb_gate_step_untold`
+(warning), that the gate may not hold its external step's program to the one device it was lent
+([linear-steps.md](linear-steps.md), "The adb gate").
 
 The gate says each thing until it is told that it is recorded, so what it did while no Runtime ran is
 recorded by the next one, as long as that gate runs. A Runtime that ends between a record and telling
@@ -3470,7 +3591,9 @@ the coordinator's rulings of 12-06).
   that differs from the shown one only in a detail too, so the Runtime compares once until the
   frames it is meant for have been checked: the Lab's offline readings of saved frames, whose
   evaluator compares a second time by default, are that check (each match found so carries
-  `smoothed`), and the key is turned on once they show only the right marks.
+  `smoothed`), and the key is turned on once they show only the right marks. The layout probe's
+  calibration is not that check but a run's own question, so since 0.12.198 it compares as this
+  key's default says ("Live" below).
 - **What it changes.** The host reads it with an instance's template allowance and variants,
   whenever it prepares a package or an observation (the places "Template allowance" lists), so an
   instruction takes effect at the next preparation. On, a template target of a package that
@@ -3492,7 +3615,10 @@ the coordinator's rulings of 12-06).
   form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
   `config_value_invalid` with the key and its problem), before anything is captured. The offline
   readings of a saved frame larger than the base compare a second time, the evaluator's own
-  default, whatever the key says ("Why two defaults" above).
+  default, whatever the key says ("Why two defaults" above), but for `layout probe` with a
+  calibration root: since 0.12.198 its page check compares once, this key's default, and a second
+  time only with `--smoothed-retry`, given for a Runtime whose key is `true`; it reads no Runtime,
+  and its answer says which it was ([display-adapter.md](display-adapter.md) section 14).
 - **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
   going back.
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the

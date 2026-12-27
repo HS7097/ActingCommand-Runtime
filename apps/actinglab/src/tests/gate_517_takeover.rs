@@ -52,6 +52,11 @@
 //   and the takeover's own hand-back leaves it.
 // - t12: `handback` without `--takeover`, or with text that is no takeover id, is refused before
 //   the Runtime is reached (none listens).
+// - t13 (Workflow #513 hot slice 5, since 0.12.198): an application a running Runtime removed during
+//   the takeover is handed back as gone, no failure: named, removed before the first read, its device
+//   told by the takeover's holds and the others released; another member removed between the reads and
+//   its resume, which the Runtime then does not know; named with nothing held any more. Only where the
+//   id's holds are on two devices is the unknown name refused, nothing sent.
 
 use super::*;
 use crate::cli_module::{self, words};
@@ -1297,6 +1302,92 @@ fn takeover_517_t11_a_lookalike_reason_without_a_deadline_is_borrowed() {
         [resume_of(A, epoch, 3)],
         "the takeover's own hold alone; the borrowed pause stays"
     );
+}
+
+#[test]
+fn takeover_517_t13_an_application_removed_meanwhile_is_handed_back_as_gone() {
+    let _guard = env_lock();
+    let (_temp, state, _state_root) = state_root();
+    let (a, b, c) = (
+        App::new(A, Some(GROUP)),
+        App::new(B, Some(GROUP)),
+        App::new(ELSEWHERE, Some(OTHER_GROUP)),
+    );
+    let deadline = NOW + 30 * MINUTE;
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        let held_a = move || a.status(takeover_hold(5, deadline));
+        let held_b = move || b.status(takeover_hold(6, deadline));
+        let at = |instances| status_at(epoch, NOW + MINUTE, instances);
+        vec![
+            // The application named is gone before the hand-back's first read.
+            ScriptedConnection::new()
+                .request(at(vec![held_b(), c.status(None)]))
+                .request(configuration(vec![b, c]))
+                .request(at(vec![held_b(), c.status(None)]))
+                .request(resumed),
+            // The other one goes between the read of its pause and its resume.
+            ScriptedConnection::new()
+                .request(at(vec![held_a(), held_b()]))
+                .request(configuration(vec![a, b]))
+                .request(at(vec![held_a(), held_b()]))
+                .request(resumed)
+                .request(at(vec![a.status(None), held_b()]))
+                .request(denied("instance_unknown"))
+                .request(at(vec![a.status(None)])),
+            // The application named is gone, and the takeover holds nothing any more.
+            ScriptedConnection::new()
+                .request(at(vec![b.status(None), c.status(None)]))
+                .request(configuration(vec![b, c])),
+            // It is gone, and two takeovers of two devices end at the same moment.
+            ScriptedConnection::new()
+                .request(at(vec![held_b(), c.status(takeover_hold(7, deadline))]))
+                .request(configuration(vec![b, c])),
+        ]
+    });
+    let epoch = runtime.owner_epoch();
+
+    let lines = [(); 4].map(|()| handed_back(A, &id_of(deadline)));
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "a connection beyond the four");
+    let [
+        (named, first),
+        (other, second),
+        (over, third),
+        (two, fourth),
+    ] = &lines;
+    let [on_named, on_other, on_over, on_two] = &record.connections[..] else {
+        panic!("four connections");
+    };
+    let removed = json!({"alias": A, "release": "already_gone", "registered": false});
+
+    assert_eq!(*named, 0, "{first}");
+    assert_eq!(first["instance"], A, "{first}");
+    assert_eq!(first["members"][0], removed, "{first}");
+    assert_eq!(first["members"][1]["alias"], B, "{first}");
+    assert_eq!(first["members"][1]["release"], "resumed", "{first}");
+    assert!(first["note"].is_string(), "{first}");
+    assert_eq!(operations(on_named), wire(&[STATUS, FACTS, STATUS, RESUME]));
+    assert_eq!(resumes_asked(on_named), [resume_of(B, epoch, 6)]);
+
+    assert_eq!(*other, 0, "{second}");
+    assert_eq!(second["members"][0]["release"], "resumed", "{second}");
+    assert_eq!(
+        second["members"][1],
+        json!({"alias": B, "release": "already_gone"}),
+        "{second}"
+    );
+    assert_eq!(
+        operations(on_other),
+        wire(&[STATUS, FACTS, STATUS, RESUME, STATUS, RESUME, STATUS])
+    );
+
+    assert_eq!(*over, 0, "{third}");
+    assert_eq!(third["members"], json!([removed]), "{third}");
+    assert_eq!(operations(on_over), wire(&[STATUS, FACTS]));
+
+    assert_eq!(*two, 1, "{fourth}");
+    assert_eq!(fourth["outcome"]["code"], "instance_unknown", "{fourth}");
+    assert_eq!(operations(on_two), wire(&[STATUS, FACTS]), "nothing sent");
 }
 
 #[test]

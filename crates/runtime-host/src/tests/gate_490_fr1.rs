@@ -238,6 +238,7 @@ fn assert_explained_as_selected(host: &RuntimeHost, case: &str) {
     let request = client.request(RuntimeOperation::ScheduleExplanation {
         instance: Some(POLICY_INSTANCE_ALIAS.to_owned()),
         candidates: true,
+        with_paused_tasks: false,
     });
     let receipt = client.send(&request);
     let Some(RuntimeResult::ScheduleExplanation { explanation }) = receipt.result() else {

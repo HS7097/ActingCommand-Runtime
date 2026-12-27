@@ -16,8 +16,9 @@ use crate::error::{
 };
 use crate::frame::{FrameMeta, LiveFrame, SlotWire};
 use crate::layout::{
-    HEADER_BYTES, LAYOUT_NAME_BYTES, LAYOUT_NAME_FIELD, MAGIC, NO_SLOT, SESSION_ALIAS_BYTES,
-    SLOT_COUNT, SLOT_HEADER_BYTES, SurfaceSize, header_offset, slot_offset,
+    FRAME_ID_BYTES, HEADER_BYTES, LAYOUT_NAME_BYTES, LAYOUT_NAME_FIELD, MAGIC, NO_SLOT,
+    RUN_ID_BYTES, SESSION_ALIAS_BYTES, SLOT_COUNT, SLOT_HEADER_BYTES, SurfaceSize, header_offset,
+    slot_offset,
 };
 use crate::name::SurfaceName;
 use crate::words::{EndWord, PixelFormat, StatusWire, ViewState, ViewStatus};
@@ -656,6 +657,8 @@ impl SurfaceWriter {
         member32(slot_offset::INSET_BOTTOM, bottom);
         member32(slot_offset::SESSION_ALIAS_LEN, wire.session_alias_len);
         view.write_bytes(member(slot_offset::SESSION_ALIAS), &wire.session_alias);
+        view.write_bytes(member(slot_offset::RUN_ID), &wire.run_id);
+        view.write_bytes(member(slot_offset::FRAME_ID), &wire.frame_id);
     }
 }
 
@@ -952,6 +955,10 @@ impl SurfaceReader {
         let member32 = |offset: usize| view.read_u32(member(offset));
         let mut session_alias = [0_u8; SESSION_ALIAS_BYTES];
         view.read_bytes(member(slot_offset::SESSION_ALIAS), &mut session_alias);
+        let mut run_id = [0_u8; RUN_ID_BYTES];
+        view.read_bytes(member(slot_offset::RUN_ID), &mut run_id);
+        let mut frame_id = [0_u8; FRAME_ID_BYTES];
+        view.read_bytes(member(slot_offset::FRAME_ID), &mut frame_id);
         SlotWire {
             source: member32(slot_offset::SOURCE),
             source_seq_present: member32(slot_offset::SOURCE_SEQ_PRESENT),
@@ -986,6 +993,8 @@ impl SurfaceReader {
             ],
             session_alias_len: member32(slot_offset::SESSION_ALIAS_LEN),
             session_alias,
+            run_id,
+            frame_id,
         }
     }
 }

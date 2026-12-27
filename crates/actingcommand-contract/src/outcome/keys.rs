@@ -788,6 +788,18 @@ outcome_keys! {
     // calibration's candidate lies from its place; beside it `target_id` names that mark,
     // `factor_milli` and `score_milli` the candidate, `page_id` the page it was measured on.
     misplaced_px: integer,
+    // Since 0.12.198 (contracts/display-adapter.md section 15): the factor the places of a
+    // calibration's marks gave beside that candidate, and how far the farthest mark lies under it.
+    refined_factor_milli: integer,
+    refined_misplaced_px: integer,
+    // Since 0.12.198 (contracts/package-reference.md, `display-calibration.json`): the largest
+    // display scale the places of a page's marks tell.
+    factor_limit_milli: integer,
+    // Since 0.12.198 (contracts/display-adapter.md section 15): the target that kept a
+    // calibration's page from being recognised, why, and its score or confidence; never a text.
+    unmet_target_id: id,
+    unmet_target_problem: vocab(unmet_target_problem),
+    unmet_target_score_milli: integer,
     // ---- Workflow #392 DA-1: end ----
     // ---- RB-2 (actingd's own memory and I/O priority at start): begin ----
     memory_priority_requested: integer,
@@ -1200,4 +1212,12 @@ outcome_keys! {
     overdue_said_unix_ms: unix_ms,
     interrupted_at_unix_ms: unix_ms,
     interrupted_by: vocab(ledger_check_interruption),
+    // ---- Since 0.12.198 (contracts/capacity-admission.md, "While the gate is closed"): what the
+    // volume that closed the disk capacity gate is used for, beside its `free_bytes` and the line
+    // `limit_bytes` (`capacity_gate_closed`). ----
+    capacity_purposes: list(vocab(capacity_purpose)),
+    // ---- External runners L3 (since 0.12.198; contracts/install-cli.md, "The hosts placed in the
+    // root"): what is wrong with the attachment a host is placed from, beside `install_refusal`
+    // `runner_host_attachment_invalid` (`install_command_refused`). ----
+    runner_host_problem: vocab(runner_host_problem),
 }

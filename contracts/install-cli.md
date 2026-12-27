@@ -36,6 +36,8 @@ and its configuration `actingd.config.json`. The installer owns `<root>\install\
 | `install\builds\<commit40>\runtime\`, `tools\`, `release.json` | kept builds, each verified against its own manifests; the source of every update and rollback | `release stage`, `adopt` |
 | `install\candidate\actingd.config.json`, `base.json` | the staged configuration and the SHA-256 of the live file it was built on (INST-3) | `config *`, `instance *` |
 | `install\identity.json` | `actingcommand.installation-identity.v1`, the installation's number (Workflow #453 S11, [state-root-installation.md](state-root-installation.md)); not the installer's: no installer command writes, moves, renames, keeps or lists it, so an update, a rollback, an undo, `status`, `leftovers` and `place` leave it as it is | the Runtime: the first start of the installation that finds none (`.part`, flush, then a hard link that fails when the file is there, or an exclusive create where hard links are not supported; once) |
+| `install\runner-hosts\` | External runners L3 (since 0.12.198): what a runner's host is unpacked into before it is placed, and what of one was given up or taken back | `external-runner host place`, its `undo` |
+| `<root>\runner-hosts\<kind>\<version>\` | External runners L3: the hosts of external programs, each version in a folder of its own, never replaced and never removed ("The hosts placed in the root") | `external-runner host place` |
 
 **Kept files.** On a single-location root Tools deletes nothing but what the step `prune` that ends
 an update that succeeded removes: the kept builds beyond the 10 listed last and the renamed program
@@ -458,7 +460,12 @@ edges or the gate ("Undo and resume", below).
   `swap_file` step that replaced a file whose kept copy is gone while the path still holds the
   operation's version refuses the undo before anything is moved or written: `swap_not_reversed`
   (`files`: the file, the copy, the part, each as it is now), caused by `build_invalid` naming the
-  copy; put the copy back, then undo again.
+  copy; put the copy back, then undo again. Since 0.12.198 (Workflow #513) the undo of a `config_replace`
+  with the private binding file whose one file another hand replaced since is refused alike while the two
+  would not agree after it on an application the operation put in or took out: `swap_not_reversed`
+  (`alias`, `files`), `pair` saying what each file would have, `next` `op resume` of an unfinished
+  operation, else the `instance remove` or `instance add` that changes both; an undo that goes on names
+  the files it leaves to that hand (`left`).
 - `resume` continues an unfinished operation: each step's postcondition is checked on disk, a
   step already true is done, a missing half is finished. Result: done (`install_operation_id`)
   with the operation's own result members, and the operation's own result as its `related`
@@ -1374,21 +1381,18 @@ restore` ([lab-operations.json](lab-operations.json)).
     <alias>`. A refused apply puts both files back, the configuration's swap first, then the
     binding file's, each recorded undone; `unsupported_change` then takes the restart path with the
     same pair of parts. A file of the two another hand replaced since its swap is left as it is,
-    `swap_not_reversed` naming it (fix round 1, the coordinator's rulings of 12-05): a binding file
-    so replaced still has the configuration put back (what stays is a row of no instance in that
-    file, which a start only notes); a configuration so replaced leaves both files as they are
-    (that configuration may hold the entry the binding file binds). Either way the operation ends
-    `config_refused_by_target` with nothing unfinished and no restart, its `files` listing both
-    files as they are now (each against its version from before the operation, then its
-    `.prev-<ms>` and its part), and `next` names `undo`, which puts back what is still the
-    operation's own and sets its parts aside, another hand's file left as it is. `next` naming
-    `instance add` again names the command and the alias alone: the journal keeps no device key.
+    `swap_not_reversed` naming it (fix round 1, the coordinator's rulings of 12-05), and since 0.12.198
+    what that file has of the handset says where the other one goes ("Another hand's file", below); the
+    operation ends `config_refused_by_target` with no restart, its `files` listing both files as they are
+    now (each against its version from before the operation, then its `.prev-<ms>` and its part). `next`
+    naming `instance add` again names the command and the alias alone: the journal keeps no device key.
     **In a device group** (Workflow #437 AG-2, since 0.12.135; the coordinator's rulings of
     12-05): `--device-group` changes nothing above. The first member of a group, alone in it, is
     added without a restart, and since Runtime 0.12.197 so is a later one, while nobody has the phone
     (`instance_not_quiet` naming the application that has it, else) and under an id larger than the
     others' ([runtime-interface.md](runtime-interface.md), "The applications of one phone"). A Runtime
-    before that refuses the dry run of a member added to a group that has
+    before that ("The applications of one phone", below, says what the Lab does of each) refuses the
+    dry run of a member added to a group that has
     one `unsupported_change` (by the groups the candidate declares, before its assembly,
     [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs";
     an apply so refused takes the same way), and the restart path follows with the same pair of
@@ -1418,8 +1422,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     of that candidate (`config_replace`, the restart path): no Runtime answering
     (`runtime_not_running`); a root whose Runtime manifest declares `runtime-client` below 21
     (`interface_edge`, the edge in `edges`, nothing asked); a dry run refused `not_single_instance`,
-    `subsystems_changed` or `unsupported_change` (a handset, a device group's member, an installed
-    Runtime, an instance the Runtime does not hold) or one the Runtime does not know
+    `subsystems_changed` or `unsupported_change` (before Runtime 0.12.197 any handset, since then the
+    one whose id keys the others of its phone; an installed Runtime, an instance the Runtime does not
+    hold) or one the Runtime does not know
     (`config_refused_by_target`, its answer the cause). The candidate holds only for the live file
     it was composed from and is to be used at once: a live file changed since is
     `config_base_changed` (the other refusal its related link) and no way out is named. Otherwise, under
@@ -1450,6 +1455,46 @@ restore` ([lab-operations.json](lab-operations.json)).
     (its `config.selection`); `next` names `op resume` of an unfinished operation, and `instance
     add` of the alias again of an ended one: a new instance, what the fact store keeps by the
     alias still there.
+  - **The applications of one phone** (Workflow #513, since 0.12.198; the coordinator's rulings of
+    12-27, not the owner's words), with a Runtime 0.12.197 or later
+    ([runtime-interface.md](runtime-interface.md), "The applications of one phone").
+    **One that joins** (`--device-group`) gets an id larger than every other one of the group, whose
+    smallest keys the phone. An application that ran there alone and names no group is given it in the
+    same candidate (`device_group`, and `idle.action` `none` where the action in effect is one no member
+    may have), if it names a `startup_package` as every member must; else, and when it names another
+    group, the phone is refused `duplicate_serial` as before. `added` names what was written (`grouped`
+    `[{alias, written}]`). Two entries change then, which the Runtime takes only with a restart
+    (`not_single_instance`; the step `dry_run` has the keys in `restart_keys`): one, and none for the
+    next application of that phone. That restart is not taken while an application of the phone is under a
+    takeover, of either mode, or `takeover.running_out`: refused before anything is held, `waiting_for`
+    saying who and until when (as "Not free now", below). An iOS handset's add takes the restart as
+    before.
+    **One that leaves** (`instance remove`, of an iOS handset too) takes its row of the private binding
+    file with it: check-config judges both parts (`--device-bindings`), one journal swaps the
+    configuration, then the binding file, then sends the apply. A swap that fails puts the other back; a
+    refused apply puts both back, the binding file first. A stop between the two leaves a row of no
+    handset: beside another application of the phone no start succeeds until `op resume` or `undo`, else a
+    start only notes it. The application whose id keys the others is refused (`restart_keys` its
+    `device_group`), `next` naming `config replace` of the candidate; `config replace` and `config
+    restore` take out, in the same operation, the row of a handset the file has not where its phone is
+    bound to another alias too, configured or not (before, check-config refused such a file), and name
+    those aliases (`unbound` `{aliases, note}`, and in the step `check_config`): `undo` brings the rows
+    back, `config restore` of the backup alone does not.
+    **Another hand's file.** A file of the two that another hand replaced between its swap and the refused
+    apply is never touched. What it has of the application, not who wrote it, says where the other one
+    goes: both have it, or neither (`pair` `{alias, in_configuration, in_device_bindings, note}`). Neither
+    has the change: `next` names the command again. Both have it already: `next` names nothing, the
+    Runtime runs as before until its next start, which takes it. One exception: a row that is the only one
+    of its phone may stay without its handset, as a start only notes it (`next` the `undo`, which then
+    moves nothing). Two files that cannot be made to agree (both replaced, or one unreadable) are no end:
+    `install_operation_interrupted`, `pair` saying which has it, `next` `op resume` alone, which ends the
+    operation once a person made the two agree; so with a base changed meanwhile ("The base, looked at
+    again").
+    **Not free now** (`instance_not_quiet`) is never answered with a restart: `waiting_for` `{aliases,
+    hold_reason?, due_at_unix_ms?, note}` names the applications that have the phone and, of a takeover,
+    its hold and deadline (so does a removal of an application that is itself held until a deadline);
+    `next` names the command again and `handback` of the takeover, or `selfcheck` for a close that is not
+    confirmed. Under `takeover.running_out` nobody holds it any more and no hand-back is named.
   - **Replacing the configuration without a restart** (Workflow #513 B1-4, since 0.12.192).
     `config replace <file>` and `config restore <backup>` have two paths. Once check-config passed
     the file, with a Runtime running whose manifest declares `runtime-client` 21 or later, the file
@@ -1631,8 +1676,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     `device`; its binding as for `instance add`. Workflow #437 AG-2 (since 0.12.135; the
     coordinator's rulings of 12-05): `[--device-group <name>]` beside it as for an iOS handset,
     `device_group` and `idle: {action: "none"}` put after `device`; this command asks no dry run,
-    so it always takes the restart path, and it is the one way an Android handset that runs alone
-    joins a group. Back to an emulator, by `--restore` or by the explicit form, `device`,
+    so it always takes the restart path; since 0.12.198 an application added beside an Android handset
+    that runs alone puts that one in the group too ("The applications of one phone"). Back to an emulator, by `--restore` or by the explicit form, `device`,
     `device_group` and the group's `idle` are taken out as above. **A known gap**
     (not closed in this slice): the operation is recorded finished before the instance's own
     pause is set; a process that ends between the two leaves the instance with the hold's pause
@@ -2774,22 +2819,30 @@ The rescue face:
   `writes` false, `runtime` `optional`: `external-runner inspect <folder> [--instance <alias>]
   [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--config <file>]` says which
   program is in a folder before anything is registered. It runs nothing.
-  - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it
-    every `external-runner.json` in a folder of the folder `runner-hosts` beside the program's own
-    (`<around>\runner-hosts\<any name>\external-runner.json` for `<around>\<program>`, once links are
-    resolved). `declarations` lists each one looked at, `{path, source, id, state, missing?, cause?}`:
-    `source` `given` or `beside_program`; `state` `recognised`, `file_missing` (`missing` the file of its
-    `detect` that is not there), `no_detect` (one of the first version, which does not say how to know
-    its program) or `unread` (`cause`). `searched` lists the folders looked through.
+  - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it,
+    since 0.12.198, that of the newest version of each kind placed in the root the Lab runs from ("The
+    hosts placed in the root"; with `--config` too), and every `external-runner.json` in a folder of the
+    folder `runner-hosts` beside the program's own (`<around>\runner-hosts\<any name>\external-runner.json`
+    for `<around>\<program>`, once links are resolved). **A placed one goes first** (the coordinator's
+    ruling of 2026-12-28): its files were checked when it was placed and its versions are told apart, while
+    whoever may write the folder around the program may put one beside it. One beside the program is asked
+    only where its kind is not placed in the root and no placed one knows the program. `declarations`
+    lists each one looked at, `{path, source, id, state, missing?, cause?, skipped?}`: `source` `given`,
+    `installed` or `beside_program`; `state` `recognised`, `file_missing` (`missing` the file of its
+    `detect` that is not there), `no_detect` (one of the first version, which does not say how to know its
+    program) or `unread` (`cause`); `skipped` `true` for one that knows the program and was not asked.
+    `searched` lists the folders looked through.
   - **Nothing is guessed.** No declaration that knows the program is `runner_not_recognised` (`path`,
-    `count` how many were looked at, `json_pointer` for one that was named); more than one
-    `runner_kind_ambiguous` (`path`, `count`): name the one meant. One that does not read refuses
-    nothing by itself and is linked to such a refusal.
+    `count` how many were looked at, `json_pointer` for one that was named), a kind whose placed version
+    does not know it and that is `skipped` beside it too; more than one of those asked
+    `runner_kind_ambiguous` (`path`, `count`): name the one meant. One that does not read refuses nothing by itself and is linked to such
+    a refusal.
   - **`in_use`** `{path, external_runner, alias}`, beside a refusal too: the folder is a copy that runner
     has already, for that application (`null` for a runner attached to none); another application takes
     a copy in another folder. `null` when it is nobody's.
-  - **What is found**: `kind`, `label`, `declaration` `{path, source}`, `version` `{min, max, file,
-    version, read, in_range, cause?}` (`null` for a declaration without `versions`; `in_range` `null` when
+  - **What is found**: `kind`, `label`, `declaration` `{path, source, skipped?}` (`skipped` the paths of
+    those beside the program that know it too and were not asked, when there are any; an `add` answers it
+    too), `version` `{min, max, file, version, read, in_range, cause?}` (`null` for a declaration without `versions`; `in_range` `null` when
     it cannot be told, `false` shown and never refused), `adb_server` as the declaration writes it, and
     `folders`, the declaration's others, `{name, from, optional, path}`, `path` `null` for one the caller
     has not given.
@@ -2799,6 +2852,48 @@ The rescue face:
     root's Runtime and check-config judge only the `add`. Without `--instance` a `null` does not say
     that an `add` would pass: which application has a runner of the kind already, and whether another
     runner has a folder the arguments name, is judged only with the application. Ask again with it.
+- **The hosts placed in the root** (External runners L3, since 0.12.198;
+  [external-runner-declaration.md](external-runner-declaration.md), "The attachment of a host"). Two rows:
+  `external-runner host place <zip> --sums <file> [--plan]` (`writes`, `runtime` `offline`: it asks no
+  Runtime, and whether one runs makes no difference) and `external-runner host list [--verify]` (`writes`
+  false, `runtime` `optional`). With a host placed, a person gives an `add` the program's own folder and nothing
+  else.
+  - **Where.** `<root>\runner-hosts\<kind>\<version>\`. A version that is there, whatever is in it, is
+    `runner_host_version_exists` (`path`): none is replaced and none removed, since runners are registered
+    with its files' digests. The refusal has `compared`, what is there beside the attachment, every file
+    read: `{whole, files, extra}`, `whole` `true` when it is the attachment byte for byte, else `files`
+    each packed file that is not there as it was packed, `{file, state, cause?}` with `state` `missing`,
+    `sha256_mismatch` or `unreadable`, and `extra` the files that were not packed; `null` when the folder
+    could not be listed (linked). **No registration changes**: a runner goes on with the version it was
+    registered with, until `external-runner update <runner> --declaration <the new version's declaration>`.
+  - **Nothing is written before the whole attachment was judged**, both files on a drive of this machine:
+    the `SHA256SUMS`, every entry, that each file unpacks to what was packed, the declaration. What is
+    wrong is `runner_host_attachment_invalid` (`runner_host_problem`, `path`). `--plan` stops there and
+    lists what is in it (`contents`).
+  - **One operation**, `runner_host_place`, on row 7a″'s pass list: `extract` into
+    `install\runner-hosts\<kind>-<version>.new-<ms>.part`, `verify_tree`, those files read again against the
+    zip, and `place_host`, that folder renamed to the version's. A version's folder is whole or not there.
+    A step that fails is `install_operation_interrupted`, the answer naming the folder it left (`left`) and
+    `next` `op resume`, which goes on from the same zip, and `undo`. Files that are not what the zip holds
+    (a virus scanner took one) end it refused, `written_differs`, the folder kept as `.abandoned-<ms>` and
+    named (`abandoned`).
+  - **The answer**: `kind`, `label`, `name` and `version` as the host says them, `folder`, `declaration`,
+    `program`, `files`, `bytes`, `unnamed`, `beside` (the kind's other versions, the newest first),
+    `newest`, `zip`, `zip_sha256`.
+  - **Which version is newest.** What is before the first `-` is compared part by part, its numbers as
+    numbers (`1.10` after `1.9`, `1.2.0` after `1.2`); of two that are the same there, the one with nothing
+    after it is the newer (`1.2.0` after `1.2.0-rc2`), else what follows is compared the same way. Only a
+    `-` marks what comes before a release: `1.2.0rc1` is newer than `1.2.0`.
+  - **`undo`**, while no operation followed, moves the version's folder to
+    `install\runner-hosts\<kind>-<version>.rolledback-<ms2>`, but not while a runner the configuration
+    registers uses it: `runner_host_version_in_use` (`path`, `external_runner`, `alias`), nothing moved.
+  - **The list**: `hosts`, a row `{kind, newest, versions}` for each kind, `versions` each `{version,
+    folder, label, used_by, cause?}`, the newest first, `used_by` the runners `{external_runner, instance}`
+    whose program or a file lies in it; `others`, what else is in the folder; `config` as the runners' list.
+    It reads no file of a version but its declaration. **`--verify`** reads every one again beside the
+    digests its placement journalled: `verified`, a row `{kind, version, operation_id, compared}` for each
+    version, `compared` as above, both `null` for one no journal of this root says was placed; a version
+    that lost its declaration, which `versions` leaves out, has its row too. Nothing is mended.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
@@ -3149,7 +3244,8 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
   an installer dies, so without the row the watchdog would start a half-swapped root. An
   unfinished `release stage` or `adopt` changes only `install\` and does not hold a start back
   (INST-1b-F fix round 1, review S1 F7); a `current.json` that cannot be read still does. The
-  code lists the kinds that pass (`release_stage`, `adopt`, `stop`, `start`, `release_hold`);
+  code lists the kinds that pass (`release_stage`, `adopt`, `stop`, `start`, `release_hold`, and,
+  External runners L3, since 0.12.198, `runner_host_place`, which changes nothing a start reads);
   every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
   only the release of its hold: every `pack_item` and its `post_check` `done`, its
   `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
@@ -3631,6 +3727,7 @@ table says, and its postconditions are unchanged.
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
 | `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
+| `place_host` | External runners L3 (`external-runner host place`): the version's folder holds the attachment's files and no other, and the part is gone | the part held to the journal's digests, unpacked again when it is not whole, then the rename | the version's folder → `install\runner-hosts\<kind>-<version>.rolledback-<ms2>` when the part is gone |
 
 Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
 is absolute (the private binding file of `instance add --handset` and `instance device`, outside
@@ -3919,7 +4016,8 @@ the fragment registers, names the command.
   - vocabulary `install_operation_kind`: `release_stage`, `adopt`, `update`, `rollback`, `stop`,
     `start`, `release_hold`; the rescue module's composites add (Workflow #434 LAB-3, since
     0.12.48) `config_replace`, `pack_place`, its new row (Workflow #453 S4, since 0.12.60) `new`,
-    and its vision place row (Workflow #453 S9, since 0.12.60) `vision_place`.
+    its vision place row (Workflow #453 S9, since 0.12.60) `vision_place`, and its host place row
+    (External runners L3, since 0.12.198) `runner_host_place`, which a build before it does not read.
   - vocabulary `install_step_kind`: `extract`, `copy_build`, `verify_tree`, `place_build`,
     `pause`, `close`, `ledger_verify`, `stage_file`, `swap_file`, `record_state`, `start`,
     `post_check`, `release_hold`, `reverse_files`; the rescue module's place composite adds
@@ -3927,7 +4025,8 @@ the fragment registers, names the command.
     0.12.60) `write_config`, `create_state_root` and (fix round 1) `create_vision_root`, and its
     vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; the step `apply_change` of a
     `config_replace` without a restart (Workflow #513 B1-2, since 0.12.132; listed in 0.12.180);
-    an update's `prune` (#503 INST-KEEP, since 0.12.133).
+    an update's `prune` (#503 INST-KEEP, since 0.12.133); a host's `place_host` (External runners L3,
+    since 0.12.198).
 - **`install_refusal`, INST-2**: `runtime_not_running`, `runtime_stop_failed`,
   `post_check_failed`, `deploy_rolled_back` ("Formal stop, start and the hold").
 - **Workflow #434 LAB-3** (since 0.12.48; "The Lab's rescue module"): `install_caveat`
@@ -4124,6 +4223,14 @@ the fragment registers, names the command.
   the first of `update` too, and `runner_home_of_host` (`path`, `json_pointer`) of `add` and `update`,
   which an `inspect` shows as `add_refused`; a version's file that is too large is the existing
   `mcp_file_too_large` (`path`, `limit_bytes`) as the `cause` of `version`; no code or key is new.
+- **External runners L3** (since 0.12.198; "The hosts placed in the root"): the locations
+  `install_external_runner_host_place` and `install_external_runner_host_list`; `install_refusal`
+  `runner_host_attachment_invalid` (`runner_host_problem`, `path`, and as the problem has them
+  `json_pointer`, `count`, `limit_count`, `limit_bytes`, `expected_sha256`, `actual_sha256`) and
+  `runner_host_version_exists` (`path`, and the answer's `compared`) of the first, and `runner_host_version_in_use` (`path`,
+  `external_runner`, `alias`) of its `undo`; the key and the vocabulary `runner_host_problem`; the
+  operation kind `runner_host_place` and the step kind `place_host`; the existing
+  `runner_declaration_invalid`, `operation_unfinished` and `config_unreadable`; no code is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

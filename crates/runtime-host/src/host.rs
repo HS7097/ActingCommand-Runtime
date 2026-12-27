@@ -3465,6 +3465,8 @@ impl RuntimeHost {
                 HostLocation::SampleCapacityBeforeBusiness,
             )?
             .sample_and_record_capacity(&shared.ledger, &shared.events)?;
+            // Since 0.12.198: a start that finds the disk capacity gate closed says so once.
+            shared.record_capacity_gate()?;
             let sweep_shared = Arc::clone(&shared);
             host.sweep_thread = Some(
                 thread::Builder::new()

@@ -176,6 +176,9 @@ pub(crate) struct RuntimeHostFailureContext {
     /// Since 0.12.197: the failure is of a run's display map or task geometry, not of its device
     /// ([`RuntimeHostError::into_display_failure`]). In memory only; no record carries it.
     display_failure: bool,
+    /// Since 0.12.198: the failure is the run's own verdict, not one of its device
+    /// ([`RuntimeHostError::into_run_verdict`]). In memory only; no record carries it.
+    run_verdict: bool,
 }
 
 impl PartialEq for RuntimeHostError {
@@ -757,6 +760,23 @@ impl RuntimeHostError {
     /// ([`Self::into_display_failure`]).
     pub(crate) fn is_display_failure(&self) -> bool {
         self.lifecycle.display_failure
+    }
+
+    /// Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): this request
+    /// error as a verdict of the run itself: its navigation, its handling of a page or a dialog it
+    /// met, or a wait of its own ended it, on what the device had shown. A lost device link is not
+    /// why (`HostShared::device_link_lost`), although the projection is that of a failed backend
+    /// operation or capture. A device failure met on the way there is its own error and is not
+    /// marked. Its code, operation, values, projection and scope stay.
+    pub(crate) fn into_run_verdict(mut self) -> Self {
+        self.lifecycle.run_verdict = true;
+        self
+    }
+
+    /// Whether this error is the run's own verdict, not a failure of its device
+    /// ([`Self::into_run_verdict`]).
+    pub(crate) fn is_run_verdict(&self) -> bool {
+        self.lifecycle.run_verdict
     }
 
     pub(crate) fn diagnostic_detail(&self) -> Option<&DiagnosticDetailDraft> {

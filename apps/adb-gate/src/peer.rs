@@ -12,19 +12,26 @@
 //! for a device that has a way back to the gate's port, which would reach every other device by it.
 //! It is told as the process that listens on the server's port; where nobody can say which that is,
 //! who would pass is a stranger.
+//!
+//! One program is told by who started it, whatever file it runs, the protected adb too: that of an
+//! external step of the Runtime's and whatever it starts (since 0.12.198). The Runtime starts it in a job
+//! with one of a few names (`actingcommand_contract::adb_lent::step_job_name`), which a gate in another
+//! session sees too, and the system says whether a process is in such a job: none leaves it, and one whose
+//! parent is gone is in it still.
 
+use crate::loans::{self, Loan};
 use crate::record::KEPT;
 use actingcommand_adb_gate_link::AllowedProgram;
 pub(crate) use actingcommand_adb_gate_link::is_adb;
 use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The SHA-256 of a file.
@@ -135,8 +142,11 @@ pub(crate) struct RunningProcess {
     pub(crate) created_at: u64,
 }
 
+/// The processes that listen, by their ids, each with the ports it listens on.
+pub(crate) type Ports = BTreeMap<u32, BTreeSet<u16>>;
+
 /// What the gate asks the system; the program's is [`SystemMachine`] and a test passes its own.
-/// None of it says who started a process.
+/// None of it says who started a process, but that an external step did ([`Self::step_job`]).
 pub(crate) trait Machine: Send + Sync {
     /// The id of the process that holds the client's end of `connection` now. The error is the
     /// system's number.
@@ -146,6 +156,23 @@ pub(crate) trait Machine: Send + Sync {
     /// Who listens where a connection to `port` of 127.0.0.1 arrives now. The error is the system's
     /// number.
     fn listener(&self, port: u16) -> Result<LoopbackListener, u32>;
+    /// The number of the external step's job the process `id` is in; `None` for a process of none. The
+    /// error is the system's number, where it does not say of each such job there is.
+    fn step_job(&self, id: u32) -> Result<Option<u32>, u32>;
+    /// Whether the system shows the gate the external step's job `job`; else the system's number.
+    fn sees_step_job(&self, job: u32) -> Result<(), u32>;
+    /// adb's list of port forwards, asked of the server on `server_port` now; `None` when it does not
+    /// come.
+    fn forwards(&self, server_port: u16) -> Option<Vec<u8>>;
+    /// Every process that listens on a TCP port now, at whatever address. The error is the system's
+    /// number.
+    fn listening(&self) -> Result<Ports, u32>;
+    /// The processes whose program goes by adb's own name, those that cannot be opened too; `None` when
+    /// the system does not say.
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>>;
+    /// The command line the process `id` was started with; `None` when it does not run, cannot be opened
+    /// or its command line cannot be read.
+    fn command_line(&self, id: u32) -> Option<String>;
     /// The one spelling of the file at `path`, with every link followed; `None` when it is not there
     /// or cannot be reached.
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
@@ -162,6 +189,8 @@ pub(crate) trait Machine: Send + Sync {
 /// Why a process was not ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotEnded {
+    /// It does not run any more and ended by itself; nothing was done.
+    Gone,
     /// Something it was to be ended for does not hold any more; nothing was done.
     Changed,
     /// The system refused, or the process did not end in time; the system's number.
@@ -196,6 +225,9 @@ pub(crate) enum Untold {
     NoServer,
     /// It may be the adb server itself: more than one process listens on the server's port.
     SeveralServers,
+    /// It may be a program of an external step: the system did not say whether it is in the job of one;
+    /// the system's number.
+    StepJobs(u32),
 }
 
 impl fmt::Display for Untold {
@@ -220,6 +252,10 @@ impl fmt::Display for Untold {
             Self::SeveralServers => formatter.write_str(
                 "more than one process listens on the adb server's port, by which the adb server \
                  itself is told",
+            ),
+            Self::StepJobs(error) => write!(
+                formatter,
+                "the system did not say whether an external step started it, os error {error}"
             ),
         }
     }
@@ -247,6 +283,8 @@ pub(crate) enum Standing {
     NoProtectedAdb(Unusable),
     /// It is the adb server itself: its process listens on the server's port.
     TheServer,
+    /// It is a program of the external step whose job has this number, whatever file it runs.
+    OfAStep(u32),
     /// It is neither an adb nor on the list.
     NotListed,
     Untold(Untold),
@@ -256,9 +294,13 @@ pub(crate) enum Standing {
 pub(crate) struct Peer {
     pub(crate) program: Program,
     pub(crate) standing: Standing,
+    /// What the step lends whose program it is ([`Standing::OfAStep`]); gone where nobody says what, once
+    /// the step is over, and for every other program.
+    pub(crate) loan: Weak<Loan>,
 }
 
-/// Tells who is on the other end of `connection`, the adb server listening on `server_port`.
+/// Tells who is on the other end of `connection`, the adb server listening on `server_port`. What a step
+/// lends is the gate's to add.
 pub(crate) fn tell(
     machine: &dyn Machine,
     known: &Known,
@@ -271,6 +313,7 @@ pub(crate) fn tell(
             return Peer {
                 program: Program::default(),
                 standing: Standing::Untold(untold),
+                loan: Weak::new(),
             };
         }
     };
@@ -280,10 +323,12 @@ pub(crate) fn tell(
         (Some(file), Some(digest)) => standing(machine, known, &file, digest),
         _ => Standing::Untold(Untold::File),
     };
-    let standing = match (behind.is_the_server, by_file) {
+    let passes = matches!(by_file, Standing::Protected | Standing::Listed);
+    let standing = match (behind.is_the_server, behind.step_job) {
         (Ok(true), _) => Standing::TheServer,
-        (Err(untold), Standing::Protected | Standing::Listed) => Standing::Untold(untold),
-        (_, by_file) => by_file,
+        (_, Ok(Some(job))) => Standing::OfAStep(job),
+        (Err(untold), _) | (_, Err(untold)) if passes => Standing::Untold(untold),
+        _ => by_file,
     };
     Peer {
         program: Program {
@@ -291,14 +336,16 @@ pub(crate) fn tell(
             digest,
         },
         standing,
+        loan: Weak::new(),
     }
 }
 
-/// The process on the other end: the file it runs, and whether it is the one that listens on the
-/// adb server's port, or why nobody can say.
+/// The process on the other end: the file it runs, whether it is the one that listens on the adb
+/// server's port, and in which external step's job it is, or why nobody can say either.
 struct Behind {
     image: PathBuf,
     is_the_server: Result<bool, Untold>,
+    step_job: Result<Option<u32>, Untold>,
 }
 
 /// The process on the other end. It is read between two looks at the table: while the same id holds
@@ -323,12 +370,14 @@ fn process_behind(
         Ok(LoopbackListener::Several) => Err(Untold::SeveralServers),
         Err(error) => Err(Untold::Listeners(error)),
     };
+    let step_job = machine.step_job(id).map_err(Untold::StepJobs);
     if owner()? != id {
         return Err(Untold::Ended);
     }
     Ok(Behind {
         image: process.image,
         is_the_server,
+        step_job,
     })
 }
 
@@ -480,6 +529,33 @@ impl Machine for SystemMachine {
         actingcommand_host_metrics::loopback_listener(port)
     }
 
+    fn step_job(&self, id: u32) -> Result<Option<u32>, u32> {
+        actingcommand_host_metrics::step_job(id)
+    }
+
+    fn sees_step_job(&self, job: u32) -> Result<(), u32> {
+        actingcommand_host_metrics::sees_step_job(job)
+    }
+
+    // Why it did not come is told by what becomes of the request it was asked for.
+    fn forwards(&self, server_port: u16) -> Option<Vec<u8>> {
+        loans::forwards(server_port).ok().flatten()
+    }
+
+    fn listening(&self) -> Result<Ports, u32> {
+        actingcommand_host_metrics::listening_ports()
+    }
+
+    // A list that cannot be taken is the caller's to tell.
+    fn named_as_adb(&self) -> Option<BTreeSet<u32>> {
+        let named = actingcommand_host_metrics::processes_named("adb.exe").ok()?;
+        Some(named.into_iter().map(|process| process.pid).collect())
+    }
+
+    fn command_line(&self, id: u32) -> Option<String> {
+        actingcommand_host_metrics::process_command_line(id)
+    }
+
     // Both failures are the caller's to tell: the program is then one that could not be told.
     fn resolved(&self, path: &Path) -> Option<PathBuf> {
         fs::canonicalize(path).ok()
@@ -497,7 +573,9 @@ impl Machine for SystemMachine {
 
     fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::Foundation::{
+            ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        };
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
             TerminateProcess, WaitForSingleObject,
@@ -513,7 +591,11 @@ impl Machine for SystemMachine {
             )
         };
         if handle.is_null() {
-            return Err(refused());
+            return Err(match refused() {
+                // As the system says it of an id no process has.
+                NotEnded::Refused(ERROR_INVALID_PARAMETER) => NotEnded::Gone,
+                refused => refused,
+            });
         }
         // SAFETY: the handle was just opened, is valid and has no other owner.
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
@@ -524,7 +606,11 @@ impl Machine for SystemMachine {
         }
         // SAFETY: a live handle opened for it.
         if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
-            return Err(refused());
+            let refused = refused();
+            // The system refuses it of one that has ended too.
+            // SAFETY: a live handle opened for it, and no wait.
+            let ended = unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0;
+            return Err(if ended { NotEnded::Gone } else { refused });
         }
         // SAFETY: a live handle opened for it; the wait has an end.
         match unsafe { WaitForSingleObject(handle.as_raw_handle(), ENDING_MS) } {
@@ -537,8 +623,19 @@ impl Machine for SystemMachine {
 
 #[cfg(test)]
 mod tests {
-    use super::SystemMachine;
+    use super::{Machine, NotEnded, SystemMachine};
     use std::fs::{self, File};
+
+    // A process that ended by itself before it could be held is told apart from one the system does not
+    // let go, and nothing is looked at once more for it. The id is one the system gives no process.
+    #[test]
+    fn a_process_that_is_gone_is_not_one_that_cannot_be_ended() {
+        let never = || -> bool { panic!("there is nothing to look at") };
+        assert_eq!(
+            SystemMachine::default().end(u32::MAX - 3, &never),
+            Err(NotEnded::Gone)
+        );
+    }
 
     // The digest a file was kept with is not another file's: one put in its place, as an update puts
     // it there, is read anew though it has the same length and the same times, which the system itself

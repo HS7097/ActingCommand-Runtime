@@ -30,7 +30,7 @@ mod start;
 mod words;
 
 pub use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules, is_adb};
-pub use asked::KeptGate;
+pub use asked::{HeldLoan, KeptGate};
 pub use codes::{AdbGateCode, AdbGateRefusal, AdbGateTrouble};
 #[cfg(windows)]
 pub use keep::{
@@ -42,5 +42,6 @@ pub use pipe::{Channel, Line, Unanswered};
 #[cfg(windows)]
 pub use start::{GateStart, LOG_FILE, installation_by_place, listed_adb};
 pub use words::{
-    Answer, Ask, Closed, ClosedServer, Counted, Counts, News, Place, Refused, Status, Trouble,
+    Answer, Ask, Closed, ClosedProgram, ClosedServer, Counted, Counts, LeftServer, Loan, News,
+    Place, ProtectedServer, Refused, Status, Trouble,
 };

@@ -824,7 +824,7 @@ impl Bench {
     }
 
     /// The newest journal.
-    fn journal(&self) -> Value {
+    pub(super) fn journal(&self) -> Value {
         let directory = self.root.join("install").join("operations");
         let mut names = fs::read_dir(directory)
             .expect("the journals")
@@ -835,14 +835,14 @@ impl Bench {
         serde_json::from_slice(&fs::read(newest).expect("the journal")).expect("the journal's JSON")
     }
 
-    fn operation(&self) -> String {
+    pub(super) fn operation(&self) -> String {
         self.journal()["operation_id"]
             .as_str()
             .expect("an operation id")
             .to_owned()
     }
 
-    fn unfinished(&self) -> bool {
+    pub(super) fn unfinished(&self) -> bool {
         self.root.join("install").join("current.json").exists()
     }
 }
@@ -869,7 +869,7 @@ pub(super) fn step_names(line: &Value) -> Vec<&str> {
 }
 
 /// The steps of a journal: each its kind and its state.
-fn journalled(journal: &Value) -> Vec<(&str, &str)> {
+pub(super) fn journalled(journal: &Value) -> Vec<(&str, &str)> {
     journal["steps"]
         .as_array()
         .expect("the steps")

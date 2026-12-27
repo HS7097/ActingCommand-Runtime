@@ -8,8 +8,10 @@
 //! - `external_l1_m1_the_tools_take_the_rows_parameters`: each row is offered as the tool of its name in
 //!   the rescue module's list, its input schema has exactly the row's parameters in their order, no
 //!   other member, and requires what the row requires: an `add` the application and the program's
-//!   folder, External runners L2 and no declaration; `external-runner inspect` that folder alone. The
-//!   command line's half is actinglab's gate of the same name, with the same lists.
+//!   folder, External runners L2 and no declaration; `external-runner inspect` that folder alone;
+//!   External runners L3: `external-runner host place` the attachment's two files, and
+//!   `external-runner host list` nothing. The command line's half is actinglab's gate of the same name,
+//!   with the same lists.
 
 use crate::tools::{self, Catalog, Listing, Serving};
 use actingcommand_contract::outcome::Outcome;
@@ -30,7 +32,7 @@ fn external_l1_m1_the_tools_take_the_rows_parameters() {
     let table = table::operation_table().expect("the operation table this build embeds reads");
     let catalog = Catalog::of(&table).expect("the table's tools are generated");
     let listed = catalog.listed(&Listing::Named(vec![OperationModule::Rescue]), &unrooted);
-    let rows: [(&str, &str, Names, Names); 4] = [
+    let rows: [(&str, &str, Names, Names); 6] = [
         (
             "external-runner inspect",
             "ac_external_runner_inspect",
@@ -74,6 +76,18 @@ fn external_l1_m1_the_tools_take_the_rows_parameters() {
             &["runner", "plan", "config"],
             &["runner"],
         ),
+        (
+            "external-runner host place",
+            "ac_external_runner_host_place",
+            &["zip", "sums", "plan"],
+            &["zip", "sums"],
+        ),
+        (
+            "external-runner host list",
+            "ac_external_runner_host_list",
+            &["verify"],
+            &[],
+        ),
     ];
     for (name, tool, params, required) in rows {
         let row = table
@@ -99,7 +113,13 @@ fn external_l1_m1_the_tools_take_the_rows_parameters() {
             .map(|properties| properties.keys().map(String::as_str).collect::<Vec<_>>())
             .unwrap_or_default();
         assert_eq!(names, params, "{schema}");
-        assert_eq!(schema["required"], json!(required), "{schema}");
+        // A schema that requires nothing leaves the member out.
+        let stated = if required.is_empty() {
+            Value::Null
+        } else {
+            json!(required)
+        };
+        assert_eq!(schema["required"], stated, "{schema}");
         assert_eq!(
             schema["additionalProperties"],
             Value::Bool(false),

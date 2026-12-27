@@ -161,6 +161,8 @@ impl Script {
                     scale: ImageScale { num: 2, den: 1 },
                     geometry: None,
                     session_alias: Some(alias.to_owned()),
+                    run_id: None,
+                    frame_id: None,
                 };
                 let picture = vec![0_u8; (width * height * 4) as usize];
                 let writer = writer.as_mut().expect("the writer is there");

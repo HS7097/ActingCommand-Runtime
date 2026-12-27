@@ -45,6 +45,9 @@ pub(crate) mod runner_edit;
 // the one that is there.
 pub(crate) mod runner_inspect;
 pub(crate) mod runner_version;
+// External runners L3: the hosts of external runners placed in the root, each version in a folder of
+// its own: the rescue module's `external-runner host place` and `external-runner host list`.
+pub(crate) mod runner_host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
 // Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
@@ -304,6 +307,11 @@ mod gate_513_b1_4;
 // file put back by hand, an instruction dropped, and the live file looked at again before a swap.
 #[cfg(test)]
 mod gate_513_hot1;
+// Test-only: Workflow #513 hot slice 5, the applications of one phone added and removed while the
+// Runtime runs: the id and the group of one that joins, the binding row of one that leaves, and what a
+// phone that is not free now answers.
+#[cfg(test)]
+mod gate_513_hot5;
 // Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
 // Android handset in a device group: the first member without a restart, every other on the
 // restart path, `op resume` and `undo` between its two swaps.
@@ -369,6 +377,10 @@ mod gate_external_l1;
 // folder alone and the rescue row `external-runner inspect`.
 #[cfg(test)]
 mod gate_external_l2;
+// Test-only: External runners L3, a host placed in the root from an attachment, what of one is
+// refused, a placement that stopped, and which host an `add` and an `inspect` take.
+#[cfg(test)]
+mod gate_external_l3;
 // Test-only: the adb gate, S0, the guard `adb` on the adb server of the configuration's port, and
 // what the check's adb is started with.
 #[cfg(test)]
@@ -728,6 +740,8 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         | OperationKind::VisionPlace => update::resume(operation)?,
         // Workflow #453 S4: the rescue module's `new`.
         OperationKind::New => new::resume(operation)?,
+        // External runners L3: the rescue module's `external-runner host place`.
+        OperationKind::RunnerHostPlace => runner_host::resume(operation)?,
     };
     Ok(resumed(operation_id, answer))
 }

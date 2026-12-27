@@ -70,9 +70,24 @@ impl PreparedContainedTask {
     pub fn turns(&self) -> PackageTurns {
         self.program.turns()
     }
+
+    /// Workflow #522 BOOK-B4b-4a (since 0.12.198): whether the package has a select step. What one
+    /// picks by its frame, or by a shared table, which only a select step's policy reads and which is
+    /// no part of the package's content, may set how many turns a run makes, though the package makes
+    /// one turn by all that [`Self::turns`] says.
+    pub fn chooses(&self) -> bool {
+        self.program.chooses()
+    }
 }
 
 impl TaskProgram {
+    /// [`PreparedContainedTask::chooses`] of the task.
+    pub(super) fn chooses(&self) -> bool {
+        self.operations
+            .iter()
+            .any(|operation| operation.select.is_some())
+    }
+
     /// [`PreparedContainedTask::turns`] of the task.
     pub(super) fn turns(&self) -> PackageTurns {
         let effects = self

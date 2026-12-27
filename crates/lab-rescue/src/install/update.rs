@@ -37,7 +37,7 @@ use crate::codes::{
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome, OutcomeEnvelope};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -327,8 +327,9 @@ pub(crate) fn live_changes(
             | OperationKind::ReleaseHold
             | OperationKind::ConfigReplace
             | OperationKind::PackPlace
-            // Workflow #453 S9: nor does `vision place`.
-            | OperationKind::VisionPlace => {}
+            // Workflow #453 S9: nor does `vision place`; External runners L3: nor a host's placement.
+            | OperationKind::VisionPlace
+            | OperationKind::RunnerHostPlace => {}
         }
     }
     changes.sort_by_key(|(since, _)| *since);
@@ -1076,14 +1077,25 @@ pub(crate) fn run(
         ) && let Some(refusal) = super::config_swap::base_changed(&operation)
             .map_err(|cause| operation.interrupted(cause))?
         {
-            let (refusal, members) = super::config_swap::end_on_changed_base(
+            let ended = super::config_swap::end_on_changed_base(
                 &mut operation,
                 &loaded.state_root,
                 refusal,
                 &mut notes,
             )
             .map_err(|cause| operation.interrupted(cause))?;
-            return super::deploy::end(operation, refusal, members, notes, loaded);
+            return match ended {
+                super::deploy::StepEnd::Stays(refusal, members) => {
+                    Ok(stays(&operation, refusal, members, &notes))
+                }
+                super::deploy::StepEnd::Ends(refusal, members) => {
+                    super::deploy::end(operation, refusal, members, notes, loaded)
+                }
+                // No step runs there, so none is done.
+                super::deploy::StepEnd::Done(_) => Err(operation.interrupted(
+                    journal::state_invalid(command, paths.journal(operation.id()), None),
+                )),
+            };
         }
         if matches!(
             step.kind,
@@ -1108,6 +1120,9 @@ pub(crate) fn run(
                 }
                 super::deploy::StepEnd::Ends(refusal, members) => {
                     return super::deploy::end(operation, refusal, members, notes, loaded);
+                }
+                super::deploy::StepEnd::Stays(refusal, members) => {
+                    return Ok(stays(&operation, refusal, members, &notes));
                 }
             }
             n += 1;
@@ -1263,6 +1278,21 @@ pub(crate) fn run(
         super::deploy::FileCounts { replaced, added },
         loaded,
     )
+}
+
+/// Workflow #513 hot slice 5 fix round 1: the answer of an operation that is not over
+/// (`super::deploy::StepEnd::Stays`): its journal stays as it is for `op resume`.
+fn stays(
+    operation: &Operation<'_>,
+    refusal: Outcome,
+    members: Map<String, Value>,
+    notes: &[Outcome],
+) -> Answer {
+    Answer {
+        members,
+        outcome: plan::with_notes(operation.interrupted(refusal), notes),
+        text: None,
+    }
 }
 
 /// Swaps `part` in at `dst`: a file at `dst` that is not yet the new one is renamed `old` first

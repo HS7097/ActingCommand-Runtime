@@ -2023,6 +2023,9 @@ pub enum DeviceLinkWatchEvent {
     /// The adb server's device list changed: the link state of every bound handset the watch
     /// covers, by its instance alias (a handset the list does not name is `absent`).
     Links(BTreeMap<String, actingcommand_contract::DeviceLinkState>),
+    /// Since 0.12.198: the list that comes next (its `Links`) leaves out this many lines the parser
+    /// could not read, more than the list before it did. Says nothing of any handset.
+    LinesSkipped(usize),
     /// The watch's process ended, or its output closed.
     Ended,
     /// The watch's output has a shape the parser does not know.
@@ -2034,6 +2037,10 @@ pub enum DeviceLinkWatchEvent {
 pub trait DeviceLinkWatch: Send {
     /// Blocks until the next event. After `Ended` or `ProtocolInvalid` the watch is over.
     fn next_event(&mut self) -> DeviceLinkWatchEvent;
+
+    /// Since 0.12.198: how long after its opening the watch's first list may take: the time its adb
+    /// has for one command. adb writes the list as soon as it is asked.
+    fn first_list_within(&self) -> Duration;
 
     /// What ends the watch from another thread: a blocked `next_event` then returns `Ended`.
     fn stopper(&self) -> Arc<dyn DeviceLinkWatchStop>;

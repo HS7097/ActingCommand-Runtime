@@ -4,7 +4,10 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::error::spelled;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
-use actingcommand_execution_kernel::FrameOwner;
+use actingcommand_contract::{
+    CaptureExtent, CaptureGeometryObservation, CaptureRotationObservation,
+};
+use actingcommand_execution_kernel::{CaptureLinks, FrameOwner};
 // #411 A35 (A35-S2): the Runtime's one frame-change measure (#411 B12), through the kernel.
 use actingcommand_execution_kernel::{ColorDigest, Scene, frame_change_digest};
 
@@ -15,10 +18,45 @@ const OBSERVE_CHAIN_BOUND_MS: u64 = 50_000;
 
 /// Workflow #375 R5c: the latest persisted observe frame per instance and origin (whether the
 /// frame's retention pin reason is `Lab`), in memory for the life of the process; the first
-/// observe capture after a start is never marked.
+/// observe capture after a start is never marked. Since 0.12.198 (`runtime-client` 45;
+/// `contracts/display-adapter.md` section 11): also the rotation of the latest observed frames of
+/// each instance, by which a `DisplayRuleView` that names its frame is answered.
 #[derive(Default)]
 pub(super) struct ObserveMarks {
     latest: BTreeMap<(InstanceId, bool), ObserveMark>,
+    rotations: BTreeMap<InstanceId, VecDeque<FrameRotation>>,
+}
+
+/// The latest observed frames of an instance whose rotation is held: no fewer than one request
+/// answers, so a caller can ask about any frame of the answer it just got.
+const HELD_FRAME_ROTATIONS: usize = 64;
+const _: () = assert!(
+    HELD_FRAME_ROTATIONS >= actingcommand_contract::MAX_RUNTIME_CAPTURE_SEQUENCE_FRAMES as usize
+);
+
+/// One observed frame, by the identity and the size its answer gave, and the display's rotation its
+/// producer recorded with it.
+struct FrameRotation {
+    frame_id: FrameId,
+    size: (u32, u32),
+    rotation: CaptureRotationObservation,
+}
+
+/// The rotation a frame of `size` recorded: `not_provided_by_source` when its producer recorded
+/// none or no geometry; `None` for a frame that is not its whole display (cropped or turned), whose
+/// size does not say which display a run's frame would take its safe area from.
+fn frame_rotation(
+    size: (u32, u32),
+    geometry: &CaptureGeometryObservation,
+) -> Option<CaptureRotationObservation> {
+    match geometry {
+        CaptureGeometryObservation::Observed(geometry) => (CaptureExtent::new(size.0, size.1)
+            == Some(geometry.logical_display_extent))
+        .then_some(geometry.rotation),
+        CaptureGeometryObservation::Unknown(_) | CaptureGeometryObservation::NotApplicable(_) => {
+            Some(CaptureRotationObservation::NotProvidedBySource)
+        }
+    }
 }
 
 /// One persisted observe frame: its capture links, thumbnail and capture time.
@@ -40,6 +78,30 @@ impl ObserveMarks {
     pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
         self.latest
             .retain(|(instance, _), _| *instance != instance_id);
+        self.rotations.remove(&instance_id);
+    }
+
+    /// Holds `frame` as the newest of `instance_id`, the oldest past the bound let go.
+    fn hold_rotation(&mut self, instance_id: InstanceId, frame: FrameRotation) {
+        let held = self.rotations.entry(instance_id).or_default();
+        if held.len() == HELD_FRAME_ROTATIONS {
+            held.pop_front();
+        }
+        held.push_back(frame);
+    }
+
+    /// The rotation held of the frame `frame_id` of `instance_id`, where it is of `size`.
+    fn rotation_of(
+        &self,
+        instance_id: InstanceId,
+        frame_id: FrameId,
+        size: (u32, u32),
+    ) -> Option<CaptureRotationObservation> {
+        self.rotations
+            .get(&instance_id)?
+            .iter()
+            .find(|frame| frame.frame_id == frame_id && frame.size == size)
+            .map(|frame| frame.rotation)
     }
 
     fn marker(&self, key: (InstanceId, bool), current: &ObserveMark) -> Option<ObserveMarker> {
@@ -473,7 +535,12 @@ impl HostShared {
             .execution()?
             .capture_frame_retained_with_registration_guard(
                 instance_alias,
-                links.frame_id().copied(),
+                // Since 0.12.198 with the run its records name (a Lab debug run's), if any: a live
+                // view's slot names what they name.
+                CaptureLinks {
+                    frame_id: links.frame_id().copied(),
+                    run_id: links.run_id().copied(),
+                },
                 owner,
                 registration,
                 memory,
@@ -753,6 +820,20 @@ impl HostShared {
                     links.instance_id().copied(),
                 )
             })?;
+        let size = (observation.width(), observation.height());
+        if let (Some(instance_id), Some(rotation)) = (
+            links.instance_id().copied(),
+            frame_rotation(size, &producer_geometry),
+        ) {
+            lock(&self.observe_marks, HostLocation::LockObserveMarks)?.hold_rotation(
+                instance_id,
+                FrameRotation {
+                    frame_id: *frame_id,
+                    size,
+                    rotation,
+                },
+            );
+        }
         Ok(CompletedReadonlyObservation {
             observation,
             requested_sequence,
@@ -763,6 +844,36 @@ impl HostShared {
             change_digest,
             producer_geometry,
         })
+    }
+
+    /// Since 0.12.198 (`runtime-client` 45; `contracts/display-adapter.md` section 11): the
+    /// display's rotation as the frame `frame_id` of `size`, observed on the instance
+    /// `instance_alias`, recorded it. `None` when it is not held: another instance's, another size,
+    /// a frame that is not its whole display, one the later frames of the instance let go, one
+    /// before this start, a run's own (no answer names it), or an instance that is not registered.
+    pub(super) fn observed_frame_rotation(
+        &self,
+        instance_alias: &str,
+        frame_id: FrameId,
+        size: (u32, u32),
+    ) -> RuntimeHostResult<Option<CaptureRotationObservation>> {
+        let instance_id = lock(
+            &self.registered_instances,
+            HostLocation::ReadInstanceRegistry,
+        )?
+        .iter()
+        .find(|(_, instance)| instance.instance_alias == instance_alias)
+        .map(|(instance_id, _)| *instance_id);
+        let Some(instance_id) = instance_id else {
+            return Ok(None);
+        };
+        Ok(
+            lock(&self.observe_marks, HostLocation::LockObserveMarks)?.rotation_of(
+                instance_id,
+                frame_id,
+                size,
+            ),
+        )
     }
 
     /// Workflow #375 R5c: after an observe frame is persisted, under the instance's admission
@@ -891,5 +1002,77 @@ mod observe_mark_tests {
         // 50 s or more later starts a new chain; so does a frame that is not similar.
         assert!(marks.marker(explicit, &mark(51_000, 10)).is_none());
         assert!(marks.marker(explicit, &mark(2_000, 200)).is_none());
+    }
+
+    // Since 0.12.198 (`runtime-client` 45; `contracts/display-adapter.md` section 11): an instance's
+    // latest `HELD_FRAME_ROTATIONS` frames are held by their identity and size, the oldest let go
+    // for a newer one, no frame found under another instance, and none of a removed one.
+    #[test]
+    fn the_rotations_of_an_instances_latest_frames_are_held_and_no_others() {
+        let ids = actingcommand_contract::IdentifierIssuer::new().expect("issuer");
+        let [first, second] =
+            [(); 2].map(|()| *ids.mint_instance_id().expect("instance").transport());
+        let size = (1_600, 720);
+        let rotation = CaptureRotationObservation::Observed {
+            rotation: actingcommand_contract::CaptureRotation::R270,
+            source: actingcommand_contract::CaptureRotationSource::DumpsysDisplayOrientation,
+        };
+        let frames = (0..=HELD_FRAME_ROTATIONS)
+            .map(|_| *ids.mint_frame_id().expect("frame").transport())
+            .collect::<Vec<_>>();
+        let mut marks = ObserveMarks::default();
+        for frame_id in &frames {
+            marks.hold_rotation(
+                first,
+                FrameRotation {
+                    frame_id: *frame_id,
+                    size,
+                    rotation,
+                },
+            );
+        }
+        let held = |marks: &ObserveMarks, instance| {
+            frames
+                .iter()
+                .filter(|frame_id| marks.rotation_of(instance, **frame_id, size) == Some(rotation))
+                .count()
+        };
+        assert_eq!(held(&marks, first), HELD_FRAME_ROTATIONS);
+        assert_eq!(marks.rotation_of(first, frames[0], size), None, "let go");
+        assert_eq!(marks.rotation_of(first, frames[1], (720, 1_600)), None);
+        assert_eq!(held(&marks, second), 0);
+        marks.forget_instance(first);
+        assert_eq!(held(&marks, first), 0);
+    }
+
+    // A frame's rotation is the one its geometry records, none known where its producer recorded no
+    // geometry; a frame that is a part of its display, or turned from it, has none to hold.
+    #[test]
+    fn a_frame_that_is_not_its_whole_display_has_no_rotation_to_hold() {
+        let rotation = CaptureRotationObservation::Observed {
+            rotation: actingcommand_contract::CaptureRotation::R90,
+            source: actingcommand_contract::CaptureRotationSource::DumpsysDisplayOrientation,
+        };
+        let extent = CaptureExtent::new(1_600, 720).expect("extent");
+        let observed =
+            CaptureGeometryObservation::Observed(actingcommand_contract::CaptureGeometry {
+                backend: actingcommand_contract::CaptureBackendName::Acipb,
+                source: actingcommand_contract::CaptureGeometrySource::AcipbFrameHeader,
+                logical_display_extent: extent,
+                rotation,
+                sampled_at: std::time::SystemTime::UNIX_EPOCH,
+                frame_transform: None,
+                safe_insets: None,
+            });
+        assert_eq!(frame_rotation((1_600, 720), &observed), Some(rotation));
+        assert_eq!(frame_rotation((1_280, 720), &observed), None, "cropped");
+        assert_eq!(frame_rotation((720, 1_600), &observed), None, "turned");
+        let unknown = CaptureGeometryObservation::Unknown(
+            actingcommand_contract::CaptureGeometryUnknownReason::BackendUnsupported,
+        );
+        assert_eq!(
+            frame_rotation((1_600, 720), &unknown),
+            Some(CaptureRotationObservation::NotProvidedBySource)
+        );
     }
 }

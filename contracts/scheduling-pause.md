@@ -1242,7 +1242,12 @@ whose other members keep the device busy without a free tick between them waits 
 - **Restore at start.** A start that is not installer-held reads the fact before any physical
   instance is prepared and before the policy driver: the global pause comes back at revision 1
   in the new owner epoch, an instance pause at revision 1 with stage `released`, so the startup
-  preparation, which skips a released instance pause, leaves its device untouched.
+  preparation, which skips a released instance pause, leaves its device untouched. Since 0.12.198
+  so does the restore of a handset's device link, after a start and whenever the link comes back,
+  while an instance pause holds the handset in any stage: nothing of it is prepared or opened, and
+  it stays unavailable until its self-check. The end of the pause prepares it: the resume's
+  reconnect below, or the link's restore when the pause ended without one or that reconnect failed
+  ([runtime-config.md](runtime-config.md), "The `device_link` section").
   Reason and `since` are kept. A pause of an alias that is no longer registered is dropped. The
   restored rows are recorded again with `restored_from_owner_epoch` (the owner epoch before
   this start); that record is the ledger trace of the restore and of every dropped row.
@@ -1404,7 +1409,8 @@ it on an instance it adds while the Runtime is stopped (Workflow #453 S3, 0.12.6
   the start, as the other start holds fail. A start that ends between the two records finds the
   restored `instance.added` pause at the next start, keeps it and then records the row, so the
   hold is idempotent. As every released instance pause, it leaves the device as it is: the
-  daemon-start preparation does not prepare it, and neither the configured emulator start at
+  daemon-start preparation does not prepare it (since 0.12.198 nor does a handset's device link,
+  "Restore at start" above), and neither the configured emulator start at
   daemon start nor an idle wake starts its emulator (PAUSE-AUTO, "The dispatch gate" above).
   Workflow #513 B1-1b: an instance added while the Runtime runs (`ApplyInstanceChange`,
   [runtime-interface.md](runtime-interface.md)) is held by the same rule at that apply, its pause

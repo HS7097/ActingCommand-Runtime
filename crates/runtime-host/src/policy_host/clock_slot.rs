@@ -23,6 +23,7 @@
 use super::{CatalogStore, ClockSlotPreviewCost, matching_activity_profile};
 use crate::RuntimeHostResult;
 use crate::codes::{HostCode, SchedulingRuleHostCode};
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome, VocabularyToken};
 use actingcommand_contract::{
     PolicyBudgetDimension, PolicyDispatchRejection, PolicyPlanningSignalEventData,
@@ -325,6 +326,14 @@ fn closure_gate(reason: &Outcome) -> Option<(Code, GateClass)> {
     if reason.is(crate::codes::MaintenanceCode::Pending) {
         return Some((
             crate::codes::MaintenanceCode::Pending.code(),
+            GateClass::QueueWait,
+        ));
+    }
+    // Since 0.12.198: so is the closed disk capacity gate (position 2a), with no wake of its own;
+    // its code is the contract's, shared with the admission.
+    if reason.is(SharedCode::CapacityAdmissionRefused) {
+        return Some((
+            SharedCode::CapacityAdmissionRefused.code(),
             GateClass::QueueWait,
         ));
     }

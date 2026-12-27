@@ -44,6 +44,8 @@ pub(crate) fn serve(post: &Arc<Post>, mut channel: Channel) {
 
 fn converse(post: &Post, mut line: Line) {
     let mut handed_over = false;
+    // What an external step lends, with its job: held here, so that it ends with the line.
+    let mut loan = None;
     loop {
         let until = handed_over.then(|| Instant::now() + TAKING);
         // A client that went away, or one that asked for the port and is silent, is done with.
@@ -73,6 +75,19 @@ fn converse(post: &Post, mut line: Line) {
                 post.gate().recorded(news, lost);
                 Answer::Status(Box::new(post.status()))
             }
+            Ok(Ask::Lend { loan: lent }) => {
+                let job = lent.job;
+                match post.gate().lend(lent) {
+                    Ok(kept) => {
+                        say(&format!(
+                            "an external step runs in job {job}; its programs reach what it lends alone"
+                        ));
+                        loan = Some((job, kept));
+                        Answer::Lent
+                    }
+                    Err(why) => why,
+                }
+            }
             Ok(Ask::HandOver) => match post.hand_over() {
                 Some(stood) => {
                     handed_over = true;
@@ -101,6 +116,10 @@ fn converse(post: &Post, mut line: Line) {
         if line.say(&answer).is_err() {
             break;
         }
+    }
+    if let Some((job, kept)) = loan {
+        drop(kept);
+        say(&format!("the external step in job {job} is over"));
     }
     if handed_over {
         post.take_back();

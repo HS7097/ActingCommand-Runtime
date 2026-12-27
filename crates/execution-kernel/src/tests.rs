@@ -61,6 +61,10 @@ mod gate_463_g2;
 // frame drawn here.
 mod gate_522_c1;
 
+// Workflow #522, since 0.12.198: the factor the places of a calibration's marks give, on frames
+// drawn here.
+mod gate_522_refine;
+
 /// One instant for the crate's gates to count their own clocks' times from: an `Instant` has no
 /// other source than the system's, so it is taken here once; nothing is measured against it.
 pub(crate) fn counted_from() -> std::time::Instant {

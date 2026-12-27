@@ -7,11 +7,13 @@
 //! the guard installed in a temporary install root, and the guard runs the instance's own, which is
 //! `actingcommand-adb-guard-fake-adb`. The instance is the test's own, its screen a page that follows
 //! what was done to it; the adb server is a socket the test listens on, read by the system's own
-//! table, on the port the Runtime was told at its start (since 0.12.195, `adb_gate.server_port`). No
-//! adb, no device and no adb server is reached.
+//! table, on the port the Runtime was told at its start (since 0.12.195, `adb_gate.server_port`). Since
+//! 0.12.198 the Runtime keeps an adb gate, the test's own, which never answers. No adb, no device, no adb
+//! server and no gate is reached.
 
 #![cfg(windows)]
 
+use actingcommand_adb_gate_link::{AdbGateTrouble, Answer, Ask, HeldLoan, KeptGate, Loan, Trouble};
 use actingcommand_contract::external_adb::{ADB_GUARD_FILE, adb_guard_path};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -262,11 +264,16 @@ impl RuntimeDaemonReporter for DaemonLog {
 impl DaemonLog {
     /// The lines whose code begins with `external_`, each its code and its values.
     fn external(&self) -> Vec<(String, Value)> {
+        self.of("external_")
+    }
+
+    /// The lines whose code begins with `family`, each its code and its values.
+    fn of(&self, family: &str) -> Vec<(String, Value)> {
         self.0
             .lock()
             .expect("the daemon's log")
             .iter()
-            .filter(|outcome| outcome.code().as_str().starts_with("external_"))
+            .filter(|outcome| outcome.code().as_str().starts_with(family))
             .map(|outcome| {
                 (
                     outcome.code().as_str().to_owned(),
@@ -274,6 +281,21 @@ impl DaemonLog {
                 )
             })
             .collect()
+    }
+}
+
+/// The gate the Runtime keeps, which gives no answer; what it was to be told of each step.
+#[derive(Default)]
+struct SilentGate(Mutex<Vec<Loan>>);
+
+impl KeptGate for SilentGate {
+    fn ask(&self, _ask: Ask) -> Result<Answer, Trouble> {
+        Err(Trouble::of(AdbGateTrouble::Silent))
+    }
+
+    fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
+        self.0.lock().expect("the loans").push(loan.clone());
+        Err(Trouble::of(AdbGateTrouble::Silent))
     }
 }
 
@@ -398,7 +420,10 @@ fn write_package(directory: &Path) {
 // the guard's file taken away. The adb server is the same process throughout, so nothing else is
 // said. Since 0.12.195: the port the Runtime uses, another than adb's own, reaches the guard's adb
 // alone; of adb's variables the external program is given none, whatever the Runtime's process
-// inherited, and that process's own are as they were.
+// inherited, and that process's own are as they were. Since 0.12.198: the gate was to be told the one
+// device the step lends and the job its program runs in, which is the job the system says it runs in, asked
+// as the gate asks; and that the gate does not answer stops nothing of all this: it is one warning of the
+// step's, with why.
 #[test]
 fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
     for (name, value) in INHERITED {
@@ -418,6 +443,7 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
     let port = server.local_addr().expect("its address").port();
     use_adb_server_port(port);
     let log = Arc::new(DaemonLog::default());
+    let gate = Arc::new(SilentGate::default());
     let instance_id = *IdentifierIssuer::new()
         .expect("an identifier issuer")
         .mint_instance_id()
@@ -427,6 +453,7 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
         RuntimeHostConfig::new(&state_root, b"adb-guard-external-step-salt")
             .with_config_manifest(configuration())
             .with_adb_guard_root(&install_root)
+            .with_adb_gate(Arc::clone(&gate) as Arc<dyn KeptGate>)
             .with_daemon_reporter(Arc::clone(&log) as Arc<dyn RuntimeDaemonReporter>),
         Arc::new(Provider {
             instance_id,
@@ -451,12 +478,18 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
         .unwrap_or_else(|error| panic!("the run fails: {error:#?}\n{:#?}", log.external()));
     assert_eq!(ran.receipt().state(), RuntimeReceiptState::Completed);
 
+    let lent = gate.0.lock().expect("the loans").clone();
+    let [Loan { job, device }] = lent.as_slice() else {
+        panic!("one step: {lent:?}");
+    };
+    assert_eq!(device.as_deref(), Some(LENT));
     let guard = adb_guard_path(&install_root);
     let allowed = format!("-s {LENT} shell getprop tool");
     assert_eq!(
         fs::read_to_string(work_dir.join("seen.txt")).expect("what the program saw"),
         format!(
-            "handed {}\ngiven []\nkill-server ended Some(1) said \"\"\n\
+            "handed {}\ngiven []\nin the step's job Ok(Some({job}))\n\
+             kill-server ended Some(1) said \"\"\n\
              {allowed} ended Some(0) said {:?}\nkill-server ended Some(1) said \"\"\n",
             guard.display(),
             format!("ran {allowed}\n"),
@@ -486,6 +519,17 @@ fn an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back() {
             "adb_refusal": "command_not_allowed",
             "count": 2,
         })
+    );
+    assert_eq!(
+        log.of("adb_gate_"),
+        [(
+            "adb_gate_step_untold".to_owned(),
+            json!({
+                "adb_gate_trouble": "silent",
+                "pack_operation_id": "run",
+                "external_runner": RUNNER,
+            })
+        )]
     );
     let left = fs::read_dir(&work_dir)
         .expect("the working directory")

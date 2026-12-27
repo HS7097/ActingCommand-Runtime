@@ -50,6 +50,9 @@ pub(super) const DISPLAY_RULE_READS: ReadPart = ReadPart {
 /// The switch that sweeps the factor (`layout probe`).
 pub(super) const SWEEP_FLAG: &str = "--sweep";
 pub(super) const CALIBRATION_ROOT_FLAG: &str = "--calibration-root";
+/// Since 0.12.198: the switch that has a calibration's page check compare a template short of its
+/// bar a second time, as a Runtime whose `execution.smoothed_retry.enabled` is on does.
+pub(super) const SMOOTHED_RETRY_FLAG: &str = "--smoothed-retry";
 /// The sweep's options: its range, its steps, its marks and its time limit.
 pub(super) const SWEEP_FROM_FLAG: &str = "--sweep-from-milli";
 pub(super) const SWEEP_TO_FLAG: &str = "--sweep-to-milli";
@@ -278,9 +281,22 @@ pub(super) enum ProbeMode {
 }
 
 /// Workflow #522 C4: only the explicit root selects first-frame calibration.
-/// The declaration and kernel own the pages, marks, tolerance, range and steps.
+/// The declaration and kernel own the pages, marks, tolerance, range and steps. The switch of its
+/// page check is its own: no other mode judges a page.
 pub(super) fn probe_mode(flags: &FlagArgs) -> CliOutcome<ProbeMode> {
+    let smoothed_retry = flags.bool(SMOOTHED_RETRY_FLAG);
     let Some(root) = flags.optional(CALIBRATION_ROOT_FLAG) else {
+        if smoothed_retry {
+            return Err(refused(
+                SMOOTHED_RETRY_FLAG,
+                "conflicting",
+                format!(
+                    "{SMOOTHED_RETRY_FLAG} belongs to the calibration's page check: give it with \
+                     {CALIBRATION_ROOT_FLAG}"
+                ),
+                None,
+            ));
+        }
         return probe_scale(flags).map(ProbeMode::Measure);
     };
     if root == "true" || root.is_empty() {
@@ -317,6 +333,7 @@ pub(super) fn probe_mode(flags: &FlagArgs) -> CliOutcome<ProbeMode> {
         anchor_area: options.anchor_area,
         insets: options.insets,
         limit_s: sweep_limit(flags)?.unwrap_or(actingcommand_lab::LAYOUT_PROBE_SWEEP_LIMIT_S),
+        smoothed_retry,
     }))
 }
 

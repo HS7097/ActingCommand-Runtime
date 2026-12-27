@@ -22,7 +22,9 @@ use super::super::gate_522_book_b2::{
     PolicyPackageParts, policy_package_booking, policy_package_parts, written_policy_package,
 };
 use super::*;
-use crate::resource_booking::{BookBase, RunPlan, RunProof, always_one_turn, book_run, row_state};
+use crate::resource_booking::{
+    BookBase, HandedOn, RunPlan, RunProof, always_one_turn, book_run, row_state,
+};
 use actingcommand_contract::outcome::Record;
 use actingcommand_execution_kernel::{PackageTurns, TurnUse};
 use actingcommand_policy::{
@@ -34,6 +36,10 @@ use std::cell::Cell;
 // Workflow #522 BOOK-RB: a run that leaves a key to its own later reading, on this module's bench.
 #[path = "gate_522_book_read_back.rs"]
 mod gate_522_book_read_back;
+// Workflow #522 BOOK-B4b-4a: ends that left a row standing though its key may have changed, and what the
+// proofs keep of a row, on this module's bench.
+#[path = "gate_522_book_b4b4a.rs"]
+mod gate_522_book_b4b4a;
 
 const HEAD: &str = "fixture.observe";
 const STEP: &str = "fixture.step";
@@ -92,10 +98,24 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
             Some(by),
         )
     };
+    // Workflow #522 BOOK-B4b-4a: what it left or opened is told beside the plan, nothing booked.
+    let left = |first_run: Option<&str>, opened: bool| RunPlan {
+        proof: RunProof {
+            handed_on: vec![(
+                KEY_A.to_owned(),
+                HandedOn {
+                    first_run: first_run.map(str::to_owned),
+                    opened,
+                },
+            )],
+            ..RunProof::default()
+        },
+        ..RunPlan::default()
+    };
     let mut book = book_of(&[(KEY_A, live.clone())]);
     assert_eq!(
         end(&mut book, &head(plain(), true), &record),
-        RunPlan::default()
+        left(Some("run-1"), false)
     );
     assert_eq!(book.row(KEY_A), Some(&live), "as it was");
     end(&mut book, &head(plain(), false), &record);
@@ -108,7 +128,7 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
     let empty = in_force("event-a", 100, START_MS + 10, 0, 0, 0, ("", ""), NOW_MS);
     let mut book = ResourceBook::default();
     let opened = end(&mut book, &head(plain(), true), &record);
-    assert_eq!(opened.proof, RunProof::default(), "nothing booked");
+    assert_eq!(opened.proof, left(None, true).proof, "nothing booked");
     assert_eq!(
         opened.write.and_then(|written| written.write),
         Some(ResourceBookWrite::Opened)
@@ -137,8 +157,8 @@ fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
         panic!("one key booked: {:?}", booked.proof);
     };
     assert_eq!(
-        (first.opened, first.least),
-        (true, Some(30)),
+        (first.opened, first.after_head, first.least),
+        (true, true, Some(30)),
         "the first on it: {first:?}"
     );
     assert_eq!(
@@ -448,17 +468,24 @@ fn colour(id: &str, x: u32, expected: [u8; 3]) -> Value {
 /// The policy instance on a fake device, its host on a manual Runtime clock that the device's frames
 /// carry (each capture a millisecond on): `home` (red) until a run's own input, then `done` (white),
 /// every OCR read showing `shown`. Each task's procedure is bound to its package, and books are in use
-/// from the start but on a [`ChainBench::switched`] bench.
+/// from the start but on a bench of [`ChainBench::switched`] or [`ChainBench::with_keys`].
 struct ChainBench {
-    _root: TempDir,
+    root: TempDir,
     clock: Arc<ManualRuntimeClock>,
     state: Arc<FakeState>,
     inputs: Arc<AtomicUsize>,
     shown: Arc<AtomicU64>,
     packages: BTreeMap<&'static str, PathBuf>,
     approved: Cell<bool>,
-    host: RuntimeHost,
+    instance: InstanceId,
+    /// The instance's resource book switches written on in its configuration.
+    keys: Vec<&'static str>,
+    host: Arc<RuntimeHost>,
 }
+
+/// Workflow #522 BOOK-B4b-4b: the instance's recognition maintenance package in a bench's root, where a
+/// bench has one.
+const READER: &str = "recognition.zip";
 
 /// One run of a chain's task: its identifier's text, when it was dispatched and when it had settled.
 struct Ran {
@@ -484,6 +511,22 @@ impl ChainBench {
         packages: Vec<(&'static str, Vec<u8>)>,
         on: bool,
     ) -> Self {
+        let keys: &[&'static str] = if on {
+            &[actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED]
+        } else {
+            &[]
+        };
+        Self::with_keys(sources, packages, keys, None)
+    }
+
+    // Workflow #522 BOOK-B4b-4b: the bench with each of the instance's resource book switches `keys` on,
+    // and `reader` its recognition maintenance package where it is given one; no book in use yet.
+    fn with_keys(
+        sources: &CatalogSources,
+        packages: Vec<(&'static str, Vec<u8>)>,
+        keys: &[&'static str],
+        reader: Option<Vec<u8>>,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let packages = packages
             .into_iter()
@@ -493,16 +536,9 @@ impl ChainBench {
                 (task_id, path)
             })
             .collect::<BTreeMap<_, _>>();
-        let manifest = ProcedureManifest::new(packages.iter().map(|(task_id, path)| {
-            ProcedureBinding::new(
-                procedure_of(task_id),
-                "operation.observe",
-                vec!["after_observation".to_owned()],
-            )
-            .expect("procedure binding")
-            .with_package_path(path.to_string_lossy())
-        }))
-        .expect("procedure manifest");
+        if let Some(reader) = reader {
+            fs::write(root.path().join(READER), reader).expect("write the recognition package");
+        }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let state = Arc::new(FakeState::default());
         *state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(&clock));
@@ -517,47 +553,114 @@ impl ChainBench {
         ));
         let shown = Arc::new(AtomicU64::new(0));
         let instance = instance_id();
-        let mut manifest_of_config = no_progress_off_manifest(&instance);
-        if on {
-            manifest_of_config
-                .parameters
-                .push(actingcommand_contract::ConfigParameter {
-                    key: actingcommand_runtime_config::instance_key(
-                        &crate::failure_identity::identifier_text(&instance),
-                        actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED,
-                    ),
-                    value: actingcommand_contract::FactScalar::Boolean(true),
-                    source: actingcommand_contract::ConfigParameterSource::Explicit,
-                    settable: false,
-                });
-            actingcommand_runtime_config::annotate_settable(&mut manifest_of_config.parameters)
-                .expect("the switch is in the key table");
-        }
-        let host = RuntimeHost::start(
-            config(&root)
-                .with_policy_inputs(PolicyInputSnapshot::new(Self::facts(), Self::resources()))
-                .with_runtime_clock(clock.clone())
-                .with_config_manifest(manifest_of_config)
-                .with_procedure_manifest(manifest),
-            Arc::new(
-                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(&state))
-                    .with_vision_provider(Arc::new(ShownCount(Arc::clone(&shown))))
-                    .fixture_simulation(),
-            ),
-        )
-        .expect("runtime host");
+        let device = (&state, &shown);
+        let host = Self::start(&root, &clock, device, &packages, instance, keys);
         host.activate_policy_catalog(sources)
             .expect("the chain's catalog");
         clock.advance(1_000);
         Self {
-            _root: root,
+            root,
             clock,
             state,
             inputs,
             shown,
             packages,
             approved: Cell::new(false),
+            instance,
+            keys: keys.to_vec(),
+            host: Arc::new(host),
+        }
+    }
+
+    // A start of the Runtime over `root`: the instance on the fake device `state`, whose OCR shows
+    // `shown`, each task's procedure bound to its package, and of the instance's two resource book switches
+    // `keys` on. The configuration names both, as every start's does: an instruction sets no key it lacks.
+    fn start(
+        root: &TempDir,
+        clock: &Arc<ManualRuntimeClock>,
+        (state, shown): (&Arc<FakeState>, &Arc<AtomicU64>),
+        packages: &BTreeMap<&'static str, PathBuf>,
+        instance: InstanceId,
+        keys: &[&'static str],
+    ) -> RuntimeHost {
+        let manifest = ProcedureManifest::new(packages.iter().map(|(task_id, path)| {
+            ProcedureBinding::new(
+                procedure_of(task_id),
+                "operation.observe",
+                vec!["after_observation".to_owned()],
+            )
+            .expect("procedure binding")
+            .with_package_path(path.to_string_lossy())
+        }))
+        .expect("procedure manifest");
+        let mut manifest_of_config = no_progress_off_manifest(&instance);
+        for key in [
+            actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED,
+            actingcommand_runtime_config::scheduling::RESOURCE_BOOK_SPENDING,
+        ] {
+            manifest_of_config
+                .parameters
+                .push(actingcommand_contract::ConfigParameter {
+                    key: actingcommand_runtime_config::instance_key(
+                        &crate::failure_identity::identifier_text(&instance),
+                        key,
+                    ),
+                    value: actingcommand_contract::FactScalar::Boolean(keys.contains(&key)),
+                    source: actingcommand_contract::ConfigParameterSource::Explicit,
+                    settable: false,
+                });
+        }
+        actingcommand_runtime_config::annotate_settable(&mut manifest_of_config.parameters)
+            .expect("the switches are in the key table");
+        let mut configured = config(root)
+            .with_policy_inputs(PolicyInputSnapshot::new(Self::facts(), Self::resources()))
+            .with_runtime_clock(clock.clone())
+            .with_config_manifest(manifest_of_config)
+            .with_procedure_manifest(manifest);
+        let reader = root.path().join(READER);
+        if reader.exists() {
+            let bound = BTreeMap::from([(POLICY_INSTANCE_ALIAS.to_owned(), reader)]);
+            configured = configured.with_recognition_packages(bound);
+        }
+        let provider = FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(state))
+            .with_vision_provider(Arc::new(ShownCount(Arc::clone(shown))))
+            .fixture_simulation();
+        RuntimeHost::start(configured, Arc::new(provider)).expect("runtime host")
+    }
+
+    // Workflow #522 BOOK-B4b-4b: the same instance, packages and switches under another start of the
+    // Runtime, a second on.
+    fn restarted(self) -> Self {
+        let Self {
+            root,
+            clock,
+            state,
+            inputs,
+            shown,
+            packages,
+            approved,
+            instance,
+            keys,
             host,
+        } = self;
+        let Ok(host) = Arc::try_unwrap(host) else {
+            panic!("the host is still shared");
+        };
+        host.close().expect("close the first host");
+        clock.advance(1_000);
+        let device = (&state, &shown);
+        let host = Self::start(&root, &clock, device, &packages, instance, &keys);
+        Self {
+            root,
+            clock,
+            state,
+            inputs,
+            shown,
+            packages,
+            approved,
+            instance,
+            keys,
+            host: Arc::new(host),
         }
     }
 
@@ -612,7 +715,17 @@ impl ChainBench {
     // scheduler does. The device's counts show `shows`.
     fn admit(&self, task_id: &str, shows: u64) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
         self.clock.advance(5 * MINUTE_MS);
-        let (intent, reasons) = intent_of(&self.evaluate(), task_id);
+        let judged = intent_of(&self.evaluate(), task_id);
+        self.grant(&judged, shows)
+    }
+
+    // Admits the intent of `judged` with its task's package, or, of a fact refresh, the instance's
+    // recognition maintenance package. The device's counts show `shows`.
+    fn grant(
+        &self,
+        (intent, reasons): &(DispatchIntent, DecisionReasonChain),
+        shows: u64,
+    ) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
         self.shown.store(shows, Ordering::Release);
         self.inputs.store(
             self.state.input_count.load(Ordering::Acquire),
@@ -623,17 +736,23 @@ impl ChainBench {
             .expect("capacity owner")()
         .expect("capacity sample at the admission time");
         if !self.approved.replace(true) {
-            record_policy_approval(&self.host, &intent);
+            record_policy_approval(&self.host, intent);
         }
-        let request =
-            ContainedTaskRequest::new(self.packages[task_id].to_string_lossy().into_owned())
-                .expect("contained task request");
+        let refresh = self
+            .host
+            .fact_refresh_request(intent)
+            .expect("a fact refresh's request");
+        let request = refresh.unwrap_or_else(|| {
+            let package = &self.packages[intent.task_id.as_str()];
+            ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+                .expect("contained task request")
+        });
         let PolicyDispatchAdmission::Granted { context } = self
             .host
             .admit_scheduled_policy_dispatch(
-                &intent,
-                &reasons,
-                &policy_context(&self.host, &intent),
+                intent,
+                reasons,
+                &policy_context(&self.host, intent),
                 &request,
             )
             .expect("policy admission")
@@ -816,7 +935,15 @@ impl ChainBench {
     fn close(self) {
         assert!(warnings_of(&self.host, UNWRITTEN).is_empty());
         assert!(self.host.fatal_error().expect("runtime health").is_none());
-        self.host.close().expect("close the host");
+        self.closed().expect("close the host");
+    }
+
+    // How the host closes, once nothing a test armed on it holds it any more.
+    fn closed(self) -> Result<(), RuntimeHostError> {
+        let Ok(host) = Arc::try_unwrap(self.host) else {
+            panic!("the host is still shared");
+        };
+        host.close()
     }
 }
 
@@ -912,11 +1039,11 @@ fn book_chain_e2_the_row_a_step_leaves_covers_its_head() {
 }
 
 // A head that reads the key on its way. The second round's reading (80) is what the first booked: it
-// proves the step's package, and the row opens again on it for the next step. The third round's (35)
-// is 15 below the 50 booked, as when a head took some of the key and its package did not say so: one
-// Warning `resource_book_drift` by 15, the row ended on that reading by that run, and what was proved
-// is taken back. The step after it books nothing on that reading, and the next head's reading (5) opens
-// a row again.
+// proves the step's package and the head's, and the row opens again on it for the next step. The third
+// round's (35) is 15 below the 50 booked, as when a head took some of the key and its package did not
+// say so: one Warning `resource_book_drift` by 15, the row ended on that reading by that run, and what
+// was proved is taken back. The step after it books nothing on that reading, and the next head's
+// reading (5) opens a row again.
 #[test]
 fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
     let bench = ChainBench::new(
@@ -936,7 +1063,8 @@ fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
 
     bench.run(HEAD, 80);
     assert_eq!(bench.booked(), in_force_at(80, 0), "on the next reading");
-    assert_eq!(bench.proved(), 1, "matched");
+    // Workflow #522 BOOK-B4b-4a: and that of the head which ran before the step on that row.
+    assert_eq!(bench.proved(), 2, "matched");
     assert!(warnings_of(&bench.host, DRIFT).is_empty());
     bench.run(STEP, 0);
     assert_eq!(bench.booked(), in_force_at(50, 1));

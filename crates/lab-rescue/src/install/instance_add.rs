@@ -92,6 +92,13 @@
 //!   `game`, before anything is written. The record and the answer name `like` and `copied`, the
 //!   members taken, by name. Without `--like` an emulator's candidate, record and answer are the
 //!   bytes and members of before; a handset's `--like` is as before.
+//! - **Beside another application of its phone** (Workflow #513 hot slice 5, since 0.12.198;
+//!   `contracts/install-cli.md`, "The applications of one phone"): of a handset added with
+//!   `--device-group`. Its id is larger than every other one of the group ([`mint`]), since the
+//!   smallest keys the device and a running Runtime moves no key. And an application alone on that
+//!   phone, whose entry names no group yet, is given the group in the same candidate
+//!   ([`group_on_phone`]); the record and the answer say so (`grouped`). What that costs, a restart, is
+//!   the Runtime's to say.
 
 use super::files;
 use super::host::Host;
@@ -107,9 +114,9 @@ use actingcommand_contract::{
     validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
-use actingcommand_lab_ops::devices::KeySalt;
+use actingcommand_lab_ops::devices::{self, KeySalt};
 use actingcommand_policy::STANDARD_PACK_OPERATION_ID;
-use actingcommand_runtime_config::START_PAUSED;
+use actingcommand_runtime_config::{DEVICE_GROUP, IdleAction, START_PAUSED};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -133,6 +140,8 @@ const APPLICATIONS_FILE: &str = "applications.json";
 /// How many ids are minted at most before the command gives up (each one is new: the issuer's
 /// namespace is the clock, the process and a counter).
 const MINT_ATTEMPTS: usize = 8;
+/// Workflow #513 hot slice 5: what an instance id's 32 hexadecimal digits come after.
+const INSTANCE_ID_PREFIX: &str = "instance_";
 
 /// The added instance's pause reason: the reason of its pause after the start (the coordinator's
 /// ruling of 11-11) and of the Runtime's hold at a first start (Workflow #453 S2), one constant,
@@ -387,6 +396,12 @@ const EMULATOR_LIKE_MEMBERS: [&str; 4] = [
 const EMULATOR_KIND: &str = "emulator";
 /// Workflow #479 INST-H: the member a group's member writes, and its value.
 const IDLE_MEMBER: &str = "idle";
+/// Workflow #513 hot slice 5: the action of an `idle`, the entry's or the section's.
+const IDLE_ACTION_MEMBER: &str = "action";
+/// Workflow #513 hot slice 5: a handset entry's device, and the package every member of a device group
+/// of several names (`contracts/device-group.md`, "The configuration form").
+const DEVICE_MEMBER: &str = "device";
+const STARTUP_PACKAGE_MEMBER: &str = "startup_package";
 
 /// Workflow #479 INST-H: `{kind: "handset", system: "ios"}`, an iOS handset's `device`.
 pub(crate) fn ios_device() -> Value {
@@ -616,7 +631,8 @@ impl Asked {
 /// came from (Workflow #452), the alias whose policy row gave the host and the capabilities (none
 /// for a first row, Workflow #453 S1), the reason the instance is paused with ([`pause_reason`]),
 /// and (Workflow #453 S3) whether its entry starts paused. Workflow #513 B0: and, for an emulator
-/// added `--like` another, the members its entry took from that entry, by name.
+/// added `--like` another, the members its entry took from that entry, by name. Hot slice 5: and the
+/// entries of its phone the candidate gives its group ([`group_on_phone`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Added {
     pub(crate) asked: Asked,
@@ -627,6 +643,15 @@ pub(crate) struct Added {
     pub(crate) pause_reason: SchedulingPauseReason,
     pub(crate) start_paused: bool,
     pub(crate) copied: Option<Vec<String>>,
+    pub(crate) grouped: Vec<Grouped>,
+}
+
+/// Workflow #513 hot slice 5: an entry of the configuration the candidate gives the device group of the
+/// handset it adds: its alias, and the members written into it, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Grouped {
+    pub(crate) alias: String,
+    pub(crate) written: Vec<String>,
 }
 
 /// Workflow #421 INST-5 fix 1: [`Added`] as a record, its pause reason the name type as the hold's
@@ -638,7 +663,8 @@ pub(crate) struct Added {
 /// a handset's has no `instance_index`, `touch_backend` or `capture_backend` and has `device` and,
 /// when given, `device_group` and `like` in their place. Workflow #513 B0: an emulator's added
 /// `--like` another has `like` and `copied` (the members taken from that entry, by name, in the
-/// order written) after its three members; without it, and a handset's, the one of before.
+/// order written) after its three members; without it, and a handset's, the one of before. Hot slice 5:
+/// `grouped`, last, when the candidate gives other entries the handset's group; absent otherwise.
 #[derive(Serialize)]
 struct AddedRecord<'a> {
     alias: &'a str,
@@ -671,6 +697,8 @@ struct AddedRecord<'a> {
     application_id_from: ApplicationIdFrom,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     start_paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grouped: Option<&'a [Grouped]>,
 }
 
 impl Added {
@@ -705,6 +733,7 @@ impl Added {
             application_id: &self.application_id,
             application_id_from: self.application_id_from,
             start_paused: self.start_paused,
+            grouped: (!self.grouped.is_empty()).then_some(self.grouped.as_slice()),
         })
     }
 }
@@ -764,6 +793,128 @@ fn like_members(
                 .map(|value| ((*member).to_owned(), value.clone()))
         })
         .collect())
+}
+
+/// Workflow #513 hot slice 5: an entry of `instances` as the candidate writes it, at its place, and what
+/// the record says of it.
+struct GroupWritten {
+    at: usize,
+    entry: Map<String, Value>,
+    grouped: Grouped,
+}
+
+/// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
+/// phone"): the entries the handset `handset` joins on its phone that name no device group yet, each
+/// given the handset's own ([`with_group`]): two applications of one phone are one group's, and an entry
+/// that ran there alone names none. Only an entry that can be one of several is written into: a handset
+/// of the same device system whose entry names a startup package, which check-config asks of every
+/// member. Every other alias of that phone, one of another group included, is left as it is, and so is
+/// one whose binding cannot be read here: the binding's own rules refuse it right after
+/// (`crate::rescue`). None for a handset added without a group.
+fn group_on_phone(
+    paths: &Paths,
+    config: &Value,
+    instances: &[Value],
+    handset: &HandsetAsked,
+) -> Result<Vec<GroupWritten>, Outcome> {
+    let Some(group) = handset.device_group.as_deref() else {
+        return Ok(Vec::new());
+    };
+    let salt = handset.salt()?;
+    let on_phone = devices::aliases_of_phone(&paths.config(), &handset.device_key, salt.as_ref())
+        .unwrap_or_default();
+    Ok(instances
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            handset_system(entry) == Some(handset.device_system())
+                && !names(entry, DEVICE_GROUP)
+                && names(entry, STARTUP_PACKAGE_MEMBER)
+        })
+        .filter_map(|(at, entry)| {
+            let alias = text_of(entry, "alias")?;
+            if !on_phone.iter().any(|bound| bound == alias) {
+                return None;
+            }
+            let (entry, written) = with_group(entry.as_object()?, group, config);
+            Some(GroupWritten {
+                at,
+                entry,
+                grouped: Grouped {
+                    alias: alias.to_owned(),
+                    written,
+                },
+            })
+        })
+        .collect())
+}
+
+/// Workflow #513 hot slice 5: the entry `entry` in the device group `group`, and the members written,
+/// by name: `device_group` after its `device`, where [`handset_members`] writes it, and `idle.action`
+/// `none` when neither the entry names an action nor the section's in `config` is one a member may have
+/// (`none`, `return_home`; `contracts/device-group.md`, "The configuration form"). An action the entry
+/// names itself is a person's and stays: check-config names one a member may not have.
+fn with_group(
+    entry: &Map<String, Value>,
+    group: &str,
+    config: &Value,
+) -> (Map<String, Value>, Vec<String>) {
+    let action = |idle: Option<&Value>| {
+        idle.and_then(|idle| idle.get(IDLE_ACTION_MEMBER))
+            .filter(|action| !action.is_null())
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let members_may = [
+        IdleAction::None.as_str(),
+        IdleAction::ReturnHome(0).as_str(),
+    ];
+    let rests = action(entry.get(IDLE_MEMBER)).is_none()
+        && !action(config.get(IDLE_MEMBER))
+            .is_some_and(|section| members_may.contains(&section.as_str()));
+    let own_idle = entry.get(IDLE_MEMBER).is_some_and(Value::is_object);
+    let mut members = Map::new();
+    let mut written = vec![DEVICE_GROUP.to_owned()];
+    for (name, value) in entry {
+        if name == DEVICE_GROUP || (name == IDLE_MEMBER && rests && !own_idle) {
+            continue;
+        }
+        let mut value = value.clone();
+        if name == IDLE_MEMBER && rests {
+            value[IDLE_ACTION_MEMBER] = json!(IdleAction::None.as_str());
+        }
+        members.insert(name.clone(), value);
+        if name == DEVICE_MEMBER {
+            members.insert(DEVICE_GROUP.to_owned(), json!(group));
+            if rests && !own_idle {
+                members.insert(IDLE_MEMBER.to_owned(), idle_none());
+            }
+        }
+    }
+    if rests {
+        written.push(IDLE_MEMBER.to_owned());
+    }
+    (members, written)
+}
+
+/// Whether `entry` names `member`: a member left out or `null` names nothing.
+fn names(entry: &Value, member: &str) -> bool {
+    entry.get(member).is_some_and(|value| !value.is_null())
+}
+
+/// Workflow #513 hot slice 5: the device system of a handset's entry (`contracts/device-binding.md`,
+/// "Device kind": Android when it names none); none for any other entry.
+pub(crate) fn handset_system(entry: &Value) -> Option<DeviceSystem> {
+    let device = entry
+        .get(DEVICE_MEMBER)
+        .filter(|device| text_of(device, "kind") == Some(HANDSET_KIND))?;
+    Some(
+        if text_of(device, "system") == Some(DeviceSystem::Ios.as_str()) {
+            DeviceSystem::Ios
+        } else {
+            DeviceSystem::Android
+        },
+    )
 }
 
 /// Workflow #513 B0: whether `entry` is an emulator's (`contracts/device-binding.md`, "Device
@@ -946,7 +1097,25 @@ fn composed(
     } else {
         sibling_source(rows, asked)?
     };
-    let instance_id = mint(&used_ids(host, paths, instances)?)?;
+    // Hot slice 5: the applications the handset joins on its phone, and their largest id.
+    let (group, written) = match &asked.device {
+        DeviceAsked::Handset(handset) => (
+            handset.device_group.as_deref(),
+            group_on_phone(paths, config, instances, handset)?,
+        ),
+        DeviceAsked::Emulator(_) => (None, Vec::new()),
+    };
+    let above = instances
+        .iter()
+        .enumerate()
+        .filter(|(at, entry)| {
+            group.is_some()
+                && (text_of(entry, DEVICE_GROUP) == group
+                    || written.iter().any(|written| written.at == *at))
+        })
+        .filter_map(|(_, entry)| text_of(entry, "instance_id").and_then(id_number))
+        .max();
+    let instance_id = mint(&used_ids(host, paths, instances)?, above)?;
     let added = Added {
         asked: asked.clone(),
         instance_id,
@@ -959,6 +1128,10 @@ fn composed(
         // handset's record is the one of before.
         copied: (asked.like.is_some() && matches!(asked.device, DeviceAsked::Emulator(_)))
             .then(|| copied.iter().map(|(name, _)| name.clone()).collect()),
+        grouped: written
+            .iter()
+            .map(|written| written.grouped.clone())
+            .collect(),
     };
     let mut members = Map::new();
     members.insert("alias".to_owned(), json!(asked.alias));
@@ -990,6 +1163,13 @@ fn composed(
         "preferred_task_ids": [],
     });
     let mut document = config.clone();
+    if let Some(Value::Array(items)) = document.pointer_mut("/instances") {
+        for written in written {
+            if let Some(item) = items.get_mut(written.at) {
+                *item = Value::Object(written.entry);
+            }
+        }
+    }
     for (pointer, member) in [("/instances", entry), ("/policy/facts/instances", row)] {
         if let Some(Value::Array(items)) = document.pointer_mut(pointer) {
             items.push(member);
@@ -1186,8 +1366,34 @@ fn used_ids(
     Ok(used)
 }
 
-/// A minted instance id that `used` does not hold.
-fn mint(used: &BTreeSet<String>) -> Result<String, Outcome> {
+/// The number an instance id's 32 hexadecimal digits write, whose order is the ids' own (the smallest
+/// id of a device group keys its device); none for a text of another form.
+fn id_number(id: &str) -> Option<u128> {
+    let digits = id.strip_prefix(INSTANCE_ID_PREFIX)?;
+    (digits.len() == 32)
+        .then(|| u128::from_str_radix(digits, 16).ok())
+        .flatten()
+}
+
+/// Workflow #513 hot slice 5: the id minted as `minted` raised above `above`: its first half one more
+/// than that id's, its second the minted id's own first, which tells this minting from every other (the
+/// clock, the process and a counter). None above the last first half there is.
+fn raised(minted: u128, above: u128) -> Option<String> {
+    let first = (above >> 64) + 1;
+    (first <= u128::from(u64::MAX)).then(|| {
+        format!(
+            "{INSTANCE_ID_PREFIX}{:032x}",
+            (first << 64) | (minted >> 64)
+        )
+    })
+}
+
+/// A minted instance id that `used` does not hold. Workflow #513 hot slice 5: and that is larger than
+/// `above`, the largest id of the applications it joins on their phone, when there is one
+/// ([`raised`]). An id begins with the clock, but the process and the counter are folded into it, so
+/// one minted within a day or so of another may be the smaller; a running Runtime refuses such an
+/// addition, which would key the device of the others anew (`other_instances_affected`).
+fn mint(used: &BTreeSet<String>, above: Option<u128>) -> Result<String, Outcome> {
     let issuer =
         IdentifierIssuer::new().map_err(|error| invalid().caused_by(Outcome::new(error.code())))?;
     for _ in 0..MINT_ATTEMPTS {
@@ -1196,6 +1402,12 @@ fn mint(used: &BTreeSet<String>) -> Result<String, Outcome> {
             .map_err(|error| invalid().caused_by(Outcome::new(error.code())))?;
         let Ok(Value::String(id)) = serde_json::to_value(issued.transport()) else {
             return Err(invalid().config_key(INSTANCES_KEY));
+        };
+        let id = match above.zip(id_number(&id)) {
+            Some((above, minted)) if minted <= above => {
+                raised(minted, above).ok_or_else(|| invalid().config_key(INSTANCES_KEY))?
+            }
+            _ => id,
         };
         if !used.contains(&id) {
             return Ok(id);

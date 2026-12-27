@@ -13,8 +13,10 @@
 //!   it goes by at every look, one every [`LOOK_MS`], and at once after an instruction changed one of
 //!   them; the gate is told them where they differ. So a gate that was started anew, which begins with
 //!   the configuration file's, has them within a look, and nothing has to be remembered of it.
-//! - **What it did.** Each first refusal of a program for a reason, each adb server it ended, the real
-//!   server it started or took on and the earlier gate whose place it took is one
+//! - **What it did.** Each first refusal of a program for a reason, each adb server it ended on adb's own
+//!   port, since 0.12.198 the first one it ended of each program on another, each one of another program's
+//!   it left there (once a day at most for each program and reason), the real server it started or took on
+//!   and the earlier gate whose place it took is one
 //!   `runtime.lifecycle_observed` record of the phase `device_state_observed`, severity by its code: none
 //!   of it is a failure of the Runtime's. The gate says each until it is told that it is recorded, so a
 //!   Runtime that was not there loses none of a gate that was. The first refusal is a warning, for
@@ -24,6 +26,10 @@
 //!   grew is one record with the count since the gate began, the [`COUNTED_APART`] that grew most apart
 //!   and the others together. A program that runs from another place each time, told by its name and its
 //!   bytes, is one program here.
+//! - **Whose adb server is ended again** (since 0.12.198) is the same: something may start one on another
+//!   port again each time the gate ends it, every few seconds for days. The first of each program is one
+//!   record, a warning, and the further ones are in one record every [`COUNTS_MS`] with their count. A
+//!   program is told by its adb's bytes here, wherever they lie.
 //! - **What the gate had no room for.** Its tables end at a thousand entries. How much it could not keep
 //!   for the record is one warning when it is first heard of and at most one every [`COUNTS_MS`] from
 //!   then on, and once something was judged that has no row of its own the fact's row says that its counts
@@ -33,8 +39,16 @@
 //!   was refused.
 //! - **How it stands** is the first row of the runtime fact [`ADB_GATE_FACT_KEY`], and **who was refused
 //!   last** the rows behind it, one for each program and reason, the [`NAMED_LAST`] refused last. It is
-//!   recorded when how it stands changes or somebody new is among them, and, for how often and when last
-//!   they were refused, with the counts; `status` of the Lab shows it.
+//!   recorded when how it stands changes, somebody new is among them or an adb server that was ended is
+//!   recorded, and, for how often and when last any of it happened, with the counts; `status` of the Lab
+//!   shows it.
+//!
+//! - **What an external step lends** (since 0.12.198; `contracts/linear-steps.md`, "External steps", "The
+//!   adb gate"; [`HostShared::step_at_gate`]). Right before the program of a step starts, the gate is told
+//!   the job it will run in and the one device it is lent, and forgets both once the program's tree has
+//!   ended, or this process has. A gate that does not take that stops no step: it is one warning, and the
+//!   watch tells it again every [`WATCH_TICK`] while the step runs, as it does a gate that came in place of
+//!   the one that was told.
 //!
 //! Nothing the gate says or does not say stops the Runtime, whose own adb does not go through it; only a
 //! failure of the ledger does, as everywhere.
@@ -42,12 +56,14 @@
 use super::*;
 use crate::codes::ConfigHostLocation;
 use actingcommand_adb_gate_link::{
-    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, Counts, KeptGate, News, Place, Rules,
-    Status, Trouble,
+    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts, HeldLoan,
+    KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
+use actingcommand_device::{NamedProcessTree, ProcessTreeSystem, ProcessTreeSystemError};
 use actingcommand_runtime_config::adb_gate::{ALLOW, AdbGateConfig, MODE};
 use std::ffi::OsString;
 
@@ -74,6 +90,26 @@ type Row = BTreeMap<String, FactScalar>;
 /// The members of the fact's rows that change with every refusal, which alone is no reason to record it.
 const REFUSED_REQUESTS: &str = "refused_requests";
 const LAST_REFUSED_AT: &str = "last_refused_at_unix_ms";
+/// The members of the first row that change with every adb server the gate ends, which alone is none
+/// either: how many and when the last one was; and, of the program whose server was ended last on another
+/// port than adb's own, where its adb lies, how often, on which port and when.
+const CLOSED_SERVERS: &str = "closed_servers";
+const LAST_CLOSED_AT: &str = "last_closed_at_unix_ms";
+const ELSEWHERE_PROGRAM: &str = "closed_elsewhere_program";
+const ELSEWHERE_SERVERS: &str = "closed_elsewhere_servers";
+const ELSEWHERE_PORT: &str = "closed_elsewhere_port";
+const ELSEWHERE_AT: &str = "closed_elsewhere_at_unix_ms";
+/// All of them.
+const COUNTED: [&str; 8] = [
+    REFUSED_REQUESTS,
+    LAST_REFUSED_AT,
+    CLOSED_SERVERS,
+    LAST_CLOSED_AT,
+    ELSEWHERE_PROGRAM,
+    ELSEWHERE_SERVERS,
+    ELSEWHERE_PORT,
+    ELSEWHERE_AT,
+];
 /// The member that says whether there is more than the row counts.
 const COUNTS_INCOMPLETE: &str = "counts_incomplete";
 
@@ -85,6 +121,50 @@ pub(super) struct AdbGateWatch {
     changed: AtomicBool,
     /// Held by the watch alone, while it records.
     memory: Mutex<Memory>,
+    /// The external steps that run now, and what the gate goes by of each.
+    steps: Mutex<Steps>,
+}
+
+/// The external steps that run now, each by a number of its own.
+#[derive(Default)]
+struct Steps {
+    next: u64,
+    running: BTreeMap<u64, Step>,
+}
+
+struct Step {
+    loan: Loan,
+    /// The gate goes by the loan while this is held; none where none took it yet.
+    held: Option<Box<dyn HeldLoan>>,
+}
+
+/// One external step the watch has the gate know of; dropped, the gate forgets it.
+struct StepLoan<'a> {
+    watch: &'a AdbGateWatch,
+    number: u64,
+}
+
+impl Drop for StepLoan<'_> {
+    fn drop(&mut self) {
+        // The line goes once the lock is let go.
+        let ended = self.watch.steps().running.remove(&self.number);
+        drop(ended);
+    }
+}
+
+/// An external step as the gate knows it, for as long as its program runs: its job, and what is lent
+/// there.
+pub(super) struct StepAtGate<'a> {
+    /// The gate forgets the loan before the job goes, and with it the name another step's may get.
+    _loan: Option<StepLoan<'a>>,
+    job: Option<NamedProcessTree>,
+}
+
+impl StepAtGate<'_> {
+    /// What the step's program is started among: the job the gate knows it by; none where there is none.
+    pub(super) fn system(&self) -> Option<&dyn ProcessTreeSystem> {
+        self.job.as_ref().map(|job| job as &dyn ProcessTreeSystem)
+    }
 }
 
 /// A program and why it is refused: the program by its file's name and its bytes, wherever it lies.
@@ -93,16 +173,24 @@ struct Stranger {
     name: Option<OsString>,
     sha256: Option<String>,
     refusal: AdbGateRefusal,
+    /// What an external step does not lend it, where that is why.
+    adb_refusal: Option<AdbRefusal>,
 }
 
 impl Stranger {
-    fn of(program: Option<&Path>, sha256: Option<&String>, refusal: AdbGateRefusal) -> Self {
+    fn of(
+        program: Option<&Path>,
+        sha256: Option<&String>,
+        refusal: AdbGateRefusal,
+        adb_refusal: Option<AdbRefusal>,
+    ) -> Self {
         Self {
             name: program
                 .and_then(Path::file_name)
                 .map(|name| name.to_ascii_lowercase()),
             sha256: sha256.cloned(),
             refusal,
+            adb_refusal,
         }
     }
 }
@@ -122,6 +210,26 @@ struct Total {
 /// By who and whether it was let through.
 type Totals = BTreeMap<(Stranger, bool), Total>;
 
+/// A program whose adb server the gate ended on another port than adb's own: by its adb's bytes, wherever
+/// that lies, and by its place where nobody could read them. The name is adb's own each time.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Closer {
+    Bytes(String),
+    Place(PathBuf),
+}
+
+impl Closer {
+    fn of(server: &ClosedServer) -> Self {
+        match &server.sha256 {
+            Some(sha256) => Self::Bytes(sha256.clone()),
+            None => Self::Place(server.program.clone()),
+        }
+    }
+}
+
+/// How often the servers of each were ended since the gate began, and the last one.
+type Closers<'c> = BTreeMap<Closer, (u64, &'c ClosedServer)>;
+
 /// What the watch keeps from one look to the next. All of it can be lost: the gate says again what was
 /// not recorded, and a count is the whole one since the gate began.
 #[derive(Default)]
@@ -134,10 +242,15 @@ struct Memory {
     server: Lasting,
     /// Whose first refusal was recorded.
     said: BTreeSet<Stranger>,
-    /// Which gate `counted` and `named` are of: its process and when it began.
+    /// Of whose servers on other ports the first one was.
+    closers: BTreeSet<Closer>,
+    /// Whether a server that was ended was recorded and the fact not yet.
+    closed: bool,
+    /// Which gate `counted`, `closed_counted` and `named` are of: its process and when it began.
     gate: Option<(u32, u64)>,
     /// The counts recorded last.
     counted: BTreeMap<(Stranger, bool), u64>,
+    closed_counted: BTreeMap<Closer, u64>,
     /// Whom the fact named once already: one that is refused by turns with more than [`NAMED_LAST`]
     /// others comes and goes there with the counts alone.
     named: BTreeSet<Stranger>,
@@ -180,6 +293,59 @@ impl AdbGateWatch {
             thread: Mutex::new(None),
             changed: AtomicBool::new(false),
             memory: Mutex::default(),
+            steps: Mutex::default(),
+        }
+    }
+
+    /// The steps whatever state the lock is in: one left behind would have the gate go by it still.
+    fn steps(&self) -> std::sync::MutexGuard<'_, Steps> {
+        self.steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Has the gate go by `loan` until what is given is dropped, and why it does not yet; none where there
+    /// is no gate.
+    fn lend(&self, loan: Loan) -> Option<(StepLoan<'_>, Option<Trouble>)> {
+        // Not under the lock: a gate that does not answer takes seconds.
+        let (held, trouble) = match self.gate.as_ref()?.lend(&loan) {
+            Ok(held) => (Some(held), None),
+            Err(trouble) => (None, Some(trouble)),
+        };
+        let mut steps = self.steps();
+        let number = steps.next;
+        steps.next += 1;
+        steps.running.insert(number, Step { loan, held });
+        let step = StepLoan {
+            watch: self,
+            number,
+        };
+        Some((step, trouble))
+    }
+
+    /// Tells `gate` each loan again that it does not go by: one it did not take before, and one another
+    /// gate had taken.
+    fn lend_again(&self, gate: &dyn KeptGate) {
+        let untold = self
+            .steps()
+            .running
+            .iter_mut()
+            .filter_map(|(number, step)| {
+                let stands = step.held.as_mut().is_some_and(|held| held.stands());
+                (!stands).then(|| (*number, step.loan.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (number, loan) in untold {
+            // Not under the lock either: a step that ends meanwhile waits for no gate, and what its loan
+            // was told on goes right here.
+            let Ok(held) = gate.lend(&loan) else {
+                // Why was recorded when the step began, or is once the gate has been away for a while; of a
+                // gate that came meanwhile and does not see the job nothing is.
+                continue;
+            };
+            if let Some(step) = self.steps().running.get_mut(&number) {
+                step.held = Some(held);
+            }
         }
     }
 
@@ -267,7 +433,12 @@ fn totals(counts: &Counts) -> Totals {
         let Some(refusal) = row.refusal else {
             continue;
         };
-        let who = Stranger::of(row.program.as_deref(), row.sha256.as_ref(), refusal);
+        let who = Stranger::of(
+            row.program.as_deref(),
+            row.sha256.as_ref(),
+            refusal,
+            row.adb_refusal,
+        );
         let total = totals.entry((who, row.passed)).or_default();
         if total.count == 0 || row.first_ms < total.first_ms {
             total.first_ms = row.first_ms;
@@ -280,6 +451,29 @@ fn totals(counts: &Counts) -> Totals {
         }
     }
     totals
+}
+
+/// Whose adb servers the gate ended on other ports than adb's own.
+fn closers(counts: &Counts) -> Closers<'_> {
+    let mut closers = Closers::new();
+    for row in &counts.closed {
+        let (count, last) = closers
+            .entry(Closer::of(&row.last))
+            .or_insert((0, &row.last));
+        *count += row.count;
+        if row.last.at_ms >= last.at_ms {
+            *last = &row.last;
+        }
+    }
+    closers
+}
+
+/// Whether `who` is new to `known`, which knows it from here on. A full one begins anew.
+fn is_new<T: Ord>(known: &mut BTreeSet<T>, who: T) -> bool {
+    if known.len() >= KNOWN_PROGRAMS {
+        known.clear();
+    }
+    known.insert(who)
 }
 
 impl HostShared {
@@ -297,11 +491,70 @@ impl HostShared {
             })
     }
 
-    /// One tick: a look at the gate when one is due, or when an instruction changed its rules.
+    /// Has the external step `operation_label` of the runner `runner`, which is about to start its program
+    /// and lends it `device`, or no device, known to the gate until what is given is dropped; none where
+    /// the Runtime keeps no gate. A gate that cannot be told, or that may not see the job, stops no step,
+    /// whose program has the adb guard all the same: that is one warning under `links`, and only a failure
+    /// to record it is the error.
+    pub(super) fn step_at_gate(
+        &self,
+        operation_label: &str,
+        runner: &str,
+        device: Option<&str>,
+        links: &EventLinksDraft,
+    ) -> Result<Option<StepAtGate<'_>>, RequestFailure> {
+        if self.adb_gate.gate.is_none() {
+            return Ok(None);
+        }
+        let (at_gate, trouble) = match NamedProcessTree::new() {
+            Ok(job) => {
+                let (loan, trouble) = self
+                    .adb_gate
+                    .lend(Loan {
+                        job: job.number(),
+                        device: device.map(str::to_owned),
+                    })
+                    .unzip();
+                // The gate that took it knows the step by that name; one in another session would not.
+                let unnamed = job.session_alone().map(|os_error| {
+                    Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(Some(os_error))
+                });
+                let at_gate = StepAtGate {
+                    _loan: loan,
+                    job: Some(job),
+                };
+                (at_gate, trouble.flatten().or(unnamed))
+            }
+            Err(error) => {
+                let os_error = match error {
+                    ProcessTreeSystemError::Os(number) => Some(number),
+                    ProcessTreeSystemError::Io(_) | ProcessTreeSystemError::Unsupported => None,
+                };
+                let at_gate = StepAtGate {
+                    _loan: None,
+                    job: None,
+                };
+                let unnamed = Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(os_error);
+                (at_gate, Some(unnamed))
+            }
+        };
+        if let Some(trouble) = trouble {
+            let untold = trouble
+                .step_untold()
+                .pack_operation_id(operation_label)
+                .external_runner(runner);
+            self.warn_external_step(untold, links.clone())?;
+        }
+        Ok(Some(at_gate))
+    }
+
+    /// One tick: what the gate does not know of the external steps that run, and a look at the gate when
+    /// one is due, or when an instruction changed its rules.
     fn adb_gate_tick(&self) -> RuntimeHostResult<()> {
         let Some(gate) = &self.adb_gate.gate else {
             return Ok(());
         };
+        self.adb_gate.lend_again(gate.as_ref());
         let now_ms = self.monotonic_ms()?;
         let changed = self.adb_gate.changed.swap(false, Ordering::AcqRel);
         {
@@ -347,14 +600,20 @@ impl HostShared {
                     refused.program.as_deref(),
                     refused.sha256.as_ref(),
                     refused.refusal,
+                    refused.adb_refusal,
                 );
-                if memory.said.len() >= KNOWN_PROGRAMS {
-                    memory.said.clear();
-                }
                 // The same program from another place: it is counted, not said once more.
-                if !memory.said.insert(who) {
+                if !is_new(&mut memory.said, who) {
                     continue;
                 }
+            }
+            if let News::Closed { server, .. } = news {
+                // The same here; one on the gate's own port is said each time, since the gate took that
+                // port with it.
+                if server.port != status.port && !is_new(&mut memory.closers, Closer::of(server)) {
+                    continue;
+                }
+                memory.closed = true;
             }
             self.record_adb_gate(news.outcome(status))?;
         }
@@ -406,9 +665,10 @@ impl HostShared {
         if memory.gate != which {
             memory.gate = which;
             memory.counted.clear();
+            memory.closed_counted.clear();
             memory.named.clear();
         }
-        let totals = totals(counts);
+        let (totals, closers) = (totals(counts), closers(counts));
         let due_ms = *memory
             .next_counts_ms
             .get_or_insert(now_ms.saturating_add(COUNTS_MS));
@@ -416,9 +676,11 @@ impl HostShared {
         if due {
             memory.next_counts_ms = Some(now_ms.saturating_add(COUNTS_MS));
             self.record_refused_again(memory, &totals)?;
+            self.record_closed_again(memory, &closers)?;
         }
-        let mut rows = vec![standing_row(status, &totals, counts.rest.is_some())];
-        let mut new = false;
+        let incomplete = counts.rest.is_some();
+        let mut rows = vec![standing_row(status, &totals, incomplete, &closers)];
+        let mut new = std::mem::take(&mut memory.closed);
         for (who, total) in refused_last(&totals) {
             rows.push(refused_row(who, total));
             new |= memory.named.insert(who.clone());
@@ -445,6 +707,9 @@ impl HostShared {
                 .adb_gate_refusal(who.refusal)
                 .count(total.count)
                 .at_unix_ms(total.last_ms);
+            if let Some(refusal) = who.adb_refusal {
+                outcome = outcome.adb_refusal(refusal);
+            }
             if let Some(program) = &total.program {
                 outcome = outcome.program(program);
             }
@@ -464,6 +729,42 @@ impl HostShared {
         memory.counted = totals
             .iter()
             .map(|(who, total)| (who.clone(), total.count))
+            .collect();
+        Ok(())
+    }
+
+    /// The same of the programs whose adb servers were ended on other ports: one record for each of which more
+    /// were than was recorded, the ones that grew most apart, the others together.
+    fn record_closed_again(
+        &self,
+        memory: &mut Memory,
+        closers: &Closers<'_>,
+    ) -> RuntimeHostResult<()> {
+        let mut grown = closers
+            .iter()
+            .filter_map(|(who, (count, last))| {
+                let before = memory.closed_counted.get(who).copied().unwrap_or(0);
+                // One that was ended once has its record already.
+                let news = *count > before && *count > 1;
+                news.then_some((count.saturating_sub(before), *count, *last))
+            })
+            .collect::<Vec<_>>();
+        grown.sort_by_key(|(growth, _, _)| std::cmp::Reverse(*growth));
+        let others = grown.split_off(grown.len().min(COUNTED_APART));
+        for (_, count, last) in &grown {
+            self.record_adb_gate(
+                closed_again(*count, last.at_ms)
+                    .program(&last.program)
+                    .adb_port(last.port),
+            )?;
+        }
+        if let Some(last_ms) = others.iter().map(|(_, _, last)| last.at_ms).max() {
+            let count = others.iter().map(|(_, count, _)| count).sum::<u64>();
+            self.record_adb_gate(closed_again(count, last_ms))?;
+        }
+        memory.closed_counted = closers
+            .iter()
+            .map(|(who, (count, _))| (who.clone(), *count))
             .collect();
         Ok(())
     }
@@ -515,15 +816,14 @@ impl HostShared {
     }
 
     /// Records `rows`, how the gate stands and who was refused last, where they say something else than
-    /// the ones before. Whom they name and how often anybody was refused alone counts only `now`.
+    /// the ones before. Whom they name and how often anything happened ([`COUNTED`]) alone counts only `now`.
     fn record_adb_gate_rows(&self, rows: Vec<Row>, now: bool) -> RuntimeHostResult<()> {
         let stored = lock(&self.runtime_facts, HostLocation::RecordAdbGate)?
             .get(&RuntimeFactScope::Runtime, ADB_GATE_FACT_KEY)
             .cloned();
         let stands = |rows: &[Row]| {
             let mut row = rows.first().cloned().unwrap_or_default();
-            row.remove(REFUSED_REQUESTS);
-            row.remove(LAST_REFUSED_AT);
+            row.retain(|member, _| !COUNTED.contains(&member.as_str()));
             row
         };
         let same = stored.as_ref().is_some_and(|record| match &record.value {
@@ -591,6 +891,13 @@ fn refused_again(passed: bool) -> Outcome {
     })
 }
 
+/// The record of whose adb servers were ended again on other ports, `count` by now, the last at `at_ms`.
+fn closed_again(count: u64, at_ms: u64) -> Outcome {
+    Outcome::new(AdbGateCode::AdbGateClosesCounted)
+        .count(count)
+        .at_unix_ms(at_ms)
+}
+
 fn integer(number: u64) -> FactScalar {
     FactScalar::Integer(i64::try_from(number).unwrap_or(i64::MAX))
 }
@@ -653,6 +960,9 @@ fn refused_row(who: &Stranger, total: &Total) -> Row {
     if let Some(sha256) = &who.sha256 {
         row.insert("sha256".to_owned(), text(&format!("sha256:{sha256}")));
     }
+    if let Some(refusal) = who.adb_refusal {
+        row.insert("adb_refusal".to_owned(), text(refusal.as_str()));
+    }
     if let Some(class) = total.class {
         row.insert("request".to_owned(), text(class.as_str()));
     }
@@ -661,7 +971,7 @@ fn refused_row(who: &Stranger, total: &Total) -> Row {
 
 /// The fact's first row of a gate that answers (`contracts/runtime-fact-store.md`, `provider.adb_gate`);
 /// `incomplete` where it judged more than `totals` can say.
-fn standing_row(status: &Status, totals: &Totals, incomplete: bool) -> Row {
+fn standing_row(status: &Status, totals: &Totals, incomplete: bool, closers: &Closers<'_>) -> Row {
     let refused = totals
         .iter()
         .filter(|((_, passed), _)| !passed)
@@ -702,20 +1012,69 @@ fn standing_row(status: &Status, totals: &Totals, incomplete: bool) -> Row {
             COUNTS_INCOMPLETE.to_owned(),
             FactScalar::Boolean(incomplete),
         ),
-        ("closed_servers".to_owned(), integer(status.closed.count)),
+        (CLOSED_SERVERS.to_owned(), integer(status.closed.count)),
+        (
+            "left_servers".to_owned(),
+            integer(status.left_servers.len() as u64),
+        ),
     ]);
     put_place(&mut row, "stand", &status.stand);
     put_place(&mut row, "server", &status.server);
     if let Some(last_ms) = refused.iter().map(|(_, total)| total.last_ms).max() {
         row.insert(LAST_REFUSED_AT.to_owned(), FactScalar::TimestampMs(last_ms));
     }
-    if let Some(last) = &status.closed.last {
+    let text = |text: &str| FactScalar::String(text.to_owned());
+    let elsewhere = closers.values().max_by_key(|(_, last)| last.at_ms);
+    // The gate's own answer has the time of the last one it said; the further ones are in its counts.
+    let said = status.closed.last.as_ref().map(|last| last.at_ms);
+    if let Some(last_ms) = said.max(elsewhere.map(|(_, last)| last.at_ms)) {
+        row.insert(LAST_CLOSED_AT.to_owned(), FactScalar::TimestampMs(last_ms));
+    }
+    if let Some((count, last)) = elsewhere {
+        let program = text(&last.program.to_string_lossy());
+        row.insert(ELSEWHERE_PROGRAM.to_owned(), program);
+        row.insert(ELSEWHERE_SERVERS.to_owned(), integer(*count));
+        row.insert(ELSEWHERE_PORT.to_owned(), integer(u64::from(last.port)));
+        row.insert(ELSEWHERE_AT.to_owned(), FactScalar::TimestampMs(last.at_ms));
+    }
+    if let Some(protected) = status.protected_elsewhere.first() {
+        for (member, number) in [
+            (
+                "protected_elsewhere",
+                status.protected_elsewhere.len() as u64,
+            ),
+            ("protected_elsewhere_port", u64::from(protected.port)),
+            (
+                "protected_elsewhere_process_id",
+                u64::from(protected.process_id),
+            ),
+        ] {
+            row.insert(member.to_owned(), integer(number));
+        }
+    }
+    if let Some(left) = named_of(&status.left_servers) {
+        let trouble = &left.trouble;
         row.insert(
-            "last_closed_at_unix_ms".to_owned(),
-            FactScalar::TimestampMs(last.at_ms),
+            "left_server_trouble".to_owned(),
+            text(trouble.kind.as_str()),
         );
+        if let Some(program) = &trouble.program {
+            let program = text(&program.to_string_lossy());
+            row.insert("left_server_program".to_owned(), program);
+        }
+        if let Some(port) = left.port {
+            row.insert("left_server_port".to_owned(), integer(u64::from(port)));
+        }
     }
     row
+}
+
+/// The one of the servers the gate left that the row names: one that is another program's for sure before
+/// one nobody can tell, else the first.
+fn named_of(left: &[LeftServer]) -> Option<&LeftServer> {
+    left.iter()
+        .find(|server| server.trouble.kind != AdbGateTrouble::ElsewhereUntold)
+        .or(left.first())
 }
 
 #[cfg(test)]
@@ -724,6 +1083,20 @@ impl RuntimeHost {
     pub(crate) fn adb_gate_tick_for_test(&self) -> RuntimeHostResult<()> {
         self.shared_ref(HostLocation::RecordAdbGate)?
             .adb_gate_tick()
+    }
+
+    /// Test only: has the gate go by `loan`, as a step that begins does, runs `during` with why it does not
+    /// yet, and ends the step.
+    pub(crate) fn lend_at_gate_for_test(
+        &self,
+        loan: Loan,
+        during: impl FnOnce(Option<AdbGateTrouble>),
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::RecordAdbGate)?;
+        let (step, trouble) = shared.adb_gate.lend(loan).expect("a gate");
+        during(trouble.map(|trouble| trouble.kind));
+        drop(step);
+        Ok(())
     }
 
     /// Test only: how the gate stands and who was refused last as the store holds it; `None` without a

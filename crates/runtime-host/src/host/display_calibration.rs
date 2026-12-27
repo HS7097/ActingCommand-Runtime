@@ -27,8 +27,9 @@ use actingcommand_contract::{
 };
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
 use actingcommand_execution_kernel::{
-    CalibrationDecision, CalibrationImage, CalibrationPlan, CalibrationPoint, CalibrationProbe,
-    CalibrationRefusal, ContainedTaskError, RunTables,
+    CalibrationDecision, CalibrationFirstFrame, CalibrationImage, CalibrationPlan,
+    CalibrationPoint, CalibrationProbe, CalibrationRefinedPage, CalibrationRefusal,
+    ContainedTaskError, RunTables,
 };
 use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
@@ -50,6 +51,9 @@ pub(super) struct RunCalibration {
     loaded: Option<Arc<Features>>,
     settled: Option<Shape>,
     warned: bool,
+    /// What the run recorded of the factors the marks' places gave, each without the score of the
+    /// target that kept the page from being recognised.
+    refinements: Vec<Outcome>,
 }
 
 impl RunCalibration {
@@ -59,6 +63,7 @@ impl RunCalibration {
             loaded: None,
             settled: None,
             warned: false,
+            refinements: Vec::new(),
         }
     }
 }
@@ -276,16 +281,20 @@ impl Features {
         frame: &Frame,
         shape: &Shape,
         active: impl FnMut() -> Result<(), RequestFailure>,
-    ) -> Result<(&DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
+    ) -> Result<CalibrationFirstFrame<'_>, RequestFailure> {
         let plan = self.plan(shape)?;
         let rule = layout(self.package.game(), shape.anchor_area, plan.range().0);
-        match self.probe(frame).first_frame(
-            &self.declarations,
-            &rule,
-            &plan,
-            active,
-            analysis_failed,
-        )? {
+        self.probe(frame)
+            .first_frame(&self.declarations, &rule, &plan, active, analysis_failed)
+    }
+
+    /// The page and the candidate a measurement on `frame` decided for, or its failure.
+    fn decided<'a>(
+        &self,
+        frame: &Frame,
+        decision: CalibrationDecision<'a>,
+    ) -> Result<(&'a DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
+        match decision {
             CalibrationDecision::Candidate { page, point, .. } => Ok((page, point)),
             CalibrationDecision::Refused(refusal) => Err(self.failed(frame, &refusal)),
             CalibrationDecision::Unfinished => Err(refused(RuntimeHostError::request(
@@ -719,13 +728,61 @@ impl RuntimeContainedTask<'_> {
     }
 
     pub(super) fn measure_display<'a>(
-        &self,
+        &mut self,
         pending: &'a PendingCalibration,
         frame: &Frame,
     ) -> Result<(&'a DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
-        pending
-            .features
-            .measure(frame, &pending.shape, || self.check_calibration_time())
+        let features: &'a Features = &pending.features;
+        let first = features.measure(frame, &pending.shape, || self.check_calibration_time())?;
+        for refined in &first.refinements {
+            self.record_refinement(refined)?;
+        }
+        features.decided(frame, first.decision)
+    }
+
+    /// Since 0.12.198: one factor the marks' places gave, taken or not
+    /// (`display_calibration_refined`, `display_calibration_refinement_refused`), as one
+    /// `runtime.lifecycle_observed` record under the run's links, in the phase
+    /// `device_state_observed`, which takes any outcome, its severity the code's category; a line
+    /// of the daemon's log too, where its numbers stand whole. Neither is a failure, so it is no
+    /// `runtime.failed`, which a list of failures counts. The stored row holds the factor alone.
+    /// The arrival wait measures the same picture again and again, so what a run recorded once it
+    /// does not record again: one alike in all but `unmet_target_score_milli`, which a moving
+    /// picture changes from frame to frame, is the same, and the record keeps the first frame's.
+    fn record_refinement(
+        &mut self,
+        refined: &CalibrationRefinedPage<'_>,
+    ) -> Result<(), RequestFailure> {
+        if let Some(state) = &mut self.display_calibration {
+            let mut unscored = refined.clone();
+            if let Some(unmet) = &mut unscored.unmet {
+                unmet.score_milli = None;
+            }
+            let unscored = unscored.outcome();
+            if state.refinements.contains(&unscored) {
+                return Ok(());
+            }
+            state.refinements.push(unscored);
+        }
+        let outcome = refined
+            .outcome()
+            .operation(HostLocation::ObserveTaskGeometry);
+        self.host.append_event(
+            EventSeverity::Info,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            self.links(),
+            RuntimePayloadDraft::lifecycle_observed(
+                self.host.owner_epoch,
+                RuntimeLifecyclePhase::DeviceStateObserved {
+                    outcome: outcome.clone(),
+                },
+                AuditInput::new(),
+            ),
+        )?;
+        self.host.fatal.report_warning(&outcome);
+        Ok(())
     }
 
     pub(super) fn verify_display(
@@ -745,7 +802,7 @@ impl RuntimeContainedTask<'_> {
             shape.anchor_area,
             point.factor_milli,
         );
-        let refusal = |problem, recognised| {
+        let refusal = |problem, recognised, unmet| {
             features.failed(
                 verify,
                 &CalibrationRefusal {
@@ -753,12 +810,14 @@ impl RuntimeContainedTask<'_> {
                     page: Some(page),
                     point: Some(point),
                     recognised,
+                    unmet,
                 },
             )
         };
-        // No page is judged on a frame of another shape, so none is named as recognised.
+        // No page is judged on a frame of another shape, so none is named as recognised, and no
+        // target.
         if features.shape(verify, *rule) != *shape {
-            return Err(refusal(DisplayProblem::CalibrationUnverified, None));
+            return Err(refusal(DisplayProblem::CalibrationUnverified, None, None));
         }
         let verified = features
             .probe(verify)
@@ -768,6 +827,7 @@ impl RuntimeContainedTask<'_> {
             return Err(refusal(
                 DisplayProblem::CalibrationUnverified,
                 Some(verified.recognised),
+                verified.unmet,
             ));
         }
         self.ensure_active()?;
@@ -777,7 +837,7 @@ impl RuntimeContainedTask<'_> {
             score_milli: (point.score.clamp(0.0, 1.0) * 1_000.0).round() as u32,
             misplaced_px: point
                 .misplaced_px
-                .ok_or_else(|| refusal(DisplayProblem::CalibrationMisplaced, None))?,
+                .ok_or_else(|| refusal(DisplayProblem::CalibrationMisplaced, None, None))?,
             page: page.page.clone(),
             run: super::resource_book::book_identifier_text(self.run_id.transport())
                 .ok_or_else(encode_error)?,

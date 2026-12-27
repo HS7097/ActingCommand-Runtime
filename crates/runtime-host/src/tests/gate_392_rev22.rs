@@ -149,6 +149,7 @@ fn ask_at(
         base_width: base.map(|base| base.0),
         base_height: base.map(|base| base.1),
         rotation,
+        frame_id: None,
     });
     let receipt = client.send(&request);
     match receipt.result() {
@@ -663,6 +664,7 @@ fn rev22_without_a_base_the_admitted_packages_coordinate_space_is_judged_as_if_g
             base_width,
             base_height,
             rotation: None,
+            frame_id: None,
         };
     // A base of one side, or (item 20) one with a side of 0, is refused.
     for operation in [
@@ -719,6 +721,7 @@ fn rev22_without_a_base_admitted_packages_of_two_coordinate_spaces_are_not_uniqu
         base_width: None,
         base_height: None,
         rotation: None,
+        frame_id: None,
     });
     let absent = client.send(&absent);
     drop(client);
@@ -804,6 +807,7 @@ fn rev22_the_ui_channel_takes_display_rule_view_and_still_refuses_a_kind_off_its
         base_width: Some(c1::BASE.0),
         base_height: Some(c1::BASE.1),
         rotation: None,
+        frame_id: None,
     });
     let answered = ui.send(&asked);
     let off_the_list = ui.request(RuntimeOperation::ProjectPolicyInputIdentity {

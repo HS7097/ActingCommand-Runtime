@@ -22,17 +22,21 @@
 //
 // The harness (APPS-I7): actingd's own cycle (`initialize_policy`, `execute_policy_cycle`, the
 // driver's `apply_policy_cycle_result`) against an in-process Runtime on a manual Runtime clock
-// and fake physical devices, with the policy bootstrap of a configured scheduled run per
-// procedure (PKG-S4: the request names its package by its path). The catalog is
-// contracts/scheduling/examples/catalog-a as the runtime-host policy fixtures use it. Every wait
-// returns as soon as its message arrives; `GATE_WAIT` only bounds a broken run.
+// and fake physical devices, with the policy bootstrap of a configuration that names no catalog
+// (composer mode, contracts/standard-pack-schedule.md): the Runtime composes the rules from the
+// `schedule.json` of the one game root below its standard-pack root and runs each rule's package
+// from there. The rules are the task of contracts/scheduling/examples/catalog-a in that file's
+// form (tests/support/standard_pack_schedule.rs). Every wait returns as soon as its message
+// arrives; `GATE_WAIT` only bounds a broken run.
 
+use super::schedule_fixture::{
+    bundle, pool, producing, rule, schedule_with_pools, write_json, write_route_package,
+};
 use super::*;
-use crate::config::ScheduledProcedureTask;
 use actingcommand_contract::{
-    ApplicationLifecycleAction, BackendOpenEntry, CaptureGeometryObservation,
-    ContainedTaskRecoveryBinding, ContainedTaskRequest, EventPayload, EventType, FencedWrite,
-    IdentifierIssuer, InstanceId, InstanceStuckRecovery, LeaseId, PolicyPayload,
+    ApplicationLifecycleAction, BackendOpenEntry, CaptureGeometryObservation, EventPayload,
+    EventType, FencedWrite, IdentifierIssuer, InstanceId, InstanceStuckRecovery, LeaseId,
+    PolicyPayload,
 };
 use actingcommand_device::{
     CaptureBackend, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome, DeviceResult,
@@ -40,62 +44,66 @@ use actingcommand_device::{
 };
 use actingcommand_ledger::{GlobalLedger, GlobalLedgerEvidenceConfig, PersistedEvent};
 use actingcommand_policy::{
-    CatalogDocumentSource, CatalogSources, EvaluationFacts, EvaluationResources,
-    HostResourceSnapshot, InstanceSnapshot, PoolValueSnapshot, SchedulingDecisionState,
+    EvaluationFacts, EvaluationResources, HostResourceSnapshot, InstanceSnapshot,
+    PoolValueSnapshot, STANDARD_PACK_OPERATION_ID, SchedulingDecisionState,
 };
 use actingcommand_runtime_host::{
     ExecutionBackendProvider, ForegroundApplicationObservation, PolicyInputSnapshot,
-    ProcedureBinding, ProcedureManifest, ResolvedExecutionInstance, RuntimeClock,
-    RuntimeClockSample, RuntimeHostConfig, RuntimeHostResult,
+    ResolvedExecutionInstance, RuntimeClock, RuntimeClockSample, RuntimeHostConfig,
+    RuntimeHostResult,
 };
 use serde_json::{Value, json};
-use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use tempfile::TempDir;
-use zip::ZipWriter;
-use zip::write::FileOptions;
 
 const GATE_WAIT: Duration = Duration::from_secs(120);
 // The runtime-host policy fixtures' instant, 2023-11-14 12:00 UTC: inside catalog-a's activity
 // windows (08:00-22:00 UTC), at an occurrence of its hourly clock trigger.
 const POLICY_NOW_UNIX_MS: u64 = 1_699_963_200_000;
 const SALT: &[u8] = b"gate-382-a4-salt";
-const APPROVAL: &str = "approval:fixture-a";
-const GAME: &str = "fixture-game-a";
-const OPERATION: &str = "operation.observe";
+const GAME: &str = "neutral";
+// The game root's return-home package of instance A's server, the ladder's first rung.
+const RETURN_HOME: &str = "neutral.cycle.return-home";
+// The screen of the packages and of the frames (c4_support::page_frame).
+const SCREEN: (u32, u32) = (16, 9);
 // The first pixel of each page the packages recognize (c4_support::page_frame).
 const HOME: [u8; 3] = [255, 0, 0];
 const TERMINAL: [u8; 3] = [0, 0, 255];
 
-// One configured instance: its alias, its static identity, its catalog task and procedure, and
-// its fake device's serial.
+// One configured instance: its alias, its static identity, the rule composed for it with the
+// rule's package and pool, and its fake device's serial.
 struct Fixture {
     alias: &'static str,
     server: &'static str,
     host: &'static str,
     task: &'static str,
-    procedure: &'static str,
+    package: &'static str,
+    pool: &'static str,
     serial: &'static str,
 }
 
-// Instance A carries catalog-a's task; instance B the same task at a lower priority (the
-// runtime-host `pending_policy_sources` pair), so that A's intent is the cycle's first.
+// Two servers of the one game, so each instance has a rule and a package of its own. The rules are
+// alike but for their ids: both are judged by one net benefit, so the instances take turns, and of
+// two never dispatched the one of the smaller alias goes first. A's intent is the first cycle's
+// first.
 static INSTANCES: [Fixture; 2] = [
     Fixture {
         alias: "fixture-instance-a",
-        server: "fixture-server-a",
+        server: "test",
         host: "fixture-host-a",
         task: "fixture.observe",
-        procedure: "procedure.observe",
+        package: "neutral.cycle.task",
+        pool: "fixture-pool-a",
         serial: "TESTSERIAL0001",
     },
     Fixture {
         alias: "fixture-instance-b",
-        server: "fixture-server-b",
+        server: "test-b",
         host: "fixture-host-b",
         task: "fixture.observe-b",
-        procedure: "procedure.observe-b",
+        package: "neutral.cycle.task-b",
+        pool: "fixture-pool-b",
         serial: "TESTSERIAL0002",
     },
 ];
@@ -356,148 +364,47 @@ impl ExecutionBackendProvider for CycleProvider {
     }
 }
 
-// A neutral navigable package on a 16x9 screen: one click from `home` (first pixel red) to
-// `terminal` (first pixel blue). The scheduled package requires `home` as its entry page; the
-// return-home package, the ladder's first rung, has no entry page.
-fn write_package(path: &Path, package_id: &str, entry_page: bool) {
-    let mut task = json!({
-        "schema_version": "0.6",
-        "task_id": "task",
-        "game": "neutral",
-        "server_scope": ["test"],
-        "coordinate_space": {"width": 16, "height": 9},
-        "target_page": "terminal",
-        "operations": [{
-            "id": "open_terminal",
-            "from": "home",
-            "to": "terminal",
-            "click": {"kind": "point", "x": 1, "y": 0},
-            "unguarded_trusted_coordinate": true
-        }]
-    });
-    if entry_page {
-        task["entry_page"] = json!("home");
+// The game root below `packs`, as the standard packs are placed: `bundle.json`, `schedule.json`
+// with one rule for each of `instances` (instance B's only with B), whose package takes one click
+// from `home` to `terminal` and which produces into the instance's own pool, and the packages. With
+// `ladder` the bundle also names the return-home package of instance A's server, of the same click.
+fn place_game_root(packs: &Path, instances: &[Fixture], ladder: bool) {
+    let game = packs.join(GAME);
+    let home = instances
+        .iter()
+        .take(usize::from(ladder))
+        .map(|instance| (RETURN_HOME, instance.server))
+        .collect::<Vec<_>>();
+    let mut listed = Vec::new();
+    for (package, server) in instances
+        .iter()
+        .map(|instance| (instance.package, instance.server))
+        .chain(home.iter().copied())
+    {
+        write_route_package(&game.join(package), package, (GAME, server), SCREEN);
+        listed.push(bundle(GAME, server, &[package])["packs"][0].clone());
     }
-    let files = [
-        (
-            "control.json",
-            json!({
-                "schema_version": "Lab-1y.control.v1",
-                "package_id": package_id,
-                "execution_mode": "navigable_route",
-                "game": "neutral",
-                "server": "test",
-                "resolution": {"width": 16, "height": 9},
-                "entry_task_id": "task",
-                "capture_interval_ms": 50,
-                "step_timeout_ms": 50,
-                "timeout_ms": 1000,
-                "max_steps": 2
-            }),
-        ),
-        (
-            "resources/manifest.json",
-            json!({"schema_version": "0.3", "entry_task_id": "task"}),
-        ),
-        ("resources/operations/task/task.json", task),
-        (
-            "resources/recognition/neutral.test.pack.json",
-            json!({
-                "schema_version": "0.3",
-                "game": "neutral",
-                "server": "test",
-                "coordinate_space": {"width": 16, "height": 9},
-                "defaults": {"color_max_distance": 0.0},
-                "targets": [
-                    {"type": "color", "id": "page/home", "region": {"x": 0, "y": 0, "width": 1, "height": 1}, "expected": HOME},
-                    {"type": "color", "id": "page/terminal", "region": {"x": 0, "y": 0, "width": 1, "height": 1}, "expected": TERMINAL}
-                ]
-            }),
-        ),
-        (
-            "resources/recognition/neutral.test.pages.json",
-            json!({
-                "schema_version": "0.3",
-                "pages": [
-                    {"id": "neutral/home", "required": ["page/home"], "optional": [], "forbidden": []},
-                    {"id": "neutral/terminal", "required": ["page/terminal"], "optional": [], "forbidden": []}
-                ]
-            }),
-        ),
-    ];
-    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    let mut writer = ZipWriter::new(File::create(path).expect("create the package"));
-    for (name, content) in files {
-        writer
-            .start_file(name, options)
-            .expect("start a package entry");
-        writer
-            .write_all(&serde_json::to_vec(&content).expect("package entry JSON"))
-            .expect("write a package entry");
-    }
-    writer.finish().expect("finish the package");
-}
-
-fn document(name: &str, bytes: Vec<u8>) -> CatalogDocumentSource {
-    CatalogDocumentSource::new(format!("memory://gate-382-a4/{name}"), bytes)
-}
-
-// catalog-a with its feedback stop at a clock instant that never comes (the runtime-host
-// `policy_sources`) and, for two instances, instance B's copy of the task at priority 50.
-pub(super) fn catalog(two_instances: bool) -> CatalogSources {
-    let mut tasks: Value = serde_json::from_slice(include_bytes!(
-        "../../../contracts/scheduling/examples/catalog-a/tasks.json"
-    ))
-    .expect("catalog-a tasks");
-    tasks["tasks"][0]["feedback_stop"] = json!({
-        "kind": "clock",
-        "schedule": {
-            "kind": "at",
-            "clock_source": {
-                "kind": "server",
-                "timezone_id": "etc/utc",
-                "utc_offset_minutes": 0,
-                "dst_offset_minutes": 0,
-                "maintenance_drift_ms": 0
-            },
-            "at_ms": 4_102_444_800_000_u64
-        }
-    });
-    if two_instances {
-        let b = &INSTANCES[1];
-        let mut second = tasks["tasks"][0].clone();
-        second["id"] = json!(b.task);
-        second["scope"] = json!({"kind": "instance", "instance_id": b.alias});
-        second["procedure_ref"] = json!(b.procedure);
-        second["priority"] = json!(50);
-        second["produces"] = json!([]);
-        second["instance_overrides"] = json!([]);
-        tasks["tasks"]
-            .as_array_mut()
-            .expect("catalog-a task list")
-            .push(second);
-    }
-    CatalogSources {
-        tasks: document(
-            "tasks.json",
-            serde_json::to_vec(&tasks).expect("catalog tasks bytes"),
-        ),
-        pools: document(
-            "pools.json",
-            include_bytes!("../../../contracts/scheduling/examples/catalog-a/pools.json").to_vec(),
-        ),
-        activity: document(
-            "activity.json",
-            include_bytes!("../../../contracts/scheduling/examples/catalog-a/activity.json")
-                .to_vec(),
-        ),
-        timeline: document(
-            "timeline.json",
-            include_bytes!("../../../contracts/scheduling/examples/catalog-a/timeline.json")
-                .to_vec(),
-        ),
-        selection: None,
-    }
+    let mut index = bundle(GAME, instances[0].server, &[]);
+    index["packs"] = Value::Array(listed);
+    index["maintenance"] = home
+        .iter()
+        .map(|(package, server)| {
+            json!({"package_id": package, "server": server, "uses": ["return_home"]})
+        })
+        .collect::<Value>();
+    write_json(&game.join("bundle.json"), &index);
+    let rules = instances
+        .iter()
+        .map(|instance| producing(rule(instance.task, instance.package, false), instance.pool))
+        .collect::<Vec<_>>();
+    let pools = instances
+        .iter()
+        .map(|instance| pool(instance.pool, instance.server))
+        .collect::<Vec<_>>();
+    write_json(
+        &game.join("schedule.json"),
+        &schedule_with_pools(&rules, &pools),
+    );
 }
 
 fn facts(instances: &[Fixture]) -> EvaluationFacts {
@@ -515,7 +422,7 @@ fn facts(instances: &[Fixture]) -> EvaluationFacts {
                 game_id: GAME.to_owned(),
                 host_id: instance.host.to_owned(),
                 available: true,
-                capability_operation_ids: vec![OPERATION.to_owned()],
+                capability_operation_ids: vec![STANDARD_PACK_OPERATION_ID.to_owned()],
                 preferred_task_ids: Vec::new(),
             })
             .collect(),
@@ -525,11 +432,14 @@ fn facts(instances: &[Fixture]) -> EvaluationFacts {
 
 fn resources(instances: &[Fixture]) -> EvaluationResources {
     EvaluationResources {
-        pools: vec![PoolValueSnapshot {
-            pool_id: "fixture-pool-a".to_owned(),
-            value: 10,
-            observed_at_unix_ms: POLICY_NOW_UNIX_MS,
-        }],
+        pools: instances
+            .iter()
+            .map(|instance| PoolValueSnapshot {
+                pool_id: instance.pool.to_owned(),
+                value: 10,
+                observed_at_unix_ms: POLICY_NOW_UNIX_MS,
+            })
+            .collect(),
         hosts: instances
             .iter()
             .map(|instance| HostResourceSnapshot {
@@ -548,12 +458,13 @@ fn resources(instances: &[Fixture]) -> EvaluationResources {
 }
 
 // Starts the in-process Runtime on one fake device per screen (instance A, then B) with what
-// actingd's configuration assembles for a scheduled run per procedure (config.rs: the policy
-// inputs, the procedure manifest at the package's path, the scheduled procedures, and the
-// bootstrap's scheduled tasks and registry modes). The first device takes `hold`. With `ladder`
-// each instance keeps its default stuck recovery (`recovery_ladder.enabled`) and the scheduled
-// request binds the return-home package, the ladder's first rung; without it stuck recovery is
-// off for every instance. It also hands back the Runtime's clock.
+// actingd's configuration assembles in composer mode (config.rs: the policy inputs, the
+// standard-pack root, the scheduler workbench on, and a bootstrap that names no catalog, approval
+// or scheduled task). Its first policy cycle composes and activates the rules of the game root
+// placed here. The first device takes `hold`. With `ladder` each instance keeps its default stuck
+// recovery (`recovery_ladder.enabled`) and the game root names a return-home package, the ladder's
+// first rung; without it stuck recovery is off for every instance. It also hands back the
+// Runtime's clock.
 pub(super) fn start(
     root: &Path,
     screens: &[Screen],
@@ -573,30 +484,8 @@ pub(super) fn start_with(
     configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> (RuntimeHost, PolicyBootstrap, Arc<CycleClock>) {
     let instances = &INSTANCES[..screens.len()];
-    let scheduled = root.join("scheduled-task.zip");
-    write_package(&scheduled, "neutral.cycle.task", true);
-    let mut request = ContainedTaskRequest::new(scheduled.to_string_lossy().into_owned())
-        .and_then(|request| {
-            request.with_response_deadline_ms(ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS)
-        })
-        .expect("the scheduled request");
-    if ladder {
-        let return_home = root.join("return-home.zip");
-        write_package(&return_home, "neutral.cycle.return-home", false);
-        request = ContainedTaskRecoveryBinding::new(return_home.to_string_lossy().into_owned())
-            .and_then(|binding| request.with_recovery(binding))
-            .expect("the scheduled request with its return-home package");
-    }
-    let manifest = ProcedureManifest::new(instances.iter().map(|instance| {
-        ProcedureBinding::new(
-            instance.procedure,
-            OPERATION,
-            vec!["after_observation".to_owned()],
-        )
-        .expect("procedure binding")
-        .with_package_path(request.package_path())
-    }))
-    .expect("procedure manifest");
+    let packs = root.join("packages");
+    place_game_root(&packs, instances, ladder);
     let clock = Arc::new(CycleClock {
         unix_ms: AtomicU64::new(POLICY_NOW_UNIX_MS),
         monotonic_ms: AtomicU64::new(0),
@@ -607,12 +496,8 @@ pub(super) fn start_with(
             facts(instances),
             resources(instances),
         ))
-        .with_procedure_manifest(manifest)
-        .with_scheduled_procedures(
-            instances
-                .iter()
-                .map(|instance| instance.procedure.to_owned()),
-        );
+        .with_standard_packs_root(Some(packs))
+        .with_standard_pack_schedule(true);
     if !ladder {
         config = config.with_stuck_recovery(
             instances
@@ -647,48 +532,13 @@ pub(super) fn start_with(
     let host = RuntimeHost::start(configure(config), Arc::new(CycleProvider(devices)))
         .expect("the in-process Runtime starts");
     let policy = PolicyBootstrap {
-        catalog_approval_ids: vec![APPROVAL.to_owned()],
-        catalog: Some(catalog(instances.len() > 1)),
+        catalog_approval_ids: Vec::new(),
+        catalog: None,
         catalog_transition: None,
-        scheduled_tasks: instances
-            .iter()
-            .map(|instance| {
-                (
-                    instance.procedure.to_owned(),
-                    ScheduledProcedureTask {
-                        request: request.clone(),
-                        mode: ScheduledExecutionMode::DeviceRegistry,
-                    },
-                )
-            })
-            .collect(),
+        scheduled_tasks: BTreeMap::new(),
         cadence: PolicyCadence::default(),
     };
     (host, policy, clock)
-}
-
-// The catalog transition and the configured approvals `initialize_policy` makes before its first
-// cycle (Workflow #361 C2, #389 U-2), through the same host calls.
-pub(super) fn activate(host: &RuntimeHost, policy: &PolicyBootstrap) {
-    let plan = host
-        .plan_policy_catalog_transition(
-            policy.catalog.as_ref().expect("a configured catalog"),
-            policy.catalog_transition.as_ref(),
-            &policy.catalog_approval_ids,
-        )
-        .expect("the catalog transition is planned");
-    host.apply_policy_catalog_transition(&plan)
-        .expect("the catalog is activated");
-    let approvals = plan.approvals();
-    for decision in approvals
-        .revoke()
-        .iter()
-        .chain(approvals.record())
-        .chain(approvals.reapprove())
-    {
-        host.transcribe_configured_approval(decision)
-            .expect("the configured approval is recorded");
-    }
 }
 
 // The ledger's records as a read-only reader sees them now, each authenticated. The tests read
@@ -948,7 +798,6 @@ fn gate_382_a4_g5_failed_runs_re_evaluates_at_once_and_defers_the_instance_its_l
 fn gate_382_a4_g6a_a_budget_yield_reports_the_unattempted_intents_and_writes_no_fact_for_them() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, _clock) = start(root.path(), &[Screen::Opens, Screen::Opens], None, false);
-    activate(&host, &policy);
 
     let mut out: Vec<u8> = Vec::new();
     let execution = execute_policy_cycle_with(

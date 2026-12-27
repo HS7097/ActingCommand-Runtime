@@ -86,7 +86,9 @@ or with another file in its place, no package with an external step runs.
 Since 0.12.196 it also holds `actingcommand-adb-gate.exe`, in the manifest too: once
 the configuration gives the adb server a port of its own (`adb_gate.server_port`),
 the watchdog and the Runtime start it to stand on adb's own port, 5037. While that
-key is 5037, the default, nothing starts it.
+key is 5037, the default, nothing starts it. From 0.12.198, while it stands, it also
+ends the adb servers other programs start on other ports, those of an emulator's own
+tools among them (`contracts/runtime-config.md`, "The adb gate").
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime
 v0.11.6; `platform-tools-v3` Tools artifacts built before that release also hold
 it (ten files). Historical Tools artifacts with `platform-tools-v2` hold

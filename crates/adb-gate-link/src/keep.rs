@@ -7,9 +7,10 @@
 //! What cannot be done is said, never hidden, and stops nothing else: the Runtime's own adb goes to the
 //! server's port directly and starts a server there where it finds none.
 //!
-//! A gate that is started ends the adb server it finds on adb's own port. So whoever keeps one goes by
-//! the port a Runtime uses, never by one a file merely names: the Runtime by the port it started with,
-//! the watchdog's tick by the configuration only while no Runtime runs ([`look`] otherwise).
+//! A gate that is started ends the adb server it finds on adb's own port, and other programs' on other
+//! ports. So whoever keeps one goes by the port a Runtime uses, never by one a file merely names: the
+//! Runtime by the port it started with, the watchdog's tick by the configuration only while no Runtime
+//! runs ([`look`] otherwise).
 //!
 //! The gate of another installation of this machine is left alone: two that replaced each other in
 //! turn would cut every connection each time.
@@ -18,11 +19,11 @@
 //! file's. One that stands is told them too while no Runtime runs ([`RulesFor`]); a Runtime tells it the
 //! ones in effect itself (`crates/runtime-host/src/host/adb_gate.rs`), over [`InstalledGate`].
 
-use crate::asked::KeptGate;
+use crate::asked::{HeldLoan, KeptGate};
 use crate::codes::{AdbGateCode, AdbGateTrouble};
 use crate::pipe::{Line, Unanswered};
 use crate::start::{GateStart, same_place};
-use crate::words::{Answer, Ask, Place, Status, Trouble};
+use crate::words::{Answer, Ask, Loan, Place, Status, Trouble};
 use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_config::adb_gate::Rules;
@@ -118,6 +119,28 @@ impl KeptGate for InstalledGate {
             answer(DEFAULT_ADB_SERVER_PORT, ask)
         })
     }
+
+    fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
+        let until = Instant::now() + ANSWER;
+        let mut line = Line::open(DEFAULT_ADB_SERVER_PORT, until).map_err(untold)?;
+        let ask = Ask::Lend { loan: loan.clone() };
+        match ask_own(&self.program, ask, |ask| line.ask(ask, until))? {
+            Answer::Lent => Ok(Box::new(HeldLine(line))),
+            Answer::JobUnseen { os_error } => {
+                Err(Trouble::of(AdbGateTrouble::JobUnseen).with_os_error(Some(os_error)))
+            }
+            _ => Err(untold(Unanswered::Garbled)),
+        }
+    }
+}
+
+/// The line a loan was told on, whose end is the loan's.
+struct HeldLine(Line);
+
+impl HeldLoan for HeldLine {
+    fn stands(&mut self) -> bool {
+        !self.0.ends(Some(Instant::now()))
+    }
 }
 
 /// The answer to `ask` of the gate `there` reaches, where that is the one started from `program`. Whose
@@ -194,8 +217,7 @@ impl Kept {
     /// What the gate says of the adb server it ended last. It says so for as long as it runs, so
     /// whoever writes a log goes by when that was.
     pub fn closed(&self) -> Option<Outcome> {
-        let status = self.status.as_ref()?;
-        status.closed.outcome(status.port)
+        self.status.as_ref()?.closed.outcome()
     }
 
     /// This gate once it judges by `rules`, told them where it goes by others.

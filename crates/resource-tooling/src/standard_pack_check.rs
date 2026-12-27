@@ -175,7 +175,7 @@ use crate::standard_pack_bookings::{
     declared_bookings, differing_booking_amounts, unread_booking_keys,
 };
 use crate::standard_pack_display_calibration::{
-    display_calibration_issues, read_display_calibration_file,
+    display_calibration_findings, read_display_calibration_file,
 };
 use crate::standard_pack_goals::{
     GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file, refuse_goals,
@@ -809,16 +809,18 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     }
     // Workflow #522 C2a: the calibration declaration, held to the root's page list and feature
     // packages. Each problem of a refused file is one `standard_pack_root_invalid` warning, in file
-    // order, and the root stays as valid as it is without the file.
+    // order, and the root stays as valid as it is without the file; since 0.12.198 an accepted file
+    // adds one hint per page whose marks lie too near their anchors.
     if let Some(bytes) = calibration.as_deref() {
-        let issues = display_calibration_issues(&game, &checked, bytes, &|directory: &str| {
+        let found = display_calibration_findings(&game, &checked, bytes, &|directory: &str| {
             root.join(directory)
         })?;
         warnings.extend(goal_warnings(
             &game,
             &root.join(STANDARD_PACK_DISPLAY_CALIBRATION_FILE),
-            &issues,
+            &found.issues,
         ));
+        warnings.extend(found.hints);
     }
     // Workflow #477 PC-1 (register §1.438): the package declaration, last; a wrong business part
     // refuses the root.

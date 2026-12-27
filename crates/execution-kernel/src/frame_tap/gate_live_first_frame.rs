@@ -79,7 +79,7 @@ fn lff_k1_the_first_frame_goes_into_the_memory_made_before_it() {
     assert_eq!(memory_of_spares(&mailbox), made, "one is enough");
 
     let first = frame((16, 9), 7);
-    point.offer(&first);
+    point.offer(&first, CaptureLinks::default());
     let taken = mailbox.take();
     assert_eq!((taken.left_out, taken.failed), (0, false));
     let tapped = taken.frame.expect("the device's first frame");
@@ -96,7 +96,7 @@ fn lff_k1_the_first_frame_goes_into_the_memory_made_before_it() {
 fn lff_k2_the_next_frame_and_a_turned_one_go_into_spares_of_the_devices_size() {
     let (point, mailbox) = opened();
     let first_spare = memory_of_spares(&mailbox);
-    point.offer(&frame((16, 9), 1));
+    point.offer(&frame((16, 9), 1), CaptureLinks::default());
     assert_eq!(writers_turn(&point, &mailbox), (Some((16, 9)), 0));
 
     let ready = memory_of_spares(&mailbox);
@@ -106,7 +106,7 @@ fn lff_k2_the_next_frame_and_a_turned_one_go_into_spares_of_the_devices_size() {
         "the larger first spare is let go: {ready:?}"
     );
     for size in [(16, 9), (9, 16)] {
-        point.offer(&frame(size, 2));
+        point.offer(&frame(size, 2), CaptureLinks::default());
         assert_eq!(writers_turn(&point, &mailbox), (Some(size), 0));
     }
     let after = memory_of_spares(&mailbox);
@@ -122,13 +122,13 @@ fn lff_k3_a_frame_larger_than_the_first_spare_is_left_out_and_the_next_one_is_no
     let (point, mailbox) = opened();
     let made = memory_of_spares(&mailbox);
     let larger = (EDGE * 2, EDGE);
-    point.offer(&frame(larger, 1));
+    point.offer(&frame(larger, 1), CaptureLinks::default());
     assert_eq!(
         memory_of_spares(&mailbox),
         made,
         "the worker made no memory for it"
     );
     assert_eq!(writers_turn(&point, &mailbox), (None, 1));
-    point.offer(&frame(larger, 2));
+    point.offer(&frame(larger, 2), CaptureLinks::default());
     assert_eq!(writers_turn(&point, &mailbox), (Some(larger), 0));
 }

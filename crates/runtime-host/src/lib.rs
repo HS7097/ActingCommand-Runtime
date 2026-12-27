@@ -105,6 +105,8 @@ pub use remedy::{
 mod resource_adjustment;
 // Workflow #522 BOOK-B2: what a run's end books on its instance's resource book.
 mod resource_booking;
+// Workflow #522 BOOK-B4b-4b: whether a key's row may stand for the runs before it.
+mod book_covering;
 // Workflow #522 BOOK-B4b-1: which packages' bookings a real reading has matched, in memory only.
 mod book_proof;
 // Workflow #429 R-12: the routine summary's health statistics of this owner epoch (memory only).

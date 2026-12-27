@@ -15,7 +15,7 @@
 //! Nothing is captured, pressed or sent; nothing is written but the picture `--out` names.
 
 use super::lab2_cli::refuse_repeated_options;
-use super::offline_rule::{CALIBRATION_ROOT_FLAG, ProbeMode};
+use super::offline_rule::{CALIBRATION_ROOT_FLAG, ProbeMode, SMOOTHED_RETRY_FLAG};
 use super::{CliError, CliOutcome, FlagArgs, GlobalOptions};
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use actingcommand_lab::{
@@ -34,7 +34,7 @@ pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
     parts: &[
         &ReadPart {
             options: &["--scene", "--page", "--tolerance-px", CALIBRATION_ROOT_FLAG],
-            switches: &[],
+            switches: &[SMOOTHED_RETRY_FLAG],
             refused: &[],
         },
         &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
@@ -213,7 +213,8 @@ fn argument_refused(flag: &str, problem: &str, message: String) -> CliError {
 /// [--sweep-to-milli <n>] [--sweep-coarse-milli <n>] [--sweep-fine-milli <n>] [--sweep-marks
 /// <id>[,<id>...]] [--sweep-limit-s <n>]` and the anchor area and insets, the factor swept
 /// (`offline_rule::probe_mode`). Workflow #522 C4: `--calibration-root <game directory>`
-/// takes the anchors, insets and time limit, refusing the other modes' options before loading.
+/// takes the anchors, insets and time limit, refusing the other modes' options before loading, and
+/// since 0.12.198 `--smoothed-retry`, which it alone takes.
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;

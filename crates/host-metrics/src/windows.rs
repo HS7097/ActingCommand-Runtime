@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::LibraryLoader::{
-    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows_sys::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE,
@@ -709,6 +709,87 @@ pub(super) fn process_image(pid: u32) -> Option<super::ProcessImage> {
         path: unsafe { image_path_of(handle.0) }?,
         created_at_windows_100ns,
     })
+}
+
+/// `PROCESSINFOCLASS::ProcessCommandLineInformation` (Windows 8.1 and later).
+const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+/// The block a command line is read into, in 8-byte words: the longest command line Windows allows
+/// (32,767 UTF-16 units and its NUL) and the `UNICODE_STRING` before it.
+const COMMAND_LINE_WORDS: usize = (32_768 * 2 + 16) / 8;
+
+/// `NtQueryInformationProcess(ProcessHandle, ProcessInformationClass, ProcessInformation,
+/// ProcessInformationLength, ReturnLength)`, which answers an NTSTATUS.
+type NtQueryInformationProcess =
+    unsafe extern "system" fn(HANDLE, u32, *mut c_void, u32, *mut u32) -> i32;
+
+/// `UNICODE_STRING`: the header `ProcessCommandLineInformation` writes before its text.
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    _maximum_length: u16,
+    buffer: *const u16,
+}
+
+/// ntdll's `NtQueryInformationProcess`, found at run time; `None` where it is not there.
+fn nt_query_information_process() -> Option<NtQueryInformationProcess> {
+    let library = wide("ntdll.dll");
+    // SAFETY: a NUL-terminated wide name; ntdll is loaded in every process and stays loaded.
+    let module = unsafe { GetModuleHandleW(library.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: a live module handle and a NUL-terminated ANSI name.
+    let address = unsafe { GetProcAddress(module, c"NtQueryInformationProcess".as_ptr().cast()) }?;
+    // SAFETY: ntdll's `NtQueryInformationProcess` has this system-ABI signature.
+    Some(unsafe {
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, NtQueryInformationProcess>(
+            address,
+        )
+    })
+}
+
+/// Since 0.12.198: [`super::process_command_line`], asked of the system and not read out of the
+/// process's memory, so the limited query of [`process_image`] is enough for it too.
+pub(super) fn process_command_line(pid: u32) -> Option<String> {
+    let query = nt_query_information_process()?;
+    // SAFETY: OpenProcess takes no pointers; a non-null handle is closed by OwnedHandle.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let handle = OwnedHandle(handle);
+    let mut block = vec![0u64; COMMAND_LINE_WORDS];
+    let bytes = block.len() * size_of::<u64>();
+    let mut written = 0u32;
+    // SAFETY: a live handle opened for a limited query, a writable block of `bytes` bytes and a
+    // writable length.
+    let status = unsafe {
+        query(
+            handle.0,
+            PROCESS_COMMAND_LINE_INFORMATION,
+            block.as_mut_ptr().cast::<c_void>(),
+            u32::try_from(bytes).ok()?,
+            &mut written,
+        )
+    };
+    if status < 0 {
+        return None;
+    }
+    // SAFETY: the call wrote a UNICODE_STRING at the start of the block, whose 8-byte words are
+    // aligned for it.
+    let header = unsafe { block.as_ptr().cast::<UnicodeString>().read() };
+    let units = usize::from(header.length) / size_of::<u16>();
+    if units == 0 {
+        return Some(String::new());
+    }
+    let start = block.as_ptr() as usize;
+    let text = header.buffer as usize;
+    if text < start || text.saturating_add(units * size_of::<u16>()) > start + bytes {
+        return None;
+    }
+    // SAFETY: the text lies inside the block, as just checked, and the block is alive.
+    let text = unsafe { std::slice::from_raw_parts(header.buffer, units) };
+    Some(String::from_utf16_lossy(text))
 }
 
 /// #503 NOISE-A: the full Win32 image path of the process `handle` stands for; `None` when it
@@ -1436,6 +1517,19 @@ mod tests {
             inaccessible_processes: inaccessible,
         })
         .expect("coverage")
+    }
+
+    // The command line of this very test, its program first, as it was started; no process has the id 0.
+    #[test]
+    fn a_processs_command_line_is_the_one_it_was_started_with() {
+        let line = process_command_line(std::process::id()).expect("its command line");
+        let program = std::env::current_exe().expect("this program");
+        let stem = program.file_stem().expect("its name").to_string_lossy();
+        assert!(line.contains(&*stem), "{line}");
+        for word in std::env::args().skip(1) {
+            assert!(line.contains(&word), "{word}: {line}");
+        }
+        assert_eq!(process_command_line(0), None);
     }
 
     #[test]

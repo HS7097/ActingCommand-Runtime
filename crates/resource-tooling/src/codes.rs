@@ -140,6 +140,13 @@ actingcommand_contract::outcome_codes! {
         /// standard-pack check` list one per entry in `warnings`; nothing is refused (the
         /// coordinator's rulings of 12-20, item 11).
         PackageBundleRealtimeModel => "package_bundle_realtime_model": warning / none,
+        /// Info (Workflow #522, since 0.12.198): on a display of a larger factor than
+        /// `factor_limit_milli` the places of the marks a page of the game root's
+        /// `display-calibration.json` names do not tell the factor, so a first-run calibration
+        /// keeps the one its sweep placed (keys `package_id`, `page_id`, `json_pointer`, the
+        /// page's `marks`). `package bundle` and `actinglab standard-pack check` list one per page
+        /// and feature package that tell no factor of 2 in `warnings`; nothing is refused.
+        PackageBundleCalibrationMarksNear => "package_bundle_calibration_marks_near": info / none,
         /// Warning (Workflow #384 D2-S2, transitional): a pack of a bundle with maintenance
         /// declarations only navigates and reads, but the declarations do not name it for
         /// `recognition` (key `package_id`). The resource repositories make it an error once

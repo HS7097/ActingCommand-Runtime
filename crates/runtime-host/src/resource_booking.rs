@@ -46,6 +46,16 @@
 //!   question 5). The run succeeded on a listed outcome, but how many turns it made cannot be told
 //!   from what a booking of the key counts ([`CountedTurns`]): it books nothing on the key, never one
 //!   turn, and a row it ends, or an ended one it writes on its own reading, says `turns_uncounted`.
+//! - **Not confirmed** (Workflow #522 BOOK-B4b-4a, since 0.12.198). A press may take effect though no
+//!   page confirms it. The run succeeded on a listed outcome, but went on from a press no page had
+//!   confirmed: it pressed again for the same step, or went round `again` ([`RunPresses`]). What that
+//!   press took is in no confirmation, so of each key it may have changed
+//!   ([`RunPresses::uncounted_keys`]) the row the run would have booked on ends, saying what it says of
+//!   turns that cannot be counted (`turns_uncounted`), its sums as they were. A row no run had booked on
+//!   (the run's own new one, or one the head of its chain opened) ends as the run's one, with what the
+//!   run did confirm: ended with no run on it, it would say nothing of the key, and the record it rests
+//!   on would be taken for what there is. A press the run ended on, on an ending page, is not one of
+//!   these: the package's `on_outcomes` says what that end books.
 //! - **Blocked** (the coordinator's rulings of 12-20, the second fix round's ruling 11). A key the
 //!   run did not book whose trail starts on the run's own reading, when the run may have changed
 //!   the key after that reading (it books the key, its catalog task changes it, it adjusts it, or
@@ -61,8 +71,9 @@
 //!   came after that reading. That its package books nothing does not say that it took nothing, so a
 //!   run hands nothing on that did not succeed or completed a designated effect, nor one whose package
 //!   is not of one turn ([`always_one_turn`]), nor where a step after it does not book what the
-//!   catalog says it changes ([`chain_step`]). What the proofs of a row do not hold of such a head yet
-//!   is in `crate::book_proof`.
+//!   catalog says it changes ([`chain_step`]). Workflow #522 BOOK-B4b-4a: which row it left or opened is
+//!   told beside the plan ([`HandedOn`]), for the memory of who may have changed the key while a row stood
+//!   (`crate::book_proof`).
 //! - **Read back** (Workflow #522 BOOK-RB; the coordinator's rulings of 12-27 on B4b, supplement I). A
 //!   package that takes an unknown amount of a key and shows the balance after books nothing: it leaves
 //!   the key to its own later reading ([`read_back_keys`]). The end of a scheduled run of it that
@@ -80,8 +91,17 @@
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
 //!   write holds none of what was booked: a row this run stops, and one already stopped, rests on
 //!   the run's last write of the key when that write replaced the record the row rested on, its sums
-//!   as they were ([`written_over`]). A row that ended `drift` rests on a real reading and one no
-//!   run booked on holds nothing: neither follows a write.
+//!   as they were ([`written_over`]). A row that ended `drift` rests on a real reading and one that says
+//!   nothing its record does not ([`row_counts`]) holds nothing: neither follows a write.
+//! - **A row of no run yet, stopped** (Workflow #522 BOOK-B4b-4b, since 0.12.198). A chain's head that read
+//!   the key on its way leaves a row no run booked on, resting on that reading, and the step that takes
+//!   the key comes after it. Ended with no run on it the row would say nothing, and the reading, from
+//!   before the step, would be taken for what there is: no dispatch is counted against it, the head's
+//!   own came before the reading. So a run that ends such a row, whatever way it ends (a failure, an
+//!   outcome not listed, a step out of range, an end without a terminal), ends it as its own, one run
+//!   counted and nothing of it booked ([`counted_as`]), and one that something outside the runs ended (a
+//!   start, a takeover, an outside input) counts as it is, since a step may have been under way: the key
+//!   is not known until it is read.
 //! - **Cleared** (Workflow #522 BOOK-B4a-3). A timeline reset of the key takes its reading out of
 //!   every evaluation while the store still holds the record, and a run may change the key before
 //!   the next reading. What the row holds is of before the reset, so nothing is booked on it, nor on
@@ -110,7 +130,9 @@
 //!   BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 6; [`RunBooking::resets`]): the row's
 //!   value is of before the reset, so the reading neither drifts from it nor matches it. Nor is a key
 //!   the run leaves to its own reading, once an operation that changes it was pressed before that reading
-//!   (Workflow #522 BOOK-RB, "Read back" above): by how much it changed is what nobody knows.
+//!   (Workflow #522 BOOK-RB, "Read back" above): by how much it changed is what nobody knows. Nor, for the
+//!   same reason, one that a press no page confirmed may have changed before that reading (Workflow #522
+//!   BOOK-B4b-4a, "Not confirmed" above).
 //! - **Drifted.** A reading outside its expectation ends the row (`drift`), resting on the reading,
 //!   so no row opens on it; the run's end tells how far outside it lay ([`BookDrift`]), never the
 //!   reading or the expectation. A later reading of the key in the same run is the next real
@@ -743,6 +765,136 @@ impl ReadBack {
     }
 }
 
+/// Workflow #522 BOOK-B4b-4a (`contracts/resource-readings.md`, "Bookings", *Not confirmed*): what a run
+/// noted of the attempts of its own package's steps, so that its end can tell a press no page confirmed
+/// that the run went on from. The kernel tells the host each attempt as it starts (one more of the same
+/// step under the same step index), each completed press, each confirmation of an operation a booking
+/// counts or an adjustment names, right after its step finished, and each round of `again` that did not
+/// take. A layer's steps are not told here: a layer books nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RunPresses {
+    /// The attempt started last.
+    last: Option<Attempt>,
+    /// The run's first press, as [`Attempt::pressed_after_unix_ms`] says one.
+    first_unix_ms: Option<u64>,
+    /// By operation, the first press of it that the run went on from with no confirmation, as
+    /// [`Attempt::pressed_after_unix_ms`] says one.
+    unconfirmed: BTreeMap<String, u64>,
+    /// A round of `again` did not take: what any step of it changed is not known, those confirmed on the
+    /// way included, and which steps the round had is not told.
+    went_again: bool,
+}
+
+/// One attempt of a step of the run's own package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Attempt {
+    step_index: u32,
+    operation_id: String,
+    /// The capture instant, in Unix ms, of the last frame before its first press (0 where it has none):
+    /// a reading observed by then was taken before the press. `None` while it pressed nothing.
+    pressed_after_unix_ms: Option<u64>,
+    /// Its operation's confirmation is told (a booking counts it, or an adjustment reads what it moved),
+    /// and was not yet.
+    awaits: bool,
+}
+
+impl RunPresses {
+    /// Nothing noted yet (a constant function, as the cell that holds it is made by one).
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: None,
+            first_unix_ms: None,
+            unconfirmed: BTreeMap::new(),
+            went_again: false,
+        }
+    }
+
+    /// An attempt of the step `step_index`, of the operation `operation_id`, started; `told` whether that
+    /// operation's confirmation is told. One of the same step after a press, or any after a press whose
+    /// confirmation should have been told and was not, goes on from a press no page confirmed.
+    pub(crate) fn start(&mut self, step_index: u32, operation_id: &str, told: bool) {
+        let before = self.last.replace(Attempt {
+            step_index,
+            operation_id: operation_id.to_owned(),
+            pressed_after_unix_ms: None,
+            awaits: told,
+        });
+        if let Some(before) = before
+            && (before.awaits || before.step_index == step_index)
+            && let Some(after_unix_ms) = before.pressed_after_unix_ms
+        {
+            self.unconfirmed
+                .entry(before.operation_id)
+                .or_insert(after_unix_ms);
+        }
+    }
+
+    /// The attempt that goes on pressed, the last frame before the press captured at `after_unix_ms`.
+    pub(crate) fn press(&mut self, after_unix_ms: u64) {
+        self.first_unix_ms = self.first_unix_ms.or(Some(after_unix_ms));
+        if let Some(attempt) = &mut self.last {
+            attempt.pressed_after_unix_ms = attempt.pressed_after_unix_ms.or(Some(after_unix_ms));
+        }
+    }
+
+    /// The operation `operation_id`, whose attempt finished last, was confirmed.
+    pub(crate) fn confirm(&mut self, operation_id: &str) {
+        if let Some(attempt) = &mut self.last
+            && attempt.operation_id == operation_id
+        {
+            attempt.awaits = false;
+        }
+    }
+
+    /// A round of `again` did not take, and the run goes round once more.
+    pub(crate) fn go_again(&mut self) {
+        self.went_again = true;
+    }
+
+    /// Of a package with `bookings` and `adjustments`, each key that a press no page confirmed may have
+    /// changed, with the earliest such press as [`Attempt::pressed_after_unix_ms`] says one: a key
+    /// booked per confirmation, or adjusted by the amount shown, after such a press of that operation; a
+    /// key booked per run after any, since which operation changes it is not said; and every one of them
+    /// once the run went round `again`. A key an adjustment leaves to a later reading is not among them:
+    /// that reading is the balance, whatever was pressed before it (*Read back*).
+    pub(crate) fn uncounted_keys(
+        &self,
+        bookings: &[ResourceBookingDeclaration],
+        adjustments: &[ResourceAdjustmentDeclaration],
+    ) -> BTreeMap<String, u64> {
+        let any = if self.went_again {
+            self.first_unix_ms
+        } else {
+            self.unconfirmed.values().min().copied()
+        };
+        let of = |operation_id: Option<&str>| match operation_id {
+            Some(operation_id) if !self.went_again => self.unconfirmed.get(operation_id).copied(),
+            _ => any,
+        };
+        let booked = bookings
+            .iter()
+            .map(|booking| (&booking.fact_key, of(booking.operation_id())));
+        let adjusted = adjustments
+            .iter()
+            .filter(|adjustment| adjustment.amount.is_some())
+            .map(|adjustment| {
+                (
+                    &adjustment.fact_key,
+                    of(Some(adjustment.operation_id.as_str())),
+                )
+            });
+        let mut keys = BTreeMap::<String, u64>::new();
+        for (fact_key, pressed_after_unix_ms) in booked.chain(adjusted) {
+            if let Some(after_unix_ms) = pressed_after_unix_ms {
+                keys.entry(fact_key.clone())
+                    .and_modify(|earliest| *earliest = (*earliest).min(after_unix_ms))
+                    .or_insert(after_unix_ms);
+            }
+        }
+        keys
+    }
+}
+
 /// What one run's end gives its instance's book.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunBooking {
@@ -762,6 +914,16 @@ pub(crate) struct RunBooking {
     pub(crate) uncounted: bool,
     /// Workflow #522 BOOK-B4b-1: what of the turns the run made its bookings count.
     pub(crate) turns: CountedTurns,
+    /// Workflow #522 BOOK-B4b-4a: the keys a press no page confirmed may have changed, the run going on
+    /// from it ([`RunPresses::uncounted_keys`]): each with the capture instant, in Unix ms, of the last
+    /// frame before the first such press. Empty where the instance's switch is off as the run ends.
+    pub(crate) unconfirmed: BTreeMap<String, u64>,
+    /// Workflow #522 BOOK-B4b-4a: its package has a select step, which may choose how many at once
+    /// (`PreparedContainedTask::chooses`). Only told on ([`RunProof`]): it books as any package.
+    pub(crate) chooses: bool,
+    /// Workflow #522 BOOK-B4b-4a: the hash of the catalog in force the run's end was judged by; `None`
+    /// where none was, or not one alone. Only told on ([`RunProof`]).
+    pub(crate) catalog_hash: Option<String>,
     /// The keys whose records the run published at its end (its readings and adjustment writes).
     pub(crate) trails: BTreeMap<String, KeyTrail>,
     /// The keys its package's adjustments change, written back or not.
@@ -911,11 +1073,33 @@ pub(crate) struct BookDrift {
 /// ([`crate::book_proof::BookProofs`]). Nothing of it is written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunProof {
+    /// Workflow #522 BOOK-B4b-4a: [`RunBooking::chooses`] and [`RunBooking::catalog_hash`] of the run.
+    pub(crate) chooses: bool,
+    pub(crate) catalog_hash: Option<String>,
     /// Each key whose reading of the run was compared with the row in force. One that was not
     /// compared is not here: it is no match.
     pub(crate) compared: Vec<(String, ComparedRow)>,
     /// Each key the run booked on.
     pub(crate) booked: Vec<(String, BookedRun)>,
+    /// Workflow #522 BOOK-B4b-4a: each key the run, the head of a chain, handed on on a row in force.
+    pub(crate) handed_on: Vec<(String, HandedOn)>,
+}
+
+impl RunProof {
+    /// Whether it says anything of any key.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.compared.is_empty() && self.booked.is_empty() && self.handed_on.is_empty()
+    }
+}
+
+/// Workflow #522 BOOK-B4b-4a: the row a chain's head left for the steps after it. It booked nothing,
+/// and that it took nothing is not shown until a real reading matches the row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HandedOn {
+    /// The first run that booked on the row; `None` while none did.
+    pub(crate) first_run: Option<String>,
+    /// The head opened the row; else it stood before it.
+    pub(crate) opened: bool,
 }
 
 /// A row a real reading was compared with. The first run that booked on a row names it here and in
@@ -942,10 +1126,22 @@ pub(crate) enum Compared {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookedRun {
     pub(crate) first_run: Option<String>,
+    /// Workflow #522 BOOK-B4b-4a: the run itself, the latest that booked on the row (`last_run`).
+    pub(crate) run: String,
     /// The run is the first that booked on the row: it opened it, or the head of its chain did.
     pub(crate) opened: bool,
+    /// Workflow #522 BOOK-B4b-4a: of those two, the head of its chain did.
+    pub(crate) after_head: bool,
+    /// Workflow #522 BOOK-B4b-4a: the run opened the row by reading the key back ("Read back" above): its
+    /// base is the run's own reading after everything it did to the key. Said here and never read off
+    /// the row: a run that books and confirmed nothing leaves the same row, on a reading taken before
+    /// what it did.
+    pub(crate) read_back: bool,
     /// The smallest change it booked; `None` for a run that counted and changed nothing.
     pub(crate) least: Option<u64>,
+    /// Workflow #522 BOOK-B4b-4b: the fewest `max_runs` of its bookings of the key, past which its next run
+    /// ends the row; `None` for a run that declares none (it adjusted the key or read it back).
+    pub(crate) max_runs: Option<u32>,
 }
 
 /// What one run's end does ([`book_run`]).
@@ -1168,7 +1364,8 @@ struct DriftedRow {
 /// reading (Workflow #522 BOOK-B4a-1; as an evaluation judges it, a base observed at the reset's very
 /// millisecond is before it), no rule of the key, a reading that is no integer, or what the run
 /// changed before it not known ([`expected_changes`]; Workflow #522 BOOK-RB: or, of a key it leaves to
-/// its own reading, any press of an operation that changes it before that reading, [`ReadBack`]).
+/// its own reading, any press of an operation that changes it before that reading, [`ReadBack`];
+/// Workflow #522 BOOK-B4b-4a: or a press no page confirmed before it, [`RunPresses`]).
 fn reconciled(
     run: &RunBooking,
     fact_key: &str,
@@ -1190,6 +1387,14 @@ fn reconciled(
         .read_back
         .get(fact_key)
         .is_some_and(|noted| !noted.before_any_press(reading.observed_at_unix_ms))
+    {
+        return None;
+    }
+    // Workflow #522 BOOK-B4b-4a: nor what a press no page confirmed took by then.
+    if run
+        .unconfirmed
+        .get(fact_key)
+        .is_some_and(|pressed_after| reading.observed_at_unix_ms > *pressed_after)
     {
         return None;
     }
@@ -1253,35 +1458,50 @@ fn ended(
     }
 }
 
+/// Workflow #522 BOOK-B4b-4b: `row` with the run `run` counted on it when no run was: a row of no run yet
+/// that the run ends, having booked nothing on it though it may have changed the key, says of its key
+/// only what a reading from before the run said ("A row of no run yet, stopped" above). Its sums and
+/// when its value was last set stay; any other row stays as it is, and so does one whose run has no text.
+fn counted_as(row: &ResourceBookRow, run: Option<&str>) -> ResourceBookRow {
+    match run {
+        Some(run) if row.runs == 0 => ResourceBookRow {
+            runs: 1,
+            first_run: Some(run.to_owned()),
+            last_run: Some(run.to_owned()),
+            ..row.clone()
+        },
+        _ => row.clone(),
+    }
+}
+
 /// Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 3): the event of the run's
 /// last write of the key (`trail`) when the run's adjustments wrote over the record `row` rests on,
 /// which a stopped row then rests on: that record holds nothing of what was booked on the row. `None`
 /// when the run wrote nothing over it (no write, a reading of its own, a write on another record, a
-/// write whose event has no text), for a row no run booked on, whose record is good as it is, and
-/// for one that ended `drift`, which rests on a real reading.
+/// write whose event has no text), and for a row that says nothing its record does not
+/// ([`row_counts`]): one that ended `drift` rests on a real reading, and the record of one no run booked
+/// on is good as it is.
 fn written_over<'a>(row: &ResourceBookRow, trail: Option<&'a KeyTrail>) -> Option<&'a str> {
     let trail = trail?;
     let TrailRoot::PreRun(replaced) = &trail.root else {
         return None;
     };
-    let drifted = row
-        .end
-        .as_ref()
-        .is_some_and(|end| end.reason == ResourceBookEndReason::Drift);
-    (*replaced == row.base_event && row.runs > 0 && !drifted && !trail.last_event.is_empty())
+    (*replaced == row.base_event && row_counts(row) && !trail.last_event.is_empty())
         .then_some(trail.last_event.as_str())
 }
 
 /// [`ended`] by the run `by`, resting on the run's last write of the key when that replaced the
-/// record the row rested on ([`written_over`]).
+/// record the row rested on ([`written_over`]). Workflow #522 BOOK-B4b-4b: a row of no run yet ends as
+/// that run's ([`counted_as`]).
 fn ended_by_run(
     row: &ResourceBookRow,
     trail: Option<&KeyTrail>,
     reason: ResourceBookEndReason,
     by: Option<&str>,
 ) -> ResourceBookRow {
-    let mut ended = ended(row, reason, by);
-    if let Some(event) = written_over(row, trail) {
+    let row = counted_as(row, by);
+    let mut ended = ended(&row, reason, by);
+    if let Some(event) = written_over(&row, trail) {
         ended.base_event = event.to_owned();
     }
     ended
@@ -1448,15 +1668,21 @@ fn booked(
 /// One key's new row after the run.
 enum KeyOutcome {
     /// Workflow #522 BOOK-B4b-1: with whether the run is the first on the row, and the smallest change it
-    /// booked on it.
+    /// booked on it; BOOK-B4b-4a: and which way it came to the row ([`BookedRun`]).
     Booked {
         row: ResourceBookRow,
         opened: bool,
+        after_head: bool,
+        read_back: bool,
         least: Option<u64>,
+        max_runs: Option<u32>,
     },
     /// Workflow #522 BOOK-B4b, the chain's head: a row of no run yet, opened for the steps after the
     /// run.
     Opened(ResourceBookRow),
+    /// Workflow #522 BOOK-B4b-4a: the row in force on the key's record, which the head of a chain leaves
+    /// to the steps after it as it is: nothing is written of it. The first run that booked on it.
+    Left(Option<String>),
     Stopped(ResourceBookRow, ResourceBookEndReason),
     Underflow(ResourceBookRow, u32),
     /// Workflow #522 BOOK-B4a-1: a row stopped before the run, for the reason it names, moved to the
@@ -1475,8 +1701,8 @@ struct KeyPlan {
 /// Plans a run's end on `book` (see the module documentation), with `bases` the active record of
 /// each of the run's keys and of each key of the book, `now_unix_ms` the Runtime clock, and
 /// `unreadable` when the stored book could not be read (no row opens then: what was held is not
-/// known). Its write is `None` when nothing is to be written or told; what it found and booked is
-/// answered beside it either way (Workflow #522 BOOK-B4b-1).
+/// known). Its write is `None` when nothing is to be written or told; what it found, booked and
+/// (BOOK-B4b-4a) handed on is answered beside it either way (Workflow #522 BOOK-B4b-1).
 pub(crate) fn book_run(
     book: &mut ResourceBook,
     run: &RunBooking,
@@ -1492,7 +1718,11 @@ pub(crate) fn book_run(
     let mut underflows = Vec::new();
     let mut unwritten = Vec::new();
     let mut drifts = Vec::new();
-    let mut proof = RunProof::default();
+    let mut proof = RunProof {
+        chooses: run.chooses,
+        catalog_hash: run.catalog_hash.clone(),
+        ..RunProof::default()
+    };
     for fact_key in run.keys(book) {
         let KeyPlan {
             outcome,
@@ -1506,23 +1736,47 @@ pub(crate) fn book_run(
         let Some(outcome) = outcome else {
             continue;
         };
-        let (row, word, booked) = match outcome {
-            KeyOutcome::Booked { row, opened, least } => {
-                let booked = BookedRun {
+        // What of it the memory of the proofs is told, once the book took the row.
+        let mut booked = None;
+        let mut opened_by_head = false;
+        let (row, word) = match outcome {
+            KeyOutcome::Booked {
+                row,
+                opened,
+                after_head,
+                read_back,
+                least,
+                max_runs,
+            } => {
+                booked = Some(BookedRun {
                     first_run: row.first_run.clone(),
+                    run: run.run.clone(),
                     opened,
+                    after_head,
+                    read_back,
                     least,
-                };
-                (row, ResourceBookWrite::Booked, Some(booked))
+                    max_runs,
+                });
+                (row, ResourceBookWrite::Booked)
             }
-            KeyOutcome::Opened(row) => (row, ResourceBookWrite::Opened, None),
-            KeyOutcome::Stopped(row, reason) => (row, ResourceBookWrite::Stopped(reason), None),
+            KeyOutcome::Opened(row) => {
+                opened_by_head = true;
+                (row, ResourceBookWrite::Opened)
+            }
+            KeyOutcome::Left(first_run) => {
+                let left = HandedOn {
+                    first_run,
+                    opened: false,
+                };
+                proof.handed_on.push((fact_key, left));
+                continue;
+            }
+            KeyOutcome::Stopped(row, reason) => (row, ResourceBookWrite::Stopped(reason)),
             KeyOutcome::Underflow(row, runs) => {
                 underflows.push((fact_key.clone(), runs));
                 (
                     row,
                     ResourceBookWrite::Stopped(ResourceBookEndReason::Underflow),
-                    None,
                 )
             }
             KeyOutcome::Followed(row, reason) => {
@@ -1537,6 +1791,13 @@ pub(crate) fn book_run(
         if book.set_row(&fact_key, row).is_err() {
             unwritten.push(fact_key);
             continue;
+        }
+        if opened_by_head {
+            let opened = HandedOn {
+                first_run: None,
+                opened: true,
+            };
+            proof.handed_on.push((fact_key.clone(), opened));
         }
         proof.booked.extend(booked.map(|run| (fact_key, run)));
         write = match (write, word) {
@@ -1676,7 +1937,10 @@ fn book_key(
     // one, and what the run ends for it says so.
     let uncounted_turns = succeeded && declared.iter().any(|booking| !run.turns.counts(booking));
     let books = succeeded && !uncounted_turns;
-    let unbooked = if uncounted_turns {
+    // Workflow #522 BOOK-B4b-4a: nor is what a press no page confirmed may have changed counted, the run
+    // having gone on from it: the row the run would have booked on ends (below), and says so too.
+    let unconfirmed = succeeded && run.unconfirmed.contains_key(fact_key);
+    let unbooked = if uncounted_turns || unconfirmed {
         ResourceBookEndReason::TurnsUncounted
     } else {
         ResourceBookEndReason::RunUnbooked
@@ -1741,6 +2005,14 @@ fn book_key(
             _ => None,
         };
         if let Some((row, new, after)) = on {
+            if unconfirmed && row.runs > 0 {
+                return Some(KeyOutcome::Stopped(
+                    ended_by_run(&row, trail, unbooked, by),
+                    unbooked,
+                ));
+            }
+            // Workflow #522 BOOK-B4b-4a: a row of no run yet that the run did not open is a chain's head's.
+            let after_head = !new && row.runs == 0;
             let changes = changes(run, &declared, trail, after, now_unix_ms);
             let most_runs = declared.iter().map(|booking| booking.max_runs).min();
             let runs = row.runs.saturating_add(1);
@@ -1789,10 +2061,20 @@ fn book_key(
                 end: None,
                 ..row
             };
+            if unconfirmed {
+                // No run had booked on the row. One that ended so says nothing of its key, whose record
+                // would stand for what there is: the run's own reading from before it spent, or one no
+                // dispatch is counted against. So it ends as the run's, with what the run did confirm,
+                // and the key waits for a reading.
+                return Some(KeyOutcome::Stopped(ended(&row, unbooked, by), unbooked));
+            }
             return Some(KeyOutcome::Booked {
                 row,
                 opened: runs == 1,
+                after_head,
+                read_back,
                 least: least_change(&changes),
+                max_runs: most_runs,
             });
         }
     }
@@ -1800,6 +2082,11 @@ fn book_key(
     // The row stays as it is, and with none on the key's record one opens there for that step, by the
     // rules a run that books the key opens one.
     if run.hands_on.contains(fact_key) && !run.any_key {
+        if let Some(row) = row
+            && rests(row)
+        {
+            return Some(KeyOutcome::Left(row.first_run.clone()));
+        }
         let quiet_since_unix_ms = if trail.is_some() {
             run.own_quiet_since_unix_ms
         } else {
@@ -1887,7 +2174,9 @@ fn book_key(
 ///
 /// - the row rests on another record: a newer reading, or a write it does not follow;
 /// - no run booked on it (it only keeps other runs from opening a row on the record, or a chain's head
-///   opened it for the step after it), or it is `held`: the record is good as it is;
+///   opened it for the step after it, which has not come), or it is `held`: the record is good as it is.
+///   Workflow #522 BOOK-B4b-4b: but not once something outside its runs ended a row a chain's head opened
+///   ([`row_counts`]);
 /// - it ended `drift`: it rests on the real reading that did not match it.
 ///
 /// A row in force gives its booked value; one that ended for any other reason, and one whose numbers
@@ -1928,14 +2217,16 @@ pub(crate) fn row_state(row: &ResourceBookRow, record: &BookBase) -> Option<Give
 /// waits when runs had booked on the row on a reading observed by then. It does not once a real
 /// reading replaced the record the row rests on, nor once the record expired (it is unknown as it
 /// is). A record that is no real reading and that the row does not rest on is a run's write the row
-/// did not follow, or has yet to: it holds no more of what was booked than the one before.
+/// did not follow, or has yet to: it holds no more of what was booked than the one before. Workflow #522
+/// BOOK-B4b-4b: a row in force a chain's head opened, no run on it yet, waits too: what could not be
+/// written, or was left out, may be the end of the step that took the key.
 pub(crate) fn awaits_reading(
     row: &ResourceBookRow,
     record: &BookBase,
     since_unix_ms: u64,
     now_unix_ms: u64,
 ) -> bool {
-    row_counts(row)
+    (row_counts(row) || row.state == ResourceBookState::InForce)
         && row.base_observed_at_unix_ms <= since_unix_ms
         && record
             .expires_at_unix_ms
@@ -1944,22 +2235,36 @@ pub(crate) fn awaits_reading(
 }
 
 /// Whether `row` can say anything its record does not: a run booked on it, and it is neither `held`
-/// nor ended `drift` ([`row_state`]).
+/// nor ended `drift` ([`row_state`]). Workflow #522 BOOK-B4b-4b: or it was in force with no run on it, as a
+/// chain's head opens one, when a start, a takeover or an outside input ended it: no run is named by
+/// those, and what a step after the head had done by then is not known. A run that keeps others from
+/// opening a row on its own reading leaves none of these three.
 fn row_counts(row: &ResourceBookRow) -> bool {
-    let drifted = row
-        .end
-        .as_ref()
-        .is_some_and(|end| end.reason == ResourceBookEndReason::Drift);
-    row.runs > 0 && row.state != ResourceBookState::Held && !drifted
+    let ended_for = row.end.as_ref().map(|end| end.reason);
+    let counts = row.runs > 0
+        || matches!(
+            ended_for,
+            Some(
+                ResourceBookEndReason::Restart
+                    | ResourceBookEndReason::Takeover
+                    | ResourceBookEndReason::OutsideInput
+            )
+        );
+    counts
+        && row.state != ResourceBookState::Held
+        && ended_for != Some(ResourceBookEndReason::Drift)
 }
 
 /// Plans an event outside a run that stops the book: each row in force ends with `reason` (by
-/// `by`). Whether a row changed, and the keys whose row the format could not take.
+/// `by`). Workflow #522 BOOK-B4b-4b: at the end of a run without a terminal (`run_unbooked`, by that run),
+/// a row of no run yet ends as that run's ([`counted_as`]). Whether a row changed, and the keys whose row
+/// the format could not take.
 pub(crate) fn stop_book(
     book: &mut ResourceBook,
     reason: ResourceBookEndReason,
     by: Option<&str>,
 ) -> (bool, Vec<String>) {
+    let run = by.filter(|_| reason == ResourceBookEndReason::RunUnbooked);
     let in_force = book
         .rows()
         .filter(|(_, row)| row.state == ResourceBookState::InForce)
@@ -1968,7 +2273,8 @@ pub(crate) fn stop_book(
     let mut changed = false;
     let mut unwritten = Vec::new();
     for (fact_key, row) in in_force {
-        if book.set_row(&fact_key, ended(&row, reason, by)).is_ok() {
+        let ended = ended(&counted_as(&row, run), reason, by);
+        if book.set_row(&fact_key, ended).is_ok() {
             changed = true;
         } else {
             unwritten.push(fact_key);

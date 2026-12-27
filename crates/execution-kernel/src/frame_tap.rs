@@ -46,6 +46,7 @@
 //! it withdraws the stream it handed. With no stream, the worker's cost a frame is one call that
 //! answers none and one comparison: no lock, no allocation.
 
+use crate::CaptureLinks;
 use actingcommand_contract::{
     CaptureBackendName, CaptureExtent, CaptureFrameTransform, CaptureGeometryObservation,
     CaptureInsets, CaptureRotation, CaptureRotationObservation,
@@ -242,14 +243,16 @@ impl FrameTapPoint {
     /// mailbox whose gate is open gets the frame copied into a spare one (one copy shared by all),
     /// and each other one counts the frame left out. Nothing here can fail the worker or change
     /// `frame`.
-    pub(crate) fn offer(&self, frame: &Frame) {
+    /// `links` (since 0.12.198): what the ledger names the frame by, two identifiers the copy
+    /// carries; the tap itself records and reads nothing.
+    pub(crate) fn offer(&self, frame: &Frame, links: CaptureLinks) {
         self.note(frame);
         if !self.subscribed.load(Ordering::Acquire) {
             return;
         }
         // A panic of the tap stays in the tap; every mailbox subscribed then fails, so its view
         // ends `internal_failure` rather than waiting for frames that never come.
-        if catch_unwind(AssertUnwindSafe(|| self.offer_subscribed(frame))).is_err() {
+        if catch_unwind(AssertUnwindSafe(|| self.offer_subscribed(frame, links))).is_err() {
             let mailboxes = self
                 .mailboxes
                 .lock()
@@ -260,7 +263,7 @@ impl FrameTapPoint {
         }
     }
 
-    fn offer_subscribed(&self, frame: &Frame) {
+    fn offer_subscribed(&self, frame: &Frame, links: CaptureLinks) {
         let mailboxes = match self.mailboxes.lock() {
             Ok(mailboxes) => mailboxes,
             Err(poisoned) => {
@@ -280,7 +283,7 @@ impl FrameTapPoint {
                 continue;
             }
             if copied.is_none() && !starved {
-                copied = self.copy_into_spare(&mailboxes, frame);
+                copied = self.copy_into_spare(&mailboxes, frame, links);
                 starved = copied.is_none();
             }
             match &copied {
@@ -302,13 +305,14 @@ impl FrameTapPoint {
         &self,
         mailboxes: &[Arc<FrameMailbox>],
         frame: &Frame,
+        links: CaptureLinks,
     ) -> Option<Arc<TappedFrame>> {
         let needed = frame.pixels.len();
         let mut spare = mailboxes
             .iter()
             .filter(|mailbox| mailbox.gate_open())
             .find_map(|mailbox| mailbox.take_spare(needed))?;
-        Arc::get_mut(&mut spare)?.refill(&self.alias, frame);
+        Arc::get_mut(&mut spare)?.refill(&self.alias, frame, links);
         Some(spare)
     }
 }
@@ -426,10 +430,13 @@ impl TappedGeometry {
 }
 
 /// A copy of one frame a session took, for a live view, in a spare frame of a mailbox: the alias
-/// of the application whose session took it, its size, pixel format, pixels, capture time and the
-/// placing parts of its geometry. Its `Debug` shows sizes and never a pixel.
+/// of the application whose session took it, what the ledger names it by, its size, pixel format,
+/// pixels, capture time and the placing parts of its geometry. Its `Debug` shows sizes and never a
+/// pixel.
 pub struct TappedFrame {
     pub session_alias: Arc<str>,
+    /// The frame's identity and its run's, as its capture gave them (since 0.12.198).
+    pub links: CaptureLinks,
     pub width: u32,
     pub height: u32,
     pub pixel_format: PixelFormat,
@@ -451,6 +458,7 @@ impl TappedFrame {
         pixels.try_reserve_exact(bytes).ok()?;
         Some(Self {
             session_alias: Arc::from(""),
+            links: CaptureLinks::default(),
             width: 0,
             height: 0,
             pixel_format: PixelFormat::Rgba8,
@@ -462,12 +470,14 @@ impl TappedFrame {
         })
     }
 
-    /// This spare frame made a copy of `frame`, which the session of `alias` took. Its pixels'
-    /// memory holds `frame`'s already (`FrameMailbox::take_spare`), so nothing is allocated.
-    fn refill(&mut self, alias: &Arc<str>, frame: &Frame) {
+    /// This spare frame made a copy of `frame`, which the session of `alias` took and `links` name.
+    /// Its pixels' memory holds `frame`'s already (`FrameMailbox::take_spare`), so nothing is
+    /// allocated.
+    fn refill(&mut self, alias: &Arc<str>, frame: &Frame, links: CaptureLinks) {
         self.pixels.clear();
         self.pixels.extend_from_slice(&frame.pixels);
         self.session_alias = Arc::clone(alias);
+        self.links = links;
         self.width = frame.width;
         self.height = frame.height;
         self.pixel_format = frame.pixel_format;

@@ -1458,6 +1458,9 @@ pub(super) struct FakeRuntime {
     /// External runners E3: the change a [`FakeChange::Late`] is still making: the file as the
     /// Runtime read it, and its hash.
     late: RefCell<Option<(Value, String)>>,
+    /// Workflow #513 hot slice 5: what judges the file of a [`FakeChange::Judged`] before it takes
+    /// effect (none by default).
+    pub(super) change_judge: RefCell<Option<ChangeJudge>>,
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1537,6 +1540,11 @@ pub(super) enum FakeChange {
 
 /// Fix round 1: a test's action, taken once where the fake calls it.
 pub(super) type OnceHook = Box<dyn Fn()>;
+
+/// Workflow #513 hot slice 5: how a test judges, as the Runtime does, the file an
+/// `ApplyInstanceChange` names, given its document and whether it is a dry run: the alias it removes,
+/// none when its last entry is the instance added, or the values of the refusal.
+pub(super) type ChangeJudge = Box<dyn Fn(&Value, bool) -> Result<Option<String>, Value>>;
 
 /// Workflow #513 B1-2: the Runtime's refusal of a change, `instance_change_refused` with `problem`,
 /// as the module's client receives it.
@@ -1652,6 +1660,7 @@ impl FakeRuntime {
             runner_users: RefCell::new(Vec::new()),
             paused_tasks: RefCell::new(Vec::new()),
             late: RefCell::new(None),
+            change_judge: RefCell::new(None),
         }
     }
 
@@ -2604,6 +2613,21 @@ impl RuntimeLink for FakeRuntime {
             let in_use = self.in_use.borrow().clone();
             if let Some(in_use) = in_use {
                 return self.runners_changed(&in_use, config, config_sha256, dry_run, skip);
+            }
+            // Workflow #513 hot slice 5: by the test's own judge, when it gave one.
+            let verdict = self
+                .change_judge
+                .borrow()
+                .as_ref()
+                .map(|judge| judge(&config, dry_run));
+            match verdict {
+                Some(Err(values)) => {
+                    return Err(ChangeFailed::of(true, change_refused_with(values), dry_run));
+                }
+                Some(Ok(Some(gone))) => {
+                    return Ok(self.removal(&gone, config_sha256, dry_run, skip));
+                }
+                Some(Ok(None)) | None => {}
             }
             let entry = config["instances"]
                 .as_array()

@@ -150,7 +150,13 @@ fn leftovers_of(paths: &Paths) -> Result<Vec<std::path::PathBuf>, Outcome> {
             }
         }
     }
-    for directory in [paths.root.clone(), paths.install(), paths.builds()] {
+    // External runners L3: and those of a placed host, which are kept in a folder of their own.
+    for directory in [
+        paths.root.clone(),
+        paths.install(),
+        paths.builds(),
+        paths.hosts_aside(),
+    ] {
         let Ok(entries) = fs::read_dir(&directory) else {
             continue;
         };

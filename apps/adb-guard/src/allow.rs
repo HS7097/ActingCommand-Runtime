@@ -8,10 +8,14 @@
 //! `wait-for-device` may be followed by another subcommand, which adb runs once the device is
 //! there, so that one is judged too.
 //!
-//! What touches the adb server itself is not told here: that is the classification the adb gate
-//! judges by too (`actingcommand_contract::adb_request`), of the request adb makes of the line.
+//! What a line may name, another device's address or an end of a port forward, is not told here: that is
+//! the table the adb gate judges the same program's requests by (`actingcommand_contract::adb_lent`),
+//! asked for the request adb makes of the line. The list of commands here is shorter than that table,
+//! never longer.
 
-use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
+use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
+use actingcommand_contract::adb_lent::{LentDevice, plain_end};
+pub(crate) use actingcommand_contract::adb_lent::{held, made_end, own_rows};
 use actingcommand_contract::external_adb::{
     AdbRefusal, OTHER_ADB_WORD, RefusedAdbCommand, adb_word,
 };
@@ -23,6 +27,19 @@ pub(crate) struct Lent<'a> {
     pub(crate) device: &'a str,
     /// The port of the one adb server.
     pub(crate) server_port: u16,
+}
+
+impl Lent<'_> {
+    /// Why the program of the step may not ask `request` of the lent device or of the server; `None`
+    /// where it may.
+    fn refusal_of(&self, request: &str) -> Option<AdbRefusal> {
+        // adb's own port leads to the server too, through the adb gate, where the server has another.
+        let lent = LentDevice {
+            name: self.device,
+            server_ports: &[self.server_port, DEFAULT_ADB_SERVER_PORT],
+        };
+        lent.judge(request.as_bytes(), true).err()
+    }
 }
 
 /// How an allowed command runs. Every one but [`Self::WithoutServer`] asks the adb server, and runs
@@ -157,12 +174,13 @@ fn judge_command(
         }
         "forward" => (
             forward_form(&rest, first)
-                .filter(|_| !touches_server(&forwards_request("host:", &rest), lent.server_port)),
+                .filter(|_| lent.refusal_of(&forwards_request("host:", &rest)).is_none()),
             true,
         ),
         "reverse" => (
             reverse_form(&rest).filter(|_| {
-                !touches_server(&forwards_request("reverse:", &rest), lent.server_port)
+                lent.refusal_of(&forwards_request("reverse:", &rest))
+                    .is_none()
             }),
             true,
         ),
@@ -172,8 +190,10 @@ fn judge_command(
         ),
         "version" => (rest.is_empty().then_some(Allowed::WithoutServer), false),
         "connect" => match rest.as_slice() {
-            [address] if *address == lent.device => (Some(Allowed::Forwarded), false),
-            [_] => return refuse(AdbRefusal::DeviceNotLent),
+            [address] => match lent.refusal_of(&format!("host:connect:{address}")) {
+                None => (Some(Allowed::Forwarded), false),
+                Some(refusal) => return refuse(refusal),
+            },
             _ => (None, false),
         },
         _ => return refuse(AdbRefusal::CommandNotAllowed),
@@ -221,15 +241,6 @@ fn reverse_form(rest: &[&str]) -> Option<Allowed> {
     }
 }
 
-/// Whether `end` is a word an end of a port forward or a reverse may be: not empty, none that begins
-/// as an option, none with white space (adb's list parts its columns by it) or a `;` (adb parts its
-/// own request by it).
-fn plain_end(end: &str) -> bool {
-    !(end.is_empty()
-        || end.starts_with('-')
-        || end.contains(|c: char| c == ';' || c.is_whitespace() || c.is_control()))
-}
-
 /// What adb asks for the words `rest` behind `forward` or `reverse`, `to` the words its request
 /// begins with: the server's own for the one, the device's service for the other.
 fn forwards_request(to: &str, rest: &[&str]) -> String {
@@ -242,57 +253,9 @@ fn forwards_request(to: &str, rest: &[&str]) -> String {
     }
 }
 
-/// Whether the request `request` touches the adb server on `server_port`, which every device is
-/// reached through: one that names that port as an end takes the server's own listener away or
-/// hands every device to the lent one.
-fn touches_server(request: &str, server_port: u16) -> bool {
-    request_class(request.as_bytes(), &[server_port]) == AdbRequestClass::WholeServer
-}
-
-/// The first word of a row, the device it is about.
-fn row_device(line: &[u8]) -> &[u8] {
-    line.split(u8::is_ascii_whitespace)
-        .next()
-        .unwrap_or_default()
-}
-
-/// Of the output of a list the heading, the empty lines and the rows of `device`, each byte as adb
-/// wrote it: programs read the list by its form (`<serial>\tdevice`).
-pub(crate) fn own_rows(output: &[u8], device: &str) -> Vec<u8> {
-    output
-        .split_inclusive(|byte| *byte == b'\n')
-        .filter(|line| {
-            line.starts_with(b"List of devices")
-                || line.iter().all(u8::is_ascii_whitespace)
-                || row_device(line) == device.as_bytes()
-        })
-        .flatten()
-        .copied()
-        .collect()
-}
-
-/// Whether, in adb's list of port forwards (`<serial> <local> <remote>` a row), a device that `by`
-/// takes holds the local end `local`.
-pub(crate) fn held(list: &[u8], local: &str, by: impl Fn(&str) -> bool) -> bool {
-    String::from_utf8_lossy(list).lines().any(|line| {
-        let mut parts = line.split_whitespace();
-        parts.next().is_some_and(&by) && parts.next() == Some(local)
-    })
-}
-
 /// What a line of the step's file begins with that notes a port forward the guard made, so that a
 /// later guard of the same step knows it for the step's own.
 const MADE: &str = "forward_made ";
-
-/// The local end adb gave a port forward made with the end `local`, `printed` its standard output:
-/// adb names a TCP end by the port it bound, which it prints (the one `tcp:0` left to the system
-/// too), and any other by its own word.
-pub(crate) fn made_end(local: &str, printed: &[u8]) -> String {
-    match String::from_utf8_lossy(printed).trim().parse::<u16>() {
-        Ok(port) => format!("tcp:{port}"),
-        Err(_) => local.to_owned(),
-    }
-}
 
 /// The line that notes the port forward whose local end is `local`.
 pub(crate) fn made_line(local: &str) -> String {

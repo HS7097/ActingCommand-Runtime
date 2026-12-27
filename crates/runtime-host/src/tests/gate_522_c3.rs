@@ -21,13 +21,13 @@ use actingcommand_contract::{
 use actingcommand_execution_kernel::DeviceLinkWatchEvent;
 use serde_json::{Value, json};
 
-const FEATURES: &str = "neutral.test.features";
+pub(super) const FEATURES: &str = "neutral.test.features";
 /// The handset's neutral fake serial, distinct from the other test modules'.
 const SERIAL: &str = "TESTSERIAL0523";
 pub(super) const FRAME: (u32, u32) = (280, 112);
 const MARKS: [[&str; 3]; 2] = [["#.#", ".##", "#.."], ["##.", "..#", ".#."]];
 
-fn cell(mark: usize, x: usize, y: usize) -> [u8; 3] {
+pub(super) fn cell(mark: usize, x: usize, y: usize) -> [u8; 3] {
     [if MARKS[mark][y / 4].as_bytes()[x / 4] == b'#' {
         255
     } else {
@@ -51,7 +51,7 @@ fn template(mark: usize) -> Vec<u8> {
     .expect("PNG")
 }
 
-fn write_json(path: &Path, value: Value) {
+pub(super) fn write_json(path: &Path, value: Value) {
     fs::write(path, serde_json::to_vec(&value).expect("fixture JSON")).expect("write fixture");
 }
 
@@ -148,9 +148,21 @@ pub(super) fn pixels(
         .collect()
 }
 
+/// `provider` whose instance is an emulator's endpoint.
+fn on_emulator(instance: InstanceId, provider: FakeProvider) -> FakeProvider {
+    let resolved =
+        actingcommand_execution_kernel::ResolvedExecutionInstance::new(instance, "127.0.0.1:16384")
+            .with_adb_endpoint(actingcommand_execution_kernel::ResolvedAdbEndpoint::new(
+                "127.0.0.1",
+                16384,
+                false,
+            ));
+    provider.with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)))
+}
+
 pub(super) struct Fixture {
     pub(super) host: RuntimeHost,
-    state: Arc<FakeState>,
+    pub(super) state: Arc<FakeState>,
     clock: Arc<ManualRuntimeClock>,
     instance: InstanceId,
     pub(super) temp: TempDir,
@@ -158,21 +170,29 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        Self::driven_by(|instance, _, provider| {
-            let resolved = actingcommand_execution_kernel::ResolvedExecutionInstance::new(
-                instance,
-                "127.0.0.1:16384",
-            )
-            .with_adb_endpoint(
-                actingcommand_execution_kernel::ResolvedAdbEndpoint::new("127.0.0.1", 16384, false),
-            );
-            provider.with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)))
+        Self::on_root(root)
+    }
+
+    /// The same instance of a host on the game root `root` writes.
+    pub(super) fn on_root(root: impl FnOnce(&TempDir) -> PathBuf) -> Self {
+        Self::driven_by(root, |instance, _, provider| {
+            on_emulator(instance, provider)
+        })
+    }
+
+    /// [`Self::on_root`] of a host that reads text by `reader`.
+    pub(super) fn on_root_read_by(
+        root: impl FnOnce(&TempDir) -> PathBuf,
+        reader: Arc<dyn VisionProvider>,
+    ) -> Self {
+        Self::driven_by(root, |instance, _, provider| {
+            on_emulator(instance, provider).with_vision_provider(reader)
         })
     }
 
     /// The instance a bound handset, with a device-link watch that reports nothing by itself.
     fn on_handset() -> Self {
-        Self::driven_by(|instance, state, provider| {
+        Self::driven_by(root, |instance, state, provider| {
             state.observed_open.store(true, Ordering::Release);
             provider
                 .with_resolved_for(
@@ -183,8 +203,10 @@ impl Fixture {
         })
     }
 
-    /// The host whose instance is the device `device` gives the provider.
+    /// The host on the game root `root` writes whose instance is the device `device` gives the
+    /// provider.
     fn driven_by(
+        root: impl FnOnce(&TempDir) -> PathBuf,
         device: impl FnOnce(InstanceId, &FakeState, FakeProvider) -> FakeProvider,
     ) -> Self {
         let temp = TempDir::new().expect("temporary root");
@@ -224,28 +246,37 @@ impl Fixture {
     }
 
     pub(super) fn run(&self, size: (u32, u32), picture: Picture) -> InputRun {
+        let start = self.state.capture_count.load(Ordering::Acquire);
+        self.run_drawn(size, &package_at(128, 72), move |capture, inputs| {
+            pixels(
+                size.0 as usize,
+                size.1 as usize,
+                picture,
+                inputs == 0 && !(matches!(picture, Picture::SecondChanged) && capture > start + 1),
+            )
+        })
+    }
+
+    /// A run of `package` on frames of `size` whose pixels `drawn` gives by the capture's number
+    /// and the inputs so far.
+    pub(super) fn run_drawn(
+        &self,
+        size: (u32, u32),
+        package: &[u8],
+        drawn: impl Fn(usize, usize) -> Vec<(usize, [u8; 3])> + Send + Sync + 'static,
+    ) -> InputRun {
         self.state.input_count.store(0, Ordering::Release);
         *self.state.physical_task_extent.lock().expect("extent") = Some(size);
-        let start = self.state.capture_count.load(Ordering::Acquire);
-        *self.state.pixel_script.lock().expect("script") =
-            Some(Arc::new(move |capture: usize, inputs: usize| {
-                pixels(
-                    size.0 as usize,
-                    size.1 as usize,
-                    picture,
-                    inputs == 0
-                        && !(matches!(picture, Picture::SecondChanged) && capture > start + 1),
-                )
-            }));
+        *self.state.pixel_script.lock().expect("script") = Some(Arc::new(drawn));
         self.clock.advance(1_000);
-        run(&self.host, &self.temp, "calibration", &package_at(128, 72))
+        run(&self.host, &self.temp, "calibration", package)
     }
 
     fn checks(&self) -> u64 {
         self.host.calibration_checks_for_test().expect("count")
     }
 
-    fn written(&self) -> Vec<FactRecord> {
+    pub(super) fn written(&self) -> Vec<FactRecord> {
         self.host
             .query_persisted_events_for_test(EventQuery {
                 event_type: Some(EventType::FactPublished),
@@ -262,7 +293,7 @@ impl Fixture {
             .collect()
     }
 
-    fn assert_no_input_or_write(&self, run: &InputRun) {
+    pub(super) fn assert_no_input_or_write(&self, run: &InputRun) {
         assert!(run.inputs.is_empty() && run.effects.is_empty() && run.geometry.is_empty());
         assert!(self.written().is_empty());
         assert_eq!(self.state.input_count.load(Ordering::Acquire), 0);
@@ -454,8 +485,9 @@ fn c3_a_refused_measurement_on_a_handset_whose_link_is_away_or_unwatched_keeps_i
 /// Since 0.12.197 (`contracts/display-adapter.md` section 15, "What a failure measured"): each of
 /// the three failures names, on the receipt and on the run's one failure record, the declared page,
 /// the candidate and its lowest score, and, where one was placed, the mark farthest from its place
-/// and how far it lies; the failed verification also the pages it recognised. Still no input and
-/// no fact.
+/// and how far it lies; the failed verification also the pages it recognised and, since 0.12.198,
+/// the target that kept the declared page from being one of them, here on the second frame. Still
+/// no input and no fact.
 ///
 /// The marks are drawn by 1.75, a 160x64 scale frame that 1745 to 1755 share, 1750 its middle.
 /// - `Apart`: `last` at (136, 40), 28 across and -12 down from its base place (108, 52), where the
@@ -521,6 +553,19 @@ fn c3_a_failed_measurement_names_its_page_its_candidate_and_the_farthest_mark() 
                 "{outcome:?}"
             );
             assert_eq!(value("page_ids"), recognised, "{outcome:?}");
+            // A colour has no score; where no page was judged no target is named.
+            let judged = recognised.is_some();
+            assert_eq!(
+                value("unmet_target_id"),
+                judged.then(|| json!("home_light")),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                value("unmet_target_problem"),
+                judged.then(|| json!("color_mismatch")),
+                "{outcome:?}"
+            );
+            assert_eq!(value("unmet_target_score_milli"), None, "{outcome:?}");
         }
         fixture.assert_no_input_or_write(&run);
         fixture.host.close().expect("close");

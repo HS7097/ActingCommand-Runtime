@@ -336,7 +336,13 @@ It reads the instance's active record of scope `instance { instance_id:
   reports also drops the handset's self-check facts, so it becomes available
   again only when the link is `device` again and the restore preparation (or a
   person's self-check) records passing opens; that restores the seed as a
-  `backend_selfcheck:` withdrawal is restored.
+  `backend_selfcheck:` withdrawal is restored. Since 0.12.198 the record names no
+  state the link left: such a withdrawal gives way to
+  `backend_selfcheck:unchecked` when the link is back at `device`, and at a
+  start, which finds the last Runtime's (one under a device-state hold too,
+  which also gives way when its last hold lifts and no self-check passes); a
+  passed self-check still stored from before is dropped at that return, so it
+  restores nothing.
 - Workflow #398 RD-5b (model-398 v1.1 §7.3-§7.6): a bound handset under a
   device-state hold is unavailable whatever its self-check says, with
   `source_detector` `runtime.device-state` and `source_snapshot_id`
@@ -544,6 +550,16 @@ reads the book in the hold its facts were projected in and notes nothing: what a
   booked, a row stopped or the switch turned between an evaluation and an admission refuses that
   instance's intent `policy_facts_stale`; another instance's view holds nothing of that book, and its
   intent is admitted.
+- *Marked rows* (Workflow #522 BOOK-B4b-4b, since 0.12.198). Where `scheduling.resource_book.spending` is
+  on too, each row that may stand for the runs before it is handed over marked so, by the run that set it
+  last ([resource-readings.md](resource-readings.md), "Bookings", *A row that stands for the runs before
+  it*). It is judged in the same hold of the gate, by the catalog in force the caller holds, the memory of
+  what readings matched, and whether every run that goes on on the instance has its lease; nothing is
+  noted or written for it. With a row marked, what the instance's identity hashes holds each marked key
+  and that run besides, so a mark given or taken back (the switch turned, a match, a drift, another
+  catalog, a lease gone) refuses that instance's intent alone too. With `spending` off nothing of this is
+  looked at, and the inputs and their identity are byte for byte those of `enabled` alone. No view is
+  given a mark.
 - *Off.* No book is read, nothing is handed over and nothing more is hashed: the inputs, their
   identity, every decision and every record are those without a book, byte for byte, whatever the
   books hold.
@@ -1565,14 +1581,19 @@ one.
   and a spending gate counts on `max(<the record's value>, base_value) + regenerated - losses`, both
   from `as_of`.
   `ended` for any reason but `drift`: the key is not known (`fact_stale`) until it is read. `ended`
-  `drift`, `held`, no `runs`, or another record: the record is read as without a book. The record's
+  `drift`, `held`, no `runs`, or another record: the record is read as without a book. Since 0.12.198
+  (Workflow #522 BOOK-B4b-4b) a row with `runs` 0 that a start, a takeover or an outside input ended counts as
+  the ended rows with `runs` do: the head of a chain had opened it, and a step may have been under way. The record's
   own expiry, age and resets bound all of it, so a book never makes a reading last longer.
 - **What a row cannot be trusted for** (Workflow #522 BOOK-B4a-3). Held in memory, and noted whether
   the switch is on or off; each such key is not known until a newer real reading of it:
   - *a write that failed.* After a `resource_book_unwritten` every row of the instance that runs had
     booked on, based on a reading observed by then, counts as stopped, on a record an adjustment has
     written over the one it rests on too: the stored row may be the one that write would have
-    stopped, booked on or moved;
+    stopped, booked on or moved. So does, since 0.12.198, a row in force with `runs` 0. So does every one after a run whose end stops rows only while the switch is
+    on, the switch being off then: one without a terminal, and one that went on from a press no page
+    confirmed (Workflow #522 BOOK-B4b-4a, since 0.12.198; [resource-readings.md](resource-readings.md),
+    "Bookings", *Stopping* and *Not confirmed*); and after a run a panic ended, whatever the switch;
   - *a book that cannot be read.* Which keys it had booked is not known, so every record of the
     instance the Runtime published from a package's reading, or an adjustment of one, is not known
     until a real reading observed after that book was written. It stops no evaluation and concerns
@@ -1593,10 +1614,14 @@ one.
   (`takeover`) and every input no run sent on it (`outside_input`), each through the write above
   ([resource-readings.md](resource-readings.md), "Bookings"), the same whether the instance's switch
   is on or off, but for a run that reads a key back (Workflow #522 BOOK-RB, *Read back* there), which
-  opens a row on its own reading only while the switch is on. A run that only hands a key on to the steps of its chain after it (Workflow #522
-  BOOK-B4b, since 0.12.193; "In a chain" there) may open a row `in_force` with `runs` 0, written from
-  `resource_book:opened:<run>` when it changed no other row before it; an evaluation reads that key as
-  without a book until a step books on it. A row's `base_event` is the record it rests on now: the reading it opened on, or the
+  opens a row on its own reading only while the switch is on, and (BOOK-B4b-4a, since 0.12.198) for two
+  ends that stop rows only then: a run that went on from a press no page confirmed, by the write of its
+  end, and one that ends without a terminal, which stops every row in force by a write of its own
+  (`resource_book:run_unbooked:<run>/no_terminal`). A run that only hands a key on to the steps of its
+  chain after it (Workflow #522 BOOK-B4b, since 0.12.193; "In a chain" there) may open a row
+  `in_force` with `runs` 0, written from `resource_book:opened:<run>` when it changed no other row before it; an evaluation reads that key as
+  without a book until a step books on it, or (Workflow #522 BOOK-B4b-4b, since 0.12.198) a run ends it, which
+  ends it with `runs` 1 as its own. A row's `base_event` is the record it rests on now: the reading it opened on, or the
   latest adjustment write of the key whose change it booked (the coordinator's rulings of 12-20,
   rulings 1 and 5), or, on an `ended` row with `runs` 1 or more that did not end `drift`, the latest
   adjustment write that replaced the record it rested on, whose change it did not book (Workflow
@@ -1616,8 +1641,10 @@ one.
   "Reconciliation"). No writer writes the state `held`.
 - **Proved** (Workflow #522 BOOK-B4b-1; the coordinator's rulings of 12-26 on B4b). Which package
   contents' bookings of a key a real reading has matched, per instance and key, is kept in memory
-  beside the book and never in it ([resource-readings.md](resource-readings.md), "Reconciliation",
-  *Proved*). A start knows none. No evaluation, admission or view reads it.
+  beside the book and never in it, and so is (BOOK-B4b-4a) who may have changed the key while its latest
+  row stood ([resource-readings.md](resource-readings.md), "Reconciliation", *Proved*). A start knows
+  none. Since 0.12.198 an evaluation and the admission of its intents read it, where the instance's
+  `scheduling.resource_book.spending` is on ("Projection into the evaluation", *Marked rows*); no view does.
 
 ## Application update facts (UPD-1, since 0.12.30)
 

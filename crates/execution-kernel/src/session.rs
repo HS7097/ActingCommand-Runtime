@@ -11,7 +11,7 @@ use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{
     ApplicationLifecycleAction, CaptureGeometryObservation, CaptureGeometryUnknownReason,
     FencedWrite, FrameId, InputAction, InputFrameReference, ResourceDisposition,
-    ResourceDispositionScope, ResourceQuiescence,
+    ResourceDispositionScope, ResourceQuiescence, RunId,
 };
 use actingcommand_device::{
     CaptureBackend, DeviceCloseAuthority, DeviceError, DeviceResourceClosePhase,
@@ -124,6 +124,25 @@ pub enum FrameOwner {
     /// A keyless observer (a read-only observe, a monitor probe): its capture drops and replaces
     /// only the observers' frame.
     Observer,
+}
+
+/// What the ledger names a capture's frame by: the frame's identity, by which it becomes its owner's
+/// pending input frame, and (since 0.12.198, the console's live view) the run that takes it. A run's
+/// capture gives both; a capture of no run (a Lab operation's, a read-only observe's) the frame's
+/// alone; a monitor probe's, which makes no input frame, neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CaptureLinks {
+    pub frame_id: Option<FrameId>,
+    pub run_id: Option<RunId>,
+}
+
+impl From<Option<FrameId>> for CaptureLinks {
+    fn from(frame_id: Option<FrameId>) -> Self {
+        Self {
+            frame_id,
+            run_id: None,
+        }
+    }
 }
 
 /// One owner's input frames: the frame it captured last, and the one the Host committed.
@@ -371,7 +390,8 @@ enum SessionCommand {
         response: SyncSender<ExecutionKernelResult<ExecutionInputOutcome>>,
     },
     Capture {
-        frame_id: Option<FrameId>,
+        /// What the ledger names the frame by, when anything does.
+        links: CaptureLinks,
         /// #411 A49: whose input frame the capture makes.
         owner: FrameOwner,
         memory: Option<actingcommand_device::FrameMemoryBudget>,
@@ -690,12 +710,12 @@ impl ExecutionSession {
     }
 
     pub(crate) fn capture_retained(&self) -> ExecutionKernelResult<Frame> {
-        self.capture_frame_retained(None, FrameOwner::Lease, None, None)
+        self.capture_frame_retained(CaptureLinks::default(), FrameOwner::Lease, None, None)
     }
 
     pub(crate) fn capture_frame_retained(
         &self,
-        frame_id: Option<FrameId>,
+        links: CaptureLinks,
         owner: FrameOwner,
         memory: Option<actingcommand_device::FrameMemoryBudget>,
         floor: Option<actingcommand_device::CaptureFloor>,
@@ -711,7 +731,7 @@ impl ExecutionSession {
                 ExecutionKernelError::fatal(ExecutionKernelCode::ExecutionSessionClosed.code())
             })?
             .send(SessionCommand::Capture {
-                frame_id,
+                links,
                 owner,
                 memory,
                 floor,
@@ -1270,7 +1290,7 @@ fn run_session(
                 }
             }
             SessionCommand::Capture {
-                frame_id,
+                links,
                 owner,
                 memory,
                 floor,
@@ -1291,7 +1311,7 @@ fn run_session(
                     frame
                 })
                 .map_err(|error| error.with_backend_session_generation(generation));
-                if let (Some(frame_id), Ok(frame)) = (frame_id, &result) {
+                if let (Some(frame_id), Ok(frame)) = (links.frame_id, &result) {
                     input_frames.owned(owner).pending =
                         Some(InputFrameContext::captured(frame_id, frame));
                 }
@@ -1306,7 +1326,7 @@ fn run_session(
                 // it changed. A backend that keeps no stream costs one call answering none and one
                 // comparison: no lock, no allocation.
                 if let Ok(frame) = &result {
-                    tap.offer(frame);
+                    tap.offer(frame, links);
                     stream_hand_over.look(backends.capture().and_then(CaptureBackend::live_stream));
                 }
                 match result {

@@ -4901,3 +4901,26 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b
 ruling = "The coordinator's ruling of 12-27 on Workflow #513 hot slice 4 (a changed touch or capture backend is applied without a restart; contracts/runtime-interface.md, \"A change of an entry\")"
 reason = "Renamed: a handset's two backends no longer take the restart; its application, its device and its Android user still do, a backend beside them not named."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_and_device_take_the_restart, in the same apps.toml row; the two backends taken are in hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so of that row."
+
+# Four reads of a client (0.12.198): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 45]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_44"
+ruling = "The coordinator's order of 12-28 of four reads for the console and the Lab in one raise (contracts/component-interfaces.md, the runtime-client row of revision 45: DisplayRuleView.frame_id, ScheduleExplanation.with_paused_tasks, a live view's deadline and its slots' run and frame, declared [18, 45])"
+reason = "Renamed: the name gave the range [18, 44] the build declared since a realtime takeover handed over, while the test asserts [18, 45] (runtime-client max 45), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_45, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 45]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_44_and_its_rows_say_so"
+ruling = "The coordinator's order of 12-28 of four reads for the console and the Lab in one raise (contracts/component-interfaces.md, the runtime-client row of revision 45: DisplayRuleView.frame_id, ScheduleExplanation.with_paused_tasks, a live view's deadline and its slots' run and frame, declared [18, 45])"
+reason = "Renamed: the name gave the range [18, 44] and the row of revision 44, while the test asserts the declaration [18, 45] and the rows of revision 25 (its floor 18) and 45 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_45_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 45], the row of revision 25 says min is 18 and the row of revision 45 declares [18, 45]."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_prepared_by_its_links_restore_as_after_a_restart"
+ruling = "The coordinator's ruling of 12-28 on a handset an instance pause holds (contracts/scheduling-pause.md, \"Restore at start\"), in place of ruling 48 of 12-05 on Workflow #513 B1-H1"
+reason = "Renamed: the behaviour is turned round. A handset its first-start pause holds is no longer prepared by its link's restore; a person or an agent may have the phone in hand, and a restored instance pause leaves the device untouched."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_left_alone_until_its_resume_as_after_a_restart, in the same host.toml row."

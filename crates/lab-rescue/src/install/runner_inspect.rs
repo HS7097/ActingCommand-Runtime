@@ -7,15 +7,19 @@
 //!
 //! - **Where a declaration is looked for** ([`Search`]). The one `--declaration` names, and then no
 //!   other; without it every declaration on the shelves ([`shelves`], the one place that says which
-//!   folders those are): a folder that holds hosts, each in a folder of its own with its declaration
-//!   beside it ([`DECLARATION_FILE`]). There is one shelf now, [`HOSTS_FOLDER`] beside the program's own
-//!   folder; a slice that installs hosts adds its own there and to [`Source`].
+//!   folders those are): External runners L3, the hosts placed in the root the Lab runs from
+//!   (`super::runner_host`), the newest version of each kind; and [`HOSTS_FOLDER`] beside the program's
+//!   own folder, which holds hosts, each in a folder of its own with its declaration beside it
+//!   ([`DECLARATION_FILE`]).
 //! - **Which one it is** ([`Search::recognised`]): a declaration of the second version knows its program
-//!   by the files of `detect`. None that does is `runner_not_recognised`, more than one
-//!   `runner_kind_ambiguous`: no order says which was meant, so nothing is guessed. One of the first
-//!   version does not say how to know its program (`no_detect`), and one that does not read is named
-//!   with its failure, among the answer's `declarations` and linked to a refusal, since it may have been
-//!   the one.
+//!   by the files of `detect`. A placed host goes first: its files were checked against their digests and
+//!   its versions are told apart, while anyone who may write the folder around a program may put one
+//!   beside it. So one beside the program is not asked where a placed one knows the program, or where its
+//!   kind is placed ([`Search::skips`]); the answer names the one taken and those not asked. None that
+//!   does is `runner_not_recognised`, more than one `runner_kind_ambiguous`: no order says which was
+//!   meant, so nothing is guessed. One of the first version does not say how to know its program
+//!   (`no_detect`), and one that does not read is named with its failure, among the answer's
+//!   `declarations` and linked to a refusal, since it may have been the one.
 //! - **The row** answers what a person is asked to agree to: the kind and the version found, whether it
 //!   is in the range its host serves, the declaration's answer about the adb server as it is written,
 //!   the other folders the declaration uses, whether the folder is a copy another runner has already
@@ -27,17 +31,20 @@ use super::external_runner::{self, CONFIG};
 use super::files;
 use super::runner_declaration::{Declaration, not_recognised};
 use super::runner_edit::{self, Asked};
+use super::runner_host;
 use crate::cli_line::{self, Exit};
 use crate::codes::{InstallLocation, InstallRefusal};
 use crate::rescue::Context;
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome};
 use actingcommand_lab_ops::core_reads::Params;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The row.
 pub(crate) const ROW: &str = "external-runner inspect";
-/// The folder beside a program's own that holds hosts, each in a folder of its own.
+/// The folder beside a program's own that holds hosts, each in a folder of its own; External runners L3:
+/// and the one of an install root, which holds each version of a kind in a folder of the kind's.
 pub(crate) const HOSTS_FOLDER: &str = "runner-hosts";
 /// The declaration's file name in the folder of its host.
 pub(crate) const DECLARATION_FILE: &str = "external-runner.json";
@@ -49,6 +56,8 @@ pub(crate) enum Source {
     Given,
     /// It is on the shelf beside the program's own folder.
     BesideProgram,
+    /// External runners L3: it is of a host placed in the install root.
+    Installed,
 }
 
 impl Source {
@@ -56,31 +65,74 @@ impl Source {
         match self {
             Self::Given => "given",
             Self::BesideProgram => "beside_program",
+            Self::Installed => "installed",
         }
     }
 }
 
-/// A folder that holds hosts, and how a declaration found there was found.
+/// How the declaration that is taken was found.
+#[derive(Debug, Clone)]
+pub(crate) struct Found {
+    source: Source,
+    /// External runners L3: the declarations beside the program that know it too and were not asked
+    /// ([`Search::skips`]).
+    skipped: Vec<PathBuf>,
+}
+
+impl Found {
+    /// The caller named it, and no other was looked for.
+    pub(crate) const fn given() -> Self {
+        Self {
+            source: Source::Given,
+            skipped: Vec::new(),
+        }
+    }
+}
+
+/// A folder that holds hosts, how a declaration found there was found, and those there are to look at,
+/// by path.
 struct Shelf {
     source: Source,
     folder: PathBuf,
+    declarations: Vec<PathBuf>,
+    /// The kinds that are placed there; none beside a program, where no folder says a kind.
+    kinds: BTreeSet<String>,
 }
 
-/// The shelves looked through for the program in `home`, in their order (module documentation).
-fn shelves(home: &Path) -> Vec<Shelf> {
-    let beside = home.parent().map(|around| Shelf {
-        source: Source::BesideProgram,
-        folder: around.join(HOSTS_FOLDER),
-    });
-    beside.into_iter().collect()
+/// The shelves looked through for the program in `home`, in their order (module documentation), `root`
+/// the install root the Lab runs from, when it runs from one.
+fn shelves(home: &Path, root: Option<&Path>) -> Result<Vec<Shelf>, Outcome> {
+    let mut shelves = Vec::new();
+    if let Some(root) = root {
+        let resolved = std::fs::canonicalize(root)
+            .map_err(|error| files::os_failure(root, &error, IoOp::Canonicalize))?;
+        let root = PathBuf::from(files::plain(&resolved));
+        let hosts = runner_host::Hosts::placed_in(&root)?;
+        shelves.push(Shelf {
+            source: Source::Installed,
+            declarations: hosts.newest(),
+            folder: root.join(HOSTS_FOLDER),
+            kinds: hosts.kinds_there(),
+        });
+    }
+    if let Some(around) = home.parent() {
+        let folder = around.join(HOSTS_FOLDER);
+        shelves.push(Shelf {
+            source: Source::BesideProgram,
+            declarations: declarations_on(&folder)?,
+            folder,
+            kinds: BTreeSet::new(),
+        });
+    }
+    Ok(shelves)
 }
 
-/// The declarations on the shelf `folder`, by path: that of each folder in it that has one. None for a
-/// shelf that is not there; one that cannot be listed is the operating system's failure.
-fn declarations_on(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
+/// What the folder `folder` holds, by path; nothing for one that is not there. One that cannot be listed
+/// is the operating system's failure.
+pub(crate) fn entries(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
     let unlisted = |error: &std::io::Error| files::os_failure(folder, error, IoOp::ReadDir);
-    let hosts = match std::fs::read_dir(folder) {
-        Ok(hosts) => hosts,
+    let listed = match std::fs::read_dir(folder) {
+        Ok(listed) => listed,
         Err(error)
             if matches!(
                 error.kind(),
@@ -92,17 +144,21 @@ fn declarations_on(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
         Err(error) => return Err(unlisted(&error)),
     };
     let mut found = Vec::new();
-    for host in hosts {
-        let declaration = host
-            .map_err(|error| unlisted(&error))?
-            .path()
-            .join(DECLARATION_FILE);
-        if declaration.is_file() {
-            found.push(declaration);
-        }
+    for entry in listed {
+        found.push(entry.map_err(|error| unlisted(&error))?.path());
     }
     found.sort();
     Ok(found)
+}
+
+/// The declarations on the shelf `folder` beside a program, by path: that of each folder in it that has
+/// one.
+fn declarations_on(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
+    let hosts = entries(folder)?.into_iter();
+    Ok(hosts
+        .map(|host| host.join(DECLARATION_FILE))
+        .filter(|declaration| declaration.is_file())
+        .collect())
 }
 
 /// One declaration looked at for a program.
@@ -169,21 +225,25 @@ pub(crate) struct Search {
     home: PathBuf,
     /// The shelves looked through; none when the caller named the declaration.
     shelves: Vec<PathBuf>,
+    /// External runners L3: the kinds placed in the install root.
+    placed: BTreeSet<String>,
     looked: Vec<Looked>,
 }
 
 impl Search {
     /// Looks for the row `command` at the declaration `given`, which must read, or without one at every
-    /// one on the shelves of the folder `home`.
+    /// one on the shelves: External runners L3, of the install root `root`, and of the folder `home`.
     pub(crate) fn of(
         command: InstallLocation,
         home: &Path,
         given: Option<&Path>,
+        root: Option<&Path>,
     ) -> Result<Self, Outcome> {
         let mut search = Self {
             command,
             home: home.to_path_buf(),
             shelves: Vec::new(),
+            placed: BTreeSet::new(),
             looked: Vec::new(),
         };
         if let Some(path) = given {
@@ -192,8 +252,8 @@ impl Search {
             search.looked.push(looked);
             return Ok(search);
         }
-        for shelf in shelves(home) {
-            for path in declarations_on(&shelf.folder)? {
+        for shelf in shelves(home, root)? {
+            for path in shelf.declarations {
                 search.looked.push(match Declaration::read(command, &path) {
                     Ok(declaration) => Looked::at(shelf.source, declaration, home)?,
                     Err(unread) => Looked {
@@ -205,22 +265,46 @@ impl Search {
                 });
             }
             search.shelves.push(shelf.folder);
+            search.placed.extend(shelf.kinds);
         }
         Ok(search)
     }
 
-    /// The one declaration that knows the program, and how it was found; refused `runner_not_recognised`
-    /// (`path` the folder, `count` the declarations looked at, `json_pointer` the item of `detect` that
-    /// is not there of one the caller named) or `runner_kind_ambiguous` (`path`, `count` how many do),
-    /// each declaration that does not read linked to it.
-    pub(crate) fn recognised(&self) -> Result<(&Declaration, Source), Outcome> {
-        let knowing = self
+    /// External runners L3: whether `looked` knows the program and is not asked: it is beside the
+    /// program, and a placed host knows the program too, or one of its kind is placed, which then is the
+    /// one of that kind even where its newest version does not know the program.
+    fn skips(&self, looked: &Looked) -> bool {
+        looked.source == Source::BesideProgram
+            && looked.recognises().is_some_and(|declaration| {
+                self.placed.contains(&declaration.id)
+                    || self.looked.iter().any(|other| {
+                        other.source == Source::Installed && other.recognises().is_some()
+                    })
+            })
+    }
+
+    /// The one declaration that knows the program, and how it was found, those that were not asked
+    /// ([`Self::skips`]) named. Refused `runner_not_recognised` (`path` the folder, `count` the
+    /// declarations looked at, `json_pointer` the item of `detect` that is not there of one the caller
+    /// named) or `runner_kind_ambiguous` (`path`, `count` how many that were asked do), each declaration
+    /// that does not read linked to it.
+    pub(crate) fn recognised(&self) -> Result<(&Declaration, Found), Outcome> {
+        let (skipped, asked) = self
             .looked
             .iter()
+            .partition::<Vec<_>, _>(|looked| self.skips(looked));
+        let knowing = asked
+            .into_iter()
             .filter_map(|looked| Some((looked.recognises()?, looked.source)))
             .collect::<Vec<_>>();
         let refused = match knowing.as_slice() {
-            [one] => return Ok(*one),
+            [(declaration, source)] => {
+                let found = Found {
+                    source: *source,
+                    skipped: skipped.iter().map(|looked| looked.path.clone()).collect(),
+                };
+                return Ok((*declaration, found));
+            }
             [] => {
                 let refused = not_recognised(self.command, &self.home, self.looked.len());
                 let missing = self
@@ -247,13 +331,21 @@ impl Search {
     }
 
     /// What an answer says of the search: `declarations`, a row for each looked at ([`Looked::row`]),
-    /// and `searched`, the shelves looked through.
+    /// External runners L3 with `skipped` `true` for one that was not asked ([`Self::skips`]), and
+    /// `searched`, the shelves looked through.
     pub(crate) fn members(&self) -> Map<String, Value> {
         let shelves = self.shelves.iter().map(|shelf| files::plain(shelf));
+        let row = |looked: &Looked| {
+            let mut row = looked.row();
+            if self.skips(looked) {
+                row["skipped"] = json!(true);
+            }
+            row
+        };
         let mut members = Map::new();
         members.insert(
             "declarations".to_owned(),
-            self.looked.iter().map(Looked::row).collect(),
+            self.looked.iter().map(row).collect(),
         );
         members.insert("searched".to_owned(), shelves.collect());
         members
@@ -265,25 +357,27 @@ fn detail() -> Detail {
     cli_line::detail().unwrap_or(Detail::Full)
 }
 
-/// What an answer says of the program in `home` that `declaration`, found as `source` says, knows:
-/// `declaration` `{path, source}`, `version` ([`super::runner_version::Versions::of_program`], `null`
-/// when the declaration names no versions) and `adb_server`. Nothing for a declaration of the first
-/// version, which says none of it.
-pub(crate) fn said_of(
-    declaration: &Declaration,
-    source: Source,
-    home: &Path,
-) -> Map<String, Value> {
+/// What an answer says of the program in `home` that `declaration`, found as `found` says, knows:
+/// `declaration` `{path, source, skipped?}` (External runners L3: `skipped` the declarations beside the
+/// program that know it too and were not asked, when there are any), `version`
+/// ([`super::runner_version::Versions::of_program`], `null` when the declaration names no versions) and
+/// `adb_server`. Nothing for a declaration of the first version, which says none of it.
+pub(crate) fn said_of(declaration: &Declaration, found: &Found, home: &Path) -> Map<String, Value> {
     let Some(second) = &declaration.second else {
         return Map::new();
     };
+    let mut taken = json!({
+        "path": files::plain(&declaration.path),
+        "source": found.source.as_str(),
+    });
+    if !found.skipped.is_empty() {
+        let skipped = found.skipped.iter().map(|path| files::plain(path));
+        taken["skipped"] = skipped.collect();
+    }
     let versions = second.versions.as_ref();
     cli_line::members(
         json!({
-            "declaration": {
-                "path": files::plain(&declaration.path),
-                "source": source.as_str(),
-            },
+            "declaration": taken,
             "version": versions.map(|versions| versions.of_program(home)),
             "adb_server": second.adb_server,
         }),
@@ -291,14 +385,18 @@ pub(crate) fn said_of(
     )
 }
 
-/// The row against the candidate configuration `file`: no root and no Runtime is read.
-pub(crate) fn against_candidate(params: Params<'_>, file: &Path) -> Exit {
-    answered(inspect(file, None, params))
+/// The row against the candidate configuration `file`: no root's configuration and no Runtime is read;
+/// External runners L3: the hosts placed in `root`, the one the program runs from, are, when there is
+/// one.
+pub(crate) fn against_candidate(params: Params<'_>, file: &Path, root: Option<&Path>) -> Exit {
+    answered(inspect(file, None, root, params))
 }
 
 /// The row on the root's configuration.
 pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
-    answered(inspect(&context.location.config, Some(context), params))
+    let location = context.location;
+    let root = Some(location.root.as_path());
+    answered(inspect(&location.config, Some(context), root, params))
 }
 
 fn answered(answer: Result<Exit, Outcome>) -> Exit {
@@ -310,6 +408,7 @@ fn answered(answer: Result<Exit, Outcome>) -> Exit {
 fn inspect(
     file: &Path,
     context: Option<&Context<'_>>,
+    root: Option<&Path>,
     params: Params<'_>,
 ) -> Result<Exit, Outcome> {
     const INSPECT: InstallLocation = InstallLocation::ExternalRunnerInspect;
@@ -336,21 +435,21 @@ fn inspect(
         })
     });
     members.insert("in_use".to_owned(), json!(in_use));
-    let search = Search::of(INSPECT, &home, asked.declaration())?;
+    let search = Search::of(INSPECT, &home, asked.declaration(), root)?;
     members.extend(search.members());
     members.insert(
         CONFIG.to_owned(),
         external_runner::file_member(file, &sha256, in_effect),
     );
     external_runner::with_warnings(&mut members, &warnings);
-    let (declaration, source) = match search.recognised() {
+    let (declaration, found) = match search.recognised() {
         Ok(recognised) => recognised,
         Err(refused) => return Ok(cli_line::receipt(members, &refused, true)),
     };
 
     members.insert("kind".to_owned(), json!(asked.kind_of(&declaration.id)));
     members.insert("label".to_owned(), json!(declaration.label()));
-    let said = said_of(declaration, source, &home);
+    let said = said_of(declaration, &found, &home);
     members.extend(said.clone());
     members.insert(
         "folders".to_owned(),

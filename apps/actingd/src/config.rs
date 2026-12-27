@@ -191,6 +191,11 @@ const RESOURCE_PACKAGE_DIRECTORY_DEADLINE: Duration = Duration::from_secs(60);
 /// file's directory.
 const DEFAULT_VISION_ROOT: &str = "vision";
 
+/// The configuration file as it is written. A section of several keys is on the heap (`Box`), and a new
+/// one is too: the file goes by value through `load_for`, check-config or the start, and the assembly,
+/// whose frames each hold copies of it in an unoptimized build while the policy's catalog is compiled on
+/// top of them. Held in line, each key added to a section takes its bytes from the main thread's stack once
+/// per copy: the key of `actingd-config` revision 77 was the one that made check-config overflow it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ActingdConfigFile {
@@ -282,25 +287,25 @@ pub(super) struct ActingdConfigFile {
     /// Workflow #387 D1c: the recovery ladder (`recovery_ladder.*`) and the Runtime-held keys
     /// (`host_claims.*`), each member optional; the defaults file holds every default.
     #[serde(default)]
-    recovery_ladder: Option<actingcommand_runtime_config::RecoveryLadderFile>,
+    recovery_ladder: Option<Box<actingcommand_runtime_config::RecoveryLadderFile>>,
     #[serde(default)]
     host_claims: Option<actingcommand_runtime_config::HostClaimsFile>,
     /// Workflow #386 SR-1: the scheduling rules (`scheduling.*`), each member optional; the
     /// defaults file holds every default.
     #[serde(default)]
-    scheduling: Option<actingcommand_runtime_config::SchedulingFile>,
+    scheduling: Option<Box<actingcommand_runtime_config::SchedulingFile>>,
     /// Workflow #383 AO-1: the ledger observer (`ledger_observer.*`, `contracts/ledger-observer.md`
     /// §15), each member optional; the defaults file holds every default.
     #[serde(default)]
-    ledger_observer: Option<actingcommand_runtime_config::LedgerObserverFile>,
+    ledger_observer: Option<Box<actingcommand_runtime_config::LedgerObserverFile>>,
     /// Workflow #398 RD-2: the wired device link of a handset (`device_link.*`, model-398 §4.6),
     /// each member optional; the defaults file holds every default.
     #[serde(default)]
-    device_link: Option<actingcommand_runtime_config::DeviceLinkFile>,
+    device_link: Option<Box<actingcommand_runtime_config::DeviceLinkFile>>,
     /// Workflow #398 RD-5b: a handset's device state (`device_state.*`, model-398 §7.8), each
     /// member optional; the defaults file holds every default.
     #[serde(default)]
-    device_state: Option<actingcommand_runtime_config::DeviceStateFile>,
+    device_state: Option<Box<actingcommand_runtime_config::DeviceStateFile>>,
     /// Workflow #390 DISC-1: how often a start tries the instance discovery again while it is
     /// unavailable (`startup_discovery.*`), each member optional; the defaults file holds every
     /// default.
@@ -312,20 +317,20 @@ pub(super) struct ActingdConfigFile {
     // before T12 refuses a file that names the section, because the file denies unknown members;
     // a file that does not name it keeps its revision.
     #[serde(default)]
-    touch: Option<actingcommand_runtime_config::TouchFile>,
+    touch: Option<Box<actingcommand_runtime_config::TouchFile>>,
     /// #411 A50: how long a restart waits for its old VM to exit
     /// (`emulator_control.restart_exit_wait_ms`), optional; the defaults file holds the default.
     // Interface anchor `actingd-config` revision 8 (contracts/component-interfaces.md): a Runtime
     // before #411 A50 refuses a file that names the section, because the file denies unknown
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
-    emulator_control: Option<actingcommand_runtime_config::EmulatorControlFile>,
+    emulator_control: Option<Box<actingcommand_runtime_config::EmulatorControlFile>>,
     /// Workflow #511 HOSTDESK-2: the desktop the emulator host program's next start belongs on,
     /// the background desktop's name and how long a second read takes to confirm a service
     /// running twice (`emulator_host.*`), each member optional; the defaults file holds every
     /// default. Interface anchor: see the type (`actingd-config` revision 38).
     #[serde(default)]
-    emulator_host: Option<actingcommand_runtime_config::EmulatorHostFile>,
+    emulator_host: Option<Box<actingcommand_runtime_config::EmulatorHostFile>>,
     /// #411 A66: how long a start may take before the watchdog and `actingctl start` call it
     /// `start_timeout` (`watchdog.start_window_ms`), optional; the defaults file holds the
     /// default. actingd checks it and never uses it.
@@ -342,7 +347,7 @@ pub(super) struct ActingdConfigFile {
     // before PERF-B1 refuses a file that names the section, because the file denies unknown
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
-    execution: Option<actingcommand_runtime_config::ExecutionFile>,
+    execution: Option<Box<actingcommand_runtime_config::ExecutionFile>>,
     /// Workflow #407 PF-1: how many bytes of a stream one capacity decision covers
     /// (`artifact_store.stream_admit_chunk_bytes`); the defaults file holds the default.
     // Interface anchor `actingd-config` revision 24 (contracts/component-interfaces.md): a Runtime
@@ -359,7 +364,7 @@ pub(super) struct ActingdConfigFile {
     // `stop_emulator_min_gap_ms`, which a Runtime before IDLE-2 refuses. Revision 57 (Workflow #526
     // A1): the value `return_home` of `idle.action`, which a Runtime of revision 56 refuses.
     #[serde(default)]
-    idle: Option<actingcommand_runtime_config::IdleFile>,
+    idle: Option<Box<actingcommand_runtime_config::IdleFile>>,
     /// Workflow #392 DA-4b-D (Alice's ruling 69): where the declared safe areas live and the
     /// model every instance declares unless it names its own (`display_safe_area.*`), each member
     /// optional; the defaults file holds every default.
@@ -367,7 +372,7 @@ pub(super) struct ActingdConfigFile {
     // before DA-4b-D refuses a file that names the section, because the file denies unknown
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
-    display_safe_area: Option<actingcommand_runtime_config::DisplaySafeAreaFile>,
+    display_safe_area: Option<Box<actingcommand_runtime_config::DisplaySafeAreaFile>>,
     /// Workflow #421 INST-1: the waits, attempts, margins and guard values of `actingctl
     /// install` (`install.*`), each member optional; the defaults file holds every default.
     /// actingd checks the section and never uses it.
@@ -375,7 +380,7 @@ pub(super) struct ActingdConfigFile {
     // before Workflow #421 INST-1 refuses a file that names the section, because the file denies
     // unknown members; a file that does not name it keeps its revision.
     #[serde(default)]
-    install: Option<actingcommand_runtime_config::install::InstallFile>,
+    install: Option<Box<actingcommand_runtime_config::install::InstallFile>>,
     /// RB-2 (Alice's ruling of 2026-10-29 10:2x): the memory and I/O priority actingd gives its
     /// own process at start (`host.*`), each member optional; the defaults file holds both
     /// defaults (`normal`).
@@ -413,11 +418,11 @@ pub(super) struct ActingdConfigFile {
     // file that does not name it keeps its revision. Revision 63: the same for its member
     // `display_stream`, which the section denies before S6.
     #[serde(default)]
-    live_view: Option<actingcommand_runtime_config::LiveViewFile>,
+    live_view: Option<Box<actingcommand_runtime_config::LiveViewFile>>,
     /// Workflow #432 AGT-1a: the Runtime's messages to registered channels (`agent_wake.*`), whole
     /// or absent, with no default anywhere. Interface anchor: see the type.
     #[serde(default)]
-    agent_wake: Option<actingcommand_runtime_config::AgentWakeFile>,
+    agent_wake: Option<Box<actingcommand_runtime_config::AgentWakeFile>>,
     /// Workflow #501 S2: the programs an external step may run on this machine, with their files
     /// and optional digests (`external_runners`), only from this file; no default. The
     /// configuration mechanism checks the value's shape, the assembly the files and (External
@@ -1149,7 +1154,7 @@ struct InstanceConfig {
     /// Workflow #405 (parsed by #386 SR-1): the instance's own random delay
     /// (`scheduling.random_delay.*`); a member it leaves out is the `scheduling` section's.
     #[serde(default)]
-    scheduling: Option<actingcommand_runtime_config::InstanceSchedulingFile>,
+    scheduling: Option<Box<actingcommand_runtime_config::InstanceSchedulingFile>>,
     /// Workflow #369 S6a (ORD §3.5 item 17): `true` lets the daemon start this instance's
     /// emulator when it is stopped at daemon start (S6c); discovery-bound instances only
     /// (`start_emulator_requires_discovery_binding`); absent is off.

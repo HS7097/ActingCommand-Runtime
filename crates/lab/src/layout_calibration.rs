@@ -13,7 +13,7 @@ use actingcommand_contract::{
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation};
 use actingcommand_execution_kernel::{
     CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationDecision, CalibrationImage,
-    CalibrationPlan, CalibrationProbe, PreparedContainedTask,
+    CalibrationPlan, CalibrationProbe, CalibrationRefinedPage, PreparedContainedTask,
 };
 use actingcommand_resource_tooling::read_probe_calibration;
 use serde::Serialize;
@@ -27,6 +27,10 @@ pub struct LayoutCalibration {
     pub anchor_area: DisplayArea,
     pub insets: CaptureInsets,
     pub limit_s: u32,
+    /// Whether the page check compares a template short of its bar a second time, both sides
+    /// smoothed: what `execution.smoothed_retry.enabled` is on the Runtime whose run is asked
+    /// about. A run judges by that key, and the evaluator's own default is not it.
+    pub smoothed_retry: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,6 +50,14 @@ pub struct LayoutCalibrationCandidate {
     pub score: f32,
     pub misplaced_px: u32,
     pub tolerance_px: u32,
+    /// Since 0.12.198: what became of each factor the marks' places gave, in the order the pages
+    /// were tried, as a run records it (`display_calibration_refined`,
+    /// `display_calibration_refinement_refused`); absent where they gave none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refinements: Vec<Outcome>,
+    /// Since 0.12.198: whether the page check compared a second time
+    /// ([`LayoutCalibration::smoothed_retry`]); a refusal's details say it too.
+    pub smoothed_retry: bool,
 }
 
 impl<P: LabPorts> Lab<P> {
@@ -62,7 +74,8 @@ impl<P: LabPorts> Lab<P> {
         })?;
         let package = PreparedContainedTask::from_bundle(bundle)
             .map_err(|error| LabError::package_invalid(error.to_string()))?
-            .with_template_allowance(allowance);
+            .with_template_allowance(allowance)
+            .with_smoothed_retry(options.smoothed_retry);
         let (declarations, whole_pages) = read_probe_calibration(&options.root, &package)?;
         let scene = load_scene(
             self,
@@ -112,20 +125,24 @@ impl<P: LabPorts> Lab<P> {
                 Ok(())
             }
         };
-        let decision =
-            probe.first_frame(&declarations, &rule.layout(), &plan, active, |error| {
-                let cause = error.outcome();
-                LabError::new(
-                    LabErrorClass::UsageValidation,
-                    cause.code().as_str(),
-                    error.to_string(),
-                    &[],
-                )
-                .with_details(json!({"outcome": cause.envelope(Detail::Full)}))
-            })?;
+        let first = probe.first_frame(&declarations, &rule.layout(), &plan, active, |error| {
+            let cause = error.outcome();
+            LabError::new(
+                LabErrorClass::UsageValidation,
+                cause.code().as_str(),
+                error.to_string(),
+                &[],
+            )
+            .with_details(json!({"outcome": cause.envelope(Detail::Full)}))
+        })?;
         // The final page check also consumes the shared budget. No partial answer.
         active()?;
-        let (page, point, widened) = match decision {
+        let refinements = first
+            .refinements
+            .iter()
+            .map(CalibrationRefinedPage::outcome)
+            .collect::<Vec<_>>();
+        let (page, point, widened) = match first.decision {
             CalibrationDecision::Candidate {
                 page,
                 point,
@@ -142,6 +159,13 @@ impl<P: LabPorts> Lab<P> {
                         .base_width(base.0)
                         .base_height(base.1),
                 );
+                let mut details = json!({
+                    "outcome": outcome.envelope(Detail::Full),
+                    "smoothed_retry": options.smoothed_retry
+                });
+                if !refinements.is_empty() {
+                    details["refinements"] = json!(refinements);
+                }
                 return Err(LabError::new(
                     LabErrorClass::UsageValidation,
                     outcome.code().as_str(),
@@ -151,7 +175,7 @@ impl<P: LabPorts> Lab<P> {
                     ),
                     &[],
                 )
-                .with_details(json!({"outcome": outcome.envelope(Detail::Full)})));
+                .with_details(details));
             }
         };
         Ok(LayoutCalibrationCandidate {
@@ -181,6 +205,8 @@ impl<P: LabPorts> Lab<P> {
                 LabError::device("the placed calibration candidate has no position residual")
             })?,
             tolerance_px: CALIBRATION_TOLERANCE_PX,
+            refinements,
+            smoothed_retry: options.smoothed_retry,
         })
     }
 }

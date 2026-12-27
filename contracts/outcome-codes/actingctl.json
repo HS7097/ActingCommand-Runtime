@@ -3176,7 +3176,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "An unfinished installation can block the start check. Watchdog status and overview can also flag it for attention independently of the primary decision, even while the Runtime is alive or an installer holds the writer lock. An unfinished update, rollback, config_replace, new or vision_place blocks this check. So does pack_place unless the journal shows that only hold release remains. A release_stage, adopt, stop, start or release_hold marker alone does not block this check.",
+      "description": "An unfinished installation can block the start check. Watchdog status and overview can also flag it for attention independently of the primary decision, even while the Runtime is alive or an installer holds the writer lock. An unfinished update, rollback, config_replace, new or vision_place blocks this check. So does pack_place unless the journal shows that only hold release remains. A release_stage, adopt, stop, start, release_hold or runner_host_place marker alone does not block this check.",
       "common_causes": "A blocking operation is still recorded, or an existing current.json cannot be decoded. The operation ID need not be available. The status and overview paths can report this independently of the primary decision.",
       "handling": "Read the primary decision, attention list, lock and journal together. If an installer still holds the writer lock, wait for it to finish. Otherwise identify the operation and its outstanding step before a supported resume or undo. Do not remove the marker to force a start."
     },
@@ -3215,7 +3215,8 @@
         "json_pointer": "optional",
         "limit_count": "optional",
         "expected_sha256": "optional",
-        "actual_sha256": "optional"
+        "actual_sha256": "optional",
+        "runner_host_problem": "optional"
       },
       "review": "settled",
       "status": "active",
@@ -3237,7 +3238,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The journalled installation operation did not finish cleanly. This does not establish that any program files were swapped. With the writer lock free, update, rollback, config_replace, new and vision_place block both watchdog and normal starts at the unfinished-operation check. So does pack_place unless its journal proves only hold release remains. An unfinished release_stage, adopt, stop, start or release_hold does not by itself block this check.",
+      "description": "The journalled installation operation did not finish cleanly. This does not establish that any program files were swapped. With the writer lock free, update, rollback, config_replace, new and vision_place block both watchdog and normal starts at the unfinished-operation check. So does pack_place unless its journal proves only hold release remains. An unfinished release_stage, adopt, stop, start, release_hold or runner_host_place does not by itself block this check.",
       "common_causes": "An operation step failed after a write, its journal or current marker could not be finalized, or ledger verification was still running at the deadline before any swap.",
       "handling": "Inspect install_operation_id, the journal and caused_by. If the verification process is still running, check it first. Use the operation's supported resume or undo path after addressing the cause. An unreadable current marker can block startup without identifying a recoverable operation."
     },
@@ -3918,6 +3919,22 @@
       "status": "active",
       "since": "0.12.196",
       "description": "Looking at which program is in a folder and what registering it as an external runner would write."
+    },
+    "install_external_runner_host_place": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "Placing one version of an external runner's host in the installation root from an attachment."
+    },
+    "install_external_runner_host_list": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "Listing the hosts of external runners placed in the installation root and which registered runner uses each."
     }
   }
 }

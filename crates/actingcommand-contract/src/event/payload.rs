@@ -2148,7 +2148,12 @@ pub enum RuntimeLifecyclePhase {
     /// failed and every handset is then `unwatched`, with system links; Workflow #513 B1-H1 (since
     /// 0.12.134), with `device_label`, the watch that would list that handset, added while the
     /// Runtime runs, could not start: the running watch goes on and that handset alone is
-    /// `unwatched`, linked to its instance. No value names a device serial: a handset is its label
+    /// `unwatched`, linked to its instance. Since 0.12.198 also, with system links,
+    /// `device_watch_recovered` (info; the first list of a watch told `first_list_overdue` came)
+    /// and `device_watch_lines_skipped` (warning; a list has more lines than the one before it that
+    /// name no device); and, linked to its instance, `device_held_for_member_close` (error; the
+    /// handset is back and its preparation begins to wait for the unconfirmed close of another member
+    /// of its device, `alias`). No value names a device serial: a handset is its label
     /// `handset:<alias>`.
     DeviceLinkObserved {
         outcome: Outcome,
@@ -2166,6 +2171,9 @@ pub enum RuntimeLifecyclePhase {
     /// `emulator_watch_restart_exhausted` (warning); an emulator instance is its `alias`. Since
     /// 0.12.197 what the adb gate the Runtime keeps did and refused too, each by its `adb_gate_*` code
     /// (`contracts/runtime-config.md`, "What the Runtime records of the gate"), with system links.
+    /// Since 0.12.198 what became of the factor the places of a display calibration's marks gave
+    /// (`display_calibration_refined`, `display_calibration_refinement_refused`, info;
+    /// `contracts/display-adapter.md` section 15), under the links of the run that measured it.
     DeviceStateObserved {
         outcome: Outcome,
     },

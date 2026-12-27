@@ -1452,7 +1452,14 @@ translation", below).
   the rescue module reads a running Runtime's ([install-cli.md](install-cli.md), "Without a
   restart"). Of a Runtime that declares less, from no installation, or where the place, the manifest
   or its declaration cannot be read (the developer line then says what), they send no such request
-  and read the instance's three keys as before, byte for byte. A package whose control names no game
+  and read the instance's three keys as before, byte for byte. Since 0.12.198 (`runtime-client` 45)
+  a client that observed the frame names it (`frame_id`) in place of a rotation, and the Runtime
+  judges it at the rotation that frame's capture recorded, which it holds for the latest observed
+  frames of each instance ([runtime-interface.md](runtime-interface.md), "The rotation of an observed
+  frame"): so the three forms, `observe --capture --record`, `do --capture --record` before its
+  press, and `tap`, `swipe`, `long-tap` and `session app` with `--record` ask of a Runtime that
+  declares it. `capture --record`, the next frame of `do --capture --record` and `record start` ask
+  without it, as before: they have no identity of the frame. A package whose control names no game
   is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
   unchanged.
 - **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.141; section 8). The Lab's
@@ -1466,7 +1473,9 @@ translation", below).
   instance's allowance, [runtime-config.md](runtime-config.md), "A second comparison on a resampled
   frame", "Live"); the offline readings compare a second time, the evaluator's own default, to
   check saved frames before the switch is turned on. An answer's template evaluation found so
-  carries `smoothed`.
+  carries `smoothed`. One offline answer does not (since 0.12.198): `layout probe` with a
+  calibration root says what a run would find, so its page check compares once, as the Runtime
+  ships, unless told that the switch is on (section 14, "A first-frame candidate").
 
 ## 12 The Lab's offline scenes and the recording's size (DA-5cd)
 
@@ -1892,13 +1901,23 @@ The template allowance, template variants, anchor area and four insets apply as 
 `calibration_root` (`validation_failed`). Without the root the original answers, including the
 two-step sweep and its partial answer on expiry, are unchanged.
 
+Since 0.12.198 the page check judges as a run's does. A template short of its bar on the resampled
+frame is compared once, as the Runtime ships (`execution.smoothed_retry.enabled` is `false`), and
+not a second time, both sides smoothed, as the other offline readings compare it; until then the
+probe did, and could recognise a page on a frame a run refused `calibration_unverified`. Where the
+Runtime's key is `true`, give `--smoothed-retry` (MCP `smoothed_retry`), which compares the second
+time; without the root it is `validation_failed` (`conflicting`). The answer, and a refusal's
+`details`, say which it was: `smoothed_retry`. The OCR provider is still the Lab's own, on the CPU,
+whatever the Runtime's `vision.execution_provider` is.
+
 The kernel uses the run's first-frame plan: the frame range above, lowering its start to include
 the safe area's ratios when anchored there; steps 100, 10 and 1 in thousandths, with the same
-early stop, fallback to 1000–8000 and finest step following the marks' positions. It tries pages
-in declaration order. A placement must qualify and have a worst position residual at most two
-scale-frame pixels. At its factor the full package page rules must match the declared page and
-no other whole page on this same frame; overlays may coexist. An unsuccessful measurement fails
-`display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
+early stop, fallback to 1000–8000 and finest step following the marks' positions, and since
+0.12.198 the factor the marks' places give (section 15), so that the candidate is the one a run
+finds on that frame. It tries pages in declaration order. A placement must qualify and have a
+worst position residual at most two scale-frame pixels. At its factor the full package page rules
+must match the declared page and no other whole page on this same frame; overlays may coexist. An
+unsuccessful measurement fails `display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
 `calibration_misplaced` or `calibration_unverified`); gate and recognition failures keep their
 own code. Since 0.12.197 that refusal's `details.outcome.values` name what was measured, by the
 keys and the rules of a run's failure (section 15, "What a failure measured"). Expiry is
@@ -1908,8 +1927,12 @@ The first such page answers `status: first_frame_candidate`, `second_frame_requi
 `page`, `marks`, `frame`, `base`, `rule` as above (its `factor_milli` the candidate),
 `from_milli` and `to_milli` (initial range), `steps_milli`, `widened` (this page used the
 fallback), `limit_s`, `score` (lowest mark score), `misplaced_px` (worst residual) and
-`tolerance_px`. The probe reads one saved image. It does not contact the Runtime, take a second
-frame, send input, select an instance rule or write a fact. Only a run verifies a second frame.
+`tolerance_px`; since 0.12.198 also `refinements`, one outcome per factor the marks' places gave,
+in the order the pages were tried, with the code and the values of a run's record of it (section
+15), absent where they gave none, and `smoothed_retry`; a refusal has the same two members beside
+`outcome` in its `details`. The probe reads one saved image. It does not contact the Runtime, take a
+second frame, send input, select an instance rule or write a fact. Only a run verifies a second
+frame.
 
 ### The boxes of a page (Workflow #522 C)
 
@@ -1997,6 +2020,48 @@ exactly once. The finest step follows placement: of the qualifying candidates ta
 the smallest worst position difference, then the highest worst score and the middle
 of a tied run. The tolerance is two scale-frame pixels.
 
+**The factor the marks' places give** (since 0.12.198). A template's score says less exactly
+how large a page is drawn than where its marks lie, so where the sweep placed a candidate every
+mark of which matched, within the tolerance or beyond it, the marks' places give the factor once
+more:
+
+- On the device a mark's middle lies at its anchor plus the factor times its base offset from that
+  anchor: along each axis the start, the middle or the end of the anchor area, by the mark's
+  declared anchor, else the one its position difference was taken from. The middle of the template
+  is read, not its corner. Of every qualifying candidate of the finest step the least squares over
+  all marks, on each axis whose base place is known, give one factor; their mean, to the nearest
+  thousandth, is the marks'. No further search is made for it.
+- **Far enough from the anchors.** None is given where one mark one scale-frame pixel off along one
+  axis would move the factor by more than 0.005, half the sweep's middle step: where
+  `factor × largest offset > 0.005 × the sum of the squares of all offsets`, in base pixels. So a
+  mark alone needs an offset of 200 times the factor (400 at a factor of 2), two equally far half
+  of it each, four a quarter; a mark at 500 and one at 100 are enough at 2, two at 190 are not.
+  Marks that all lie close by their own anchors measure no factor.
+- None is given either where it lies more than 0.1, the sweep's coarsest step, from the placed
+  candidate, outside the factor's bounds, or is the placed candidate's own; nor on a display that
+  is the base's or a pure scale of it.
+- It is measured on the same frame as any candidate, within the run's deadline. It is taken only
+  where each mark is found exactly once, the farthest lies within the tolerance and no farther than
+  under the placed candidate, and the page's rules hold under it as below. Otherwise the placed
+  candidate is judged as if there had been none, also one beyond the tolerance. It is tried once.
+
+A candidate as far out of place as the placed one is taken: where the places tie, they decide and
+not the score.
+
+What became of it is one record of the run, a `runtime.lifecycle_observed` of the existing phase
+`device_state_observed`, info by its code and no failure, with `page_id`, the placed candidate's
+`factor_milli` and `misplaced_px`, and `refined_factor_milli` and `refined_misplaced_px`:
+`display_calibration_refined` where it was taken, `display_calibration_refinement_refused` where it
+was not, whose `display_problem` says why (`calibration_unmatched`, with no `refined_misplaced_px`;
+`calibration_misplaced`; `calibration_unverified`, with the target that kept the page from being
+recognised, as in a failure below). A run records the same one once; one alike in all but
+`unmet_target_score_milli`, which a moving picture changes from frame to frame, is the same, and the
+record has the first frame's. Of such a record a page shows the ids and the numbers in its
+`forensic` profile alone, every other one the code, `display_problem` and `unmet_target_problem`;
+the line of it in the daemon's log has them all. The stored row keeps its members, its
+`factor_milli` the factor taken. The algorithm version in the key is as it was: a row stored before
+0.12.198 is used as it is, and an instance measures anew when its generation is raised.
+
 Under the candidate's ordinary `factor` rule, the feature package must recognise the
 declared page and no other whole page (overlays may coexist), on this frame and on a
 second frame of the same shape about 500 ms later. Both are run captures. Only the
@@ -2027,10 +2092,44 @@ one declared page and its candidate:
   `calibration_unmatched`.
 - `page_ids`, on `calibration_unverified` alone: every page recognised, overlays too; empty when
   none was, absent when the second frame had another shape and no page was judged.
+- Since 0.12.198 `unmet_target_id`, `unmet_target_problem` and `unmet_target_score_milli`, on
+  `calibration_unverified` alone, where the declared page was not recognised, on the first frame or
+  on the second: the first target that kept it from being recognised (a `required` one that did not
+  pass, else the first of an `any_of` group none of which passed, else a `forbidden` one that did;
+  of a check, its first member that did not pass), why, and the score of its template or the
+  confidence of its read in thousandths, rounded down. Without them another whole page was
+  recognised beside the declared one, which `page_ids` tells.
 
-They are ids and geometry, never a pixel. The receipt and the run's `task.failed` record hold them;
-a public projection and an answer in codes mode keep `display_problem` and `stage` alone, as of any
-outcome. A miss that the arrival wait takes as a missed frame names nothing.
+`unmet_target_problem` is one of:
+
+| Word | The target | `unmet_target_score_milli` |
+|---|---|---|
+| `template_below_threshold` | its template's best place scored below its bar | that score |
+| `color_mismatch` | its colour, colour digest or colour share is another, or its template was found and the colour checked beside it is another | the template's, if any |
+| `color_unplaced` | its template was found where the place its colour is checked at leaves the frame | the template's |
+| `luma_below_floor` | its template was found in a window below its `luma_floor` | the template's |
+| `match_not_unique` | it declares `unique` and was found twice | the best place's |
+| `anchor_not_matched` | a template its text hangs on was not found (of a region between two, or was found twice), so nothing was read | that template's |
+| `region_too_narrow` | the two templates its text lies between leave it too little width, so nothing was read | none |
+| `text_not_read` | the read gave no text | the read's confidence, if told |
+| `text_mismatch` | the read gave a text, none of the expected, whatever its confidence | the read's confidence, if told |
+| `text_outside_cells` | an expected text was found outside every cell declared | the text's confidence |
+| `label_missing` | the classifier gave none of its labels | none |
+| `low_confidence` | an expected text or label was read below its least confidence | that confidence, if told |
+| `value_unresolved` | a side of its value test could not be read as a value | none |
+| `value_not_met` | the values of its value test do not compare as it asks | none |
+| `forbidden_passed` | the page forbids it and it was found | its score or confidence, if any |
+
+What was read is never among them: a text can be the account's own. A box that does not fit the
+frame, a provider that fails or runs out of its time, and any other recognition that ends without an
+answer are no unrecognised page: they keep their own code (`display_map_unresolved` with
+`outside_frame`, `contained_task_vision_provider_failed`, `contained_task_recognition_failed`).
+
+They are ids, words and numbers, never a pixel. The receipt and the run's `task.failed` record hold
+them; a public projection and an answer in codes mode keep `display_problem`, `stage` and
+`unmet_target_problem` alone, the words, as of any outcome. A miss that the arrival wait takes as a
+missed frame names nothing. Since 0.12.198 the candidate named is still the one the sweep placed
+where the factor the marks' places gave was refused; that factor is on its own record alone.
 
 **The entries that only read** (the coordinator's rulings of 12-20 on the first-run
 calibration, items 21, 22 and 26). A Lab request the Runtime serves (`observe --capture`, a
@@ -2044,7 +2143,8 @@ included. Without one they answer `display_map_unresolved` (`calibration_missing
 - **The key.** A Lab request and a comparison take the size, the rotation and the insets of
   the frame the Runtime captured for them, the insets as under a factor given (section 9.3),
   each frame its own; the server is their package's. `DisplayRuleView` takes the size it is
-  asked, the rotation it states and the insets it answers a factor given by, and the server
+  asked, the rotation it states (since 0.12.198 or the one the frame it names recorded, section
+  11) and the insets it answers a factor given by, and the server
   of the instance's configured identity, else of the last package admitted on it. A rotation
   not stated is an unknown one, which only a row measured on a source that records none has.
 - **No key.** Where a frame's insets cannot be known, or the view has no base, the answer is

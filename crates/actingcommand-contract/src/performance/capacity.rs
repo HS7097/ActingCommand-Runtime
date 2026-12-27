@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::{SanitizationCode, SharedCode};
-use crate::outcome::Outcome;
+use crate::outcome::{Outcome, VocabularyToken};
 use crate::{EventId, OwnerEpoch, SanitizationError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -13,6 +13,27 @@ pub enum CapacityPurpose {
     State,
     Artifact,
     ArtifactStaging,
+}
+
+impl CapacityPurpose {
+    /// The word's spelling on the wire.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Installation => "installation",
+            Self::State => "state",
+            Self::Artifact => "artifact",
+            Self::ArtifactStaging => "artifact_staging",
+        }
+    }
+}
+
+/// Since 0.12.198: the value `capacity_purposes` of `capacity_gate_closed`.
+impl VocabularyToken for CapacityPurpose {
+    const VOCABULARY: &'static str = "capacity_purpose";
+
+    fn token(self) -> &'static str {
+        self.as_str()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
