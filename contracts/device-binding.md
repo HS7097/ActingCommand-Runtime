@@ -373,8 +373,9 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   only row of its phone, and refuses (`duplicate_serial`) beside another alias's, and `op
   resume` swaps the configuration in and asks the Runtime to apply both; never a handset a
   running Runtime would hold unbound until its next start. `instance remove` of a handset (since
-  0.12.198) leaves the same by the other order, the configuration first and the file after it. A file of
-  the two another hand (`devices bind`, a person) replaced meanwhile is judged by what it has of the
+  0.12.198) leaves the same by the other order, the configuration first and the file after it; and so
+  does `instance device` without a restart (since 0.12.201), by the first order to a handset and by the
+  other back to an emulator. A file of the two another hand (`devices bind`, a person) replaced meanwhile is judged by what it has of the
   handset ([install-cli.md](install-cli.md), "The applications of one phone"). The
   restart path of `instance add` keeps the order above. Workflow #437 AG-2 (since 0.12.135; the coordinator's rulings of 12-05):
   so does a member added to a group of Android handsets that has one where that takes the restart (before

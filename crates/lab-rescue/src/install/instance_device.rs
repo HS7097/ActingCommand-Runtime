@@ -134,9 +134,9 @@ const APPLICATION_MEMBER: &str = "application_id";
 /// The id member, after which an application id an entry lacks is written.
 const INSTANCE_ID_MEMBER: &str = "instance_id";
 /// The `device.kind` of a handset.
-const HANDSET_KIND: &str = "handset";
+pub(crate) const HANDSET_KIND: &str = "handset";
 /// The record's word of an emulator.
-const EMULATOR_KIND: &str = "emulator";
+pub(crate) const EMULATOR_KIND: &str = "emulator";
 /// Since 0.12.201 (the coordinator's ruling of 12-28: the rules of a screen are not changed for a
 /// person): the members of an entry that say how its device's screen is read, which a change of the
 /// device leaves as they are.
@@ -148,10 +148,10 @@ const SCREEN_MEMBERS: [&str; 3] = [
 /// Since 0.12.201: the member of an answer, and of the journal's record of a change without a restart,
 /// that names those of [`SCREEN_MEMBERS`] the entry has ([`kept_answer`]).
 pub(crate) const KEPT_MEMBERS: &str = "kept_members";
-const KEPT_NOTE: &str = "these members of the entry were left as they are, and were written for the \
-                         device before: a fixed scale or a safe area of one screen has things looked \
-                         for in the wrong place on another. Look at each before the application's \
-                         pause ends; config replace of a file changes them";
+const KEPT_NOTE: &str = "these members of the entry were left as they are, and may have been written for \
+                         the device before: a fixed scale or a safe area of one screen has things \
+                         looked for in the wrong place on another. Look at each before the \
+                         application's pause ends; config replace of a file changes them";
 /// Workflow #479 INST-H fix round 1: the switch of the form that puts the emulator's entry back.
 const RESTORE: &str = "restore";
 /// Workflow #479 INST-H fix round 1: the parameters `--restore` is never given beside, by name and

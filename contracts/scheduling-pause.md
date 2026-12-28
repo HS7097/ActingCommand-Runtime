@@ -315,7 +315,7 @@ request set ("Status" below).
   hold's pause step of `stop` (`down`), of the composite update and rollback with `--stop`
   (`deploy`, `rollback`), of `place` and of the configuration swaps that hold (`config replace`,
   `config restore`, `instance add` and `instance device` on their restart path, `instance
-  remove`), the global pause of `instance add`'s hold, the pause of the instance `instance add`
+  remove`; since 0.12.201 `instance device` without a restart, whose pause stays), the global pause of `instance add`'s hold, the pause of the instance `instance add`
   added, and the pause of an `instance remove`'s target that `op resume` sets again; and the
   recording's hold (`record start`, [lab-recording.md](lab-recording.md)). Nothing else sends it:
   the instance quiet within the caller's time,

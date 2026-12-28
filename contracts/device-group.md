@@ -1444,7 +1444,7 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
   applications of one phone*); from then on the members take turns as after a start. The member whose id is the device key
   of others leaves by a restart. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
   --handset android --device-group` follows the Runtime's answer, and `instance device --handset android
-  --device-group` always restarts; since 0.12.198 the addition gives the group to an application that
+  --device-group` restarts wherever the Runtime takes no such change (always until 0.12.201); since 0.12.198 the addition gives the group to an application that
   ran alone on the phone too, which takes one restart, and `instance remove` takes a member out with its
   binding row ([install-cli.md](install-cli.md), "The applications of one phone", "An Android handset",
   "An Android handset without a restart" and "What device drives an instance"). A stop between the swaps of the two files, on either

@@ -140,6 +140,9 @@ use super::deploy::StepEnd;
 use super::files;
 use super::hold::{HoldReport, OwnRelease};
 use super::host::Host;
+use super::instance_device::{
+    DEVICE_CHANGED_PAUSE_REASON, EMULATOR_KIND, HANDSET_KIND, KEPT_MEMBERS, kept_answer,
+};
 use super::journal::{Journal, Operation, PlannedStep, StepKind, StepState};
 use super::manifest::{self, Half};
 use super::plan::{self, Loaded};
@@ -338,9 +341,6 @@ const DEVICE_BUSY_NOTE: &str = "these applications are not quiet: something of t
 const DEVICE_WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that passes ends that \
                                    while the Runtime runs; when its device cannot pass one, or is gone, \
                                    a restart ends it: run these in order";
-/// Since 0.12.201: the words of what drives an instance in the record of `instance device`.
-const EMULATOR_KIND: &str = "emulator";
-const HANDSET_KIND: &str = "handset";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
 /// Runtime takes only with a restart, and the member that holds a change it answered.
 const RESTART_KEYS: &str = "restart_keys";
@@ -1729,7 +1729,7 @@ pub(crate) fn resume_for_release(journal: &Journal, members: &mut Map<String, Va
 /// answer's `members`: [`DEVICE`], both devices as the Runtime answered them, a note and the way back;
 /// the hold it keeps, or the pause it found, and in `next` the resume a person ends it with, or the pause
 /// again when nothing holds the instance; and the members of the entry left as they were
-/// (`super::instance_device::KEPT_MEMBERS`). `same_name` is said of two emulators alone: no name of a
+/// ([`KEPT_MEMBERS`]). `same_name` is said of two emulators alone: no name of a
 /// handset is known. Nothing for any other operation.
 pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
     let Some(record) = device_record(journal) else {
@@ -1758,12 +1758,8 @@ pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
     } else if moved_pause(journal, record).is_some() {
         Some(MOVED_THEIRS_NOTE)
     } else {
-        let reason = super::instance_device::DEVICE_CHANGED_PAUSE_REASON;
-        next_form(
-            members,
-            PAUSE_CHANGED,
-            json!(["pause", alias, "--reason", reason]),
-        );
+        let words = json!(["pause", alias, "--reason", DEVICE_CHANGED_PAUSE_REASON]);
+        next_form(members, PAUSE_CHANGED, words);
         Some(MOVED_UNPAUSED_NOTE)
     };
     if own {
@@ -1776,11 +1772,8 @@ pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
         said["change_back"] = words;
     }
     members.insert(DEVICE.to_owned(), said);
-    if let Some(kept) = record.get(super::instance_device::KEPT_MEMBERS) {
-        members.insert(
-            super::instance_device::KEPT_MEMBERS.to_owned(),
-            super::instance_device::kept_answer(kept),
-        );
+    if let Some(kept) = record.get(KEPT_MEMBERS) {
+        members.insert(KEPT_MEMBERS.to_owned(), kept_answer(kept));
     }
 }
 
