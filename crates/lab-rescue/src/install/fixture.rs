@@ -15,8 +15,8 @@ use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    InstanceChange, InstanceChangeKind, RunnerPausedTask, SchedulingPauseReason,
-    SchedulingResumeSelfCheck,
+    InstanceChange, InstanceChangeKind, InstanceDeviceChange, RunnerPausedTask,
+    SchedulingPauseReason, SchedulingResumeSelfCheck,
 };
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
@@ -1455,6 +1455,10 @@ pub(super) struct FakeRuntime {
     /// External runners E4: the tasks a pause still holds, which the Runtime names to an apply that
     /// asks for them alone (none by default).
     pub(super) paused_tasks: RefCell<Vec<RunnerPausedTask>>,
+    /// Since 0.12.200: the device change the Runtime names to an apply that asks for it alone (none by
+    /// default), and how many applies asked.
+    pub(super) device: RefCell<Option<InstanceDeviceChange>>,
+    pub(super) devices_asked: Cell<usize>,
     /// External runners E3: the change a [`FakeChange::Late`] is still making: the file as the
     /// Runtime read it, and its hash.
     late: RefCell<Option<(Value, String)>>,
@@ -1659,6 +1663,8 @@ impl FakeRuntime {
             in_use: RefCell::new(None),
             runner_users: RefCell::new(Vec::new()),
             paused_tasks: RefCell::new(Vec::new()),
+            device: RefCell::new(None),
+            devices_asked: Cell::new(0),
             late: RefCell::new(None),
             change_judge: RefCell::new(None),
         }
@@ -1814,6 +1820,7 @@ impl FakeRuntime {
                 .and_then(|id| serde_json::from_value(json!(id)).ok()),
             changed_members: Vec::new(),
             paused_tasks: Vec::new(),
+            device: None,
         }
     }
 
@@ -1901,6 +1908,7 @@ impl FakeRuntime {
             instance_id: None,
             changed_members,
             paused_tasks: Vec::new(),
+            device: None,
         })
     }
 
@@ -2574,6 +2582,19 @@ impl RuntimeLink for FakeRuntime {
         Ok(change)
     }
 
+    /// Since 0.12.200: an apply, answered as any other with `device` too; asked for is counted, answered
+    /// or not.
+    fn apply_instance_change_with_device(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        self.devices_asked.set(self.devices_asked.get() + 1);
+        let mut change = self.apply_instance_change(state_root, config_sha256, None, false)?;
+        change.device = self.device.borrow().clone().map(Box::new);
+        Ok(change)
+    }
+
     /// Workflow #513 B1-2: listed in `calls` as `dry run <hash>` or `apply <hash>`, answered as
     /// the next of `changes` says.
     fn apply_instance_change(
@@ -2692,6 +2713,7 @@ impl RuntimeLink for FakeRuntime {
                 instance_id: serde_json::from_value(entry["instance_id"].clone()).ok(),
                 changed_members: Vec::new(),
                 paused_tasks: Vec::new(),
+                device: None,
             })
         };
         // Fix round 1 (ruling 38): each failure taken as the module's own link takes it.
@@ -2732,6 +2754,7 @@ impl RuntimeLink for FakeRuntime {
                         .and_then(|id| serde_json::from_value(json!(id)).ok()),
                     changed_members: members.iter().map(|member| (*member).to_owned()).collect(),
                     paused_tasks: Vec::new(),
+                    device: None,
                 })
             }
             FakeChange::HeldBy(alias, hold) => Err(ChangeFailed::of(
@@ -2776,6 +2799,7 @@ impl RuntimeLink for FakeRuntime {
                         Vec::new()
                     },
                     paused_tasks: Vec::new(),
+                    device: None,
                 })
             }
             FakeChange::AppliedThenRefused(problem) => {

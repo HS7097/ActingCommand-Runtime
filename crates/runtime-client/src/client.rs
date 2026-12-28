@@ -2150,7 +2150,7 @@ impl RuntimeClient {
         part: Option<&str>,
         dry_run: bool,
     ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
-        self.apply_instance_change_asking(config_sha256, part, dry_run, false)
+        self.apply_instance_change_asking(config_sha256, part, dry_run, false, false)
     }
 
     /// External runners E4 (`runtime-client` 40): the apply of [`Self::apply_instance_change`] that
@@ -2162,17 +2162,30 @@ impl RuntimeClient {
         &self,
         config_sha256: &str,
     ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
-        self.apply_instance_change_asking(config_sha256, None, false, true)
+        self.apply_instance_change_asking(config_sha256, None, false, true, false)
     }
 
-    /// The change of the file whose hash is `config_sha256`, the paused tasks asked for or not
-    /// (`with_paused_tasks`): an answer names some only when it was asked.
+    /// Since 0.12.200 (`runtime-client` 46): the apply of [`Self::apply_instance_change`] that also asks
+    /// for the device the instance had and the one it has now (`InstanceChange.device`, `None` for a
+    /// change that registers no instance anew). Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 46 or later: one that does not know the member drops the connection, nothing
+    /// applied, which this call reports as `runtime_operation_unsupported`.
+    pub fn apply_instance_change_with_device(
+        &self,
+        config_sha256: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
+        self.apply_instance_change_asking(config_sha256, None, false, false, true)
+    }
+
+    /// The change of the file whose hash is `config_sha256`, the paused tasks and the device asked for
+    /// or not (`with_paused_tasks`, `with_device`): an answer names either only when it was asked.
     fn apply_instance_change_asking(
         &self,
         config_sha256: &str,
         part: Option<&str>,
         dry_run: bool,
         with_paused_tasks: bool,
+        with_device: bool,
     ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
         const OPERATION: Location = ClientLocation::RuntimeApplyInstanceChange.location();
         match self.send_or_dropped(
@@ -2182,6 +2195,7 @@ impl RuntimeClient {
                 part: part.map(str::to_owned),
                 dry_run,
                 with_paused_tasks,
+                with_device,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
@@ -2189,6 +2203,7 @@ impl RuntimeClient {
                     if change.config_sha256 == config_sha256
                         && change.dry_run == dry_run
                         && (with_paused_tasks || change.paused_tasks.is_empty())
+                        && (with_device || change.device.is_none())
                         && change.is_well_formed() =>
                 {
                     Ok(change)

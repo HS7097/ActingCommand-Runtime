@@ -1747,15 +1747,23 @@ impl FakeProvider {
             .get(instance_alias)
             .is_some_and(|entry| entry.state.observed_open.load(Ordering::Acquire))
     }
+
+    /// Whether the instance resolves with a pending endpoint: its emulator's binding is pending, or
+    /// (since 0.12.200) a test resolves it so.
+    fn resolves_pending(&self, instance_alias: &str) -> bool {
+        self.resolve_registered(instance_alias)
+            .is_some_and(|resolved| {
+                resolved
+                    .adb_endpoint()
+                    .is_some_and(actingcommand_execution_kernel::ResolvedInstanceEndpoint::is_pending)
+            })
+    }
 }
 
 /// #411 A48: the device registry's refusal of an open on a pending endpoint (`require_bound`),
-/// for a fake with `refuse_pending_opens` whose emulator binding is pending.
-fn refuse_pending_open(state: &FakeState) -> DeviceResult<()> {
-    if state.refuse_pending_opens.load(Ordering::Acquire)
-        && state.emulator_control.load(Ordering::Acquire)
-        && state.emulator.bound_port().is_none()
-    {
+/// for a fake with `refuse_pending_opens` that resolves with one (`pending`).
+fn refuse_pending_open(state: &FakeState, pending: bool) -> DeviceResult<()> {
+    if state.refuse_pending_opens.load(Ordering::Acquire) && pending {
         return Err(DeviceError::fatal(
             "adb endpoint pending: the discovered instance was stopped and has reported no ADB port",
         )
@@ -2037,7 +2045,7 @@ impl ExecutionBackendProvider for FakeProvider {
                 .entries
                 .get(instance_alias)
                 .ok_or_else(|| DeviceError::fatal("fake instance is not registered"))?;
-            refuse_pending_open(&entry.state)?;
+            refuse_pending_open(&entry.state, self.resolves_pending(instance_alias))?;
             entry.state.open_count.fetch_add(1, Ordering::AcqRel);
             // #402 HS-2: a held open tells the test it started and waits for its release.
             let hold = entry.state.open_hold.lock().expect("fake open hold").take();
@@ -2098,7 +2106,7 @@ impl ExecutionBackendProvider for FakeProvider {
                 .entries
                 .get(instance_alias)
                 .ok_or_else(|| DeviceError::fatal("fake instance is not registered"))?;
-            refuse_pending_open(&entry.state)?;
+            refuse_pending_open(&entry.state, self.resolves_pending(instance_alias))?;
             entry
                 .state
                 .capture_open_count

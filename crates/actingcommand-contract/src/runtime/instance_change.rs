@@ -13,9 +13,12 @@
 //! [`handset_member_change`]), the one list the Runtime, the
 //! daemon's reader of the file and the Lab read. External runners E4 (`runtime-client` revision 40):
 //! an apply asked for them also answers the tasks a pause still holds over a runner it registered
-//! ([`RunnerPausedTask`]).
+//! ([`RunnerPausedTask`]). Workflow #513, an emulator renumbered (`runtime-client` revision 46): the
+//! members that say which emulator an entry is ([`EMULATOR_MEMBERS`]) are taken on a quiet instance,
+//! and an apply asked for it also answers the device the instance had and the one it has
+//! ([`InstanceDeviceChange`]).
 
-use crate::InstanceId;
+use crate::{DeviceSystem, InstanceDeviceKind, InstanceId};
 use serde::{Deserialize, Serialize};
 
 /// What differs between the configuration in use and the file `ApplyInstanceChange` names.
@@ -70,20 +73,28 @@ pub const APPLICATION_ID_MEMBER: &str = "application_id";
 /// nothing opens the new ones before the instance's next preparation.
 pub const BACKEND_MEMBERS: [&str; 2] = ["touch_backend", "capture_backend"];
 
+/// Workflow #513, an emulator renumbered (since 0.12.200): the members of an entry that say which
+/// emulator it is and which of its application's clones: a change of any of them has the Runtime
+/// register the instance anew, as a start of the file registers it, with its session closed first.
+pub const EMULATOR_MEMBERS: [&str; 3] = ["instance_index", "instance_name", "nemu_app_index"];
+
 /// The members of an entry a running Runtime takes only while the instance is quiet.
-const QUIET_MEMBERS: [&str; 5] = [
+const QUIET_MEMBERS: [&str; 8] = [
     APPLICATION_ID_MEMBER,
     BACKEND_MEMBERS[0],
     BACKEND_MEMBERS[1],
+    EMULATOR_MEMBERS[0],
+    EMULATOR_MEMBERS[1],
+    EMULATOR_MEMBERS[2],
     "recognition_package",
     "startup_package",
 ];
 
 /// Workflow #513 B1-4: how a running Runtime takes a change of the member `member` of an instance's
 /// part of the configuration file; `None` for one only a restart takes: every other member of its
-/// entry (its id, its device and its emulator, its device group, its adb and tool settings among them)
+/// entry (its id, its device, its device group, its adb and tool settings among them)
 /// and its row of `policy.facts.instances`. Its two backends are taken since 0.12.197
-/// ([`BACKEND_MEMBERS`]).
+/// ([`BACKEND_MEMBERS`]), and which emulator it is since 0.12.200 ([`EMULATOR_MEMBERS`]).
 pub fn instance_member_change(member: &str) -> Option<InstanceMemberChange> {
     if IN_PLACE_MEMBERS.contains(&member) {
         Some(InstanceMemberChange::InPlace)
@@ -97,9 +108,10 @@ pub fn instance_member_change(member: &str) -> Option<InstanceMemberChange> {
 /// Since 0.12.196 (`contracts/runtime-interface.md`, "A change of an entry"): how a running Runtime
 /// takes a change of the member `member` of the entry of a handset the private binding file binds: as
 /// [`instance_member_change`] says of any entry, but for its application, which a start checks together
-/// with the handset's own members (its launch component, its Android user) and only a restart takes.
+/// with the handset's own members (its launch component, its Android user) and only a restart takes, and
+/// for [`EMULATOR_MEMBERS`], which no handset names.
 pub fn handset_member_change(member: &str) -> Option<InstanceMemberChange> {
-    if member == APPLICATION_ID_MEMBER {
+    if member == APPLICATION_ID_MEMBER || EMULATOR_MEMBERS.contains(&member) {
         None
     } else {
         instance_member_change(member)
@@ -119,7 +131,9 @@ const EXTERNAL_RUNNERS_MEMBER: &str = "external_runners";
 /// and each runner added, removed or changed as `external_runners.<runner id>`, in identifier
 /// order, or `external_runners` alone when no runner differs (the section named, even empty, by
 /// one file only). External runners E4 (`runtime-client` 40): `paused_tasks`, only in the answer of
-/// an apply of that kind that asked for them (`with_paused_tasks`) and only when there are any.
+/// an apply of that kind that asked for them (`with_paused_tasks`) and only when there are any. Since
+/// 0.12.200 (`runtime-client` 46): `device`, only in the answer of an apply that asked for it
+/// (`with_device`) and whose change registered the instance anew on its device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceChange {
@@ -134,6 +148,76 @@ pub struct InstanceChange {
     pub changed_members: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paused_tasks: Vec<RunnerPausedTask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<Box<InstanceDeviceChange>>,
+}
+
+/// Since 0.12.200 (`runtime-client` 46; `contracts/runtime-interface.md`, "A change of an entry", "The
+/// emulator"): the device a changed instance was registered on and the one it is registered on now.
+/// `same_name` says whether the two have one name (two devices without a name have): the vendor's tool
+/// lets a person rename an emulator and give two one name, so `false` is a reason to look and `true` no
+/// proof that they are one emulator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceDeviceChange {
+    pub from: InstanceDeviceView,
+    pub to: InstanceDeviceView,
+    pub same_name: bool,
+}
+
+impl InstanceDeviceChange {
+    /// The change from the device `from` to the device `to`.
+    pub fn between(from: InstanceDeviceView, to: InstanceDeviceView) -> Self {
+        let same_name = from.instance_name == to.instance_name;
+        Self {
+            from,
+            to,
+            same_name,
+        }
+    }
+
+    /// Whether both devices hold together and `same_name` is what their names say.
+    fn is_well_formed(&self) -> bool {
+        self.from.is_well_formed()
+            && self.to.is_well_formed()
+            && self.same_name == (self.from.instance_name == self.to.instance_name)
+    }
+}
+
+/// One device of an [`InstanceDeviceChange`], as the Runtime registered the instance on it: its kind; a
+/// handset's `system`; the `instance_index` and the `instance_name` the vendor's discovery gave an
+/// emulator an entry binds by one of them (absent for one the entry gives the address of); and whether it
+/// ran when the Runtime last read it (`running`, absent when nothing read it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceDeviceView {
+    pub kind: InstanceDeviceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<DeviceSystem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_index: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
+}
+
+impl InstanceDeviceView {
+    /// Whether the members are those of the kind: a handset has a system, and neither an index nor a
+    /// name; an emulator has no system, and both an index and a name or neither.
+    fn is_well_formed(&self) -> bool {
+        match self.kind {
+            InstanceDeviceKind::Handset => {
+                self.system.is_some()
+                    && self.instance_index.is_none()
+                    && self.instance_name.is_none()
+            }
+            InstanceDeviceKind::Emulator => {
+                self.system.is_none()
+                    && self.instance_index.is_some() == self.instance_name.is_some()
+            }
+        }
+    }
 }
 
 /// External runners E4 (`contracts/policy-suspension.md`, "A pair whose runs keep failing", *Released
@@ -156,10 +240,16 @@ impl InstanceChange {
     /// `remove` name the instance (its alias and id) and no member; `change` names the instance
     /// and at least one member, each once; Workflow #501 E1: `external_runners` names no instance
     /// and at least one member, each once and each of that section; External runners E4: only an
-    /// apply of that kind names paused tasks.
+    /// apply of that kind names paused tasks; since 0.12.200 only an apply of a `change` names a device,
+    /// whose two sides hold together.
     pub fn is_well_formed(&self) -> bool {
         if !self.paused_tasks.is_empty()
             && (self.dry_run || self.kind != InstanceChangeKind::ExternalRunners)
+        {
+            return false;
+        }
+        if let Some(device) = &self.device
+            && (self.dry_run || self.kind != InstanceChangeKind::Change || !device.is_well_formed())
         {
             return false;
         }
@@ -233,6 +323,7 @@ mod tests {
             part: None,
             dry_run: false,
             with_paused_tasks,
+            with_device: false,
         };
         let text = |request: &RuntimeOperation| serde_json::to_string(request).expect("a request");
         let before =
@@ -258,6 +349,7 @@ mod tests {
             instance_id: None,
             changed_members: vec!["external_runners.neutral_one".to_owned()],
             paused_tasks: Vec::new(),
+            device: None,
         };
         let unasked = concat!(
             r#"{"dry_run":false,"config_sha256":"sha256:00","kind":"external_runners","#,

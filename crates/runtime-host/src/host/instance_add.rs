@@ -103,7 +103,7 @@
 //!   (until the next start that row may say otherwise of another instance); no other instance's
 //!   state is changed (the coordinator's shape).
 
-use super::instance_change::{CheckedCandidate, instance_change, is_sha256};
+use super::instance_change::{AskedBeside, CheckedCandidate, instance_change, is_sha256};
 use super::runtime_config::AppliedConfigFacts;
 use super::*;
 use crate::codes::InstanceChangeProblem;
@@ -192,15 +192,16 @@ impl HostShared {
     /// `instance_change_refused` with its `command.rejected` and changes nothing; a completed apply
     /// answers the change (`dry_run` false) with `command.validated` as its terminal. Workflow
     /// #513 B1-3a: the file read, a removal goes on as `instance_remove.rs` says, under the same
-    /// command and the same gate. External runners E4: `with_paused_tasks`, which only a change of the
-    /// external runners answers (`runner_change.rs`).
+    /// command and the same gate. External runners E4: of what is `asked` beside the change, the paused
+    /// tasks only a change of the external runners answers (`runner_change.rs`), the device (since
+    /// 0.12.200) only one that registers its instance anew (`instance_edit.rs`).
     pub(super) fn apply_instance_change_live(
         &self,
         original: &RuntimeRequest,
         validated: &ValidatedRuntimeRequest<'_>,
         config_sha256: &str,
         part: Option<&str>,
-        with_paused_tasks: bool,
+        asked: AskedBeside,
     ) -> Result<OperationSuccess, RequestFailure> {
         let links = self.append_scoped_client_command_intent(
             original,
@@ -222,11 +223,17 @@ impl HostShared {
         }
         // Workflow #513 B1-4: one instance's entry changed.
         if applied.candidate.kind == InstanceChangeKind::Change {
-            return self.apply_changed_instance(links, applied, registry, config_sha256);
+            return self.apply_changed_instance(
+                links,
+                applied,
+                registry,
+                config_sha256,
+                asked.device,
+            );
         }
         // Workflow #501 E1: a change of no instance, which no backend table takes part in.
         if applied.candidate.kind == InstanceChangeKind::ExternalRunners {
-            return self.apply_external_runners(links, applied, config_sha256, with_paused_tasks);
+            return self.apply_external_runners(links, applied, config_sha256, asked.paused_tasks);
         }
         let plan = match self.plan_added_instance(applied, registry)? {
             Ok(plan) => plan,
@@ -396,25 +403,8 @@ impl HostShared {
         if let Some(cause) = facts.refusal() {
             return refused(InstanceChangeProblem::CandidateInvalid, cause);
         }
-        if let Err(error) = super::lifecycle::instance_binding_draft(&self.events, &plan.registered)
-        {
-            if !crate::events::is_sanitization_failure(&error) {
-                return Err(error.into());
-            }
-            let discovered = plan
-                .registered
-                .adb_endpoint
-                .as_ref()
-                .and_then(ResolvedInstanceEndpoint::discovered_binding)
-                .is_some();
-            return refused(
-                if discovered {
-                    InstanceChangeProblem::DiscoveryFailed
-                } else {
-                    InstanceChangeProblem::CandidateInvalid
-                },
-                error.outcome(),
-            );
+        if let Some(refused) = self.refused_binding_record(&plan.registered)? {
+            return Ok(Err(refused));
         }
         if let Some(seed) = &plan.seed
             && let Some(code) = self.refused_seed_of(
@@ -426,6 +416,37 @@ impl HostShared {
             return invalid(code);
         }
         Ok(Ok(()))
+    }
+
+    /// The refusal of a change whose `runtime.instance_bound` of `registered`, as the change registers
+    /// the instance, the ledger would not take, drafted and sanitized and nothing written:
+    /// `discovery_failed` for an instance bound by discovery, whose name and version the discovery
+    /// gave, `candidate_invalid` otherwise, the record's refusal its cause; `None` when it takes it.
+    pub(super) fn refused_binding_record(
+        &self,
+        registered: &RegisteredInstance,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let Err(error) = super::lifecycle::instance_binding_draft(&self.events, registered) else {
+            return Ok(None);
+        };
+        if !crate::events::is_sanitization_failure(&error) {
+            return Err(error.into());
+        }
+        let discovered = registered
+            .adb_endpoint
+            .as_ref()
+            .and_then(ResolvedInstanceEndpoint::discovered_binding)
+            .is_some();
+        let problem = if discovered {
+            InstanceChangeProblem::DiscoveryFailed
+        } else {
+            InstanceChangeProblem::CandidateInvalid
+        };
+        Ok(Some(
+            refusal(problem)
+                .with_alias(registered.instance_alias.as_str())
+                .caused_by(error.outcome()),
+        ))
     }
 
     /// The instances the Runtime holds bound by discovery: alias, MuMu index and bound endpoint.
@@ -583,28 +604,10 @@ impl HostShared {
         if let Err(refused) = self.check_over_candidate(&candidate, Some(target.as_str()))? {
             return Ok(Err(refused));
         }
-        let spec = match added {
-            AddedInstance::Registered(spec) => spec,
-            AddedInstance::Deferred(deferred) => {
-                let report = match registry.discover_for_change() {
-                    Ok(report) => report,
-                    Err(failure) => {
-                        return Ok(Err(refusal(InstanceChangeProblem::DiscoveryFailed)
-                            .with_alias(&alias)
-                            .caused_by(Outcome::relayed(failure.code))));
-                    }
-                };
-                match deferred.resolve(&report) {
-                    Ok(spec) => spec,
-                    Err(refused) => return Ok(Err(refused)),
-                }
-            }
+        let spec = match resolved_registration(registry.as_ref(), &alias, instance_id, added) {
+            Ok(spec) => spec,
+            Err(refused) => return Ok(Err(refused)),
         };
-        if spec.alias() != alias || spec.instance_id() != instance_id {
-            return Ok(Err(
-                refusal(InstanceChangeProblem::CandidateInvalid).with_alias(&alias)
-            ));
-        }
         let discovered_at_unix_ms = self.clock.sample()?.unix_ms;
         let staged = match registry.stage_instance(spec) {
             Ok(staged) => staged,
@@ -975,6 +978,34 @@ impl HostShared {
         }
         Ok(())
     }
+}
+
+/// The registration a change gives the instance `instance_id` (`alias`), as the start registers it: the
+/// one the daemon's reader handed over, or, of an entry bound by discovery, the one the start's own
+/// resolution completes from one run of the backend table's discovery. `discovery_failed` when the
+/// discovery fails, its code the cause, or as the start refuses the entry; `candidate_invalid` for a
+/// registration of another instance. Nothing is written or registered.
+pub(super) fn resolved_registration(
+    registry: &dyn crate::InstanceRegistry,
+    alias: &str,
+    instance_id: InstanceId,
+    registration: AddedInstance,
+) -> Result<crate::InstanceSpec, InstanceChangeRefusal> {
+    let spec = match registration {
+        AddedInstance::Registered(spec) => spec,
+        AddedInstance::Deferred(deferred) => {
+            let report = registry.discover_for_change().map_err(|failure| {
+                refusal(InstanceChangeProblem::DiscoveryFailed)
+                    .with_alias(alias)
+                    .caused_by(Outcome::relayed(failure.code))
+            })?;
+            deferred.resolve(&report)?
+        }
+    };
+    if spec.alias() != alias || spec.instance_id() != instance_id {
+        return Err(refusal(InstanceChangeProblem::CandidateInvalid).with_alias(alias));
+    }
+    Ok(spec)
 }
 
 /// The instance table's record of the added instance `registered`, by the start's own

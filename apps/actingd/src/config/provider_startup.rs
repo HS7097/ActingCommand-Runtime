@@ -90,7 +90,8 @@ impl ConfiguredProvider {
 }
 
 /// Workflow #513 B1-1b (`instance_change.rs`): an entry bound by discovery that a change applied
-/// while the Runtime runs adds, with the configuration's device groups and the instances the
+/// while the Runtime runs adds, or (since 0.12.200) binds to another emulator, with the
+/// configuration's device groups and the instances the
 /// Runtime holds bound by discovery (alias, index, endpoint). It is completed from one discovery
 /// report by the start's own steps for a deferred entry: the capability profile's admission and
 /// the entry's resolution (no match, several, a declared value the discovery contradicts:
@@ -264,14 +265,15 @@ fn sharing_refused(aliases: [&String; 2], key: &'static str) -> DeferredRefusal 
 /// Workflow #513 B1-1b: [`undeclared_sharing_after_discovery`] of an entry bound by discovery
 /// added while the Runtime runs (`added`, the last of the configuration), against the instances
 /// the Runtime holds bound by discovery (`others`) and the explicit entries: the pairs the added
-/// entry is in, each as the start names it.
+/// entry is in, each as the start names it. Since 0.12.200 of a changed entry too, which the Runtime
+/// holds itself: its own place before the change is no other entry's.
 pub(super) fn undeclared_sharing_of_added(
     added: &DiscoveredEntry,
     others: &[DiscoveredEntry],
     groups: &DeviceGroups,
 ) -> Option<DeferredRefusal> {
     let (alias, index, _) = added;
-    for (other, other_index, _) in others {
+    for (other, other_index, _) in others.iter().filter(|(other, _, _)| other != alias) {
         if index == other_index && apart(groups, other, alias) {
             return Some(sharing_refused(
                 [other, alias],
@@ -284,7 +286,8 @@ pub(super) fn undeclared_sharing_of_added(
 
 /// Workflow #513 B1-1b: the start's check of an explicit entry `alias` added while the Runtime
 /// runs whose `host` and `port` an instance the Runtime holds bound by discovery (`others`) is
-/// bound to, outside one device group.
+/// bound to, outside one device group. Since 0.12.200 of a changed entry too, its own place before the
+/// change left out.
 pub(crate) fn undeclared_sharing_of_explicit(
     alias: &str,
     others: &[DiscoveredEntry],
@@ -294,14 +297,17 @@ pub(crate) fn undeclared_sharing_of_explicit(
         .explicit_endpoints()
         .into_iter()
         .find(|(explicit, _, _)| explicit == alias)?;
-    others.iter().find_map(|(other, _, endpoint)| {
-        endpoint
-            .as_ref()
-            .is_some_and(|(other_host, other_port)| {
-                *other_host == host && *other_port == port && apart(groups, &alias, other)
-            })
-            .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
-    })
+    others
+        .iter()
+        .filter(|(other, _, _)| *other != alias)
+        .find_map(|(other, _, endpoint)| {
+            endpoint
+                .as_ref()
+                .is_some_and(|(other_host, other_port)| {
+                    *other_host == host && *other_port == port && apart(groups, &alias, other)
+                })
+                .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
+        })
 }
 
 /// The ADB endpoint (`host`, `port`) discovery reported for the instance of `instance_index`;

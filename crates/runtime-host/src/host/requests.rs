@@ -937,13 +937,17 @@ impl HostShared {
                 part,
                 dry_run,
                 with_paused_tasks,
+                with_device,
             } => self.apply_instance_change(
                 request,
                 validated,
                 config_sha256,
                 part.as_deref(),
                 *dry_run,
-                *with_paused_tasks,
+                super::instance_change::AskedBeside {
+                    paused_tasks: *with_paused_tasks,
+                    device: *with_device,
+                },
             ),
             // Workflow #392 (`runtime-client` 22; `standard_pack.rs`): how the frame gate judges a
             // frame of a size on an instance, read from the configuration and the game root's

@@ -3610,8 +3610,9 @@ impl ConfiguredProvider {
     /// registration as it is, or an entry bound by discovery to complete from one discovery
     /// (`provider_startup::AddedDeferred`) with the device groups and the instances the Runtime
     /// holds bound by discovery (`discovered`). An explicit entry bound to the endpoint of one of
-    /// those outside one device group is the start's refusal (`undeclared_shared_device`). `None`
-    /// for an alias the file has no entry of.
+    /// those outside one device group is the start's refusal (`undeclared_shared_device`). Since
+    /// 0.12.200 so is an entry the Runtime holds whose changed members say which emulator it is.
+    /// `None` for an alias the file has no entry of.
     pub(super) fn into_added(
         self,
         alias: &str,

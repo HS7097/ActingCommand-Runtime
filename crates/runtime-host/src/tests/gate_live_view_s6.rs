@@ -633,6 +633,7 @@ impl Managed {
                 part: None,
                 dry_run: false,
                 with_paused_tasks: false,
+                with_device: false,
             },
         );
         assert_eq!(
