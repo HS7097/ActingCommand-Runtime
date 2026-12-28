@@ -192,7 +192,7 @@ const RESOURCE_PACKAGE_DIRECTORY_DEADLINE: Duration = Duration::from_secs(60);
 const DEFAULT_VISION_ROOT: &str = "vision";
 
 /// The configuration file as it is written. A section of several keys is on the heap (`Box`), and a new
-/// one is too: the file goes by value through `load_for`, check-config or the start, and the assembly,
+/// one is too: the file goes by value through `load`, check-config or the start, and the assembly,
 /// whose frames each hold copies of it in an unoptimized build while the policy's catalog is compiled on
 /// top of them. Held in line, each key added to a section takes its bytes from the main thread's stack once
 /// per copy: the key of `actingd-config` revision 77 was the one that made check-config overflow it.
@@ -437,19 +437,13 @@ pub(super) struct ActingdConfigFile {
     instances: Vec<InstanceConfig>,
     #[serde(skip)]
     source_root: PathBuf,
-    /// Workflow #387 D1b (`config.selection`): the file's `sha256:<hex>` as `load_for` read it
-    /// and, for an installed Runtime, the configuration generation acsetup committed.
+    /// Workflow #387 D1b (`config.selection`): the file's `sha256:<hex>` as `load` read it.
     #[serde(skip)]
     config_sha256: Option<String>,
-    #[serde(skip)]
-    config_generation: Option<u64>,
-    /// The install root the daemon runs from, when it runs from one (set by `load_for`).
+    /// Workflow #421 INST-1: the install root check-config's `--install-root` names, judged in
+    /// place of the running executable's (the adb, the default vision root); a start never sets it.
     #[serde(skip)]
     install_root: Option<PathBuf>,
-    /// Workflow #421 INST-1: the install root check-config's `--install-root` names, judged in
-    /// place of the running executable's (the adb, the default vision root).
-    #[serde(skip)]
-    install_root_override: Option<PathBuf>,
     /// Workflow #479 INST-H: the binding file check-config's `--device-bindings <file>` names, read
     /// in place of the state root's private file; a start never sets it.
     #[serde(skip)]
@@ -458,11 +452,11 @@ pub(super) struct ActingdConfigFile {
     /// private binding file; a start, check-config and an apply suppose nothing.
     #[serde(skip)]
     supposed_bindings: SupposedBindings,
-    /// Workflow #513 B1-1a: the file `load_for` read, after the installation's selection.
+    /// Workflow #513 B1-1a: the file `load` read.
     #[serde(skip)]
     config_path: PathBuf,
     /// Workflow #513 B1-1a (`instance_change.rs`): the file's canonical form, its bytes as one JSON
-    /// value, as `load_for` read them; `None` for a file `load_for` did not read.
+    /// value, as `load` read them; `None` for a file `load` did not read.
     #[serde(skip)]
     canonical: Option<serde_json::Value>,
 }
@@ -693,9 +687,9 @@ pub(super) struct ConfiguredVision {
     /// The configured root, or `vision` for the default.
     configured: PathBuf,
     /// What a relative `configured` resolves against: the configuration file's directory, or
-    /// the install root for the default when the daemon runs from one.
+    /// the install root for the default when check-config names one.
     base: PathBuf,
-    /// The install root; a vision root inside one of its program slots is refused.
+    /// The install root check-config names; a vision root inside one of its program slots is refused.
     install_root: Option<PathBuf>,
     execution_provider: OnnxExecutionProvider,
     cuda_device: Option<CudaDeviceSelector>,
@@ -1313,7 +1307,7 @@ pub(super) struct RuntimeAssembly {
     /// The manifest handed to `host`; `check-config` prints it.
     pub(super) manifest: RuntimeConfigManifest,
     /// Workflow #387 D1b: the configuration layers read, handed to `host` as `config.selection`;
-    /// `check-config` prints it. `None` only for a file `load_for` did not read.
+    /// `check-config` prints it. `None` only for a file `load` did not read.
     pub(super) config_selection: Option<actingcommand_contract::ConfigSelection>,
     /// Per instance alias: the configured `resource_package`, resolved but not yet admitted.
     pub(super) resource_packages: BTreeMap<String, PathBuf>,
@@ -1832,41 +1826,25 @@ pub(super) struct ScheduledProcedureTask {
 type ConfiguredScheduledProcedureTask = (String, ScheduledProcedureTask);
 type AssembledProcedureBinding = (ProcedureBinding, Option<ConfiguredScheduledProcedureTask>);
 
+/// The configuration file at `path`, for a start, a check and a running Runtime's own reader alike.
+/// Since 0.12.200 a process of an A/B installation reads none (`install_process_slot_mismatch`), and
+/// the root's selection is no part of it: the file is the one `path` names.
 pub(super) fn load(path: &Path) -> Result<ActingdConfigFile, Code> {
-    load_for(path, actingcommand_contract::InstallConfigPurpose::Running)
-}
-
-pub(super) fn load_for(
-    path: &Path,
-    purpose: actingcommand_contract::InstallConfigPurpose,
-) -> Result<ActingdConfigFile, Code> {
-    let installation =
-        actingcommand_contract::process_installation_for(purpose).map_err(|error| error.code())?;
-    let selected_path = installation
-        .map(|selected| selected.resolve_config(path))
-        .transpose()
-        .map_err(|error| error.code())?;
-    let path = selected_path.as_deref().unwrap_or(path);
+    use std::io::Read as _;
+    actingcommand_contract::refuse_ab_process().map_err(|error| error.code())?;
     let metadata = fs::metadata(path).map_err(|_| ActingdCode::ConfigUnavailable.code())?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_CONFIG_BYTES {
         return Err(ActingdCode::ConfigSizeInvalid.code());
     }
-    let bytes = match installation {
-        Some(selected) => selected.config_bytes().map_err(|error| error.code())?,
-        // Workflow #513 B1-1a: a bounded read, one byte past the bound at most, since a running
-        // Runtime reads a candidate at each dry run and the file may grow after its size was read.
-        None => {
-            use std::io::Read as _;
-            let mut bytes = Vec::new();
-            fs::File::open(path)
-                .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes))
-                .map_err(|_| SharedCode::ConfigReadFailed.code())?;
-            if bytes.is_empty() || bytes.len() as u64 > MAX_CONFIG_BYTES {
-                return Err(ActingdCode::ConfigSizeInvalid.code());
-            }
-            bytes
-        }
-    };
+    // Workflow #513 B1-1a: a bounded read, one byte past the bound at most, since a running
+    // Runtime reads a candidate at each dry run and the file may grow after its size was read.
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| SharedCode::ConfigReadFailed.code())?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(ActingdCode::ConfigSizeInvalid.code());
+    }
     let mut config = serde_json::from_slice::<ActingdConfigFile>(&bytes)
         .map_err(|_| SharedCode::ConfigDecodeFailed.code())?;
     // Workflow #513 B1-1a: the same bytes as one JSON value, nothing filled in.
@@ -1876,25 +1854,11 @@ pub(super) fn load_for(
     );
     config.config_path = path.to_path_buf();
     config.config_sha256 = Some(actingcommand_runtime_config::sha256_text(&bytes));
-    config.config_generation = installation.map(|selected| selected.selection().generation);
     config.source_root = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    // Workflow #360: the vision provider is no installed file any more; a selection that
-    // still names one predates the vision root and is refused.
-    if installation.is_some_and(|selected| selected.selection().provider.is_some()) {
-        return Err(ActingdCode::InstallProviderRetired.code());
-    }
-    // The install root a running daemon's selection names, or, for a candidate check, the
-    // root its slot lock names (the same root).
-    config.install_root = match installation {
-        Some(selected) => Some(selected.root().to_path_buf()),
-        None => actingcommand_contract::process_slot_lock()
-            .map_err(|error| error.code())?
-            .map(|lock| lock.root().to_path_buf()),
-    };
     Ok(config)
 }
 
@@ -1902,8 +1866,7 @@ impl ActingdConfigFile {
     /// Workflow #421 INST-1: check-config's `--install-root <root>`: the configuration judged as
     /// a daemon running from `<root>\runtime` would judge it.
     pub(super) fn with_install_root(mut self, root: PathBuf) -> Self {
-        self.install_root = Some(root.clone());
-        self.install_root_override = Some(root);
+        self.install_root = Some(root);
         self
     }
 
@@ -1922,28 +1885,20 @@ impl ActingdConfigFile {
         self
     }
 
-    /// Workflow #513 B1-1a: the file `load_for` read (empty for a file it did not read).
+    /// Workflow #513 B1-1a: the file `load` read (empty for a file it did not read).
     pub(super) fn config_path(&self) -> &Path {
         &self.config_path
     }
 
     /// Workflow #513 B1-1a: the file's canonical form (`instance_change.rs`); `None` for a file
-    /// `load_for` did not read.
+    /// `load` did not read.
     pub(super) fn canonical(&self) -> Option<&serde_json::Value> {
         self.canonical.as_ref()
     }
 
-    /// Workflow #387 D1b: the file's `sha256:<hex>` as `load_for` read it.
+    /// Workflow #387 D1b: the file's `sha256:<hex>` as `load` read it.
     pub(super) fn config_sha256(&self) -> Option<&str> {
         self.config_sha256.as_deref()
-    }
-
-    /// Workflow #513 B1-1b: the installation's generation the file was selected by (`None` for
-    /// a file not read from an installation), which `config.selection` names; the daemon's reader
-    /// of its configuration refuses every change of an instance of such a file
-    /// (`instance_change.rs`).
-    pub(super) const fn config_generation(&self) -> Option<u64> {
-        self.config_generation
     }
 
     /// Workflow #513 B1-1a: the aliases of the entries that drive a handset, by the check the
@@ -2087,7 +2042,7 @@ impl ActingdConfigFile {
         device_paths.validate()?;
         // Workflow #337: resolved once; every device instance carries the result. Workflow #421
         // INST-1: check-config's `--install-root` names the install root instead.
-        let installed_adb = match &self.install_root_override {
+        let installed_adb = match &self.install_root {
             Some(root) => Some(ac_adb::InstalledAdb::at(root)),
             None => ac_adb::InstalledAdb::detect(),
         };
@@ -2383,10 +2338,12 @@ impl ActingdConfigFile {
                     .map(|settings| (alias.clone(), settings))
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
+        // Since 0.12.200 no installation has generations: the fact names none, as a single-location
+        // root's never did.
         let config_selection =
             self.config_sha256
                 .map(|config_sha256| actingcommand_contract::ConfigSelection {
-                    config_generation: self.config_generation,
+                    config_generation: None,
                     config_sha256,
                     defaults_sha256: actingcommand_runtime_config::shipped_defaults_sha256(),
                 });
@@ -4295,21 +4252,15 @@ mod tests {
             "secret_fingerprint_salt": "0123456789abcdef",
             "instances": []
         });
-        let purposes = [
-            actingcommand_contract::InstallConfigPurpose::Running,
-            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-        ];
         fs::write(
             &path,
             serde_json::to_vec(&base).expect("configuration JSON"),
         )
         .expect("write the configuration");
-        for purpose in purposes {
-            assert!(
-                load_for(&path, purpose).is_ok(),
-                "{purpose:?}: the configuration without a retired key loads"
-            );
-        }
+        assert!(
+            load(&path).is_ok(),
+            "the configuration without a retired key loads"
+        );
         // Each key with the value it defaulted to before its retirement (K = 3, T = 7).
         for (key, value) in [
             ("frame_retention_failed_run_successes", 3),
@@ -4322,13 +4273,11 @@ mod tests {
                 serde_json::to_vec(&named).expect("configuration JSON"),
             )
             .expect("write the configuration");
-            for purpose in purposes {
-                assert_eq!(
-                    load_for(&path, purpose).err(),
-                    Some(SharedCode::ConfigDecodeFailed.code()),
-                    "{purpose:?}: {key}"
-                );
-            }
+            assert_eq!(
+                load(&path).err(),
+                Some(SharedCode::ConfigDecodeFailed.code()),
+                "{key}"
+            );
             assert!(
                 actingcommand_runtime_config::find_row(key).is_none(),
                 "{key} has no key table row"
@@ -4352,21 +4301,15 @@ mod tests {
             "secret_fingerprint_salt": "0123456789abcdef",
             "instances": []
         });
-        let purposes = [
-            actingcommand_contract::InstallConfigPurpose::Running,
-            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-        ];
         fs::write(
             &path,
             serde_json::to_vec(&base).expect("configuration JSON"),
         )
         .expect("write the configuration");
-        for purpose in purposes {
-            assert!(
-                load_for(&path, purpose).is_ok(),
-                "{purpose:?}: the configuration without a retired switch loads"
-            );
-        }
+        assert!(
+            load(&path).is_ok(),
+            "the configuration without a retired switch loads"
+        );
         for (key, value) in [
             ("frame_retention_enabled", json!(true)),
             ("frame_retention_enabled", json!(false)),
@@ -4379,13 +4322,11 @@ mod tests {
                 serde_json::to_vec(&named).expect("configuration JSON"),
             )
             .expect("write the configuration");
-            for purpose in purposes {
-                assert_eq!(
-                    load_for(&path, purpose).err(),
-                    Some(SharedCode::ConfigDecodeFailed.code()),
-                    "{purpose:?}: {key} {value}"
-                );
-            }
+            assert_eq!(
+                load(&path).err(),
+                Some(SharedCode::ConfigDecodeFailed.code()),
+                "{key} {value}"
+            );
             assert!(
                 actingcommand_runtime_config::find_row(key).is_none(),
                 "{key} has no key table row"
@@ -4428,21 +4369,15 @@ mod tests {
                 }
             }
         });
-        let purposes = [
-            actingcommand_contract::InstallConfigPurpose::Running,
-            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-        ];
         fs::write(
             &path,
             serde_json::to_vec(&base).expect("configuration JSON"),
         )
         .expect("write the configuration");
-        for purpose in purposes {
-            assert!(
-                load_for(&path, purpose).is_ok(),
-                "{purpose:?}: the policy section without policy.monitor loads"
-            );
-        }
+        assert!(
+            load(&path).is_ok(),
+            "the policy section without policy.monitor loads"
+        );
         for monitor in [
             json!({}),
             json!({"io_timeout_ms": 15_000}),
@@ -4460,13 +4395,11 @@ mod tests {
                 serde_json::to_vec(&named).expect("configuration JSON"),
             )
             .expect("write the configuration");
-            for purpose in purposes {
-                assert_eq!(
-                    load_for(&path, purpose).err(),
-                    Some(SharedCode::ConfigDecodeFailed.code()),
-                    "{purpose:?}: policy.monitor {monitor}"
-                );
-            }
+            assert_eq!(
+                load(&path).err(),
+                Some(SharedCode::ConfigDecodeFailed.code()),
+                "policy.monitor {monitor}"
+            );
         }
         for key in [
             "policy.monitor.io_timeout_ms",
@@ -5013,21 +4946,15 @@ mod tests {
             "secret_fingerprint_salt": "0123456789abcdef",
             "instances": []
         });
-        let purposes = [
-            actingcommand_contract::InstallConfigPurpose::Running,
-            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-        ];
         fs::write(
             &path,
             serde_json::to_vec(&base).expect("configuration JSON"),
         )
         .expect("write the configuration");
-        for purpose in purposes {
-            assert!(
-                load_for(&path, purpose).is_ok(),
-                "{purpose:?}: the configuration without agent_dispatcher loads"
-            );
-        }
+        assert!(
+            load(&path).is_ok(),
+            "the configuration without agent_dispatcher loads"
+        );
         for section in [
             json!({}),
             json!({"max_attempts": 2}),
@@ -5044,13 +4971,11 @@ mod tests {
                 serde_json::to_vec(&named).expect("configuration JSON"),
             )
             .expect("write the configuration");
-            for purpose in purposes {
-                assert_eq!(
-                    load_for(&path, purpose).err(),
-                    Some(SharedCode::ConfigDecodeFailed.code()),
-                    "{purpose:?}: agent_dispatcher {section}"
-                );
-            }
+            assert_eq!(
+                load(&path).err(),
+                Some(SharedCode::ConfigDecodeFailed.code()),
+                "agent_dispatcher {section}"
+            );
         }
         for key in [
             "agent_dispatcher.max_attempts",
@@ -5081,21 +5006,15 @@ mod tests {
             "secret_fingerprint_salt": "0123456789abcdef",
             "instances": []
         });
-        let purposes = [
-            actingcommand_contract::InstallConfigPurpose::Running,
-            actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-        ];
         fs::write(
             &path,
             serde_json::to_vec(&base).expect("configuration JSON"),
         )
         .expect("write the configuration");
-        for purpose in purposes {
-            assert!(
-                load_for(&path, purpose).is_ok(),
-                "{purpose:?}: the configuration without the retired members loads"
-            );
-        }
+        assert!(
+            load(&path).is_ok(),
+            "the configuration without the retired members loads"
+        );
         for (member, value) in [
             ("governance", json!({"allowed_clients": []})),
             ("governance", json!({"allowed_clients": ["console"]})),
@@ -5112,13 +5031,11 @@ mod tests {
                 serde_json::to_vec(&named).expect("configuration JSON"),
             )
             .expect("write the configuration");
-            for purpose in purposes {
-                assert_eq!(
-                    load_for(&path, purpose).err(),
-                    Some(SharedCode::ConfigDecodeFailed.code()),
-                    "{purpose:?}: {member} {value}"
-                );
-            }
+            assert_eq!(
+                load(&path).err(),
+                Some(SharedCode::ConfigDecodeFailed.code()),
+                "{member} {value}"
+            );
         }
         for key in ["governance.allowed_clients", "allow_env_overrides"] {
             assert!(

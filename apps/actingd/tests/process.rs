@@ -2336,6 +2336,165 @@ fn invalid_startup_returns_nonzero() {
     );
 }
 
+/// The daemon's program in the `runtime\` of `folder`, a root or a slot, and beside `folder`'s members a
+/// configuration without an instance whose state root is `state_root`.
+fn place_actingd(folder: &Path, state_root: &Path) -> (PathBuf, PathBuf) {
+    let runtime = folder.join("runtime");
+    fs::create_dir_all(&runtime).expect("the Runtime member's folder");
+    fs::write(runtime.join("BUILD-MANIFEST.json"), b"{}").expect("the build manifest");
+    let program = runtime.join(format!(
+        "actingcommand-actingd{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    fs::copy(env!("CARGO_BIN_EXE_actingcommand-actingd"), &program).expect("place actingd");
+    let config_path = folder.join("actingd.config.json");
+    let config = json!({
+        "schema_version": "actingcommand.actingd.config.v1",
+        "state_root": state_root,
+        "bind_host": "127.0.0.1",
+        "bind_port": 0,
+        "secret_fingerprint_salt": PROCESS_TEST_SALT,
+        "instances": []
+    });
+    fs::write(&config_path, config.to_string()).expect("the configuration");
+    (program, config_path)
+}
+
+/// Since 0.12.200 (contracts/install-cli.md, "A root of the A/B layout"): actingd in a root that holds a
+/// selection file, whatever the file holds, and actingd in a slot, whose root holds none, refuse a
+/// start and check-config alike with `install_process_slot_mismatch` and exit code 1, though the
+/// configuration named is a sound one: no ledger is opened.
+#[test]
+fn actingd_of_an_ab_installation_refuses_its_start_and_check_config() {
+    let base = TempDir::new().expect("tempdir");
+    let state_root = base.path().join("state");
+    fs::create_dir_all(&state_root).expect("the state root");
+    for (folder, held) in [
+        ("document", Some(r#"{"slot":"A","generation":7}"#)),
+        ("empty", Some("")),
+        ("slots/A", None),
+    ] {
+        let place = base.path().join(folder);
+        let (program, config_path) = place_actingd(&place, &state_root);
+        if let Some(held) = held {
+            fs::create_dir_all(place.join("install")).expect("the install folder");
+            fs::write(place.join("install").join("active.json"), held).expect("the selection file");
+        }
+
+        let started = Command::new(&program)
+            .arg("--config")
+            .arg(&config_path)
+            .output()
+            .expect("run actingd");
+        assert_eq!(started.status.code(), Some(1), "{folder}: {started:?}");
+        let terminal = terminal_outcome(&started.stderr);
+        assert_eq!(
+            terminal["code"], "install_process_slot_mismatch",
+            "{folder}: {terminal}"
+        );
+        let checked = Command::new(&program)
+            .args(["check-config", "--config"])
+            .arg(&config_path)
+            .output()
+            .expect("run actingd check-config");
+        assert_eq!(checked.status.code(), Some(1), "{folder}: {checked:?}");
+        let report: Value = serde_json::from_slice(&checked.stdout).expect("the report");
+        assert_eq!(
+            report["outcome"]["code"], "install_process_slot_mismatch",
+            "{folder}: {report}"
+        );
+        assert!(
+            fs::read_dir(&state_root)
+                .expect("the state root")
+                .next()
+                .is_none(),
+            "{folder}: nothing is written"
+        );
+    }
+}
+
+/// Since 0.12.200: check-config's `--install-root` names no root of the A/B layout: one that holds a
+/// selection file is `check_config_install_root_invalid` with its `path`, caused by
+/// `install_process_slot_mismatch`; the same root without the file is judged.
+#[test]
+fn check_config_refuses_an_install_root_that_holds_a_selection() {
+    let base = TempDir::new().expect("tempdir");
+    let root = base.path().join("root");
+    let (_, config_path) = place_actingd(&root, &base.path().join("state"));
+    let check = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_actingcommand-actingd"))
+            .args(["check-config", "--config"])
+            .arg(&config_path)
+            .arg("--install-root")
+            .arg(&root)
+            .output()
+            .expect("run actingd check-config");
+        let report: Value = serde_json::from_slice(&output.stdout).expect("the report");
+        (output.status.code(), report)
+    };
+    let (code, report) = check();
+    assert_eq!(code, Some(0), "{report}");
+
+    fs::create_dir_all(root.join("install")).expect("the install folder");
+    fs::write(root.join("install").join("active.json"), b"{no document")
+        .expect("the selection file");
+    let (code, report) = check();
+    assert_eq!(code, Some(1), "{report}");
+    let outcome = &report["outcome"];
+    assert_eq!(
+        outcome["code"], "check_config_install_root_invalid",
+        "{report}"
+    );
+    assert_eq!(outcome["values"]["path"], json!(root), "{report}");
+    assert_eq!(
+        outcome["causes"][0]["code"], "install_process_slot_mismatch",
+        "{report}"
+    );
+}
+
+/// Since 0.12.200: the two variables an A/B installation's launcher handed its root and its selection in
+/// are not read. actingd of a single-location root answers check-config, and refuses a start whose
+/// configuration is not there, with the same bytes and exit code with both set, with either and with
+/// neither.
+#[test]
+fn actingd_answers_the_same_with_and_without_the_installation_variables() {
+    let base = TempDir::new().expect("tempdir");
+    let (program, config_path) =
+        place_actingd(&base.path().join("root"), &base.path().join("state"));
+    let missing = base.path().join("missing.json");
+    let variables = [
+        ("ACTINGCOMMAND_INSTALL_ROOT", "no-such-root"),
+        ("ACTINGCOMMAND_INSTALL_SELECTION", "{no document"),
+    ];
+    let run = |command: Option<&str>, config: &Path, variables: &[(&str, &str)]| {
+        Command::new(&program)
+            .env_remove("ACTINGCOMMAND_INSTALL_ROOT")
+            .env_remove("ACTINGCOMMAND_INSTALL_SELECTION")
+            .envs(variables.iter().copied())
+            .args(command)
+            .arg("--config")
+            .arg(config)
+            .output()
+            .expect("run actingd")
+    };
+    let checked = run(Some("check-config"), &config_path, &[]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+    let refused = run(None, &missing, &[]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert_eq!(
+        terminal_outcome(&refused.stderr)["code"],
+        "config_unavailable"
+    );
+    for named in [&variables[..], &variables[..1], &variables[1..]] {
+        assert_eq!(
+            run(Some("check-config"), &config_path, named),
+            checked,
+            "{named:?}"
+        );
+        assert_eq!(run(None, &missing, named), refused, "{named:?}");
+    }
+}
+
 /// Workflow #361 C1/C2: what the first policy cycle or the approval driver used to refuse
 /// after catalog activation is refused by `check-config` and by a direct start alike, before
 /// the state root holds any record.

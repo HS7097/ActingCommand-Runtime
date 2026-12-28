@@ -31,9 +31,10 @@
 //   `not_recognised`, nothing written; the row declares it as the table's enum of the one word.
 // - db1_fix1_a_candidate_bind_reads_no_install_selection (fix round 1, item 4): the install
 //   root's adb comes from `--root`, else from the program's place, never from a selection: a
-//   program of another installation, whose root's selection cannot even be read, binds with
-//   `--root`; a program in an A/B slot of a root that has no `install\active.json` binds without
-//   it; each with the adb of the root it names.
+//   program of another installation, whose root's selection file is no document, binds with
+//   `--root`, with the adb of the root it names; since 0.12.200 a root that holds a selection file is
+//   refused, given or found from the program's place, and so is a program in an A/B slot, which bound
+//   without `--root` before.
 // - db1_fix1_the_first_start_claims_the_state_root_the_bind_made (the coordinator's addition):
 //   after the bind the state root holds exactly its private folder with the one binding file (the
 //   architecture guard keeps that file's name to its reader and writer); adopted, the root
@@ -45,8 +46,8 @@
 // `gate_398_db1`.
 
 use super::{ActingdError, Reported, check_config, config};
+use actingcommand_contract::DeviceBoundVia;
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{DeviceBoundVia, InstallConfigPurpose};
 use actingcommand_lab_ops::cli_line::Exit;
 use actingcommand_lab_ops::codes::ActingctlCode;
 use actingcommand_lab_ops::core_ops::{self, Caller, Place};
@@ -247,7 +248,7 @@ fn refusal(exit: &Exit) -> (Value, Value, Value) {
 /// The serial and the channel the start's assembly of `candidate` binds the handset `ALIAS` to:
 /// the private binding file as the Runtime reads it.
 fn assembled(candidate: &Path) -> (String, DeviceBoundVia) {
-    let file = config::load_for(candidate, InstallConfigPurpose::CandidateCheck)
+    let file = config::load(candidate)
         .unwrap_or_else(|code| panic!("the candidate loads: {}", code.as_str()));
     let assembly = file
         .assemble()
@@ -650,6 +651,23 @@ fn db1_t5_bound_via_ui_records_ui_without_it_cli_and_another_word_is_refused() {
     assert!(!other.state_root.exists(), "nothing is written");
 }
 
+/// `answer` is the installer's refusal of an A/B installation, `mark` its `path`.
+#[track_caller]
+fn assert_ab_refused<T: std::fmt::Debug>(answer: Result<T, Outcome>, mark: &Path) {
+    let refused = answer.expect_err("an A/B installation is refused");
+    assert_eq!(
+        refused.code().as_str(),
+        "install_command_refused",
+        "{refused}"
+    );
+    assert_eq!(
+        refused.value("install_refusal"),
+        Some(&json!("layout_ab_unsupported")),
+        "{refused}"
+    );
+    assert_eq!(refused.value("path"), Some(&json!(text(mark))), "{refused}");
+}
+
 #[test]
 fn db1_fix1_a_candidate_bind_reads_no_install_selection() {
     let request = Bind {
@@ -658,10 +676,10 @@ fn db1_fix1_a_candidate_bind_reads_no_install_selection() {
         via: DeviceBoundVia::Ui,
     };
 
-    // A program of another installation, whose root holds a selection that cannot even be read
-    // (as a process that inherited another installation's selection runs): with `--root` the
-    // bind lists the devices with the adb of the root given and binds; nothing reads that
-    // selection.
+    // A program of another installation, whose root holds a selection file that is no document: with
+    // `--root` the bind lists the devices with the adb of the root given and binds; nothing reads
+    // that file, and the program's own place, which is refused since 0.12.200 (an A/B installation),
+    // decides nothing.
     let at = installer_root();
     let other = at.temp.path().join("other");
     fs::create_dir_all(other.join("runtime")).expect("the other root's runtime folder");
@@ -674,7 +692,8 @@ fn db1_fix1_a_candidate_bind_reads_no_install_selection() {
     )
     .expect("the other root's selection");
     let program = other.join("tools").join("actinglab.exe");
-    assert_eq!(locate::root_of_place(&program), Some(other));
+    let selection = other.join("install").join("active.json");
+    assert_ab_refused(locate::root_of_place(&program), &selection);
     let answer = devices::bind_candidate_from(
         &at.candidate,
         Some(at.root.as_path()),
@@ -689,37 +708,30 @@ fn db1_fix1_a_candidate_bind_reads_no_install_selection() {
         ("TESTSERIAL0037".to_owned(), DeviceBoundVia::Ui)
     );
 
-    // A program in an A/B slot of a root that has no `install\active.json` yet (its slot's
-    // manifest and the root's slot locator laid, nothing selected): without `--root` the bind
-    // lists the devices with the adb of the slot's root, `<root>\tools`, and binds.
+    // Since 0.12.200 a root that holds a selection file is refused where the bind would list the
+    // devices with its adb, given as `--root` or found from the program's place, and so is a program
+    // in an A/B slot, whose root holds no such file: nothing is listed and nothing written.
     let at = installer_root();
-    let slotted = at.temp.path().join("slotted");
-    fs::create_dir_all(slotted.join("A").join("runtime")).expect("the slot's runtime folder");
-    fs::write(
-        slotted
-            .join("A")
-            .join("runtime")
-            .join("BUILD-MANIFEST.json"),
-        b"{}",
-    )
-    .expect("the slot's manifest");
-    fs::create_dir_all(slotted.join("install")).expect("the slotted root's installer folder");
-    fs::write(slotted.join("install").join("slot-A.lock"), b"").expect("the slot's locator");
-    assert!(!slotted.join("install").join("active.json").exists());
-    let program = slotted.join("A").join("runtime").join("actingctl.exe");
-    assert_eq!(locate::root_of_place(&program), Some(slotted.clone()));
-    devices::bind_candidate_from(
-        &at.candidate,
-        None,
-        Some(program.as_path()),
-        &request,
-        &listing_of(adb_of(&slotted), "TESTSERIAL0038"),
-    )
-    .unwrap_or_else(|refused| panic!("the bind from a slot of an unselected root: {refused}"));
-    assert_eq!(
-        assembled(&at.candidate),
-        ("TESTSERIAL0038".to_owned(), DeviceBoundVia::Ui)
-    );
+    let slot = at.temp.path().join("slotted").join("A");
+    fs::create_dir_all(slot.join("runtime")).expect("the slot's runtime folder");
+    fs::write(slot.join("runtime").join("BUILD-MANIFEST.json"), b"{}")
+        .expect("the slot's manifest");
+    let slotted = slot.join("runtime").join("actinglab.exe");
+    for (root, program, mark) in [
+        (Some(other.as_path()), None, selection.as_path()),
+        (None, Some(program.as_path()), selection.as_path()),
+        (None, Some(slotted.as_path()), slot.as_path()),
+    ] {
+        let refused = devices::bind_candidate_from(
+            &at.candidate,
+            root,
+            program,
+            &request,
+            &|_: &Path, _: u16| -> AdbRun { panic!("an adb was started") },
+        );
+        assert_ab_refused(refused, mark);
+    }
+    assert!(names(&at.state_root).is_empty(), "nothing is written");
 
     // Neither a root given nor a program in one: `install_root_unresolved`, nothing written.
     let at = installer_root();

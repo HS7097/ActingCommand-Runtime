@@ -24,8 +24,8 @@ use crate::codes::ActingdCode;
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
 use actingcommand_contract::{
-    DeviceSystem, EventActor, EventSource, FactScalar, IdentifierIssuer, InstallConfigPurpose,
-    InstanceChangeKind, InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
+    DeviceSystem, EventActor, EventSource, FactScalar, IdentifierIssuer, InstanceChangeKind,
+    InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
     instance_member_change,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
@@ -222,8 +222,7 @@ fn in_use_bound(ids: Vec<InstanceId>, entries: Vec<Value>, rows: Option<Vec<Valu
 fn in_use_written(root: TempDir, ids: Vec<InstanceId>, json: Value) -> InUse {
     let live = root.path().join(LIVE);
     write(&live, &json);
-    let read_file =
-        config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read_file = config::load(&live).expect("the file reads");
     let read = ReadConfig::of(&read_file);
     let assembly = crate::assemble_configuration(read_file)
         .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
@@ -531,8 +530,7 @@ fn b1_1a_actingd_the_readers_candidate_passes_the_hosts_checks_on_a_running_host
     let live = root.path().join(LIVE);
     let in_use_json = file(root.path(), vec![entry(A, a), discovered(D, d, 2)]);
     write(&live, &in_use_json);
-    let read_file =
-        config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read_file = config::load(&live).expect("the file reads");
     let read = ReadConfig::of(&read_file);
     let assembly = crate::assemble_configuration(read_file)
         .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
@@ -543,14 +541,12 @@ fn b1_1a_actingd_the_readers_candidate_passes_the_hosts_checks_on_a_running_host
     let elsewhere = TempDir::new().expect("tempdir");
     let fixture_only = elsewhere.path().join(LIVE);
     write(&fixture_only, &file(root.path(), vec![entry(A, a)]));
-    let registry = crate::assemble_configuration(
-        config::load_for(&fixture_only, InstallConfigPurpose::CandidateCheck)
-            .expect("the file of A reads"),
-    )
-    .unwrap_or_else(|error| panic!("the file of A assembles: {}", error.outcome()))
-    .provider
-    .into_registry()
-    .expect("the registry of A");
+    let registry =
+        crate::assemble_configuration(config::load(&fixture_only).expect("the file of A reads"))
+            .unwrap_or_else(|error| panic!("the file of A assembles: {}", error.outcome()))
+            .provider
+            .into_registry()
+            .expect("the registry of A");
     let host = RuntimeHost::start(
         RuntimeHostConfig::new(&state_root, b"0123456789abcdef")
             .with_frame_cleaner_held_for_test()
