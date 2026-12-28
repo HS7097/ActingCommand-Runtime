@@ -451,12 +451,14 @@ const RENUMBERED_ALIAS: &str =
 /// What the removal of `ALIAS` (`id`), and its other emulator, while the host of [`host_of_two`] runs
 /// need of the daemon: a reader of its configuration that answers an apply with the file of its hash,
 /// without that application ([`WITHOUT_ALIAS`]) or with it on another emulator
-/// ([`RENUMBERED_ALIAS`]), and the backend table that takes it out or notes its new registration among
-/// the steps of `displays`.
+/// ([`RENUMBERED_ALIAS`]), and the backend table that takes it out, or gives the fake provider its new
+/// registration and notes that among the steps of `displays`.
 struct ChangedAlias {
     state_root: PathBuf,
     id: InstanceId,
     displays: FakeDisplays,
+    /// How the fake provider resolves `ALIAS`, as its registration in use says.
+    resolved: Arc<Mutex<ResolvedExecutionInstance>>,
 }
 
 impl InstanceReassembler for ChangedAlias {
@@ -540,7 +542,10 @@ impl InstanceRegistry for ChangedAlias {
         ))
     }
 
-    fn replace_registered(&self, _staged: StagedInstance) -> RuntimeHostResult<()> {
+    // The provider answers for the new registration from here on, as the daemon's one table does for the
+    // host and the kernel alike: the host compares the two at every use of the application.
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        *self.resolved.lock().expect("the fake's resolution") = staged.resolved().clone();
         self.displays.step(Step::Replaced);
         Ok(())
     }
@@ -563,10 +568,14 @@ fn host_of_two(
         (alias.to_owned(), instance_id(), state)
     });
     let (a, b) = (entries[0].1, entries[1].1);
+    // As the fake resolves an instance no test says more of: `ALIAS`'s changes with its registration.
+    let plain = |id: InstanceId| ResolvedExecutionInstance::new(id, "127.0.0.1:16384");
+    let resolved = Arc::new(Mutex::new(plain(a)));
     let daemon = Arc::new(ChangedAlias {
         state_root: root.path().to_path_buf(),
         id: a,
         displays: displays.clone(),
+        resolved: Arc::clone(&resolved),
     });
     let reporter: Arc<dyn RuntimeDaemonReporter> = Arc::clone(log) as _;
     let settings = config(root)
@@ -589,7 +598,11 @@ fn host_of_two(
         settings
     };
     let table: Arc<dyn InstanceRegistry> = daemon;
-    let provider: Arc<dyn ExecutionBackendProvider> = Arc::new(FakeProvider::from_entries(entries));
+    let provider: Arc<dyn ExecutionBackendProvider> = Arc::new(
+        FakeProvider::from_entries(entries)
+            .with_resolved_override(resolved)
+            .with_resolved_for(OTHER, plain(b)),
+    );
     let host = RuntimeHost::start_with_provider(settings, move |startup| {
         startup.offer_instance_registry(table);
         Ok(provider)

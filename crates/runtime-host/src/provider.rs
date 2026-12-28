@@ -62,6 +62,20 @@ const PENDING_ADB_PORT: u16 = 0;
 /// `actingcommand_device::read_instance_state` in production, a fake in the registry's tests.
 type InstanceStateReader = Arc<dyn Fn(&Path, u16) -> DeviceResult<InstanceState> + Send + Sync>;
 
+/// The start or the stop of a discovery-bound instance's emulator, by the given `MuMuManager.exe` and
+/// MuMu index, with the given readiness wait: `actingcommand_device::control_instance` in production, a
+/// fake in the registry's tests.
+type EmulatorController = Arc<
+    dyn Fn(
+            &Path,
+            u16,
+            EmulatorInstanceAction,
+            Duration,
+        ) -> EmulatorControlResult<EmulatorControlOutcome>
+        + Send
+        + Sync,
+>;
+
 /// #402 HS-3 (design HS-M §4.1): the bounded `control -v <index> app info -pkg <package>` read a
 /// paired Nemu open makes when the configuration names no `nemu_app_index`, through the given
 /// `MuMuManager.exe` and MuMu index: `actingcommand_device::read_application_state` in
@@ -1730,6 +1744,8 @@ pub struct ExecutionBackendRegistry {
     discovery: Option<DiscoverySpec>,
     /// The bounded `info -v <index>` read: `read_instance_state` and the CAP-IDX port check.
     instance_state_reader: InstanceStateReader,
+    /// The start and the stop of an emulator (`control_instance`).
+    emulator_controller: EmulatorController,
     /// #402 HS-3: the bounded `app info -pkg` read of a paired open without a configured index.
     application_state_reader: ApplicationStateReader,
     /// #503 NEMU-VER: the bounded `version` read of a paired open of a binding that read none.
@@ -1744,6 +1760,11 @@ pub struct ExecutionBackendRegistry {
 /// The production `info -v <index>` read.
 fn mumu_instance_state_reader() -> InstanceStateReader {
     Arc::new(actingcommand_device::read_instance_state)
+}
+
+/// The production start and stop of an emulator.
+fn mumu_emulator_controller() -> EmulatorController {
+    Arc::new(actingcommand_device::control_instance)
 }
 
 /// #402 HS-3: the production `control -v <index> app info -pkg <package>` read.
@@ -1771,6 +1792,7 @@ impl ExecutionBackendRegistry {
             vision_provider: None,
             discovery: None,
             instance_state_reader: mumu_instance_state_reader(),
+            emulator_controller: mumu_emulator_controller(),
             application_state_reader: mumu_application_state_reader(),
             manager_version_reader: nemu_manager_version_reader(),
             clock: Arc::new(SystemRuntimeClock::new()),
@@ -1804,6 +1826,7 @@ impl ExecutionBackendRegistry {
             vision_provider: vision.map(|spec| spec.provider),
             discovery,
             instance_state_reader: mumu_instance_state_reader(),
+            emulator_controller: mumu_emulator_controller(),
             application_state_reader: mumu_application_state_reader(),
             manager_version_reader: nemu_manager_version_reader(),
             clock: Arc::new(SystemRuntimeClock::new()),
@@ -1929,6 +1952,25 @@ impl ExecutionBackendRegistry {
         reader: impl Fn(&Path, u16) -> DeviceResult<InstanceState> + Send + Sync + 'static,
     ) -> Self {
         self.instance_state_reader = Arc::new(reader);
+        self
+    }
+
+    /// Tests of an emulator renumbered: replaces the vendor tool's start and stop with a fake, which
+    /// runs nothing.
+    #[cfg(test)]
+    pub(crate) fn with_emulator_controller(
+        mut self,
+        controller: impl Fn(
+            &Path,
+            u16,
+            EmulatorInstanceAction,
+            Duration,
+        ) -> EmulatorControlResult<EmulatorControlOutcome>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.emulator_controller = Arc::new(controller);
         self
     }
 
@@ -2834,7 +2876,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 HostLocation::EmulatorControlBinding.location(),
             ));
         };
-        actingcommand_device::control_instance(
+        (self.emulator_controller)(
             discovered.mumu_manager_path(),
             discovered.instance_index(),
             action,

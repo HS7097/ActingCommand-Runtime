@@ -1386,8 +1386,9 @@ groups:
   queue but the Runtime's own routine entries its pause holds back (a ladder, a startup package).
   A waiting startup package keeps its place and, once the pause ends, is the one the entry names then;
   it is cancelled when the change leaves it none. A waiting ladder keeps its place unless
-  `application_id` changes: its return-home rung was bound to a package of the failed run's
-  application when it was admitted, so a changed application cancels every recovery of the instance
+  `application_id` or (since 0.12.200) the emulator changes: its return-home rung was bound to a package
+  of the failed run's application when it was admitted, and the failure that raised it was the emulator's
+  of before, so either change cancels every recovery of the instance
   still to come, as a restart keeps none: a queued ladder (`recovery_ladder_suppressed`
   `admission_denied`), one held for a cool-down's end, an unavailable instance's probe or an entry
   block, which ends (each `cooldown` once more), and a resource fence left without its ladder waits for
@@ -1483,8 +1484,10 @@ way: the stream the Runtime keeps of the emulator before for the live views is t
 closed, `runtime.instance_bound` recorded with the configuration facts, and the whole registration replaced,
 the backends in effect over it, an instruction's too. A refusal that comes after that stream was taken down
 (the close's own) changes nothing else; the stream opens again. Nothing read of the emulator before is
-kept: its self-check, connection, foreground and task facts, its counts and measurements; the pause, the
-queue, the tasks' failures and every reading of the account are the instance's and stay. Whether the new
+kept: its self-check, connection, foreground and task facts, its counts and measurements, and every
+recovery its failures raised that is still to come, which would restart the new emulator for the one
+before; the pause, a waiting startup package, the tasks' failures and every reading of the account are the
+instance's and stay. Whether the new
 one opens is known at the next preparation, no failure starting a ladder before. **A fence** refuses it as
 it refuses a changed backend: one left by a close that was not confirmed on the emulator before ends only
 by a self-check that passes there or with the process, so once that emulator is gone the way out is a

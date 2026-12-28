@@ -19,11 +19,11 @@ use super::super::gate_hs3::accepted_version;
 use super::super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, InstanceResourcePackage, InstanceResourcePackageKind,
-    InstanceStuckRecovery, RecoveryLadderSuppression, RuntimeLifecyclePhase, SchedulingPauseMode,
-    SchedulingPauseReason, SchedulingResumeSelfCheck,
+    APPLICATION_ID_MEMBER, EmulatorInstanceAction, InstanceResourcePackage,
+    InstanceResourcePackageKind, InstanceStuckRecovery, RecoveryLadderSuppression,
+    RuntimeLifecyclePhase, SchedulingPauseMode, SchedulingPauseReason, SchedulingResumeSelfCheck,
 };
-use actingcommand_device::{MumuApplicationState, mumu_instance_port};
+use actingcommand_device::{EmulatorControlFailure, MumuApplicationState, mumu_instance_port};
 use actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI;
 use actingcommand_runtime_config::recovery_ladder::RULE_DIRECT_RUNS;
 use actingcommand_runtime_config::{
@@ -354,11 +354,13 @@ impl InstanceReassembler for Editor {
 }
 
 /// What a paired Nemu open of the real registry was asked: the packages its `app info` reads named,
-/// and the application each open was handed, as its debug text.
+/// and the application each open was handed, as its debug text; and each start and stop the vendor's
+/// tool was asked for: the tool, the emulator's number and which of the two.
 #[derive(Default)]
 struct Asked {
     reads: Mutex<Vec<String>>,
     opens: Mutex<Vec<String>>,
+    controls: Mutex<Vec<(PathBuf, u16, EmulatorInstanceAction)>>,
 }
 
 /// The backend table: a changed application goes to the fake device and to a real registry that
@@ -413,9 +415,21 @@ impl Applications {
     ) -> Self {
         let asked = Arc::new(Asked::default());
         let (reads, opens) = (Arc::clone(&asked), Arc::clone(&asked));
+        let controls = Arc::clone(&asked);
         let registry = ExecutionBackendRegistry::new([registration])
             .expect("the registry of A")
             .with_manager_version_reader(accepted_version)
+            .with_emulator_controller(move |manager, index, action, _| {
+                controls.controls.lock().expect("the controls").push((
+                    manager.to_path_buf(),
+                    index,
+                    action,
+                ));
+                Err(EmulatorControlFailure::without_output(
+                    DeviceError::fatal("fixture vendor tool: nothing runs in a test"),
+                    0,
+                ))
+            })
             .with_application_state_reader(move |_, _, package| {
                 reads
                     .reads

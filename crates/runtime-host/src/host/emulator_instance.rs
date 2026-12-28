@@ -2866,7 +2866,10 @@ impl HostShared {
     /// `device.connected`, foreground and task facts are invalidated with `device_closed`. Since 0.12.200
     /// so are those of an instance whose changed entry names another emulator (`instance_edit.rs`), what
     /// they said being of the one before.
-    pub(super) fn invalidate_stopped_facts(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+    pub(super) fn invalidate_stopped_facts(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
         for key in [
             DEVICE_CONNECTED_FACT_KEY,
             actingcommand_contract::APPLICATION_FOREGROUND_FACT_KEY,

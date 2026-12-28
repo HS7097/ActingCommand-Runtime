@@ -7,10 +7,10 @@
 // number, completed from the discovery the test's table answers, as the daemon's reader does
 // (`gate_513_b1_1b` of actingd). The real registry of the table holds A alone, and the fake device
 // resolves A as that registry's new registration says; B has no endpoint, so no start prepares it. The
-// fake answers no read of an emulator's status. A's stuck recovery is off (`backend_rows`): a failed
-// preparation starts no ladder. Nothing reaches a device or runs a vendor's tool.
+// fake answers no read of an emulator's status. A's stuck recovery is off (`backend_rows`) but in (10): a
+// failed preparation starts no ladder. Nothing reaches a device or runs a vendor's tool.
 
-use super::backends::{available, instruct_touch};
+use super::backends::{available, instruct_touch, recovering_rows};
 use super::*;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::{InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView};
@@ -714,10 +714,12 @@ fn renumber_h7_a_backend_an_instruction_set_stays_in_effect_on_the_new_number() 
     bench.host.close().expect("close the host");
 }
 
-// (8) Two captures of A failed on the emulator before, and its self-check passed there: after the change
-// A is unavailable and neither failure counts, since both were said of that emulator; A's resume opens
-// the new one for the first time and passes, and A is available. Goes red when what was seen of the
-// emulator before still speaks for A.
+// (8) Two captures of A failed on the emulator before; the second was the first frame of the capture it
+// opened anew, so A's self-check there fails with it and A is unavailable, until a capture that opens
+// again passes. With A available and the two failures counted, the emulator changes: A is unavailable and
+// neither failure counts, since all of it was said of that emulator; A's resume opens the new one for the
+// first time and passes, and A is available. Goes red when what was seen of the emulator before still
+// speaks for A.
 #[test]
 fn renumber_h8_nothing_seen_of_the_emulator_before_speaks_for_the_new_one() {
     let root = TempDir::new().expect("tempdir");
@@ -729,9 +731,11 @@ fn renumber_h8_nothing_seen_of_the_emulator_before_speaks_for_the_new_one() {
         observation_fails(host, &states[0]);
     }
     assert_eq!(counted(host), (2, 0), "the failures on the emulator before");
+    assert_eq!(available(&summary(host), A), Some(false));
+    observed_while_paused(host, &states[0], 5745);
+    assert_eq!(counted(host), (2, 0), "they count on after one that passed");
     assert_eq!(available(&summary(host), A), Some(true));
 
-    pause_released(host, A, 5745);
     answer_on(&bench, &root, ids, AFTER);
     let (receipt, outcome, _) = apply(host, CHANGED, None);
     assert!(outcome.is_none(), "{outcome:?}");
@@ -814,7 +818,94 @@ fn renumber_h9_another_name_is_taken_and_said_to_who_asks_alone() {
     }
 }
 
-// (10) The real registry: the new registration of A is built and resolved while the one before stays in
+// (10) A's stuck recovery is on and three captures of A failed on the emulator before: the ladder they
+// raise waits in A's queue (for performance release, then behind A's pause) while A's emulator is changed.
+// The change completes and cancels it, recorded once as `recovery_ladder_suppressed` `admission_denied`;
+// released and resumed, A climbs no ladder. Goes red when the ladder keeps its place: resumed, it would
+// climb on the new emulator, up to its restart, for what failed on the one before.
+#[test]
+fn renumber_h10_a_ladder_raised_on_the_emulator_before_never_climbs_on_the_new_one() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| {
+        settings.with_config_manifest(manifest_with(ids, recovering_rows(BACKENDS)))
+    });
+    let host = &bench.host;
+    host.suspend_member_performance_for_test(A, true, true)
+        .expect("A's ladders wait for performance release");
+    for _ in 0..3 {
+        observation_fails(host, &states[0]);
+    }
+    let waiting = (None, vec![ClaimKind::Ladder]);
+    wait_until("the ladder of A's failures in A's queue", || {
+        claims_of_a(host) == waiting
+    });
+    pause_released(host, A, 5755);
+    assert_eq!(claims_of_a(host), waiting);
+    assert!(suppressions(host).is_empty());
+    let inputs = states[0].input_count.load(Ordering::Acquire);
+
+    let edit = Edit {
+        rows: |_| recovering_rows(BACKENDS),
+        ..renumbered(NUMBER)
+    };
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[AFTER]));
+    answer_as(&bench, &root, ids, &edit, (ids[0], AFTER));
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &edit, false);
+    assert_eq!(registry_number(&bench), Some(AFTER.index));
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    assert_eq!(
+        suppressions(host),
+        [(RecoveryLadderSuppression::AdmissionDenied, 0)]
+    );
+    host.suspend_member_performance_for_test(A, false, false)
+        .expect("A is released");
+    assert_no_ladder_after_the_pause(host, &states[0], inputs, 5756);
+    bench.host.close().expect("close the host");
+}
+
+// (11) A start and a stop of A's emulator, asked of the backend table's real registry as the host asks
+// it, name the number the entry has to the vendor's tool: the one before until the change, and the new
+// one alone after it, the emulator running or stopped while the file changed. Goes red when a start or a
+// stop reaches the emulator that has A's old number now.
+#[test]
+fn renumber_h11_a_start_and_a_stop_after_the_change_name_the_new_number_to_the_vendors_tool() {
+    let controls = [EmulatorInstanceAction::Start, EmulatorInstanceAction::Stop];
+    for [before, after] in [[BEFORE, AFTER], [BEFORE.stopped(), AFTER.stopped()]] {
+        let root = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = devices();
+        let bench = start_on_emulator(&root, ids, &states, before, |settings| settings);
+        let host = &bench.host;
+        let named = || {
+            for action in controls {
+                assert!(
+                    bench.table.registry.control_instance(A, action).is_err(),
+                    "the test's tool runs nothing"
+                );
+            }
+            std::mem::take(&mut *bench.table.asked.controls.lock().expect("the controls"))
+        };
+        let of = |emulator: Emulator| {
+            controls.map(|action| (PathBuf::from(MANAGER), emulator.index, action))
+        };
+        assert_eq!(named(), of(before), "{before:?}");
+
+        pause_released(host, A, 5760);
+        answer_on(&bench, &root, ids, after);
+        let (receipt, outcome, _) = apply(host, CHANGED, None);
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+        assert_eq!(named(), of(after), "{after:?}");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+// (12) The real registry: the new registration of A is built and resolved while the one before stays in
 // use, and is refused for an instance the table does not hold under that alias and id. Once it takes its
 // place, every read by a number goes to the new one: the emulator's status, the capture's index and port,
 // and the state of A's application that a paired open reads, which is read again and not kept; the

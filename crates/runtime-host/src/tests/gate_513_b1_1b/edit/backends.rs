@@ -442,7 +442,7 @@ fn hot4_b7_backends_beside_a_member_only_a_restart_takes_take_the_restart() {
 }
 
 /// [`backend_rows`] with A's stuck recovery on.
-fn recovering_rows(backends: [&str; 2]) -> Rows {
+pub(super) fn recovering_rows(backends: [&str; 2]) -> Rows {
     backend_rows(backends)
         .into_iter()
         .map(|(member, value)| match member {

@@ -35,8 +35,9 @@
 //!   cancelled). A waiting ladder keeps its place only while the application stays (fix round 2):
 //!   its return-home rung is bound when it is admitted, to the failed run's own recovery package or
 //!   to the one of that run's game, so a changed application cancels every ladder of the instance
-//!   still to come, queued or held for later (`HostShared::drop_ladders_of_replaced_application`).
-//!   With the application as it was, that package is still the application's, a ladder with no
+//!   still to come, queued or held for later (`HostShared::drop_ladders_of_changed_entry`); so does,
+//!   since 0.12.200, another emulator ("The emulator" below).
+//!   With both as they were, that package is still the application's, a ladder with no
 //!   failed run takes its own from the startup package named when it climbs, the rungs that restart
 //!   the application or the emulator read the startup package named then, and no rung reads the
 //!   recognition package. Otherwise `instance_not_quiet`, nothing waited for and nothing changed. A
@@ -112,10 +113,12 @@
 //!   in effect are taken again, since the registration is built of the file's; what an instruction set
 //!   would be lost otherwise. Of the emulator before nothing is kept: the self-check, the connection, the
 //!   foreground and the task facts are dropped, the emulator watch's counts, the observe marks, the touch
-//!   history and the performance measurement forgotten, the process images handed over again, and no
-//!   ladder starts before the new one opened once. What is of the instance and not of its device stays, as
-//!   a restart keeps it: its pause, the idle planner, its queue with a ladder or a startup package its
-//!   pause holds back, its task failures. The answer names both emulators when it is asked to
+//!   history and the performance measurement forgotten, the process images handed over again. No
+//!   ladder starts before the new one opened once, and every ladder still to come, which a failure on the
+//!   emulator before raised, is dropped as a changed application's is: a restart keeps none, and it would
+//!   restart the new emulator for the one before. What is of the instance and not of its device stays: its
+//!   pause, the idle planner and its task failures, which a restart keeps too, and a startup package its
+//!   pause holds back in the queue. The answer names both emulators when it is asked to
 //!   (`with_device`, `runtime-client` 46).
 //! - **The records**, those a start of the file writes: for a changed application or emulator the
 //!   instance's `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
@@ -125,8 +128,8 @@
 //!   the registration, the instance table's record, the startup claims still queued cancelled when the entry names no startup
 //!   package any more (what `host.idle_state` keeps of them with them, as a start keeps none), the
 //!   first-start rule's wait for it when the entry no longer declares `start_paused`, its
-//!   recognition binding, for a changed application the instance's ladders cancelled and then the
-//!   application itself; then the daemon's reader takes the file as the
+//!   recognition binding, for a changed application or emulator the instance's ladders cancelled and
+//!   then the application itself; then the daemon's reader takes the file as the
 //!   configuration in use. From the first record on a failure is the Runtime's own
 //!   (fatal): it stops, and its next start reads the same file, which was in place before the apply
 //!   was asked, and reaches the state the apply would have left.
@@ -906,13 +909,15 @@ impl HostShared {
             }
             RecognitionEdit::Unbound => self.remove_fact_refresh_binding(&alias)?,
         }
-        let Some(application_id) = application_id else {
-            return Ok(());
-        };
         // Fix round 2: a ladder that waited behind the pause may be bound to a return-home package
-        // of the application before.
-        self.drop_ladders_of_replaced_application(instance_id)?;
-        registry.set_application(&alias, instance_id, &application_id)
+        // of the application before; since 0.12.200: or was raised by a failure on the emulator before.
+        if changes_device || application_id.is_some() {
+            self.drop_ladders_of_changed_entry(instance_id)?;
+        }
+        match application_id {
+            Some(application_id) => registry.set_application(&alias, instance_id, &application_id),
+            None => Ok(()),
+        }
     }
 
     /// Module documentation ("The emulator"): what the Runtime measured or counted of the emulator

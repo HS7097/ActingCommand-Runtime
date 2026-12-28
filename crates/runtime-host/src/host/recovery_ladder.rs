@@ -1812,8 +1812,10 @@ impl HostShared {
     /// with its `recovery_ladder_suppressed` `admission_denied`, which no block is left to hold
     /// again. A resource fence whose ladder went so waits for a person, as after a ladder that ends
     /// with its instance still fenced (`resource_fence_awaits_person`), its rechecks with it. The
-    /// caller holds the instance's admission guard, so no claim is granted meanwhile.
-    pub(super) fn drop_ladders_of_replaced_application(
+    /// caller holds the instance's admission guard, so no claim is granted meanwhile. Since 0.12.200 the
+    /// same where a changed file put the instance on another emulator: what raised a recovery still to
+    /// come failed on the one before, and climbing it would restart the new one for nothing.
+    pub(super) fn drop_ladders_of_changed_entry(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<()> {
