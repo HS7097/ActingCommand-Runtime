@@ -199,7 +199,11 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
 ///   [0, 1] meets [0, 0] and takes its cold path (revision 0).
-/// - `install-selection` is unchanged (model-378 §10).
+/// - `install-selection` was [1, 1] (unchanged by model-378 §10). Workflow #513 (0.12.200) lowers it
+///   to [0, 0], the range of a component that reads no installation selection: no program of the
+///   Runtime reads or writes one, and each refuses a root that holds one. No reader of the
+///   declaration checks the Runtime's range, and the Runtime's manifests name no
+///   `installation_selection_schema`, as they never did.
 /// - `ledger` [3, 3]: SQLite format 2, `actingcommand.event.v3`; format 1 is refused. Workflow
 ///   #411 BT-LR (register §1.153) raises `max` to 4 once for the 0.12.x B train (Alice
 ///   2026-10-20): additive members and two task record types; a revision-3 ledger is still read,
@@ -582,7 +586,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("actingd-config", [5, 77]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
-    ("install-selection", [1, 1]),
+    ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
     ("runtime-client", [18, 45]),
