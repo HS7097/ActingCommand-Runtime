@@ -404,11 +404,12 @@
         "install_root": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The supplied installation root could not be confirmed as the installation used by this process.",
-      "common_causes": "The resolved roots differ, or the overview could not canonicalize the supplied root to compare it.",
-      "handling": "Inspect the path and any linked canonicalization error. Verify the process's selected installation before using that root."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program runs under a selection any more, so none compares a given --root with one. Was: the given --root (path) could not be confirmed as the root of the installation this process ran under (install_root).",
+      "common_causes": "The two roots differed, or the overview could not resolve the given root to compare it.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_process_state_root_mismatch": {
       "category": "error",
@@ -422,11 +423,12 @@
         "config_path": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The state root requested for a Runtime start does not match the installation's configured state root.",
-      "common_causes": "The requested root and the installation's effective root do not identify the same location.",
-      "handling": "Check the selected configuration and resolved roots before starting the Runtime. Do not substitute another installation's state."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the manual start takes its state root from the configuration alone. Was: the state root requested for a start (path) was not the one of the configuration the start used (state_root).",
+      "common_causes": "The two state roots did not name the same directory.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A start watches the state_root of the root's configuration: change it there."
     },
     "install_root_unresolved": {
       "category": "error",
@@ -1321,11 +1323,12 @@
         "other_root": "required"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selected installation does not match the watchdog root being checked.",
-      "common_causes": "The selected installation and the watchdog's resolved root are different.",
-      "handling": "Align the launcher, configuration and installation selection before another start."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program inherits an installation any more, so the watchdog has none to compare its root with. Was: the root the watchdog was to act on (path) was not the root of the installation its own process ran under (other_root).",
+      "common_causes": "The watchdog of one installation was asked to act on another root.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "watchdog_root_unavailable": {
       "category": "error",
@@ -2453,11 +2456,12 @@
         "owner_epoch": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The manual start returned an answering Runtime owner.",
-      "common_causes": "The start operation reached a responding Runtime owner.",
-      "handling": "Use the current owner's status and its startup log. Do not issue another start for confirmation."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: its manual start of the Runtime, up on such a root, is gone. Was: that start returned an answering Runtime owner.",
+      "common_causes": "The start reached an answering owner (pid, owner_epoch), its output appended to log.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. up answers install_command_done (install_start), and restart start_runtime_restarted."
     },
     "start_runtime_restarted": {
       "category": "success",
