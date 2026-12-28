@@ -8970,7 +8970,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, whose refusal is then the caused_by link. Session admission, a monitor probe or a readiness check could not proceed.",
@@ -20788,7 +20788,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The provider denied emulator control because it held no discovered emulator binding for the instance. It did not call the manager for that step.",
@@ -34268,7 +34268,7 @@
     "adb_endpoint_unresolved": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "Checking the reported ADB port during rebinding of a discovered emulator's endpoint and, since 0.12.200, that the start resolved the emulator an instance's entry names."

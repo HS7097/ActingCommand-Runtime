@@ -1033,6 +1033,51 @@ fn start_before(operation: &Operation<'_>, n: usize) -> Option<Value> {
         .and_then(|step| step.evidence.clone())
 }
 
+/// Since 0.12.200: the log of the start the operation closed before its step `n`, as the newest close
+/// step before `n` that is not an automatic rollback's recorded it (`log`); `None` when that close
+/// found no Runtime or no log of it.
+fn closed_start_log(journal: &journal::Journal, n: usize) -> Option<std::path::PathBuf> {
+    journal.steps[..n - 1]
+        .iter()
+        .rev()
+        .find(|step| step.kind == StepKind::Close && !of_rollback(&step.intent))
+        .and_then(|step| step.evidence.as_ref()?.get("log")?.as_str())
+        .map(std::path::PathBuf::from)
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"): what
+/// the answer of the operation `journal` says of the instances its last start that was checked left
+/// without an emulator, whether that failed a check or not: the caveat `emulators_unresolved`
+/// (`count`, `names` their aliases) in `notes`, and the aliases among the answer's `members`; nothing
+/// when there are none. Read from the step's evidence, so that a resumed operation says it too.
+fn say_unresolved(
+    journal: &journal::Journal,
+    members: &mut Map<String, Value>,
+    notes: &mut Vec<Outcome>,
+) {
+    let unresolved = journal
+        .steps
+        .iter()
+        .rev()
+        .filter(|step| step.kind == StepKind::PostCheck)
+        .filter_map(|step| step.evidence.as_ref())
+        .find(|evidence| evidence.get("checks").is_some())
+        .map(postcheck::emulators_unresolved)
+        .unwrap_or_default();
+    if unresolved.is_empty() {
+        return;
+    }
+    members.insert(
+        postcheck::EMULATORS_UNRESOLVED.to_owned(),
+        json!(unresolved),
+    );
+    notes.push(
+        super::caveat(journal.kind.location(), InstallCaveat::EmulatorsUnresolved)
+            .count(unresolved.len())
+            .names(unresolved),
+    );
+}
+
 fn post_check(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1087,6 +1132,15 @@ fn post_check(
     } else {
         "config_sha256"
     };
+    // Since 0.12.200 (the coordinator's ruling of 12-28): an instance the start left without an
+    // emulator is the operation's own fault only of the start of a file it put in place, and only
+    // when the start it closed had not left it so already.
+    let closed_log = closed_start_log(&journal, n);
+    let emulators = if config_with_hold(&journal) && !rollback {
+        postcheck::EmulatorsBefore::ClosedStart(closed_log.as_deref())
+    } else {
+        postcheck::EmulatorsBefore::NotJudged
+    };
     operation.start(n)?;
     let rows = postcheck::evaluate(
         operation.host(),
@@ -1104,6 +1158,7 @@ fn post_check(
             begun_config_sha256: journal.inputs.get(begun_input).and_then(Value::as_str),
             state: &state,
             added_keys: &added,
+            emulators,
         },
     );
     let failed = postcheck::failed(&rows);
@@ -2191,6 +2246,7 @@ pub(crate) fn end(
     };
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
+    say_unresolved(operation.journal(), &mut members, &mut notes);
     // The operation's id on the family's own refusal; a fatal cause that tops it (the
     // fatal-link rule) keeps its own values.
     let refusal = if refusal.is(crate::codes::ActingctlCode::InstallCommandRefused) {
@@ -2553,6 +2609,7 @@ pub(crate) fn finish(
         );
     }
     super::instance_change::say_backends(&journal, releases.last(), &mut members);
+    say_unresolved(&journal, &mut members, &mut notes);
     let outcome = plan::with_notes(outcome, &notes);
     operation.finish(&outcome)?;
     Ok(Answer {

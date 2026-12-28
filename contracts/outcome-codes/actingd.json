@@ -1009,7 +1009,7 @@
         "instance_index": "optional",
         "instance_name": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "Provider startup found no discovered emulator instance for an instance's binding key: alias names the configured instance and instance_index or instance_name its declared key. Since 0.12.200 the start goes on when the discovery listed any emulator: that instance alone is registered without an emulator and stays unavailable until a start that finds it. A discovery that listed none fails the start.",
@@ -1028,7 +1028,7 @@
         "instance_name": "optional",
         "instances": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "Provider startup found more than one discovered emulator instance with the declared instance_name: alias names the configured instance, instance_name the key and instances the candidates. Since 0.12.200 the start goes on: that instance alone is registered without an emulator and stays unavailable until a start that finds one.",
@@ -1044,7 +1044,7 @@
       "values": {
         "alias": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "A declared endpoint value of a discovery-bound instance disagrees with what provider startup's discovery reported: alias names the configured instance, and the caused_by link is adb_path_conflict, host_conflict, port_conflict or port_unverifiable with the declared and discovered values. Since 0.12.200 the start goes on: that instance alone is registered without an emulator and stays unavailable until a start that finds them agreeing.",

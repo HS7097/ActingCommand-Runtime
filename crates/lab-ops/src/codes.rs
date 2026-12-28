@@ -961,6 +961,11 @@ actingcommand_contract::outcome_vocabulary! {
         // rescue module's `place --check` found rows of its checks `not_evaluated` (`game`,
         // `count`, `names` the rows), which prove nothing. A note of its top.
         CheckNotEvaluated => "check_not_evaluated",
+        // Since 0.12.200 (contracts/install-cli.md, "An instance the start left without an
+        // emulator"): the start of an operation came ready and left instances without an emulator,
+        // the discovery having refused their entries alone (`count`, `names` their aliases). A note
+        // of the operation's outcome, whether it is done or refused.
+        EmulatorsUnresolved => "emulators_unresolved",
     }
 }
 

@@ -15,7 +15,10 @@
 //! the seeding of a start whose S0 Runtime was in its root's first epoch (it wrote no seeding
 //! marker, so this start seeds by design), as the close recorded it in its step's evidence from
 //! that Runtime's `config.start` fact, and `bindings` judges the configuration the restarted
-//! Runtime was given, the root's file as the checks read it.
+//! Runtime was given, the root's file as the checks read it. Since 0.12.200 a start goes on without
+//! the emulator of an entry its discovery refuses for itself alone (`contracts/provider-startup.md`,
+//! "An entry the discovery does not resolve"), and such an instance is registered all the same, so
+//! `bindings` passes it; the row `emulators` ([`emulators_row`]) names it, from the start's log.
 //!
 //! | id | judged | fail-class |
 //! |---|---|---|
@@ -23,6 +26,7 @@
 //! | `open` | the open's phases within the deadline, no `ledger_open_slow` | no |
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
+//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already; of every other start nothing, the row only names them | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
 //! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`; since 0.12.197, without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
@@ -38,7 +42,7 @@ use super::host::Host;
 use super::journal::S0;
 use super::runtime::{ConfigSeen, RuntimeSeen};
 use super::state::InstallState;
-use actingcommand_contract::outcome::{Category, Outcome, OutcomeEnvelope};
+use actingcommand_contract::outcome::{Category, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     INSTANCE_ADDED_PAUSE_REASON, SchedulingPauseReason, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
@@ -89,6 +93,16 @@ const RUN_OUTS_GONE: &str = "run_outs_gone";
 /// expires_at_unix_ms}]`, each the takeover's; absent when none.
 const TAKEOVERS_HANDED_OVER: &str = "takeovers_handed_over";
 
+/// Since 0.12.200: the row that names the instances the start left without an emulator
+/// ([`emulators_row`]).
+const EMULATORS: &str = "emulators";
+/// Since 0.12.200: the member of the row [`EMULATORS`] that lists them, `[{alias, outcome}]`,
+/// `outcome` the refusal of the entry as the start's log gives it.
+const UNRESOLVED: &str = "unresolved";
+/// Since 0.12.200: the member at the top of the answer of every operation whose start left instances
+/// without an emulator: their aliases ([`emulators_unresolved`]); absent when none.
+pub(crate) const EMULATORS_UNRESOLVED: &str = "emulators_unresolved";
+
 /// A takeover's hold as the row `pauses` names it: the instance, the hold's reason (the takeover
 /// id) and its deadline; of one that is gone, whether that deadline had come when the row was
 /// judged.
@@ -126,6 +140,22 @@ pub(crate) fn takeovers_gone_early(post_check: &Value) -> Vec<Value> {
         .flatten()
         .filter(|gone| gone["expired"].as_bool() == Some(false))
         .cloned()
+        .collect()
+}
+
+/// Since 0.12.200: the aliases of the instances the row `emulators` of `post_check` names, in alias
+/// order; `post_check` as [`takeovers_gone_early`] takes it.
+pub(crate) fn emulators_unresolved(post_check: &Value) -> Vec<String> {
+    post_check
+        .get("checks")
+        .unwrap_or(post_check)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["id"].as_str() == Some(EMULATORS))
+        .filter_map(|row| row["values"][UNRESOLVED].as_array())
+        .flatten()
+        .filter_map(|unresolved| unresolved["alias"].as_str().map(str::to_owned))
         .collect()
 }
 
@@ -171,6 +201,18 @@ fn verdict(passes: bool) -> CheckResult {
     }
 }
 
+/// Since 0.12.200: what the row [`EMULATORS`] holds the instances the start left without an emulator
+/// against.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum EmulatorsBefore<'a> {
+    /// Nothing: the start is not that of a file the operation put in place, so what it left out is
+    /// no fault of the operation's.
+    NotJudged,
+    /// The log of the start the operation closed before it put its file in place, as its close
+    /// recorded it; `None` when the close recorded none.
+    ClosedStart(Option<&'a Path>),
+}
+
 /// What the checks judge against.
 pub(crate) struct CheckInputs<'a> {
     /// The start's own readiness (`ready_ms`); `None` when it did not reach it.
@@ -197,6 +239,8 @@ pub(crate) struct CheckInputs<'a> {
     pub(crate) state: &'a InstallState,
     /// The configuration keys the update adds (absent from the previous defaults).
     pub(crate) added_keys: &'a [String],
+    /// Since 0.12.200: what the row `emulators` is judged against.
+    pub(crate) emulators: EmulatorsBefore<'a>,
 }
 
 /// The open as a start log's daemon lines report it: the sum of its phases, its deadline,
@@ -206,6 +250,15 @@ struct LoggedOpen {
     deadline_ms: Option<u64>,
     slow: bool,
     noted: bool,
+}
+
+/// The outcome of one line of a start log, when it is a daemon line (`OUTCOME actingd:`).
+fn daemon_outcome(line: &[u8]) -> Option<Outcome> {
+    let line = String::from_utf8_lossy(line);
+    let envelope = line.trim().strip_prefix(DAEMON_LINE)?;
+    serde_json::from_str::<OutcomeEnvelope>(envelope)
+        .ok()
+        .map(OutcomeEnvelope::into_outcome)
 }
 
 fn logged_open(log: &Path) -> Option<LoggedOpen> {
@@ -219,14 +272,9 @@ fn logged_open(log: &Path) -> Option<LoggedOpen> {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let line = String::from_utf8_lossy(&bytes);
-        let Some(envelope) = line.trim().strip_prefix(DAEMON_LINE) else {
+        let Some(outcome) = daemon_outcome(&bytes) else {
             continue;
         };
-        let Ok(envelope) = serde_json::from_str::<OutcomeEnvelope>(envelope) else {
-            continue;
-        };
-        let outcome = envelope.into_outcome();
         // The open's warning that it took long (`ledger_open_slow`, the Runtime host's): a
         // warning with the open's elapsed time, its deadline and its event count.
         let slow_warning = outcome.category() == Category::Warning
@@ -253,6 +301,118 @@ fn logged_open(log: &Path) -> Option<LoggedOpen> {
         }
     }
     open
+}
+
+/// Since 0.12.200: whether `outcome`, a daemon line of a start's log, is that start's discovery
+/// refusing one entry, whose instance alone it leaves without an emulator
+/// (`contracts/provider-startup.md`, "An entry the discovery does not resolve"). The three codes are
+/// actingd's, which this crate does not depend on, so this one function spells them (the outcome
+/// guard's standing entry of it); a later form of the Runtime's own start report that names such
+/// instances takes its place.
+fn names_unresolved_emulator(outcome: &Outcome) -> bool {
+    matches!(
+        outcome.code().as_str(),
+        "instance_discovery_no_match"
+            | "instance_discovery_ambiguous"
+            | "instance_discovery_conflict"
+    )
+}
+
+/// Since 0.12.200: what a start's log says of the entries its discovery refused.
+struct LoggedDiscovery {
+    /// Each instance left without an emulator, by alias, with the refusal of its entry.
+    unresolved: BTreeMap<String, Outcome>,
+    /// Whether the open's line was read too: actingd writes it once its start is over, after every
+    /// refusal, so none is missing above.
+    complete: bool,
+}
+
+/// Since 0.12.200: [`LoggedDiscovery`] of the start whose log is `log`, read up to the open's line:
+/// what the log says after it is no part of the start.
+fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
+    let mut reader = BufReader::new(std::fs::File::open(log)?.take(LOG_HEAD_BYTES));
+    let mut discovery = LoggedDiscovery {
+        unresolved: BTreeMap::new(),
+        complete: false,
+    };
+    let mut bytes = Vec::new();
+    while !discovery.complete {
+        bytes.clear();
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
+            break;
+        }
+        let Some(outcome) = daemon_outcome(&bytes) else {
+            continue;
+        };
+        discovery.complete = PHASES[..4]
+            .iter()
+            .all(|key| outcome.value(key).is_some_and(Value::is_u64));
+        if names_unresolved_emulator(&outcome)
+            && let Some(alias) = outcome.value("alias").and_then(Value::as_str)
+        {
+            let alias = alias.to_owned();
+            discovery.unresolved.insert(alias, outcome);
+        }
+    }
+    Ok(discovery)
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"; the
+/// coordinator's ruling of 12-28): the row `emulators`, from the start's own log: every instance the
+/// start left without an emulator, each with the refusal of its entry (`unresolved`). Of the start of
+/// a file the operation put in place, one the start it closed had not left so (`new`) is the
+/// operation's fault and fails the row; one that start had left so already is not, and passes. Of
+/// every other start (an update's, a rollback's, `install start`'s, a return's to the file of before)
+/// the row passes and only names them. A start log that cannot be read, or, with an instance to
+/// judge, no log of the closed start read up to its open, shows nothing to judge by:
+/// `not_evaluated`, `why` saying which.
+fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
+    let started = match logged_discovery(inputs.log) {
+        Ok(started) => started,
+        Err(error) => {
+            let unread = files::os_failure(inputs.log, &error, IoOp::Read);
+            return check(
+                EMULATORS,
+                true,
+                CheckResult::NotEvaluated,
+                json!({"why": "start_log_unread", "start_log": crate::cli_line::warning(&unread)}),
+            );
+        }
+    };
+    let mut values = json!({});
+    values[UNRESOLVED] = started
+        .unresolved
+        .iter()
+        .map(|(alias, refusal)| {
+            let mut named = crate::cli_line::warning(refusal);
+            named["alias"] = json!(alias);
+            named
+        })
+        .collect();
+    let result = match inputs.emulators {
+        _ if started.unresolved.is_empty() => CheckResult::Pass,
+        EmulatorsBefore::NotJudged => CheckResult::Pass,
+        EmulatorsBefore::ClosedStart(log) => match log.map(logged_discovery) {
+            Some(Ok(before)) if before.complete => {
+                let new = started
+                    .unresolved
+                    .keys()
+                    .filter(|alias| !before.unresolved.contains_key(*alias))
+                    .collect::<Vec<_>>();
+                values["new"] = json!(new);
+                verdict(new.is_empty())
+            }
+            unread => {
+                values["why"] = json!("closed_start_log_unread");
+                if let (Some(log), Some(Err(error))) = (log, unread) {
+                    let failure = files::os_failure(log, &error, IoOp::Read);
+                    values["closed_start_log"] = crate::cli_line::warning(&failure);
+                }
+                CheckResult::NotEvaluated
+            }
+        },
+    };
+    check(EMULATORS, true, result, values)
 }
 
 /// The configured instance aliases.
@@ -448,6 +608,9 @@ pub(crate) fn evaluate(
         None => report_unread("bindings")
             .unwrap_or_else(|| unread("bindings", true, "status_unreadable")),
     });
+
+    // emulators
+    rows.push(emulators_row(inputs));
 
     // packs
     rows.push(match &report {
