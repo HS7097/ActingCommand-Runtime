@@ -2698,6 +2698,15 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# The scrub's whole-file check table by table, the configuration and the host (since 0.12.200; actingd-config 78; the coordinator's rulings of 12-28; contracts/ledger-observer.md §15): `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (16 GiB, 16777216..=68719476736) is read from the defaults file and from explicit values, an instruction of it is refused, and so is a value outside its range or below wal_limit_bytes in effect (c2). A host whose manifest sets that limit to 64 MiB beside an ordinary one of 32, on a stepping scrub clock: 72 MiB committed while the check reads the last table end that table's statement, which is one daemon line ledger_whole_file_check_stopped with the configured limit and the table, nothing latched (h3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::ledger_observer_tests::scrub_c2_the_checks_own_log_limit_defaults_and_is_refused_out_of_range_and_below_the_ordinary_one",
+    "actingcommand-runtime-host::lib::tests::gate_wal_1227::wal_h3_a_tables_check_gives_way_at_its_own_configured_limit_in_one_daemon_line",
+]
+incident = ["12-27 stop"]
+
 # LN-VERIFY (#422; brief rd-1031/brief-ln-verify.md tests 2 to 5; register §1.241; since 0.12.36): on a real closed root whose tail (ledger_observer.open_verify_tail_records from the manifest) is shorter than its history, through RuntimeHost::maintain_ledger: ledger-maintenance verify without flags refuses a damaged keyed meta row, head record, head row and tail record with the code, operation and category --full gives, and a gap in the sequences older than the tail as sequence_discontinuity, a failure of the read with its ledger_open_measured note link; it passes a damaged old record, which --full and --frame-query refuse (ledger_record_mismatch), and a damaged page no statement of it reads, which --full refuses (state_database_corrupt); on a sound root it answers verified-sqlite-bounded, changes no file but the owner journal and reports the ledger --full reports (verified-sqlite); --full with another operation is maintenance_arguments_invalid before the root is touched
 [[gate]]
 coverage = "Y"

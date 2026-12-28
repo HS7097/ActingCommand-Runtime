@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The scrub's whole-file check reads the file table by table (since 0.12.200,
+//! `contracts/ledger-observer.md` §15), so that a round ends on a busy Runtime too.
+//!
+//! - t1: a log past its ordinary limit while a table is read, within the check's own, is one info of
+//!   that table and no alarm, for longer than an alarm waits; the next table begins only once the log
+//!   is copied back, and the round ends.
+//! - t2: a log past the check's own limit puts that table off: the others are read all the same, the
+//!   pass's end records that it alone is left, and the next pass's end reads it alone and ends the
+//!   round.
+//! - t3: a restart goes on with the tables left; one found sound before it is not read again.
+//!
+//! Every root is a real formal root on disk, written through the Runtime's writer and its shared
+//! connection. The scrub and the background copy of the write-ahead log each run on a stepping clock
+//! the test drives, so nothing reads the time or waits for it. `GATE_WAIT` only bounds a broken run.
+
+use crate::LedgerCode;
+use crate::global::{
+    GlobalLedger, LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerScrubClock,
+    LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerWalPolicy, LedgerWritePolicy,
+    Sha256SecretFingerprinter, SteppingScrubClock,
+};
+use actingcommand_contract::outcome::{Category, Outcome};
+use actingcommand_contract::{
+    AuditInput, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventQuery, EventSeverity,
+    EventSource, EventType, IdentifierIssuer, LedgerCheckInterruption, LedgerCheckPhase,
+    MonitorPayloadDraft, OriginModule, OwnerEpoch, SanitizedEventDraft,
+};
+use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, RuntimeDatabase};
+use actingcommand_runtime_state::RuntimeStateStore;
+use rusqlite::{Connection, OpenFlags};
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+
+const GATE_WAIT: Duration = Duration::from_secs(60);
+// The State integrity key and the writer's owner id: neutral fixture words.
+const STATE_KEY: &[u8] = b"ledger-tables-fixture";
+const OWNER: &str = "ledger-tables-fixture";
+/// The Unix time of a root's first start.
+const AT_MS: u64 = 1_752_147_200_000;
+/// A pass an hour, each with a whole-file check at its end while the round before has not ended.
+const PASS_INTERVAL_MS: u64 = 3_600_000;
+const CHECK_INTERVAL_MS: u64 = 1;
+const RECORDS: u64 = 40;
+const CHUNK_ROWS: usize = 8;
+const ROWS_PER_SECOND: u64 = 4;
+/// The scrub's record interval, less than one wait for the log.
+const RECORD_MS: u64 = 500;
+/// The background copy: a round a second, a limit of 2 MiB reported after three seconds, and 8 MiB
+/// while the check reads a table.
+const ROUND_MS: u64 = 1_000;
+const LIMIT_BYTES: u64 = 2_097_152;
+const OVER_LIMIT_MS: u64 = 3_000;
+const CHECK_LIMIT_BYTES: u64 = 8_388_608;
+const MIB: u64 = 1_048_576;
+/// The two tables the tests hold the check at, created after every other, in this order.
+const FIRST: &str = "fixture_first";
+const SECOND: &str = "fixture_second";
+
+fn epoch() -> OwnerEpoch {
+    *IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_owner_epoch()
+        .expect("owner epoch")
+        .transport()
+}
+
+// `monitor.probe_requested`, an observational record without links.
+fn draft(ids: &IdentifierIssuer) -> SanitizedEventDraft {
+    EventDraft::new(
+        ids.mint_event_id().expect("event id"),
+        AT_MS,
+        EventSeverity::Info,
+        EventOrigin::new(
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+        ),
+        EventLinksDraft::default(),
+        MonitorPayloadDraft::requested(AuditInput::new()).into(),
+    )
+    .sanitize(&Sha256SecretFingerprinter::new(b"ledger-tables-fixture").expect("salt"))
+    .expect("an observational draft")
+}
+
+// A formal root as acsetup leaves it.
+struct Root {
+    directory: TempDir,
+    database: Arc<RuntimeDatabase>,
+}
+
+impl Root {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("state root");
+        let database = Arc::new(
+            RuntimeStateStore::open_database(directory.path(), STATE_KEY).expect("State database"),
+        );
+        let limits = MaintenanceLimits::default();
+        let maintenance = LedgerMaintenance::acquire(
+            directory.path(),
+            true,
+            limits,
+            limits.deadline().expect("deadline"),
+        )
+        .expect("maintenance owner");
+        maintenance
+            .initialize_empty(&database)
+            .expect("formal ledger");
+        maintenance
+            .open_writer(Arc::clone(&database), OWNER.into())
+            .expect("formal writer")
+            .close()
+            .expect("close the formal writer");
+        Self {
+            directory,
+            database,
+        }
+    }
+
+    /// A start at `unix_ms`, returned once its own reads have ended and its scrub waits for its first
+    /// pass.
+    fn start(&self, unix_ms: u64) -> Run<'_> {
+        let scrub_clock = SteppingScrubClock::starting_at(unix_ms);
+        let copy_clock = SteppingScrubClock::new();
+        let wal = LedgerWalPolicy::new(ROUND_MS, LIMIT_BYTES, OVER_LIMIT_MS)
+            .and_then(|wal| wal.with_check_limit_bytes(CHECK_LIMIT_BYTES))
+            .expect("log policy")
+            .with_clock(Arc::clone(&copy_clock) as Arc<dyn LedgerScrubClock>);
+        let scrub = LedgerScrubPolicy::new(ROWS_PER_SECOND, CHUNK_ROWS, PASS_INTERVAL_MS)
+            .and_then(|scrub| scrub.with_whole_file_check_interval_ms(CHECK_INTERVAL_MS))
+            .expect("scrub policy")
+            .with_wal_checkpoint(wal)
+            .with_progress(LedgerScrubProgressPolicy::new(RECORD_MS, 7).expect("progress policy"))
+            .with_clock(Arc::clone(&scrub_clock) as Arc<dyn LedgerScrubClock>);
+        let plan = LedgerFailurePlan::new(
+            LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1_073_741_824)
+                .expect("write policy"),
+            &self.directory.path().canonicalize().expect("state root"),
+            None,
+            epoch(),
+            AT_MS,
+        )
+        .with_scrub(scrub);
+        let limits = MaintenanceLimits::default();
+        let ledger = LedgerMaintenance::acquire(
+            self.directory.path(),
+            false,
+            limits,
+            limits.deadline().expect("deadline"),
+        )
+        .expect("maintenance owner")
+        .open_writer_timed(
+            Arc::clone(&self.database),
+            OWNER.into(),
+            Some(plan),
+            &mut LedgerOpenTiming::default(),
+        )
+        .expect("the Runtime's writer");
+        // The reads a start leaves running on threads and connections of their own, which would hold
+        // the log against the copy.
+        assert!(
+            ledger.lab_relations_settled_for_test(GATE_WAIT).is_some(),
+            "the build of the Lab relations ends"
+        );
+        let fill = ledger.run_facts.as_ref().expect("the run index's fill");
+        assert!(
+            fill.wait_settled(GATE_WAIT),
+            "the run index has nothing left to fill"
+        );
+        assert!(scrub_clock.wait_idle(GATE_WAIT), "the scrub waits");
+        Run {
+            root: self,
+            ledger,
+            scrub: scrub_clock,
+            copy: copy_clock,
+            round: 0,
+        }
+    }
+
+    /// Changes the root through the writer's own connection, between its commits.
+    fn write(&self, sql: &str) {
+        self.database
+            .connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("the shared connection")
+            .execute_batch(sql)
+            .expect("write to the fixture");
+    }
+
+    /// The frames in the log, on a connection of the test's own that copies nothing.
+    fn log_frames(&self) -> i64 {
+        let connection = Connection::open_with_flags(
+            self.database.database_path(),
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .expect("a connection of the test's own");
+        connection
+            .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .expect("the log is open");
+        connection
+            .query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| row.get(1))
+            .expect("the log's state")
+    }
+}
+
+/// One start of the Runtime's writer over a root, its two clocks and the latest round of its copy.
+struct Run<'a> {
+    root: &'a Root,
+    ledger: GlobalLedger,
+    scrub: Arc<SteppingScrubClock>,
+    copy: Arc<SteppingScrubClock>,
+    round: u64,
+}
+
+impl Run<'_> {
+    fn append(&self) {
+        let ids = IdentifierIssuer::new().expect("identifier issuer");
+        self.ledger.append(draft(&ids)).expect("a record");
+    }
+
+    /// `RECORDS` records, the table [`Self::ballast`] fills and the two tables a check is held at,
+    /// each with rows enough for many looks.
+    fn furnish(&self) {
+        for _ in 0..RECORDS {
+            self.append();
+        }
+        self.root
+            .write("CREATE TABLE fixture_ballast (data BLOB NOT NULL)");
+        for table in [FIRST, SECOND] {
+            self.root.write(&format!(
+                "CREATE TABLE {table} (v INTEGER NOT NULL);
+                 INSERT INTO {table} (v) WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM n WHERE v < 5000) SELECT v FROM n;"
+            ));
+        }
+    }
+
+    /// `rounds` more rounds of the copy.
+    fn rounds(&mut self, rounds: u64) {
+        self.round += rounds;
+        self.copy.run_until(self.round * ROUND_MS);
+        assert!(self.copy.wait_idle(GATE_WAIT), "round {} ends", self.round);
+        assert!(!self.copy.has_ended(), "the copy goes on");
+    }
+
+    /// Copies the log whole, commits until a commit has started it again from its beginning, and
+    /// lets a round measure it: it is short, and copied back.
+    fn copy_back(&mut self) {
+        for _ in 0..20 {
+            self.rounds(1);
+            self.append();
+            if self.root.log_frames() < 256 {
+                self.rounds(1);
+                return;
+            }
+        }
+        panic!("no commit started the log again");
+    }
+
+    /// One commit of `mib` MiB and one record after it, in the log.
+    fn ballast(&self, mib: u64) {
+        self.root.write(&format!(
+            "INSERT INTO fixture_ballast (data) VALUES (randomblob({}))",
+            mib * MIB
+        ));
+        self.append();
+    }
+
+    /// Lets the scrub run until it waits for something due after `limit_ms`.
+    fn run_until(&self, limit_ms: u64) {
+        self.scrub.run_until(limit_ms);
+        assert!(self.scrub.wait_idle(GATE_WAIT), "the scrub waits again");
+        assert!(!self.scrub.has_ended(), "the scrub goes on");
+        assert!(self.ledger.scrub_finding().is_none(), "nothing found");
+    }
+
+    /// Runs the scrub into its first pass's whole-file check and holds it while that reads `table`,
+    /// with the snapshot. From there on its clock stands still.
+    fn hold_at(&self, table: &str) {
+        self.scrub.hold_whole_file_check_at(Some(table));
+        self.scrub.run_until(PASS_INTERVAL_MS - 1);
+        assert!(
+            self.scrub.wait_whole_file_check_held(GATE_WAIT),
+            "the check reads {table}"
+        );
+        assert_eq!(self.checked().last().map(String::as_str), Some(table));
+        self.scrub.run_until(self.scrub.now());
+    }
+
+    /// Lets the check read on, until it waits: for the log, before the next table.
+    fn let_go(&self) {
+        self.scrub.hold_whole_file_check_at(None);
+        assert!(self.scrub.wait_idle(GATE_WAIT), "the check waits");
+        assert!(!self.scrub.has_ended(), "the scrub goes on");
+        assert!(self.ledger.scrub_finding().is_none(), "nothing found");
+    }
+
+    /// Every table this start's checks began to read, in order.
+    fn checked(&self) -> Vec<String> {
+        self.scrub.checked_tables()
+    }
+
+    /// The scrub's records of `code`, in ledger order.
+    fn recorded(&self, code: LedgerCode) -> Vec<Outcome> {
+        self.ledger
+            .query(EventQuery {
+                event_type: Some(EventType::LedgerHealthObserved),
+                ..EventQuery::default()
+            })
+            .expect("the health records")
+            .iter()
+            .filter_map(|record| record.payload().outcome())
+            .filter(|outcome| outcome.is(code))
+            .cloned()
+            .collect()
+    }
+
+    /// The records that say that the log is long while a table is read.
+    fn long_logs(&self) -> Vec<Outcome> {
+        self.recorded(LedgerCode::LedgerCheckProgress)
+            .into_iter()
+            .filter(|outcome| outcome.value("actual_bytes").is_some())
+            .collect()
+    }
+}
+
+fn integer(outcome: &Outcome, key: &str) -> Option<u64> {
+    outcome.value(key).and_then(serde_json::Value::as_u64)
+}
+
+fn word<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
+    outcome.value(key).and_then(serde_json::Value::as_str)
+}
+
+fn tables_left(outcome: &Outcome) -> Vec<&str> {
+    outcome
+        .value("check_tables_left")
+        .and_then(serde_json::Value::as_array)
+        .map(|tables| {
+            tables
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether the last tables read are the two of the tests, each once, in their order.
+fn ends_with_both(checked: &[String]) -> bool {
+    checked.ends_with(&[FIRST.to_owned(), SECOND.to_owned()])
+        && checked.iter().filter(|table| *table == FIRST).count() == 1
+}
+
+#[test]
+fn scrub_t1_a_log_long_while_a_table_is_read_is_one_info_and_the_next_table_waits_for_it() {
+    let root = Root::new();
+    let mut run = root.start(AT_MS);
+    run.furnish();
+    run.copy_back();
+    run.hold_at(FIRST);
+    run.ledger.take_storage_reports();
+
+    // Past the ordinary limit, within the check's, for longer than an alarm waits.
+    run.ballast(4);
+    run.rounds(2 * OVER_LIMIT_MS / ROUND_MS);
+    assert!(
+        run.recorded(LedgerCode::LedgerWalOverLimit).is_empty(),
+        "the check holds the log: no alarm"
+    );
+
+    run.let_go();
+    let said = run.long_logs();
+    let [long] = said.as_slice() else {
+        panic!("one record for the table, whatever its looks: {said:?}");
+    };
+    assert_eq!(long.category(), Category::Info);
+    assert_eq!(tables_left(long), [FIRST, SECOND], "of the first of them");
+    assert_eq!(word(long, "check_phase"), Some("whole_file"));
+    assert_eq!(integer(long, "limit_bytes"), Some(LIMIT_BYTES));
+    assert!(integer(long, "actual_bytes").is_some_and(|bytes| bytes >= 4 * MIB));
+    let lines = run.ledger.take_storage_reports();
+    let begins = |text: &str| {
+        lines
+            .iter()
+            .filter(|line| line.developer.starts_with(text))
+            .count()
+    };
+    assert_eq!(
+        (
+            begins("at=log table=fixture_first wal_bytes="),
+            begins("at=table table=fixture_first elapsed_ms="),
+            lines.len()
+        ),
+        (1, 1, 2),
+        "a line for the log and one for the table: {lines:?}"
+    );
+    assert_eq!(
+        run.checked().last().map(String::as_str),
+        Some(FIRST),
+        "the next table waits for the log"
+    );
+
+    run.copy_back();
+    run.run_until(PASS_INTERVAL_MS - 1);
+    assert!(ends_with_both(&run.checked()), "{:?}", run.checked());
+    assert_eq!(run.recorded(LedgerCode::LedgerCheckRoundEnded).len(), 1);
+    assert_eq!(run.long_logs().len(), 1, "said once");
+    for never in [
+        LedgerCode::LedgerWalOverLimit,
+        LedgerCode::LedgerWholeFileCheckStopped,
+    ] {
+        assert!(run.recorded(never).is_empty(), "{never}");
+    }
+    run.ledger.close().expect("close the writer");
+}
+
+#[test]
+fn scrub_t2_a_table_the_log_stops_is_put_off_and_alone_left_for_the_next_passs_end() {
+    let root = Root::new();
+    let mut run = root.start(AT_MS);
+    run.furnish();
+    run.copy_back();
+    run.hold_at(FIRST);
+    run.ballast(12);
+    run.rounds(1);
+
+    run.let_go();
+    let stops = run.recorded(LedgerCode::LedgerWholeFileCheckStopped);
+    let [stopped] = stops.as_slice() else {
+        panic!("one record for the table: {stops:?}");
+    };
+    assert_eq!(stopped.category(), Category::Info);
+    assert_eq!(integer(stopped, "limit_bytes"), Some(CHECK_LIMIT_BYTES));
+    assert!(integer(stopped, "actual_bytes").is_some_and(|bytes| bytes >= 12 * MIB));
+    assert_eq!(word(stopped, "interrupted_by"), Some("log_over_limit"));
+    assert_eq!(
+        (word(stopped, "check_phase"), tables_left(stopped)),
+        (Some("whole_file"), vec![SECOND, FIRST]),
+        "it goes on with the other, and the table comes last"
+    );
+
+    // The other table is read; the pass's end records which one is left.
+    run.copy_back();
+    run.run_until(PASS_INTERVAL_MS - 1);
+    let first_pass = run.checked();
+    assert!(ends_with_both(&first_pass), "{first_pass:?}");
+    let progress = run.recorded(LedgerCode::LedgerCheckProgress);
+    let left = progress.last().expect("the pass's end is recorded");
+    assert_eq!(
+        (word(left, "check_phase"), tables_left(left)),
+        (Some("waiting"), vec![FIRST])
+    );
+    assert!(
+        run.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty(),
+        "no round has ended"
+    );
+    let status = run.ledger.check_status().expect("the scrub's status");
+    assert_eq!(status.phase, LedgerCheckPhase::Waiting);
+
+    // The next pass's end reads that one alone, and the round ends.
+    run.run_until(2 * PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked()[first_pass.len()..], [FIRST.to_owned()]);
+    let rounds = run.recorded(LedgerCode::LedgerCheckRoundEnded);
+    let [round] = rounds.as_slice() else {
+        panic!("one round: {rounds:?}");
+    };
+    assert_eq!(round.value("check_tables_left"), None, "none is left");
+    run.ledger.close().expect("close the writer");
+}
+
+#[test]
+fn scrub_t3_a_restart_goes_on_with_the_tables_left_and_reads_no_table_twice() {
+    let root = Root::new();
+    let mut run = root.start(AT_MS);
+    run.furnish();
+    run.copy_back();
+    // The first table is found sound; the wait for the log before the second outlasts the record
+    // interval, so what is left then is recorded.
+    run.hold_at(FIRST);
+    run.ballast(1);
+    run.rounds(1);
+    run.let_go();
+    run.copy_back();
+    run.hold_at(SECOND);
+    let progress = run.recorded(LedgerCode::LedgerCheckProgress);
+    let left = progress.last().expect("a record of the check");
+    assert_eq!(
+        (word(left, "check_phase"), tables_left(left)),
+        (Some("whole_file"), vec![SECOND])
+    );
+    run.ledger.close().expect("the close ends the check");
+
+    let mut run = root.start(AT_MS + PASS_INTERVAL_MS);
+    let opened = run.ledger.check_status().expect("the scrub's status");
+    assert_eq!(
+        opened.interrupted.map(|last| last.by),
+        Some(LedgerCheckInterruption::RuntimeEnded)
+    );
+    run.copy_back();
+    run.run_until(PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked(), [SECOND], "the only one that was left");
+    assert_eq!(run.recorded(LedgerCode::LedgerCheckRoundEnded).len(), 1);
+    run.ledger.close().expect("close the writer");
+}
