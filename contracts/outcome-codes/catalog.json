@@ -2601,7 +2601,11 @@
     },
     "refined_misplaced_px": {
       "type": "integer",
-      "description": "What misplaced_px is, under refined_factor_milli in place of factor_milli; absent where a mark was not found under it, or not once (contracts/display-adapter.md section 15, since 0.12.198)."
+      "description": "What misplaced_px is, under refined_factor_milli in place of factor_milli; absent where a mark was not found under it (until 0.12.199 also where one was not found once) (contracts/display-adapter.md section 15, since 0.12.198)."
+    },
+    "refined_score_milli": {
+      "type": "integer",
+      "description": "The lowest score of a display calibration's marks under refined_factor_milli, in thousandths, rounded down; absent where none was measured (contracts/display-adapter.md section 15, since 0.12.199)."
     },
     "factor_limit_milli": {
       "type": "integer",

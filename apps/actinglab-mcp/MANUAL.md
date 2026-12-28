@@ -1010,7 +1010,8 @@ naming this file.
   lowest score and worst residual; since 0.12.198 its factor is, as in a run, the one the marks'
   places give where that one holds, and `refinements` (in a refusal's `details` too) says what
   became of it: `display_calibration_refined`, or `display_calibration_refinement_refused` with
-  `display_problem`, both with the placed factor and the places'; without it they gave none. A
+  `display_problem`, both with the placed factor and the places' and since 0.12.199
+  `refined_score_milli`, the lowest mark score under the latter; without it they gave none. A
   timeout or no match fails. Since 0.12.197 a refusal
   `display_map_unresolved` at `display_calibration` names in `details.outcome.values` what it
   measured: `page_id`, `factor_milli`, `score_milli`, `misplaced_px`, `target_id` (the mark that

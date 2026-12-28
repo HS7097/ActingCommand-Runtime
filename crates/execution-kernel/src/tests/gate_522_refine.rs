@@ -36,6 +36,29 @@
 //   middle, 380 base pixels left of it and laid out by 1.4947, and `near`. Every factor from 1490
 //   to 1500 lies one pixel out of place, and the score picks 1500 of them; the marks give a factor
 //   within a thousandth of 1.4947, one pixel out of place too and of a lower score, which stands.
+//
+// Since 0.12.199 a mark is found under the marks' factor by its place. The scores were worked out
+// off the repository by a copy of the calibration's arithmetic:
+//
+// - `refine_a_mark_a_little_below_its_bar_is_found_by_its_place_whatever_else_looks_like_it` (7):
+//   (1), whose `near` scores 1.0 under 1500 and 0.9677 under the marks' factor, with a bar of
+//   0.9875: the sweep's own measure of that factor does not qualify, and it stands. So it does with
+//   a copy of `near` at the frame's left edge, half of one cell gray, which under that factor scores
+//   higher than `near` itself, 0.9730: the sweep's measure takes the mark for lying there.
+// - `refine_a_mark_of_no_known_place_keeps_its_bar` (8): (1) with a third mark whose base place is
+//   known on no axis and which scores 0.9655 under the marks' factor: with a bar of 0.85 the factor
+//   stands, with one of 0.9875 it is refused, `calibration_unmatched`.
+// - `refine_a_mark_placed_on_one_axis_is_found_where_one_place_of_its_strip_scores_so` (9): the
+//   third mark of (8), its bar 0.9875 and its base place known down alone, so that its strip is the
+//   frame's whole width. It is found; not with a copy in the strip that scores 0.9726, which is
+//   more than 0.9375 too; again with one so gray that it does not.
+// - `refine_a_mark_gone_from_its_place_lies_elsewhere_only_where_its_own_bar_is_reached` (10): (1)
+//   with a finer picture for `near`, which falls from 1.0 under 1500 to 0.9083 under 1495, the
+//   marks' factor, more than 0.05 below its bar of 0.97. `calibration_unmatched` and its own score;
+//   so too beside a gray copy elsewhere, 0.9421, less than 0.05 below the bar. Beside a true copy
+//   at 299, 0.9612 under 1500 and 0.9994 under 1495, the mark lies there, 541 off:
+//   `calibration_misplaced`. `far` has a bar of 0.998, which it reaches under few factors, so that
+//   none of the sweep's candidates takes the copy for the mark and gives a place of it.
 
 use crate::{
     CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationMark, CalibrationMatching,
@@ -53,24 +76,37 @@ use std::convert::Infallible;
 
 const BASE: (u32, u32) = (800, 40);
 const FRAME: (u32, u32) = (1350, 60);
-/// A mark's side in the base; its cells are 8x8.
+/// A mark's side in the base; its cells are 8x8, those of the finer picture 4x4.
 const SIDE: u32 = 24;
 /// The gray of every pixel no mark covers.
 const BACKGROUND: u8 = 128;
-const PICTURES: [[&str; 3]; 3] = [
-    ["#.#", ".##", "#.."],
-    ["##.", "..#", ".#."],
-    [".#.", "#..", "#.#"],
+const PICTURES: [&[&str]; 4] = [
+    &["#.#", ".##", "#.."],
+    &["##.", "..#", ".#."],
+    &[".#.", "#..", "#.#"],
+    &["#.#..#", ".#.##.", "##.#.#", "..#.#.", "#.##.#", ".#..#."],
 ];
+/// The finer picture.
+const FINE: usize = 3;
 
-/// A mark: which picture, its base place, its anchor, and the device pixel its first corner is
-/// drawn at.
+/// The bar of every mark that names no other.
+const BAR: f32 = 0.85;
+
+/// A copy of a mark: the device pixel its first corner is drawn at, and how many of the first rows
+/// of its template's first eight columns are gray.
+type Alike = ((u32, u32), u32);
+
+/// A mark: which picture, its base place and whether that is known across and down, its anchor, its
+/// bar, the device pixel its first corner is drawn at, and the copies of it drawn elsewhere.
 #[derive(Clone, Copy)]
 struct Mark {
     picture: usize,
     base: (u32, u32),
+    known: (bool, bool),
     anchor: DisplayAnchor,
+    bar: f32,
     drawn: (u32, u32),
+    alike: &'static [Alike],
 }
 
 /// The middle 540 from the left edge.
@@ -87,8 +123,11 @@ const fn left(picture: usize, offset: u32, drawn: (u32, u32)) -> Mark {
     Mark {
         picture,
         base: (offset - SIDE / 2, 8),
+        known: (true, true),
         anchor: DisplayAnchor::Left,
+        bar: BAR,
         drawn,
+        alike: &[],
     }
 }
 
@@ -96,15 +135,19 @@ const fn right(picture: usize, offset: u32, drawn: (u32, u32)) -> Mark {
     Mark {
         picture,
         base: (BASE.0 - offset - SIDE / 2, 8),
+        known: (true, true),
         anchor: DisplayAnchor::Right,
+        bar: BAR,
         drawn,
+        alike: &[],
     }
 }
 
 /// The gray of the picture `picture` at (x, y) of its template.
 fn gray(picture: usize, x: u32, y: u32) -> u8 {
-    let row = PICTURES[picture][(y / 8) as usize].as_bytes();
-    if row[(x / 8) as usize] == b'#' {
+    let rows = PICTURES[picture];
+    let cell = SIDE as usize / rows.len();
+    if rows[y as usize / cell].as_bytes()[x as usize / cell] == b'#' {
         255
     } else {
         0
@@ -140,10 +183,20 @@ fn drawn(size: (u32, u32), marks: &[Mark]) -> Scene {
     let shown = |x: u32, y: u32| {
         marks
             .iter()
-            .find_map(|mark| {
-                let across = template_pixel(mark.drawn.0, x)?;
-                let down = template_pixel(mark.drawn.1, y)?;
-                Some(gray(mark.picture, across, down))
+            .flat_map(|mark| {
+                let copies = mark.alike.iter().copied();
+                std::iter::once((mark.drawn, 0))
+                    .chain(copies)
+                    .map(move |(from, grayed)| (mark.picture, from, grayed))
+            })
+            .find_map(|(picture, from, grayed)| {
+                let across = template_pixel(from.0, x)?;
+                let down = template_pixel(from.1, y)?;
+                Some(if across < 8 && down < grayed {
+                    BACKGROUND
+                } else {
+                    gray(picture, across, down)
+                })
             })
             .unwrap_or(BACKGROUND)
     };
@@ -208,8 +261,11 @@ fn on_display<T>(
             template: (SIDE, SIDE),
             mask: None,
             factors_milli: vec![1000],
-            threshold: 0.85,
-            base_place: (Some(i64::from(mark.base.0)), Some(i64::from(mark.base.1))),
+            threshold: mark.bar,
+            base_place: (
+                mark.known.0.then_some(i64::from(mark.base.0)),
+                mark.known.1.then_some(i64::from(mark.base.1)),
+            ),
             anchor: Some(mark.anchor),
         })
         .collect::<Vec<_>>();
@@ -335,10 +391,9 @@ fn refine_a_tie_between_unequal_insets_goes_to_the_factor_of_the_places() {
     // Its middle 380 left of the base's, drawn 568 left of the anchor: 568 / 380 = 1.49474. The
     // other's 225 / 150 = 1.5, within a device pixel of 1.49474, and a scale-frame pixel low.
     let middle = Mark {
-        picture: 0,
         base: (BASE.0 / 2 - 380 - SIDE / 2, 8),
         anchor: DisplayAnchor::Center,
-        drawn: (149, 12),
+        ..far(149, 12)
     };
     let measured = measured_on(
         (1440, 60),
@@ -362,6 +417,186 @@ fn refine_a_tie_between_unequal_insets_goes_to_the_factor_of_the_places() {
     assert_eq!(refined.misplaced_px, Some(1), "{refinement:?}");
     assert!(refined.score < scored.score, "{refinement:?}");
     assert_eq!(refinement.refused(), None, "{refinement:?}");
+}
+
+/// The bar of a mark that scores 1.0 under 1500 and a little below it under the marks' factor.
+const HIGH: f32 = 0.9875;
+
+/// What the sweep of `measured` made of the refined factor itself, one of its finest step's.
+#[track_caller]
+fn swept(measured: &CalibrationMeasurement, refined: CalibrationPoint) -> CalibrationPoint {
+    measured
+        .sweep
+        .finest
+        .iter()
+        .copied()
+        .find(|point| point.factor_milli == refined.factor_milli)
+        .expect("the sweep measured that factor")
+}
+
+#[test]
+fn refine_a_mark_a_little_below_its_bar_is_found_by_its_place_whatever_else_looks_like_it() {
+    let cases: [&'static [Alike]; 2] = [&[], &[((0, 12), 4)]];
+    for alike in cases {
+        let copied = !alike.is_empty();
+        let marks = [
+            far(789, 12),
+            Mark {
+                bar: HIGH,
+                alike,
+                ..near(1107, 15)
+            },
+        ];
+        let measured = measured(FRAME, &plan((1490, 1510)), &marks);
+        let refinement = measured.refinement.expect("the marks give a factor");
+        let (scored, refined) = (refinement.scored, refinement.refined);
+        assert_eq!(
+            measured.placement,
+            CalibrationPlacement::Placed(scored),
+            "{alike:?}"
+        );
+        assert_eq!(scored.factor_milli, 1500, "{alike:?}: {refinement:?}");
+        assert!(
+            (1494..=1495).contains(&refined.factor_milli),
+            "{alike:?}: {refinement:?}"
+        );
+
+        // As the sweep measures it a mark is short of its bar, and with the copy lies there.
+        let swept = swept(&measured, refined);
+        assert!(!swept.qualified, "{alike:?}: {swept:?}");
+        assert_eq!(
+            swept.misplaced_px.is_some_and(|off| off > 700),
+            copied,
+            "{alike:?}: {swept:?}"
+        );
+        assert_eq!(swept.score > refined.score, copied, "{swept:?}");
+
+        // By its place it is found, and the score is its own.
+        assert_eq!(refinement.refused(), None, "{alike:?}: {refinement:?}");
+        assert_eq!(
+            refined.misplaced_px,
+            Some(CALIBRATION_TOLERANCE_PX),
+            "{alike:?}: {refinement:?}"
+        );
+        let score = refinement.refined_score().expect("the marks were measured");
+        assert!(
+            score < HIGH - 0.015 && score > HIGH - 0.025,
+            "{alike:?}: {refinement:?}"
+        );
+    }
+}
+
+#[test]
+fn refine_a_mark_of_no_known_place_keeps_its_bar() {
+    for (bar, refused) in [
+        (BAR, None),
+        (HIGH, Some(DisplayProblem::CalibrationUnmatched)),
+    ] {
+        let marks = [
+            far(789, 12),
+            near(1107, 15),
+            Mark {
+                known: (false, false),
+                bar,
+                ..left(2, 300, (225, 12))
+            },
+        ];
+        let measured = measured(FRAME, &plan((1490, 1510)), &marks);
+        let refinement = measured.refinement.expect("the marks give a factor");
+        assert_eq!(
+            refinement.scored.factor_milli, 1500,
+            "{bar}: {refinement:?}"
+        );
+        assert_eq!(refinement.refused(), refused, "{bar}: {refinement:?}");
+        assert!(
+            refinement
+                .refined_score()
+                .is_some_and(|score| (0.96..0.97).contains(&score)),
+            "{bar}: {refinement:?}"
+        );
+    }
+}
+
+#[test]
+fn refine_a_mark_placed_on_one_axis_is_found_where_one_place_of_its_strip_scores_so() {
+    let cases: [(&'static [Alike], Option<DisplayProblem>); 3] = [
+        (&[], None),
+        (&[((0, 12), 4)], Some(DisplayProblem::CalibrationUnmatched)),
+        (&[((0, 12), 12)], None),
+    ];
+    for (alike, refused) in cases {
+        let marks = [
+            far(789, 12),
+            near(1107, 15),
+            Mark {
+                known: (false, true),
+                bar: HIGH,
+                alike,
+                ..left(2, 300, (225, 12))
+            },
+        ];
+        let measured = measured(FRAME, &plan((1490, 1510)), &marks);
+        let refinement = measured.refinement.expect("the marks give a factor");
+        assert_eq!(
+            (
+                refinement.scored.factor_milli,
+                refinement.refined.factor_milli
+            ),
+            (1500, 1495),
+            "{alike:?}: {refinement:?}"
+        );
+        assert_eq!(refinement.refused(), refused, "{alike:?}: {refinement:?}");
+    }
+}
+
+#[test]
+fn refine_a_mark_gone_from_its_place_lies_elsewhere_only_where_its_own_bar_is_reached() {
+    let cases: [(&'static [Alike], DisplayProblem); 3] = [
+        (&[], DisplayProblem::CalibrationUnmatched),
+        (&[((0, 12), 8)], DisplayProblem::CalibrationUnmatched),
+        (&[((299, 12), 0)], DisplayProblem::CalibrationMisplaced),
+    ];
+    for (alike, refused) in cases {
+        let marks = [
+            Mark {
+                bar: 0.998,
+                ..far(789, 12)
+            },
+            Mark {
+                picture: FINE,
+                bar: 0.97,
+                alike,
+                ..near(1107, 15)
+            },
+        ];
+        let measured = measured(FRAME, &plan((1490, 1510)), &marks);
+        let refinement = measured.refinement.expect("the marks give a factor");
+        let refined = refinement.refined;
+        assert_eq!(
+            (refinement.scored.factor_milli, refined.factor_milli),
+            (1500, 1495),
+            "{alike:?}: {refinement:?}"
+        );
+        assert_eq!(
+            refinement.refused(),
+            Some(refused),
+            "{alike:?}: {refinement:?}"
+        );
+        // Not found, it is told by its own place and score; found elsewhere, by those there.
+        let elsewhere = refused == DisplayProblem::CalibrationMisplaced;
+        assert_eq!(
+            refined.misplaced_px,
+            Some(if elsewhere { 541 } else { 2 }),
+            "{alike:?}: {refinement:?}"
+        );
+        assert_eq!(
+            refinement
+                .refined_score()
+                .is_some_and(|score| (0.90..0.92).contains(&score)),
+            !elsewhere,
+            "{alike:?}: {refinement:?}"
+        );
+    }
 }
 
 #[test]

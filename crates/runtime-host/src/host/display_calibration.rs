@@ -51,8 +51,8 @@ pub(super) struct RunCalibration {
     loaded: Option<Arc<Features>>,
     settled: Option<Shape>,
     warned: bool,
-    /// What the run recorded of the factors the marks' places gave, each without the score of the
-    /// target that kept the page from being recognised.
+    /// What the run recorded of the factors the marks' places gave, each with 0 for the score of its
+    /// marks and without that of the target that kept the page from being recognised.
     refinements: Vec<Outcome>,
 }
 
@@ -747,14 +747,16 @@ impl RuntimeContainedTask<'_> {
     /// of the daemon's log too, where its numbers stand whole. Neither is a failure, so it is no
     /// `runtime.failed`, which a list of failures counts. The stored row holds the factor alone.
     /// The arrival wait measures the same picture again and again, so what a run recorded once it
-    /// does not record again: one alike in all but `unmet_target_score_milli`, which a moving
-    /// picture changes from frame to frame, is the same, and the record keeps the first frame's.
+    /// does not record again: one alike in all but `unmet_target_score_milli` and (since 0.12.199)
+    /// `refined_score_milli`, which a moving picture changes from frame to frame, is the same, and
+    /// the record keeps the first frame's.
     fn record_refinement(
         &mut self,
         refined: &CalibrationRefinedPage<'_>,
     ) -> Result<(), RequestFailure> {
         if let Some(state) = &mut self.display_calibration {
             let mut unscored = refined.clone();
+            unscored.refinement.refined.score = 0.0;
             if let Some(unmet) = &mut unscored.unmet {
                 unmet.score_milli = None;
             }

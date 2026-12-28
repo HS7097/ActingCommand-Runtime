@@ -20,20 +20,31 @@
 //!   lies more than [`CALIBRATION_REFINE_REACH_MILLI`] from the placed candidate's (the matches are
 //!   not to be trusted), outside the widest range of the plan, or is the placed candidate's own,
 //!   and on a display that is the base's or a pure scale of it.
-//! - **It is measured as any candidate**, on the same frame, and stands only by that measure
+//! - **It is measured on the same frame** and stands only by that measure
 //!   ([`CalibrationRefinement::refused`]) and the page's own check, which the caller makes. Once:
 //!   nothing is given from the refined candidate again.
+//! - **There a mark is found by its place** (since 0.12.199; the coordinator's rulings of 12-28 on
+//!   finding the marks again): it counts as found where the best of the places that overlap its
+//!   own scores no more than [`CALIBRATION_REFINE_DIP_MILLI`] below its bar. The places gave this
+//!   factor, and from one factor to the next the scores of the same marks rise and fall by how the
+//!   scale frame's pixels happen to fall on them, so a score a little short of a bar the mark
+//!   reached under the placed candidate says nothing against it. What else of the frame looks like
+//!   the mark is not asked again: the placed candidate found it once. But a base place known on one
+//!   axis alone is a strip across the frame, of which one place alone may score so; and a mark no
+//!   axis of whose base place is known has no place to be found by, and is found as a sweep's
+//!   candidate finds it.
 //!
-//! Integer arithmetic only, so the same places give the same factor on every host.
+//! The factor is integer arithmetic only, so the same places give the same one on every host.
 
 use super::{
     CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationMark, CalibrationMatching,
     CalibrationPlacement, CalibrationPlan, CalibrationPoint, CalibrationScoreError,
-    CalibrationSweep, nearest_zone, sweep_calibration,
+    CalibrationSweep, MarkFound, nearest_zone, sweep_calibration,
 };
 use crate::LabBaseScene;
-use actingcommand_contract::DisplayMapKind;
+use actingcommand_contract::{DisplayMapKind, TemplateAllowance};
 use actingcommand_display_adapter::{Anchor, DisplayMap, DisplayProblem, Zone};
+use actingcommand_recognition::{RecognitionResult, ScaledMatch, ScaledScoreMaps, Scene};
 use std::collections::BTreeMap;
 
 /// The most, in thousandths, the factor the marks' places give may move when one mark lies one
@@ -42,6 +53,10 @@ pub const CALIBRATION_LEVER_MILLI: u32 = CALIBRATION_STEPS_MILLI[1] / 2;
 /// The farthest, in thousandths, that factor may lie from the placed candidate's: the sweep's
 /// coarsest step.
 pub const CALIBRATION_REFINE_REACH_MILLI: u32 = CALIBRATION_STEPS_MILLI[0];
+/// How far, in thousandths of a score, a mark may score below its bar under that factor and still
+/// count as found at its place: more than the score of one mark rises and falls between
+/// neighbouring factors by how the scale frame samples it.
+pub const CALIBRATION_REFINE_DIP_MILLI: u32 = 50;
 
 /// A calibration's sweep of one page's marks, the placement it gives within the tolerance, and the
 /// factor the marks' places gave beside it, measured; `None` where they gave none.
@@ -53,7 +68,8 @@ pub struct CalibrationMeasurement {
 }
 
 /// The candidate the sweep placed (within the tolerance or beyond it) and the one of the factor
-/// the marks' places gave.
+/// the marks' places gave, whose marks are found by their places (see the module header): it
+/// qualifies when each of them is, and its score is the lowest they score there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CalibrationRefinement {
     pub scored: CalibrationPoint,
@@ -61,7 +77,14 @@ pub struct CalibrationRefinement {
 }
 
 impl CalibrationRefinement {
-    /// Why the refined candidate does not stand by its own measure: a mark not found, or not once
+    /// The lowest score of the marks under the refined candidate; `None` where its scale frame
+    /// cannot hold their templates, so that none was measured. The marks gave a factor, so an axis
+    /// of a base place is known, and a candidate that measured them has a position difference.
+    pub fn refined_score(&self) -> Option<f32> {
+        self.refined.misplaced_px.map(|_| self.refined.score)
+    }
+
+    /// Why the refined candidate does not stand by its own measure: a mark not found
     /// (`calibration_unmatched`), or its farthest mark beyond the tolerance or farther than the
     /// placed candidate's (`calibration_misplaced`). `None`: only the page's check is left.
     pub fn refused(&self) -> Option<DisplayProblem> {
@@ -86,9 +109,10 @@ struct FoundMarks {
 
 impl CalibrationMatching<'_> {
     /// The calibration of one frame by these marks: the sweep of `plan`, its placement, and the
-    /// factor the marks' places give, measured as one more candidate unless the sweep measured it.
-    /// `scale` brings the frame under the rule of a factor; it is asked for each candidate, the
-    /// refined one too, and says by its error when the time is up, which ends the whole.
+    /// factor the marks' places give, measured as one more candidate by a rule of its own, so also
+    /// where the sweep measured that factor. `scale` brings the frame under the rule of a factor;
+    /// it is asked for each candidate, the refined one too, and says by its error when the time is
+    /// up, which ends the whole.
     pub fn calibrate<E>(
         &self,
         plan: &CalibrationPlan,
@@ -128,19 +152,10 @@ impl CalibrationMatching<'_> {
         let refinement = match factor_by_places(self.marks, plan, &sweep, &scored, &found) {
             None => None,
             Some(factor) => {
-                let swept = sweep
-                    .curve
-                    .iter()
-                    .copied()
-                    .find(|point| point.factor_milli == factor);
-                let refined = match swept {
-                    Some(point) => point,
-                    None => {
-                        let frame = scale(factor)?;
-                        self.score(factor, &frame.map, &frame.scene)
-                            .map_err(&unscored)?
-                    }
-                };
+                let frame = scale(factor)?;
+                let refined = self
+                    .score_by_places(factor, &frame.map, &frame.scene)
+                    .map_err(&unscored)?;
                 Some(CalibrationRefinement { scored, refined })
             }
         };
@@ -148,6 +163,65 @@ impl CalibrationMatching<'_> {
             sweep,
             placement,
             refinement,
+        })
+    }
+
+    /// The candidate of `factor_milli`, a factor the marks' places gave, on its scale frame `scene`
+    /// of `map`, its marks found by their places (see the module header).
+    fn score_by_places(
+        &self,
+        factor_milli: u32,
+        map: &DisplayMap,
+        scene: &Scene,
+    ) -> Result<CalibrationPoint, CalibrationScoreError> {
+        self.compare(factor_milli, map, scene, |mark, maps| {
+            self.found_in_its_place(mark, map, maps)
+        })
+        .map(|measured| measured.point)
+    }
+
+    /// Where `mark` is found by its place under `map`: at the best of the places that overlap its
+    /// own, which counts where it reaches the lowered bar, and for a mark whose base place is known
+    /// on one axis alone, where no other place along that strip reaches it too. Where it does not
+    /// reach it and the best place of the whole scale frame reaches the mark's bar itself, the mark
+    /// lies there, out of place.
+    fn found_in_its_place(
+        &self,
+        mark: &CalibrationMark<'_>,
+        map: &DisplayMap,
+        maps: &ScaledScoreMaps,
+    ) -> RecognitionResult<MarkFound> {
+        if mark.base_place == (None, None) {
+            return self.found_once(mark, maps);
+        }
+        let lowered = TemplateAllowance::from_milli(
+            self.allowance
+                .milli()
+                .saturating_add(CALIBRATION_REFINE_DIP_MILLI),
+        );
+        let near = |found: ScaledMatch| Ok(mark.overlaps_its_place(map, &found.matched));
+        let selection = maps.select(0.0, near)?;
+        let own = selection.accepted.map(|found| found.matched);
+        if let Some(own) = own
+            && lowered.admits(own.score, mark.threshold)
+        {
+            let alone = match mark.base_place {
+                (Some(_), Some(_)) => true,
+                _ => {
+                    let strip = maps.matches_at_least(lowered.bar(mark.threshold), near)?;
+                    maps.suppress_overlaps(strip, 0)?.len() == 1
+                }
+            };
+            return Ok(MarkFound {
+                place: own,
+                counts: alone,
+            });
+        }
+        let best = selection.best.matched;
+        let elsewhere = self.allowance.admits(best.score, mark.threshold);
+        Ok(MarkFound {
+            place: own.filter(|_| !elsewhere).unwrap_or(best),
+            counts: elsewhere,
         })
     }
 }

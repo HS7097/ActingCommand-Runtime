@@ -792,6 +792,8 @@ outcome_keys! {
     // calibration's marks gave beside that candidate, and how far the farthest mark lies under it.
     refined_factor_milli: integer,
     refined_misplaced_px: integer,
+    // Since 0.12.199: the lowest score of the marks under it.
+    refined_score_milli: integer,
     // Since 0.12.198 (contracts/package-reference.md, `display-calibration.json`): the largest
     // display scale the places of a page's marks tell.
     factor_limit_milli: integer,
