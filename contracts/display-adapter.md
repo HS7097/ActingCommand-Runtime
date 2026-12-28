@@ -291,6 +291,24 @@ on every other map the two are `s`. Workflow #392 DA-NEAREST: an input point who
 outside the inward device box of its own box then goes to that box's nearest pixel (section 10,
 "Points").
 
+**The far edges** (since 0.12.200). A box that lies wholly in the scale frame has its device box
+wholly in the device frame, an evidence box and an input box alike: its right and bottom edges are at
+most the frame's own, and where the pixel of its centre would be the first one past the frame it is
+the frame's last. The scale frame's sides are the device frame's divided by `s` to the nearest pixel;
+where that rounds up, its far edge times `s` lies up to `s / 2` past the device frame. By the factor
+1734 a height of 1080 is 623 rows and 623 · 1.734 = 1080.28, so a region at the bottom of the scale
+frame ended at the row 1081; by 1920 it is 562.5, 563 rows, and the last row's one-pixel box took the
+pixel 1080. Until 0.12.200 the ledger's content check refused the recognition record of such a region
+(`invalid_task_recognition_targets`), which ended the run at the first page that had one, and a press
+in such a one-pixel box was `contained_task_input_out_of_bounds`; only a run's OCR observations were
+held to the frame (section 8, "Evidence"). A box that leaves the scale frame on any side is mapped as
+before, past the device frame, and what checks it refuses it. A point never leaves the frame
+(section 10, "Points"). The factor, the scale frame's size and every other pixel are as they were,
+so a stored calibration and an earlier record read as before. One input is recorded otherwise: a path
+drag whose box ends at such an edge under a factor of 2 and more has its box end with the frame, its
+points as before; the task evidence, which maps an input again to pair it with its step, no longer
+pairs an earlier record of one.
+
 ## 6 Cropped frames and turned frames
 
 - A cropped frame's regions lose the crop's offset (divided by `s`) and are cut to the frame;
@@ -413,7 +431,8 @@ DA-3.
   The kernel tells no device kind: an Android phone that starts a landscape game from its upright
   launcher is the same case.
 - **Evidence.** A recognition record's frame size is the device frame's; each recognised target's
-  region is the device box that covers it (outward, section 5). The task diagnostic stream's rows
+  region is the device box that covers it (outward, and since 0.12.200 inside the device frame,
+  section 5, "The far edges"). The task diagnostic stream's rows
   keep scale-frame pixels in this slice. Workflow #392 DA-2b-R: so do a run's OCR observations and
   its fields report ([ocr-fields.md](ocr-fields.md)) under every map but the plain identity: a
   region's evidence names the device frame's size, its anchor's match and the area read as the
