@@ -784,6 +784,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: the rescue module tells apart why a resume's self-check says nothing of the backends a changed entry names, and that a change was refused for a fence, by codes of the runtime host and the device crate (Workflow #513 hot slice 4 fix round 1; contracts/install-cli.md, \"Replacing the configuration without a restart\"), neither of which lab-rescue depends on; this one function spells them",
     },
     AllowEntry {
+        path: "crates/lab-rescue/src/install/postcheck.rs",
+        item: Some("names_unresolved_emulator"),
+        checks: &[Check::G5],
+        reason: "standing: the installer's checks after a start read from its log which instances it left without an emulator, whose lines name them by three error codes of actingd (contracts/provider-startup.md, \"An entry the discovery does not resolve\"), which lab-rescue does not depend on; this one function spells them, until the Runtime's own start report names such instances",
+    },
+    AllowEntry {
         path: "crates/watchdog/src/observe.rs",
         item: Some("names_shutdown_accepted"),
         checks: &[Check::G5],

@@ -10883,6 +10883,7 @@
     },
     "install_caveat": {
       "description": "What an installer command noted while its work went on (contracts/install-cli.md, \"Outcome codes\").",
+      "review": "pending",
       "tokens": {
         "release_unconfirmed": {
           "description": "A release folder was checked without a release-facts file: the files match SHA256SUMS and their manifests, but the tag and the published asset digests were not checked."
@@ -10961,6 +10962,9 @@
         },
         "prune_unprobed": {
           "description": "The step prune that ends an update that succeeded removed and set aside nothing because the running processes could not be read (contracts/install-cli.md, \"What an update keeps\"): count of the items it left, the probe's failure is the caused_by link. Entries whose folder is gone are dropped all the same. A note under install_command_done of install_update_apply; the next update tries again. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "emulators_unresolved": {
+          "description": "The start of an installer operation came ready and left instances without an emulator, its discovery having refused their entries alone (contracts/provider-startup.md, \"An entry the discovery does not resolve\"; contracts/install-cli.md, \"An instance the start left without an emulator\"): count of them, names their aliases; the row emulators of the answer's post_check has each one's refusal. A note of the operation's outcome, done or refused: of config replace, config restore, instance add and instance device on their restart path, of an update, a rollback and up. Result: the Runtime runs, and nothing runs on these instances until a start, or a change of the entry the running Runtime takes, resolves their entries. Operation: correct the entry (instance_index, instance_name, or the declared value that disagrees) with config replace, or the emulator and restart. (Since 0.12.200)"
         },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"
@@ -12497,7 +12501,7 @@
     },
     "availability_source": {
       "description": "The availability_source on instance_unavailable attributes the placement hold using the configured seed and the active availability fact.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "AvailabilitySource"
@@ -12517,6 +12521,9 @@
         },
         "device_system": {
           "description": "The record attributes withdrawal to a missing device-system scheduling capability; this build provides all four required capabilities on Android and iOS."
+        },
+        "emulator_unresolved": {
+          "description": "The start's discovery answered and did not resolve the emulator the instance's entry names: none has its index or name, several have its name, or a declared value disagrees; failure_code is the code of which."
         },
         "other_publisher": {
           "description": "The active false record does not match the configured seed or a recognized withdrawal source."

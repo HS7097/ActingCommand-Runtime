@@ -384,7 +384,7 @@ hand. The [summary](README.md) says what each column means. 1327 codes.
 | `emulator_control_host_split` | error | none | 0.12.114 | active | settled | written | The host denied a start or restart before control because emulator placement was split or the host service was duplicated. |
 | `emulator_control_instance_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | Defensive check: an emulator control answered success, but the state it returned is not the requested one or it names another instance index than the instance's… |
 | `emulator_control_timeout_settled` | warning | stability_warning | 0.12.9 | active | settled | written | The emulator manager command timed out, but a follow-up status read showed the requested state and the host accepted that phase. |
-| `emulator_control_unavailable` | error | none | 0.12.0 | active | settled | written | The provider denied emulator control because it held no discovered emulator binding for the instance. |
+| `emulator_control_unavailable` | error | none | 0.12.0 | active | pending | written | The provider denied emulator control because it held no discovered emulator binding for the instance. |
 | `emulator_control_unsupported` | error | none | 0.12.0 | active | settled | written | The selected execution provider does not implement emulator control. |
 | `emulator_control_wait_timeout` | error | environment_fault | 0.12.0 | active | settled | written | MuMuManager accepted a start or stop of an emulator instance, but the instance did not read running or stopped within the readiness wait. |
 | `emulator_device_unrecognized` | error | environment_fault | 0.12.9 | active | settled | written | A running emulator process could not be recognized as a usable device during self-check. |
@@ -566,7 +566,7 @@ hand. The [summary](README.md) says what each column means. 1327 codes.
 | `instance_idle_standby_set_aside` | warning | none | 0.12.192 | active | pending | written | Workflow #526 standby (contracts/runtime-config.md "The standby package"): the result: a rest of the instance on its standby package (package_id,… |
 | `instance_idle_stop_withheld` | warning | none | 0.12.77 | active | settled | written | The idle planner withheld another close or stop after a wake that had not led to a qualifying task admission. |
 | `instance_lock_poisoned` | error | none | 0.12.12 | active | settled | written | The host found a poisoned per-instance guard, cleared its poison and reported an instance fault for containment. |
-| `instance_not_running` | error | none | 0.12.0 | active | settled | written | The host observed a stopped emulator or found its endpoint still pending. |
+| `instance_not_running` | error | none | 0.12.0 | active | pending | written | The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, whose refusal… |
 | `instance_resources_fence_awaiting_person` | warning | none | 0.12.9 | active | settled | written | An instance resource fence now needs operator attention. |
 | `instance_resources_fence_lifted` | info | none | 0.12.0 | active | settled | written | A passing preparation cleared the instance resource fence outside the fence's own recheck. |
 | `instance_resources_fence_recheck_failed` | warning | none | 0.12.9 | active | settled | written | The fence recheck could not secure its claim or pass the instance self-check. |

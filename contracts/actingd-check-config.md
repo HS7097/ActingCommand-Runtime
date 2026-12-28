@@ -1294,7 +1294,9 @@ group that resolve to the same discovered index or ADB port (`device_group_confi
 `undeclared_shared_device`). A declared `adb_path` that names the install
 root's adb is recognised and hashed here instead, without the discovery
 result; every other declared `adb_path` is only compared at startup, never
-resolved here (see "Default ADB").
+resolved here (see "Default ADB"). Since 0.12.200 a start leaves the instance whose entry one of the
+three `instance_discovery_*` codes above refuses without an emulator and goes on
+(`contracts/provider-startup.md`, "An entry the discovery does not resolve").
 
 ## Default ADB
 

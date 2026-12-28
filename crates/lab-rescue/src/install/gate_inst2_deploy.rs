@@ -67,7 +67,7 @@ use super::fixture::{
 use super::hold::PauseIntent;
 use super::host::{Host, RunningImage};
 use super::journal::S0;
-use super::postcheck::{self, CheckInputs, CheckResult};
+use super::postcheck::{self, CheckInputs, CheckResult, EmulatorsBefore};
 use super::runtime::{Drained, PauseSeen, PlanRow, PlanSeen};
 use super::state::{InstallState, PackEntry};
 use actingcommand_contract::SchedulingPauseReason;
@@ -580,6 +580,7 @@ fn inst2_d_4_each_post_start_check_passes_and_fails() {
                 begun_config_sha256: Some(case.begun_config_sha256.as_str()),
                 state: &state,
                 added_keys: &case.added,
+                emulators: EmulatorsBefore::NotJudged,
             },
         )
     };
@@ -621,6 +622,7 @@ fn inst2_d_4_each_post_start_check_passes_and_fails() {
             "open",
             "no_seeding",
             "bindings",
+            "emulators",
             "packs",
             "pauses",
             "instructions",

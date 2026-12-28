@@ -1239,14 +1239,15 @@ fn alive_and_release(
 /// DECOUPLE B-1 fix round 1 (the coordinator's ruling after the review): what the answer of a
 /// `deploy` or `rollback` says at its top beside its steps, whichever way it ends once its checks
 /// ran: the takeovers' holds that ended before their deadline while it ran, as the checks after its
-/// start in `applied` name them (`takeovers_gone_early`); nothing when they name none.
+/// start in `applied` name them (`takeovers_gone_early`); nothing when they name none. Since 0.12.200:
+/// and the instances that start left without an emulator ([`left_unresolved`]).
 fn gone_early(applied: &Answer) -> Map<String, Value> {
     let gone = applied
         .members
         .get("post_check")
         .map(postcheck::takeovers_gone_early)
         .unwrap_or_default();
-    let mut noted = Map::new();
+    let mut noted = left_unresolved(applied);
     if !gone.is_empty() {
         noted.insert(
             postcheck::TAKEOVERS_GONE_EARLY.to_owned(),
@@ -1254,6 +1255,19 @@ fn gone_early(applied: &Answer) -> Map<String, Value> {
         );
     }
     noted
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"): what
+/// the answer of a composite says at its top beside its steps of the instances the start of its
+/// operation `applied` left without an emulator: their aliases, as the operation's own answer names
+/// them (`emulators_unresolved`); nothing when it names none.
+fn left_unresolved(applied: &Answer) -> Map<String, Value> {
+    applied
+        .members
+        .get(postcheck::EMULATORS_UNRESOLVED)
+        .map(|aliases| (postcheck::EMULATORS_UNRESOLVED.to_owned(), aliases.clone()))
+        .into_iter()
+        .collect()
 }
 
 /// `deploy <tag|commit> [--dir <dir>] [--plan] [--detach]` (§7): stage (from `--dir`, its
@@ -2163,6 +2177,8 @@ fn commit(
         return Ok(stopped(context, steps, swapped));
     }
     steps.push(answer_step(context, "swap", &swapped));
+    // Since 0.12.200: said at the top in every end from here on; the end above has it already.
+    let noted = left_unresolved(&swapped);
     // Workflow #453 S3: with no Runtime, no step `pause_added`: the next start holds the instance.
     if let Some(adding) = commit.adding.filter(|_| live) {
         let paused = pause_own(context, loaded, adding, held_by);
@@ -2172,7 +2188,7 @@ fn commit(
             // `next` says how to pause it and, by `ways_out`, how to lift the global pause. #480
             // PG-2c fix round 2 (item 10): a pause the Runtime answered before the instance was
             // quiet stands: the hold stays all the same, and `next` names no pause by hand.
-            let mut members = Map::new();
+            let mut members = noted;
             for member in ["hold", "next"] {
                 if let Some(value) = swapped.members.get(member) {
                     members.insert(member.to_owned(), value.clone());
@@ -2186,7 +2202,7 @@ fn commit(
         }
     }
     if live {
-        steps = match alive_and_release(context, loaded, command, &swapped, Map::new(), steps) {
+        steps = match alive_and_release(context, loaded, command, &swapped, noted.clone(), steps) {
             Ok(steps) => steps,
             Err(exit) => return Ok(exit),
         };
@@ -2198,7 +2214,7 @@ fn commit(
         done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
-    let mut members = Map::new();
+    let mut members = noted;
     members.insert(
         "backup".to_owned(),
         swapped

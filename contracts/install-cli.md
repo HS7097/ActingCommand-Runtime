@@ -938,6 +938,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `open` | the open's phases sum within its deadline and no `ledger_open_slow` (report, else the start log) | no |
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
+| `emulators` | (since 0.12.200) of the start of a file the operation put in place: no instance the start left without an emulator but one the closed start had left so too and whose entry the operation did not change; of every other start nothing, the row names them ("An instance the start left without an emulator" below) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
 | `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below); (since 0.12.197) without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over` (the same place) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
@@ -989,6 +990,37 @@ the row as before. So does a recording's pause that `record stop` releases, or a
 `resume` lifts, between the start's readiness and these checks: a composite update is then rolled
 back, as before. An S0 an installer before 0.12.190 recorded holds no deadline, so no pause of it is
 a takeover's, and one that is gone or replaced fails the row.
+
+**An instance the start left without an emulator** (since 0.12.200). A start goes on without the
+emulator of an entry its discovery refuses for itself alone ([provider-startup.md](provider-startup.md),
+"An entry the discovery does not resolve"). Such an instance is registered, so `bindings` passes it,
+and nothing runs on it until a start, or a change of its entry applied without a restart
+("Replacing the configuration without a restart"), resolves it. The row `emulators` names each, from
+the start's own log: `unresolved: [{alias, outcome}]`, `outcome` that start's refusal of the entry.
+
+- **Judged** only of the start of a file the operation put in place: `config replace`, `config
+  restore`, and `instance add` and `instance device` on their restart path. Against the log of the
+  start the operation closed (the close step's `log`), the row fails for an instance that start had
+  not left out (`new`), and for one it had left out whose entry the operation changed and did not
+  mend (`changed`): the instance `instance add` or `instance device` names, and of `config replace`
+  and `config restore` each whose entry of `instances` differs between the file the operation
+  replaced (`backup`) and the one it put in place, or that only the second has. Of those two files
+  the entries alone are compared, and the row says nothing of them but the alias. The command then
+  ends `post_check_failed` as for any other row: the new file stays, the replaced one is kept, the
+  hold stays. Any other instance the closed start had left out fails nothing.
+- **Not evaluated**, failing nothing, `why` saying what is missing: `start_log_unread`, the start's
+  own log; `closed_start_log_unread`, with an instance to judge, the closed start's log read up to
+  its open; `replaced_config_unread` or `current_config_unread`, with an instance that start had left
+  out too, one of the two files, which cannot be read or is no longer the version the journal records
+  (`inputs.replaced_sha256`, `inputs.config_sha256`). The member of that name without `_unread` has
+  the failure, `build_invalid` for another version. An instance in `new` fails the row without the
+  two files too. `op resume` judges the same: by the journal, the logs and the two files.
+- **Only named** of every other start: an update's, a rollback's, `install start`'s and a return's
+  to the file of before. The row passes, and nothing is rolled back for it.
+- **Said.** Whatever the row's result, the answer names them at its top, `emulators_unresolved:
+  [<alias>]` (absent when none; beside its `steps` where the module's answer has them), and the
+  operation's outcome notes the caveat `emulators_unresolved` (`count`, `names`). Correct the entry
+  with `config replace`, or the emulator and restart.
 
 What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): the
 owed idle wakes are not
@@ -1553,7 +1585,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instance_index`, `instance_name` or `nemu_app_index`). The answer's `device` says the emulator the
     instance was on and the one it is on now: `alias`, `from` and `to` as the Runtime answered them
     ([runtime-interface.md](runtime-interface.md), "The emulator") and `same_name`. `true`: the hold is
-    released as ever (`hold.release` lists in `selfchecks_failed` a reconnect that failed). `false`, or
+    released as ever (`hold.release` lists in `selfchecks_failed` a reconnect that failed). `false` (so
+    of an instance the start had left without an emulator, whose `from` has no name), or
     `null` when the Runtime's answer never came: the change is made and the command done, but the pause it
     set stays (`hold.kept` `true`), so that a person looks first whether that emulator is the one meant:
     `note` says so, `next` names the `release-hold` that ends the pause, and `change_back` is the `config
@@ -4263,6 +4296,9 @@ the fragment registers, names the command.
   `external_runner`, `alias`) of its `undo`; the key and the vocabulary `runner_host_problem`; the
   operation kind `runner_host_place` and the step kind `place_host`; the existing
   `runner_declaration_invalid`, `operation_unfinished` and `config_unreadable`; no code is new.
+- **An instance without an emulator** (since 0.12.200; "An instance the start left without an
+  emulator"): `install_caveat` `emulators_unresolved` (`count`, `names` the aliases), a note of the
+  outcome of every operation whose start left one, done or refused; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

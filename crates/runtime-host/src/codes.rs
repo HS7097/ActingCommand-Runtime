@@ -4685,7 +4685,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// Workflow #479 F-2: the handset's device system has no backend in this build (an iOS
         /// handset before its capture slice), so it is never available to policy.
         DeviceSystem => "device_system",
-        /// A publisher other than these five.
+        /// Since 0.12.200: the start's discovery answered and did not resolve the emulator the
+        /// instance's entry names (with `failure_code`, the code the entry was refused with).
+        EmulatorUnresolved => "emulator_unresolved",
+        /// A publisher other than these six.
         OtherPublisher => "other_publisher",
         /// The instance's facts are missing or unreadable.
         FactsMissing => "facts_missing",

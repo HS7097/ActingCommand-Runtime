@@ -389,6 +389,10 @@ mod gate_adb_port;
 // and by the start of `restart`.
 #[cfg(test)]
 mod gate_retire_ab_slots;
+// Test-only: since 0.12.200, an instance a start left without an emulator: the check after the start
+// fails for one the command left so or did not mend, and every answer names it.
+#[cfg(test)]
+mod gate_unresolved_emulator;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

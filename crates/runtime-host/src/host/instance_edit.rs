@@ -121,9 +121,13 @@
 //!   alone, a restart keeps none, and the runs may have failed for that emulator. What is of the instance
 //!   and not of its device stays: its pause, the idle planner and a startup package its pause holds back
 //!   in the queue. The answer names both emulators when it is asked to (`with_device`, `runtime-client`
-//!   46).
+//!   46). An instance whose emulator the start's discovery did not resolve
+//!   (`contracts/provider-startup.md`, "An entry the discovery does not resolve") is given one so too:
+//!   there is no emulator before, and once the registration is replaced the start's withdrawal of its
+//!   availability gives way to that of an instance not checked yet.
 //! - **The records**, those a start of the file writes: for a changed application or emulator the
-//!   instance's `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
+//!   instance's `runtime.instance_bound` (none for a changed application of an instance without an
+//!   emulator), then the configuration facts (`config.subsystems`,
 //!   `config.selection`, the notes of its restored instruction values, `host.config_overrides` when
 //!   its rows changed, each `config.parameters.<fact section>` that changed). No record kind is new.
 //!   Then memory, each by its own lock: the configuration over the file in effect, for a changed emulator
@@ -454,9 +458,11 @@ impl HostShared {
         // Fix round 2: as it is registered now: a self-check of the instance that held the guard
         // while the change waited for it may have bound another port.
         let before = self.registered_now(plan.instance_id)?;
+        let left_out = before.unresolved_emulator().is_some();
         let bound = match &plan.registration {
             Some(registration) => Some(&registration.registered),
-            None => plan.application_id.is_some().then_some(&before),
+            // An instance the start left without an emulator is bound to nothing: no record of it.
+            None => (plan.application_id.is_some() && !left_out).then_some(&before),
         };
         if let Some(bound) = bound {
             super::lifecycle::append_instance_binding_event(&self.ledger, &self.events, bound)?;
@@ -486,7 +492,13 @@ impl HostShared {
             device: device.filter(|_| with_device),
             ..instance_change(plan.candidate.clone(), false)
         };
+        // Its emulator found, the start's withdrawal of it gives way to that of an instance not checked
+        // yet, as at a start of the file; the registration decides which of the two stands.
+        let found = (left_out && plan.registration.is_some()).then_some(plan.instance_id);
         self.edit_instance_memory(plan, checked)?;
+        if let Some(instance_id) = found {
+            self.withhold_policy_instance_availability(instance_id)?;
+        }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;
         let adopted = self

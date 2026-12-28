@@ -4688,3 +4688,30 @@ tests = [
     "actingcommand-actingd::process::actingd_answers_the_same_with_and_without_the_installation_variables",
 ]
 incident = ["#513"]
+
+# Since 0.12.200 (contracts/provider-startup.md, "An entry the discovery does not resolve"), the daemon's half: a start through actingd's assembly, the real backend registry and a real host, the discovery's answer scripted. An index the list does not have, between two entries that resolve and with start_emulator on: the start goes on, both others are bound, the entry has no runtime.instance_bound and one error record with instance_discovery_no_match, its alias and its index, and the start turn queues nothing. A name two emulators have, a port of a running and of a stopped emulator, a host and an adb that are not the discovered ones, in one start: one error each, under instance_discovery_ambiguous or instance_discovery_conflict with its own cause. No entry resolved: a list with an emulator starts, an empty list fails with instance_discovery_no_match and no runtime.started. The next start on the root that resolves the entry binds it. A start that resolves every entry writes the six provider observations, the discovery's whole, and one runtime.instance_bound per entry as before, and no word of the new state. Red without it: each start with a refused entry fails.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_unresolved_emulator::unresolved_emulator_one_missing_entry_leaves_the_start_and_the_others_as_they_are",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_unresolved_emulator::unresolved_emulator_each_cause_is_recorded_under_its_own_code",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_unresolved_emulator::unresolved_emulator_an_empty_list_still_fails_the_start_and_a_filled_one_does_not",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_unresolved_emulator::unresolved_emulator_the_next_start_that_resolves_the_entry_binds_it",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_unresolved_emulator::unresolved_emulator_a_start_that_resolves_every_entry_writes_what_it_wrote_before",
+]
+incident = ["12-28 one missing emulator stopped every start"]
+
+# Since 0.12.200 (contracts/install-cli.md, "An instance the start left without an emulator"; the coordinator's rulings of 12-28), the Lab's half: the rescue module on its fake Runtime, whose starts write the refusals of their discovery to their logs as actingd does. config replace of a file with a wrong index, and instance add with one, over a start that had resolved every entry: post_check_failed by the row emulators alone, new naming the instance, the hold kept, the new file in place and the replaced one kept (t1). An instance the closed start had left out already, over a config replace that leaves its entry as it was: done, the hold handed back, new and changed empty (t2). The same instance, over an instance device that writes its entry with another wrong index: post_check_failed, changed naming it; over an instance device of the other instance: done (t3). The closed start's log not there, and one that ends before its open's line: not_evaluated, closed_start_log_unread, done (t4). deploy, rollback and up over an instance the closed start had resolved: done, the row passes and judges nothing (t5). Two instances the closed start had left out already, over a config replace and a config restore of a file with another wrong index of one of them: post_check_failed, changed naming that one alone, both named, no value of an entry in the answer or the journal; one that start had left out, taken out of the file since and added again by the new one: the same (t6). The config replace of t6 stopped once its check began, before its end was recorded: op resume runs the check again and refuses the same (t7). The replaced file gone, the replaced file rewritten and the new file rewritten once the checks run: not_evaluated, replaced_config_unread or current_config_unread with the read's failure or build_invalid, done (t8). In each the answer's emulators_unresolved and the caveat of that name name the instance, and the row holds its refusal. Red without it: t1, t3, t6 and t7 are done, and no answer names the instance.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t1_a_command_that_leaves_an_instance_without_one_fails_its_check",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t2_one_left_so_before_is_named_and_fails_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t3_an_entry_the_command_wrote_and_did_not_mend_fails",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t4_without_the_closed_starts_log_nothing_is_judged",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t5_deploy_rollback_and_up_only_name_it",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t6_a_file_that_changes_such_an_entry_and_does_not_mend_it_fails",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t7_a_resumed_check_judges_the_same",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t8_without_either_configuration_nothing_is_judged",
+]
+incident = ["12-28 one missing emulator stopped every start"]

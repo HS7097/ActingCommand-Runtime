@@ -798,13 +798,16 @@ pub(crate) struct PolicyEvaluationContext<'a> {
 /// Workflow #469 H1 (register §1.397; the design's place 3): who withdrew an application's
 /// availability, the word `availability_source` of `instance_unavailable`, with the handset's
 /// `device_link_state` beside `device_link` and its `device_hold` beside `device_state` when the
-/// record names one the vocabulary knows. The host reads it from the active
-/// `session.instance.available` record the projection resolved; it changes no decision.
+/// record names one the vocabulary knows, and (since 0.12.200) its `failure_code` beside
+/// `emulator_unresolved`, the code the start refused the instance's entry with. The host reads it
+/// from the active `session.instance.available` record the projection resolved; it changes no
+/// decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AvailabilityWithdrawal {
     pub(crate) source: crate::codes::AvailabilitySource,
     pub(crate) device_link_state: Option<actingcommand_contract::DeviceLinkState>,
     pub(crate) device_hold: Option<crate::codes::DeviceHold>,
+    pub(crate) failure_code: Option<actingcommand_contract::outcome::Code>,
 }
 
 impl AvailabilityWithdrawal {
@@ -815,8 +818,12 @@ impl AvailabilityWithdrawal {
             Some(state) => outcome.device_link_state(state),
             None => outcome,
         };
-        match self.device_hold {
+        let outcome = match self.device_hold {
             Some(hold) => outcome.device_hold(hold),
+            None => outcome,
+        };
+        match self.failure_code {
+            Some(code) => outcome.failure_code(code),
             None => outcome,
         }
     }

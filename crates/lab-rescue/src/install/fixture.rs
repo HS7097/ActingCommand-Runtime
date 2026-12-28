@@ -1465,6 +1465,29 @@ pub(super) struct FakeRuntime {
     /// Workflow #513 hot slice 5: what judges the file of a [`FakeChange::Judged`] before it takes
     /// effect (none by default).
     pub(super) change_judge: RefCell<Option<ChangeJudge>>,
+    /// Since 0.12.200: the refusals every start's discovery gives, each of one entry alone (none by
+    /// default), which it writes to its log as actingd does ([`start_lines`]).
+    pub(super) unresolved_at_start: RefCell<Vec<Outcome>>,
+    /// Since 0.12.200: the log a close names as the closed start's: the last start's; of the Runtime
+    /// a test booted, the one [`FakeRuntime::booted_with`] wrote, else a name with no file.
+    start_log: RefCell<PathBuf>,
+}
+
+/// Since 0.12.200: the daemon lines of a start as actingd writes them: the `refusals` its discovery
+/// gave while it started, then, the start over, its open's line.
+fn start_lines(refusals: &[Outcome]) -> String {
+    let open = json!({"schema_version": "actingcommand.outcome.v1", "code": "ledger_opened",
+        "category": "info", "values": {"sql_read_ms": 0, "verify_ms": 0, "material_ms": 0,
+        "restore_ms": 0, "meta_ms": 10, "tail_ms": 20, "index_ms": 1_000, "import_ms": 0,
+        "timeout_ms": 600_000}});
+    let mut lines = String::new();
+    for refusal in refusals {
+        let refusal =
+            serde_json::to_string(&refusal.envelope(Detail::Full)).expect("a refusal's envelope");
+        lines.push_str(&format!("OUTCOME actingd: {refusal}\n"));
+    }
+    lines.push_str(&format!("OUTCOME actingd: {open}\n"));
+    lines
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1667,7 +1690,16 @@ impl FakeRuntime {
             devices_asked: Cell::new(0),
             late: RefCell::new(None),
             change_judge: RefCell::new(None),
+            unresolved_at_start: RefCell::new(Vec::new()),
+            start_log: RefCell::new(PathBuf::from("neutral.log")),
         }
+    }
+
+    /// Since 0.12.200: the log `log` of the start of the Runtime a test booted, whose discovery gave
+    /// `refusals`; the next close names it.
+    pub(super) fn booted_with(&self, log: &Path, refusals: &[Outcome]) {
+        fs::write(log, start_lines(refusals)).expect("write the booted start's log");
+        *self.start_log.borrow_mut() = log.to_path_buf();
     }
 
     /// External runners E3: the change a [`FakeChange::Late`] was making takes effect, if there is
@@ -2467,7 +2499,10 @@ impl RuntimeLink for FakeRuntime {
         self.running.set(false);
         Ok(Closed {
             wait: json!({"state": "completed"}),
-            terminal: Some(("runtime_stopped".to_owned(), "neutral.log".to_owned())),
+            terminal: Some((
+                "runtime_stopped".to_owned(),
+                self.start_log.borrow().to_string_lossy().into_owned(),
+            )),
             stopped: true,
         })
     }
@@ -2498,17 +2533,14 @@ impl RuntimeLink for FakeRuntime {
             .pop_front()
             .unwrap_or(FakeStart::Ready { after_ms: 2_000 });
         self.calls.borrow_mut().push(format!("spawn {build}"));
-        let open = json!({"schema_version": "actingcommand.outcome.v1", "code": "ledger_opened",
-            "category": "info", "values": {"sql_read_ms": 0, "verify_ms": 0, "material_ms": 0,
-            "restore_ms": 0, "meta_ms": 10, "tail_ms": 20, "index_ms": 1_000, "import_ms": 0,
-            "timeout_ms": 600_000}});
-        let mut lines = format!("OUTCOME actingd: {open}\n");
+        let mut lines = start_lines(&self.unresolved_at_start.borrow());
         if let FakeStart::Refused { spelling } = behaviour {
             let refusal = serde_json::to_string(&Outcome::relayed(spelling).envelope(Detail::Full))
                 .expect("the refusal's envelope");
             lines.push_str(&format!("OUTCOME actingd: {refusal}\n"));
         }
         fs::write(log, lines).expect("write the start log");
+        *self.start_log.borrow_mut() = log.to_path_buf();
         *self.pending.borrow_mut() = Some((self.clock.get(), behaviour, build));
         Ok(Box::new(FakeStarted(behaviour)))
     }

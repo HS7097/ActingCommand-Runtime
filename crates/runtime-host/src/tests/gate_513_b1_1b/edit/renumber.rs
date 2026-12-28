@@ -10,6 +10,7 @@
 // fake answers no read of an emulator's status. A's stuck recovery is off (`backend_rows`) but in (10): a
 // failed preparation starts no ladder. Nothing reaches a device or runs a vendor's tool.
 
+use super::super::super::gate_398_rd1b::last_availability;
 use super::backends::{available, instruct_touch, recovering_rows};
 use super::*;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
@@ -927,7 +928,135 @@ fn renumber_h11_a_start_and_a_stop_after_the_change_name_the_new_number_to_the_v
     }
 }
 
-// (12) The real registry: the new registration of A is built and resolved while the one before stays in
+/// The source of the withdrawal of an instance whose number the start's discovery did not find.
+const LEFT_OUT: &str = "emulator_discovery:instance_discovery_no_match";
+
+/// A start of `root` running the file in use, whose discovery does not find A's number
+/// (contracts/provider-startup.md, "An entry the discovery does not resolve"): the fake resolves A as the
+/// real registry resolves an entry registered with that refusal. The table's own registry, which no start
+/// reads, holds A on the number before.
+fn start_left_out(root: &TempDir, ids: [InstanceId; 3], states: &[Arc<FakeState>; 3]) -> EditBench {
+    register_backends(&states[0], BACKENDS);
+    let refusal = Outcome::relayed("instance_discovery_no_match")
+        .alias(A)
+        .instance_index(BEFORE.index);
+    let resolved = ExecutionBackendRegistry::from_assembly(crate::ProviderAssembly {
+        instances: vec![InstanceSpec::real(BEFORE.of_a(ids[0])).with_unresolved_emulator(refusal)],
+        vision: None,
+        discovery: None,
+    })
+    .expect("a registry of A")
+    .resolve(A)
+    .expect("A is registered");
+    let resolved = Arc::new(Mutex::new(resolved));
+    let provider = on_emulator(ids, states, Arc::clone(&resolved));
+    start_with_table(
+        Applications::holding(Arc::new(provider), BEFORE.of_a(ids[0]), Some(resolved)),
+        file_settings(config(root), root.path(), ids, false)
+            .with_config_manifest(manifest_with(ids, backend_rows(BACKENDS))),
+    )
+}
+
+// (12) The start's discovery did not find A's number, so A has no emulator and is unavailable for that. A
+// file with another number the discovery does not report either is `discovery_failed`, A as it was; one with
+// the number it reports puts A on that emulator without a restart: its first `runtime.instance_bound`, the
+// answer naming none before, nothing opened, and A unavailable as one not checked yet, no longer for its
+// number. A's resume opens the emulator and passes, and A is available. Goes red when such an instance waits
+// for a restart, and when the reason of the start outlives the change.
+#[test]
+fn renumber_h12_an_instance_left_without_an_emulator_gets_the_one_the_file_names() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_left_out(&root, ids, &states);
+    let host = &bench.host;
+    let withdrawn = || last_availability(&all_events(host), A);
+    assert_eq!(withdrawn(), (false, LEFT_OUT.to_owned()));
+    assert!(!summary(host).emulators.contains_key(A));
+    pause_released(host, A, 5770);
+    answer_on(&bench, &root, ids, AFTER);
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[BEFORE]));
+    let refused = assert_answer_refused(
+        &bench,
+        InstanceChangeProblem::DiscoveryFailed,
+        "a number the discovery does not report",
+    );
+    assert_eq!(causes(&refused), ["instance_discovery_no_match"]);
+    assert_eq!(withdrawn(), (false, LEFT_OUT.to_owned()));
+
+    answer_on(&bench, &root, ids, AFTER);
+    let (receipt, outcome) = apply_asking_for_the_device(host);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_eq!(
+        device_of(&receipt),
+        Some(InstanceDeviceChange {
+            from: InstanceDeviceView {
+                instance_index: None,
+                instance_name: None,
+                running: None,
+                ..BEFORE.viewed()
+            },
+            to: AFTER.viewed(),
+            same_name: false,
+        })
+    );
+    assert_eq!(
+        bound_records(host, A),
+        [(
+            InstanceBindingSource::Discovered,
+            Some(AFTER.index),
+            Some(AFTER.name.to_owned())
+        )]
+    );
+    assert_eq!(
+        summary(host).emulators[A],
+        (AFTER.index, AFTER.name.to_owned(), Some(AFTER.port()))
+    );
+    assert_eq!(
+        withdrawn(),
+        (false, "backend_selfcheck:unchecked".to_owned())
+    );
+    assert_eq!(sessions(&states)[0], [0, 0, 0], "nothing is opened");
+
+    let check = resumed_check(host, 5771);
+    assert!(
+        check.capture.ok && check.touch.ok && check.failure_code.is_none(),
+        "{check:?}"
+    );
+    assert_eq!(sessions(&states)[0][1], 1, "opened once");
+    assert!(withdrawn().0, "available");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (13) The application of an instance without an emulator changed: taken as any, with no
+// `runtime.instance_bound`, since it is bound to nothing, and A stays unavailable for its number. Goes red
+// when the change records A as bound.
+#[test]
+fn renumber_h13_an_application_changed_without_an_emulator_records_no_binding() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_left_out(&root, ids, &states);
+    let host = &bench.host;
+    pause_released(host, A, 5775);
+    let edit = Edit {
+        rows: |_| backend_rows(BACKENDS),
+        ..application_changed()
+    };
+    assert_applied(&bench, &root, ids, &edit);
+    assert!(bound_records(host, A).is_empty(), "bound to nothing");
+    assert_eq!(
+        last_availability(&all_events(host), A),
+        (false, LEFT_OUT.to_owned())
+    );
+    assert_eq!(sessions(&states)[0], [0, 0, 0], "nothing is opened");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (14) The real registry: the new registration of A is built and resolved while the one before stays in
 // use, and is refused for an instance the table does not hold under that alias and id. Once it takes its
 // place, every read by a number goes to the new one: the emulator's status, the capture's index and port,
 // and the state of A's application that a paired open reads, which is read again and not kept; the

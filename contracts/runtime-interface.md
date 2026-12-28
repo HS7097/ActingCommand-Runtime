@@ -1519,7 +1519,11 @@ before, and, as at a restart, the waits of the instance's tasks whose runs kept 
 set aside ([policy-suspension.md](policy-suspension.md)): such a task waits no longer for the time it had;
 the pause, a waiting startup package and every reading of the account are the
 instance's and stay. Whether the new
-one opens is known at the next preparation, no failure starting a ladder before. **A fence** refuses it as
+one opens is known at the next preparation, no failure starting a ladder before. An instance the start left
+without an emulator ([provider-startup.md](provider-startup.md), "An entry the discovery does not resolve") is
+given one the same way: `from` names neither number nor name, and the start's withdrawal of its availability
+gives way to that of an instance not checked yet; a changed `application_id` alone records no
+`runtime.instance_bound` of it, which is bound to nothing. **A fence** refuses it as
 it refuses a changed backend: one left by a close that was not confirmed on the emulator before ends only
 by a self-check that passes there or with the process, so once that emulator is gone the way out is a
 restart: stop the Runtime, put the file in place, start it. An apply sent with `with_device` `true`
