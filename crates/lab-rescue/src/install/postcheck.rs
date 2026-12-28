@@ -26,7 +26,7 @@
 //! | `open` | the open's phases within the deadline, no `ledger_open_slow` | no |
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
-//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already; of every other start nothing, the row only names them | yes |
+//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already, the one whose entry `instance add` or `instance device` wrote not among them; of every other start nothing, the row only names them | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
 //! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`; since 0.12.197, without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
@@ -208,9 +208,15 @@ pub(crate) enum EmulatorsBefore<'a> {
     /// Nothing: the start is not that of a file the operation put in place, so what it left out is
     /// no fault of the operation's.
     NotJudged,
-    /// The log of the start the operation closed before it put its file in place, as its close
-    /// recorded it; `None` when the close recorded none.
-    ClosedStart(Option<&'a Path>),
+    /// The start the operation closed before it put its file in place.
+    ClosedStart {
+        /// That start's log, as the operation's close recorded it; `None` when it recorded none.
+        log: Option<&'a Path>,
+        /// The instance whose entry the operation's command added or changed, by the alias the
+        /// command recorded ([`super::config_swap::entry_changed`]); `None` for a command that
+        /// recorded none.
+        changed: Option<&'a str>,
+    },
 }
 
 /// What the checks judge against.
@@ -361,11 +367,12 @@ fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
 /// coordinator's ruling of 12-28): the row `emulators`, from the start's own log: every instance the
 /// start left without an emulator, each with the refusal of its entry (`unresolved`). Of the start of
 /// a file the operation put in place, one the start it closed had not left so (`new`) is the
-/// operation's fault and fails the row; one that start had left so already is not, and passes. Of
-/// every other start (an update's, a rollback's, `install start`'s, a return's to the file of before)
-/// the row passes and only names them. A start log that cannot be read, or, with an instance to
-/// judge, no log of the closed start read up to its open, shows nothing to judge by:
-/// `not_evaluated`, `why` saying which.
+/// operation's fault and fails the row, and so does one that start had left so already whose entry
+/// the operation's command added or changed (`changed`), which did not mend it; any other that start
+/// had left so already is not, and passes. Of every other start (an update's, a rollback's, `install
+/// start`'s, a return's to the file of before) the row passes and only names them. A start log that
+/// cannot be read, or, with an instance to judge, no log of the closed start read up to its open,
+/// shows nothing to judge by: `not_evaluated`, `why` saying which.
 fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
     let started = match logged_discovery(inputs.log) {
         Ok(started) => started,
@@ -392,15 +399,19 @@ fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
     let result = match inputs.emulators {
         _ if started.unresolved.is_empty() => CheckResult::Pass,
         EmulatorsBefore::NotJudged => CheckResult::Pass,
-        EmulatorsBefore::ClosedStart(log) => match log.map(logged_discovery) {
+        EmulatorsBefore::ClosedStart { log, changed } => match log.map(logged_discovery) {
             Some(Ok(before)) if before.complete => {
-                let new = started
+                let (known, new) = started
                     .unresolved
                     .keys()
-                    .filter(|alias| !before.unresolved.contains_key(*alias))
+                    .partition::<Vec<_>, _>(|alias| before.unresolved.contains_key(*alias));
+                let touched = known
+                    .into_iter()
+                    .filter(|alias| changed == Some(alias.as_str()))
                     .collect::<Vec<_>>();
                 values["new"] = json!(new);
-                verdict(new.is_empty())
+                values["changed"] = json!(touched);
+                verdict(new.is_empty() && touched.is_empty())
             }
             unread => {
                 values["why"] = json!("closed_start_log_unread");

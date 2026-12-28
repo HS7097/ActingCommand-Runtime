@@ -4609,3 +4609,15 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::gate_unresolved_emulator::unresolved_emulator_a_start_that_resolves_every_entry_writes_what_it_wrote_before",
 ]
 incident = ["12-28 one missing emulator stopped every start"]
+
+# Since 0.12.200 (contracts/install-cli.md, "An instance the start left without an emulator"; the coordinator's rulings of 12-28), the Lab's half: the rescue module on its fake Runtime, whose starts write the refusals of their discovery to their logs as actingd does. config replace of a file with a wrong index, and instance add with one, over a start that had resolved every entry: post_check_failed by the row emulators alone, new naming the instance, the hold kept, the new file in place and the replaced one kept (t1). An instance the closed start had left out already, over a config replace that leaves its entry as it was: done, the hold handed back, new and changed empty (t2). The same instance, over an instance device that writes its entry with another wrong index: post_check_failed, changed naming it; over an instance device of the other instance: done (t3). The closed start's log not there, and one that ends before its open's line: not_evaluated, closed_start_log_unread, done (t4). deploy, rollback and up over an instance the closed start had resolved: done, the row passes and judges nothing (t5). In each the answer's emulators_unresolved and the caveat of that name name the instance, and the row holds its refusal. Red without it: t1 and t3 are done, and no answer names the instance.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t1_a_command_that_leaves_an_instance_without_one_fails_its_check",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t2_one_left_so_before_is_named_and_fails_nothing",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t3_an_entry_the_command_wrote_and_did_not_mend_fails",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t4_without_the_closed_starts_log_nothing_is_judged",
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t5_deploy_rollback_and_up_only_name_it",
+]
+incident = ["12-28 one missing emulator stopped every start"]

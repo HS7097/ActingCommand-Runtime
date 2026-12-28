@@ -567,12 +567,9 @@ pub(crate) fn instructions_refusal(
     if journal.kind != OperationKind::ConfigReplace || applied {
         return Ok(None);
     }
-    // The instance `instance add` added or `instance device` changed; Workflow #515
-    // CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files are checked
-    // over the instructions too.
-    let changed = [ADDED_INPUT, DEVICE_INPUT]
-        .iter()
-        .find_map(|input| journal.inputs.get(*input));
+    // Workflow #515 CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files
+    // are checked over the instructions too.
+    let changed = entry_record(journal);
     let command = journal.kind.location();
     let host = operation.host();
     let rows = host
@@ -1398,6 +1395,21 @@ pub(crate) fn stays_apart(
         json!({"resume": ["op", "resume", operation.id()]}),
     );
     StepEnd::Stays(refusal, members)
+}
+
+/// The record of the instance whose entry the command of the `config_replace` `journal` wrote and
+/// committed with a restart: the one `instance add` added or `instance device` changed. `None` for
+/// `config replace` and `config restore`, which record no instance.
+fn entry_record(journal: &journal::Journal) -> Option<&Value> {
+    [ADDED_INPUT, DEVICE_INPUT]
+        .iter()
+        .find_map(|input| journal.inputs.get(*input))
+}
+
+/// Since 0.12.200: the alias of the instance [`entry_record`] records, by which the check after the
+/// start (the row `emulators`) knows the entry the operation changed.
+pub(crate) fn entry_changed(journal: &journal::Journal) -> Option<&str> {
+    entry_record(journal)?.get("alias")?.as_str()
 }
 
 /// The aliases whose handset or row the `config_replace` `journal` put in or took out: the one its input
