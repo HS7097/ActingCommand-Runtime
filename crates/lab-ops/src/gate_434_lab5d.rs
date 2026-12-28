@@ -270,7 +270,7 @@ fn packs_answer() -> (TempDir, packs::Answer) {
         .collect::<Vec<_>>();
     let document = json!({"instances": [], "policy": {"procedure_manifest": bindings}});
     fs::write(&config, document.to_string()).expect("write the configuration");
-    let answer = packs::read(None, &config, &packs::Query::default())
+    let answer = packs::read(&config, &packs::Query::default())
         .unwrap_or_else(|error| panic!("packs refused the configuration: {error}"));
     (root, answer)
 }

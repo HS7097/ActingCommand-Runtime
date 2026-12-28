@@ -14,11 +14,9 @@
 //! caller that passes a budget has lists cut (`<list>_truncated`, §2.2; Workflow #434 LAB-5D:
 //! `Diagnosis::within_budget`, whose order is here; MCP passes its output budget).
 //!
-//! `actingd suspended` reads the configuration of the generation `install\active.json` selects
-//! at this call (`suspension_source`): an MCP server started before a deploy reads the deployed
-//! generation, not the one it started with, also when the fixed entry started it with an
-//! inherited selection (the train 4 review ruling on MCP-11, applied to the stale `current`
-//! digest of a suspension lift reported on 10-13).
+//! `actingd suspended` reads the root's configuration file at this call (`suspension_source`): an
+//! MCP server started before a deploy reads the deployed one (the train 4 review ruling on MCP-11,
+//! applied to the stale `current` digest of a suspension lift reported on 10-13).
 //!
 //! Workflow #378 A5: the CLI line also carries `outcome` (`runtime_diagnosis_reported`, or the
 //! failure alone), and the report status (`suspended_report`) carries the outcome of a report
@@ -74,10 +72,10 @@ use actingcommand_contract::outcome::{
     Category, CauseRelation, Code, CodeStr, Detail, Outcome, OutcomeEnvelope, RawSource,
 };
 use actingcommand_contract::{
-    CommandPayload, DiagnosticOutcomePayload, EventPayload, EventQuery, EventType,
-    InstalledProcess, InstanceId, LedgerView, MAX_QUERY_RUNS_ROWS, MAX_RUNTIME_EVENT_QUERY_EVENTS,
-    PolicyExecutionOutcome, PolicyExecutionPayload, PolicyFailureDisposition, PolicyPayload,
-    ProjectedEvent, ProjectionPayload, QueryRunsPage, QueryRunsRequest, QueryRunsRow, RequestId,
+    CommandPayload, DiagnosticOutcomePayload, EventPayload, EventQuery, EventType, InstanceId,
+    LedgerView, MAX_QUERY_RUNS_ROWS, MAX_RUNTIME_EVENT_QUERY_EVENTS, PolicyExecutionOutcome,
+    PolicyExecutionPayload, PolicyFailureDisposition, PolicyPayload, ProjectedEvent,
+    ProjectionPayload, QueryRunsPage, QueryRunsRequest, QueryRunsRow, RequestId,
     RuntimeControlPlaneStatus, RuntimeEventQueryCursor, RuntimeEventQueryPage,
     RuntimeEventQueryPageRequest, RuntimePayload, TaskId, scheduled_failure_code_str,
 };
@@ -232,14 +230,13 @@ pub struct SuspensionReport(Result<JoinHandle<Result<Captured, ChildFailure>>, O
 
 impl SuspensionReport {
     /// Starts `<program root>\runtime\actingcommand-actingd.exe suspended --config <config>
-    /// --deadline-ms <ms>` of the generation selected at this call, found from `root` (the CLI's
-    /// `--root`, or the
-    /// `--root` the MCP server was given), never from a selection this process holds from an
-    /// earlier moment. ROUT-L RL-1c fix 1 (#411 H1): the child reads the ledger until
+    /// --deadline-ms <ms>` of the install root, found from `root` (the CLI's `--root`, or the
+    /// `--root` the MCP server was given). ROUT-L RL-1c fix 1 (#411 H1): the child reads the ledger
+    /// until
     /// `--deadline-ms`, [`SUSPENDED_ANSWER_MARGIN`] before `deadline`, and answers with what it
     /// read; a child still running at `deadline` is ended there, never left running.
     pub fn start(root: Option<&Path>, deadline: Instant) -> Self {
-        let (program_root, config, installation) = match suspension_source(root) {
+        let (program_root, config) = match suspension_source(root) {
             Ok(source) => source,
             Err(outcome) => return Self(Err(outcome)),
         };
@@ -254,33 +251,24 @@ impl SuspensionReport {
             .arg(config)
             .arg("--deadline-ms")
             .arg(read_ms.to_string());
-        child::pin_child(&mut command, installation.as_ref());
         Self(Ok(thread::spawn(move || {
             child::run_captured_ending(command, deadline)
         })))
     }
 }
 
-/// The program root, the configuration and the installation of the generation selected now; or
-/// the outcome that says why there is none, with the outcomes `actingctl packs` answers.
-/// `packs::selected_config` reads an installed process's selection again from
-/// `install\active.json` as it is now (`packs::current_selection`), not the one the process holds
-/// from its start, which the fixed entry `<root>\runtime\actingctl.exe` may have handed it.
-/// Without an install selection the configuration is `<root>\actingd.config.json`, which the
-/// child reads anew at every call and whose folder is the program root.
-fn suspension_source(
-    root: Option<&Path>,
-) -> Result<(PathBuf, PathBuf, Option<InstalledProcess>), Outcome> {
-    let (installation, config) = packs::selected_config(root).map_err(|error| error.outcome())?;
-    let program_root = match &installation {
-        Some(selected) => selected.program_root(),
-        // A configuration without a folder.
-        None => config
-            .parent()
-            .map(Path::to_path_buf)
-            .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved).path(&config))?,
-    };
-    Ok((program_root, config, installation))
+/// The program root and the configuration of the install root (`packs::selected_config`), or the
+/// outcome that says why there is none, with the outcomes `actingctl packs` answers. The
+/// configuration is `<root>\actingd.config.json`, which the child reads anew at every call and
+/// whose folder is the program root.
+fn suspension_source(root: Option<&Path>) -> Result<(PathBuf, PathBuf), Outcome> {
+    let config = packs::selected_config(root).map_err(|error| error.outcome())?;
+    // A configuration without a folder.
+    let program_root = config
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved).path(&config))?;
+    Ok((program_root, config))
 }
 
 /// #422 QR-2b: the clock a diagnosis checks its deadline on. A diagnosis reads the system's

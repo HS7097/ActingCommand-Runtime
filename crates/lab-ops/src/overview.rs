@@ -13,9 +13,9 @@
 //!
 //! Workflow #389 MCP-9a (command table §4.10) adds three blocks: `catalog`, the active policy
 //! catalog generation from the program fact `config.catalog` (null while none is active);
-//! `config_generation`, the generation the Runtime runs (`config.selection`) beside the one the
-//! install root selects now (`install\active.json`), with `config_generation_mismatch` when they
-//! differ and `package_binding_unreadable` for each binding of the selected generation that is
+//! `config_generation`, the generation the Runtime runs where its `config.selection` names one
+//! (since 0.12.200 no install root selects one: the block of a single-location root stays empty),
+//! with `package_binding_unreadable` for each binding of the root's configuration that is
 //! missing or unreadable (MCP-11's read); `watchdog`, `actingctl watchdog status` read locally
 //! (null without an install root).
 //!
@@ -53,8 +53,8 @@
 //! #422 OV-24K (v0.12.20): the `performance` block writes each distinct dwell object once
 //! (`performance_answer`); `performance` and `fact_refresh` are not read once the call budget is
 //! spent (`<block>_incomplete`, `call_budget_exhausted`), as a run is not; and
-//! `config_generation_mismatch` also warns when the selected configuration file's sha256 is not
-//! the one actingd runs (`config.selection`), so on an install without generations too.
+//! `config_generation_mismatch` warns when the root's configuration file's sha256 is not
+//! the one actingd runs (`config.selection`).
 //!
 //! Workflow #429 R-0b2 (register §1.243): each instance row carries `activity`, what the instance
 //! does now, the member of the block's one Status read; no other read gives it, and MCP never
@@ -86,16 +86,17 @@
 
 use crate::budget::Budget;
 use crate::cli_line;
-use crate::codes::{ActingctlCode, ArgumentProblem};
+use crate::codes::{ActingctlCode, ArgumentProblem, InstallLocation};
 use crate::front::Connection;
 use crate::initiator::Initiator;
 use crate::instance_selector::{self, SelectorMiss};
+use crate::locate;
 use crate::scheduling::PAUSE_OWNER_EPOCH;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     ADB_GATE_FACT_KEY, APPLICATION_FOREGROUND_FACT_KEY, CONFIG_CATALOG_FACT_KEY,
-    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, FactScalar, FactValue, InstalledProcess, InstanceId,
+    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, FactScalar, FactValue, InstanceId,
     RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRefreshStatus, RuntimeFactScope,
     RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeMonitorInstanceStatus,
     RuntimePerformanceStatus, RuntimeScheduleExplanation,
@@ -242,8 +243,7 @@ pub struct OverviewRequest {
 
 /// Where the install lives, as the side found it.
 pub struct Place<'a> {
-    /// The program root: the selected slot `<root>\<A|B>`, or the install root of a layout
-    /// without slots; its `runtime\BUILD-MANIFEST.json` is the build.
+    /// The program root, whose `runtime\BUILD-MANIFEST.json` is the build: the install root.
     pub root: Option<&'a Path>,
     /// The install root that holds `tools\actinglab.exe`.
     pub install_root: Option<&'a Path>,
@@ -311,9 +311,8 @@ impl Failure {
 /// The overview `request` asks for, read with `client` until `deadline`. `client` is the
 /// Runtime connection, or the `{class, outcome}` the side renders when actingd does not answer:
 /// then `daemon` is `{online: false, error}` and there is no `instances` member at all, since no
-/// answer is not an empty system (nor a `catalog`; `config_generation` then has only what the
-/// install root selects). `envelope` writes an outcome inside a block (the watchdog's) as the
-/// side writes one.
+/// answer is not an empty system (nor a `catalog`; `config_generation` is then empty). `envelope`
+/// writes an outcome inside a block (the watchdog's) as the side writes one.
 pub fn read(
     client: Result<&RuntimeClient, Value>,
     request: &OverviewRequest,
@@ -330,7 +329,7 @@ pub fn read(
     // Workflow #389 MCP-9a: the blocks read locally, as the install block is.
     let selected = sections
         .contains(Section::ConfigGeneration)
-        .then(|| selected_generation(place, &mut warnings))
+        .then(|| selected_config(place, &mut warnings))
         .flatten();
     let watchdog = sections
         .contains(Section::Watchdog)
@@ -561,38 +560,32 @@ pub fn read(
     Ok(Overview { result, warnings })
 }
 
-/// The generation the install root selects now and the configuration it selects.
+/// The install root's configuration file as it is now.
 struct Selected {
-    /// `None` for an install root without generations (no `install\active.json`).
-    generation: Option<u64>,
     config: PathBuf,
     /// #422 OV-24K: the configuration file's `sha256:<hex>`, as actingd names the file it read
     /// in `config.selection`; `None` when the file could not be read.
     config_sha256: Option<String>,
 }
 
-/// The configuration generation the install root selects now, read as `actingctl packs` reads
-/// it (`install\active.json`, Workflow #389 MCP-11), and one `package_binding_unreadable` warning
+/// The install root's configuration, read as `actingctl packs` reads it (Workflow #389 MCP-11), and
+/// one `package_binding_unreadable` warning
 /// per binding of that configuration whose path is missing or cannot be read (command table
 /// §4.10; M-PKG §5.5: no package content is pinned, only the bound paths are checked). Without
-/// an install root there is nothing to read; a selection or configuration that cannot be read is
+/// an install root there is nothing to read; a configuration that cannot be read is
 /// its refusal, as a warning. #422 OV-24K: the configuration file's bytes are read once more for
 /// their sha256; a file that cannot be read for it is a warning too, unless the packs read
 /// already warned about the configuration.
-fn selected_generation(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Option<Selected> {
+fn selected_config(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Option<Selected> {
     let root = place.install_root?;
-    let (installation, config) = match crate::packs::selected_config(Some(root)) {
-        Ok(selected) => selected,
+    let config = match crate::packs::selected_config(Some(root)) {
+        Ok(config) => config,
         Err(error) => {
             warnings.push(Warning::Outcome(error.outcome()));
             return None;
         }
     };
-    let packs_warned = match crate::packs::read(
-        installation.as_ref(),
-        &config,
-        &crate::packs::Query::default(),
-    ) {
+    let packs_warned = match crate::packs::read(&config, &crate::packs::Query::default()) {
         Ok(answer) => {
             warnings.extend(
                 answer
@@ -619,47 +612,36 @@ fn selected_generation(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Option
         }
     };
     Some(Selected {
-        generation: installation.map(|installation| installation.selection().generation),
         config,
         config_sha256,
     })
 }
 
-/// `{running?, selected?}`: the configuration generation the Runtime runs (`config.selection`,
-/// an installed Runtime only) and the one the install root selects now; when both are known and
-/// differ, the warning `config_generation_mismatch` names the selected configuration (`path`): a
-/// restart is needed for it to take effect. #422 OV-24K: so it does, once, when the selected
+/// `{running?}`: the configuration generation the Runtime's `config.selection` names, which a Runtime
+/// started from an A/B installation recorded and no Runtime of a single-location root does, so there
+/// the block is empty. The install root selects no generation since 0.12.200, so `selected`, which a
+/// single-location root's block never had, is given nowhere. #422 OV-24K: when the root's
 /// configuration file's sha256 is not the `config_sha256` of `config.selection`, the file actingd
-/// read at its start: an edit actingd has not loaded, on an install without generations too.
+/// read at its start, the warning `config_generation_mismatch` names the file (`path`): an edit
+/// actingd has not loaded, for which a restart is needed.
 fn config_generation_block(
     facts: Option<&RuntimeFactSnapshot>,
     selected: Option<&Selected>,
     warnings: &mut Vec<Warning>,
 ) -> Value {
     let running = facts.and_then(|facts| running_selection(facts, "config_generation"));
-    let running_generation = running.and_then(|generation| generation.parse::<u64>().ok());
     let running_config = facts.and_then(|facts| running_selection(facts, "config_sha256"));
     let mut block = Map::new();
-    if let Some(running) = running_generation {
+    if let Some(running) = running.and_then(|generation| generation.parse::<u64>().ok()) {
         block.insert("running".to_owned(), json!(running));
     }
-    if let Some(selected) = selected.and_then(|selected| selected.generation) {
-        block.insert("selected".to_owned(), json!(selected));
-    }
-    if let Some(selected) = selected {
-        let generation_differs = matches!(
-            (running_generation, selected.generation),
-            (Some(running), Some(generation)) if generation != running
-        );
-        let config_differs = matches!(
-            (running_config, selected.config_sha256.as_deref()),
-            (Some(running), Some(file)) if file != running
-        );
-        if generation_differs || config_differs {
-            warnings.push(Warning::Outcome(
-                Outcome::new(ActingctlCode::ConfigGenerationMismatch).path(&selected.config),
-            ));
-        }
+    if let Some(selected) = selected
+        && let (Some(running), Some(file)) = (running_config, selected.config_sha256.as_deref())
+        && file != running
+    {
+        warnings.push(Warning::Outcome(
+            Outcome::new(ActingctlCode::ConfigGenerationMismatch).path(&selected.config),
+        ));
     }
     Value::Object(block)
 }
@@ -1755,9 +1737,9 @@ fn run(
 ) -> Result<Map<String, Value>, Failure> {
     let (state_root, root, request) = parse(arguments)?;
     let deadline = Instant::now() + CLI_READ_BUDGET;
-    let (program_root, install_root) = install_roots(root.as_deref()).map_err(Failure::Install)?;
+    let install_root = install_root(root.as_deref()).map_err(Failure::Install)?;
     let place = Place {
-        root: program_root.as_deref(),
+        root: install_root.as_deref(),
         install_root: install_root.as_deref(),
         state_root: Some(&state_root),
     };
@@ -1802,48 +1784,18 @@ fn daemon_error(error: &RuntimeClientError, state_root: &Path, detail: Detail) -
     })
 }
 
-/// The program root and the install root, found as mcp-serve finds them (`mcp::runtime`,
-/// command table D5): this process's install selection, which a given `--root` must name; else
-/// the selection of `--root`, or `--root` itself when it has none; else the install root this
-/// executable runs from, when it runs from one.
-fn install_roots(root: Option<&Path>) -> Result<(Option<PathBuf>, Option<PathBuf>), Outcome> {
-    let process = actingcommand_contract::process_installation()
-        .map_err(|error| Outcome::new(error.code()))?;
-    let installation = match process {
-        Some(selected) => {
-            if let Some(root) = root {
-                // A --root that is not the root this process runs from, readable or not.
-                let mismatch = || {
-                    Outcome::new(ActingctlCode::InstallProcessRootMismatch)
-                        .path(root)
-                        .install_root(selected.root())
-                };
-                let canonical = fs::canonicalize(root).map_err(|error| {
-                    mismatch()
-                        .caused_by(Outcome::from_io_error(&error, IoOp::Canonicalize).path(root))
-                })?;
-                if canonical != selected.root() {
-                    return Err(mismatch());
-                }
-            }
-            Some(selected.clone())
-        }
-        None => root
-            .map(InstalledProcess::read)
-            .transpose()
-            .map_err(|error| Outcome::new(error.code()))?
-            .flatten(),
-    };
-    let program_root = installation
-        .as_ref()
-        .map(InstalledProcess::program_root)
-        .or_else(|| root.map(Path::to_path_buf))
-        .or_else(crate::packs::executable_install_root);
-    let install_root = installation
-        .as_ref()
-        .map(|selected| selected.root().to_path_buf())
-        .or_else(|| program_root.clone());
-    Ok((program_root, install_root))
+/// The install root, found as mcp-serve finds it (`mcp::runtime`, command table D5): `--root`, else
+/// the install root this executable runs from, when it runs from one. Since 0.12.200 an A/B
+/// installation, of this process or of `--root`, is refused as the installer refuses it
+/// (`locate::refuse_ab_process`, `locate::refuse_ab_root`).
+fn install_root(root: Option<&Path>) -> Result<Option<PathBuf>, Outcome> {
+    locate::refuse_ab_process(InstallLocation::Status)?;
+    if let Some(root) = root {
+        locate::refuse_given_root(root)?;
+    }
+    Ok(root
+        .map(Path::to_path_buf)
+        .or_else(crate::packs::executable_install_root))
 }
 
 /// Workflow #434 LAB-5B1: the flags `overview` takes, each with a value; [`parse`] refuses any
@@ -2382,60 +2334,44 @@ mod tests {
         );
     }
 
-    // §4.10: config_generation names the generation actingd runs (`config.selection`) and the
-    // one the install root selects now; when both are known and differ, the warning
-    // config_generation_mismatch names the selected configuration (`path`); otherwise there is
-    // no warning.
+    // §4.10, since 0.12.200: a Runtime of a single-location root records no generation in
+    // `config.selection` and its config_generation block is empty; a fact a Runtime started from an
+    // A/B installation recorded still reads, its generation as `running`; `selected` is never there.
+    // #422 OV-24K: the warning config_generation_mismatch names the root's configuration (`path`) when
+    // its sha256 is not the one the Runtime read; otherwise there is no warning.
     #[test]
-    fn mcp9a_config_generation_names_both_generations_and_warns_only_when_they_differ() {
-        let config_sha256 = format!("sha256:{}", "b".repeat(64));
-        let running = |generation: u64| {
+    fn config_generation_reads_an_old_fact_and_warns_only_of_another_file() {
+        let read = format!("sha256:{}", "b".repeat(64));
+        let running = |generation: Option<u64>| {
             facts(vec![
                 ConfigSelection {
-                    config_generation: Some(generation),
-                    config_sha256: config_sha256.clone(),
+                    config_generation: generation,
+                    config_sha256: read.clone(),
                     defaults_sha256: format!("sha256:{}", "c".repeat(64)),
                 }
                 .to_fact_record(1, OriginModule::Runtime),
             ])
         };
-        // #422 OV-24K: the selected file is the one actingd read (the same sha256), so only the
-        // generations decide here.
-        let selected = Selected {
-            generation: Some(2),
+        let file = |config_sha256: &str| Selected {
             config: PathBuf::from("neutral-install").join("actingd.config.json"),
-            config_sha256: Some(config_sha256.clone()),
+            config_sha256: Some(config_sha256.to_owned()),
         };
-        let without_generation = Selected {
-            generation: None,
-            config: selected.config.clone(),
-            config_sha256: Some(config_sha256.clone()),
-        };
+        let another = format!("sha256:{}", "d".repeat(64));
         let cases = [
+            (Some(running(None)), file(&read), json!({}), false),
+            (Some(running(None)), file(&another), json!({}), true),
             (
-                Some(running(1)),
-                &selected,
-                json!({"running": 1, "selected": 2}),
-                true,
-            ),
-            (
-                Some(running(2)),
-                &selected,
-                json!({"running": 2, "selected": 2}),
+                Some(running(Some(7))),
+                file(&read),
+                json!({"running": 7}),
                 false,
             ),
-            (None, &selected, json!({"selected": 2}), false),
-            (
-                Some(running(1)),
-                &without_generation,
-                json!({"running": 1}),
-                false,
-            ),
+            (None, file(&read), json!({}), false),
         ];
         for (facts, selected, block, mismatch) in cases {
             let mut warnings = Vec::new();
             assert_eq!(
-                config_generation_block(facts.as_ref(), Some(selected), &mut warnings),
+                config_generation_block(facts.as_ref(), Some(&selected), &mut warnings),
                 block
             );
             let warnings = outcomes(&warnings);
@@ -2455,9 +2391,8 @@ mod tests {
         }
     }
 
-    // §4.10, M-PKG §5.5: each binding of the selected configuration whose path is missing is one
-    // package_binding_unreadable naming its instance; a readable binding gives none; an install
-    // root without generations selects none.
+    // §4.10, M-PKG §5.5: each binding of the root's configuration whose path is missing is one
+    // package_binding_unreadable naming its instance; a readable binding gives none.
     #[test]
     fn mcp9a_each_unreadable_binding_of_the_selected_configuration_is_one_warning() {
         let root = TempDir::new().expect("tempdir");
@@ -2493,9 +2428,8 @@ mod tests {
             state_root: None,
         };
         let mut warnings = Vec::new();
-        let selected =
-            selected_generation(&place, &mut warnings).expect("the selected configuration");
-        assert_eq!(selected.generation, None);
+        let selected = selected_config(&place, &mut warnings).expect("the root's configuration");
+        assert_eq!(selected.config, root.path().join("actingd.config.json"));
         let warnings = outcomes(&warnings);
         assert!(
             matches!(

@@ -238,10 +238,9 @@ fn lab_ops_locate_defaults() {
         root.join("runtime").join("actinglab.exe"),
         kept.join("actinglab.exe"),
     ] {
-        let location = locate_from(&program, None)
+        let location = locate_from(&program)
             .unwrap_or_else(|outcome| panic!("{} is located: {outcome}", program.display()));
         assert_eq!(location.root, root, "the root of {}", program.display());
-        assert!(location.installation.is_none(), "a single-location root");
         assert_eq!(location.config, root.join(ROOT_CONFIG_FILE));
         assert_eq!(
             location.state_root,
@@ -252,7 +251,7 @@ fn lab_ops_locate_defaults() {
     }
 
     let elsewhere = root.join("elsewhere").join("actinglab.exe");
-    let refused = locate_from(&elsewhere, None).expect_err("no installed root holds it");
+    let refused = locate_from(&elsewhere).expect_err("no installed root holds it");
     assert!(
         refused.is(ActingctlCode::InstallRootUnresolved),
         "{refused}"
