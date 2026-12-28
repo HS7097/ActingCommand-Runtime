@@ -42,13 +42,18 @@ each authenticated ([ledger-store.md](ledger-store.md#open-ownership-and-append-
 check. A fresh root's construction below still runs it, over the database it has
 just created.
 
-`RuntimeDatabase::quick_check(connection, operation)` (#422 LN-9) runs the whole-file
-`PRAGMA quick_check(1)` on a caller's own connection to the file, outside any transaction: the
-Ledger's background scrub runs it on its read-only snapshot connection
-(`read_snapshot_connection`), since 0.12.193 at an interval of its own and until the write-ahead
-log passes its limit ([ledger-observer.md](ledger-observer.md) §15). A file that does not check is
-`state_database_corrupt`, a failed statement `database_maintenance_sql_failed`, both of the
-caller's operation. On a read-only connection SQLite drops every `CHECK` constraint as it reads the
+**One table at a time** (since 0.12.200; until then #422 LN-9's `RuntimeDatabase::quick_check`, one
+`PRAGMA quick_check(1)` over the whole file). `RuntimeDatabase::tables(connection, operation)` names
+the file's tables, the schema's own (`sqlite_schema`) first and the others in the order they were
+created, and `RuntimeDatabase::quick_check_table(connection, table, operation)` runs `PRAGMA
+quick_check(<table>)`, that table with all its indexes, on a caller's own connection to the file,
+outside any transaction, so that its read snapshot ends with the table. The Ledger's background scrub
+runs them on its read-only snapshot connection (`read_snapshot_connection`), at an interval of its own
+and until the write-ahead log passes its limit ([ledger-observer.md](ledger-observer.md) §15). A table
+that does not check is `state_database_corrupt`, a failed statement `database_maintenance_sql_failed`,
+both of the caller's operation. SQLite checks the list of the free pages with `sqlite_schema` alone. All
+tables together leave out two things that the check of the whole file finds: a page that two tables use,
+and a page that nothing uses. On a read-only connection SQLite drops every `CHECK` constraint as it reads the
 schema, so there the check covers the tables' and indexes' structure, `NOT NULL` and the columns'
 types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-maintenance verify
 --full` uses, is such a connection too.

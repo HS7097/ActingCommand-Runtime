@@ -2576,9 +2576,9 @@ impl GlobalLedger {
     }
 
     /// What the ledger's storage threads said since the previous call (`contracts/ledger-observer.md`
-    /// §15): the scrub's whole-file checks that gave their snapshot back
-    /// (`ledger_whole_file_check_stopped`), since 0.12.196 with where the scrub stood at the open
-    /// (`ledger_check_progress`), a round's end (`ledger_check_round_ended`) and a round missing for
+    /// §15): the tables the scrub's whole-file check put off because of the log
+    /// (`ledger_whole_file_check_stopped`), since 0.12.196 with where the scrub stood at the open and
+    /// since 0.12.200 each table found sound (`ledger_check_progress`), a round's end (`ledger_check_round_ended`) and a round missing for
     /// too long (`ledger_check_overdue`), then the edges of the write-ahead log's background copy
     /// (`ledger_wal_checkpoint_failed`, `ledger_wal_over_limit`), which are records of the ledger
     /// too. actingd writes each; nothing is latched. Empty for a ledger without a scrub. Does not

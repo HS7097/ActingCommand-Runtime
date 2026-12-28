@@ -158,7 +158,8 @@ pub(in crate::global) struct WalShared {
     stop: LedgerScrubStop,
     /// The same kind of latch, raised by the thread as the last thing it does.
     ended: LedgerScrubStop,
-    /// The log's length after the latest round, or [`UNMEASURED`].
+    /// The log's length after the latest round, 0 for one that the next commit starts again, or
+    /// [`UNMEASURED`].
     bytes: AtomicU64,
     /// Since 0.12.200: whether the latest round left the log copied back ([`Self::not_copied_back`]).
     copied_back: AtomicBool,
@@ -191,9 +192,9 @@ impl WalShared {
         })
     }
 
-    /// The log's length as the latest round measured it. Without a round (none has run yet, the
-    /// thread did not start, or it ended) the log's file is measured, which is never shorter; `None`
-    /// when that cannot be read.
+    /// The log's length as the latest round measured it, 0 once it is copied whole and no commit has
+    /// touched it since. Without a round (none has run yet, the thread did not start, or it ended) the
+    /// log's file is measured, which is never shorter; `None` when that cannot be read.
     fn length(&self) -> Option<u64> {
         match self.bytes.load(Ordering::Relaxed) {
             UNMEASURED => self.database.wal_file_bytes(operation()).ok(),
@@ -595,9 +596,6 @@ impl LogWatch {
             Ok(None) => shared.length(),
             Err(_) => shared.database.wal_file_bytes(operation()).ok(),
         };
-        shared
-            .bytes
-            .store(bytes.unwrap_or(UNMEASURED), Ordering::Relaxed);
         self.watch_failures(shared, queue, copied, now_ms);
         // A log copied whole that no commit has touched since the round before waits for nothing:
         // the next commit starts it again.
@@ -612,12 +610,17 @@ impl LogWatch {
                 false
             }
         };
+        // So nothing of such a log is in use, however long it has grown.
+        let in_use = if settled { Some(0) } else { bytes };
+        shared
+            .bytes
+            .store(in_use.unwrap_or(UNMEASURED), Ordering::Relaxed);
         let copied_whole =
             matches!(copied, Ok(Some(copy)) if copy.copied_frames() == copy.wal_frames());
-        let short = bytes.is_some_and(|bytes| bytes <= shared.policy.limit_bytes);
+        let short = in_use.is_some_and(|bytes| bytes <= shared.policy.limit_bytes);
         shared
             .copied_back
-            .store(copied_whole && (settled || short), Ordering::Relaxed);
+            .store(copied_whole && short, Ordering::Relaxed);
         // While the whole-file check reads a table the log may be as long as that check lets it.
         let limit = if shared.check_reads.load(Ordering::Relaxed) {
             shared.policy.check_limit_bytes

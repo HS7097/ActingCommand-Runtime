@@ -115,7 +115,9 @@ actingcommand_contract::outcome_codes! {
         /// after it is missing); said once a day until one ends.
         LedgerCheckOverdue => "ledger_check_overdue": warning / none,
         /// Info (since 0.12.196). How far the background check is: recorded as its pass goes on, so
-        /// that the next open goes on there, and said at each open.
+        /// that the next open goes on there, and said at each open. Since 0.12.200 also said for each
+        /// table its whole-file check found sound, and, with the log's length, once for one during
+        /// which the write-ahead log passed `ledger_observer.wal_limit_bytes`.
         LedgerCheckProgress => "ledger_check_progress": info / none,
         /// Info (since 0.12.196). A round of the background check ended: every record and the whole
         /// database file were read, and the ledger is sound.
@@ -183,14 +185,18 @@ actingcommand_contract::outcome_codes! {
         /// into the database file failed (`segment_edge` `started`, with its cause) or goes through
         /// again (`ended`); the copy is tried again at every round, and no commit waits for it.
         LedgerWalCheckpointFailed => "ledger_wal_checkpoint_failed": error / none,
-        /// Error. The write-ahead log stayed longer than `ledger_observer.wal_limit_bytes` for
+        /// Error. The write-ahead log stayed longer than `ledger_observer.wal_limit_bytes` (since
+        /// 0.12.200, while the whole-file check reads a table, than
+        /// `ledger_observer.scrub_whole_file_check_wal_limit_bytes`) for
         /// `ledger_observer.wal_over_limit_ms` although it is copied in the background
         /// (`started`), is twice as long as when that was last said (no `segment_edge`), or no
         /// longer is over it (`ended`).
         LedgerWalOverLimit => "ledger_wal_over_limit": error / none,
-        /// Info. The scrub's whole-file check gave its read snapshot back because the write-ahead
-        /// log was longer than `ledger_observer.wal_limit_bytes`; it found nothing, and it starts
-        /// anew at the end of the next pass.
+        /// Info. The scrub's whole-file check put a table off (the last of `check_tables_left`): it gave
+        /// that table's read snapshot back because the write-ahead log was longer than
+        /// `ledger_observer.scrub_whole_file_check_wal_limit_bytes`, or did not begin it because the
+        /// log was not copied back. It found nothing, and reads the table again at the end of the next
+        /// pass.
         LedgerWholeFileCheckStopped => "ledger_whole_file_check_stopped": info / none,
         LedgerWriteFailed => "ledger_write_failed": fatal / none,
         LedgerWriteRetried => "ledger_write_retried": warning / none,

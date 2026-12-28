@@ -167,7 +167,9 @@ the rows of every table are in order, that every index has as many entries as it
 partial index is not counted), and `NOT NULL` and the columns' types
 ([runtime-database.md](runtime-database.md) says what a read-only connection leaves out). It does not
 say whether the entries of an index are in order or are those of its rows, and it authenticates no
-record: one altered within a sound page is not found.
+record: one altered within a sound page is not found. The running Runtime's background check reads the
+same file table by table since 0.12.200, and two things are found here alone: a page that two tables
+use, and a page that nothing uses ([ledger-observer.md §15](ledger-observer.md)).
 
 - **A stopped Runtime only.** It takes the state root as every maintenance pass does. A Runtime that
   runs on it refuses the check with `owner_conflict`, and a Runtime started while the check runs is

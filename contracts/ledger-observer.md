@@ -1547,12 +1547,13 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `history_scan_rows` | 65 536 | integer | sequences one history statement of a view page (its selection and its runs' recovery context) spans at most, so a page its budget stops has always gone on; `1024..=1048576` (#422 LN-WS) | LN-WS, 0.12.15 |
 | `frame_query_steps_per_second` | 500 000 | integer | SQLite virtual-machine steps a second the frame cleaner's statements take: a statement starts no earlier than the one before plus its steps at this rate; `1000..=100000000`, settable, read after each statement (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
 | `frame_query_chunk_frames` | 256 | integer | frames of one statement L or K of the frame cleaner; `1..=4096`, read at start (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
-| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks; over a restart, since 0.12.196, from the end of the latest one that found the file sound (until then from the writer's open); a due check runs at the end of a pass, and one on a busy Runtime does not end (0.12.193 below); `3600000..=2592000000` | WAL-1227, 0.12.193 |
+| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks; over a restart, since 0.12.196, from the end of the latest one that found the file sound (until then from the writer's open); a due check runs at the end of a pass, since 0.12.200 table by table (0.12.200 below); `3600000..=2592000000` | WAL-1227, 0.12.193 |
 | `wal_checkpoint_interval_ms` | 1 000 | ms | the time from one background copy of the write-ahead log into the database file to the next; no commit copies it; `100..=60000` | WAL-1227, 0.12.193 |
-| `wal_limit_bytes` | 1 GiB | integer | the length of the write-ahead log above which the whole-file check gives its read snapshot back, and which `wal_over_limit_ms` watches; `16777216..=17179869184` | WAL-1227, 0.12.193 |
+| `wal_limit_bytes` | 1 GiB | integer | the length of the write-ahead log which `wal_over_limit_ms` watches, and until 0.12.200 the one above which the whole-file check gave its read snapshot back; `16777216..=17179869184` | WAL-1227, 0.12.193 |
 | `wal_over_limit_ms` | 300 000 | ms | how long the log may stay longer than `wal_limit_bytes` before `ledger_wal_over_limit`; `1000..=86400000` | WAL-1227, 0.12.193 |
 | `scrub_progress_interval_ms` | 600 000 | ms | how often at most the scrub records how far its pass is, which is what the next open may read twice (0.12.196 below); `60000..=86400000` | SCRUB-1227, 0.12.196 |
 | `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.196 below); never before a day after a whole-file check fell due; `1..=365` | SCRUB-1227, 0.12.196 |
+| `scrub_whole_file_check_wal_limit_bytes` | 16 GiB | integer | the write-ahead log's limit while the whole-file check reads a table: above it the check gives that table's read snapshot back, and `wal_over_limit_ms` watches it in place of `wal_limit_bytes`, below which it may not lie (0.12.200 below); `16777216..=68719476736` | SCRUB-1228, 0.12.200 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -1717,21 +1718,21 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     connection at the end of the first pass that ends at least `scrub_whole_file_check_interval_ms`
     after the writer opened, and then after the last one that ran to its end began. (Until 0.12.196
     the interval was the process's: a Runtime that never ran that long never ran the check; the
-    0.12.196 bullet below says how it is counted over a restart.) While it runs it looks
+    0.12.196 bullet below says how it is counted over a restart, and the 0.12.200 bullet how it reads
+    the file table by table and which limit it keeps.) While it runs it looks
     at the log's length, every 1 000 pages or SQLite steps; a log longer than `wal_limit_bytes` ends
     it, which gives its snapshot back. That is no finding and no error:
     `ledger_whole_file_check_stopped` (info; `limit_bytes`, `elapsed_ms`, and `actual_bytes`, the
     log's length, left out when it could not be read) goes to the daemon's log, and the check starts
     anew at the end of the next pass. A file that does not check is `state_database_corrupt` and
     stops the Runtime, as before. The rows are read and checked as before.
-  - **A busy Runtime does not finish that check**, whatever the interval says. On the ledger of
-    2026-12-27 it needs about 41 minutes, and at that day's rate of writing the log passes 1 GiB in
-    under three. Each attempt then ends in `ledger_whole_file_check_stopped`; since 0.12.196
+  - **Until 0.12.200 a busy Runtime did not finish that check**, whatever the interval said. On the
+    ledger of 2026-12-27 it needs about 41 minutes, and at that day's rate of writing the log passes
+    1 GiB in under three. Each attempt then ended in `ledger_whole_file_check_stopped`; since 0.12.196
     `ledger_check_overdue` says for how long none has ended. The scrub's own reads still find damage in the records; what
     only this check reads (the structure of the tables and indexes, the State store's tables) is
-    checked by `ledger-maintenance verify --structure` on a stopped Runtime (since 0.12.195; it has
-    no time limit, [ledger-maintenance.md](ledger-maintenance.md)), and by nothing else, until the
-    check's schedule and limit are reworked. `verify --full` does not serve: on a ledger this large it
+    also checked by `ledger-maintenance verify --structure` on a stopped Runtime (since 0.12.195; it
+    has no time limit, [ledger-maintenance.md](ledger-maintenance.md)). `verify --full` does not serve: on a ledger this large it
     always fails at its deadline of 120 s (`maintenance_budget_exceeded`).
   - **The log is copied in the background.** The Runtime's writer has a thread and a read-write
     connection of its own for it (`wal_checkpoint.rs`). Before the writer's store opens, and so
@@ -1854,6 +1855,44 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     ended (`search=` `found`, `none`, or `limit` when it read all it may), how many records it read
     (`searched_records`) and how long it took (`search_ms`). The performance status has the check as
     `ledger_check` ([performance-control.md](performance-control.md)).
+- 0.12.200 (`actingd-config` revision 78; the coordinator's rulings of 12-28): the whole-file check
+  reads the file table by table, so that a round ends on a busy Runtime too.
+  - **One table, one snapshot.** Each table is read with all its indexes by one `PRAGMA
+    quick_check(<table>)`, SQLite's smallest part of that check, and the read snapshot, which holds the
+    write-ahead log, ends with it. The order is SQLite's own table of the schema (`sqlite_schema`, and
+    with it the list of the free pages), then the others as they were created.
+  - **What it no longer finds.** SQLite checks these over the whole file alone: a page that two tables
+    use, and a page that nothing uses. A round does not say that there is none; `ledger-maintenance
+    verify --structure` on a stopped Runtime does ([ledger-maintenance.md](ledger-maintenance.md)).
+    What it finds is `state_database_corrupt`, as before, with `table=<name>` in the detail.
+  - **A table found sound is not read again in its round.** `check_tables_left` in the scrub's records
+    names the others, the next one first. It is written as the progress of a pass is, at most once in
+    `scrub_progress_interval_ms`, and whenever a table is put off or the check ends without a round; so
+    a restart reads again the table it cut off and at most those read within that interval before. A list that
+    is still there after the end of a pass (`check_phase` `waiting`) names the tables that have not
+    passed yet, and `ledger_check_overdue` carries it. A round begins with every table; one created
+    meanwhile is read from the next round on, and one dropped is left out.
+  - **The log has a limit of its own meanwhile**, `scrub_whole_file_check_wal_limit_bytes`. The disk
+    needs that much room beside the database, and once the table is read, one background copy takes all
+    of it. While a table is read, `ledger_wal_over_limit` is judged by this limit and not by
+    `wal_limit_bytes`. A log past `wal_limit_bytes` and within it is one `ledger_check_progress` (info)
+    with `actual_bytes` and `limit_bytes`, the ordinary limit, at most once for a table in a round, and
+    once more when a restart began that table again.
+  - **A table the log stops is put off.** A log past the check's own limit ends the table's statement:
+    `ledger_whole_file_check_stopped` (info), with that limit, and with the table last in
+    `check_tables_left`. The check goes on with the other tables; the next pass's end reads what is
+    left, that one from its beginning. No warning of its own says that a table is put off again and
+    again: `ledger_check_overdue` does, once the round is missing for its days.
+  - **Between two tables the log is copied back first.** The next table begins once a round of the
+    background copy has copied the whole log and the log is no longer than `wal_limit_bytes`, or no
+    commit has touched it since. The check waits `wal_over_limit_ms` for that at most; then the
+    remaining tables wait for the next pass's end, which is `ledger_whole_file_check_stopped` too, with
+    `limit_bytes` the ordinary limit and `elapsed_ms` the wait.
+  - The daemon's log has a line `at=table table=… elapsed_ms=…` for each table found sound, and
+    `at=log table=…` for a long log. `elapsed_ms` of `ledger_check_round_ended` is the time of the last
+    part, since the latest pass. No record type, table or index changes, and `ledger` stays 21: the
+    value key `check_tables_left` is added in records that exist. An earlier Runtime passes over it and
+    begins the check with all tables.
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -2051,7 +2090,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_wal_checkpoint_failed` | error | no | `segment_edge`; `elapsed_ms`, the cause linked | 0.12.193 (§15) |
 | `ledger_wal_over_limit` | error | yes | `limit_bytes`, `elapsed_ms`; `segment_edge`, `actual_bytes` | 0.12.193 (§15) |
 | `ledger_whole_file_check_stopped` | info (until 0.12.196 daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes`, since 0.12.196 the members of `ledger_check_progress` | 0.12.193 (§15) |
-| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `rows_checked_at_unix_ms`, `check_tail_only`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence` | 0.12.196 (§15) |
+| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `rows_checked_at_unix_ms`, `check_tail_only`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence`; since 0.12.200 `check_tables_left`, and `actual_bytes` with `limit_bytes` for a long log | 0.12.196 (§15) |
 | `ledger_check_round_ended` | info | no | `elapsed_ms`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 | `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`, `check_missing`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 

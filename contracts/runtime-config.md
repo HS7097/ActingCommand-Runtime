@@ -1028,6 +1028,7 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.wal_over_limit_ms` (0.12.193) | milliseconds `1000..=86400000` | `300000` | no |
 | `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
 | `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
+| `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (0.12.200) | integer `16777216..=68719476736` (bytes), not below `wal_limit_bytes` | `17179869184` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1117,11 +1118,11 @@ start (not settable). A value outside its range is `config_value_invalid` (`out_
 [ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
 `scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
 checks (until 0.12.196 also from each open of the ledger to the first; since then a restart does not
-start it again); a due check runs at the end of a pass, and on a busy Runtime it does not end
-(`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
+start it again); a due check runs at the end of a pass.
 `wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
-database file in the background; no commit copies it. `wal_limit_bytes` is the length above which
-the whole-file check gives its read snapshot back, and `wal_over_limit_ms` how long the log may
+database file in the background; no commit copies it. `wal_limit_bytes` is the length the log should
+not pass (until 0.12.200 also the one above which the whole-file check gave its read snapshot back,
+so that it did not end on a busy Runtime), and `wal_over_limit_ms` how long the log may
 stay longer than that before `ledger_wal_over_limit` says so (again each time it doubled). All four
 are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`).
@@ -1135,6 +1136,15 @@ whole-file check at its end, the warning `ledger_check_overdue` is written, then
 ends; it is written no earlier than a day after a whole-file check fell due
 (`scrub_whole_file_check_interval_ms`), whatever number of days is set. Both are read when the
 ledger opens (not settable); a value outside its range is `config_value_invalid` (`out_of_range`).
+
+0.12.200 (`actingd-config` revision 78;
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
+`scrub_whole_file_check_wal_limit_bytes` is the write-ahead log's limit while the scrub's whole-file
+check reads one table of the file, whose read snapshot keeps the log from being copied back. A longer
+log ends that table's read, which is tried again at the end of the next pass; and meanwhile
+`ledger_wal_over_limit` is judged by this limit. The disk needs that much room beside the database. It
+is read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
+(`out_of_range`), and so is one below `wal_limit_bytes` in effect (`section_check`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each
