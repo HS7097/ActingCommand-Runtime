@@ -3587,9 +3587,10 @@
       "owner": "runtime-state",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Beginning the immediate transaction in which a start reconciled all stored fact tombstones with the replayed ledger, before their source events and rows were checked. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is rechecked singly in a transaction begun at begin_fact_verification."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the reconciliation of all stored fact tombstones at a start was removed in 0.12.13, and a tombstone is rechecked singly in a transaction begun at begin_fact_verification. Was: beginning the immediate transaction in which a start reconciled all stored fact tombstones with the replayed ledger, before their source events and rows were checked."
     },
     "begin_fact_verification": {
       "owner": "runtime-state",
@@ -3619,9 +3620,10 @@
       "owner": "runtime-state",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Committing a start's reconciliation of the stored fact tombstones, after every stored row was checked and the latest invalidations were written. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is written only in the ledger transaction that appends its invalidation."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the reconciliation of all stored fact tombstones at a start was removed in 0.12.13, and a tombstone is written only in the ledger transaction that appends its invalidation. Was: committing that reconciliation, after every stored row was checked and the latest invalidations were written."
     },
     "commit_planning_recovery": {
       "owner": "runtime-state",
@@ -3859,9 +3861,10 @@
       "owner": "runtime-state",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Listing the keys of all stored fact tombstones inside a start's reconciliation transaction, before each row was compared with its invalidation event. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is looked up by its own key without listing the others."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the reconciliation of all stored fact tombstones at a start was removed in 0.12.13, and a tombstone is looked up by its own key without listing the others. Was: listing the keys of all stored fact tombstones inside the reconciliation's transaction, before each row was compared with its invalidation event."
     },
     "read_projection_entry": {
       "owner": "runtime-state",
@@ -3963,9 +3966,10 @@
       "owner": "runtime-state",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Acquiring the state connection for a start's reconciliation of all stored fact tombstones with the replayed ledger, and validating each stored row it reread. Nothing in this version reports here: that reconciliation was removed in 0.12.13, and a tombstone is reread and validated singly at verify_fact_projection."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the reconciliation of all stored fact tombstones at a start was removed in 0.12.13, and a tombstone is reread and validated singly at verify_fact_projection. Was: acquiring the state connection for that reconciliation with the replayed ledger, and validating each stored row it reread."
     },
     "recover_planning_projections": {
       "owner": "runtime-state",

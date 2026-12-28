@@ -2363,6 +2363,10 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_locations! {
     /// The Runtime host's operations and stages (the `operation` and `stage` of its errors).
     pub enum HostLocation {
+        // Thirty-two locations nothing reports at are retired in 0.12.200, each named below where it
+        // stood (Workflow #378, the coordinator's ruling of 12-28): 0.12.63 took away the installer's
+        // transition, the start held for it and a connection's governance identity (Workflow #434
+        // LAB-6S4a), which used all but two of them.
         AcceptRuntimeConnection => "accept_runtime_connection",
         AccessPreparedRuntime => "access_prepared_runtime",
         AcknowledgeFactInvalidation => "acknowledge_fact_invalidation",
@@ -2378,7 +2382,7 @@ actingcommand_contract::outcome_locations! {
         AdmitContainedTaskCapture => "admit_contained_task_capture",
         AdmitDatabaseRestore => "admit_database_restore",
         AdmitEmulatorCapabilities => "admit_emulator_capabilities",
-        AdmitInstallResetCleanup => "admit_install_reset_cleanup",
+        // Retired in 0.12.200: `admit_install_reset_cleanup`.
         AdmitLabOperation => "admit_lab_operation",
         AdmitNewBusiness => "admit_new_business",
         AdmitPolicyDispatch => "admit_policy_dispatch",
@@ -2393,15 +2397,15 @@ actingcommand_contract::outcome_locations! {
         AdmitRuntimeCleanup => "admit_runtime_cleanup",
         AdmitRuntimeContinuation => "admit_runtime_continuation",
         AdmitRuntimeWork => "admit_runtime_work",
-        AdoptInstallPauseOrigins => "adopt_install_pause_origins",
-        AdvanceInstallTransition => "advance_install_transition",
+        // Retired in 0.12.200: `adopt_install_pause_origins`, `advance_install_transition`.
         AppendApprovalTransaction => "append_approval_transaction",
         AppendBackendOpenObservations => "append_backend_open_observations",
         AppendContainedTaskTerminal => "append_contained_task_terminal",
         AppendCriticalIntent => "append_critical_intent",
         AppendCriticalOutcome => "append_critical_outcome",
         AppendDeviceDiagnosticBudget => "append_device_diagnostic_budget",
-        AppendFactTransaction => "append_fact_transaction",
+        // Retired in 0.12.200: `append_fact_transaction` (an append that fails keeps the location of
+        // the ledger or the state).
         AppendPlanningTransaction => "append_planning_transaction",
         AppendProviderStartup => "append_provider_startup",
         AppendRequestLifecycle => "append_request_lifecycle",
@@ -2429,8 +2433,7 @@ actingcommand_contract::outcome_locations! {
         ArbitratePerformanceInstances => "arbitrate_performance_instances",
         ArchivePpocrDiagnostic => "archive_ppocr_diagnostic",
         AssembleProvider => "assemble_provider",
-        AuthorizeApprovalConnection => "authorize_approval_connection",
-        AuthorizeInstallTransition => "authorize_install_transition",
+        // Retired in 0.12.200: `authorize_approval_connection`, `authorize_install_transition`.
         AuthorizePolicyDispatch => "authorize_policy_dispatch",
         AuthorizeTrustedPolicyDispatch => "authorize_trusted_policy_dispatch",
         AwaitClientReset => "await_client_reset",
@@ -2471,15 +2474,15 @@ actingcommand_contract::outcome_locations! {
         CachePolicyDetectionQuota => "cache_policy_detection_quota",
         CancelHostClaim => "cancel_host_claim",
         CancelInstanceQueue => "cancel_instance_queue",
-        CancelQueuesForDrain => "cancel_queues_for_drain",
+        // Retired in 0.12.200: `cancel_queues_for_drain`.
         ChangeSchedulingPause => "change_scheduling_pause",
         CheckCleanupLease => "check_cleanup_lease",
         CheckContainedTaskDeadline => "check_contained_task_deadline",
         CheckContainedTaskTerminal => "check_contained_task_terminal",
         CheckInstallCleanup => "check_install_cleanup",
         CheckInstallLeases => "check_install_leases",
-        CheckInstallPreparation => "check_install_preparation",
-        CheckInstallSelfcheck => "check_install_selfcheck",
+        // Retired in 0.12.200: `check_install_preparation` (the method of that name reports at
+        // `install_transition`), `check_install_selfcheck`.
         // Workflow #386 SR-3: the task package admission after start and its suspensions.
         CheckPackAdmission => "check_pack_admission",
         CheckSchedulerCleanup => "check_scheduler_cleanup",
@@ -2488,7 +2491,7 @@ actingcommand_contract::outcome_locations! {
         ClassifyPolicyOutcome => "classify_policy_outcome",
         CleanupConnectionChannel => "cleanup_connection_channel",
         CleanupConnectionQueues => "cleanup_connection_queues",
-        CleanupGovernanceConnection => "cleanup_governance_connection",
+        // Retired in 0.12.200: `cleanup_governance_connection`.
         CleanupRuntimeConnection => "cleanup_runtime_connection",
         CleanupRuntimeLease => "cleanup_runtime_lease",
         ClearMonitorPolicy => "clear_monitor_policy",
@@ -2533,7 +2536,7 @@ actingcommand_contract::outcome_locations! {
         ConvertPerformanceDuration => "convert_performance_duration",
         CoordinateMonitorRecovery => "coordinate_monitor_recovery",
         CreateRestoreTarget => "create_restore_target",
-        DeclareGovernanceConnection => "declare_governance_connection",
+        // Retired in 0.12.200: `declare_governance_connection`.
         DecodeBackupBinding => "decode_backup_binding",
         DegradePerformanceMonitor => "degrade_performance_monitor",
         DegradePerformancePipelineMonitor => "degrade_performance_pipeline_monitor",
@@ -2555,7 +2558,8 @@ actingcommand_contract::outcome_locations! {
         EffectiveConfigurationLimitExceeded => "effective_configuration_limit_exceeded",
         EncodeBackupBinding => "encode_backup_binding",
         EncodeEffectiveConfiguration => "encode_effective_configuration",
-        EncodeRuntimeLifecycleFailure => "encode_runtime_lifecycle_failure",
+        // Retired in 0.12.200: `encode_runtime_lifecycle_failure` (`append_runtime_lifecycle_failure`
+        // covers preparing those records too).
         EndLeaseDeviceUse => "end_lease_device_use",
         /// Workflow #369 S6c: enqueuing the configured emulator starts' claims.
         EnqueueEmulatorAutostart => "enqueue_emulator_autostart",
@@ -2614,7 +2618,7 @@ actingcommand_contract::outcome_locations! {
         HoldUnsettledDispatches => "hold_unsettled_dispatches",
         ImportMonitorRegistry => "import_monitor_registry",
         IngestPerformanceSample => "ingest_performance_sample",
-        InitializeInstallTransition => "initialize_install_transition",
+        // Retired in 0.12.200: `initialize_install_transition`.
         InitializePolicyRuntime => "initialize_policy_runtime",
         InitializeRuntimeEvents => "initialize_runtime_events",
         InitializeRuntimeInstanceRegistry => "initialize_runtime_instance_registry",
@@ -2842,18 +2846,14 @@ actingcommand_contract::outcome_locations! {
         // now.
         ReadForegroundView => "read_foreground_view",
         ReadGatedPolicyInstance => "read_gated_policy_instance",
-        ReadGovernanceConnection => "read_governance_connection",
+        // Retired in 0.12.200: `read_governance_connection`.
         ReadHostKey => "read_host_key",
         ReadHostKeyRelease => "read_host_key_release",
         ReadHostKeyTtlBound => "read_host_key_ttl_bound",
         ReadInputLifecycleClaimTtl => "read_input_lifecycle_claim_ttl",
-        ReadInstallFactClock => "read_install_fact_clock",
-        ReadInstallPauseInstances => "read_install_pause_instances",
-        ReadInstallPauses => "read_install_pauses",
-        ReadInstallPreparationDeadline => "read_install_preparation_deadline",
-        ReadInstallPreviousFacts => "read_install_previous_facts",
-        ReadInstallResetCleanup => "read_install_reset_cleanup",
-        ReadInstallRestoredPauses => "read_install_restored_pauses",
+        // Retired in 0.12.200: `read_install_fact_clock`, `read_install_pause_instances`,
+        // `read_install_pauses`, `read_install_preparation_deadline`, `read_install_previous_facts`,
+        // `read_install_reset_cleanup`, `read_install_restored_pauses`.
         ReadInstallStartupPause => "read_install_startup_pause",
         ReadInstanceAdmission => "read_instance_admission",
         ReadInstanceDiscoveryRegistry => "read_instance_discovery_registry",
@@ -2955,7 +2955,7 @@ actingcommand_contract::outcome_locations! {
         ReadSupersededCatalogApprovals => "read_superseded_catalog_approvals",
         ReadSystemClock => "read_system_clock",
         ReadTaskLeaseConnection => "read_task_lease_connection",
-        ReadTestLedgerHead => "read_test_ledger_head",
+        // Retired in 0.12.200: `read_test_ledger_head`.
         ReadTransferRequest => "read_transfer_request",
         ReadUnsettledDispatchInstance => "read_unsettled_dispatch_instance",
         ReadUnsettledDispatchRecords => "read_unsettled_dispatch_records",
@@ -3031,7 +3031,7 @@ actingcommand_contract::outcome_locations! {
         RegisterHostClaimWork => "register_host_claim_work",
         RegisterQueuedRequest => "register_queued_request",
         RegisterScheduledResolution => "register_scheduled_resolution",
-        RejectInstallRequest => "reject_install_request",
+        // Retired in 0.12.200: `reject_install_request`.
         ReleaseFailedPolicyRun => "release_failed_policy_run",
         ReleaseHostKey => "release_host_key",
         ReleasePausedInstance => "release_paused_instance",
@@ -3064,7 +3064,7 @@ actingcommand_contract::outcome_locations! {
         ResolveContainedTaskConfiguration => "resolve_contained_task_configuration",
         ResolveCurrentLabOperation => "resolve_current_lab_operation",
         ResolveDeviceSessionGate => "resolve_device_session_gate",
-        ResolveGovernanceIdentityInstance => "resolve_governance_identity_instance",
+        // Retired in 0.12.200: `resolve_governance_identity_instance`.
         ResolveInputFrame => "resolve_input_frame",
         ResolveLabInputEvidence => "resolve_lab_input_evidence",
         ResolveMonitorInstance => "resolve_monitor_instance",
@@ -3081,7 +3081,7 @@ actingcommand_contract::outcome_locations! {
         ResourceTargetViewOutcomeKeys => "resource_target_view_outcome_keys",
         ResourceTargetViewOutcomeState => "resource_target_view_outcome_state",
         RestoreArtifactMaterial => "restore_artifact_material",
-        RestoreInstallPauses => "restore_install_pauses",
+        // Retired in 0.12.200: `restore_install_pauses`.
         RestoreSchedulingPauses => "restore_scheduling_pauses",
         RetainUnconfirmedOwner => "retain_unconfirmed_owner",
         RetainUnconfirmedOwnerFile => "retain_unconfirmed_owner_file",
@@ -3187,7 +3187,7 @@ actingcommand_contract::outcome_locations! {
         // LAB-6S4a).
         ValidateCatalogFailure => "validate_catalog_failure",
         ValidateFactInputBoundary => "validate_fact_input_boundary",
-        ValidateInstallPauseScopes => "validate_install_pause_scopes",
+        // Retired in 0.12.200: `validate_install_pause_scopes`.
         ValidateLabAfterProjection => "validate_lab_after_projection",
         ValidateLabArrivalToken => "validate_lab_arrival_token",
         ValidateLedgerMaintenance => "validate_ledger_maintenance",
@@ -3215,23 +3215,21 @@ actingcommand_contract::outcome_locations! {
         ValidateTaskGeometrySession => "validate_task_geometry_session",
         VerifyBackupBinding => "verify_backup_binding",
         VerifyCompleteArtifactMaterial => "verify_complete_artifact_material",
-        VerifyInstallPrevious => "verify_install_previous",
-        VerifyInstallPreviousShutdown => "verify_install_previous_shutdown",
+        // Retired in 0.12.200: `verify_install_previous`, `verify_install_previous_shutdown`.
         VerifyProposalReports => "verify_proposal_reports",
         VerifyRecoveredContainedTaskLease => "verify_recovered_contained_task_lease",
         VerifyRestoredRoot => "verify_restored_root",
         VerifyStrategicEvidence => "verify_strategic_evidence",
         WaitClaimGrant => "wait_claim_grant",
-        WaitInstallRelease => "wait_install_release",
+        // Retired in 0.12.200: `wait_install_release`.
         WaitLabArrival => "wait_lab_arrival",
         WithholdPolicyInstanceAvailability => "withhold_policy_instance_availability",
         WriteCatalogState => "write_catalog_state",
         WriteOwnerFile => "write_owner_file",
         // Workflow #378 A3: the stages of runtime lifecycle failures (`runtime.failed`), which
         // were the dotted tokens `runtime.lifecycle.*`; since A2-P also the detail's stage.
-        RuntimeLifecycleInstallDrain => "runtime_lifecycle_install_drain",
-        RuntimeLifecycleInstallHeld => "runtime_lifecycle_install_held",
-        RuntimeLifecycleInstallRelease => "runtime_lifecycle_install_release",
+        // Retired in 0.12.200: `runtime_lifecycle_install_drain`, `runtime_lifecycle_install_held`,
+        // `runtime_lifecycle_install_release`.
         RuntimeLifecyclePolicyInitialization => "runtime_lifecycle_policy_initialization",
         RuntimeLifecyclePolicyMonitor => "runtime_lifecycle_policy_monitor",
         RuntimeLifecyclePolicyForward => "runtime_lifecycle_policy_forward",

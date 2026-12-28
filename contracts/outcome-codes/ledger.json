@@ -7099,9 +7099,10 @@
       "owner": "ledger",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Preparing the SQL statement that picks the sequences of one ledger view page, before it runs. No result of this build is reported here: a page selects its event rows through the ledger's shared row reader, whose statement preparation is prepare_sqlite_read."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: nothing reports here any more; a ledger view page selects its event rows through the ledger's shared row reader, whose statement preparation is prepare_sqlite_read. Was: preparing the SQL statement that picked the sequences of one ledger view page, before it ran."
     },
     "prepare_migration": {
       "owner": "ledger",
@@ -7267,9 +7268,10 @@
       "owner": "ledger",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading the sequence column of a row that a ledger view page's selection returned. No result of this build is reported here: the selection now returns whole event rows, and their sequence column is checked under recover_sqlite_sequence."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: nothing reports here any more; a ledger view page's selection returns whole event rows, and their sequence column is checked under recover_sqlite_sequence. Was: reading the sequence column of a row that the selection returned."
     },
     "read_locked_writer_metadata": {
       "owner": "ledger",
@@ -8011,9 +8013,10 @@
       "owner": "ledger",
       "layer": "store",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Checking that the ledger prefix the writer kept authenticated in memory still matched the store, together with the rows after it, before a Runtime read used them. No result of this build is reported here: no such prefix is kept, and a ledger view page checks the stored head under verify_sqlite_head."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: nothing reports here any more; the writer keeps no authenticated ledger prefix in memory, and a ledger view page checks the stored head under verify_sqlite_head. Was: checking that the prefix the writer kept still matched the store, together with the rows after it, before a Runtime read used them."
     },
     "verify_ledger_views": {
       "owner": "ledger",

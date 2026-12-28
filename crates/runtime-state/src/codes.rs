@@ -198,11 +198,12 @@ actingcommand_contract::outcome_locations! {
         ApplyReleaseState => "apply_release_state",
         AuthorizeReleaseWrite => "authorize_release_write",
         BeginApprovalRecovery => "begin_approval_recovery",
-        BeginFactRecovery => "begin_fact_recovery",
+        // `begin_fact_recovery`, `commit_fact_recovery`, `read_fact_projection_keys` and
+        // `recover_fact_projections` are retired in 0.12.200 (Workflow #378, the coordinator's
+        // ruling of 12-28): 0.12.13 took away the rebuild of the fact tombstones at a start.
         BeginFactVerification => "begin_fact_verification",
         BeginPlanningRecovery => "begin_planning_recovery",
         CommitApprovalRecovery => "commit_approval_recovery",
-        CommitFactRecovery => "commit_fact_recovery",
         CommitPlanningRecovery => "commit_planning_recovery",
         CommitReleaseTransition => "commit_release_transition",
         InspectStateColumns => "inspect_state_columns",
@@ -232,7 +233,6 @@ actingcommand_contract::outcome_locations! {
         ReadActiveRelease => "read_active_release",
         ReadApprovalProjectionKeys => "read_approval_projection_keys",
         ReadCatalogMigration => "read_catalog_migration",
-        ReadFactProjectionKeys => "read_fact_projection_keys",
         ReadProjectionEntry => "read_projection_entry",
         ReadReleaseBaseline => "read_release_baseline",
         ReadReleaseBaselineSnapshot => "read_release_baseline_snapshot",
@@ -245,7 +245,6 @@ actingcommand_contract::outcome_locations! {
         ReadStateMigrations => "read_state_migrations",
         ReadStateSnapshot => "read_state_snapshot",
         RecoverApprovalProjections => "recover_approval_projections",
-        RecoverFactProjections => "recover_fact_projections",
         RecoverPlanningProjections => "recover_planning_projections",
         ReleaseBaseline => "release_baseline",
         ReleaseBoundary => "release_boundary",
