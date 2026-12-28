@@ -164,8 +164,8 @@ mod gate_external_l1;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
 use actingcommand_lab_ops::cli_line;
-use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem};
-use actingcommand_lab_ops::{front, table};
+use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem, InstallLocation};
+use actingcommand_lab_ops::{front, locate, table};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -279,6 +279,8 @@ fn main() -> ExitCode {
 
 fn run(arguments: &[OsString]) -> Result<ExitCode, Ended> {
     let (invocation, job_options, child_options) = parse_every(arguments)?;
+    // Since 0.12.200 a server of an A/B installation is refused as the installer refuses such a root.
+    locate::refuse_ab_process(InstallLocation::Status)?;
     // Without ACTINGCOMMAND_DETAIL, full (class (b), model v2.2 §7.1), as actingctl's server.
     let detail = cli_line::detail().map_err(|outcome| Ended {
         outcome,

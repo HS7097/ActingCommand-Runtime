@@ -794,12 +794,8 @@ pub(crate) fn composed_bindings(
     location: &Location,
     game: &str,
 ) -> Result<ComposedBindings, Outcome> {
-    let answer = packs::read_with_tables(
-        location.installation.as_ref(),
-        &location.config,
-        &packs::Query::default(),
-    )
-    .map_err(|error| error.outcome())?;
+    let answer = packs::read_with_tables(&location.config, &packs::Query::default())
+        .map_err(|error| error.outcome())?;
     let document = serde_json::to_value(answer.packs()).map_err(|error| {
         Outcome::new(ContractCode::ForeignDataError)
             .raw_source(RawSource::Json)

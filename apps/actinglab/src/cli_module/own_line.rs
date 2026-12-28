@@ -42,7 +42,8 @@ use actingcommand_contract::outcome::{
 };
 use actingcommand_lab_ops::cli_line::{self, Exit};
 // Workflow #434 LAB-5G1b: `lab_operation_completed` is the operation layer's code.
-use actingcommand_lab_ops::codes::ActingctlCode;
+use actingcommand_lab_ops::codes::{ActingctlCode, InstallLocation};
+use actingcommand_lab_ops::locate;
 use serde_json::{Map, Value, json};
 
 /// The global option of the counter that forwarded the work (`--via mcp`, MCP's actinglab child).
@@ -91,17 +92,17 @@ pub(crate) fn wrapping_member(command: &str) -> Option<&'static str> {
 }
 
 /// What `main` prints for actinglab's own command line `invocation` (no `--via`): its exit and
-/// whether `--json` asked for the JSON line. The installation this process runs from is checked
-/// first, as the module checks it: a refusal runs nothing.
+/// whether `--json` asked for the JSON line. A process of an A/B installation is refused
+/// first, as the module refuses it: a refusal runs nothing.
 pub(crate) fn answer(invocation: crate::OwnInvocation) -> (Exit, bool) {
     let json = match &invocation {
         Ok(invocation) => invocation.global.json,
         Err((_, json, _)) => *json,
     };
     if invocation.is_ok()
-        && let Err(error) = actingcommand_contract::process_installation()
+        && let Err(refused) = locate::refuse_ab_process(InstallLocation::Status)
     {
-        return (cli_line::refused(&Outcome::new(error.code()), None), json);
+        return (cli_line::refused(&refused, None), json);
     }
     let result = crate::run_invocation(invocation);
     (exit(&result), result.print_json)

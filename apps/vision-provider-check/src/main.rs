@@ -73,7 +73,8 @@ struct InvalidModelReport {
 }
 
 fn main() {
-    if let Err(error) = actingcommand_contract::process_installation() {
+    // Since 0.12.200 a program of an A/B installation is refused.
+    if let Err(error) = actingcommand_contract::refuse_ab_process() {
         eprintln!("FATAL vision-provider-check: {error}");
         std::process::exit(1);
     }

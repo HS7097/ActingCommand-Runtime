@@ -11,9 +11,8 @@
 //! - **The program** ([`Worker::start`]): `actinglab.exe` beside this program's own file, started
 //!   as `actinglab.exe serve --stdio --front mcp` (LAB-5G4a's option: what its commands add to a
 //!   recording carries `Lab-MCP`), with the environment today's server gives its Lab child: the
-//!   state root variable set to this server's state root when it is known,
-//!   `ACTINGCOMMAND_INITIATOR` removed, pinned to this process's installation as today
-//!   (`lab_ops::child::pin_child`); its three streams piped, no console window.
+//!   state root variable set to this server's state root when it is known and
+//!   `ACTINGCOMMAND_INITIATOR` removed; its three streams piped, no console window.
 //! - **One request at a time** ([`Children::line`]): a call takes an idle child or starts one,
 //!   writes one line `{"op", "params"}` and reads one line, the envelope `{exit_code, req_id?,
 //!   line}` `serve` answers under `--front mcp`: the call's line is its `line` (a JSON object, else
@@ -41,11 +40,9 @@ use crate::lock;
 use crate::runtime;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
-use actingcommand_lab_ops::child;
 use actingcommand_lab_ops::cli_line::{self, Exit};
 use actingcommand_lab_ops::codes::ActingctlCode;
 use actingcommand_lab_ops::initiator;
-use actingcommand_lab_ops::locate;
 use actingcommand_lab_ops::table::Operation;
 use serde_json::{Map, Value};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -350,10 +347,6 @@ impl Worker {
             .map(|own| own.with_file_name(format!("{ACTINGLAB}{}", std::env::consts::EXE_SUFFIX)))
             .map_err(|error| failed(Outcome::from_io_error(&error, IoOp::Locate)))?;
         let mut command = Command::new(&program);
-        let installation = locate::locate()
-            .ok()
-            .and_then(|location| location.installation);
-        child::pin_child(&mut command, installation.as_ref());
         command
             .args(WORDS)
             .env_remove(initiator::ENVIRONMENT_VARIABLE)

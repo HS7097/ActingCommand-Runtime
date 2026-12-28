@@ -2,12 +2,11 @@
 
 //! Workflow #406 T4 (plan Q20, Q14; `contracts/resource-declarations.md`, "The Lab's draw"): the
 //! touch keys the Lab draws its points with, those of the root configuration it reads, as the
-//! OCR loader reads it (an installation's selected configuration, else a single-location root's
-//! `actingd.config.json`, Workflow #411 A12). The keys in effect are the configuration's `touch`
-//! section over the defaults file the program embeds, as the Runtime of that root starts with
-//! them; values an instruction sets while the Runtime runs are not seen. A process outside both
-//! an installation and a single-location root has no touch keys, and the Lab draws each box
-//! uniformly (`xorshift64_uniform_rect_v1`). A configuration that cannot be read, does not decode
+//! OCR loader reads it (a single-location root's `actingd.config.json`, Workflow #411 A12). The
+//! keys in effect are the configuration's `touch` section over the defaults file the program
+//! embeds, as the Runtime of that root starts with them; values an instruction sets while the
+//! Runtime runs are not seen. A process outside every root has no touch keys, and the Lab draws
+//! each box uniformly (`xorshift64_uniform_rect_v1`). A configuration that cannot be read, does not decode
 //! or holds a value outside its key's range fails every draw loudly with that failure; nothing
 //! is drawn with built-in values.
 
