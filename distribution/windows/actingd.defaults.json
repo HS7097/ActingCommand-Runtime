@@ -466,6 +466,7 @@
     "scrub_chunk_rows": 256,
     "scrub_pass_interval_ms": 2400000,
     "scrub_whole_file_check_interval_ms": 86400000,
+    "scrub_whole_file_check_wal_limit_bytes": 17179869184,
     "wal_checkpoint_interval_ms": 1000,
     "wal_limit_bytes": 1073741824,
     "wal_over_limit_ms": 300000,

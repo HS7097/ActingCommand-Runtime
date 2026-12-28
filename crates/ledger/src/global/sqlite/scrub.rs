@@ -17,14 +17,22 @@
 //!   sequence, hash, keyed tag, predecessor link, link and artifact rows; event ids unique within
 //!   a chunk, across chunks by the `event_id` unique index), chained to the row before it across
 //!   chunks by its computed hash; the last row's hash is the meta row's head hash.
-//! - **The whole-file check** (since 0.12.193; the production stop of 2026-12-27). The whole-file
-//!   `PRAGMA quick_check(1)` is one statement that holds one read snapshot to its end, 41 minutes
-//!   on the production file, and the write-ahead log grows while it runs. It has a pace of its own:
-//!   it runs on the pass's connection at the end of the first pass that ends at least
+//! - **The whole-file check** (since 0.12.193; the production stop of 2026-12-27) has a pace of its
+//!   own: it runs on the pass's connection at the end of the first pass that ends at least
 //!   `ledger_observer.scrub_whole_file_check_interval_ms` after the writer opened, and after the
-//!   one before it started. It gives its snapshot back once the log is longer than
-//!   `ledger_observer.wal_limit_bytes`: it found nothing then, which is said as
-//!   `ledger_whole_file_check_stopped` (info), and it starts anew at the end of the next pass.
+//!   one before it started. Since 0.12.200 it reads the file table by table, each table with its
+//!   indexes in one `PRAGMA quick_check(<table>)`: until then the whole file was one statement that
+//!   held one read snapshot to its end, 41 minutes on the production file, while the write-ahead log
+//!   grew. The snapshot now ends with each table, and the next table begins once the log is copied
+//!   back ([`wait_for_log`]). A table found sound is not read again in its round, over restarts
+//!   either. The tables' own table is one of them and brings the list of the free pages with it; a
+//!   page that two tables use and a page that nothing uses are not found.
+//! - **The log's limit** while a table is read is
+//!   `ledger_observer.scrub_whole_file_check_wal_limit_bytes`. A log past
+//!   `ledger_observer.wal_limit_bytes` within it is said once for the table, as
+//!   `ledger_check_progress` (info). One past it ends the table's statement: it found nothing then,
+//!   which is said as `ledger_whole_file_check_stopped` (info). The check goes on with the other
+//!   tables, and that one is read again at the end of the next pass.
 //! - **From one open to the next** (since 0.12.196, [`progress`]). A scrub whose policy says so
 //!   ([`LedgerScrubPolicy::with_progress`], the Runtime's) records in the ledger how far it is. The
 //!   next open goes on after the last row the pass had authenticated, once that row is read and
@@ -89,8 +97,8 @@ use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::capture::{self, CaptureQueue};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
-use actingcommand_contract::LedgerCheckStatus;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{LedgerCheckPhase, LedgerCheckStatus};
 use actingcommand_runtime_database::{DatabaseCode, RuntimeDatabase};
 use rusqlite::{Connection, InterruptHandle, TransactionBehavior, types::Value as SqlValue};
 use std::ffi::c_int;
@@ -107,8 +115,8 @@ const MAX_CHUNK_ROWS: usize = 4_096;
 /// The whole-file check's interval of a policy that names none, the default of
 /// `ledger_observer.scrub_whole_file_check_interval_ms`: a day.
 const DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS: u64 = 86_400_000;
-/// The whole-file check looks at its stop and at the log's length every this many pages of the file
-/// (while it walks the trees) or SQLite steps (while it reads their rows).
+/// The whole-file check looks at its stop and at the log's length every this many pages of a table
+/// and its indexes (while it walks the trees) or SQLite steps (while it reads the rows).
 const WHOLE_FILE_CHECK_STEPS: c_int = 1_000;
 
 /// LN-9: the scrub of the Runtime's writer (`ledger_observer.scrub_rows_per_second`,
@@ -247,8 +255,10 @@ pub trait LedgerScrubClock: Send + Sync {
     fn wake(&self) {}
     /// Called inside each chunk's read transaction, after its rows were read.
     fn chunk_read(&self) {}
-    /// Called inside the whole-file check's statement, before each of its looks at its stop and at
-    /// the log's length.
+    /// Since 0.12.200: the whole-file check is about to read `table`.
+    fn whole_file_check_table(&self, _table: &str) {}
+    /// Called inside the whole-file check's statement of a table, before each of its looks at its
+    /// stop and at the log's length.
     fn whole_file_check_step(&self) {}
     /// Called once, when the scrub's thread ends.
     fn ended(&self) {}
@@ -328,8 +338,9 @@ struct ScrubShared {
     /// The write-ahead log's length and limit, which the whole-file check watches; `None` for a
     /// writer that copies its log at its commits.
     wal: Option<Arc<WalShared>>,
-    /// The whole-file checks that gave their snapshot back, and since 0.12.196 where the scrub stood
-    /// at the open, its rounds and a round missing for too long, for actingd.
+    /// The tables whose whole-file check gave its snapshot back, and since 0.12.196 where the scrub
+    /// stood at the open, its rounds and a round missing for too long, for actingd; since 0.12.200
+    /// also each table found sound.
     reports: Mutex<Vec<LedgerStorageReport>>,
     /// Since 0.12.196: whether the scrub records its progress, through the capture queue, and how
     /// far it is now, for the Runtime's status (`None` until its thread has read the ledger's head).
@@ -502,10 +513,16 @@ fn passes(
         Some(policy) => Progress::open(shared, database, policy)?,
         None => None,
     };
-    let mut whole_file_due = progress.as_ref().map_or_else(
-        || due.saturating_add(shared.whole_file_check_interval_ms),
-        |progress| progress.whole_file_check_due(shared),
-    );
+    let mut whole_file = WholeFileCheck {
+        due: progress.as_ref().map_or_else(
+            || due.saturating_add(shared.whole_file_check_interval_ms),
+            |progress| progress.whole_file_check_due(shared),
+        ),
+        left: progress
+            .as_ref()
+            .map_or_else(Vec::new, Progress::tables_left),
+        long_log_said: Vec::new(),
+    };
     loop {
         wait_for_pass(shared, progress.as_mut(), due);
         if shared.stop.is_raised() {
@@ -527,9 +544,9 @@ fn passes(
             if let Some(progress) = &mut progress
                 && !shared.stop.is_raised()
             {
-                progress.pass_ended(shared, opened, clock.now_ms() >= whole_file_due);
+                progress.pass_ended(shared, opened, clock.now_ms() >= whole_file.due);
             }
-            whole_file_check(shared, &connection, &mut whole_file_due, progress.as_mut())
+            whole_file_check(shared, &connection, &mut whole_file, progress.as_mut())
         });
         *lock(&shared.interrupt) = None;
         walked?;
@@ -793,91 +810,276 @@ fn end(cursor: &ScrubCursor) -> GlobalLedgerResult<()> {
     Ok(())
 }
 
-/// The whole-file check on the pass's connection, when it is `due`. Its statement holds one read
-/// snapshot to its end, so it looks at the write-ahead log's length while it runs: a log over its
-/// limit ends the statement, which is said and is no finding, and the check stays due, so the next
-/// pass's end starts it anew. A file that does not check, or a statement that fails for any other
-/// cause, is the scrub's finding, as every failure of it is; one that ended because the stop was
-/// raised is the stop's. A check that found the file sound is due again an interval after it began.
-/// Since 0.12.196 `progress` records both ends.
+/// The whole-file check between two passes: when it is due, on the scrub's clock, and what its round
+/// still has to read.
+struct WholeFileCheck {
+    due: u64,
+    /// The tables of the round that are not yet found sound, the next to be read first; empty before
+    /// the round's first table and after its last.
+    left: Vec<String>,
+    /// Those of them of which a log past its ordinary limit was said in this round.
+    long_log_said: Vec<String>,
+}
+
+/// The whole-file check on the pass's connection, when it is due: the tables its round has left (all
+/// of them when it begins), each once, in a statement and a read snapshot of its own
+/// ([`check_table`]). Before each it waits until the log is copied back ([`wait_for_log`]). A table
+/// the log stopped goes behind the others, which are read all the same, and stays for the next
+/// pass's end; a log that is not copied back leaves all that remain to it. The round has ended once
+/// no table is left, and the next is due an interval after this part of it began. A table dropped
+/// since the round began is left out, and one created since is read from the next round on. Since
+/// 0.12.196 `progress` records how far it is.
 fn whole_file_check(
     shared: &Arc<ScrubShared>,
     connection: &Connection,
-    due: &mut u64,
-    progress: Option<&mut Progress>,
+    check: &mut WholeFileCheck,
+    mut progress: Option<&mut Progress>,
 ) -> GlobalLedgerResult<()> {
-    let started = shared.clock.now_ms();
-    if shared.stop.is_raised() || started < *due {
+    let clock = &*shared.clock;
+    let started = clock.now_ms();
+    if shared.stop.is_raised() || started < check.due {
         return Ok(());
     }
-    let over_limit: Arc<Mutex<Option<WalOverLimit>>> = Arc::default();
+    let tables = RuntimeDatabase::tables(connection, LedgerLocation::LedgerScrub.location())
+        .map_err(|error| in_scrub(error.into()))?;
+    if check.left.is_empty() {
+        check.left = tables;
+    } else {
+        check.left.retain(|table| tables.contains(table));
+    }
+    for others in (0..check.left.len()).rev() {
+        let waited_from = clock.now_ms();
+        let not_copied_back = wait_for_log(shared);
+        if shared.stop.is_raised() {
+            return Ok(());
+        }
+        if let Some(log) = not_copied_back {
+            put_off(shared, check, log, waited_from, false, progress);
+            return Ok(());
+        }
+        if let Some(progress) = progress.as_deref_mut() {
+            progress.table_begins(shared, &check.left);
+        }
+        let began = clock.now_ms();
+        if let Some(log) = check_table(shared, connection, check, progress.as_deref())? {
+            put_off(
+                shared,
+                check,
+                log,
+                began,
+                others > 0,
+                progress.as_deref_mut(),
+            );
+            continue;
+        }
+        let table = check.left.remove(0);
+        if let Some(progress) = progress.as_deref_mut() {
+            let elapsed_ms = clock.now_ms().saturating_sub(began);
+            progress.table_ended(shared, &table, &check.left, others > 0, elapsed_ms);
+        }
+    }
+    if check.left.is_empty() {
+        check.long_log_said.clear();
+        check.due = started.saturating_add(shared.whole_file_check_interval_ms);
+        if let Some(progress) = progress {
+            progress.round_ended(shared, started);
+        }
+    }
+    Ok(())
+}
+
+/// Waits until the log is copied back (`WalShared::not_copied_back`), so that a table's snapshot does
+/// not begin with what the one before it held there. It looks once a round of the copy, and for
+/// `ledger_observer.wal_over_limit_ms` at most: another reader may hold the log for longer. The log
+/// as it is then; `None`: it is copied back, or the stop was raised.
+fn wait_for_log(shared: &ScrubShared) -> Option<WalOverLimit> {
+    let wal = shared.wal.as_ref()?;
+    let clock = &*shared.clock;
+    let until = clock.now_ms().saturating_add(wal.over_limit_ms());
+    loop {
+        let log = wal.not_copied_back()?;
+        if shared.stop.is_raised() {
+            return None;
+        }
+        let now = clock.now_ms();
+        if now >= until {
+            return Some(log);
+        }
+        let next_round = now.saturating_add(wal.checkpoint_interval_ms());
+        clock.wait_until(next_round.min(until), &shared.stop);
+    }
+}
+
+/// What the looks inside a table's statement saw of the log.
+#[derive(Default)]
+struct LogSeen {
+    /// It passed the check's own limit, which ended the statement.
+    over: Option<WalOverLimit>,
+    /// It passed its ordinary limit, which was said.
+    long: bool,
+}
+
+/// Reads the first of the tables left, with its indexes. The statement holds one read snapshot to its
+/// end, so it looks at the write-ahead log's length while it runs: a log past the check's own limit
+/// ends it, which is no finding and is returned; one past its ordinary limit is said
+/// ([`LongLog`]). A table that does not check, or a statement that fails for any other cause, is the
+/// scrub's finding, as every failure of it is, and names the table; one that ended because the stop
+/// was raised is the stop's.
+fn check_table(
+    shared: &Arc<ScrubShared>,
+    connection: &Connection,
+    check: &mut WholeFileCheck,
+    progress: Option<&Progress>,
+) -> GlobalLedgerResult<Option<WalOverLimit>> {
+    let location = LedgerLocation::LedgerScrub.location();
+    let table = check.left[0].clone();
+    let mut long_log = (!check.long_log_said.contains(&table))
+        .then(|| LongLog::new(&table, &check.left, progress));
+    let seen: Arc<Mutex<LogSeen>> = Arc::default();
     let watch = {
         let shared = Arc::clone(shared);
-        let over_limit = Arc::clone(&over_limit);
+        let seen = Arc::clone(&seen);
         move || {
             shared.clock.whole_file_check_step();
             if shared.stop.is_raised() {
                 return true;
             }
+            let Some(wal) = &shared.wal else {
+                return false;
+            };
+            let mut seen = lock(&seen);
             // What ended the statement stays, whatever a later look on its way out would find.
-            let mut over = lock(&over_limit);
-            if over.is_none() {
-                *over = shared.wal.as_ref().and_then(|wal| wal.over_limit());
+            if seen.over.is_none() {
+                seen.over = wal.over_check_limit();
             }
-            over.is_some()
+            if seen.over.is_none()
+                && let Some(log) = wal.over_limit()
+                && let Some(long_log) = long_log.take()
+            {
+                long_log.say(&shared, log);
+                seen.long = true;
+            }
+            seen.over.is_some()
         }
     };
-    let location = LedgerLocation::LedgerScrub.location();
+    shared.clock.whole_file_check_table(&table);
     connection
         .progress_handler(WHOLE_FILE_CHECK_STEPS, Some(watch))
         .map_err(|error| in_scrub(sql_error(error, location)))?;
-    let checked = RuntimeDatabase::quick_check(connection, location);
+    if let Some(wal) = &shared.wal {
+        wal.set_check_reads(true);
+    }
+    let checked = RuntimeDatabase::quick_check_table(connection, &table, location);
+    if let Some(wal) = &shared.wal {
+        wal.set_check_reads(false);
+    }
     connection
         .progress_handler(0, None::<fn() -> bool>)
         .map_err(|error| in_scrub(sql_error(error, location)))?;
-    let over = *lock(&over_limit);
-    match (checked, over) {
-        (Ok(()), _) => {
-            *due = started.saturating_add(shared.whole_file_check_interval_ms);
-            if let Some(progress) = progress {
-                progress.round_ended(shared, started);
-            }
-        }
-        (Err(error), Some(over)) if error.code() != DatabaseCode::StateDatabaseCorrupt.code() => {
-            whole_file_check_stopped(shared, over, started, progress);
-        }
-        (Err(error), _) => return Err(in_scrub(error.into())),
+    let (over, long) = {
+        let seen = lock(&seen);
+        (seen.over, seen.long)
+    };
+    let detail = format!("table={table}");
+    if long {
+        check.long_log_said.push(table);
     }
-    Ok(())
+    match (checked, over) {
+        (Ok(()), _) => Ok(None),
+        (Err(error), Some(over)) if error.code() != DatabaseCode::StateDatabaseCorrupt.code() => {
+            Ok(Some(over))
+        }
+        (Err(error), _) => {
+            let mut error = GlobalLedgerError::from(error);
+            append_detail(&mut error, &detail);
+            Err(in_scrub(error))
+        }
+    }
 }
 
-/// `ledger_whole_file_check_stopped`: how long the log was when the check gave its snapshot back
-/// (left out when its length could not be read), its limit, and how long the check had run. Since
-/// 0.12.196 a scrub that keeps its progress records it too.
-fn whole_file_check_stopped(
+/// What is said once in a round of a table during whose check the log passes its ordinary limit and
+/// not the check's own: `ledger_check_progress`, an info, with the log's length and that ordinary
+/// limit. It is no alarm: the log is copied back once the table is read. A scrub that keeps its
+/// progress records it too.
+struct LongLog {
+    table: String,
+    outcome: Outcome,
+    recorded: bool,
+}
+
+impl LongLog {
+    fn new(table: &str, left: &[String], progress: Option<&Progress>) -> Self {
+        let outcome = progress.map_or_else(
+            || {
+                Outcome::new(LedgerCode::LedgerCheckProgress)
+                    .operation(LedgerLocation::LedgerScrub)
+                    .check_position(0_u64)
+                    .check_phase(LedgerCheckPhase::WholeFile)
+                    .check_tables_left(left.iter().map(String::as_str))
+            },
+            Progress::outcome,
+        );
+        Self {
+            table: table.to_owned(),
+            outcome,
+            recorded: progress.is_some(),
+        }
+    }
+
+    fn say(self, shared: &ScrubShared, log: WalOverLimit) {
+        let mut outcome = self.outcome.limit_bytes(log.limit);
+        if let Some(bytes) = log.bytes {
+            outcome = outcome.actual_bytes(bytes);
+        }
+        if self.recorded {
+            shared.queue.capture_finding(outcome.clone());
+        }
+        let developer = format!("at=log table={} {}", self.table, log_text(log));
+        lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
+    }
+}
+
+/// `ledger_whole_file_check_stopped`: the first of the tables left is not found sound, because of the
+/// `log` it met, and goes behind the others. It says how long the log was (left out when its length
+/// could not be read), the limit it was watched against, and for how long, since `began`, the table
+/// was read or waited for. Since 0.12.196 a scrub that keeps its progress records it too. `goes_on`:
+/// the check reads the next of the tables now; otherwise it is over until the next pass's end.
+fn put_off(
     shared: &ScrubShared,
-    over: WalOverLimit,
-    started: u64,
+    check: &mut WholeFileCheck,
+    log: WalOverLimit,
+    began: u64,
+    goes_on: bool,
     progress: Option<&mut Progress>,
 ) {
-    let elapsed_ms = shared.clock.now_ms().saturating_sub(started);
+    check.left.rotate_left(1);
+    let elapsed_ms = shared.clock.now_ms().saturating_sub(began);
     let mut outcome = Outcome::new(LedgerCode::LedgerWholeFileCheckStopped)
         .operation(LedgerLocation::LedgerScrub)
-        .limit_bytes(over.limit)
+        .limit_bytes(log.limit)
         .elapsed_ms(elapsed_ms);
-    if let Some(bytes) = over.bytes {
+    if let Some(bytes) = log.bytes {
         outcome = outcome.actual_bytes(bytes);
     }
-    if let Some(progress) = progress {
-        outcome = progress.whole_file_check_stopped(shared, outcome);
-    }
+    outcome = match progress {
+        Some(progress) => progress.table_put_off(shared, &check.left, goes_on, outcome),
+        None => outcome.check_tables_left(check.left.iter().map(String::as_str)),
+    };
     let developer = format!(
-        "wal_bytes={} limit_bytes={} elapsed_ms={elapsed_ms}",
-        over.bytes
-            .map_or_else(|| "unknown".to_owned(), |bytes| bytes.to_string()),
-        over.limit
+        "{} elapsed_ms={elapsed_ms} table={} tables_left={}",
+        log_text(log),
+        check.left.last().map_or("", String::as_str),
+        check.left.join(",")
     );
     lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
+}
+
+/// The developer text of the log's length and the limit it was watched against.
+fn log_text(log: WalOverLimit) -> String {
+    let bytes = log
+        .bytes
+        .map_or_else(|| "unknown".to_owned(), |bytes| bytes.to_string());
+    format!("wal_bytes={bytes} limit_bytes={}", log.limit)
 }
 
 fn in_scrub(mut error: GlobalLedgerError) -> GlobalLedgerError {
@@ -917,6 +1119,10 @@ struct Stepping {
     /// Since 0.12.193: the whole-file check is to be held inside its statement, and is.
     hold_whole_file_check: bool,
     whole_file_check_held: bool,
+    /// Since 0.12.200: it is to be held while it reads this table alone.
+    hold_table: Option<String>,
+    /// Since 0.12.200: every table the whole-file checks began to read, in order.
+    checked_tables: Vec<String>,
     /// The looks the whole-file checks have taken.
     whole_file_check_steps: u64,
     woken: bool,
@@ -926,6 +1132,15 @@ struct Stepping {
     /// Workflow #468 S2a: the times the run index's fill went to take the writer's shared
     /// connection.
     shared_connection_takes: usize,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Stepping {
+    /// Whether the whole-file check is to be held at its look now.
+    fn holds_whole_file_check(&self) -> bool {
+        self.hold_whole_file_check
+            || (self.hold_table.is_some() && self.hold_table.as_ref() == self.checked_tables.last())
+    }
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -982,6 +1197,18 @@ impl SteppingScrubClock {
     pub fn hold_whole_file_check(&self, hold: bool) {
         lock(&self.state).hold_whole_file_check = hold;
         self.changed.notify_all();
+    }
+
+    /// Since 0.12.200: holds the whole-file check in the same way while it reads `table`, and at no
+    /// other table, from now on; `None` lets it go on.
+    pub fn hold_whole_file_check_at(&self, table: Option<&str>) {
+        lock(&self.state).hold_table = table.map(str::to_owned);
+        self.changed.notify_all();
+    }
+
+    /// Since 0.12.200: every table the whole-file checks began to read, in order.
+    pub fn checked_tables(&self) -> Vec<String> {
+        lock(&self.state).checked_tables.clone()
     }
 
     /// Waits at most `wait` until the whole-file check is held inside its statement; whether it
@@ -1087,15 +1314,19 @@ impl LedgerScrubClock for SteppingScrubClock {
         state.held = false;
     }
 
+    fn whole_file_check_table(&self, table: &str) {
+        lock(&self.state).checked_tables.push(table.to_owned());
+    }
+
     fn whole_file_check_step(&self) {
         let mut state = lock(&self.state);
         state.whole_file_check_steps += 1;
-        if !state.hold_whole_file_check {
+        if !state.holds_whole_file_check() {
             return;
         }
         state.whole_file_check_held = true;
         self.changed.notify_all();
-        while state.hold_whole_file_check && !state.woken {
+        while state.holds_whole_file_check() && !state.woken {
             state = self
                 .changed
                 .wait(state)

@@ -33,6 +33,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DATABASE_FILE: &str = "runtime-state.sqlite";
 pub const INTEGRITY_KEY_FILE: &str = "runtime-state.key";
+/// SQLite's own table of the schema. Checking it checks the list of the free pages as well.
+pub const SCHEMA_TABLE: &str = "sqlite_schema";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Commit synchronization of the shared connection (Workflow #191 I).
@@ -439,13 +441,43 @@ impl RuntimeDatabase {
         Ok(connection)
     }
 
-    /// #422 LN-9 (LEAN-L §6): the whole-file `PRAGMA quick_check(1)` on a caller's connection to
-    /// this file (the Ledger scrub's own, at the end of each pass), outside any transaction. A
-    /// file that does not check is `state_database_corrupt`, as the check of `open_existing`
-    /// reports it; a failed statement is `database_maintenance_sql_failed`; both of `operation`.
-    pub fn quick_check(connection: &Connection, operation: Location) -> RuntimeDatabaseResult<()> {
+    /// Since 0.12.200: the tables of the file on a caller's connection to it, each a part of the
+    /// Ledger scrub's check of the whole file ([`Self::quick_check_table`]): the schema's own table
+    /// first, then the others in the order they were created. A virtual table has no pages of its
+    /// own (its shadow tables have) and is left out.
+    pub fn tables(
+        connection: &Connection,
+        operation: Location,
+    ) -> RuntimeDatabaseResult<Vec<String>> {
+        let sql = |error: rusqlite::Error| RuntimeDatabaseError::sql(operation, &error);
+        let mut statement = connection
+            .prepare(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND rootpage > 0 ORDER BY rowid",
+            )
+            .map_err(sql)?;
+        let mut rows = statement.query([]).map_err(sql)?;
+        let mut tables = vec![SCHEMA_TABLE.to_owned()];
+        while let Some(row) = rows.next().map_err(sql)? {
+            tables.push(row.get(0).map_err(sql)?);
+        }
+        Ok(tables)
+    }
+
+    /// Since 0.12.200: `PRAGMA quick_check` of `table` with all its indexes, outside any
+    /// transaction, so that the read snapshot it holds ends with the table. It checks what the
+    /// whole file's `quick_check` checks of that table, and with [`SCHEMA_TABLE`] the list of the
+    /// free pages too. What no table's check finds: a page that two tables use, and a page that
+    /// nothing uses. A table that does not check is `state_database_corrupt`, as the check of
+    /// `open_existing` reports it; a failed statement is `database_maintenance_sql_failed`; both of
+    /// `operation`.
+    pub fn quick_check_table(
+        connection: &Connection,
+        table: &str,
+        operation: Location,
+    ) -> RuntimeDatabaseResult<()> {
+        let sql = format!("PRAGMA quick_check('{}')", table.replace('\'', "''"));
         let integrity: String = connection
-            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+            .query_row(&sql, [], |row| row.get(0))
             .map_err(|error| RuntimeDatabaseError::sql(operation, &error))?;
         if integrity != "ok" {
             return Err(failure(

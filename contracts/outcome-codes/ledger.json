@@ -2010,6 +2010,7 @@
         "unchecked_since_unix_ms": "optional",
         "rows_checked_at_unix_ms": "optional",
         "check_tail_only": "optional",
+        "check_tables_left": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional",
@@ -2023,8 +2024,8 @@
       "status": "active",
       "since": "0.12.196",
       "description": "No round of the ledger's background check has ended for elapsed_ms, longer than limit_ms (ledger_observer.scrub_overdue_days, or a day more than the interval of the whole-file check when that is longer). A round is a pass over every record and the check of the whole database file at its end. check_missing says which part is missing: whole_file, a pass has read every record within limit_ms (it ended at rows_checked_at_unix_ms) and only the check after it has not run to its end; rows, no pass has read them all within that time. Nothing wrong was found; what was not read is not known to be sound. It is said again once a day until a round ends, also over restarts.",
-      "common_causes": "With whole_file: the write-ahead log passes its limit whenever that check runs, so that it gives way each time (interrupted_by log_over_limit), or the Runtime ends while it runs (runtime_ended). With rows: the Runtime is stopped most of the time, or the ledger grew so long that a pass takes days at ledger_observer.scrub_rows_per_second.",
-      "handling": "Only a round that ends on the running Runtime ends this warning. With rows, keep the Runtime running: a pass goes on over restarts where it stood. With whole_file, pause the tasks when a pass is near its end (rows_checked near rows_total in the ledger_check member of the performance status) and resume them once its checked_at_unix_ms is there and new: the check runs at the end of a pass alone, and gives way when much is written. Setting ledger_observer.scrub_rows_per_second higher while the Runtime runs brings the end of a pass nearer; put it back afterwards. ledger-maintenance verify --structure on a stopped Runtime also tells whether the whole file is sound, but it leaves no record in the ledger, so this warning goes on after it."
+      "common_causes": "With whole_file: check_tables_left names the tables that have not been found sound; the write-ahead log passes its limit whenever they are read, so that the check gives way each time (interrupted_by log_over_limit), or the Runtime ends while they are read (runtime_ended). With rows: the Runtime is stopped most of the time, or the ledger grew so long that a pass takes days at ledger_observer.scrub_rows_per_second.",
+      "handling": "Only a round that ends on the running Runtime ends this warning. With rows, keep the Runtime running: a pass goes on over restarts where it stood. With whole_file, pause the tasks when a pass is near its end (rows_checked near rows_total in the ledger_check member of the performance status) and resume them once its checked_at_unix_ms is there and new: the check runs at the end of a pass alone, and gives way when much is written while it reads one table. A higher ledger_observer.scrub_whole_file_check_wal_limit_bytes, read at the next start, lets a large table end on a busier Runtime. Setting ledger_observer.scrub_rows_per_second higher while the Runtime runs brings the end of a pass nearer; put it back afterwards. ledger-maintenance verify --structure on a stopped Runtime also tells whether the whole file is sound, but it leaves no record in the ledger, so this warning goes on after it."
     },
     "ledger_check_progress": {
       "category": "info",
@@ -2034,12 +2035,15 @@
       "uncertain": false,
       "values": {
         "ledger_sequence": "optional",
+        "limit_bytes": "optional",
+        "actual_bytes": "optional",
         "check_position": "required",
         "check_phase": "required",
         "checked_at_unix_ms": "optional",
         "unchecked_since_unix_ms": "optional",
         "rows_checked_at_unix_ms": "optional",
         "check_tail_only": "optional",
+        "check_tables_left": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional",
@@ -2052,8 +2056,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.196",
-      "description": "How far the ledger's background check is. As a record it marks a stretch that its pass has read and authenticated, so that the next open of the ledger goes on after check_position; the daemon log has it twice at each open, as the check begins to look for the newest such record (check_phase searching) and once it knows where it stands. ledger_sequence, when it is there, is an earlier such record that this open could not use because it does not hold together: the pass then started again at the first record.",
-      "common_causes": "The ordinary course of the check, at most one record in ledger_observer.scrub_progress_interval_ms. With ledger_sequence: that record was written by a build that keeps its progress in another form.",
+      "description": "How far the ledger's background check is. As a record it marks a stretch that its pass has read and authenticated, so that the next open of the ledger goes on after check_position; the daemon log has it twice at each open, as the check begins to look for the newest such record (check_phase searching) and once it knows where it stands. ledger_sequence, when it is there, is an earlier such record that this open could not use because it does not hold together: the pass then started again at the first record. Since 0.12.200 it also says how far the check of the whole database file is: that check reads table by table, and check_tables_left names the tables this round has not found sound yet; the daemon log has a line for each table that is. With actual_bytes the write-ahead log, now that long, passed its ordinary limit (limit_bytes, ledger_observer.wal_limit_bytes) while the check reads the first table of that list, which holds the log: no alarm, for the log is copied back once the table is read; it is said once for a table in a round, and once more when a restart began the table again.",
+      "common_causes": "The ordinary course of the check, at most one record in ledger_observer.scrub_progress_interval_ms, beside those of the check of the whole database file. With actual_bytes: many commits while a large table is read. With ledger_sequence: that record was written by a build that keeps its progress in another form.",
       "handling": "None."
     },
     "ledger_check_round_ended": {
@@ -2082,7 +2086,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.196",
-      "description": "A round of the ledger's background check ended with the ledger found sound: every record was read and authenticated, and after them the whole database file was checked, which took elapsed_ms. The next whole-file check is due ledger_observer.scrub_whole_file_check_interval_ms later, whatever restarts lie between.",
+      "description": "A round of the ledger's background check ended with the ledger found sound: every record was read and authenticated, and after them the whole database file was checked, which took elapsed_ms. Since 0.12.200 the file is checked table by table, each once in the round, and elapsed_ms is what the last part took, from the end of the latest pass; a page that two tables use and a page that nothing uses are not found. The next whole-file check is due ledger_observer.scrub_whole_file_check_interval_ms later, whatever restarts lie between.",
       "common_causes": "The ordinary course of the check.",
       "handling": "None."
     },
@@ -3103,7 +3107,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.193",
-      "description": "The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms although it is copied in the background (segment_edge started), or no longer does (ended). In between it is said again, without segment_edge, each time the log is at least twice as long as when it was last said. elapsed_ms is how long it has been over the limit. Commits go on; reads slow down and the disk fills while it grows.",
+      "description": "The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms although it is copied in the background (segment_edge started), or no longer does (ended). In between it is said again, without segment_edge, each time the log is at least twice as long as when it was last said. elapsed_ms is how long it has been over the limit. Since 0.12.200 the limit while the background check reads a table is ledger_observer.scrub_whole_file_check_wal_limit_bytes. Commits go on; reads slow down and the disk fills while it grows.",
       "common_causes": "A reader holds one read snapshot for very long, so the log cannot be copied past it, or the copy fails (ledger_wal_checkpoint_failed beside it), or commits never leave the copy a moment to catch up.",
       "handling": "Look for a long read beside it: an offline tool that has the database open, or a reader of the Runtime that does not end. Ending it lets the next round copy the log. When no reader is found, a restart in the ordinary way copies the log as it closes. Do not delete the log's file."
     },
@@ -3123,6 +3127,7 @@
         "unchecked_since_unix_ms": "optional",
         "rows_checked_at_unix_ms": "optional",
         "check_tail_only": "optional",
+        "check_tables_left": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional",
@@ -3135,9 +3140,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.193",
-      "description": "The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read). It found nothing wrong up to there and says nothing about the rest. It is no error; the check starts anew at the end of the scrub's next pass. Since 0.12.196 it is a record of the ledger too, with how far the background check is.",
-      "common_causes": "Many commits while the check ran: the log cannot be copied past the check's snapshot, so it grows until the check ends.",
-      "handling": "None by itself. A Runtime that is always this busy never finishes the check, which ledger_check_overdue then says; run ledger-maintenance verify --structure while it is stopped to check the whole file. It has no time limit; verify --full gives up after 120 seconds, too few for a large ledger."
+      "description": "The background scrub's check of the whole database file put one table off, the last of check_tables_left. It gave the read snapshot of that table back after elapsed_ms, because the write-ahead log was longer than ledger_observer.scrub_whole_file_check_wal_limit_bytes (limit_bytes; actual_bytes its length, left out when it could not be read); it found nothing wrong up to there and says nothing about the rest. With limit_bytes the ordinary ledger_observer.wal_limit_bytes it did not begin that table: it had waited elapsed_ms for the log to be copied back. It is no error. With check_phase whole_file the check goes on with the other tables; the table is read again, from its beginning, at the end of the scrub's next pass. Until 0.12.200 the check was one statement over the whole file, under the ordinary limit, and began again as a whole. Since 0.12.196 it is a record of the ledger too, with how far the background check is.",
+      "common_causes": "Many commits while a large table was read: the log cannot be copied past the check's snapshot, so it grows until the table ends. When it was waited for: another reader holds a snapshot for long, or commits never leave the copy a moment to catch up.",
+      "handling": "None by itself. When the same table is put off each time, ledger_check_overdue says so after its days: raise ledger_observer.scrub_whole_file_check_wal_limit_bytes for the next start if the disk has the room, or run ledger-maintenance verify --structure while the Runtime is stopped to check the whole file. It has no time limit; verify --full gives up after 120 seconds, too few for a large ledger."
     },
     "ledger_write_failed": {
       "category": "fatal",
