@@ -7,7 +7,7 @@ column means. 48 codes.
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
 | `lab_command_option_disabled` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
-| `lab_frame_export_failed` | warning | none | 0.12.0 | active | pending | written | actinglab observe --preview, or do after an action it performed, could not export a frame (Workflow #410 item 1): reading the Runtime's verified frame, encoding… |
+| `lab_frame_export_failed` | warning | none | 0.12.0 | active | settled | written | Lab could not export a frame, preview or look image. |
 | `lab_operation_check_failed` | error | none | 0.12.45 | active | settled | written | The Runtime returned a Lab receipt but the client's result or evidence check failed. |
 | `observe_identity_limit_exceeded` | error | none | 0.12.0 | active | settled | written | Lab could not fit the observation in Min or brief output even after exhausting allowed reductions. |
 | `package_check_click_box_single_point` | warning | none | 0.12.9 | active | settled | written | Package check admitted a package with a click box that selects just one pixel. |
@@ -23,7 +23,7 @@ column means. 48 codes.
 | `recognition_regression_evidence_unreadable` | error | none | 0.12.0 | active | settled | written | Lab could not open or read a saved run evidence page for offline recognition regression. |
 | `recognition_regression_frame_invalid` | error | none | 0.12.0 | active | settled | written | actinglab recognition-regression found a referenced frame with recorded targets but could not read its stored material as a verified PNG. |
 | `recognition_regression_frame_unknown` | error | none | 0.12.0 | active | settled | written | A recognition regression reference did not match a verified capture frame of the selected run in the supplied ledger. |
-| `recognition_regression_ledger_unreadable` | error | none | 0.12.0 | active | pending | written | actinglab recognition-regression could not read the ledger of --state-root: it does not open, it is incomplete or corrupt, an artifact does not verify, or the… |
+| `recognition_regression_ledger_unreadable` | error | none | 0.12.0 | active | settled | written | actinglab recognition-regression could not read a complete, authenticated ledger from the given state root. |
 | `replay_facts_invalid` | error | none | 0.12.0 | active | settled | written | Offline replay read the facts input but could not accept it as a complete, valid instance snapshot within the size limit. |
 | `replay_facts_unreadable` | error | none | 0.12.0 | active | settled | written | Offline replay could not open or read the supplied facts file. |
 | `replay_frames_invalid` | error | none | 0.12.0 | active | settled | written | Lab rejected a saved frame directory because an entry was not a regular file with a PNG extension. |

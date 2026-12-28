@@ -197,12 +197,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab recognition-regression could not read the ledger of --state-root: it does not open, it is incomplete or corrupt, an artifact does not verify, or the run's events cannot be read. Nothing was compared.",
-      "common_causes": "The path is not a Runtime state root, or its ledger is damaged.",
-      "handling": "Name the state root of the Runtime that recorded the run; run the ledger checks if it is damaged."
+      "description": "actinglab recognition-regression could not read a complete, authenticated ledger from the given state root. No frame was compared and nothing was written.",
+      "common_causes": "The path is not a Runtime state root, its database or ledger files cannot be opened, or a record fails authentication. On a root that still keeps its ledger in segment files, also a cut or corrupt ledger, or any artifact the ledger names, of this run or another, whose file does not verify or is missing without an eviction record in the ledger; a missing file is then reported as \"the ledger is incomplete or corrupt\". Reading the run's events cannot fail once the ledger is open; that reason in the message means an internal check failed.",
+      "handling": "Read the message: it names the state root and what failed. Name the root of the Runtime that recorded the run and check access to it. If the ledger itself is damaged, run the ledger verification of the installation that owns the root and leave the files as they are; do not repair or remove records to get a comparison. Then repeat the command, which only reads."
     },
     "recognition_regression_frame_unknown": {
       "category": "error",
@@ -330,12 +330,12 @@
         "path": "optional",
         "raw_text": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab observe --preview, or do after an action it performed, could not export a frame (Workflow #410 item 1): reading the Runtime's verified frame, encoding its JPEG preview or writing the frame or the preview into the Lab frame directory (%LOCALAPPDATA%\\ActingCommand\\actinglab\\frames) failed. The answer still succeeds, and with do the action was performed: the part not written (preview, or after_attachment.frame_path or .preview) is answered as failure {code, path, raw_text} in its place, with the path it was written to when one was known and the operating system's text as raw_text. No image is put into the answer instead.",
-      "common_causes": "LOCALAPPDATA is not set; the disk is full or the folder is not writable; the Runtime's frame was removed from its artifact store.",
-      "handling": "Free or fix the Lab frame directory and observe again (with preview), or read the frame with ac_material."
+      "description": "Lab could not export a frame, preview or look image. An attachment can carry this warning alongside the original action result; a standalone look can fail.",
+      "common_causes": "The frame could not be read or converted, or the output directory, temporary write or final rename was unavailable.",
+      "handling": "Check any path and raw_text, the original action result and retained material. Repair local export access or request a separate observation; do not repeat input to get an image."
     },
     "resource_pool_producer_missing": {
       "category": "warning",

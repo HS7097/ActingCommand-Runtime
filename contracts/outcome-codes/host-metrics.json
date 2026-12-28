@@ -426,10 +426,10 @@
     "process_console_interrupt_catch": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.195",
-      "description": "Take the first Ctrl+C or Ctrl+Break of the current process's console as a request to stop its long check, instead of the process's end."
+      "description": "Register a console control handler in the current Windows process before a long offline check, so that the first Ctrl+C or Ctrl+Break asks the check to stop instead of ending the process."
     }
   }
 }

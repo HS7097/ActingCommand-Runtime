@@ -121,12 +121,12 @@
         "refined_score_milli": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.198",
-      "description": "A run's display calibration took the factor the places of its marks gave, refined_factor_milli, in place of the one its sweep had placed, factor_milli. The refined factor was measured on the same frame and the page was recognised under it; the second frame is still to verify it.",
-      "common_causes": "The templates matched best at a factor a little off the one the page is laid out by, and a mark lies far enough from its anchor to tell.",
-      "handling": "Nothing needs to be done. misplaced_px and refined_misplaced_px are how far the farthest mark lay from its place under each factor, in scale-frame pixels, and refined_score_milli the lowest score of a mark under the refined one, which may lie a little below that mark's bar. Whether the calibration was stored is told by the run's end."
+      "description": "On the frame a display calibration measured, it took the factor that the places of the marks of page_id gave, refined_factor_milli, instead of the one its sweep had placed, factor_milli. The refined factor was measured on that same frame, and the page was recognised under it and no other whole page. In a run the frame taken after it still has to confirm it before it is stored; the Lab's layout probe of a saved frame ends with the candidate.",
+      "common_causes": "The templates matched best at a factor a little off the one the page is laid out by, and the marks lie far enough from their anchors for their places to tell.",
+      "handling": "Nothing needs to be done. misplaced_px and refined_misplaced_px are how far the farthest mark lay from its place under each of the two factors, in scale-frame pixels. refined_score_milli, since 0.12.199, is the lowest score of a mark under the refined factor; it may lie up to 0.05 below that mark's bar. When the next frame does not confirm the factor nothing is stored: the run ends with display_map_unresolved (calibration_unverified), or measures again while it still waits for the application to appear."
     },
     "display_calibration_refinement_refused": {
       "category": "info",
@@ -147,12 +147,12 @@
         "unmet_target_score_milli": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.198",
-      "description": "The factor the places of a display calibration's marks gave, refined_factor_milli, did not hold when it was measured on the same frame, so the factor the sweep had placed, factor_milli, was judged as if there had been none. display_problem says why it did not hold.",
-      "common_causes": "calibration_unmatched: a mark scored more than 0.05 below its bar at its place under it, or one whose base place is not known on both axes was not found once; refined_score_milli is the lowest score of a mark. calibration_misplaced: its farthest mark lay beyond the tolerance or farther from its place than under factor_milli, as when the marks do not follow the anchors they declare. calibration_unverified: the page was not recognised alone under it; unmet_target_id names the target that kept it from being recognised and unmet_target_problem why, where one did.",
-      "handling": "When the run's calibration held, nothing needs to be done. When the run failed with calibration_misplaced, check the marks of page_id: each one's base place and the anchor it declares."
+      "description": "The factor that the places of the marks of page_id gave, refined_factor_milli, was measured on the frame of a display calibration and not taken; display_problem says why. The calibration went on with the factor its sweep had placed, factor_milli, as if there had been no other. This alone fails no run.",
+      "common_causes": "calibration_unmatched: a mark was not found under that factor, or the scale frame could not hold a mark's template. Since 0.12.199 a mark is not found when its score where that factor puts it is more than 0.05 below its bar and no other place reaches the bar; one whose base place is known on one axis alone, also when more than one place in the strip where it may lie scores no more than 0.05 below the bar. One whose base place is known on neither axis is not found unless it reaches its bar at exactly one place; 0.12.198 asked that of every mark. calibration_misplaced: the farthest mark lay more than two scale-frame pixels from its place, or farther than under factor_milli (misplaced_px, refined_misplaced_px), as when the marks do not follow the anchors they declare. calibration_unverified: the page was not recognised under it, or another whole page was too; unmet_target_id and unmet_target_problem say which target kept page_id from being recognised, where one did.",
+      "handling": "When the run's calibration held all the same, nothing needs to be done. When the run failed with display_map_unresolved, go by that outcome first; it names the page and the factor it judged. If that was calibration_misplaced, check the marks of page_id: the base place each one's search box gives and the anchor it declares. For calibration_unverified check the target unmet_target_id in the server's feature package. refined_score_milli, since 0.12.199, is the lowest score of a mark under the refused factor; it is missing when the scale frame could not hold a mark's template."
     }
   },
   "locations": {

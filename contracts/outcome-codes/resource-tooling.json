@@ -414,12 +414,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not write a whole journal record. When this code itself is returned, the previous tree is at the target: after a failed first record an incomplete journal remains and no stage or backup was made for this draft; after a later one the journal is already removed. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: the file system stopped accepting data during the write, for example because storage was full.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the error text, the journal if one remains and the trees beside the target, check free space, and report a defect. Where this code's name stands only inside the message of authoring_commit_cleanup_failed or authoring_rollback_failed, judge by that outer code which tree is at the target. Do not retry, and do not treat an incomplete journal as a record of what happened."
     },
     "authoring_metadata_failed": {
       "category": "error",
@@ -820,12 +820,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool could not resolve the parent path of its target, or could not inspect the target, and stopped before writing the draft. In resource restore the new --repo directory has already been created and is left empty.",
+      "common_causes": "--repo was a bare name with no directory before it, such as draft1: the command creates it, but its empty parent path cannot be resolved. Otherwise the parent directory refuses access or was moved in that moment, or its volume may not support resolving paths. The target itself fails here only when it changes between two adjacent checks.",
+      "handling": "Read the path in the message. If it is empty, run again with a --repo that includes its directory, for example an absolute path; use another name, or first remove the directory just made after checking that it is empty, since an existing --repo is refused. If the path is not empty, restore access to it, or choose a directory on another volume if this one cannot resolve paths, then use another new directory."
     },
     "authoring_transaction_conflict": {
       "category": "error",
@@ -1283,12 +1283,12 @@
         "json_pointer": "required",
         "factor_limit_milli": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.198",
-      "description": "The marks of page_id lie too near their anchors for their places to tell the scale of a display above factor_limit_milli. On such a display a first-run calibration keeps the factor the templates' scores placed and does not refine it by the marks' places. Nothing is refused; the hint is given where the limit lies below a factor of 2.",
-      "common_causes": "Every mark lies close by the anchor it declares, or, without one, by the edge or the middle its third of the base belongs to. Or a mark's search box is not the one the Lab's recording grows around its crop, so its base place is not known and it tells nothing.",
-      "handling": "Name marks that lie farther from their anchors at json_pointer, best two that share one anchor and lie on either side of it, each with its display_anchor and the box the recording gave it. A mark alone tells a factor up to its offset from its anchor, in base pixels, divided by 200. Leave it when the displays in use are scaled by less than factor_limit_milli."
+      "description": "The marks of page_id lie too near their anchors for their places to tell the scale of a display above factor_limit_milli. The marks are those json_pointer names in the game root's display-calibration.json, as the feature package package_id holds them; factor_limit_milli is in thousandths, and 0 means their places tell no scale at all. On a wide display of a larger scale a first-run calibration keeps the scale its templates' scores placed and does not refine it by the marks' places. standard-pack check and package bundle --display-calibration give one hint per page and feature package whose limit is below 2000 (twice the base), and only for a file that keeps every rule. They refuse nothing for it.",
+      "common_causes": "Every mark lies close to the anchor its target declares or, without a declared anchor, to the edge or the middle that its third of the base belongs to. Or a mark's search box is not the one the Lab's recording grows around its crop: its base place along that axis is then not known, and it tells nothing there, even with a display_anchor.",
+      "handling": "Nothing has to be done when no display in use is scaled by more than factor_limit_milli. Otherwise name marks at json_pointer that lie farther from their anchors, best two that share one anchor and lie on either side of it; in the feature package give each mark's target its display_anchor and the search box the recording gave it. One mark alone tells a scale up to its offset from its anchor along one axis, in base pixels, divided by 200: 400 pixels for a scale of 2. Then run the check again."
     },
     "package_bundle_page_brightness_unchecked": {
       "category": "info",
@@ -1571,12 +1571,12 @@
         "request_id": "required",
         "trial_collect_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 (contracts/standard-pack-trial.md, \"Reading the end later\"): standard-pack trial --collect named the run request_id, whose facts do not show a trial's run of the trial's package on its instance: trial_collect_problem other_package (another package, or none) or other_instance (another instance, or none); fix round 2: scheduled (the scheduler's run), origin_unknown (no record of its request's origin, so whether it was sent by hand is not known) or other_channel (sent by hand through the command line's or the interface's own channel, not the Lab's, on which a trial's run is sent). An ordinary run start of the same package on the Lab's channel is not told apart: no fact of a run names the command that sent it. Nothing was sent and nothing was written.",
-      "common_causes": "The request id of another trial, of a scheduled run or of a run another client sent, or the same trial's line with another --package or --instance.",
-      "handling": "Give --collect the request_id the trial's own answer named, beside the same arguments."
+      "description": "standard-pack trial --collect refused the run request_id: its facts do not show a run of this package on this instance, sent by hand through the Lab. It sent nothing and wrote no trial record.",
+      "common_causes": "request_id belongs to another trial, a scheduled run, a run sent through another channel or one whose request has no recorded origin, or --package or --instance is not the trial's own. other_package also appears for the right run while its facts name no package yet: the run is still in its entry phase, or it ended or was interrupted there.",
+      "handling": "Compare request_id, --package and --instance with the trial's own answer; trial_collect_problem says which part does not fit. If all of them are right and the problem is other_package, read the run itself: while it is running, collect again later; if it ended or was interrupted (interrupted_unterminated) before its own package was admitted, no trial record can ever be collected, so stop collecting and go by the run's own failure code or, for an interrupted run, which has none, by its facts in the ledger. Do not start another run only to get a record."
     },
     "trial_run_interrupted": {
       "category": "error",
@@ -1848,12 +1848,12 @@
       "values": {
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "#463 PRIV-1 (contracts/privacy-zones.md, \"Codes\"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy step answers it). The repository root holds no privacy-zones.json (path where it is looked for): it declares no zone, so nothing of its packages is compared with one, and the declaration's reader refuses nothing for it. Whether the root is public is established by the caller (privacy_destination_local).",
-      "common_causes": "A repository whose declaration is not written yet.",
-      "handling": "A root that is public (a repository that goes to GitHub) writes its privacy-zones.json, public with its zones by base size; a root used only locally needs no file."
+      "description": "A repository root holds no privacy-zones.json, at path when it is given, so it declares no sensitive zone and nothing of its packages can be compared with one. It does not say whether the root is public. It is registered as a warning of a privacy check for public repositories, and no path of this build emits it: the reader that answers an absent declaration is called only by tests.",
+      "common_causes": "None in this build: resource validate and resource verify read privacy-zones.json only where they select it, and say nothing about a root that has none. A root without the file is no error in itself; only when the file is given to resource validate as a changed path, not as a Git deletion, and is not there, is that path refused, with resource_declaration_invalid.",
+      "handling": "Seeing it means an internal assumption broke or the answer came from another build, because no command of this build gives it. Keep the whole output, with path when given, and report a defect in the resource tools. Do not retry, do not write a privacy-zones.json only because of it, and infer nothing from it about the root or its packages."
     },
     "privacy_unseen": {
       "category": "warning",
