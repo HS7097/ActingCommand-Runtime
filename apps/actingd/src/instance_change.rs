@@ -79,6 +79,15 @@
 //!   member of a group of several bound to another phone than the others, or to none). Any other
 //!   difference beside it, a second row's among them, and a row of the other device system, are refused as
 //!   before.
+//! - **An emulator and a phone** (Workflow #513, since 0.12.201; `contracts/runtime-interface.md`, "An
+//!   emulator and a phone"). One instance's entry that names an emulator by number or name in one file and
+//!   is a phone's in the other is that instance's change, whatever of the entry differs with it
+//!   (`actingcommand_contract::swap_member_change`: all but its id, its `device_group` and its policy row).
+//!   A phone left is one the start bound; the phone taken is bound by the row the file's assembly read,
+//!   which a dry run need not find yet, and the instance's own row is not compared on either way, as an
+//!   added or a removed one's is not. An entry that names a `device_group` in either file is
+//!   `unsupported_change` before the assembly ([`swaps_in_group`]), and so is, after it, an emulator an
+//!   entry gives the address of, and one phone given up for another by its entry.
 //! - **An instance added to a group that has members** (Workflow #437 AG-1, the coordinator's
 //!   rulings of 12-05, 6a and 7): an added entry that names a `device_group` another entry of the
 //!   file names too is `unsupported_change` (`alias` the added instance, `keys` its entry's
@@ -130,7 +139,7 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, DEVICE_BINDING_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem,
     EMULATOR_MEMBERS, InstanceChangeKind, InstanceId, handset_member_change,
-    instance_member_change,
+    instance_member_change, swap_member_change,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -307,7 +316,8 @@ impl ConfigReassembler {
     /// The file at `path` read and assembled by the start's steps up to the comparison (module
     /// documentation): its sha256 `config_sha256`, Workflow #437 AG-1: an instance added to a
     /// group that has members, and one removed from such a group, refused before the assembly where
-    /// only a start makes the change ([`joining_members`], [`leaves_group`], against the
+    /// only a start makes the change ([`joining_members`], [`leaves_group`] and, since 0.12.201 of one
+    /// that moves between an emulator and a phone, [`swaps_in_group`], against the
     /// configuration `in_use`), the start's assembly and adb requirement. `dry_run`: the private
     /// binding file is read with what the change's own swap of it will leave
     /// ([`config::SupposedBindings`]).
@@ -331,6 +341,7 @@ impl ConfigReassembler {
         let handsets = file.handset_systems();
         let joining = joining_members(in_use, &canonical, &handsets)?;
         leaves_group(in_use, &canonical)?;
+        swaps_in_group(in_use, &canonical, &handsets)?;
         let file = if dry_run {
             let leaving = in_use
                 .handsets
@@ -380,6 +391,7 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
             instance: Some((alias, instance_id)),
         });
     }
+    let mut swapped = false;
     let instance = match &change.alias {
         None => None,
         Some(alias) => {
@@ -388,11 +400,20 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
             // since 0.12.197 its removal. That the row of one changed is the same now is
             // `rows_differing`'s below.
             let handset = in_use.handsets.get(alias);
-            let made = match (handset, candidate.handsets.get(alias)) {
+            let is_handset = candidate.handsets.get(alias);
+            // Since 0.12.201 (module documentation, "An emulator and a phone").
+            swapped = change.kind == InstanceChangeKind::Change
+                && handset.is_some() != is_handset.is_some();
+            let made = match (handset, is_handset) {
                 (None, None) => true,
-                (None, Some(_)) => change.kind == InstanceChangeKind::Add,
+                (None, Some(_)) => {
+                    change.kind == InstanceChangeKind::Add
+                        || swapped && names_its_emulator(&in_use.canonical, alias)
+                }
                 (Some(was), None) => {
-                    change.kind == InstanceChangeKind::Remove && in_use.binds(alias, *was)
+                    in_use.binds(alias, *was)
+                        && (change.kind == InstanceChangeKind::Remove
+                            || swapped && names_its_emulator(&candidate.canonical, alias))
                 }
                 (Some(was), Some(is)) => {
                     change.kind == InstanceChangeKind::Change
@@ -408,6 +429,7 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
             // Workflow #513 B1-4 (module documentation): the members only a restart takes, the
             // `instance_id` among them, and of a handset's entry its device and its application.
             let member_change = match handset {
+                _ if swapped => swap_member_change,
                 Some(_) => handset_member_change,
                 None => instance_member_change,
             };
@@ -433,7 +455,10 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     let rebound = rows_differing(
         in_use.device_bindings.as_ref(),
         candidate.assembly.device_bindings.as_ref(),
-        change.alias.as_deref().map(|alias| (alias, change.kind)),
+        change.alias.as_deref().map(|alias| {
+            let row_kept = change.kind == InstanceChangeKind::Change && !swapped;
+            (alias, row_kept)
+        }),
     );
     if !rebound.is_empty() {
         return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_aliases(rebound));
@@ -564,17 +589,70 @@ fn leaves_group(in_use: &ConfigInUse, candidate: &Value) -> Result<(), InstanceC
     Ok(())
 }
 
+/// Since 0.12.201 (module documentation, "An emulator and a phone"): the first entry of `candidate`, in its
+/// order, that is a phone's in one of the two files (`handsets`, those of `candidate`) and an emulator's in
+/// the other, and that names a `device_group` in either: `unsupported_change` naming it (`alias`), its
+/// entry's `device_group` (`keys`) and the other members of the groups it names (`aliases`, none when it is
+/// alone). Judged by the entries' declarations alone, before the assembly, as [`leaves_group`].
+fn swaps_in_group(
+    in_use: &ConfigInUse,
+    candidate: &Value,
+    handsets: &BTreeMap<String, DeviceSystem>,
+) -> Result<(), InstanceChangeRefusal> {
+    let before = entries(&in_use.canonical);
+    let after = entries(candidate);
+    for entry in after {
+        let Some(alias) = entry_alias(entry) else {
+            continue;
+        };
+        let Some(was) = before
+            .iter()
+            .find(|other| entry_alias(other) == Some(alias))
+        else {
+            continue;
+        };
+        if in_use.handsets.contains_key(alias) == handsets.contains_key(alias) {
+            continue;
+        }
+        let groups = [(before, entry_group(was)), (after, entry_group(entry))];
+        if groups.iter().all(|(_, group)| group.is_none()) {
+            continue;
+        }
+        let members = groups
+            .iter()
+            .filter(|(_, group)| group.is_some())
+            .flat_map(|(listed, group)| {
+                listed
+                    .iter()
+                    .filter(move |other| entry_group(other) == *group)
+            })
+            .filter_map(entry_alias)
+            .filter(|other| *other != alias)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+            .with_alias(alias)
+            .with_keys(key_path(
+                &entry_path(alias),
+                actingcommand_runtime_config::DEVICE_GROUP,
+            ))
+            .with_aliases(members));
+    }
+    Ok(())
+}
+
 /// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): the aliases whose
 /// private binding rows the file's assembly bound (`candidate`) do not agree with those in use,
 /// none when all do: by alias, every row of another alias than `target`'s equal (`None`, a file not
-/// read, binds nothing). The row of `target`, the one instance of the change and its kind: of one
-/// changed, the same on both sides, or on the file's side alone; of one added or removed (since
-/// 0.12.197), whatever it is, as nothing that runs is bound by it. Fix round 1 (the coordinator's
-/// ruling 57): the refusal names them.
+/// read, binds nothing). The row of `target`, the one instance of the change and whether it keeps its row:
+/// of one changed on the device it is on, the same on both sides, or on the file's side alone; of one
+/// added or removed (since 0.12.197), whatever it is, as nothing that runs is bound by it; and (since
+/// 0.12.201) of one moved between an emulator and a phone, whatever it is, as the change registers it by
+/// the row the file's assembly read. Fix round 1 (the coordinator's ruling 57): the refusal names them.
 fn rows_differing(
     in_use: Option<&DeviceBindings>,
     candidate: Option<&DeviceBindings>,
-    target: Option<(&str, InstanceChangeKind)>,
+    target: Option<(&str, bool)>,
 ) -> BTreeSet<String> {
     let by_alias = |rows: Option<&DeviceBindings>| -> BTreeMap<String, DeviceBinding> {
         rows.into_iter()
@@ -588,13 +666,8 @@ fn rows_differing(
         .filter(|alias| {
             let (was_row, is_row) = (was.get(*alias), is.get(*alias));
             match target {
-                Some((target, InstanceChangeKind::Add | InstanceChangeKind::Remove))
-                    if target == alias.as_str() =>
-                {
-                    false
-                }
-                Some((target, _)) if target == alias.as_str() => {
-                    was_row.is_some() && was_row != is_row
+                Some((target, row_kept)) if target == alias.as_str() => {
+                    row_kept && was_row.is_some() && was_row != is_row
                 }
                 _ => was_row != is_row,
             }
@@ -876,6 +949,20 @@ fn entry_group(entry: &Value) -> Option<&str> {
     entry
         .get(actingcommand_runtime_config::DEVICE_GROUP)
         .and_then(Value::as_str)
+}
+
+/// Since 0.12.201: whether `alias`'s entry in `canonical` names its emulator by number or by name, as the
+/// Runtime finds one (an entry that gives an address, or a fixture, names neither).
+fn names_its_emulator(canonical: &Value, alias: &str) -> bool {
+    let [by_index, by_name, _] = EMULATOR_MEMBERS;
+    entries(canonical)
+        .iter()
+        .find(|entry| entry_alias(entry) == Some(alias))
+        .is_some_and(|entry| {
+            [by_index, by_name]
+                .iter()
+                .any(|member| entry.get(*member).is_some_and(|value| !value.is_null()))
+        })
 }
 
 /// One instance's part of a canonical form: its entries and its rows (one each in a file a

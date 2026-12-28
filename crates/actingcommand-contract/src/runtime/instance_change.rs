@@ -16,7 +16,8 @@
 //! ([`RunnerPausedTask`]). Workflow #513, an emulator renumbered (`runtime-client` revision 46): the
 //! members that say which emulator an entry is ([`EMULATOR_MEMBERS`]) are taken on a quiet instance,
 //! and an apply asked for it also answers the device the instance had and the one it has
-//! ([`InstanceDeviceChange`]).
+//! ([`InstanceDeviceChange`]). Since 0.12.201 (no revision changes) an instance moved between an emulator
+//! and a phone is a change too ([`swap_member_change`]), one side of whose device is a handset.
 
 use crate::{DeviceSystem, InstanceDeviceKind, InstanceId};
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,13 @@ pub const EMULATOR_MEMBERS: [&str; 3] = ["instance_index", "instance_name", "nem
 /// none any more. It is no member of the configuration file, whose sha256 the answer carries as it is.
 pub const DEVICE_BINDING_MEMBER: &str = "device_binding";
 
+/// Since 0.12.201: the member of an entry that says it is a phone, and which kind of one.
+pub const DEVICE_MEMBER: &str = "device";
+
+/// Since 0.12.201: what of an instance's part of the file only a restart takes though the instance moves
+/// between an emulator and a phone.
+const RESTART_ONLY_IN_A_SWAP: [&str; 3] = ["instance_id", "device_group", "policy.facts.instances"];
+
 /// The members of an entry a running Runtime takes only while the instance is quiet.
 const QUIET_MEMBERS: [&str; 8] = [
     APPLICATION_ID_MEMBER,
@@ -121,6 +129,19 @@ pub fn handset_member_change(member: &str) -> Option<InstanceMemberChange> {
         None
     } else {
         instance_member_change(member)
+    }
+}
+
+/// Since 0.12.201 (`contracts/runtime-interface.md`, "An emulator and a phone"): how a running Runtime
+/// takes a change of the member `member` of the entry of an instance the same file moves from an emulator
+/// to a phone or back: it registers the instance anew, so every member of the entry is taken, those
+/// [`instance_member_change`] takes in place as ever and every other on the quiet instance. `None` for
+/// what stays a restart's: its id, its device group and its row of `policy.facts.instances`.
+pub fn swap_member_change(member: &str) -> Option<InstanceMemberChange> {
+    if RESTART_ONLY_IN_A_SWAP.contains(&member) {
+        None
+    } else {
+        Some(instance_member_change(member).unwrap_or(InstanceMemberChange::Quiet))
     }
 }
 

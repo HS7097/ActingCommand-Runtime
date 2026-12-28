@@ -10,6 +10,7 @@
 // - k3: which answers with a device hold together: an apply of a change, each side's members those of
 //   its kind, `same_name` what the two names say.
 // - k4: which members of an entry need the instance quiet, and that no handset's do for the emulator's.
+// - k5 (since 0.12.201): which members a change between an emulator and a phone takes.
 // Every value is made up; no Runtime, no clock.
 
 use super::*;
@@ -266,4 +267,46 @@ fn instance_device_k4_the_members_that_say_which_emulator_it_is_need_the_instanc
     for member in ["instance_id", "device", "device_group", "host", "port"] {
         assert_eq!(instance_member_change(member), None, "{member}");
     }
+}
+
+// Since 0.12.201 (Workflow #513, an application moved between an emulator and a phone): what of its entry
+// such a change takes, and that it always needs the instance quiet: the emulator's number or name comes or
+// goes with it. Goes red when a phone's members take the restart, or when an id or a group does not.
+#[test]
+fn instance_device_k5_a_swap_takes_every_member_but_the_id_and_the_group() {
+    for member in [
+        DEVICE_MEMBER,
+        APPLICATION_ID_MEMBER,
+        EMULATOR_MEMBERS[0],
+        BACKEND_MEMBERS[0],
+        "adb_path",
+        "android_user_id",
+        "launch_component",
+        "startup_package",
+    ] {
+        assert_eq!(
+            swap_member_change(member),
+            Some(InstanceMemberChange::Quiet),
+            "{member}"
+        );
+    }
+    for member in ["idle", "start_emulator", "scheduling"] {
+        assert_eq!(
+            swap_member_change(member),
+            Some(InstanceMemberChange::InPlace),
+            "{member}"
+        );
+    }
+    for member in ["instance_id", "device_group", "policy.facts.instances"] {
+        assert_eq!(swap_member_change(member), None, "{member}");
+    }
+    let change = InstanceChange {
+        changed_members: vec![DEVICE_MEMBER.to_owned(), EMULATOR_MEMBERS[0].to_owned()],
+        ..answer(Some(InstanceDeviceChange::between(
+            emulator(3, "neutral-one", false),
+            handset(DeviceSystem::Android),
+        )))
+    };
+    assert!(change.is_well_formed());
+    assert!(change.needs_quiet());
 }
