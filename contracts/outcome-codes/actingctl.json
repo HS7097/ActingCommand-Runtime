@@ -1821,14 +1821,15 @@
       "uncertain": false,
       "values": {
         "path": "required",
-        "device_binding_problem": "required"
+        "device_binding_problem": "required",
+        "aliases": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The existing or proposed private device bindings violate a binding constraint.",
-      "common_causes": "The binding file could not be validated or the proposed mapping conflicts with another device or group constraint.",
-      "handling": "Inspect device_binding_problem and the relevant alias or group in the authorized view. Do not discard other bindings to force this one."
+      "description": "The existing or proposed private device bindings violate a binding constraint. Since 0.12.200, with group_member_unbound, devices unbind named one of the several applications of one phone, all of them in aliases: no start takes a file that leaves one of them, or all, without the phone. Nothing was written.",
+      "common_causes": "The binding file could not be validated or the proposed mapping conflicts with another device or group constraint. With group_member_unbound, the configuration gives the applications in aliases one device_group.",
+      "handling": "Inspect device_binding_problem and the relevant alias or group in the authorized view. Do not discard other bindings to force this one. With group_member_unbound, take the applications in aliases out of the configuration first (instance remove) when the phone is to be taken away; unbinding one of them, or all of them, is not supported."
     },
     "device_bindings_write_failed": {
       "category": "error",

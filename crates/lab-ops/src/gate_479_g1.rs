@@ -10,7 +10,9 @@
 //   the configuration, and refuses it (`device_bindings_invalid` `duplicate_serial`, nothing
 //   written) for an alias of another group or of none; `devices list` names every alias of the
 //   device (`bound_aliases`, in the file's order). An Android and an iOS handset; no answer names
-//   the serial, the phone's identifier or the secret.
+//   the serial, the phone's identifier or the secret. Since 0.12.200 (Workflow #513 hot slice 6) the first
+//   bind of a group binds the group whole and says so (`changed_aliases`), and the second changes its own
+//   row alone.
 // - g1_t2: the group is checked in the configuration the bind runs against and nowhere else:
 //   against the selected configuration, which groups the two aliases, both are bound, though the
 //   candidate does not group them and though the entries hold nothing else a group needs at
@@ -315,20 +317,25 @@ fn g1_t1_a_bind_shares_a_device_within_one_group_and_the_listing_names_every_ali
     let state = at.candidate_state.clone();
     let key = fingerprint(SECRET, IDENTIFIER);
 
-    // Android: the two of one group on the device, by its handle.
+    // Android: the two of one group on the device, by its handle; the first of them binds both.
     for alias in [PHONE_A, PHONE_B] {
         let exit = bind(&at, Against::Candidate, alias, false);
-        assert_eq!(
-            answered(&exit),
-            json!({
-                "alias": alias,
-                "handle": "usb:7",
-                "model": "Neutral_Phone",
-                "restart_required": true,
-                "config": text(&at.candidate),
-            })
-        );
+        let mut expected = json!({
+            "alias": alias,
+            "handle": "usb:7",
+            "model": "Neutral_Phone",
+            "restart_required": true,
+            "config": text(&at.candidate),
+        });
+        if alias == PHONE_A {
+            expected["changed_aliases"] = json!([PHONE_A, PHONE_B]);
+        }
+        assert_eq!(answered(&exit), expected);
         nothing_private(&exit);
+        assert_eq!(
+            bound(&state),
+            pairs(&[(PHONE_A, SERIAL), (PHONE_B, SERIAL)])
+        );
     }
     // An alias of another group, or of none: refused, nothing written.
     let before = private_file(&state);
@@ -339,19 +346,20 @@ fn g1_t1_a_bind_shares_a_device_within_one_group_and_the_listing_names_every_ali
         assert_eq!(private_file(&state), before, "{alias}: nothing written");
     }
 
-    // iOS: the two of one group on the phone, by its key.
+    // iOS: the two of one group on the phone, by its key; the first of them binds both.
     for alias in [IPHONE_A, IPHONE_B] {
         let exit = bind(&at, Against::Candidate, alias, true);
-        assert_eq!(
-            answered(&exit),
-            json!({
-                "alias": alias,
-                "device_key": key,
-                "system": "ios",
-                "restart_required": true,
-                "config": text(&at.candidate),
-            })
-        );
+        let mut expected = json!({
+            "alias": alias,
+            "device_key": key,
+            "system": "ios",
+            "restart_required": true,
+            "config": text(&at.candidate),
+        });
+        if alias == IPHONE_A {
+            expected["changed_aliases"] = json!([IPHONE_A, IPHONE_B]);
+        }
+        assert_eq!(answered(&exit), expected);
         nothing_private(&exit);
     }
     let before = private_file(&state);

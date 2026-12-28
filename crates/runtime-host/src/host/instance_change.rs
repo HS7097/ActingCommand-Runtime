@@ -14,6 +14,8 @@
 //! changed (`instance_edit.rs`), in the members a running Runtime takes
 //! ([`actingcommand_contract::instance_member_change`]); a dry run answers it with the members that
 //! differ, or refuses it `unsupported_change` naming what only a restart takes, and judges no quiet.
+//! Hot slice 6 (since 0.12.200): and of one handset bound anew with the configuration as it was
+//! (`instance_rebind.rs`), which the reader names [`DEVICE_BINDING_MEMBER`].
 //!
 //! - **The file is the one source.** The host does not know the daemon's configuration format.
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
@@ -79,7 +81,9 @@
 
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
-use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{
+    DEVICE_BINDING_MEMBER, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
+};
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, EffectiveConfig, RECOGNITION_PACKAGE, RestoreNote,
 };
@@ -142,6 +146,8 @@ pub type DiscoveredPlace = (String, u16, Option<(String, u16)>);
 pub struct AppliedConfiguration {
     pub candidate: ReassembledCandidate,
     pub host: RuntimeHostConfig,
+    /// Hot slice 6: or that of a handset bound anew ([`DEVICE_BINDING_MEMBER`]), which takes the place of
+    /// the one the Runtime holds.
     pub added: Option<AddedInstance>,
     /// Workflow #513 B1-4: the application the file's entry of a changed instance names, when its
     /// `application_id` is among the members that differ; `None` for every other change.
@@ -528,12 +534,19 @@ impl HostShared {
         {
             return Err(refused.denied());
         }
-        // Workflow #513 B1-4: a change this Runtime does not make in place, likewise.
+        // Workflow #513 B1-4: a change this Runtime does not make in place, likewise. Hot slice 6: of a
+        // handset bound anew, one it does not hold.
         if candidate.kind == InstanceChangeKind::Change
             && let Some((alias, instance_id)) = &candidate.instance
-            && let Some(refused) = self.edit_refusal(&candidate, alias, *instance_id)?
         {
-            return Err(refused.denied());
+            let refused = if candidate.changes(DEVICE_BINDING_MEMBER) {
+                self.rebind_refusal(alias, *instance_id)?
+            } else {
+                self.edit_refusal(&candidate, alias, *instance_id)?
+            };
+            if let Some(refused) = refused {
+                return Err(refused.denied());
+            }
         }
         let target = candidate
             .instance

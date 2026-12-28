@@ -1814,7 +1814,8 @@ impl HostShared {
     /// with its instance still fenced (`resource_fence_awaits_person`), its rechecks with it. The
     /// caller holds the instance's admission guard, so no claim is granted meanwhile. Since 0.12.200 the
     /// same where a changed file put the instance on another emulator: what raised a recovery still to
-    /// come failed on the one before, and climbing it would restart the new one for nothing.
+    /// come failed on the one before, and climbing it would restart the new one for nothing. Hot slice 6:
+    /// of a handset bound anew alike (`instance_rebind.rs`), whose recoveries were the phone before's.
     pub(super) fn drop_ladders_of_changed_entry(
         &self,
         instance_id: InstanceId,

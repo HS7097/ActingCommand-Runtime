@@ -128,6 +128,10 @@ crate::outcome_vocabulary! {
         /// Workflow #479 F-2: the row of a handset's alias is of another device system than the
         /// handset's configuration names (an iOS row for an Android handset, or the reverse).
         SystemMismatch => "system_mismatch",
+        /// Workflow #513 hot slice 6 (since 0.12.200): the Lab's `devices unbind` names one of the
+        /// several applications of one phone (one device group), which a start takes bound to it
+        /// together or not at all. No reader of the file answers it.
+        GroupMemberUnbound => "group_member_unbound",
     }
 }
 

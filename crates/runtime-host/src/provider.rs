@@ -508,7 +508,8 @@ struct ExecutionBackendEntry {
     /// Workflow #515 S2b: what the ACIPB touch's answers tell of an Android handset's clock, in
     /// memory only; nothing reads it yet: the capture tells its frames' times by its own stream
     /// alone until both clocks are measured (S2d, `acipb_capture_backend`). Every entry has one, and
-    /// a handset's entry keeps the binding it was registered with, so it is always of one phone.
+    /// a handset's entry keeps the binding it was registered with (one bound anew gets an entry of its
+    /// own, [`InstanceRegistry::replace_registered`]), so it is always of one phone.
     acipb_clock: Arc<actingcommand_device::InputBridgePhoneClock>,
     /// Workflow #515 T3: an Android handset's application (its Android user and launch
     /// component), the registration's; read only while the endpoint is an Android handset's.
@@ -706,7 +707,7 @@ struct NemuOpenReads<'a> {
 /// unbound iOS handset's capture answers it too.
 fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     DeviceError::fatal(
-        "device binding missing: the private binding file binds no device to this handset instance; bind one and restart",
+        "device binding missing: the private binding file binds no device to this handset instance; bind one",
     )
     .with_diagnostic(
         DeviceErrorCategory::Protocol,
@@ -2080,8 +2081,9 @@ pub trait InstanceRegistry: Send + Sync {
         Err(entry_not_held())
     }
 
-    /// Workflow #513, an emulator renumbered (since 0.12.200): [`Self::stage_instance`] of the entry a
-    /// changed file gives an instance the table holds under `spec`'s alias and id: built under the
+    /// Workflow #513, an emulator renumbered and (hot slice 6) a handset bound anew (since 0.12.200):
+    /// [`Self::stage_instance`] of the entry a changed file, or a changed row of the private binding
+    /// file, gives an instance the table holds under `spec`'s alias and id: built under the
     /// registration's own checks and resolved, nothing registered; the entry held stays the one in use
     /// until [`Self::replace_registered`]. An instance the table does not hold so is an error, as is
     /// every call on a table that takes no such change.
@@ -2092,10 +2094,10 @@ pub trait InstanceRegistry: Send + Sync {
 
     /// Since 0.12.200: the entry [`Self::stage_replacement`] built takes the whole place of the one the
     /// table holds under its alias and id, in one move: what a start of the file registers, nothing the
-    /// entry before had read (the clone index and the vendor tool's version of its paired opens) kept.
-    /// Its session was closed before and nothing is opened. An instance the table does not hold so, and
-    /// one staged by another table, are the Runtime's own failures, as is every call on a table that
-    /// takes no such change.
+    /// entry before had read or held in memory of its device (the clone index and the vendor tool's
+    /// version of its paired opens, the clock of its phone) kept. Its session was closed before and
+    /// nothing is opened. An instance the table does not hold so, and one staged by another table, are
+    /// the Runtime's own failures, as is every call on a table that takes no such change.
     fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
         let _ = staged;
         Err(entry_not_held())

@@ -666,7 +666,10 @@ fn config_generation_block(
 
 /// The text member `member` of the Runtime's `config.selection` row (`config_generation` in
 /// decimal text, `config_sha256`), when it records one.
-fn running_selection<'f>(facts: &'f RuntimeFactSnapshot, member: &str) -> Option<&'f str> {
+pub(crate) fn running_selection<'f>(
+    facts: &'f RuntimeFactSnapshot,
+    member: &str,
+) -> Option<&'f str> {
     let record = facts.records.iter().find(|record| {
         record.scope == RuntimeFactScope::Runtime && record.key == CONFIG_SELECTION_FACT_KEY
     })?;

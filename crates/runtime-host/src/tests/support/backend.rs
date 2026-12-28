@@ -1228,6 +1228,9 @@ pub(super) struct FakeProvider {
     // Workflow #398 RD-1b: one entry's own resolution (`with_resolved_for`), ahead of the
     // others.
     resolved_for: BTreeMap<String, ResolvedExecutionInstance>,
+    // Workflow #513 hot slice 6: the resolution of an entry replaced while the host runs
+    // (`replace_resolution`), ahead of every other.
+    replaced: std::sync::Mutex<BTreeMap<String, ResolvedExecutionInstance>>,
     // INST-1 (Workflow #390): every physical entry resolves with a bound ADB endpoint of its
     // own (`with_device_endpoints`).
     device_endpoints: bool,
@@ -1629,6 +1632,7 @@ impl FakeProvider {
             vision_provider: None,
             resolved_override: None,
             resolved_for: BTreeMap::new(),
+            replaced: std::sync::Mutex::default(),
             device_endpoints: false,
             discovery: None,
             link_watches: None,
@@ -1708,6 +1712,15 @@ impl FakeProvider {
     fn with_resolved_for(mut self, instance_alias: &str, resolved: ResolvedExecutionInstance) -> Self {
         self.resolved_for.insert(instance_alias.to_owned(), resolved);
         self
+    }
+
+    /// Workflow #513 hot slice 6: `instance_alias` resolves as `resolved` from now on, as an entry a
+    /// registry replaced while the host runs does.
+    fn replace_resolution(&self, instance_alias: &str, resolved: ResolvedExecutionInstance) {
+        self.replaced
+            .lock()
+            .expect("the replaced entries")
+            .insert(instance_alias.to_owned(), resolved);
     }
 
     /// INST-1 (Workflow #390): every physical entry resolves with a bound ADB endpoint of its
@@ -1869,9 +1882,14 @@ impl FakeProvider {
                 entry.state.emulator.bound_port(),
             ));
         }
-        if let Some(resolved) = self.resolved_for.get(instance_alias) {
+        let replaced = self.replaced.lock().expect("the replaced entries");
+        if let Some(resolved) = replaced
+            .get(instance_alias)
+            .or_else(|| self.resolved_for.get(instance_alias))
+        {
             return Some(resolved.clone());
         }
+        drop(replaced);
         if let Some(resolved) = &self.resolved_override {
             return Some(
                 resolved
