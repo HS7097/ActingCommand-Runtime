@@ -34,14 +34,18 @@
 //   closed start had left out already, over a `config replace` that gives both instances another startup
 //   package and it another application, or writes a member it left out as `null`: done, the hold handed
 //   back, only named; one that changes, beside the package, its index for a name, its adb path, its host
-//   or its port alone, or gives its alias to another id: `post_check_failed`, `changed` naming it.
+//   or its port alone, or gives its alias to another id: `post_check_failed`, `changed` naming it;
+// - `unresolved_emulator_t10_one_held_for_another_emulator_is_judged_alike`: an instance the start holds
+//   because another emulator is under its number (provider-startup.md, "The emulator under a number"),
+//   over a `config replace`: `post_check_failed`, `new` naming it; one the closed start's Runtime had
+//   come to hold while it ran, as its log says after its open's line: done, only named.
 // The machine is the fake host of `fixture.rs` with its fake Runtime, fake watchdog and fake
 // clock: no device, no emulator, no sleep; every root is a temporary folder with neutral files.
 
 use super::fixture::{BuildSpec, C1, C2, FakeHost, TAG, code, live_root, run, word, write_json};
 use super::gate_479_inst_h::{rescue_line, running};
 use super::host::Host;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Detail, Outcome};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -576,6 +580,49 @@ fn unresolved_emulator_t9_only_a_member_that_finds_the_emulator_counts_as_a_chan
                 None,
                 "{written}: the hold released"
             );
+        }
+    }
+}
+
+// The hold of an instance under whose number another emulator is reaches the log as a refused entry does:
+// the row takes it so. What the closed start's Runtime found only while it ran is after its open's line,
+// and is no fault of the operation either.
+#[test]
+fn unresolved_emulator_t10_one_held_for_another_emulator_is_judged_alike() {
+    const HELD: &str = "emulator_name_mismatch";
+    let hold = Outcome::relayed(HELD)
+        .alias("neutral.b")
+        .instance_index(1_u16)
+        .instance_name("neutral-own");
+    for held_before in [false, true] {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = running(temp.path(), "held", &host);
+        let log = temp.path().join("booted.log");
+        host.runtime.booted_with(&log, &[]);
+        if held_before {
+            let mut lines = fs::read_to_string(&log).expect("the booted start's log");
+            let envelope = serde_json::to_string(&hold.envelope(Detail::Full)).expect("the hold");
+            lines.push_str(&format!("OUTCOME actingd: {envelope}\n"));
+            fs::write(&log, lines).expect("the hold after the start");
+        }
+        *host.runtime.unresolved_at_start.borrow_mut() = vec![hold.clone()];
+        let file = candidate(temp.path(), &root, 1);
+
+        let (line, exit) =
+            rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+        let (_, row) = checked(&root);
+        assert_eq!(line[UNRESOLVED], json!(["neutral.b"]), "{line}");
+        let unresolved = &row["values"]["unresolved"];
+        assert_eq!(unresolved[0]["outcome"]["code"], HELD, "{row}");
+        assert_eq!(row["values"]["changed"], json!([]), "{row}");
+        if held_before {
+            assert_done(&line, exit);
+            assert_eq!(row["result"], "pass", "{row}");
+            assert_eq!(row["values"]["new"], json!([]), "{row}");
+        } else {
+            assert_check_failed(&line, exit, &row);
+            assert_eq!(row["values"]["new"], json!(["neutral.b"]), "{row}");
         }
     }
 }

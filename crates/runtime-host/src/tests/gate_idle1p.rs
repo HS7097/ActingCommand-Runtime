@@ -439,7 +439,11 @@ pub(super) fn stops(state: &FakeState) -> usize {
 /// The first start: X's action runs (an unscripted Stop is confirmed) for its next task at
 /// `NEXT_DUE_UNIX_MS`; the host keeps X closed with its wake. Returns the host and the ledger head
 /// before the action.
-fn close_x(root: &TempDir, clock: &Arc<ManualRuntimeClock>, x: InstanceId) -> (RuntimeHost, u64) {
+pub(super) fn close_x(
+    root: &TempDir,
+    clock: &Arc<ManualRuntimeClock>,
+    x: InstanceId,
+) -> (RuntimeHost, u64) {
     let state = x_state();
     let host = start(root, clock, x, &state, false).expect("the first start");
     let before = head(&host);

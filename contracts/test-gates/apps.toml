@@ -4716,3 +4716,11 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t9_only_a_member_that_finds_the_emulator_counts_as_a_change",
 ]
 incident = ["12-28 one missing emulator stopped every start"]
+
+# Since 0.12.200 (contracts/install-cli.md, "An instance the start left without an emulator"; contracts/provider-startup.md, "The emulator under a number"), on the same fake Runtime: an instance the new start holds because another emulator is under its number (emulator_name_mismatch in its log) is judged by the row emulators as a refused entry is, over a config replace that leaves its entry as it was: post_check_failed, new naming it; and done, only named, when the closed start's Runtime had come to hold it while it ran, which its log says after its open's line (t10). Red while the row knows actingd's three codes alone: nothing is named; red while the closed log is read up to its open's line: the second is post_check_failed.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_unresolved_emulator::unresolved_emulator_t10_one_held_for_another_emulator_is_judged_alike",
+]
+incident = ["12-28 an emulator known by its number alone"]

@@ -1408,6 +1408,10 @@ mod gate_adb_gate_watch;
 // instance registered without an emulator is unavailable alone and says why; every request on it is
 // refused with that cause; a start that resolves its entry gives it back.
 mod gate_unresolved_emulator;
+// Since 0.12.200 (contracts/provider-startup.md, "The emulator under a number"): an instance under whose
+// number another emulator is, by its name, is held alone until the name is back, its entry names another
+// emulator or a person takes the name.
+mod gate_emulator_name;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`
 // (FGBG-1: a `ui` connection is answered the kept read, reading nothing).
