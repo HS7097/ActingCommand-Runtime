@@ -1406,10 +1406,100 @@ fn entry_record(journal: &journal::Journal) -> Option<&Value> {
         .find_map(|input| journal.inputs.get(*input))
 }
 
-/// Since 0.12.200: the alias of the instance [`entry_record`] records, by which the check after the
-/// start (the row `emulators`) knows the entry the operation changed.
-pub(crate) fn entry_changed(journal: &journal::Journal) -> Option<&str> {
-    entry_record(journal)?.get("alias")?.as_str()
+/// Since 0.12.200: the two configurations [`entries_changed`] compares, as the row `emulators` names
+/// the one it could not: the file the operation replaced, which its swap kept, and the one it put in
+/// place.
+const REPLACED_CONFIG: &str = "replaced_config";
+const CURRENT_CONFIG: &str = "current_config";
+
+/// Since 0.12.200: a configuration [`entries_changed`] could not compare the entries of.
+pub(crate) struct ConfigUnread {
+    /// Which of the two: [`REPLACED_CONFIG`] or [`CURRENT_CONFIG`].
+    pub(crate) config: &'static str,
+    /// Why: its read's failure, or `build_invalid` for a file that is no longer the version the
+    /// operation recorded.
+    pub(crate) outcome: Outcome,
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"; the
+/// coordinator's rulings of 12-28): those of `aliases` whose entry the operation of the
+/// `config_replace` `journal` wrote. Of `instance add` and `instance device` the one they record
+/// ([`entry_record`]). Of `config replace` and `config restore` every one whose entry differs between
+/// the file the operation replaced and the one it put in place, or that only the second has: both
+/// files are read here, each held to the SHA-256 the journal has of it, so that `op resume` finds the
+/// same. Nothing of an entry leaves this function: the files may hold a salt.
+pub(crate) fn entries_changed<'a>(
+    paths: &Paths,
+    journal: &journal::Journal,
+    aliases: Vec<&'a str>,
+) -> Result<Vec<&'a str>, ConfigUnread> {
+    if let Some(record) = entry_record(journal) {
+        let recorded = record.get("alias").and_then(Value::as_str);
+        return Ok(aliases
+            .into_iter()
+            .filter(|alias| recorded == Some(*alias))
+            .collect());
+    }
+    let kept = journal
+        .inputs
+        .get(BACKUP_INPUT)
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+    let replaced = recorded_config(paths, journal, REPLACED_CONFIG, kept, "replaced_sha256")?;
+    let current = recorded_config(
+        paths,
+        journal,
+        CURRENT_CONFIG,
+        Some(paths.config()),
+        "config_sha256",
+    )?;
+    Ok(aliases
+        .into_iter()
+        .filter(|alias| entries_of(&replaced, alias) != entries_of(&current, alias))
+        .collect())
+}
+
+/// The document of the configuration `config` of [`entries_changed`] at `path`, once its bytes have
+/// the SHA-256 the input `sha256` of `journal` records. A journal without the path or the SHA-256 is
+/// `state_invalid`.
+fn recorded_config(
+    paths: &Paths,
+    journal: &journal::Journal,
+    config: &'static str,
+    path: Option<PathBuf>,
+    sha256: &str,
+) -> Result<Value, ConfigUnread> {
+    let unread = |outcome: Outcome| ConfigUnread { config, outcome };
+    let command = journal.kind.location();
+    let recorded = journal.inputs.get(sha256).and_then(Value::as_str);
+    let (Some(path), Some(recorded)) = (path, recorded) else {
+        let record = paths.journal(&journal.operation_id);
+        return Err(unread(journal::state_invalid(command, record, None)));
+    };
+    let bytes = files::read_all(&path).map_err(unread)?;
+    let actual = format!("sha256:{}", files::sha256_bytes(&bytes));
+    if actual != recorded {
+        return Err(unread(
+            super::refusal(command, InstallRefusal::BuildInvalid)
+                .path(&path)
+                .expected_sha256(recorded)
+                .actual_sha256(actual),
+        ));
+    }
+    serde_json::from_slice(files::without_bom(&bytes))
+        .map_err(|error| unread(files::json_failure(&error).path(&path)))
+}
+
+/// The entries of `alias` in the `instances` of the configuration `document` (one in a file a start
+/// takes; none when it has no such instance).
+fn entries_of<'a>(document: &'a Value, alias: &str) -> Vec<&'a Value> {
+    document
+        .get("instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.get("alias").and_then(Value::as_str) == Some(alias))
+        .collect()
 }
 
 /// The aliases whose handset or row the `config_replace` `journal` put in or took out: the one its input

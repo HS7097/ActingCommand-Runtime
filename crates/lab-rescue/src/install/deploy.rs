@@ -1134,12 +1134,13 @@ fn post_check(
     };
     // Since 0.12.200 (the coordinator's rulings of 12-28): an instance the start left without an
     // emulator is the operation's own fault only of the start of a file it put in place, and only
-    // when the start it closed had not left it so already or the command wrote its entry.
+    // when the start it closed had not left it so already or the operation changed its entry.
     let closed_log = closed_start_log(&journal, n);
     let emulators = if config_with_hold(&journal) && !rollback {
         postcheck::EmulatorsBefore::ClosedStart {
             log: closed_log.as_deref(),
-            changed: super::config_swap::entry_changed(&journal),
+            paths: &paths,
+            journal: &journal,
         }
     } else {
         postcheck::EmulatorsBefore::NotJudged

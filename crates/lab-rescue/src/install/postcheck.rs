@@ -26,7 +26,7 @@
 //! | `open` | the open's phases within the deadline, no `ledger_open_slow` | no |
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
-//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already, the one whose entry `instance add` or `instance device` wrote not among them; of every other start nothing, the row only names them | yes |
+//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already and whose entry the operation did not change; of every other start nothing, the row only names them | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
 //! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`; since 0.12.197, without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
@@ -36,12 +36,13 @@
 //! | `indexes` | the open noted no incomplete derived index | no |
 //! | `one_way` | the one-way watch (INST S6, a later slice) | no |
 
+use super::config_swap;
 use super::files;
 use super::hold;
 use super::host::Host;
-use super::journal::S0;
+use super::journal::{Journal, S0};
 use super::runtime::{ConfigSeen, RuntimeSeen};
-use super::state::InstallState;
+use super::state::{InstallState, Paths};
 use actingcommand_contract::outcome::{Category, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     INSTANCE_ADDED_PAUSE_REASON, SchedulingPauseReason, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
@@ -212,10 +213,10 @@ pub(crate) enum EmulatorsBefore<'a> {
     ClosedStart {
         /// That start's log, as the operation's close recorded it; `None` when it recorded none.
         log: Option<&'a Path>,
-        /// The instance whose entry the operation's command added or changed, by the alias the
-        /// command recorded ([`super::config_swap::entry_changed`]); `None` for a command that
-        /// recorded none.
-        changed: Option<&'a str>,
+        /// The operation's root and journal, by which the entries it changed are known
+        /// ([`config_swap::entries_changed`]).
+        paths: &'a Paths,
+        journal: &'a Journal,
     },
 }
 
@@ -368,11 +369,14 @@ fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
 /// start left without an emulator, each with the refusal of its entry (`unresolved`). Of the start of
 /// a file the operation put in place, one the start it closed had not left so (`new`) is the
 /// operation's fault and fails the row, and so does one that start had left so already whose entry
-/// the operation's command added or changed (`changed`), which did not mend it; any other that start
-/// had left so already is not, and passes. Of every other start (an update's, a rollback's, `install
-/// start`'s, a return's to the file of before) the row passes and only names them. A start log that
-/// cannot be read, or, with an instance to judge, no log of the closed start read up to its open,
-/// shows nothing to judge by: `not_evaluated`, `why` saying which.
+/// the operation added or changed (`changed`, [`config_swap::entries_changed`]), which did not mend
+/// it; any other that start had left so already is not, and passes. Of every other start (an
+/// update's, a rollback's, `install start`'s, a return's to the file of before) the row passes and
+/// only names them. A start log that cannot be read, or, with an instance to judge, no log of the
+/// closed start read up to its open, or, with one it had left so, a configuration to compare that is
+/// not there as the operation recorded it, shows nothing to judge by: `not_evaluated`, `why` saying
+/// which. An instance in `new` fails the row all the same without those configurations, which say
+/// nothing of it.
 fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
     let started = match logged_discovery(inputs.log) {
         Ok(started) => started,
@@ -399,19 +403,39 @@ fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
     let result = match inputs.emulators {
         _ if started.unresolved.is_empty() => CheckResult::Pass,
         EmulatorsBefore::NotJudged => CheckResult::Pass,
-        EmulatorsBefore::ClosedStart { log, changed } => match log.map(logged_discovery) {
+        EmulatorsBefore::ClosedStart {
+            log,
+            paths,
+            journal,
+        } => match log.map(logged_discovery) {
             Some(Ok(before)) if before.complete => {
                 let (known, new) = started
                     .unresolved
                     .keys()
+                    .map(String::as_str)
                     .partition::<Vec<_>, _>(|alias| before.unresolved.contains_key(*alias));
-                let touched = known
-                    .into_iter()
-                    .filter(|alias| changed == Some(alias.as_str()))
-                    .collect::<Vec<_>>();
                 values["new"] = json!(new);
-                values["changed"] = json!(touched);
-                verdict(new.is_empty() && touched.is_empty())
+                // The files are read only for an instance they decide of.
+                let changed = if known.is_empty() {
+                    Ok(known)
+                } else {
+                    config_swap::entries_changed(paths, journal, known)
+                };
+                match changed {
+                    Ok(changed) => {
+                        values["changed"] = json!(changed);
+                        verdict(new.is_empty() && changed.is_empty())
+                    }
+                    Err(unread) => {
+                        values["why"] = json!(format!("{}_unread", unread.config));
+                        values[unread.config] = crate::cli_line::warning(&unread.outcome);
+                        if new.is_empty() {
+                            CheckResult::NotEvaluated
+                        } else {
+                            CheckResult::Fail
+                        }
+                    }
+                }
             }
             unread => {
                 values["why"] = json!("closed_start_log_unread");

@@ -19,7 +19,17 @@
 //   not there, and one that ends before its open's line: the row `not_evaluated` saying why, nothing
 //   failed, the instance named;
 // - `unresolved_emulator_t5_deploy_rollback_and_up_only_name_it`: an instance the closed start had
-//   resolved: `deploy`, `rollback` and `up` are done, the row passes and names it, the answer too.
+//   resolved: `deploy`, `rollback` and `up` are done, the row passes and names it, the answer too;
+// - `unresolved_emulator_t6_a_file_that_changes_such_an_entry_and_does_not_mend_it_fails`: two
+//   instances the closed start had left out already, over a `config replace` and a `config restore`
+//   of a file with another wrong index of one of them: `post_check_failed`, `changed` naming that one
+//   alone, both named in the answer, nothing of an entry in the answer or the journal; and one the
+//   closed start had left out that the replaced file no longer has and the new one adds again;
+// - `unresolved_emulator_t7_a_resumed_check_judges_the_same`: the same `config replace` stopped before
+//   its end is recorded, its check begun: `op resume` runs the check again and refuses the same;
+// - `unresolved_emulator_t8_without_either_configuration_nothing_is_judged`: the replaced file gone,
+//   the replaced file rewritten, the new file rewritten: `not_evaluated` saying which, nothing
+//   failed, the instance named.
 // The machine is the fake host of `fixture.rs` with its fake Runtime, fake watchdog and fake
 // clock: no device, no emulator, no sleep; every root is a temporary folder with neutral files.
 
@@ -77,9 +87,8 @@ fn to_index(alias: &str, index: u16) -> Value {
     })
 }
 
-/// The newest journal of `root` whose operation ran the checks after a start, and the row
-/// `emulators` they recorded last.
-fn checked(root: &Path) -> (Value, Value) {
+/// The journals of `root`, oldest first.
+fn journals(root: &Path) -> Vec<Value> {
     let mut found = fs::read_dir(root.join("install").join("operations"))
         .expect("the journals")
         .flatten()
@@ -92,10 +101,20 @@ fn checked(root: &Path) -> (Value, Value) {
     found.sort();
     found
         .iter()
+        .map(|path| {
+            serde_json::from_slice::<Value>(&fs::read(path).expect("a journal"))
+                .expect("journal JSON")
+        })
+        .collect()
+}
+
+/// The newest journal of `root` whose operation ran the checks after a start, and the row
+/// `emulators` they recorded last.
+fn checked(root: &Path) -> (Value, Value) {
+    journals(root)
+        .into_iter()
         .rev()
-        .find_map(|path| {
-            let journal: Value =
-                serde_json::from_slice(&fs::read(path).expect("a journal")).expect("journal JSON");
+        .find_map(|journal| {
             let row = journal["steps"]
                 .as_array()?
                 .iter()
@@ -123,19 +142,26 @@ fn caveat_in(outcome: &Value) -> Option<&Value> {
     outcome["causes"].as_array()?.iter().find_map(caveat_in)
 }
 
-/// `line` names `alias` alone as left without an emulator, in its member and in the caveat, and `row`
-/// has its refusal.
+/// `line` names `alias` alone as left without an emulator ([`assert_all_named`]).
 fn assert_named(line: &Value, row: &Value, alias: &str) {
-    assert_eq!(line[UNRESOLVED], json!([alias]), "{line}");
+    assert_all_named(line, row, &[alias]);
+}
+
+/// `line` names exactly `aliases` as left without an emulator, in its member and in the caveat, and
+/// `row` has the refusal of each.
+fn assert_all_named(line: &Value, row: &Value, aliases: &[&str]) {
+    assert_eq!(line[UNRESOLVED], json!(aliases), "{line}");
     let caveat = caveat_in(&line["outcome"]).unwrap_or_else(|| panic!("the caveat: {line}"));
-    assert_eq!(caveat["values"]["count"], json!(1), "{caveat}");
-    assert_eq!(caveat["values"]["names"], json!([alias]), "{caveat}");
+    assert_eq!(caveat["values"]["count"], json!(aliases.len()), "{caveat}");
+    assert_eq!(caveat["values"]["names"], json!(aliases), "{caveat}");
     let unresolved = row["values"]["unresolved"]
         .as_array()
         .unwrap_or_else(|| panic!("the instances left out: {row}"));
-    assert_eq!(unresolved.len(), 1, "{row}");
-    assert_eq!(unresolved[0]["alias"], alias, "{row}");
-    assert_eq!(unresolved[0]["outcome"]["code"], NO_MATCH, "{row}");
+    assert_eq!(unresolved.len(), aliases.len(), "{row}");
+    for (left, alias) in unresolved.iter().zip(aliases) {
+        assert_eq!(left["alias"], *alias, "{row}");
+        assert_eq!(left["outcome"]["code"], NO_MATCH, "{row}");
+    }
 }
 
 /// `line` is refused `post_check_failed` by the row `emulators` alone, its hold kept.
@@ -355,4 +381,199 @@ fn unresolved_emulator_t5_deploy_rollback_and_up_only_name_it() {
     assert_named(&up, &row, "neutral.a");
     assert_eq!(row["result"], "pass", "{row}");
     assert!(row["values"].get("new").is_none(), "{row}");
+}
+
+/// A Runtime of `root` whose start had left `neutral.b` out by its index 1, every next start leaving
+/// it out by its index 9, and the candidate that says 9.
+fn wrong_again(base: &Path, root: &Path, host: &FakeHost) -> PathBuf {
+    host.runtime
+        .booted_with(&base.join("booted.log"), &[no_match("neutral.b", 1)]);
+    leaves_out(host, "neutral.b", 9);
+    candidate(base, root, 9)
+}
+
+// A file that changes the entry of an instance the closed start had left out, or adds it again, and
+// does not mend it: the check compares the two files the operation has. One whose entry the file
+// leaves as it was is only named.
+#[test]
+fn unresolved_emulator_t6_a_file_that_changes_such_an_entry_and_does_not_mend_it_fails() {
+    for (command, member) in [("config replace", "file"), ("config restore", "backup")] {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = running(temp.path(), "again", &host);
+        host.runtime.booted_with(
+            &temp.path().join("booted.log"),
+            &[no_match("neutral.a", 0), no_match("neutral.b", 1)],
+        );
+        *host.runtime.unresolved_at_start.borrow_mut() =
+            vec![no_match("neutral.a", 0), no_match("neutral.b", 9)];
+        let file = candidate(temp.path(), &root, 9);
+
+        let mut params = json!({});
+        params[member] = json!(word(&file));
+        let (line, exit) = rescue_line(&host, &root, command, params);
+        let (journal, row) = checked(&root);
+        assert_check_failed(&line, exit, &row);
+        assert_all_named(&line, &row, &["neutral.a", "neutral.b"]);
+        assert_eq!(row["values"]["new"], json!([]), "{command}: {row}");
+        assert_eq!(
+            row["values"]["changed"],
+            json!(["neutral.b"]),
+            "{command}: {row}"
+        );
+        // Nothing of an entry is said, only its alias.
+        for said in [&line, &journal] {
+            assert!(
+                !said.to_string().contains("neutral-capture"),
+                "{command}: {said}"
+            );
+        }
+    }
+
+    // Taken out of the file since that start, and added again.
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "back", &host);
+    let file = wrong_again(temp.path(), &root, &host);
+    let mut without: Value = serde_json::from_slice(&config_bytes(&root)).expect("JSON");
+    if let Some(entries) = without["instances"].as_array_mut() {
+        entries.truncate(1);
+    }
+    write_json(&root.join(CONFIG), &without);
+    host.runtime.boot(&["neutral.a"]);
+    host.runtime
+        .registers_at_start
+        .borrow_mut()
+        .push("neutral.b".to_owned());
+    let (line, exit) = rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+    let (_, row) = checked(&root);
+    assert_check_failed(&line, exit, &row);
+    assert_named(&line, &row, "neutral.b");
+    assert_eq!(row["values"]["changed"], json!(["neutral.b"]), "{row}");
+}
+
+// A stop between the check and the record of the operation's end (here, that write fails: its
+// `.part` is a folder): `op resume` runs the check again, by what the journal and the two files say.
+#[test]
+fn unresolved_emulator_t7_a_resumed_check_judges_the_same() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "resumed", &host);
+    let file = wrong_again(temp.path(), &root, &host);
+    let operations = root.join("install").join("operations");
+    let watched = operations.clone();
+    *host.runtime.on_report.borrow_mut() = Some(Box::new(move |build: &str| {
+        if build != C1 {
+            return;
+        }
+        for entry in fs::read_dir(&watched).expect("the journals").flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("op-") && name.ends_with(".json") {
+                fs::create_dir_all(watched.join(format!("{name}.part")))
+                    .expect("the journal's next write blocked");
+            }
+        }
+    }));
+
+    let (line, exit) = rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+    host.runtime.on_report.replace(None);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(
+        line["outcome"]["code"], "install_operation_interrupted",
+        "{line}"
+    );
+    let stopped = journals(&root)
+        .into_iter()
+        .find(|journal| journal["kind"] == "config_replace")
+        .expect("the operation's journal");
+    let begun = stopped["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["kind"] == "post_check"))
+        .unwrap_or_else(|| panic!("a post_check step: {stopped}"));
+    assert_eq!(begun["state"], "started", "{begun}");
+    assert!(begun["evidence"].is_null(), "{begun}");
+
+    for entry in fs::read_dir(&operations).expect("the journals").flatten() {
+        if entry.path().is_dir() {
+            fs::remove_dir(entry.path()).expect("the journal's next write free again");
+        }
+    }
+    let id = &stopped["operation_id"];
+    let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+    let (journal, row) = checked(&root);
+    assert_eq!(&journal["operation_id"], id, "{journal}");
+    assert_check_failed(&resumed, exit, &row);
+    assert_named(&resumed, &row, "neutral.b");
+    assert_eq!(row["values"]["new"], json!([]), "{row}");
+    assert_eq!(row["values"]["changed"], json!(["neutral.b"]), "{row}");
+}
+
+/// The file the swap of `root` kept, the one the operation replaced; none when it is not there.
+fn replaced_file(root: &Path) -> Option<PathBuf> {
+    fs::read_dir(root)
+        .expect("the root")
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{CONFIG}.prev-"))
+        })
+        .map(|entry| entry.path())
+}
+
+// Without one of the two files as the operation recorded it nothing tells a changed entry from one
+// left as it was: the row says which file and fails nothing. Each is touched once the checks run.
+#[test]
+fn unresolved_emulator_t8_without_either_configuration_nothing_is_judged() {
+    for (config, gone) in [
+        ("replaced_config", true),
+        ("replaced_config", false),
+        ("current_config", false),
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = running(temp.path(), "compared", &host);
+        let file = wrong_again(temp.path(), &root, &host);
+        let watched = root.clone();
+        *host.runtime.on_report.borrow_mut() = Some(Box::new(move |build: &str| {
+            let touched = if config == "current_config" {
+                Some(watched.join(CONFIG))
+            } else {
+                replaced_file(&watched)
+            };
+            let Some(touched) = touched.filter(|_| build == C1) else {
+                return;
+            };
+            if gone {
+                fs::rename(&touched, watched.join("moved-away")).expect("move the file away");
+            } else {
+                let mut bytes = fs::read(&touched).expect("the file");
+                bytes.push(b'\n');
+                fs::write(&touched, bytes).expect("rewrite the file");
+            }
+        }));
+
+        let (line, exit) =
+            rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+        host.runtime.on_report.replace(None);
+        assert_done(&line, exit);
+        let (_, row) = checked(&root);
+        assert_named(&line, &row, "neutral.b");
+        assert_eq!(row["result"], "not_evaluated", "{config}: {row}");
+        assert_eq!(
+            row["values"]["why"],
+            json!(format!("{config}_unread")),
+            "{row}"
+        );
+        assert_eq!(row["values"]["new"], json!([]), "{config}: {row}");
+        assert!(row["values"].get("changed").is_none(), "{config}: {row}");
+        let why = &row["values"][config]["outcome"];
+        if gone {
+            assert_eq!(why["code"], "foreign_os_error", "{row}");
+        } else {
+            assert_eq!(why["values"]["install_refusal"], "build_invalid", "{row}");
+            assert!(why["values"]["path"].is_string(), "{row}");
+        }
+    }
 }
