@@ -87,7 +87,9 @@
 //! `package_bundle_remedy_invalid` warning reports each capability a remedy names that no package
 //! of the root provides (`capability_unprovided`), each package on a cycle of remedies and
 //! provided capabilities (`cycle`) and each provider of a capability whose providers declare
-//! different parameters (`parameters_mismatch`). Nothing is refused.
+//! different parameters (`parameters_mismatch`). Nothing is refused. Since 0.12.200, after it, one
+//! `package_bundle_page_brightness_unchecked` hint per package and page whose required targets a
+//! popup that darkens the screen does not fail (`standard_pack_brightness`).
 //!
 //! Workflow #407 LOAD-1: then, `actinglab standard-pack check` of a game root that holds
 //! `loading.json` checks every package's loading copy as `package loading --check` checks it
@@ -174,6 +176,7 @@ use crate::standard_pack_anchors::anchor_divergences;
 use crate::standard_pack_bookings::{
     declared_bookings, differing_booking_amounts, unread_booking_keys,
 };
+use crate::standard_pack_brightness::brightness_unchecked_pages;
 use crate::standard_pack_display_calibration::{
     display_calibration_findings, read_display_calibration_file,
 };
@@ -958,7 +961,8 @@ pub(crate) type Admitted = BTreeMap<String, NavigationPackageDescriptor>;
 /// The cross-check of one game root (module doc): the report's warnings, or the first package
 /// that does not fit its part. `pack_directory` is where a registry entry's directory lies;
 /// `admitted` holds the packages the caller already admitted by their path. Workflow #411 B15:
-/// the remedy report follows, with or without `pages.json`. Workflow #453 S8: and the packages it
+/// the remedy report follows, with or without `pages.json`, and since 0.12.200 the hints of the
+/// pages that check no brightness. Workflow #453 S8: and the packages it
 /// admitted by package id (every package of the registry, each once, with those the caller gave),
 /// which [`required_models`] and (Workflow #522 BOOK-B6) the check of the bookings read.
 pub(crate) fn cross_check_admitted(
@@ -970,6 +974,7 @@ pub(crate) fn cross_check_admitted(
     let (mut warnings, admitted) = navigation_check(game, root, pack_directory, admitted)?;
     warnings.extend(anchor_divergences(root, pack_directory, &admitted)?);
     warnings.extend(remedy_report(root, pack_directory)?);
+    warnings.extend(brightness_unchecked_pages(root, pack_directory, &admitted)?);
     Ok((warnings, admitted))
 }
 

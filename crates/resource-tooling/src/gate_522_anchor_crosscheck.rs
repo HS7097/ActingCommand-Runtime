@@ -187,8 +187,12 @@ fn anchors_distinguish_pages_and_kinds_and_ignore_operations_own_clicks() {
             .as_array_mut()
             .expect("colour probes")
             .push(other);
+        // Required, so that no page is left with the text alone: that is another hint's.
         let page = if id == A { "page_b" } else { "home" };
-        task["page_rules"][page]["optional"] = json!(["other"]);
+        task["page_rules"][page]["required"]
+            .as_array_mut()
+            .expect("the page's targets")
+            .push(json!("other"));
         if id == A {
             task["color_probes"][0]["display_anchor"] = json!("top");
             task["operations"][0]["click"]["display_anchor"] = json!("top_right");

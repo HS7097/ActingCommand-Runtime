@@ -258,6 +258,11 @@ mod gate_522_anchor_crosscheck;
 #[cfg(test)]
 mod gate_522_book_b6;
 
+// package bundle and standard-pack check tell of each page whose required targets a popup that
+// darkens the screen does not fail, and refuse nothing.
+#[cfg(test)]
+mod gate_brightness_hint;
+
 // package bundle and standard-pack check hold the member `unknown_screen` of a game root's
 // `interrupts.json` to its words once normalized and to every feature package's targets.
 #[cfg(test)]
@@ -287,6 +292,9 @@ mod standard_pack_anchors;
 // Workflow #522 BOOK-B6: the bookings of a game root's packages in `package bundle --schedule` and
 // `standard-pack check`.
 mod standard_pack_bookings;
+// The hint of a page that is recognised below a popup that darkens the screen, in `package bundle`
+// and `standard-pack check`.
+mod standard_pack_brightness;
 // Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`.
 mod standard_pack_catalog;
 mod standard_pack_check;
