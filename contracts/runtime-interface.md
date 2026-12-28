@@ -1158,8 +1158,8 @@ an Android handset added before the file binds it; check-config and the apply ju
 apply may refuse what its dry run passed. Since 0.12.200 a file that is the one in use beside which one
 handset's row alone differs is that handset bound anew ("A handset bound anew" below), which `devices
 bind` and `devices unbind` ask for as they write it. Known limitation: until 0.12.200 always, and since
-where that was not taken (two rows, one member of a group), such a row takes effect at the next
-start; until then every dry run of another change answers `unsupported_change`, and the next `instance
+where that was left to the next start (the rows of a phone's group, a fence), such a row takes effect at the
+next start; until then every dry run of another change answers `unsupported_change`, and the next `instance
 add` takes the restart. Workflow #437 AG-1 (since 0.12.135; the coordinator's rulings of 12-05): an instance added
 whose entry names a `device_group` another entry of the file names too is `unsupported_change`
 (`alias` the added instance, `keys` its entry's `instances[<alias>].device_group`, `aliases` the
@@ -1358,22 +1358,27 @@ differs (another phone, the same one bound again, a first one, none any more), i
 handset whose one member is `device_binding`. The apply leaves what a start of the two files would:
 
 - **Refused** `unsupported_change`: a second differing row (`aliases`), a row of the other device system.
-  One member of a phone's group bound elsewhere or to none is what a start refuses (`candidate_invalid`):
-  a group moves to another phone by a restart.
+  One member of a phone's group bound elsewhere or to none is what a start refuses (`candidate_invalid`),
+  so the Lab puts such a file back; the group moved whole, which `devices bind` of any of it writes, is a
+  second differing row and takes a restart.
 - **Nobody has the phone**, judged by the apply alone, else `instance_not_quiet` and nothing changed: no
   run or lease of an application of the phone, no hold of one with a deadline (a takeover of either
   mode, `takeover.running_out`; `hold_reason`, `due_at_unix_ms`), no close of one not confirmed
   (`instance_resources_fenced` the cause), no request of a person or a client waiting for the handset, and
-  no fence of it but one its own backends' failed open caused, which goes with the phone. The handset need
-  not be paused; a pause without a deadline stands, and nothing of the handset is opened while it does.
+  no fence of it but one its own backends' failed open caused, which goes with the phone. A refusal with
+  `instance_resources_fenced` among its causes is one a restart ends, and the Lab leaves its file to the
+  next start. The handset need not be paused; a pause without a deadline stands, and nothing of the
+  handset is opened while it does. One under no pause starts working on the phone it is bound to once it
+  is prepared there: pause it first where it is not certain which phone it is.
 - **What it does.** The session the handset keeps is closed; `runtime.instance_bound` and the
   configuration facts are recorded; its backend entry is replaced whole. The facts of the phone before
   (`device.link`, its screen, battery and thermal state, what was in front, the self-check) are dropped, as
-  are the waits, counts and recoveries kept in memory of it. An Android handset leaves the device-link watch
-  and the device-state sampler and, bound, joins both again: a watch that lists it replaces the running
-  one, and the last one bound to none ends it. Its availability is `device_link:unbound`, or
-  `backend_selfcheck:unchecked` until the self-check its link's restore makes passes; an iOS one is
-  prepared as at a start.
+  are the waits, counts and recoveries kept in memory of it, those of its tasks whose runs kept failing
+  among them. What is open on the phone before stays open: only the session is closed. An Android handset
+  leaves the device-link watch and the device-state sampler and, bound, joins both again: a watch that
+  lists it replaces the running one, and the last one bound to none ends it. Its availability is
+  `device_link:unbound`, or `backend_selfcheck:unchecked` until the self-check its link's restore makes
+  passes; an iOS one is prepared as at a start.
 - **A failure after the first record** stops the Runtime; its next start reads the same two files.
 
 **A change of an entry** (Workflow #513 B1-4, since 0.12.192; no revision changes, no record kind

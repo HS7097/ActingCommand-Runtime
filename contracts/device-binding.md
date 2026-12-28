@@ -496,7 +496,7 @@ the Lab's MCP server:
 | CLI | MCP | Answer |
 |---|---|---|
 | `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
-| `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, restart_required: true}`; by key `{alias, device_key, handle?, model?, restart_required: true}` |
+| `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, changed_aliases?, restart_required: true}`; by key `{alias, device_key, handle?, model?, changed_aliases?, restart_required: true}` |
 | `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required}` |
 
 - They never start the Runtime and record nothing in the ledger; the next start records a binding
@@ -504,15 +504,33 @@ the Lab's MCP server:
   (`restart_required`).
 - **The Runtime that runs** (Workflow #513 hot slice 6, since 0.12.200). `bind` and `unbind` write the
   file, then ask the Runtime that runs on the state root to take it
-  ([runtime-interface.md](runtime-interface.md), "A handset bound anew"). Taken: `restart_required`
-  `false` and a new member `applied` `true`. Left to the next start: `restart_required` `true`, `applied`
-  `false` and `not_applied`, why, an outcome envelope (the Runtime's refusal, as of one member of a phone's
-  group or by a Runtime before 0.12.200; `runtime_operation_unsupported`; `config_generation_mismatch`
-  when the configuration file is not the one in use, which is then not asked for). Refused while somebody
-  has the phone (`instance_change_refused`, `instance_change_problem` `instance_not_quiet`): the file is
-  put back as it was, unless another hand changed it meanwhile, and the refusal is the answer, exit 1. No
-  answer: the client's failure, exit 1, and the file keeps the change. No Runtime there, a bind against a
-  candidate, and an `unbind` that found no binding: the answer as before, without the two members.
+  ([runtime-interface.md](runtime-interface.md), "A handset bound anew"). A member `binding_file` says
+  which file is there then: `new`, the one written; `restored`, the one of before, put back;
+  `changed_elsewhere`, one another hand changed meanwhile, which is left as it is.
+  - Taken: `restart_required` `false` and a new member `applied` `true`. An application under no pause
+    starts working on the phone as soon as its self-check passes there: pause it first where it is not
+    certain which phone it is. What is open on the phone before is not closed.
+  - Left to the next start, which takes it: `restart_required` `true`, `applied` `false` and `not_applied`,
+    why, an outcome envelope: the Runtime's refusal (`unsupported_change`, as of a phone's group moved or
+    by a Runtime before 0.12.200); `runtime_operation_unsupported`; `config_generation_mismatch` when the
+    configuration file is not the one in use, which is then not asked for; or `instance_resources_fenced`,
+    the fence behind a refusal: the phone it had was not let go of cleanly (it broke, it was unplugged).
+    Nobody can hand that back, and the restart ends it.
+  - Refused, the file put back and the refusal the answer, exit 1 (`instance_change_refused`): while
+    somebody has the phone (`instance_change_problem` `instance_not_quiet`, no fence behind it), and when a
+    start would refuse the file too (`candidate_invalid`, the start's refusal its cause).
+  - No answer: the client's failure, exit 1, and the file keeps the change (`new`).
+  - No Runtime there, a bind against a candidate, and an `unbind` that found no binding: the answer as
+    before, without these members.
+- **The applications of one phone** (since 0.12.200). A start takes a device group of several bound to one
+  device and no other ([device-group.md](device-group.md), "The configuration form"). So `bind` of one of
+  them, against a candidate too, binds every other handset of its `device_group` to that device in the same
+  write, with the same time and channel; `changed_aliases` names them all, the alias given first. One bound
+  to it already keeps its row, and `changed_aliases` is absent when no other row changed. A running Runtime
+  leaves the move to its next start. `unbind` takes out the row of its alias alone, which no start takes in
+  a group of several: a running Runtime refuses it so and the file is put back. Known limitation: with no
+  Runtime there to say so (none runs, or it is not asked) the row is taken out, and no start takes the file
+  until `bind` binds the group again.
 - Both take the install root and the state root of the root the Lab runs from. A success line carries `device_list_reported` or
   `device_binding_changed`.
 - **The adb** is the install root's, `<install root>\tools\platform-tools\adb.exe` (Workflow #337),
