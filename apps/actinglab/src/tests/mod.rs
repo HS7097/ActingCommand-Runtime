@@ -425,7 +425,8 @@ mod gate_color_share;
 #[path = "gate_526_standby.rs"]
 mod gate_526_standby;
 // Workflow #526 standby (0.12.193): the core rows `standby`, `standby set` and `standby clear` on a
-// scripted Runtime, a made-up game root and this program's package reader.
+// scripted Runtime, a made-up game root and this program's package reader; since 0.12.200 `standby
+// packages` on that game root alone.
 #[path = "gate_526_standby_lab.rs"]
 mod gate_526_standby_lab;
 // External runners L1 (0.12.194): the command line of the rows that change an external runner, on

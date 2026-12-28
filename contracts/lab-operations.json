@@ -679,6 +679,24 @@
       "notes": "0.12.193: the key returns to the configuration file's value: a package the file names is in effect again, and the answer says so (standby_package, changes)"
     },
     {
+      "name": "standby packages",
+      "module": "core",
+      "params": [
+        {"name": "root", "form": "option", "type": "dir", "required": true, "note": "a game root, installed or a bundle laid out as one, its directory named as its game; not the installation's, and no zip"}
+      ],
+      "help": "Lists the packages a game root registers as standby packages, by server, each judged as the Runtime judges it; needs no Runtime.",
+      "output": "servers[], one for each server the root lists packages of, each with the members standby with all answers of an application bound to it: game_id, server_id, packages[], unfit_total and unfit[] (packages and unfit empty where the root registers none for the server, no failure); not_judged[], what only the Runtime tells once an instruction names a package: application_game (whether the application is of this game and server; the Runtime answers game_unknown or other_server) and models_installed (whether the recognition models a package needs are installed; package_unreadable); warnings: the packages that did not read",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "offline",
+      "entries": ["lab"],
+      "requests": [],
+      "new": "#526 (what an installer offers as a standby page before a Runtime runs)",
+      "slice": "526-STANDBY",
+      "status": "planned",
+      "notes": "0.12.200 (contracts/lab-two-entries.md section 9.3, The standby package): the reader and the judgement of standby, on the one game root named; it reads no install root, no state root and no configuration, and writes nothing. A path that holds no game root is refused (actingctl_usage_invalid, --root unusable), and so is a root with a file that does not read (standard_pack_root_invalid, or the file's own failure). The MCP server gives it to a serve child, as standby"
+    },
+    {
       "name": "monitor set",
       "module": "core",
       "params": [

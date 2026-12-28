@@ -4392,6 +4392,14 @@ tests = [
 ]
 incident = ["#526 standby"]
 
+# gate_526_standby_lab, a game root without a Runtime (Workflow #526 standby, since 0.12.200; contracts/lab-two-entries.md section 9.3, "The standby package"): standby packages lists the game root it is given as standby with --all lists it for an application bound to it, each package that may not be one with its word, asks for no install root, no state root and no Runtime, and names what it does not judge; a root that registers none answers empty lists for each of its servers and does not fail; a path that holds no game root and a root whose schedule.json does not read are refused, each with its own code (l6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l6_standby_packages_lists_a_game_root_without_a_runtime",
+]
+incident = ["#526 standby"]
+
 # The server a package was made on, shown (contracts/package-reference.md, "Self-contained source layout"): the Lab's packs lists a startup package's directory with the server of its control file, whatever server its instance is bound to, without a comparison or a warning; one that names none, or no text, is listed without it, and a package file is not opened (the composed rows' server is in the rows of the ROUT-L RL-1c and #429 R-11 tests, package check's in the #411 A5 gate)
 [[gate]]
 coverage = "Y"

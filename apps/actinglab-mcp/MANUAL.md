@@ -451,6 +451,9 @@ naming this file.
   where it was `none`, `close_app` or `stop_emulator`; `ac_standby_clear` (`instance`) clears it, so
   that the application rests at home again. `changes` holds each key written, `from` and `to`. Give
   the `config_version` you read as `expected_version` to be refused when anything changed since.
+  `ac_standby_packages` (`root` required, a game root; 0.12.200) lists what a game root registers, by
+  server and with no Runtime: per server the members `ac_standby` with `all` gives an application;
+  `not_judged` names the two things only the Runtime tells.
 
 ### 6.2 A live view probe: numbers, never an image (the console's live view)
 
