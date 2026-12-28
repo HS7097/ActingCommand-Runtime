@@ -4924,3 +4924,40 @@ test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8
 ruling = "The coordinator's ruling of 12-28 on a handset an instance pause holds (contracts/scheduling-pause.md, \"Restore at start\"), in place of ruling 48 of 12-05 on Workflow #513 B1-H1"
 reason = "Renamed: the behaviour is turned round. A handset its first-start pause holds is no longer prepared by its link's restore; a person or an agent may have the phone in hand, and a restored instance pause leaves the device untouched."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::b1_h1_8_a_held_handset_added_is_left_alone_until_its_resume_as_after_a_restart, in the same host.toml row."
+
+# The two-slot installation retired (0.12.200): contract.toml, row K8; apps.toml, rows 61 and 70 and
+# the row of Workflow #513 B1-1b.
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::gate::c1::install_control::gate_install_selection_refuses_a_slot_generation_or_provider_mismatch"
+ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
+reason = "The behaviour is gone: no program reads an installation selection, so InstallSelection and its checks left; a root that holds one is refused whatever it holds."
+covered_by = "actingcommand-contract::gate::c1::install_control::gate_a_program_in_a_slot_is_an_ab_installations_whatever_its_root_holds, in the same contract.toml row, and the apps.toml row \"The A/B layout refused\"."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-ops::lib::overview::tests::mcp9a_config_generation_names_both_generations_and_warns_only_when_they_differ"
+ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
+reason = "Renamed: no root selects a generation, so the block has one generation at most, an old fact's, and the warning compares the configuration file alone."
+covered_by = "actingcommand-lab-ops::lib::overview::tests::config_generation_reads_an_old_fact_and_warns_only_of_another_file, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-watchdog::lib::gate_wd1::wd1_a_root_with_neither_marker_stays_layout_unknown_and_ab_wins_over_single"
+ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
+reason = "Split: a root without either mark is watchdog_layout_unknown as before; a root that holds a selection file is refused and no longer started from it."
+covered_by = "actingcommand-watchdog::lib::gate_wd1::wd1_a_root_with_neither_marker_stays_layout_unknown, in the same apps.toml row, and actingcommand-watchdog::lib::gate_wd1::wd1_a_root_that_holds_a_selection_is_refused_and_nothing_is_started, in the apps.toml row \"The A/B layout refused\"."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::gate_wd1_start::wd1_start_without_config_still_needs_an_ab_selection"
+ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
+reason = "The behaviour is gone: the start without a configuration, which only an A/B root's `up` and `restart` ran, left; `restart` always starts the root's configuration, and `up` is the installer's start."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_retire_ab_slots::ab_r2_a_restart_refuses_a_root_that_holds_a_selection, in the apps.toml row \"The A/B layout refused\"."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests::b1_1b_unit_an_installed_runtime_refuses_a_dry_run_and_an_apply_naming_its_generation"
+ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
+reason = "The behaviour is gone: a Runtime of an A/B installation does not start, so none is asked to change an instance."
+covered_by = "actingcommand-actingd::process::actingd_of_an_ab_installation_refuses_its_start_and_check_config, in the apps.toml row \"The A/B layout refused\"."

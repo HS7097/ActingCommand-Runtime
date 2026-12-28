@@ -51,12 +51,13 @@ tests = [
 ]
 incident = []
 
-# Install-control inputs: selection slot, generation and provider (the transition's admission per phase and its 600 s bound left with the transition, Workflow #434 LAB-6S4a)
+# Installation inputs (since 0.12.200 a single-location root's alone; contracts/install-cli.md, "A root of the A/B layout"): a program in a member's folder of the slot A or B lies in an A/B installation whether or not its root is there, one in any other folder does not; the fact config.selection a Runtime of an A/B installation recorded, naming its generation, still decodes, is valid and encodes to the same document (the selection's own checks left with its reader; the transition's admission per phase and its 600 s bound with the transition, Workflow #434 LAB-6S4a)
 [[gate]]
 key = "K8"
 coverage = "Y"
 tests = [
-    "actingcommand-contract::gate::c1::install_control::gate_install_selection_refuses_a_slot_generation_or_provider_mismatch",
+    "actingcommand-contract::gate::c1::install_control::gate_a_program_in_a_slot_is_an_ab_installations_whatever_its_root_holds",
+    "actingcommand-contract::gate::c1::install_control::gate_the_configuration_selection_an_ab_runtime_recorded_still_reads",
 ]
 incident = ["#382 C-1"]
 

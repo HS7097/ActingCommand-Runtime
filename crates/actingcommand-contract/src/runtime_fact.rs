@@ -55,7 +55,7 @@ pub const CONFIG_INSTANCE_SECTION: &str = "instance";
 pub const CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX: &str = "config.parameters.instance.";
 /// Key of the runtime fact that names the configuration layers a start read (Workflow #387 D1b,
 /// model v1.2 §5.7): one row with the configuration file's and the defaults file's SHA-256 and,
-/// for an installed Runtime, the configuration generation.
+/// in what a Runtime of an A/B installation recorded, the configuration generation.
 pub const CONFIG_SELECTION_FACT_KEY: &str = "config.selection";
 /// Key of the runtime fact that names the active policy catalog generation (Workflow #389
 /// MCP-9a, register A5): one row, [`ConfigCatalog`].
@@ -523,9 +523,10 @@ impl ConfigParameterSource {
 }
 
 /// The configuration layers one start read (Workflow #387 D1b, model v1.2 §5.7), recorded as
-/// `config.selection`: the configuration file's and the defaults file's `sha256:<hex>` and, for
-/// an installed Runtime, the configuration generation acsetup committed. Two starts with
-/// different selections read different file layers.
+/// `config.selection`: the configuration file's and the defaults file's `sha256:<hex>` and, in what a
+/// Runtime of an A/B installation recorded, the configuration generation acsetup committed; since
+/// 0.12.200 there is no such Runtime and the generation is `None`, but an old record still reads. Two
+/// starts with different selections read different file layers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigSelection {

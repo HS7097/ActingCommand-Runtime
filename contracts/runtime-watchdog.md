@@ -1,7 +1,8 @@
 # Runtime watchdog
 
-The Runtime watchdog (Workflow #374) starts the Runtime of an A/B installation, or
-(from v0.12.1, Workflow #390 WD-1) of a single-location root, again when it is gone
+The Runtime watchdog (Workflow #374) starts the Runtime of a single-location root
+(from v0.12.1, Workflow #390 WD-1; a root of the A/B layout, which it began with, is
+refused since 0.12.200, see "Layout") again when it is gone
 without a formal close: a crash, a closed console window, an end in
 Task Manager, a reboot; and when its last start ended in an error, a held start that
 stopped among them (Workflow #381 A, #378 A6a). It never starts a Runtime that was
@@ -15,10 +16,10 @@ watchdog` ran it too until LAB-7 (0.12.168) deleted actingctl.
 
 The watchdog reads the ledger never and writes it never. It adds no event type, no
 fact and no persisted Runtime structure. It is a read-only consumer of `owner.lock`
-(it never locks it), `runtime-info.json`, `install\active.json` (through the contract
-reader) and the configuration's `state_root` and, from #411 A66, its
-`watchdog.start_window_ms` (the selected one, or a single-location root's
-`actingd.config.json`; see "Start window"). Its own memory is the
+(it never locks it), `runtime-info.json` and the `state_root` of the root's
+`actingd.config.json` and, from #411 A66, its
+`watchdog.start_window_ms` (see "Start window"); of `install\active.json` it asks only whether it is
+there. Its own memory is the
 operational file `<root>\watchdog\state.json`, outside the ledger (below).
 
 ## Commands
@@ -64,21 +65,21 @@ to nothing and stays windowless.
 
 ## Layout
 
-Two layouts qualify (Workflow #390 WD-1 adds the second in v0.12.1):
+One layout qualifies, the **single-location root** (Workflow #390 WD-1, v0.12.1):
+`<root>\runtime\BUILD-MANIFEST.json` is a file (the mark of an executable root, as
+for `packs` and `mcp-serve`). Its config is `<root>\actingd.config.json`, read with
+a bound (1 MiB): one that cannot be read, is larger or is not
+JSON is `watchdog_config_unreadable`.
 
-- **A/B installation**: there is a selection, the process's own
-  (`process_installation()`), else `install\active.json` read by
-  `InstalledProcess::read_active` for a direct run. Its config is the selected
-  generation's.
-- **Single-location root**: there is no selection, and
-  `<root>\runtime\BUILD-MANIFEST.json` is a file (the mark of an executable root, as
-  for `packs` and `mcp-serve`). Its config is `<root>\actingd.config.json`, read with
-  the bound of a selected config (1 MiB): one that cannot be read, is larger or is not
-  JSON is `watchdog_config_unreadable`.
+Since 0.12.200 a root that holds `install\active.json`, whatever the file holds, and a watchdog
+that itself runs from an A/B installation, are refused as the installer refuses such a root,
+`install_command_refused` with `layout_ab_unsupported`
+([install-cli.md](install-cli.md), "A root of the A/B layout"); a root with neither mark is
+`watchdog_layout_unknown`. `status` and `run-once` answer `watchdog_misconfigured` with either as the
+cause (row 1), and `install` refuses with it; `actingwatch.exe` of such a root ends before its tick or
+its answer with the refusal itself, one line of `watchdog.log` or its output, exit 1.
 
-A/B wins when both markers exist. A root with neither is `watchdog_layout_unknown`:
-`status` and `run-once` answer `watchdog_misconfigured` with it as the cause (row 1),
-and `install` refuses with it. The state root is the config's `state_root` and must
+The state root is the config's `state_root` and must
 be absolute (`watchdog_state_root_invalid`). The report names the layout and the
 config (`layout`, `config`; see "Exit codes").
 
@@ -89,10 +90,8 @@ whole replacement (creating the file when it is missing), or disables the task f
 While the lock is held the launcher runs nothing and a tick answers
 `watchdog_installer_busy` (row 7a). While `install\current.json` names an unfinished
 installer update or rollback (or its undo), a tick that would consider a start answers
-`watchdog_installer_unfinished` (row 7a″). The manual start (`start::start`, which the Lab's
-`restart` runs, and `up` on an A/B root) without a configuration still needs an A/B selection:
-on a single-location root it refuses with `watchdog_layout_unknown`; the Lab's `restart` passes
-the root's configuration there.
+`watchdog_installer_unfinished` (row 7a″). The manual start (`start::start`), which the Lab's
+`restart` runs, takes the root's configuration and refuses a root of the A/B layout as above.
 
 ## Observation
 
@@ -147,9 +146,9 @@ the root's configuration there.
      working. A free lock stays held shared until the tick ends, so acsetup cannot
      enter between the check and the start ("writer is occupied", retryable). No file
      counts as free.
-   - **Selection**: `install\active.json` read again under that shared lock; a
-     different selection stands aside for one tick. On a single-location root an
-     `install\active.json` that appeared is a changed selection too (row 7a′).
+   - **Selection**: `install\active.json` looked for again under that shared lock; one
+     that appeared since the tick resolved the root, whatever it holds, is a changed selection:
+     the tick stands aside (row 7a′).
    - **U** (Workflow #421 INST-1), `install\current.json` read under that shared lock:
      an installer update or rollback (or its undo) that is unfinished, named by its
      `operation_id`. The file is absent when none is; an unfinished `release stage` or
@@ -349,12 +348,12 @@ held the next start back for five minutes.
 ## Start
 
 The fixed entry `<root>\runtime\actingcommand-actingd.exe --config <config>` (the
-selected config, or a single-location root's `<root>\actingd.config.json`: the logon
+root's `<root>\actingd.config.json`: the logon
 script's command line), working directory `<root>`, stdin NUL, stdout and stderr
 appended to `<root>\watchdog\actingd-<unix_ms>.log` (created before the spawn). The
-child gets no inherited installation selection. For an A/B installation the fixed
-entry reads `install\active.json`, which the shared writer lock keeps equal to the
-selection the tick read, and `--config` names that selection's config. Paths handed to children are plain (no `\\?\`).
+child gets neither variable an A/B installation's launcher handed a selection in
+(`ACTINGCOMMAND_INSTALL_ROOT`, `ACTINGCOMMAND_INSTALL_SELECTION`): no build since 0.12.200 reads
+them, one a rollback placed back may. Paths handed to children are plain (no `\\?\`).
 
 - **Task tick (`--from-task`)**: CreateProcess with `CREATE_NO_WINDOW |
   CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS`. The
@@ -380,7 +379,7 @@ left running.
 ("Task"), and a start may take the start window, fifteen by default. So a task tick waits for its
 start only until four minutes after the tick began. A start still going on then keeps its record
 open: the tick is `watchdog_start_pending` (exit 0), writes `INFO watchdog_start_pending` with
-`generation`, `method`, `previous_epoch`, `previous_pid`, `log`, `waited_ms` and `last_line`, and
+`method`, `previous_epoch`, `previous_pid`, `log`, `waited_ms` and `last_line`, and
 ends by itself. The ticks after it stand aside as before while the start goes on (rows 2′ and 7b),
 and the first that can tell how it ended writes that, in its record and as its line, before it
 starts anything else. The same holds for the open start of a tick that was ended:
@@ -403,10 +402,11 @@ The start record is saved before the spawn, so a crash mid-start still counts. T
 tick keeps it only when the start spawned a process ("Budget": a start that spawned none
 leaves no record). The line on success:
 
-`WARN watchdog_started_runtime generation=<g> method=<breakaway|wmi> owner_epoch=<e> pid=<actingd pid> log=<path> previous_epoch=<J epoch> previous_pid=<J pid> ready_ms=<n>`
+`WARN watchdog_started_runtime method=<breakaway|wmi> owner_epoch=<e> pid=<actingd pid> log=<path> previous_epoch=<J epoch> previous_pid=<J pid> ready_ms=<n>`
 
 A single-location root has no generation: its lines and its start records carry no
-`generation`.
+`generation`. A start record an A/B installation's watchdog left in `state.json` still reads, and the
+line that settles it names its `generation`.
 
 **Start window** (#411 A66, Runtime v0.12.12; coordinator ruling 10-24). How long a start may
 take is `watchdog.start_window_ms` of the configuration the tick already reads for the state
@@ -427,7 +427,7 @@ read from the file at every tick and command, never from the Runtime's configura
 effect, so an instruction cannot change it ([runtime-config.md](runtime-config.md), "The
 `watchdog` section").
 
-On failure, `ERROR watchdog_start_failed` with `generation`, `method`, the failure as
+On failure, `ERROR watchdog_start_failed` with `method`, the failure as
 `failure_code` and a `cause` field, `previous_epoch`, `previous_pid` and `last_line`:
 the start log's terminal outcome, else its last line (developer text).
 
@@ -489,7 +489,7 @@ console only, `actingcommand-host-metrics`; see "Commands"). Without arguments i
    and the working directory `<root>`, and a fixed entry that could not run, or ended
    without an exit code, was `watchdog_launcher_spawn_failed`, exit 1. From LAB-4
    (Workflow #434) it runs the tick in its own process, from `crates/watchdog`, in the
-   order actingctl ran it (its diagnostic sink, `process_installation()`,
+   order actingctl ran it (its diagnostic sink, the refusal of an A/B installation ("Layout"),
    `ACTINGCOMMAND_DETAIL`, the tick), with the same decisions, files, log lines, codes and
    exits; what the child wrote to stderr (its developer lines, `DIAG actingctl:` lines and
    a panic's message) is appended to the log in the same words, and its report goes to
@@ -499,17 +499,15 @@ console only, `actingcommand-host-metrics`; see "Commands"). Without arguments i
    the crate has no default sink and prints nothing on stderr of its own.
 
 Its own failures are registered codes (Workflow #378 A5); from step 3 on, it appends
-`ERROR actingwatch: <code> <path>: <error>` to the log. It reads no slot material of its own
-and takes no slot occupancy of its own; the tick pins the selected slot of an A/B
-installation for its duration, as before, through the selection it reads.
+`ERROR actingwatch: <code> <path>: <error>` to the log.
 
 ## Task
 
 `install` registers a per-user task through `schtasks.exe` (the watchdog's crate has no
 COM access: unsafe code is forbidden there).
 
-- **Preconditions**, each refused with exit 1: an A/B installation or a
-  single-location root (`watchdog_layout_unknown`); the Runtime's daemon
+- **Preconditions**, each refused with exit 1: a
+  single-location root ("Layout"); the Runtime's daemon
   `<root>\runtime\actingcommand-actingd.exe` (since Workflow #434 LAB-7, 0.12.168; before it
   `<root>\runtime\actingctl.exe`, which LAB-7 deleted) and `<root>\tools\actingwatch.exe` exist
   (`watchdog_launcher_missing`: deploy the Runtime and Tools that carry the watchdog
@@ -579,7 +577,7 @@ Without the product, a registered task fails every minute (the launcher is gone,
 | `adb-gate.log`, `adb-gate.log.1` | What the adb gate says, since 0.12.196 ("The adb gate" above): every gate of the installation appends to the first, which the next start puts aside as the second once it is longer than 1 MiB |
 | `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms`, `adb_server_closed_at_unix_ms` (since 0.12.196: when the adb gate ended the server the log's last `adb_gate_server_closed` line names; absent until there is one) and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until a tick has seen the start end, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`), each of a start that spawned a process (#503 HALT-1: a start that spawned none leaves no record once its tick ends). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
 | `actingd-<unix_ms>.log` | stdout and stderr of each start; created before the spawn (a start whose method then spawned no process leaves it empty). |
-| `run.lock` | Held exclusively by a tick; a second concurrent tick answers `watchdog_run_in_progress` (exit 0). The manual start (the Lab's `restart`, and `up` on an A/B root) holds it through its start (Workflow #389 MCP-10). |
+| `run.lock` | Held exclusively by a tick; a second concurrent tick answers `watchdog_run_in_progress` (exit 0). The manual start (the Lab's `restart`) holds it through its start (Workflow #389 MCP-10). |
 | `task.xml` | The definition `install` registered last. |
 
 `state.json` is not a ledger structure and no Runtime component reads it (Workflow
@@ -595,11 +593,11 @@ Every subcommand, and the usage exit, prints one stdout line, the report
 `status`'s attention outcomes and is empty for the others. The data members follow
 (for example `live_owner.started_by_watchdog`, and `terminal {log, outcome}`, the
 terminal outcome a decision read). A tick's report names the installation: `root`,
-`layout` (`ab` or `single`) and `config` (the plain path of the config the fixed
-entry gets; both Workflow #390 WD-1), `generation` and `slot` (null for a
-single-location root) and `state_root`. A warning, error or fatal top also prints the
-developer line `<LEVEL> actingctl: <code> …` on stderr; a task tick, whose stderr is
-`watchdog.log`, prints it only for a misconfiguration it could not write there.
+`layout` and `config` (the plain path of the config the fixed
+entry gets; both Workflow #390 WD-1), `generation`, `slot`
+and `state_root`; since 0.12.200 `layout` (`single`), `generation` and `slot` (null) are fixed.
+A warning, error or fatal top also prints the developer line
+`<LEVEL> actingctl: <code> …` on stderr; a task tick, whose stderr is `watchdog.log`, prints it only for a misconfiguration it could not write there.
 
 `status` (and so the Lab's `alive`) also says who asked for the shutdown when it decides a
 formal close (row 6), since 0.12.166: `last_shutdown {requested_at_unix_ms, request_id, source,
@@ -661,7 +659,7 @@ the Runtime must write stdout and stderr to such a log (X3):
 | the console | `%LOCALAPPDATA%\ActingCommand\logs\actingd-<ms>.log` |
 | a logon script | `<root>\actingd-autostart-<stamp>.out.log` and `.err.log` |
 | an operator's WMI restart script | `<root>\actingd-wmi-<stamp>.log` |
-| the Lab's `restart`, and `up` on an A/B root (Workflow #389 MCP-10: the manual start above, holding `run.lock`, waiting for readiness up to the start window (#411 A66; until LAB-7 actingctl's `start` and `restart` ran it, with `--ready-timeout-s` and `--wait-idle`); while acsetup or the installer holds `install\writer.lock` both refuse as row 7a does, with `start_runtime_refused` caused by `watchdog_installer_busy`, and while `install\current.json` names an unfinished installer operation as row 7a″ does, caused by `watchdog_installer_unfinished` (Workflow #421 INST-1), `restart` before it stops anything) | `<root>\actingd-<ms>.log` |
+| the Lab's `restart` (Workflow #389 MCP-10: the manual start above, holding `run.lock`, waiting for readiness up to the start window (#411 A66; until LAB-7 actingctl's `start` and `restart` ran it, with `--ready-timeout-s` and `--wait-idle`); while acsetup or the installer holds `install\writer.lock` it refuses as row 7a does, with `start_runtime_refused` caused by `watchdog_installer_busy`, and while `install\current.json` names an unfinished installer operation as row 7a″ does, caused by `watchdog_installer_unfinished` (Workflow #421 INST-1), before it stops anything) | `<root>\actingd-<ms>.log` |
 | the watchdog | `<root>\watchdog\actingd-<ms>.log` |
 | acsetup's Startup-folder launcher | the UI's side: the UI major's launcher has acforward write its own and actingd's output to `<root>\actingd-autostart-<stamp>.log` (Workflow #378, model §16 A-3). A launcher start that writes no log is, for the Runtime, a hand start (next row). |
 | a hand start in a terminal | actingd's fallback log, for a start refusal only: when its stderr is a console or absent, actingd also appends the refusal's daemon lines to `%LOCALAPPDATA%\ActingCommand\logs\actingd-<ms>.log`, with `install_root` once it resolved its installation (Workflow #378 A6a). A stop after the start has no log: it shows only as `watchdog_formal_close_unlogged` in `status`. |
@@ -708,11 +706,7 @@ close record is a follow-up.
   alive until the dialog is dismissed; the watchdog reports `watchdog_owner_lock_held`,
   and `status` adds the attention `watchdog_owner_lock_unanswered` after 10 minutes. A
   hung but answering Runtime is `watchdog_alive`.
-- Ending a Runtime is never a watchdog action. It starts no emulator, unlocks no
-  owner and changes no selection.
-- Switched back to a slot whose actingctl predates the watchdog, every tick fails
-  with that actingctl's usage error (exit 1) until a newer slot is selected or the
-  task is disabled. From LAB-4 the tick runs in `tools\actingwatch.exe` and no
-  longer runs the slot's actingctl.
+- Ending a Runtime is never a watchdog action. It starts no emulator and unlocks no
+  owner.
 - The Task Scheduler history of a per-minute task turns over fast; `watchdog.log` is
   the record, the history shows the last runs.
