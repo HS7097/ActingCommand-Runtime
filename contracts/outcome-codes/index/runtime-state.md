@@ -18,14 +18,14 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `catalog_migration_identity_invalid` | error | none | 0.12.0 | active | settled | written | The state store was asked for the catalog document behind a migration record of another state key and refused without reading anything. |
 | `catalog_state_owner_required` | error | none | 0.12.0 | active | settled | written | A general state document write, migration or rollback refused the key of the active policy catalog, which only the catalog's own path may change. |
 | `catalog_state_too_large` | error | none | 0.12.0 | active | settled | written | The record that names the active policy catalog was larger than 16 KiB, so the state store refused to prepare it and the stored active catalog did not change. |
-| `fact_invalidation_publication_missing` | error | none | 0.12.0 | active | settled | written | A fact.invalidated record had no earlier fact.published record of the same scope, key and source snapshot, so the rebuild of the fact tombstones stopped before… |
-| `fact_invalidation_trigger_missing` | error | none | 0.12.0 | active | settled | written | A fact.invalidated record named a triggering event that is not earlier in the ledger, so the rebuild of the fact tombstones stopped before writing. |
+| `fact_invalidation_publication_missing` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
+| `fact_invalidation_trigger_missing` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `fact_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | The fact store could not encode invalidation data to prepare or check a tombstone. |
-| `fact_projection_history_order_invalid` | error | none | 0.12.0 | active | settled | written | The ledger events given to the rebuild of the fact tombstones were not in strictly rising sequence order, so it stopped before writing. |
+| `fact_projection_history_order_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `fact_projection_origin_invalid` | error | none | 0.12.0 | active | settled | written | A fact publication or invalidation failed the event type or origin checks for a tombstone. |
 | `fact_projection_owner_required` | error | none | 0.12.0 | active | settled | written | The state store refused a general projection write into the fact tombstone namespace and wrote nothing. |
 | `fact_projection_payload_mismatch` | error | none | 0.12.0 | active | settled | written | The event lacked the fact payload required by its type. |
-| `fact_projection_rollback_failed` | error | none | 0.12.0 | active | settled | written | Rebuilding the stored fact tombstones failed, and SQLite then refused the rollback as well; the rebuild never reached its commit. |
+| `fact_projection_rollback_failed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `fact_projection_transaction_failed` | error | none | 0.12.0 | active | settled | written | The state store found a stored fact tombstone but could not begin the read transaction that rechecks it. |
 | `fact_projection_work_poisoned` | error | none | 0.12.0 | active | settled | written | The fact projection could not lock its record of the attempted invalidation because the mutex was poisoned. |
 | `fact_tombstone_identity_encode_failed` | error | none | 0.12.0 | active | settled | written | The fact store could not encode the identity used to derive a tombstone key. |

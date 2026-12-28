@@ -65,7 +65,7 @@ column means. 158 codes.
 | `host_process_priority_failed` | warning | none | 0.12.28 | active | settled | written | Setting or reading back the daemon's memory or I/O priority encountered an error or a mismatch. |
 | `host_stdio_inheritance_failed` | warning | none | 0.12.28 | active | settled | written | The daemon could not clear inheritance on a standard output or error handle during startup. |
 | `install_held_input_invalid` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingd's --install-held start went with InstallTransition; a start that names the option is usage_invalid. |
-| `install_provider_retired` | error | none | 0.12.0 | active | settled | written | The install selection actingd runs under still names a vision provider file, which the vision root replaced (Workflow #360). |
+| `install_provider_retired` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. |
 | `instance_binding_key_invalid` | error | none | 0.12.0 | active | settled | written | An instance's discovery binding key is invalid: both instance_index and instance_name are set, instance_name is blank, too long or holds a control character, or… |
 | `instance_config_invalid` | error | none | 0.12.0 | active | settled | written | An instances[] entry breaks a rule that needs no discovery: an empty adb_path, host or serial, port 0, a startup_package on a fixture instance, or a device… |
 | `instance_discovery_ambiguous` | error | none | 0.12.0 | active | pending | written | Provider startup found more than one discovered emulator instance with the declared instance_name: alias names the configured instance, instance_name the key… |

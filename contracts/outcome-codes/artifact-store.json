@@ -1361,11 +1361,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The frame store's registered error for package content it finds invalid, beside frame_store_usage (invalid use) and frame_store_device (its own work failed). No code path of this build produces it.",
-      "common_causes": "None in this build: the only function that builds it has no caller. Refused frame store settings, history windows and frame indices are reported as frame_store_usage, and a package the Lab refuses for its content gets package_invalid, a separate code.",
-      "handling": "Seeing it means an internal invariant is broken or the outcome comes from another build: keep the outcome, its detail text and the build id, and report a defect. Do not retry, and conclude nothing from it about a package, the captured frames or the device."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. It was registered for package content the frame store finds invalid, beside frame_store_usage (invalid use) and frame_store_device (its own work failed). The only function that built it had no caller, so nothing emitted it.",
+      "common_causes": "None when it was retired. Refused frame store settings, history windows and frame indices are reported as frame_store_usage, and a package the Lab refuses for its content gets package_invalid, a separate code.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. An outcome that carries it comes from another build: keep it with its detail text and that build's id, and conclude nothing from it about a package, the captured frames or the device."
     },
     "frame_store_memory_limit_invalid": {
       "category": "error",

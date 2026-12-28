@@ -508,7 +508,7 @@ hand. The [summary](README.md) says what each column means. 1327 codes.
 | `host_test_observation_sink_lock_poisoned` | error | none | 0.12.0 | active | settled | written | A test could not install its observer of the host's request handling because an earlier panic had poisoned the lock around the place where the observer is kept. |
 | `input_acipb_frame_required` | error | none | 0.12.171 | active | settled | written | The ACIPB touch path refused a coordinate gesture because no usable frame reference was supplied. |
 | `input_acipb_unsupported` | error | none | 0.12.171 | active | settled | written | The ACIPB input path rejected an unsupported action or unusable gesture plan before sending that input. |
-| `input_action_unsupported` | error | none | 0.12.0 | active | settled | written | The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. |
+| `input_action_unsupported` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `input_execution_plan_invalid` | error | none | 0.12.0 | active | settled | written | The converted vertical-brake drag failed the event plan check. |
 | `input_frame_unavailable` | error | none | 0.12.0 | active | settled | written | The host denied input because it could not resolve the supplied frame reference in the target's execution session. |
 | `input_ios_failed` | error | environment_fault | 0.12.116 | active | settled | written | An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. |
@@ -922,7 +922,7 @@ hand. The [summary](README.md) says what each column means. 1327 codes.
 | `policy_run_decision_mismatch` | error | none | 0.12.0 | active | settled | written | The Runtime would halt if settlement named a different decision from its run context. |
 | `policy_run_dispatch_unknown` | error | none | 0.12.0 | active | settled | written | The host could not find the dispatch named by a policy run context. |
 | `policy_run_execution_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The instance validated for execution differed from the instance or backend provenance resolved earlier for the scheduled run. |
-| `policy_run_failure_severity_ambiguous` | error | none | 0.12.0 | active | settled | written | The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or… |
+| `policy_run_failure_severity_ambiguous` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `policy_run_failure_state_invalid` | error | none | 0.12.0 | active | settled | written | Scheduled failure settlement received an unexpected receipt state. |
 | `policy_run_failure_terminal_conflict` | error | none | 0.12.0 | active | settled | written | Failure settlement found conflicting task terminals or an unsupported cancellation terminal for the scheduled run. |
 | `policy_run_failure_terminal_invalid` | error | none | 0.12.0 | active | settled | written | The sole failed-task event did not contain the committed semantic failure needed to settle the scheduled run. |

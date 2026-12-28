@@ -249,7 +249,7 @@ mod tests {
         assert!(!last_line_matches(
             directory.path(),
             ActingctlCode::WatchdogMisconfigured.code(),
-            ActingctlCode::WatchdogRootMismatch.code()
+            ActingctlCode::WatchdogConfigUnreadable.code()
         ));
     }
 }

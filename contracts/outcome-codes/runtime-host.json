@@ -14744,11 +14744,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or recoverable. No path in this build emits this code: the host no longer reads that from the record's severity.",
-      "common_causes": "None in this build. A failed run's class now comes from the failure code and the failure_severe flag in the record's payload, which always give severe or recoverable. The code is still named only in the list of refusals that make a start set one run aside instead of failing.",
-      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the ledger and the outcome, note which Runtime version wrote it, and report a defect. Do not rerun the task, and do not infer from it how the run ended or what it did on the device; the run's own task.failed record says how it ended."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or recoverable. Nothing emitted it any more: the host no longer reads that from the record's severity.",
+      "common_causes": "None when it was retired. A failed run's class comes from the failure code and the failure_severe flag in the record's payload, which always give severe or recoverable. The code was still named in the list of refusals that make a start set one run aside instead of failing; 0.12.200 takes it off that list.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. For an older outcome keep the ledger and note which Runtime version wrote it. Do not rerun the task on it, and do not infer from it how the run ended: the run's own task.failed record says that."
     },
     "policy_run_failure_state_invalid": {
       "category": "error",
@@ -22995,11 +22996,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. No path in this build emits this code: the one action it was registered for, the single-touch path drag, is now performed.",
-      "common_causes": "None in this build. The host no longer refuses any action because its build cannot perform it. What the instance's own input cannot perform is reported under another code, for example input_key_unsupported or nemu_input_capability_unsupported for a key.",
-      "handling": "Seeing it means the answer came from another Runtime version or an internal invariant broke. Keep the request and its receipt, note the client and Runtime versions, and report a defect. Do not send the input again on it. For an action the instance's input cannot perform, follow the code that this build gives."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. The one action it was registered for, the single-touch path drag, is performed now, so nothing emitted it any more.",
+      "common_causes": "An input request that named the path drag, in a build that did not perform it yet. What the instance's own input cannot perform is reported under another code, for example input_key_unsupported or nemu_input_capability_unsupported for a key.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. For an older answer note the client and Runtime versions; nothing of that request reached the device. For an action the instance's input cannot perform, follow the code the build gives."
     },
     "device_link_lost": {
       "category": "error",
@@ -27752,9 +27754,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Admitting a safe reset request, also while an installer transition drained the host, when only a reset still awaited from that connection was let in. No result of this build is reported here: installer transitions were removed in 0.12.63, and a safe reset is admitted like other work, under admit_runtime_work."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63, and a safe reset is admitted like other work, under admit_runtime_work. Was: admitting a safe reset request, also while an installer transition drained the host, when only a reset still awaited from that connection was let in."
     },
     "admit_lab_operation": {
       "owner": "runtime-host",
@@ -27824,17 +27827,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Setting the owner epochs on the scheduling pauses in memory that an installer-held start had carried over. No result of this build is reported here: held starts were removed in 0.12.63, and every start rebuilds its pauses from the saved pause fact, under restore_scheduling_pauses."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and every start rebuilds its pauses from the saved pause fact, under restore_scheduling_pauses. Was: setting the owner epochs on the scheduling pauses in memory that an installer-held start had carried over."
     },
     "advance_install_transition": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Moving an open installer transition on: ending it at its deadline, or marking its drain finished once the host was idle. No result of this build is reported here: installer transitions were removed in 0.12.63."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63. Was: moving an open installer transition on: ending it at its deadline, or marking its drain finished once the host was idle."
     },
     "append_agent_wake": {
       "owner": "runtime-host",
@@ -27896,10 +27901,11 @@
     "append_fact_transaction": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
-      "status": "active",
+      "review": "settled",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: append fact transaction."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: nothing reports here. It was registered for appending a fact invalidation and its Runtime state change in one ledger transaction; when such an append fails, the result keeps the location that the ledger or the state change itself gave. Among the fact records only an invalidation is written together with a state change: a published fact is appended on its own, and that append fails at append_runtime_event."
     },
     "append_planning_transaction": {
       "owner": "runtime-host",
@@ -28130,17 +28136,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Checking that the connection sending an approval decision had declared a governance identity. No result of this build is reported here: the approval request was removed in 0.12.63, and configured approvals are written inside the host, under record_configured_approval."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the approval request was removed in 0.12.63, and configured approvals are written inside the host, under record_configured_approval. Was: checking that the connection sending an approval decision had declared a governance identity."
     },
     "authorize_install_transition": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Checking that the connection asking to change an installer transition had declared a governance identity; a query needed none. No result of this build is reported here: the installer transition request was removed in 0.12.63."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63 with their request. Was: checking that the connection asking to change an installer transition had declared a governance identity; a query needed none."
     },
     "authorize_policy_dispatch": {
       "owner": "runtime-host",
@@ -28450,9 +28458,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Removing each instance's waiting requests while an installer transition drained the host, except the continuation a recovery ladder had queued for itself, before recording each cancellation. No result of this build is reported here: that drain was removed in 0.12.63; a stopping host empties its queues under cancel_instance_queue."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63 with their drain, and a stopping host empties its queues under cancel_instance_queue. Was: removing each instance's waiting requests while an installer transition drained the host, except the continuation a recovery ladder had queued for itself, before recording each cancellation."
     },
     "change_scheduling_pause": {
       "owner": "runtime-host",
@@ -28506,17 +28515,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Checking, at each boundary of a start's preparation, that no stop and no unreleased installer hold kept the start from going on. No result of this build is reported here: the boundaries remain, but a start stopped there by a latched failure is reported at install_transition."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: nothing reports here any more; a start's preparation still has these boundaries, but a start stopped at one by a latched failure is reported at install_transition. Was: checking, at each boundary of a start's preparation, that no stop and no unreleased installer hold kept the start from going on."
     },
     "check_install_selfcheck": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Judging together the device self-checks of the instances a start had prepared, to decide whether an installer-held start could go on. No result of this build is reported here: held starts were removed in 0.12.63, and a start no longer judges those self-checks together."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and a start no longer judges the device self-checks of its instances together. Was: judging those self-checks together, to decide whether an installer-held start could go on."
     },
     "check_resource_reading_pools": {
       "owner": "runtime-host",
@@ -28571,9 +28582,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Dropping a closing connection from the set of connections with a declared governance identity, before its channel binding and its queues were cleaned up. No result of this build is reported here: that set was removed in 0.12.63; the channel binding that replaced it is dropped under cleanup_connection_channel."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the governance identity a connection declared was removed in 0.12.63; the channel binding that replaced it is dropped under cleanup_connection_channel. Was: dropping a closing connection from the set of connections with a declared governance identity, before its channel binding and its queues were cleaned up."
     },
     "cleanup_runtime_connection": {
       "owner": "runtime-host",
@@ -28976,9 +28988,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Adding a connection to the set of those with a declared governance identity, after its accepted declaration was recorded. No result of this build is reported here: the declaration request was removed in 0.12.63, and a connection now declares its channel, under bind_channel."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the governance identity a connection declared was removed in 0.12.63, and a connection now declares its channel, under bind_channel. Was: adding a connection to the set of those with a declared governance identity, after its accepted declaration was recorded."
     },
     "decode_backup_binding": {
       "owner": "runtime-host",
@@ -29128,9 +29141,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Encoding a Runtime lifecycle failure for its ledger record. No result of this build is reported here: preparing those records and writing them are both covered by append_runtime_lifecycle_failure."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: nothing reports here. It was registered for encoding a Runtime lifecycle failure for its ledger record; preparing those records and writing them are both covered by append_runtime_lifecycle_failure."
     },
     "end_lease_device_use": {
       "owner": "runtime-host",
@@ -29545,9 +29559,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Taking the lifecycle admission as a start began, to clear the facts of an earlier installer transition and, in an installer-held start, open its own. No result of this build is reported here: held starts were removed in 0.12.63; the check for such old facts that remains is read_old_install_transition."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63; the check that remains, for the facts of an old installer transition, is read_old_install_transition. Was: taking the lifecycle admission as a start began, to clear the facts of an earlier installer transition and, in an installer-held start, open its own."
     },
     "initialize_policy_runtime": {
       "owner": "runtime-host",
@@ -31181,10 +31196,11 @@
     "read_governance_connection": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
-      "status": "active",
+      "review": "settled",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read governance connection."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the governance identity a connection declared was removed in 0.12.63, and a connection now declares its channel, under bind_channel. Was: checking whether a connection had already declared a governance identity, the last check of its new declaration before the verdict was recorded."
     },
     "read_host_key": {
       "owner": "runtime-host",
@@ -31222,57 +31238,64 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading the observation time of the previous installer transition or installer pause fact, before giving the next one a later time. No result of this build is reported here: those facts are no longer written since 0.12.63; the scheduling pause fact reads its previous time under read_scheduling_pause_fact_clock."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63 and their facts are written no more; the scheduling pause fact reads its previous time under read_scheduling_pause_fact_clock. Was: reading the observation time of the previous installer transition or installer pause fact, before giving the next one a later time."
     },
     "read_install_pause_instances": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading the registered instances whose scheduling pauses an installer transition was about to save, once the host it drained was idle. No result of this build is reported here: installer transitions were removed in 0.12.63."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63. Was: reading the registered instances whose scheduling pauses an installer transition was about to save, once the host it drained was idle."
     },
     "read_install_pauses": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading the global and instance scheduling pauses that an installer transition was about to save, once the host it drained was idle. No result of this build is reported here: installer transitions were removed in 0.12.63; the saved pause table is written under persist_scheduling_pause."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63, and the saved pause table is written under persist_scheduling_pause. Was: reading the global and instance scheduling pauses that an installer transition was about to save, once the host it drained was idle."
     },
     "read_install_preparation_deadline": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading, before an instance's device backends were opened, the release deadline that bounded the opening while an installer-held start prepared. Nothing in this version reports here: the held start was removed in 0.12.63, and backend opens have no such deadline now."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and backend opens have no such deadline now. Was: reading, before an instance's device backends were opened, the release deadline that bounded the opening while an installer-held start prepared."
     },
     "read_install_previous_facts": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Locking the runtime fact store to read the previous owner's install transition and pause facts, before an installer-held start checked them against the ledger. Nothing in this version reports here: the held start was removed in 0.12.63, and a start now looks for those facts only to invalidate them, at read_old_install_transition."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and a start looks for the facts of an old installer transition only to invalidate them, at read_old_install_transition. Was: locking the runtime fact store to read the previous owner's install transition and pause facts, before an installer-held start checked them against the ledger."
     },
     "read_install_reset_cleanup": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Checking, while an installer's drain had closed admission, whether a safe reset came from a connection that still owed one for that instance, before the reset was let through. Nothing in this version reports here: the drain was removed in 0.12.63, and a safe reset is admitted as ordinary work at admit_runtime_work."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63 with their drain, and a safe reset is admitted as ordinary work, under admit_runtime_work. Was: checking, while an installer's drain had closed admission, whether a safe reset came from a connection that still owed one for that instance, before the reset was let through."
     },
     "read_install_restored_pauses": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Copying the pause table that an installer-held start had taken over from its predecessor, to give those pauses an origin and record them as the scheduling pause fact. Nothing in this version reports here: the held start was removed in 0.12.63, and every start restores its pauses from that fact, read at read_scheduling_pause_fact."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and every start restores its pauses from the scheduling pause fact, read at read_scheduling_pause_fact. Was: copying the pause table that an installer-held start had taken over from its predecessor, to give those pauses an origin and record them as that fact."
     },
     "read_install_startup_pause": {
       "owner": "runtime-host",
@@ -32038,9 +32061,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading the ledger's last event sequence for a test hook while an installer-held start waited at one of the hook's checkpoints; only builds with test hooks contained it. Nothing in this version reports here: the hook was removed together with the held start in 0.12.63."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and a test hook of it too. Was: reading the ledger's last event sequence for that hook while an installer-held start waited at one of the hook's checkpoints; only builds with test hooks contained it."
     },
     "read_transfer_request": {
       "owner": "runtime-host",
@@ -32601,9 +32625,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Locking lifecycle admission to refuse an installer's transition request that had failed request validation, before the refusal was recorded. Nothing in this version reports here: that request kind was removed in 0.12.63 and no longer decodes, so such a request stops at runtime_request_decode_failed."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63 with their request, which no longer decodes, so such a request stops at runtime_request_decode_failed. Was: locking lifecycle admission to refuse an installer's transition request that had failed request validation, before the refusal was recorded."
     },
     "release_failed_policy_run": {
       "owner": "runtime-host",
@@ -32874,9 +32899,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Locking the instance registry to find the instance that a client's governance identity card named by alias, before the card was accepted or refused and recorded. Nothing in this version reports here: the identity card and the request that declared it were removed in 0.12.63."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the governance identity a connection declared was removed in 0.12.63 with its card and its request. Was: locking the instance registry to find the instance that a client's governance identity card named by alias, before the card was accepted or refused and recorded."
     },
     "resolve_input_frame": {
       "owner": "runtime-host",
@@ -33010,9 +33036,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Putting any pauses recovered from the previous owner's install transition into the pause table at startup, including the refusal of a pause whose instance is not registered. Nothing in this version reports here: the installer-held start that recovered them was removed in 0.12.63, and a start restores saved pauses at restore_scheduling_pauses."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and a start restores saved pauses at restore_scheduling_pauses. Was: putting any pauses recovered from the previous owner's install transition into the pause table at startup, including the refusal of a pause whose instance was not registered."
     },
     "restore_scheduling_pauses": {
       "owner": "runtime-host",
@@ -33661,9 +33688,10 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Locking the instance registry to compare the instances named by pauses recovered from the previous owner's install transition with the registered ones, before those pauses replaced the pause table. Nothing in this version reports here: the installer-held start was removed in 0.12.63, and a start reads the registry for saved pauses at read_scheduling_pause_scopes."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and a start reads the registry for saved pauses at read_scheduling_pause_scopes. Was: locking the instance registry to compare the instances named by pauses recovered from the previous owner's install transition with the registered ones, before those pauses replaced the pause table."
     },
     "validate_lab_after_projection": {
       "owner": "runtime-host",
@@ -33885,17 +33913,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading the ledger's last sequence and paging through its runtime fact records for the previous owner's drained install transition, before an installer-held start looked for that owner's shutdown. Nothing in this version reports here: the held start was removed in 0.12.63, and no start verifies a predecessor's transition."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and no start verifies a predecessor's transition. Was: reading the ledger's last sequence and paging through its runtime fact records for the previous owner's drained install transition, before an installer-held start looked for that owner's shutdown."
     },
     "verify_install_previous_shutdown": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Paging through the lifecycle records written after the previous owner's drained install transition for that owner's accepted shutdown, before an installer-held start took over its pauses. Nothing in this version reports here: the held start was removed in 0.12.63, and no start verifies a predecessor's transition."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and no start verifies a predecessor's transition. Was: paging through the lifecycle records written after the previous owner's drained install transition for that owner's accepted shutdown, before an installer-held start took over its pauses."
     },
     "verify_proposal_reports": {
       "owner": "runtime-host",
@@ -33940,10 +33970,11 @@
     "wait_install_release": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
-      "status": "active",
+      "review": "settled",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: wait install release."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and no start waits for an installer. Was: locking lifecycle admission before a start assembled its backend provider: an installer-held start repeated this until the installer released it, its held deadline passed, or a latched failure or an accepted shutdown ended the start, and any other start went on at once."
     },
     "wait_lab_arrival": {
       "owner": "runtime-host",
@@ -33997,25 +34028,28 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The lifecycle stage of an installer's drain of the running Runtime: refused requests to begin, abort or commit it, refused queries outside the held and release stages, and the drain's timeout. Nothing in this version reports at this stage: the install transition was removed in 0.12.63, and only records of earlier versions name it."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: installer transitions were removed in 0.12.63, and only records of earlier versions name this stage. Was: the lifecycle stage of an installer's drain of the running Runtime: refused requests to begin, abort or commit it, refused queries outside the held and release stages, and the drain's timeout."
     },
     "runtime_lifecycle_install_held": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The lifecycle stage of a start held for the installer until its release was accepted: a failure of the start in that time, its held timeout and refused queries of it. Nothing in this version reports at this stage: the held start was removed in 0.12.63, and only records of earlier versions name it."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and only records of earlier versions name this stage. Was: the lifecycle stage of a start held for the installer until its release was accepted: a failure of the start in that time, its held timeout and refused queries of it."
     },
     "runtime_lifecycle_install_release": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The lifecycle stage of an installer's release of a held start and the preparation after it: refused release requests, refused queries after the release, the release timeout, and failures or unavailable instances met while the start prepared. Nothing in this version reports at this stage: the held start was removed in 0.12.63, and only records of earlier versions name it."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and only records of earlier versions name this stage. Was: the lifecycle stage of an installer's release of a held start and the preparation after it: refused release requests, refused queries after the release, the release timeout, and failures or unavailable instances met while the start prepared."
     },
     "runtime_lifecycle_policy_initialization": {
       "owner": "runtime-host",
