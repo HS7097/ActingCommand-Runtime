@@ -951,6 +951,25 @@ pub(super) fn run_breach(code: impl Into<Code>, operation: impl Into<Location>) 
     ))
 }
 
+/// REC-CONTENT: the breach of the run whose record the ledger's content check refused for what it
+/// holds ([`run_breach`]: the check's own `code` at the record's `operation`). Since 0.12.200 it
+/// keeps the values the check gave beside its code (`refused`, the check's failure): the target a
+/// recognition record was refused for, its region and the frame's size.
+fn refused_record_breach(
+    refused: &RuntimeHostError,
+    code: Code,
+    operation: impl Into<Location>,
+) -> RequestFailure {
+    let operation: Location = operation.into();
+    if !refused.has_outcome_values() {
+        return run_breach(code, operation);
+    }
+    run_breach_failure(
+        RuntimeHostError::request(code, operation, RuntimeErrorCode::BackendOperationFailed)
+            .with_outcome_values(|_| refused.outcome().operation(operation)),
+    )
+}
+
 /// RUN-SCOPE: `error`, a request error, as the failure of a breach of its run ([`run_breach`]).
 fn run_breach_failure(error: RuntimeHostError) -> RequestFailure {
     let error = error.into_run_breach();
@@ -4810,7 +4829,7 @@ impl RuntimeContainedTask<'_> {
             )
             .map_err(
                 |error| match crate::events::record_content_refusal(&error) {
-                    Some(code) => run_breach(code, location),
+                    Some(code) => refused_record_breach(&error, code, location),
                     None => RequestFailure::poison_without_terminal(error),
                 },
             )?;

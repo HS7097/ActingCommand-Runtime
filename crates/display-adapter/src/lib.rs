@@ -100,6 +100,12 @@
 //! where a region lands before the frame cuts it and by which placement
 //! ([`DisplayMap::place_region`]); [`DisplayMap::map_region`] and [`DisplayMap::map_input_box`]
 //! cut that same placement to the frame, so every placement is as before, byte for byte.
+//!
+//! Since 0.12.200 (`contracts/display-adapter.md` section 5, "The far edges"): a box that lies
+//! wholly in the scale frame has its device box wholly in the device frame, an evidence box and an
+//! input box alike. The scale frame's sides are rounded to the nearest pixel, so where they were
+//! rounded up a box at the far edge mapped up to `s / 2` past the device frame. A box that leaves
+//! the scale frame is mapped as before.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -147,6 +153,9 @@ mod gate_522_s3a;
 // positional box placed strictly, an input's anchors given, a found box back in the given zones.
 #[cfg(test)]
 mod gate_522_s4a;
+// Since 0.12.200: a box legal in the scale frame stays in the device frame.
+#[cfg(test)]
+mod gate_far_edges;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1245,11 +1254,14 @@ impl DisplayMap {
     /// ([`device_input_span`]); every factor being at least 1, a box at least one pixel long has
     /// an exact range at least one device pixel long, so that pixel's centre lies in the range.
     /// Refused as `collapsed` (stage `display_input_map`) only for a box with no width or no
-    /// height.
+    /// height. Since 0.12.200 a box that lies wholly in the scale frame ends at the device frame's
+    /// far edges at the latest ([`Self::far_edges`]), its centre's pixel being the frame's last one
+    /// there.
     pub fn device_input_box(&self, rect: Rect) -> Result<Rect, DisplayMapUnresolved> {
+        let (across, down) = self.far_edges(rect);
         match (
-            device_input_span(self.scale, rect.x, rect.width),
-            device_input_span(self.height_scale, rect.y, rect.height),
+            device_input_span(self.scale, rect.x, rect.width, across),
+            device_input_span(self.height_scale, rect.y, rect.height, down),
         ) {
             (Some((left, width)), Some((top, height))) => Ok(Rect::new(left, top, width, height)),
             _ => Err(self.unresolved(DisplayProblem::Collapsed, DisplayLocation::InputMap)),
@@ -1257,13 +1269,36 @@ impl DisplayMap {
     }
 
     /// A scale-frame evidence or projection box in device-frame pixels, rounded outward: the
-    /// left and top edges down, the right and bottom edges up, so it covers what it found.
+    /// left and top edges down, the right and bottom edges up, so it covers what it found. Since
+    /// 0.12.200 a box that lies wholly in the scale frame ends at the device frame's far edges at
+    /// the latest ([`Self::far_edges`]).
     pub fn device_evidence_box(&self, rect: Rect) -> Rect {
+        let (across, down) = self.far_edges(rect);
         let left = self.scale.up_floor(rect.x);
         let top = self.height_scale.up_floor(rect.y);
-        let right = self.scale.up_ceil(rect.right());
-        let bottom = self.height_scale.up_ceil(rect.bottom());
+        let right = self.scale.up_ceil(rect.right()).min(across);
+        let bottom = self.height_scale.up_ceil(rect.bottom()).min(down);
         Rect::new(left, top, right - left, bottom - top)
+    }
+
+    /// Since 0.12.200 (`contracts/display-adapter.md` section 5, "The far edges"): the device
+    /// pixels, across and down, that the device box of the scale-frame box `rect` ends at the
+    /// latest: the device frame's own for a box that lies wholly in the scale frame. The scale
+    /// frame's sides are the device frame's divided by `s` to the nearest pixel, up as well as down,
+    /// so its far edge times `s` lies up to `s / 2` past the device frame; a box that is legal in the
+    /// scale frame stays legal on the device. A box that leaves the scale frame has no such end: its
+    /// device box says that it left.
+    fn far_edges(&self, rect: Rect) -> (i64, i64) {
+        let scale = self.full_frame();
+        let inside = rect_contains(scale, Point::new(rect.x, rect.y))
+            && rect.right() <= scale.right()
+            && rect.bottom() <= scale.bottom();
+        if inside {
+            let device = self.upright_frame();
+            (i64::from(device.width()), i64::from(device.height()))
+        } else {
+            (i64::MAX, i64::MAX)
+        }
     }
 
     /// A device-frame point back in the scale frame, to the nearest (the reverse mapping), each
@@ -2225,17 +2260,18 @@ fn unplace_near(
 /// otherwise the one pixel holding the centre of the span's exact device range,
 /// `⌊(2 · start + length) · s / 2⌋`. Under a factor whose double is whole (1, 3/2, 2, …) the inward
 /// span of every span at least one pixel long keeps a pixel, so nothing changes there. `None` for a
-/// span of no length.
-fn device_input_span(scale: Scale, start: i64, length: i64) -> Option<(i64, i64)> {
+/// span of no length. Since 0.12.200 no pixel of it lies at or past `far`
+/// ([`DisplayMap::far_edges`]).
+fn device_input_span(scale: Scale, start: i64, length: i64, far: i64) -> Option<(i64, i64)> {
     if length < 1 {
         return None;
     }
     let low = scale.up_ceil(start);
-    let high = scale.up_floor(start + length);
+    let high = scale.up_floor(start + length).min(far);
     if high > low {
         return Some((low, high - low));
     }
-    Some((scale.up_half_floor(start * 2 + length), 1))
+    Some((scale.up_half_floor(start * 2 + length).min(far - 1), 1))
 }
 
 /// Workflow #522 S4c (`contracts/display-adapter.md` section 10, "Records"): the input boxes an
