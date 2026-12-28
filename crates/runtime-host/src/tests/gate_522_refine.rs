@@ -10,6 +10,9 @@
 //! as large. `first` and `third` lie 150.5 base pixels from the left edge and `second` as far from
 //! the right one, so that a factor of 1.2226 puts their middles 184 device pixels from there, and
 //! one of 1.2093 182.
+//!
+//! Since 0.12.199 a mark is found under that factor by its place, though it scores a little below
+//! its bar ([`DIPPING`]).
 
 use super::gate_373_nav6::GameRoot;
 use super::gate_392_da2a::{HOME, TERMINAL, package_at};
@@ -39,6 +42,11 @@ pub(super) type Layout = [(u32, u32); 3];
 pub(super) const LAID_OUT: Layout = [(175, 10), (95, 54), (175, 54)];
 /// `first` and `second` by 1.2093, `third` by 1.2425, 187 from the left edge.
 const ONE_APART: Layout = [(173, 10), (97, 54), (178, 54)];
+/// All three by 1.1827, their middles 178 device pixels from their edges. Worked out off the
+/// repository by a copy of the calibration's arithmetic: the sweep places 1.175, a scale-frame pixel
+/// off, under which `second` scores 0.9809; the places give 1.183, a pixel off too, under which it
+/// scores 0.9187, the lowest of the three, on its own place.
+const DIPPING: Layout = [(169, 8), (101, 54), (169, 54)];
 
 fn cell(picture: [&str; 3], x: u32, y: u32) -> [u8; 3] {
     let white = picture[(y / 5) as usize].as_bytes()[(x / 5) as usize] == b'#';
@@ -151,6 +159,23 @@ pub(super) fn root(temp: &TempDir) -> PathBuf {
         .expect("root file");
     }
     root.root
+}
+
+/// [`root`] whose mark `second` has the bar `threshold`.
+fn root_with_a_bar(threshold: f64) -> impl FnOnce(&TempDir) -> PathBuf {
+    move |temp| {
+        let packages = root(temp);
+        let path = packages
+            .join("neutral")
+            .join(FEATURES)
+            .join("resources/operations/task/task.json");
+        let bytes = fs::read(&path).expect("the feature package's task");
+        let mut task: Value = serde_json::from_slice(&bytes).expect("task JSON");
+        assert_eq!(task["verify_templates"][1]["id"], "second");
+        task["verify_templates"][1]["threshold"] = json!(threshold);
+        fs::write(&path, serde_json::to_vec(&task).expect("task JSON")).expect("task file");
+        packages
+    }
 }
 
 /// A run on frames of `layout`, `page` shown until its first input.
@@ -335,6 +360,50 @@ fn refine_a_factor_no_nearer_is_recorded_and_the_placed_one_is_stored() {
         "{record:?}"
     );
     fixture.host.close().expect("close");
+}
+
+/// One picture and two bars of `second`, which scores 0.9187 at its place under the factor of the
+/// places and reaches either bar under the placed one. 0.020 below its bar it is found and the run
+/// stores that factor, 1183; 0.056 below it is not, `calibration_unmatched`, and the run stores the
+/// placed one, 1175, as before. Either record names the score.
+#[test]
+fn refine_a_mark_a_little_below_its_bar_is_found_by_its_place_and_one_far_below_is_not() {
+    for (bar, code, problem, factor) in [
+        (0.939, "display_calibration_refined", None, 1183),
+        (
+            0.975,
+            "display_calibration_refinement_refused",
+            Some("calibration_unmatched"),
+            1175,
+        ),
+    ] {
+        let fixture = Fixture::on_root(root_with_a_bar(bar));
+        let run = run(&fixture, DIPPING, HOME);
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{bar}: {:?}",
+            run.receipt
+        );
+        assert_eq!(stored(&fixture), (factor, 1), "{bar}");
+        let record = recorded(&fixture);
+        assert_eq!(record.code().as_str(), code, "{record:?}");
+        assert_eq!(
+            record.value("display_problem").and_then(Value::as_str),
+            problem,
+            "{record:?}"
+        );
+        for (key, value) in [
+            ("factor_milli", Some(1175)),
+            ("misplaced_px", Some(1)),
+            ("refined_factor_milli", Some(1183)),
+            ("refined_misplaced_px", problem.is_none().then_some(1)),
+            ("refined_score_milli", Some(918)),
+        ] {
+            assert_eq!(number(&record, key), value, "{key}: {record:?}");
+        }
+        fixture.host.close().expect("close");
+    }
 }
 
 /// The other page shows: the factor of the places finds the marks and not the page. The run fails

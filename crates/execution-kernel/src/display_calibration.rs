@@ -44,13 +44,14 @@
 //!   time is up no further candidate is scored, the sweep is not complete and nothing is placed.
 //! - **The factor the marks' places give** (since 0.12.198; [`CalibrationMatching::calibrate`], a
 //!   calibration's; the module `refine`): beside the placed candidate, the factor by which its
-//!   marks lie nearest to where they were found, measured on the same frame as any candidate.
+//!   marks lie nearest to where they were found, measured on the same frame, where (since 0.12.199)
+//!   a mark is found by its place and may score a little below its bar.
 
 mod refine;
 
 pub use refine::{
-    CALIBRATION_LEVER_MILLI, CALIBRATION_REFINE_REACH_MILLI, CalibrationMeasurement,
-    CalibrationRefinement, calibration_factor_limit,
+    CALIBRATION_LEVER_MILLI, CALIBRATION_REFINE_DIP_MILLI, CALIBRATION_REFINE_REACH_MILLI,
+    CalibrationMeasurement, CalibrationRefinement, calibration_factor_limit,
 };
 
 use crate::{ContainedTaskError, lab_scene_under};
@@ -61,8 +62,8 @@ use actingcommand_contract::{
 use actingcommand_display_adapter::{Anchor, DisplayMap, Zone};
 use actingcommand_recognition::resample::scaled_length;
 use actingcommand_recognition::{
-    MatchMetric, RecognitionError, RegionSpectra, Scene, SearchClock, TemplateMask,
-    TemplateMatchTimingStage,
+    MatchMetric, RecognitionError, RecognitionResult, RegionSpectra, ScaledScoreMaps, Scene,
+    SearchClock, TemplateMask, TemplateMatch, TemplateMatchTimingStage,
 };
 use actingcommand_recognition_pack::{
     RecognitionPack, TemplateTarget, scored_mask, searched_factors,
@@ -665,6 +666,22 @@ impl<'a> CalibrationMark<'a> {
     /// The mark's position difference when its template was found at `found` of the scale frame
     /// of `map`: the larger over the known axes of its base place; `None` where none is known.
     fn misplaced_px(&self, map: &DisplayMap, found: (i32, i32)) -> Option<u32> {
+        let (across, down) = self.axes_misplaced(map, found);
+        across.into_iter().chain(down).max()
+    }
+
+    /// Whether `found`, a place of the mark's template on the scale frame of `map`, overlaps the
+    /// one the map moves its base place to, as far as the known axes of that place tell.
+    fn overlaps_its_place(&self, map: &DisplayMap, found: &TemplateMatch) -> bool {
+        let (across, down) = self.axes_misplaced(map, (found.x, found.y));
+        let overlaps =
+            |off: Option<u32>, side: i32| off.is_none_or(|off| i64::from(off) < i64::from(side));
+        overlaps(across, found.width) && overlaps(down, found.height)
+    }
+
+    /// How far the mark's template, found at `found` of the scale frame of `map`, lies from where
+    /// the map moves its base place, across and down; `None` on an axis whose place is not known.
+    fn axes_misplaced(&self, map: &DisplayMap, found: (i32, i32)) -> (Option<u32>, Option<u32>) {
         let (area, frame, base) = (map.anchor_area(), map.frame_area(), map.base());
         let zones = self.anchor.map(|anchor| Anchor::from(anchor).zones());
         let across = self.base_place.0.map(|at| {
@@ -683,7 +700,7 @@ impl<'a> CalibrationMark<'a> {
                 zones.map(|(_, zone)| zone),
             )
         });
-        across.into_iter().chain(down).max()
+        (across, down)
     }
 }
 
@@ -758,6 +775,36 @@ impl CalibrationMatching<'_> {
         map: &DisplayMap,
         scene: &Scene,
     ) -> Result<MeasuredCandidate, CalibrationScoreError> {
+        self.compare(factor_milli, map, scene, |mark, maps| {
+            self.found_once(mark, maps)
+        })
+    }
+
+    /// Where a sweep's candidate finds `mark` by its score maps `maps`: at the best place of the
+    /// whole scale frame, which counts where it reaches the mark's bar and no other place does.
+    fn found_once(
+        &self,
+        mark: &CalibrationMark<'_>,
+        maps: &ScaledScoreMaps,
+    ) -> RecognitionResult<MarkFound> {
+        let best = maps.best()?.matched;
+        let places = maps.matches_at_least(self.allowance.bar(mark.threshold), |_| Ok(true))?;
+        let matches = maps.suppress_overlaps(places, 0)?.len();
+        Ok(MarkFound {
+            place: best,
+            counts: self.allowance.admits(best.score, mark.threshold) && matches == 1,
+        })
+    }
+
+    /// The candidate of `factor_milli` on its scale frame `scene` of `map`: each mark compared once
+    /// over the whole of it, and found where `find` says by its score maps.
+    fn compare(
+        &self,
+        factor_milli: u32,
+        map: &DisplayMap,
+        scene: &Scene,
+        find: impl Fn(&CalibrationMark<'_>, &ScaledScoreMaps) -> RecognitionResult<MarkFound>,
+    ) -> Result<MeasuredCandidate, CalibrationScoreError> {
         let held = self
             .marks
             .iter()
@@ -796,21 +843,18 @@ impl CalibrationMatching<'_> {
                     self.clock,
                 )
                 .map_err(searched)?;
-            let best = maps.best().map_err(searched)?.matched;
-            let matches = maps
-                .matches_at_least(self.allowance.bar(mark.threshold), |_| Ok(true))
-                .and_then(|places| maps.suppress_overlaps(places, 0))
-                .map_err(searched)?
-                .len();
-            lowest = Some(lowest.map_or(best.score, |low| low.min(best.score)));
-            qualified =
-                qualified && self.allowance.admits(best.score, mark.threshold) && matches == 1;
-            if let Some(off) = mark.misplaced_px(map, (best.x, best.y))
+            let MarkFound {
+                place: found,
+                counts,
+            } = find(mark, &maps).map_err(searched)?;
+            lowest = Some(lowest.map_or(found.score, |low| low.min(found.score)));
+            qualified = qualified && counts;
+            if let Some(off) = mark.misplaced_px(map, (found.x, found.y))
                 && misplaced.is_none_or(|(worst, _)| off > worst)
             {
                 misplaced = Some((off, place));
             }
-            places.push((best.x, best.y));
+            places.push((found.x, found.y));
         }
         Ok(MeasuredCandidate {
             point: CalibrationPoint {
@@ -825,8 +869,14 @@ impl CalibrationMatching<'_> {
     }
 }
 
-/// A candidate and the first corner of the best place of each of its marks on its scale frame, in
-/// the marks' order; no place where the scale frame cannot hold their templates.
+/// Where a candidate found a mark, and whether that counts as the mark found.
+struct MarkFound {
+    place: TemplateMatch,
+    counts: bool,
+}
+
+/// A candidate and the first corner of the place each of its marks was found at on its scale frame,
+/// in the marks' order; no place where the scale frame cannot hold their templates.
 struct MeasuredCandidate {
     point: CalibrationPoint,
     places: Vec<(i32, i32)>,

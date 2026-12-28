@@ -368,8 +368,9 @@ impl CalibrationRefinedPage<'_> {
     /// What a run records of it: `display_calibration_refined`, or
     /// `display_calibration_refinement_refused` with the reason; both the page, the placed
     /// candidate's factor and how far its farthest mark lies, and the same of the factor the
-    /// places gave (no distance where a mark was not found, or not once), and the target that kept
-    /// the page from being recognised, where one did.
+    /// places gave (no distance where a mark was not found) with the lowest score of its marks
+    /// (since 0.12.199; none where none was measured), and the target that kept the page from being
+    /// recognised, where one did.
     pub fn outcome(&self) -> Outcome {
         let CalibrationRefinement { scored, refined } = &self.refinement;
         let mut outcome = match self.refused {
@@ -388,6 +389,9 @@ impl CalibrationRefinedPage<'_> {
             && let Some(off) = refined.misplaced_px
         {
             outcome = outcome.refined_misplaced_px(off);
+        }
+        if let Some(score) = self.refinement.refined_score() {
+            outcome = outcome.refined_score_milli(score_milli(score));
         }
         with_unmet_target(outcome, self.unmet.as_ref())
     }

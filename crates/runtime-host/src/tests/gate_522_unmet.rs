@@ -386,10 +386,12 @@ fn unmet_a_text_is_told_by_its_word_and_confidence_and_never_by_what_was_read() 
 }
 
 /// After the application's restart a run measures one frame after another until its step's time is
-/// up, here the same picture each time, whose text alone is read otherwise. The factor of the marks'
-/// places is refused on each. The second frame differs in the read's confidence alone and is not
-/// recorded again; the third, on which nothing is read, is. Each record has the confidence of the
-/// frame it was made of.
+/// up, here the same picture but for a corner of the mark `first`, gray once a text was read, and
+/// the text is read otherwise each time. The factor of the marks' places is refused on each. The
+/// second frame differs in the read's confidence and the score of `first` alone and is not recorded
+/// again; the third, on which nothing is read, is. Each record has the confidence and the lowest
+/// mark score of the frame it was made of (worked out off the repository: 0.9751 of `third`, and
+/// 0.9634 of `first` with its corner gray, which changes no factor and no distance).
 #[test]
 fn unmet_a_run_records_a_refused_factor_again_for_another_word_and_not_for_another_score() {
     let reader = Reader::answering(&[
@@ -398,8 +400,16 @@ fn unmet_a_run_records_a_refused_factor_again_for_another_word_and_not_for_anoth
         Answer::Reads("", None),
     ]);
     let fixture = Fixture::on_root_read_by(asking_a_caption_of_the_refined, reader.clone());
-    let run = fixture.run_drawn(refine::FRAME, &restarting(refine::BASE), |_, _| {
-        refine::drawn(refine::LAID_OUT, HOME)
+    let read = Arc::clone(&reader);
+    let run = fixture.run_drawn(refine::FRAME, &restarting(refine::BASE), move |_, _| {
+        let mut pixels = refine::drawn(refine::LAID_OUT, HOME);
+        if read.reads.load(Ordering::Acquire) > 0 {
+            let (left, top) = refine::LAID_OUT[0];
+            for (x, y) in (0..9).map(|at| (left + at % 3, top + at / 3)) {
+                pixels[(y * refine::FRAME.0 + x) as usize].1 = [128; 3];
+            }
+        }
+        pixels
     });
     assert_eq!(
         run.receipt.state(),
@@ -419,23 +429,25 @@ fn unmet_a_run_records_a_refused_factor_again_for_another_word_and_not_for_anoth
                 "unmet_target_id",
                 "unmet_target_problem",
                 "unmet_target_score_milli",
+                "refined_score_milli",
             ]
             .map(|key| record.value(key).cloned())
         })
         .collect::<Vec<_>>();
-    let refused = |problem: &str, score: Option<u32>| {
+    let refused = |problem: &str, score: Option<u32>, marks: u32| {
         [
             Some(json!("calibration_unverified")),
             Some(json!("caption")),
             Some(json!(problem)),
             score.map(|score| json!(score)),
+            Some(json!(marks)),
         ]
     };
     assert_eq!(
         told,
         [
-            refused("text_mismatch", Some(750)),
-            refused("text_not_read", None),
+            refused("text_mismatch", Some(750), 975),
+            refused("text_not_read", None, 963),
         ],
         "{records:?}"
     );

@@ -118,6 +118,7 @@
         "misplaced_px": "required",
         "refined_factor_milli": "required",
         "refined_misplaced_px": "required",
+        "refined_score_milli": "optional",
         "operation": "optional"
       },
       "review": "pending",
@@ -125,7 +126,7 @@
       "since": "0.12.198",
       "description": "A run's display calibration took the factor the places of its marks gave, refined_factor_milli, in place of the one its sweep had placed, factor_milli. The refined factor was measured on the same frame and the page was recognised under it; the second frame is still to verify it.",
       "common_causes": "The templates matched best at a factor a little off the one the page is laid out by, and a mark lies far enough from its anchor to tell.",
-      "handling": "Nothing needs to be done. misplaced_px and refined_misplaced_px are how far the farthest mark lay from its place under each factor, in scale-frame pixels. Whether the calibration was stored is told by the run's end."
+      "handling": "Nothing needs to be done. misplaced_px and refined_misplaced_px are how far the farthest mark lay from its place under each factor, in scale-frame pixels, and refined_score_milli the lowest score of a mark under the refined one, which may lie a little below that mark's bar. Whether the calibration was stored is told by the run's end."
     },
     "display_calibration_refinement_refused": {
       "category": "info",
@@ -140,6 +141,7 @@
         "misplaced_px": "required",
         "refined_factor_milli": "required",
         "refined_misplaced_px": "optional",
+        "refined_score_milli": "optional",
         "unmet_target_id": "optional",
         "unmet_target_problem": "optional",
         "unmet_target_score_milli": "optional",
@@ -149,7 +151,7 @@
       "status": "active",
       "since": "0.12.198",
       "description": "The factor the places of a display calibration's marks gave, refined_factor_milli, did not hold when it was measured on the same frame, so the factor the sweep had placed, factor_milli, was judged as if there had been none. display_problem says why it did not hold.",
-      "common_causes": "calibration_unmatched: a mark was not found under it, or not once. calibration_misplaced: its farthest mark lay beyond the tolerance or farther from its place than under factor_milli, as when the marks do not follow the anchors they declare. calibration_unverified: the page was not recognised alone under it; unmet_target_id names the target that kept it from being recognised and unmet_target_problem why, where one did.",
+      "common_causes": "calibration_unmatched: a mark scored more than 0.05 below its bar under it, or one of no known base place was not found once; refined_score_milli is the lowest score of a mark. calibration_misplaced: its farthest mark lay beyond the tolerance or farther from its place than under factor_milli, as when the marks do not follow the anchors they declare. calibration_unverified: the page was not recognised alone under it; unmet_target_id names the target that kept it from being recognised and unmet_target_problem why, where one did.",
       "handling": "When the run's calibration held, nothing needs to be done. When the run failed with calibration_misplaced, check the marks of page_id: each one's base place and the anchor it declares."
     }
   },

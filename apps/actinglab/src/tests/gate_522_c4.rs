@@ -440,6 +440,69 @@ fn c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it() {
     assert_eq!(told["values"]["unmet_target_problem"], "color_mismatch");
 }
 
+// Since 0.12.199: the picture and the bars of the runtime host's
+// `refine_a_mark_a_little_below_its_bar_is_found_by_its_place_and_one_far_below_is_not`, and what
+// its run concludes and records. Under the factor of the places `second` scores 0.9187 at its
+// place: 0.020 below its bar it is found, and that factor is the candidate; 0.056 below it is not.
+#[test]
+fn c4_a_mark_a_little_below_its_bar_is_found_by_its_place_as_in_a_run() {
+    let _guard = env_lock();
+    let _app = set_isolated_app_env();
+    set_missing_config_env();
+    let files = TempDir::new().unwrap();
+    let _runtime = use_runtime_state_root(files.path());
+    let root = game_root(&files, HOME_TO_SHOP);
+    draw_apart(&root);
+    fs::write(
+        root.join("frame.png"),
+        apart_scene([(169, 8), (101, 54), (169, 54)], HOME_COLOUR),
+    )
+    .unwrap();
+    let path = root
+        .join(FEATURES)
+        .join("resources/operations/task/task.json");
+    for (bar, code, problem, factor) in [
+        (0.939, "display_calibration_refined", None, 1183),
+        (
+            0.975,
+            "display_calibration_refinement_refused",
+            Some("calibration_unmatched"),
+            1175,
+        ),
+    ] {
+        let mut task = read(&path);
+        assert_eq!(task["verify_templates"][1]["id"], "second");
+        task["verify_templates"][1]["threshold"] = json!(bar);
+        write(&path, &task);
+        let result = probe(&root, &[]);
+        assert_eq!(result.exit_code(), 0, "{bar}: {}", result.envelope_json());
+        let answer = result.envelope.data.as_ref().unwrap();
+        assert_eq!(answer["rule"]["factor_milli"], factor, "{answer}");
+        assert_eq!(answer["misplaced_px"], 1, "{answer}");
+        let told = one_refinement(&answer["refinements"]);
+        assert_eq!(told["code"], code, "{told}");
+        let values = &told["values"];
+        assert_eq!(
+            values.get("display_problem"),
+            problem.map(|problem| json!(problem)).as_ref(),
+            "{told}"
+        );
+        for (key, value) in [
+            ("factor_milli", Some(1175)),
+            ("misplaced_px", Some(1)),
+            ("refined_factor_milli", Some(1183)),
+            ("refined_misplaced_px", problem.is_none().then_some(1)),
+            ("refined_score_milli", Some(918)),
+        ] {
+            assert_eq!(
+                values.get(key),
+                value.map(|value| json!(value)).as_ref(),
+                "{key}: {told}"
+            );
+        }
+    }
+}
+
 /// The side and the first corner of the picture beside the marks on the scale frame of
 /// [`grain_scene`].
 const GRAIN: usize = 10;

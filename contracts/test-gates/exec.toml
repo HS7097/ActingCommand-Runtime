@@ -6423,6 +6423,16 @@ tests = [
 ]
 incident = ["#522"]
 
+# Workflow #522, since 0.12.199 (the coordinator's rulings of 12-28 on finding the marks again; contracts/display-adapter.md section 15, "A mark is found by its place there"; no interface revision): under the factor of the marks' places a mark counts as found where the best place that overlaps its own scores no more than 0.05 below its bar. On frames drawn for the gates, their scores worked out off the repository: a mark that scores 0.020 below its bar there, which the sweep's own measure of that factor does not find, is found and the factor stands, also beside a copy of it elsewhere that scores higher, which the sweep's measure takes for it, 741 pixels off (1); a mark whose base place is known on no axis is held to its bar: 0.022 below it the factor is refused, calibration_unmatched (2). layout probe --calibration-root concludes on the picture and the two bars of the runtime host's gate what its run concludes, with the same numbers: 0.020 below the bar the candidate is the places' factor, 1183; 0.056 below it the placed one, 1175, beside a refinement refused calibration_unmatched; refined_score_milli 918 in both (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::tests::gate_522_refine::refine_a_mark_a_little_below_its_bar_is_found_by_its_place_whatever_else_looks_like_it",
+    "actingcommand-execution-kernel::lib::tests::gate_522_refine::refine_a_mark_of_no_known_place_keeps_its_bar",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_c4::c4_a_mark_a_little_below_its_bar_is_found_by_its_place_as_in_a_run",
+]
+incident = ["#522"]
+
 # Workflow #522, since 0.12.198 (contracts/display-adapter.md section 14, "A first-frame candidate"; contracts/runtime-config.md, "A second comparison on a resampled frame"; no interface revision; new switch smoothed_retry of layout probe): layout probe --calibration-root judges the page as a run of a Runtime as it ships. On the frame of the runtime host's gate_522_unmet, whose page asks a template that scores 0.61 as it is and 0.90 when both sides are smoothed, at 0.75, it refuses calibration_unverified with the run's values (page_ids empty, unmet_target_id, template_below_threshold, 610) and smoothed_retry false in its details; with --smoothed-retry it answers the candidate and smoothed_retry true; without --calibration-root the switch is validation_failed, conflicting. Adapted: c4_the_first_frame_uses_the_runs_placement_and_checks_every_page and c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it count the answer's member smoothed_retry, the latter reads the target a refused refinement names, and c4_a_refused_measurement_answers_its_page_its_candidate_and_the_farthest_mark finds none named where the page was recognised beside another
 [[gate]]
 coverage = "Y"

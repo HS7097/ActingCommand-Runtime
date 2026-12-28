@@ -2040,27 +2040,43 @@ more:
 - None is given either where it lies more than 0.1, the sweep's coarsest step, from the placed
   candidate, outside the factor's bounds, or is the placed candidate's own; nor on a display that
   is the base's or a pure scale of it.
-- It is measured on the same frame as any candidate, within the run's deadline. It is taken only
-  where each mark is found exactly once, the farthest lies within the tolerance and no farther than
-  under the placed candidate, and the page's rules hold under it as below. Otherwise the placed
-  candidate is judged as if there had been none, also one beyond the tolerance. It is tried once.
+- It is measured on the same frame, within the run's deadline. It is taken only where each mark is
+  found, the farthest lies within the tolerance and no farther than under the placed candidate, and
+  the page's rules hold under it as below. Otherwise the placed candidate is judged as if there had
+  been none, also one beyond the tolerance. It is tried once.
+- **A mark is found by its place there** (since 0.12.199; until then as under any candidate, exactly
+  once and at its bar): the best of the places that overlap where the factor puts it, on the axes its
+  base place is known on, scores no more than 0.05 below its bar (its threshold, less the instance's
+  allowance; `CALIBRATION_REFINE_DIP_MILLI`), and how far that place lies off is its position
+  difference. The score of a mark rises and falls from one factor to the next by how the scale
+  frame's pixels happen to fall on it, and its place does not: so where the places have given the
+  factor, a score a little short of a bar the mark reached under the placed candidate says nothing
+  against it. 0.05 is more than that rise and fall comes to; a mark that falls farther short is not
+  found. Another part of the frame that looks like the mark is not counted, nor taken for it,
+  whatever it scores: the placed candidate found the mark once. Where the mark's own place falls
+  farther short and another reaches the lowered bar, the mark lies there, out of place. A mark whose
+  base place is known on no axis has no place to be found by: it must reach its bar, once, as under
+  any candidate.
 
 A candidate as far out of place as the placed one is taken: where the places tie, they decide and
 not the score.
 
 What became of it is one record of the run, a `runtime.lifecycle_observed` of the existing phase
 `device_state_observed`, info by its code and no failure, with `page_id`, the placed candidate's
-`factor_milli` and `misplaced_px`, and `refined_factor_milli` and `refined_misplaced_px`:
+`factor_milli` and `misplaced_px`, and `refined_factor_milli`, `refined_misplaced_px` and since
+0.12.199 `refined_score_milli`, the lowest score of a mark under it in thousandths, rounded down
+(absent where its scale frame holds no template, so that nothing was measured):
 `display_calibration_refined` where it was taken, `display_calibration_refinement_refused` where it
 was not, whose `display_problem` says why (`calibration_unmatched`, with no `refined_misplaced_px`;
 `calibration_misplaced`; `calibration_unverified`, with the target that kept the page from being
 recognised, as in a failure below). A run records the same one once; one alike in all but
-`unmet_target_score_milli`, which a moving picture changes from frame to frame, is the same, and the
-record has the first frame's. Of such a record a page shows the ids and the numbers in its
-`forensic` profile alone, every other one the code, `display_problem` and `unmet_target_problem`;
-the line of it in the daemon's log has them all. The stored row keeps its members, its
-`factor_milli` the factor taken. The algorithm version in the key is as it was: a row stored before
-0.12.198 is used as it is, and an instance measures anew when its generation is raised.
+`unmet_target_score_milli` and `refined_score_milli`, which a moving picture changes from frame to
+frame, is the same, and the record has the first frame's. Of such a record a page shows the ids and
+the numbers in its `forensic` profile alone, every other one the code, `display_problem` and
+`unmet_target_problem`; the line of it in the daemon's log has them all. The stored row keeps its
+members, its `factor_milli` the factor taken. The algorithm version in the key is as it was: a row
+an earlier version stored is used as it is, and an instance measures anew when its generation is
+raised.
 
 Under the candidate's ordinary `factor` rule, the feature package must recognise the
 declared page and no other whole page (overlays may coexist), on this frame and on a
