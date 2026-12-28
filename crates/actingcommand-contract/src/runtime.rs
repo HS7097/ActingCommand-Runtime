@@ -4643,9 +4643,16 @@ pub enum RuntimeOperation {
     /// next leases until an external command disconnects it (Workflow #191 H); a failed open,
     /// or an instance outside the multi-Nemu gate, closes it again. Until Workflow #434
     /// LAB-6S1b only a User+Ui or Cli+Cli request could issue it (the emulator control origin
-    /// gate); since then any client envelope may.
+    /// gate); since then any client envelope may. Since 0.12.200 (`runtime-client` 46;
+    /// `contracts/provider-startup.md`, "The emulator under a number"): `accept_name`, a person's word
+    /// that the emulator under the instance's number is the instance's own under this name, which the
+    /// Runtime takes before the check when the emulator has it now, to the letter, and refuses the check
+    /// otherwise (`emulator_name_not_accepted`). Absent, the request serializes as revision 45's; a
+    /// Runtime of revision 45 or lower cannot decode one that carries it.
     SelfCheckInstance {
         instance_alias: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accept_name: Option<String>,
     },
     /// Workflow #390 DRILL-1 (forced compromise T-08): a person's drill of one physical
     /// instance's stuck-recovery ladder, an option-two operation. The drill is admitted, climbs
@@ -5479,8 +5486,26 @@ impl RuntimeOperation {
                 }
                 Ok(())
             }
-            Self::SelfCheckInstance { instance_alias }
-            | Self::DrillRecoveryLadder { instance_alias, .. } => {
+            // Since 0.12.200: a name as a discovery binding records one; whether the emulator has it
+            // is the host's to read.
+            Self::SelfCheckInstance {
+                instance_alias,
+                accept_name,
+            } => {
+                validate_instance_alias(instance_alias)?;
+                if accept_name.as_deref().is_none_or(|name| {
+                    !name.is_empty()
+                        && name.len() <= crate::MAX_DISCOVERED_INSTANCE_NAME_BYTES
+                        && !name.chars().any(char::is_control)
+                }) {
+                    Ok(())
+                } else {
+                    Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidAcceptedEmulatorName,
+                    ))
+                }
+            }
+            Self::DrillRecoveryLadder { instance_alias, .. } => {
                 validate_instance_alias(instance_alias)
             }
             // Workflow #432 AGT-1b: `to` is opaque here; the host answers a name that is no

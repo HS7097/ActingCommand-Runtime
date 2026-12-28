@@ -2437,12 +2437,15 @@ impl HostShared {
     /// Workflow #369 W-3: a `SelfCheck` claim waits at most
     /// `CONNECTION_PREPARATION_CLAIM_WAIT_MS` for its turn, without the admission guard, and
     /// the preparation runs on its key (`prepare_on_operator_claim`). Not granted in time, the
-    /// request is refused `lease_queue_expired` and no preparation runs.
+    /// request is refused `lease_queue_expired` and no preparation runs. Since 0.12.200
+    /// `accept_name`, the name a person says the instance's emulator has now, is taken on the key
+    /// before the preparation (`accept_emulator_name`); refused, the key ends and no preparation runs.
     pub(super) fn self_check_instance(
         &self,
         original: &RuntimeRequest,
         request: &ValidatedRuntimeRequest<'_>,
         instance_alias: &str,
+        accept_name: Option<&str>,
         connection_id: ConnectionId,
     ) -> Result<OperationSuccess, RequestFailure> {
         let instance_id = self.resolve_instance(instance_alias)?.instance_id();
@@ -2476,6 +2479,16 @@ impl HostShared {
                 },
             )
             .map_err(RequestFailure::poison_without_terminal)?;
+        if let Some(accept_name) = accept_name {
+            let links = self
+                .events
+                .request_links(request, Some(instance_id), None, None);
+            if let Err(refused) =
+                self.accept_emulator_name(instance_id, instance_alias, accept_name, links)
+            {
+                return Err(self.cleanup_composite_failure(token, connection_id, refused));
+            }
+        }
         let selfcheck = self.prepare_on_operator_claim(
             request,
             original.request_id(),

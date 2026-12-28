@@ -18399,6 +18399,26 @@
       "common_causes": "The page request has an invalid part, an out-of-range limit or a cursor incompatible with that part or its required metadata.",
       "handling": "Use the requested part with a limit of 1 to 512. Begin without a cursor or use its own returned continuation."
     },
+    "invalid_accepted_emulator_name": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "The name a self-check request asks to accept for the instance's emulator is no name an emulator can have. Nothing was read or changed.",
+      "common_causes": "The name is empty, longer than 256 bytes or contains a control character.",
+      "handling": "Give the emulator's name exactly as the vendor's tool shows it."
+    },
     "request_acquire_player_hold_completed": {
       "category": "success",
       "ladder_class": "none",

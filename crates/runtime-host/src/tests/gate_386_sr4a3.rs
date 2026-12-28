@@ -355,6 +355,7 @@ fn sr4a3_t17c_a_persons_self_check_runs_inside_a_blackout_and_raises_no_ladder()
                 &ids,
                 RuntimeOperation::SelfCheckInstance {
                     instance_alias: SILENT.to_owned(),
+                    accept_name: None,
                 },
             ),
             ConnectionId::new(1703).expect("connection"),

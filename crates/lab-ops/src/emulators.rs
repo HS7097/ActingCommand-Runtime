@@ -83,12 +83,14 @@ pub fn control_within(
 }
 
 /// `emu selfcheck`: reconnect and self-check the physical instance `alias` now, its result as the
-/// Runtime gives it.
+/// Runtime gives it; since 0.12.200, with `accept_name`, after the Runtime took that name as the
+/// present one of the instance's emulator.
 pub fn self_check(
     client: &RuntimeClient,
     alias: &str,
+    accept_name: Option<&str>,
 ) -> Result<RuntimeResult, RuntimeClientError> {
-    client.self_check_instance(alias)
+    client.self_check_instance(alias, accept_name)
 }
 
 /// A self-check that failed is no success: `instance_self_check_failed`, caused by the check's

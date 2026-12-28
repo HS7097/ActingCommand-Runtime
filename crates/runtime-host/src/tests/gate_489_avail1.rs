@@ -181,6 +181,7 @@ fn person_self_check(host: &RuntimeHost) -> Option<String> {
                 &ids,
                 RuntimeOperation::SelfCheckInstance {
                     instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+                    accept_name: None,
                 },
             ),
             ConnectionId::new(4_890).expect("connection"),

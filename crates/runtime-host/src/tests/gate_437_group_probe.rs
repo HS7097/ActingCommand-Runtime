@@ -219,6 +219,7 @@ impl Group {
                     &ids,
                     RuntimeOperation::SelfCheckInstance {
                         instance_alias: A.to_owned(),
+                        accept_name: None,
                     },
                 ),
                 ConnectionId::new(4_370).expect("connection"),

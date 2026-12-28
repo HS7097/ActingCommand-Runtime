@@ -292,6 +292,7 @@ fn gate_a_self_check_behind_a_holder_expires_without_preparation_or_ladder() {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
     );
 

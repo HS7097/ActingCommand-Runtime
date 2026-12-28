@@ -467,6 +467,7 @@ fn self_checked(host: &RuntimeHost) -> Option<String> {
         host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: A.to_owned(),
+            accept_name: None,
         },
     );
     match receipt.result() {

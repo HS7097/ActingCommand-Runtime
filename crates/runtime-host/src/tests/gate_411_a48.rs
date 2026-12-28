@@ -74,6 +74,7 @@ fn self_check(host: &RuntimeHost, connection: u64) -> (RequestId, SchedulingResu
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
     );
     let receipt = host

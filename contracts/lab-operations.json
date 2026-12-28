@@ -851,7 +851,8 @@
       "name": "emu selfcheck",
       "module": "core",
       "params": [
-        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"}
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "accept_name", "form": "option", "type": "string", "required": false, "note": "a person's word that the emulator under the instance's number is its own under this name, given to the letter as the vendor's tool shows it now; for an instance held for emulator_name_mismatch after its emulator was renamed"}
       ],
       "help": "Reconnects one instance and runs its self-check through the Runtime now; a check that does not pass answers as a failure.",
       "output": "the receipt",
@@ -863,7 +864,7 @@
       "source": ["acui: rescue bar reconnect and check (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
-      "notes": "MCP gains it; LAB-1b moved its code into lab-ops: `emulators::self_check` and the failure of a check that did not pass (actingctl selfcheck); LAB-2 dropped wait: the self-check answers when it ends, and no source bounds it; LAB-2: requests add Status, the read that resolves <inst>"
+      "notes": "MCP gains it; LAB-1b moved its code into lab-ops: `emulators::self_check` and the failure of a check that did not pass (actingctl selfcheck); LAB-2 dropped wait: the self-check answers when it ends, and no source bounds it; LAB-2: requests add Status, the read that resolves <inst>; since 0.12.200 accept_name (runtime-client 46; contracts/provider-startup.md, The emulator under a number): taken before the check when the emulator has that name now, else refused emulator_name_not_accepted with the name it has and nothing checked; no command of the installer and no resume sends it"
     },
     {
       "name": "app launch",

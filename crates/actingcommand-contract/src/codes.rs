@@ -1003,6 +1003,9 @@ crate::outcome_codes! {
         // part, limit or cursor is of the wrong form, or whose cursor is of another part; and, the
         // Runtime's own check, a cursor whose `after` passes the rows the part holds.
         InvalidGoalPageView => "invalid_goal_page_view": error / none,
+        // Since 0.12.200: a `SelfCheckInstance` request whose `accept_name` is no name an emulator
+        // may have: empty, longer than 256 bytes or with a control character.
+        InvalidAcceptedEmulatorName => "invalid_accepted_emulator_name": error / none,
     }
 }
 

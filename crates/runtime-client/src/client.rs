@@ -3108,12 +3108,19 @@ impl RuntimeClient {
     /// Workflow #317 sc3) and returns the `RuntimeResult::InstanceSelfChecked` result verbatim.
     /// The receipt wait is `CONNECTION_PREPARATION_WAIT_MS` (#191 h2) plus the self-check
     /// claim's wait in the instance's queue, `CONNECTION_PREPARATION_CLAIM_WAIT_MS` (Workflow
-    /// #369 W-3), plus the IO margin: 33 000 ms + IO.
-    pub fn self_check_instance(&self, instance_alias: &str) -> RuntimeClientResult<RuntimeResult> {
+    /// #369 W-3), plus the IO margin: 33 000 ms + IO. Since 0.12.200 `accept_name`, when given, is
+    /// a person's word that the emulator under the instance's number is its own under this name
+    /// (`runtime-client` 46): refused `emulator_name_not_accepted`, nothing is checked.
+    pub fn self_check_instance(
+        &self,
+        instance_alias: &str,
+        accept_name: Option<&str>,
+    ) -> RuntimeClientResult<RuntimeResult> {
         let result = self.execute(
             ClientLocation::SelfCheckInstance.location(),
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: instance_alias.to_owned(),
+                accept_name: accept_name.map(str::to_owned),
             },
         )?;
         match &result {

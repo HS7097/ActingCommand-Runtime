@@ -1127,6 +1127,7 @@ fn ag1_h13_a_persons_self_check_of_one_member_brings_both_back() {
         &group.host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: A.to_owned(),
+            accept_name: None,
         },
         4374,
     );

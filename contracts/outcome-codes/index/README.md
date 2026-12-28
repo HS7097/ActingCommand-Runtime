@@ -21,9 +21,9 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4156 |
+| active | 4157 |
 | retired | 174 |
-| all | 4330 |
+| all | 4331 |
 
 ## Active codes by category
 
@@ -32,19 +32,19 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | success | 127 |
 | info | 296 |
 | warning | 278 |
-| error | 3383 |
+| error | 3384 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4140 |
+| `common_causes` and `handling` both written | 4141 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 16 |
 | `settled` | 4059 |
-| `pending` | 97 |
-| all active codes | 4156 |
+| `pending` | 98 |
+| all active codes | 4157 |
 
 ## By owner
 
@@ -57,7 +57,7 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
 | [adb-gate-link](adb-gate-link.md) | 14 | 14 | 14 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 78 | 78 |
-| [contract](contract.md) | 965 | 925 | 925 | 922 |
+| [contract](contract.md) | 966 | 926 | 926 | 922 |
 | [device](device.md) | 40 | 40 | 40 | 40 |
 | [display-adapter](display-adapter.md) | 6 | 6 | 6 | 4 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 224 |
@@ -80,4 +80,4 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4330 | 4156 | 4140 | 4059 |
+| all | 4331 | 4157 | 4141 | 4059 |

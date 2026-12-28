@@ -292,6 +292,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             "self_check_instance",
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: "node-01".to_owned(),
+                accept_name: None,
             },
             Duration::from_millis(33_000) + io,
         ),

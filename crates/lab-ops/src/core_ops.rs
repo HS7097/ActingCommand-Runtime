@@ -1388,8 +1388,8 @@ fn served(
         }
         "emu selfcheck" => {
             let alias = alias_of(client, required_text(params, "instance")?)?;
-            let result =
-                emulators::self_check(client, &alias).map_err(|error| client_failed(&error))?;
+            let result = emulators::self_check(client, &alias, text(params, "accept_name"))
+                .map_err(|error| client_failed(&error))?;
             let outcome = emulators::self_check_failure(&result)
                 .unwrap_or_else(|| Outcome::new(ActingctlCode::InstanceSelfCheckReported));
             let members = serde_json::to_value(&result)
