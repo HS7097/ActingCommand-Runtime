@@ -269,7 +269,7 @@ fn t4_the_lab_reads_a_path_drag_and_does_not_perform_it() {
         &evaluator,
         &[&scene],
         &outcome,
-        &LabOcr::from_installation(None),
+        &LabOcr::unconfigured(),
         &[],
     )
     .unwrap_or_else(|error| panic!("projection: {}", error.message));

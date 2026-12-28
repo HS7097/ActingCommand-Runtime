@@ -99,15 +99,9 @@ fn declares(revision: u64, otherwise: &str) -> bool {
     }
 }
 
-/// The Runtime manifest of the installation `location`: `runtime\BUILD-MANIFEST.json` of the
-/// selected slot's program root when the root has a selection, else of the root.
+/// The Runtime manifest of the installation `location`: the root's `runtime\BUILD-MANIFEST.json`.
 fn runtime_manifest_of(location: &Location) -> PathBuf {
-    location
-        .installation
-        .as_ref()
-        .map_or_else(|| location.root.clone(), |selected| selected.program_root())
-        .join(RUNTIME_DIRECTORY)
-        .join(BUILD_MANIFEST)
+    location.root.join(RUNTIME_DIRECTORY).join(BUILD_MANIFEST)
 }
 
 /// What the Runtime manifest at `manifest` declares of `runtime-client`.

@@ -146,14 +146,12 @@ use crate::install::{
     runner_inspect, update,
 };
 use crate::rescue_reads;
-use crate::runtime_start::{self, Mode};
+use crate::runtime_start;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
-use actingcommand_contract::{
-    INSTALL_SELECTION_PATH, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
-};
+use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
@@ -331,7 +329,6 @@ pub(crate) fn answer_with(
     }
     if let Some(handed) = rescue_reads::installer(name) {
         return Answered::Line(match name {
-            "up" => up(context, handed, params),
             "down" => down(context, handed, params),
             "op status" => op_status(context, handed, params),
             "op resume" => op_resume(context, handed, params),
@@ -824,32 +821,11 @@ fn hold_reason(context: &Context<'_>, word: &str) -> Result<SchedulingPauseReaso
         .map_err(|error| Outcome::new(error.code()))
 }
 
-/// `up`: on a single-location root the installer's start (`install start`, journalled, its
-/// post-start checks; its constant `handed` hands no parameter on); on an A/B root the start of
-/// its selection (`actingctl start`).
-fn up(context: &Context<'_>, handed: &'static Handed, params: &Map<String, Value>) -> Exit {
-    if context.location.installation.is_some() {
-        return runtime_start::run_located(
-            Mode::Start,
-            &context.location.root,
-            None,
-            Some(context.initiator),
-        );
-    }
-    installer(context, handed, params)
-}
-
-/// `restart`: `actingctl restart` for the root, with its configuration on a single-location root.
+/// `restart`: `actingctl restart` for the root, with its configuration.
 fn restart(context: &Context<'_>) -> Exit {
-    let config = context
-        .location
-        .installation
-        .is_none()
-        .then_some(context.location.config.as_path());
-    runtime_start::run_located(
-        Mode::Restart,
+    runtime_start::restart_located(
         &context.location.root,
-        config,
+        &context.location.config,
         Some(context.initiator),
     )
 }
@@ -1263,14 +1239,15 @@ fn alive_and_release(
 /// DECOUPLE B-1 fix round 1 (the coordinator's ruling after the review): what the answer of a
 /// `deploy` or `rollback` says at its top beside its steps, whichever way it ends once its checks
 /// ran: the takeovers' holds that ended before their deadline while it ran, as the checks after its
-/// start in `applied` name them (`takeovers_gone_early`); nothing when they name none.
+/// start in `applied` name them (`takeovers_gone_early`); nothing when they name none. Since 0.12.200:
+/// and the instances that start left without an emulator ([`left_unresolved`]).
 fn gone_early(applied: &Answer) -> Map<String, Value> {
     let gone = applied
         .members
         .get("post_check")
         .map(postcheck::takeovers_gone_early)
         .unwrap_or_default();
-    let mut noted = Map::new();
+    let mut noted = left_unresolved(applied);
     if !gone.is_empty() {
         noted.insert(
             postcheck::TAKEOVERS_GONE_EARLY.to_owned(),
@@ -1278,6 +1255,19 @@ fn gone_early(applied: &Answer) -> Map<String, Value> {
         );
     }
     noted
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"): what
+/// the answer of a composite says at its top beside its steps of the instances the start of its
+/// operation `applied` left without an emulator: their aliases, as the operation's own answer names
+/// them (`emulators_unresolved`); nothing when it names none.
+fn left_unresolved(applied: &Answer) -> Map<String, Value> {
+    applied
+        .members
+        .get(postcheck::EMULATORS_UNRESOLVED)
+        .map(|aliases| (postcheck::EMULATORS_UNRESOLVED.to_owned(), aliases.clone()))
+        .into_iter()
+        .collect()
 }
 
 /// `deploy <tag|commit> [--dir <dir>] [--plan] [--detach]` (§7): stage (from `--dir`, its
@@ -2187,6 +2177,8 @@ fn commit(
         return Ok(stopped(context, steps, swapped));
     }
     steps.push(answer_step(context, "swap", &swapped));
+    // Since 0.12.200: said at the top in every end from here on; the end above has it already.
+    let noted = left_unresolved(&swapped);
     // Workflow #453 S3: with no Runtime, no step `pause_added`: the next start holds the instance.
     if let Some(adding) = commit.adding.filter(|_| live) {
         let paused = pause_own(context, loaded, adding, held_by);
@@ -2196,7 +2188,7 @@ fn commit(
             // `next` says how to pause it and, by `ways_out`, how to lift the global pause. #480
             // PG-2c fix round 2 (item 10): a pause the Runtime answered before the instance was
             // quiet stands: the hold stays all the same, and `next` names no pause by hand.
-            let mut members = Map::new();
+            let mut members = noted;
             for member in ["hold", "next"] {
                 if let Some(value) = swapped.members.get(member) {
                     members.insert(member.to_owned(), value.clone());
@@ -2210,7 +2202,7 @@ fn commit(
         }
     }
     if live {
-        steps = match alive_and_release(context, loaded, command, &swapped, Map::new(), steps) {
+        steps = match alive_and_release(context, loaded, command, &swapped, noted.clone(), steps) {
             Ok(steps) => steps,
             Err(exit) => return Ok(exit),
         };
@@ -2222,7 +2214,7 @@ fn commit(
         done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
-    let mut members = Map::new();
+    let mut members = noted;
     members.insert(
         "backup".to_owned(),
         swapped
@@ -3031,8 +3023,14 @@ fn hot_change(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(true));
     members.insert("changed".to_owned(), record);
-    // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened.
-    for member in ["hold", "next", instance_change::BACKENDS] {
+    // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened. Since
+    // 0.12.200: `device`, the emulator a changed entry was on and the one it is on now.
+    for member in [
+        "hold",
+        "next",
+        instance_change::BACKENDS,
+        instance_change::DEVICE,
+    ] {
         if let Some(value) = applied.members.get(member) {
             members.insert(member.to_owned(), value.clone());
         }
@@ -4697,8 +4695,12 @@ pub(crate) fn agent_words(
 }
 
 /// The rescue module's answer of a row actinglab's parser gave, located from this process: the
-/// root of the running program ([`actingcommand_lab_ops::locate::locate`]).
+/// root of the running program ([`actingcommand_lab_ops::locate::locate`]). Since 0.12.200 a program
+/// of an A/B installation is refused before any row, `new` too (`locate::refuse_ab_process`).
 pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator) -> Answered {
+    if let Err(refused) = locate::refuse_ab_process(InstallLocation::Status) {
+        return Answered::Line(cli_line::failure(&refused, None));
+    }
     // Workflow #453 S4: `new` builds the root it names, so it runs wherever the program does (the
     // release's own program, before any root exists).
     if name == crate::install::new::ROW {
@@ -4727,25 +4729,21 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
 
 /// External runners E3 (`contracts/install-cli.md`, "Changing one external runner"): the
 /// configuration of the root this program runs in, which `--config` may not name; none outside any
-/// root. A root whose selection or configuration cannot be read does not say which file that is: the
+/// root. A root whose configuration cannot be read does not say which file that is: the
 /// failure, which refuses the row, so that a file that may be the root's own is never taken for a
-/// candidate. The one root without a configuration of its own is one that has none yet (neither an
-/// install selection nor the root's file, by the program's place alone): an installer runs its
-/// program there before the first start.
+/// candidate. The one root without a configuration of its own is one that has none yet (by the
+/// program's place alone): an installer runs its program there before the first start.
 fn own_configuration() -> Result<Option<PathBuf>, Outcome> {
     let unlocated = match locate::installed_location() {
         Ok(location) => return Ok(location.map(|location| location.config)),
         Err(unlocated) => unlocated,
     };
-    let root = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .ok()
-        .and_then(|program| locate::root_of_place(&program));
-    let none_yet = root.is_some_and(|root| {
-        [ROOT_CONFIG_FILE, INSTALL_SELECTION_PATH]
-            .iter()
-            .all(|file| matches!(root.join(file).try_exists(), Ok(false)))
-    });
+    let root = match std::env::current_exe().and_then(std::fs::canonicalize) {
+        Ok(program) => locate::root_of_place(&program)?,
+        Err(_) => None,
+    };
+    let none_yet =
+        root.is_some_and(|root| matches!(root.join(ROOT_CONFIG_FILE).try_exists(), Ok(false)));
     if none_yet { Ok(None) } else { Err(unlocated) }
 }
 
@@ -4901,7 +4899,6 @@ pub(crate) fn answer_new(
 pub(crate) fn location_of(root: &Path, config: &Path, state_root: &Path) -> Location {
     Location {
         root: root.to_path_buf(),
-        installation: None,
         config: config.to_path_buf(),
         state_root: state_root.to_path_buf(),
     }

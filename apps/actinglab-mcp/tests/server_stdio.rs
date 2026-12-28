@@ -9,6 +9,10 @@
 //!
 //! - `mcp_tier_refused`: `--tier` refuses the start with `actingctl_usage_invalid` naming
 //!   `--tier`, a developer line that says the server has no tiers, nothing on stdout and exit 1.
+//! - `mcp_of_an_ab_installation_refuses_its_start` (since 0.12.200; `contracts/install-cli.md`, "A
+//!   root of the A/B layout"): placed in a root that holds a selection file, and in a slot, it
+//!   refuses its start and the list alike with the installer's refusal, nothing on stdout and exit
+//!   1.
 //! - `mcp_calls_refused_unsupported_and_an_unknown_tool`: a call of a listed tool answers the
 //!   refusal `mcp_operation_unsupported` with the tool, as the CLI line `{outcome}`, text and
 //!   structuredContent, `isError` true; so does a tool `--list` leaves out; `ac_observe` and a name
@@ -347,6 +351,37 @@ fn mcp_tier_refused() {
                 && stderr.contains("has no tiers"),
             "{arguments:?}: {stderr}"
         );
+    }
+}
+
+#[test]
+fn mcp_of_an_ab_installation_refuses_its_start() {
+    let base = tempfile::tempdir().expect("tempdir");
+    // One root holds a selection file, the other has none and the program lies in its slot.
+    let selected = base.path().join("selected");
+    let install = selected.join("install");
+    std::fs::create_dir_all(&install).expect("the install folder");
+    std::fs::write(install.join("active.json"), b"{no document").expect("the selection file");
+    for folder in [selected, base.path().join("slots").join("B")] {
+        let tools = folder.join("tools");
+        std::fs::create_dir_all(&tools).expect("the Tools member's folder");
+        let program = tools.join(format!("actinglab-mcp{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(PROGRAM, &program).expect("place actinglab-mcp");
+        for arguments in [&["--list-tools"][..], &[]] {
+            let output = Command::new(&program)
+                .args(arguments)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run actinglab-mcp");
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let refused = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                refused.contains("install_command_refused")
+                    && refused.contains("install_refusal=layout_ab_unsupported"),
+                "{refused}"
+            );
+        }
     }
 }
 

@@ -372,7 +372,8 @@ impl HostShared {
     /// The Runtime drives `action` on the emulator of `instance_id`'s device: no stream of the
     /// device is opened until the answer is dropped. A stop first takes the device's stream down,
     /// whichever application of the device asked for it, and waits until it is closed,
-    /// [`CLOSE_WAIT`] at most; with no stream there is nothing to wait for.
+    /// [`CLOSE_WAIT`] at most; with no stream there is nothing to wait for. Since 0.12.200 a change that
+    /// gives the instance another emulator withholds it as a stop does (`instance_edit.rs`).
     pub(super) fn withhold_display(
         &self,
         instance_id: InstanceId,

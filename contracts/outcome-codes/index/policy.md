@@ -62,7 +62,7 @@ means. 135 codes.
 | `instance_asleep_below_trigger_line` | info | none | 0.12.101 | active | settled | written | The instance (instance_id) is asleep, and the scheduler held back a task worth running there because a regenerating pool it spends (pool_id) is still below its… |
 | `instance_asleep_wake_due` | info | none | 0.12.77 | active | settled | written | A task reached the selection point on a sleeping instance. |
 | `instance_override_disabled` | info | none | 0.12.0 | active | settled | written | The task's override for this instance explicitly disabled the task. |
-| `instance_unavailable` | info | none | 0.12.0 | active | settled | written | The instance was marked unavailable for placement or strategic planning. |
+| `instance_unavailable` | info | none | 0.12.0 | active | pending | written | The instance was marked unavailable for placement or strategic planning. |
 | `list_reading_owed` | info | none | 0.12.104 | active | settled | written | A task that supplies a list reading was identified for a refresh because another candidate needs an unread pool derived from the list. |
 | `loop_budget_missing` | error | none | 0.12.0 | active | settled | written | A task or activity profile declared a zero execution bound or inconsistent timing limits. |
 | `malformed_rows` | error | none | 0.12.0 | active | settled | written | Stored resource target data failed the row or lifetime checks. |

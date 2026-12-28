@@ -735,7 +735,7 @@ fn mcp_list_option_and_authoring_gate() {
     ] {
         let base = tempfile::tempdir().expect("tempdir");
         let program = program_at(base.path(), place);
-        let read = || locate::authoring_module_from(&program, None);
+        let read = || locate::authoring_module_from(&program);
         let default = listed(&catalog, &Listing::Default, &read);
         let expected = if matches!(place, Place::True | Place::Unrooted) {
             names(&every)

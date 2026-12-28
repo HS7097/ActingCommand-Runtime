@@ -1102,9 +1102,10 @@ pages under one identity may show the holdings of two evaluations. A moved decla
 ### Changing one instance while the Runtime runs
 
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
-`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?}`, a general instruction not
-on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind,
-instance_alias?, instance_id?, changed_members?, paused_tasks?}`, `kind` one of `unchanged`, `add`,
+`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?}`, a general
+instruction not on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
+kind, instance_alias?, instance_id?, changed_members?, paused_tasks?, device?}` (`with_device` and
+`device`: "A change of an entry", "The emulator"), `kind` one of `unchanged`, `add`,
 `remove`, `change` and (Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one
 change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too). The
 Runtime
@@ -1155,10 +1156,12 @@ rows that differ are named by alias (`aliases`). A completed apply's rows and ha
 use from then on. A
 dry run reads the private binding file as it stands and takes no binding of its own, so it passes
 an Android handset added before the file binds it; check-config and the apply judge the row, and an
-apply may refuse what its dry run passed. Known limitation: `devices bind` and `devices unbind`
-alone (binding the same device again too, which changes its time) still take effect at the next
-start; until then every dry run answers `unsupported_change`, and the next `instance add` takes the
-restart. Workflow #437 AG-1 (since 0.12.135; the coordinator's rulings of 12-05): an instance added
+apply may refuse what its dry run passed. Since 0.12.200 a file that is the one in use beside which one
+handset's row alone differs is that handset bound anew ("A handset bound anew" below), which `devices
+bind` and `devices unbind` ask for as they write it. Known limitation: until 0.12.200 always, and since
+where that was left to the next start (the rows of a phone's group, a fence), such a row takes effect at the
+next start; until then every dry run of another change answers `unsupported_change`, and the next `instance
+add` takes the restart. Workflow #437 AG-1 (since 0.12.135; the coordinator's rulings of 12-05): an instance added
 whose entry names a `device_group` another entry of the file names too is `unsupported_change`
 (`alias` the added instance, `keys` its entry's `instances[<alias>].device_group`, `aliases` the
 group's other members), judged by the entries alone after the
@@ -1182,10 +1185,7 @@ phone beside others, or (Workflow #513
 B1-3a, since 0.12.137) one removed, as "A removal" below says, or (Workflow #513 B1-4, since
 0.12.192) one whose entry changed, as "A change of an entry" below says; anything else (no change,
 a handset added that the file binds to no device) is
-`unsupported_change`. A Runtime started
-from an installation's selection (its configuration a generation's file, the selection pinning its
-hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
-generation; how a change is applied there is set by a later slice, before the Lab sends an apply.
+`unsupported_change`.
 Only the added instance's resource package is admitted again; the recognition bindings' marks are
 read again for the file's row of `config.subsystems`, which the apply records as read, while no
 other instance's binding in memory is replaced (until the next start that row may say otherwise
@@ -1350,6 +1350,36 @@ but one alone on its phone may be fenced when another is to join it ("What it do
   change. The device-link watch is relisted for a handset added, as before; a removal stops or starts no
   watch while a handset is left, and no other link moves; the last one removed ends it.
 
+**A handset bound anew** (Workflow #513 hot slice 6, since 0.12.200; no revision changes, no record kind
+is new). A file that is the one in use, beside which the private binding row of one handset alone
+differs (another phone, the same one bound again, a first one, none any more), is a `change` of that
+handset whose one member is `device_binding`. The apply leaves what a start of the two files would:
+
+- **Refused** `unsupported_change`: a second differing row (`aliases`), a row of the other device system.
+  One member of a phone's group bound elsewhere or to none is what a start refuses (`candidate_invalid`),
+  so the Lab puts such a file back, and `devices unbind` of a member is refused before the file is written;
+  the group moved whole, which `devices bind` of any of it writes, is a second differing row and takes a
+  restart.
+- **Nobody has the phone**, judged by the apply alone, else `instance_not_quiet` and nothing changed: no
+  run or lease of an application of the phone, no hold of one with a deadline (a takeover of either
+  mode, `takeover.running_out`; `hold_reason`, `due_at_unix_ms`), no close of one not confirmed
+  (`instance_resources_fenced` the cause), no request of a person or a client waiting for the handset, and
+  no fence of it but one its own backends' failed open caused, which goes with the phone. A refusal with
+  `instance_resources_fenced` among its causes is one a restart ends, and the Lab leaves its file to the
+  next start. The handset need not be paused; a pause without a deadline stands, and nothing of the
+  handset is opened while it does. One under no pause starts working on the phone it is bound to once it
+  is prepared there: pause it first where it is not certain which phone it is.
+- **What it does.** The session the handset keeps is closed; `runtime.instance_bound` and the
+  configuration facts are recorded; its backend entry is replaced whole. The facts of the phone before
+  (`device.link`, its screen, battery and thermal state, what was in front, the self-check) are dropped, as
+  are the waits, counts and recoveries kept in memory of it, those of its tasks whose runs kept failing
+  among them. What is open on the phone before stays open: only the session is closed. An Android handset
+  leaves the device-link watch and the device-state sampler and, bound, joins both again: a watch that
+  lists it replaces the running one, and the last one bound to none ends it. Its availability is
+  `device_link:unbound`, or `backend_selfcheck:unchecked` until the self-check its link's restore makes
+  passes; an iOS one is prepared as at a start.
+- **A failure after the first record** stops the Runtime; its next start reads the same two files.
+
 **A change of an entry** (Workflow #513 B1-4, since 0.12.192; no revision changes, no record kind
 is new). An apply whose file differs from the configuration in use by members of one instance's
 entry, its alias and id as they were, changes the instance where it is: it stays registered, no
@@ -1378,14 +1408,16 @@ groups:
   realtime at the very moment of such a change may load the settings of before too). Once it is
   normal, handed back or past its deadline they are taken as ever;
 - taken only while the instance is quiet: `application_id`, `recognition_package`,
-  `startup_package` and, since 0.12.197, `touch_backend` and `capture_backend`. Quiet is a removal's
+  `startup_package`, since 0.12.197 `touch_backend` and `capture_backend` and, since 0.12.200,
+  `instance_index`, `instance_name` and `nemu_app_index` ("The emulator" below). Quiet is a removal's
   quiet: paused at `released`, no client's reset owed, no
   contained run, no policy run registered, no lease of it and nothing of it waiting in its device's
   queue but the Runtime's own routine entries its pause holds back (a ladder, a startup package).
   A waiting startup package keeps its place and, once the pause ends, is the one the entry names then;
   it is cancelled when the change leaves it none. A waiting ladder keeps its place unless
-  `application_id` changes: its return-home rung was bound to a package of the failed run's
-  application when it was admitted, so a changed application cancels every recovery of the instance
+  `application_id` or (since 0.12.200) the emulator changes: its return-home rung was bound to a package
+  of the failed run's application when it was admitted, and the failure that raised it was the emulator's
+  of before, so either change cancels every recovery of the instance
   still to come, as a restart keeps none: a queued ladder (`recovery_ladder_suppressed`
   `admission_denied`), one held for a cool-down's end, an unavailable instance's probe or an entry
   block, which ends (each `cooldown` once more), and a resource fence left without its ladder waits for
@@ -1396,7 +1428,7 @@ groups:
   changed. A dry run never judges quiet, nor whether a takeover is realtime;
 - taken by a restart alone, `unsupported_change` naming the instance and each such member by path
   (`keys`), in a dry run and an apply alike, whatever else the file changes with it: every other member
-  (`instance_index`, `device`, `device_group`, `nemu_app_index`, the adb and tool members), the
+  (`instance_id`, `device`, `device_group`, the adb and tool members), the
   instance's `policy.facts.instances` row, `application_id` of a handset or of a
   member of a device group, any member of a handset the private binding file binds no device to, and `start_paused` named `true` while the first-start rule was never
   applied to the instance (a start of the file would pause it). A file that leaves its two backends as
@@ -1465,6 +1497,45 @@ does a device step of another member that goes on past those 2 s. The last quest
 recorded is whether a session of the instance is still open, which the registration would be changed
 under: `instance_not_quiet` caused by `execution_endpoint_rebind_session_open`.
 
+**The emulator** (Workflow #513, since 0.12.200; `runtime-client` revision 46; no record kind and no
+code is new). A changed `instance_index`, `instance_name` or `nemu_app_index` puts the instance on the
+emulator the file names, for one renumbered in the vendor's tool; the emulator may be stopped. The Runtime
+follows the file alone: an emulator that got another number with the file unchanged, one an entry names by
+its name too, is met at the next start only, and two emulators that exchanged their numbers are two
+entries changed (`not_single_instance`). An apply completes an entry bound by discovery as a start does,
+from one discovery of the Runtime's own (a dry run looks for nothing): a number or a name it does not
+find, a name several emulators have and a tool that does not answer are `discovery_failed`
+(`instance_discovery_no_match`, `instance_discovery_ambiguous`, `instance_discovery_unavailable` the
+cause), the emulator of another entry `candidate_invalid` (`device_group_config_invalid`). Beside the
+quiet, a realtime takeover of the instance, or a battle that runs out after one, refuses it
+`instance_not_quiet` with `hold_reason` and that hold's `due_at_unix_ms`. Then it goes a changed backend's
+way: the stream the Runtime keeps of the emulator before for the live views is taken down, the session
+closed, `runtime.instance_bound` recorded with the configuration facts, and the whole registration replaced,
+the backends in effect over it, an instruction's too. A refusal that comes after that stream was taken down
+(the close's own) changes nothing else; the stream opens again. Nothing read of the emulator before is
+kept: its self-check, connection, foreground and task facts, its counts and measurements, every
+recovery its failures raised that is still to come, which would restart the new emulator for the one
+before, and, as at a restart, the waits of the instance's tasks whose runs kept failing there and their being
+set aside ([policy-suspension.md](policy-suspension.md)): such a task waits no longer for the time it had;
+the pause, a waiting startup package and every reading of the account are the
+instance's and stay. Whether the new
+one opens is known at the next preparation, no failure starting a ladder before. An instance the start left
+without an emulator ([provider-startup.md](provider-startup.md), "An entry the discovery does not resolve") is
+given one the same way: `from` names neither number nor name, and the start's withdrawal of its availability
+gives way to that of an instance not checked yet; a changed `application_id` alone records no
+`runtime.instance_bound` of it, which is bound to nothing. **A fence** refuses it as
+it refuses a changed backend: one left by a close that was not confirmed on the emulator before ends only
+by a self-check that passes there or with the process, so once that emulator is gone the way out is a
+restart: stop the Runtime, put the file in place, start it. An apply sent with `with_device` `true`
+(`runtime-client` 46; `false`, its default, is not written) answers `device`: `{from, to, same_name}`,
+each side `{kind, system?, instance_index?, instance_name?, running?}`: `kind` `emulator` or `handset`
+(a handset's `system` `android` or `ios`; no change of this section answers one yet), the number and name
+the discovery gave (absent for an entry that gives its address), and whether it ran when last read
+(absent when nothing read it). `same_name` is whether the two names are one (two devices without a name
+are alike): another name is taken all the same and `false` is a reason to look, since two emulators may
+have one name and a person may rename one. The member goes to the client that asks alone: a request without
+it is answered byte for byte as under revision 45.
+
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
 `not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
@@ -1472,8 +1543,8 @@ Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 the problem names them, `alias`, `keys` (the key
 paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
 a change would reach; for `external_runner_in_use` those whose runs use the runner), `generation`
-(an installed Runtime's) and `hold_reason` (the hold of the realtime takeover in the way, "A change
-of an entry"); a dry run's refusal records nothing. A failure of the Runtime's own while it
+(until 0.12.200, of a Runtime of an A/B installation, which now does not start) and `hold_reason`
+(the hold of the realtime takeover in the way, "A change of an entry"); a dry run's refusal records nothing. A failure of the Runtime's own while it
 judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
 fails the request as any request's own failure does.
 
@@ -2145,7 +2216,7 @@ stood.
 | new: `perf-status [--instance <alias\|instance_id\|ADB port>]` (#385 P-m) | PerformanceStatus (records nothing); a given `--instance` is resolved with one Status read | general read | actingctl; `ac_overview` answers the same object as its block `performance`; the status' `instances` narrowed to the one instance; actingd absent: the client's failure, exit 1; success `runtime_performance_reported` (retired in 0.12.168 with the command, Workflow #434 LAB-7: the Lab's `status` answers the block) |
 | new: `fact-refresh [--instance <alias\|instance_id\|ADB port>]` (#384 D2-S5) | FactRefreshStatus (records nothing); a given `--instance` is resolved with one Status read | general read | actingctl; `ac_overview` answers the same object as its block `fact_refresh`; the status' `instances` narrowed to the one instance; actingd absent: the client's failure, exit 1; success `runtime_fact_refresh_reported` (retired in 0.12.168 with the command, Workflow #434 LAB-7: the Lab's `status` answers the block) |
 | new: `schedule [--instance <alias\|instance_id\|ADB port>]` (#386 SR-6b, MCP-19b; register §1.144) | ScheduleExplanation with `candidates: true` (records nothing); a given `--instance` is resolved with one Status read | general read | actingctl; `ac_schedule` answers the same object; the answer verbatim, narrowed to the one instance's entry; actingd absent: the client's failure, exit 1; success `runtime_schedule_reported` |
-| new: `packs` (#389 MCP-11, before U-3) | not a request: reads the selected configuration generation (`install\active.json` → its configuration file); from U-3 also the loaded-pack table through RuntimeFactSnapshot; Workflow #357 DB-1 (`v012-register.md` §1.65 TB4): with `standard_packs.root` set, also `standard_packs {root, games [{game, tables}]}`, the tables of each sound game root as check-config lists them; ROUT-L RL-1c (#411): in composer mode (no `policy.catalog`) the installation rows are the procedures the scheduler workbench composes from the bound games' `schedule.json` ([standard-pack-schedule.md](standard-pack-schedule.md), "The readers of composer mode"); Workflow #429 R-11 (`v012-register.md` §1.240, since 0.12.36, offline, no revision): each game of `standard_packs` also carries `ui` (its `ui.json` as written, when it keeps its rules) and `display` (that file's `display`), and each composed installation row `task_ids` (the composed tasks that run its package, in id order, until SS-7's schedule view), `irreversible` (derived as the Runtime derives it: an entry of the package's `control.json` `provides` declares `irreversible: true`, [remedies.md](remedies.md) §2.2; absent with `package_binding_unreadable` when the control file cannot be read) and, from its game's valid `ui.json`, `ui` (the file's entry for the package) and `display`; without `ui.json` a row is as before plus `task_ids` and `irreversible`, and a client shows the `package_id`; a refused `ui.json` adds its `standard_pack_root_invalid` warnings and changes no row; a catalog-mode binding carries none of the four; a composed row and the row of a startup package's directory also carry `server`, the server the package was made on ([package-reference.md](package-reference.md), "Self-contained source layout"), compared with nothing here; Workflow #477 PC-1 (`v012-register.md` §1.438, since 0.12.68, offline, no revision): `pack-catalog.json` replaced `ui.json`, which nothing reads any more ([pack-catalog.md](pack-catalog.md)): a game's `ui` is the file's display part as a client reads it, `{groups, packs}` (the groups and the package displays that keep their rules, as written), `display` the file's `display` and `index` `{producing, consuming}` (per pool the packages that produce or consume it, computed, never stored); a composed row's `ui` is its package's display members, `display` its game's and `catalog` `{consumes, produces}` its package's business part; without the file a row is as before plus `task_ids` and `irreversible`; a file wrong in its business part adds one `standard_pack_root_invalid` warning per error and changes no row; a display defect is `standard_pack_catalog_display_invalid` and that package shows by its id; a root that still holds `ui.json` gets `standard_pack_ui_retired`; a catalog-mode binding carries none of these | general read (offline, no `--state-root`) | actingctl; `ac_packs` (new) |
+| new: `packs` (#389 MCP-11, before U-3) | not a request: reads the root's configuration file (until 0.12.200 also the generation `install\active.json` selected); from U-3 also the loaded-pack table through RuntimeFactSnapshot; Workflow #357 DB-1 (`v012-register.md` §1.65 TB4): with `standard_packs.root` set, also `standard_packs {root, games [{game, tables}]}`, the tables of each sound game root as check-config lists them; ROUT-L RL-1c (#411): in composer mode (no `policy.catalog`) the installation rows are the procedures the scheduler workbench composes from the bound games' `schedule.json` ([standard-pack-schedule.md](standard-pack-schedule.md), "The readers of composer mode"); Workflow #429 R-11 (`v012-register.md` §1.240, since 0.12.36, offline, no revision): each game of `standard_packs` also carries `ui` (its `ui.json` as written, when it keeps its rules) and `display` (that file's `display`), and each composed installation row `task_ids` (the composed tasks that run its package, in id order, until SS-7's schedule view), `irreversible` (derived as the Runtime derives it: an entry of the package's `control.json` `provides` declares `irreversible: true`, [remedies.md](remedies.md) §2.2; absent with `package_binding_unreadable` when the control file cannot be read) and, from its game's valid `ui.json`, `ui` (the file's entry for the package) and `display`; without `ui.json` a row is as before plus `task_ids` and `irreversible`, and a client shows the `package_id`; a refused `ui.json` adds its `standard_pack_root_invalid` warnings and changes no row; a catalog-mode binding carries none of the four; a composed row and the row of a startup package's directory also carry `server`, the server the package was made on ([package-reference.md](package-reference.md), "Self-contained source layout"), compared with nothing here; Workflow #477 PC-1 (`v012-register.md` §1.438, since 0.12.68, offline, no revision): `pack-catalog.json` replaced `ui.json`, which nothing reads any more ([pack-catalog.md](pack-catalog.md)): a game's `ui` is the file's display part as a client reads it, `{groups, packs}` (the groups and the package displays that keep their rules, as written), `display` the file's `display` and `index` `{producing, consuming}` (per pool the packages that produce or consume it, computed, never stored); a composed row's `ui` is its package's display members, `display` its game's and `catalog` `{consumes, produces}` its package's business part; without the file a row is as before plus `task_ids` and `irreversible`; a file wrong in its business part adds one `standard_pack_root_invalid` warning per error and changes no row; a display defect is `standard_pack_catalog_display_invalid` and that package shows by its id; a root that still holds `ui.json` gets `standard_pack_ui_retired`; a catalog-mode binding carries none of these | general read (offline, no `--state-root`) | actingctl; `ac_packs` (new) |
 | new: `codes <code>`, `codes [--prefix <text>] [--owner <owner>] [--limit <1-100>] [--cursor <next_cursor>]` (#389 MCP-14, before U-3) | not a request: reads the outcome catalog the build embeds | general read (offline, no `--state-root`) | actingctl; `ac_outcome_code` (new); one code answers its catalog entry as the catalog holds it with its `code`, the list `{codes: [{code, category, ladder_class, status}], next_cursor?}` in name order; success `outcome_codes_reported`; refusals `outcome_code_unknown`, `cursor_invalid`, `outcome_catalog_unreadable` |
 | new: `capability-gap --capability <text> --why <text>` (#410 item 6) | not a request: appends one line to the user's local log `%LOCALAPPDATA%\ActingCommand\actingctl\capability-gaps.jsonl` | general instruction (local only, no `--state-root`, no Runtime, no ledger record) | actingctl; `ac_capability_gap` (new); each text one line, `capability` 1–120 and `why` 1–500 characters; answers `{path, gap: {schema_version, recorded_at_unix_ms, via, capability, why}}`, `via` `cli` or `mcp`; success `actingctl_capability_gap_recorded`; refusals `actingctl_usage_invalid`, `actingctl_capability_gap_write_failed`; nothing reads the log back and nothing sends it anywhere |
 | new: `run evidence (--request-id <id> \| --run-id <id>) [--from-step <n>] [--limit <1-100>] [--detail full\|summary]` (#389 MCP-6, before U-3; `--detail` #411 A42) | QueryEvents (Forensic) by the run's request_id, after the run is found as `ac_get_run` finds it; #411 A42: only the record types the evidence folds, page by page, none kept; the frames and the overlay are material refs read with ReadMaterial (`ac_material`) | general read | actingctl; `ac_run_evidence` (new); `{request_id, run_id?, task_id?, steps: [{step_index, page, targets: [{target, matched, box?}], action?: {kind, point?, rect?}, frames: [{ref}]}], final: {page?, frame_ref?}, next_step?, overlay?: {ref}}`; #411 A42: with `--detail summary` each step is `{step_index, page, kind?, started_unix_ms, duration_ms?, frames_total, frame_sequence?, finished?, failure_code?}` and the page holds up to 100 steps by default; the output shape is the client's only; success `run_evidence_reported`; refusals `run_unknown`, `actingctl_usage_invalid` |
@@ -2182,7 +2253,7 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
 
 | Tool | Class | Mapped to until LAB-7 | Parameters | Block |
 |---|---|---|---|---|
-| `ac_overview` | read | `actingctl overview` | `instance` ↔ `--instance`; `sections` ↔ `--sections` (#389 MCP-8: a list of block names, `global_pause`, `instances`, `run_window`, `lab_tool`, `install`, #385 P-m's `performance`, and #389 MCP-9a's `catalog`, `config_generation`, `watchdog`, default all; `daemon` and `incomplete` are always answered; another name is `arguments_invalid`); each instance row carries `foreground {package, observed_at_unix_ms}` from the instance program fact `application.foreground` when it has one: the package the switch before a run or an external step's check last saw in front (since 0.12.185), read with RuntimeFactSnapshot, no wire change (#389 MCP-5b, D10); each instance row carries `emulator_state`, the status' reading of whether the instance's emulator runs (`on`, `off` or `unknown`, with `observed_at_unix_ms` for `on` and `off`), as `actingctl status` shows it (#390 九处-1), never cut; each instance row carries `backend_selfcheck {<entry>: {status, checked_at_unix_ms}}`, the last self-check of each backend entry (`input`, `capture`, `nemu`) the instance's program facts hold, `status` verbatim from `backend.selfcheck.<entry>.status` (`passed`, `failed`, `unknown`) and the time from `.checked_at_unix_ms`, read with RuntimeFactSnapshot, no wire change; an entry whose facts are absent or invalidated is omitted, `{}` while none was checked, and the member is absent only when the snapshot could not be read (a warning and `incomplete`); never cut (#411 A7, register §1.98 A7-1); each instance row whose instance the latest policy evaluation decided for carries `not_running`, that instance's not-running row as `ac_schedule` answers it, from one ScheduleExplanation read with `candidates: false` (a failed read is a warning and `incomplete`, and no row has the member), never cut (#386 SR-6b, MCP-19b, register §1.144 M19B-3); each instance row whose recovery ladder's hold waits carries `ladder_busy_hold {kind, held_ms, limit_ms}`, the status member verbatim (#411 A35-S5, register §1.170); each instance row that does something now carries `activity {kind, request_id?, package_id?, since_unix_ms}`, the status member verbatim ("What an instance does now"), read with the one Status read, with no further request and nothing read from the ledger, absent while the instance has none, never cut (#429 R-0b2, register §1.243, since 0.12.36); `catalog` is the program fact `config.catalog` (register A5) read back, null while no generation is active, and, while the active composed generation has compile warnings, its member `compile_warnings {count, codes, items}` read from the program fact `config.catalog_warnings`: how many warnings, their codes, and each warning's place `{warning, game?, pointer}` in its game's `schedule.json`, read with the same RuntimeFactSnapshot, no wire change, and, when the fact's 256 rows left some out (fix 1), `items_omitted` and `counts_omitted`, how many place rows and count rows are missing (a warning whose count row is missing is in neither `count` nor `codes`); absent without warnings, so the block is unchanged (#428 CW-1, register §1.290, since 0.12.47); and, while the active composed generation holds fixed values or declared valuations, its member `benefit_provenance {fixed_value {pack, model}, valuation {pack, model}, items}` read from the program fact `config.catalog_provenance` ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): how many judged rules run on a fixed value and how many pools on a declared valuation block, over every game, as the pack wrote them (`pack`) and as the model's export marked them (`model`), and each one `{game, kind, origin, id}` (`kind` `fixed_value` or `valuation`, `id` the rule's or pool's id in its game's `schedule.json`), in the fact's order, read with the same RuntimeFactSnapshot, no wire change, and, when the fact's 256 rows left some out, `items_omitted` and `counts_omitted`, how many id rows and count rows are missing (a value whose count row is missing is in no count); absent without the fact (a state root an earlier build wrote) or with nothing in it, so the block is unchanged (#428 SCHED-C1b, register §1.299, since 0.12.53); `config_generation {running?, selected?}` is the generation of `config.selection` beside the one `install\active.json` selects now, with the warning `config_generation_mismatch` (`path`, the selected configuration) when they differ, or when the selected configuration file's sha256 is not the `config_sha256` of `config.selection` (an edit actingd has not loaded; so also on an install without generations, #422 OV-24K), and one `package_binding_unreadable` per binding of the selected configuration whose path is missing or unreadable (MCP-11's read); `watchdog {decision, attention, starts_24h?, last_tick?}` is `actingctl watchdog status` read locally, null without an install root (#389 MCP-9a); the server's location stands for `--root`; output as the CLI's; only MCP cuts an answer past the output budget, in the order below (presentation) | general |
+| `ac_overview` | read | `actingctl overview` | `instance` ↔ `--instance`; `sections` ↔ `--sections` (#389 MCP-8: a list of block names, `global_pause`, `instances`, `run_window`, `lab_tool`, `install`, #385 P-m's `performance`, and #389 MCP-9a's `catalog`, `config_generation`, `watchdog`, default all; `daemon` and `incomplete` are always answered; another name is `arguments_invalid`); each instance row carries `foreground {package, observed_at_unix_ms}` from the instance program fact `application.foreground` when it has one: the package the switch before a run or an external step's check last saw in front (since 0.12.185), read with RuntimeFactSnapshot, no wire change (#389 MCP-5b, D10); each instance row carries `emulator_state`, the status' reading of whether the instance's emulator runs (`on`, `off` or `unknown`, with `observed_at_unix_ms` for `on` and `off`), as `actingctl status` shows it (#390 九处-1), never cut; each instance row carries `backend_selfcheck {<entry>: {status, checked_at_unix_ms}}`, the last self-check of each backend entry (`input`, `capture`, `nemu`) the instance's program facts hold, `status` verbatim from `backend.selfcheck.<entry>.status` (`passed`, `failed`, `unknown`) and the time from `.checked_at_unix_ms`, read with RuntimeFactSnapshot, no wire change; an entry whose facts are absent or invalidated is omitted, `{}` while none was checked, and the member is absent only when the snapshot could not be read (a warning and `incomplete`); never cut (#411 A7, register §1.98 A7-1); each instance row whose instance the latest policy evaluation decided for carries `not_running`, that instance's not-running row as `ac_schedule` answers it, from one ScheduleExplanation read with `candidates: false` (a failed read is a warning and `incomplete`, and no row has the member), never cut (#386 SR-6b, MCP-19b, register §1.144 M19B-3); each instance row whose recovery ladder's hold waits carries `ladder_busy_hold {kind, held_ms, limit_ms}`, the status member verbatim (#411 A35-S5, register §1.170); each instance row that does something now carries `activity {kind, request_id?, package_id?, since_unix_ms}`, the status member verbatim ("What an instance does now"), read with the one Status read, with no further request and nothing read from the ledger, absent while the instance has none, never cut (#429 R-0b2, register §1.243, since 0.12.36); `catalog` is the program fact `config.catalog` (register A5) read back, null while no generation is active, and, while the active composed generation has compile warnings, its member `compile_warnings {count, codes, items}` read from the program fact `config.catalog_warnings`: how many warnings, their codes, and each warning's place `{warning, game?, pointer}` in its game's `schedule.json`, read with the same RuntimeFactSnapshot, no wire change, and, when the fact's 256 rows left some out (fix 1), `items_omitted` and `counts_omitted`, how many place rows and count rows are missing (a warning whose count row is missing is in neither `count` nor `codes`); absent without warnings, so the block is unchanged (#428 CW-1, register §1.290, since 0.12.47); and, while the active composed generation holds fixed values or declared valuations, its member `benefit_provenance {fixed_value {pack, model}, valuation {pack, model}, items}` read from the program fact `config.catalog_provenance` ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): how many judged rules run on a fixed value and how many pools on a declared valuation block, over every game, as the pack wrote them (`pack`) and as the model's export marked them (`model`), and each one `{game, kind, origin, id}` (`kind` `fixed_value` or `valuation`, `id` the rule's or pool's id in its game's `schedule.json`), in the fact's order, read with the same RuntimeFactSnapshot, no wire change, and, when the fact's 256 rows left some out, `items_omitted` and `counts_omitted`, how many id rows and count rows are missing (a value whose count row is missing is in no count); absent without the fact (a state root an earlier build wrote) or with nothing in it, so the block is unchanged (#428 SCHED-C1b, register §1.299, since 0.12.53); `config_generation {running?, selected?}` is fixed since 0.12.200, empty as on every single-location root (`running` only from a `config.selection` that names a generation, which a Runtime of the retired A/B layout recorded; nothing selects one, so no `selected`), with the warning `config_generation_mismatch` (`path`, the root's configuration) when that file's sha256 is not the `config_sha256` of `config.selection` (an edit actingd has not loaded, #422 OV-24K), and one `package_binding_unreadable` per binding of the root's configuration whose path is missing or unreadable (MCP-11's read); `watchdog {decision, attention, starts_24h?, last_tick?}` is `actingctl watchdog status` read locally, null without an install root (#389 MCP-9a); the server's location stands for `--root`; output as the CLI's; only MCP cuts an answer past the output budget, in the order below (presentation) | general |
 | `ac_events` | read | `actingctl events` | `instance`, `view`, `since_unix_ms`, `until_unix_ms`, `after_sequence`, `through_sequence`, `event_type`, `event_types`, `exclude_event_types`, `fact_key`, `min_severity`, `max_severity`, `origin_module`, `task_id`, `run_id`, `request_id`, `correlation_id`, `task_prefix`, `detail`, `limit`, `cursor`, `wait_s` ↔ same flags (#389 MCP-1; `event_types` and `fact_key` #389 MCP-2, a list comma-separated on the CLI; `task_prefix` Workflow #512, the query's `policy_task_prefix`: the records of the scheduled runs whose policy task id starts with it, given with `instance`, else the query rule's `invalid_event_query_policy_task_prefix_filter` before any read). `detail` is `brief` (the default), `summary` (each row adds the outcome its record carries, none on a state change; the MCP-1 follow-up) or `payload`. Workflow #434 CLI-EV ([v012-register.md](v012-register.md) §1.306): without a position or a window (`after_sequence`, `cursor`, `through_sequence`, `since_unix_ms`, `until_unix_ms`, `run_id`, `request_id`, `correlation_id`) the page is the newest `limit` records the other filters match, oldest first, searched in windows of 256, 4 096 and 65 536 sequences that end at the ledger's head, with `first_sequence` (the records before it: `through_sequence` `first_sequence - 1`) and, when fewer than `limit` were found and older records were not searched, `searched_from_sequence`, the lowest sequence searched; with a position or a window the page starts there, oldest first, as before. Paging: MCP with `next_cursor`; the CLI with `--after-sequence <last_sequence>`, because a cursor is bound to the process and connection that issued it, so the `next_cursor` one CLI call prints always answers `cursor_invalid` in the next (by design). #411 B27: an `event_type`, or an element of `event_types` or `exclude_event_types`, that names no event type is `arguments_invalid` (`not_recognised`) with `argument_value`, the value given | general |
 | `ac_get_run` | read | `actingctl run get` | `handle` or `run_id` ↔ `--handle` or `--run-id`; `wait_s` is presentation | general |
 | `ac_material` | read | `actingctl material` | `ref`, `mode`, `offset`, `max_bytes` ↔ same flags | general |
@@ -2287,9 +2358,8 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
   reset).
 - **How MCP knows the options**: from the configuration facts (`config.*` in
   RuntimeFactSnapshot, which the Runtime answers while draining too) at start and at
-  every `tools/list`; when the Runtime does not answer, from the selected configuration
-  generation (`install\active.json` → its configuration file, as the watchdog reads
-  it), with a `tools/list` warning naming the source. From U-3 to U-6 a configuration
+  every `tools/list`; when the Runtime does not answer, from the root's configuration
+  file, as the watchdog reads it, with a `tools/list` warning naming the source. From U-3 to U-6 a configuration
   that names either key is taken as written; one that names neither lists every option
   tool when `tools\actinglab.exe` exists and none otherwise. From U-6, naming neither
   means neither is installed.

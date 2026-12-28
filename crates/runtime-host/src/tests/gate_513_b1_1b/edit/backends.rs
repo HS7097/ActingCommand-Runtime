@@ -60,7 +60,7 @@ fn start_backends(root: &TempDir, ids: [InstanceId; 3], states: &[Arc<FakeState>
 }
 
 /// Whether the policy may dispatch `alias`, as its availability in effect says.
-fn available(summary: &InstanceStateSummary, alias: &str) -> Option<bool> {
+pub(super) fn available(summary: &InstanceStateSummary, alias: &str) -> Option<bool> {
     let key = (alias.to_owned(), POLICY_INSTANCE_AVAILABLE_KEY.to_owned());
     match &summary.seeded_facts.get(&key)?.0 {
         FactContent::Inline {
@@ -277,7 +277,7 @@ fn hot4_b4_a_backend_that_does_not_open_is_said_at_the_resume_and_the_file_chang
 }
 
 /// A's touch backend set to `touch` by an instruction, as `config set` sends it.
-fn instruct_touch(host: &RuntimeHost, ids: [InstanceId; 3], touch: &str) {
+pub(super) fn instruct_touch(host: &RuntimeHost, ids: [InstanceId; 3], touch: &str) {
     let (receipt, outcome, _) = ask(
         host,
         RuntimeOperation::ConfigureSettings {
@@ -427,9 +427,9 @@ fn hot4_b7_backends_beside_a_member_only_a_restart_takes_take_the_restart() {
             &root,
             ids,
             &changed(),
-            &[CAPTURE_BACKEND, "nemu_app_index", TOUCH_BACKEND],
+            &[CAPTURE_BACKEND, "device_group", TOUCH_BACKEND],
         ),
-        &[member("nemu_app_index")],
+        &[member("device_group")],
     );
     assert_takes_the_restart(
         &bench,
@@ -442,7 +442,7 @@ fn hot4_b7_backends_beside_a_member_only_a_restart_takes_take_the_restart() {
 }
 
 /// [`backend_rows`] with A's stuck recovery on.
-fn recovering_rows(backends: [&str; 2]) -> Rows {
+pub(super) fn recovering_rows(backends: [&str; 2]) -> Rows {
     backend_rows(backends)
         .into_iter()
         .map(|(member, value)| match member {

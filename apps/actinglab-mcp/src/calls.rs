@@ -194,7 +194,8 @@ impl Service {
 
     /// A core row, served by `lab_ops::core_ops` in this process. A row that needs no Runtime,
     /// and one whose state root this server could not locate, is served as the command line
-    /// serves it (the serving code refuses an unlocated state root before anything is sent). A
+    /// serves it (the serving code refuses an unlocated state root before anything is sent), and
+    /// (since 0.12.200) so is one that writes and works without it. A
     /// row that writes to the Runtime goes on a write connection of its own ([`Self::write`]);
     /// any other on the kept connection. A Runtime that does not answer the kept connection is
     /// left to the serving code, which connects as the command line does and answers its line
@@ -203,9 +204,10 @@ impl Service {
         self.within_budget(era, |answer_budget| {
             let place = runtime::place();
             let state_root = match (&place.state_root, operation.runtime) {
-                (Ok(state_root), RuntimeNeed::Required | RuntimeNeed::Optional) => {
-                    state_root.clone()
-                }
+                (Ok(state_root), RuntimeNeed::Required) => state_root.clone(),
+                (Ok(state_root), RuntimeNeed::Optional) if !operation.writes => state_root.clone(),
+                // Since 0.12.200 a row that writes and works without the Runtime (`devices bind`,
+                // `devices unbind`) too: its serving code connects once it has written, if one runs.
                 _ => {
                     return self.served(
                         operation,

@@ -156,7 +156,7 @@ means. 301 codes.
 | `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
 | `ledger_wal_checkpoint_failed` | error | none | 0.12.193 | active | pending | written | The background copy of the database's write-ahead log into the database file failed (segment_edge started, its cause linked), or goes through again (ended,… |
 | `ledger_wal_over_limit` | error | none | 0.12.193 | active | pending | written | The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms… |
-| `ledger_whole_file_check_stopped` | info | none | 0.12.193 | active | pending | written | The background scrub's check of the whole database file gave its read snapshot back after elapsed_ms, because the write-ahead log was longer than… |
+| `ledger_whole_file_check_stopped` | info | none | 0.12.193 | active | pending | written | The background scrub's check of the whole database file put one table off because of the write-ahead log. |
 | `ledger_write_failed` | fatal | none | 0.12.0 | active | pending | written | The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | settled | written | The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write. |
 | `ledger_writer_stuck` | error | none | 0.12.193 | active | pending | written | The Runtime's ledger writer was stuck in something other than a write and takes no further record. |

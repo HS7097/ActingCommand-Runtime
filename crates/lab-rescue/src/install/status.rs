@@ -207,6 +207,7 @@ pub(crate) fn leftovers(words: &[&str], host: &dyn Host) -> Result<Answer, Outco
     const LEFTOVERS: InstallLocation = InstallLocation::Leftovers;
     let flags = Flags::parse_by(words, &LEFTOVERS_FLAGS)?;
     let paths = super::resolve_root(&flags)?;
+    super::refuse_ab(LEFTOVERS, &paths)?;
     let images = host.processes_under(&paths.root).map_err(|cause| {
         super::refusal(LEFTOVERS, InstallRefusal::ProcessesUnreadable).caused_by(cause)
     })?;
@@ -236,14 +237,14 @@ pub(crate) fn leftovers(words: &[&str], host: &dyn Host) -> Result<Answer, Outco
     Answer::new(super::done(LEFTOVERS).count(rows.len())).with("leftovers", rows)
 }
 
-/// `install status --root <root> [--operation <id>] [--check-rollback]`.
+/// `install status --root <root> [--operation <id>] [--check-rollback]`. Since 0.12.200 a root of the
+/// A/B layout, whose `layout` was `ab` here, is refused as every other command refuses it.
 pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
     const STATUS: InstallLocation = InstallLocation::Status;
     let flags = Flags::parse_by(words, &STATUS_FLAGS)?;
     let paths = super::resolve_root(&flags)?;
-    let layout = if paths.selection().exists() {
-        "ab"
-    } else if paths.is_single_location() {
+    super::refuse_ab(STATUS, &paths)?;
+    let layout = if paths.is_single_location() {
         "single"
     } else {
         "unknown"

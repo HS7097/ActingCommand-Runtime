@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The default location (Workflow #434; `contracts/lab-two-entries.md` §9.3 and §7): an
-//! installed Lab program finds its root from its own place and its state root from the selected
+//! installed Lab program finds its root from its own place and its state root from the root's
 //! configuration, so no operation takes `--root` or `--state-root` (`new` names its new root).
 //!
 //! The program's place, as [`locate_from`] reads it:
-//! - started through the selection of an A/B root (a slot's `<root>\<A|B>\runtime\<program>`,
-//!   or a fixed entry that hands it the selection): the root of that selection, and the
-//!   selection `install\active.json` holds now, as `packs` and mcp-serve read it;
 //! - a kept build `<root>\install\builds\<commit>\runtime\<program>`, where the rescue module
 //!   runs from (§7): `<root>`;
 //! - `<root>\runtime\<program>` beside `<root>\runtime\BUILD-MANIFEST.json`, the programs of a
@@ -18,26 +15,31 @@
 //! `<root>\tools\<program>`), since `actinglab.exe` ships in the Tools member until LAB-7 moves it
 //! into the Runtime member (`tools-layout` 5).
 //!
-//! The configuration is the selection's, or `<root>\actingd.config.json` of a root without one;
-//! the state root is its absolute `state_root`. Every failure is a registered outcome: a place
-//! that is no installed root's `install_root_unresolved` with the program as `path`, a selection
-//! that cannot be read the contract's install code, a state root that cannot be told
-//! `install_state_root_unresolved` with the configuration as `config_path` and what kept it
-//! unknown.
+//! Since 0.12.200 (`contracts/install-cli.md`, "A root of the A/B layout"): a program of an A/B
+//! installation, one in a slot (`<root>\<A|B>\runtime\<program>`, or `tools\` or `ui\`) or one whose
+//! root holds `install\active.json`, whatever that file holds, is refused at every one of these places
+//! as the installer refuses such a root ([`refuse_ab_program`]). It is never read as a program outside
+//! any root, which every module would take as installed.
+//!
+//! The configuration is `<root>\actingd.config.json`; the state root is its absolute `state_root`.
+//! Every failure is a registered outcome: a place that is no installed root's
+//! `install_root_unresolved` with the program as `path`, an A/B installation
+//! `install_command_refused`, a state root that cannot be told `install_state_root_unresolved` with
+//! the configuration as `config_path` and what kept it unknown.
 //!
 //! Workflow #434 LAB-5F (§8.3; the coordinator's ruling of 2026-11-10 on #434, point 15): the
 //! same places say whether the authoring module is installed ([`authoring_module_from`]), which
 //! since LAB-5F fix 2 (the coordinator's ruling of 2026-11-11) decides only whether its operations
 //! are listed by default: a build with the authoring code serves them wherever it runs. Outside
 //! any installed root there is no configuration to read and the module counts as installed;
-//! inside one the selected configuration's `lab_module_authoring` decides, and a configuration
+//! inside one the root's configuration's `lab_module_authoring` decides, and a configuration
 //! that cannot be read, or whose key is not a boolean, is a failure, never read as installed.
 
-use crate::codes::ActingctlCode;
+use crate::codes::{ActingctlCode, InstallLocation, InstallRefusal};
 use crate::packs::ROOT_CONFIG_FILE;
-use actingcommand_contract::codes::{InstallationCode, SharedCode};
+use actingcommand_contract::RuntimeContractError;
+use actingcommand_contract::codes::{InstallationCode, RuntimeContractCode, SharedCode};
 use actingcommand_contract::outcome::{IoOp, Outcome};
-use actingcommand_contract::{INSTALL_SELECTION_PATH, InstalledProcess};
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs;
@@ -47,7 +49,7 @@ use std::path::{Path, PathBuf};
 /// is (fix 2) that its operations are listed by default (§8.3).
 pub const AUTHORING_KEY: &str = actingcommand_runtime_config::lab_module::AUTHORING;
 
-/// The members' folder of a root, a slot or a kept build that holds the Runtime's programs.
+/// The members' folder of a root or a kept build that holds the Runtime's programs.
 const RUNTIME_DIRECTORY: &str = "runtime";
 /// Workflow #434 LAB-3: the Tools member's folder, where `actinglab.exe` ships until LAB-7.
 const TOOLS_DIRECTORY: &str = "tools";
@@ -64,43 +66,84 @@ const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub struct Location {
     /// The install root.
     pub root: PathBuf,
-    /// The root's selection as it is now; `None` for a single-location root.
-    pub installation: Option<InstalledProcess>,
-    /// The selected configuration file.
+    /// The root's configuration file.
     pub config: PathBuf,
     /// The absolute `state_root` of that configuration.
     pub state_root: PathBuf,
 }
 
-/// The location of this process's program: its install selection when it was started through
-/// one, else its own place ([`locate_from`]).
-pub fn locate() -> Result<Location, Outcome> {
-    let (program, process) = this_program()?;
-    locate_from(&program, process)
+/// `install_command_refused` (`layout_ab_unsupported`) of `operation` when `found` holds the mark of an
+/// A/B installation (its selection file, or the slot a program lies in), the mark as `path`; a mark
+/// whose presence cannot be told is the contract's code.
+fn refuse_marked<P: AsRef<Path>>(
+    operation: InstallLocation,
+    found: Result<Option<P>, RuntimeContractError>,
+) -> Result<(), Outcome> {
+    match found {
+        Ok(None) => Ok(()),
+        Ok(Some(mark)) => Err(Outcome::new(ActingctlCode::InstallCommandRefused)
+            .operation(operation)
+            .install_refusal(InstallRefusal::LayoutAbUnsupported)
+            .path(mark)),
+        Err(error) => Err(Outcome::new(error.code())),
+    }
 }
 
-/// This process's program, its path canonical, and the install selection it was started
-/// through.
-fn this_program() -> Result<(PathBuf, Option<&'static InstalledProcess>), Outcome> {
-    let process = actingcommand_contract::process_installation()
-        .map_err(|error| Outcome::new(error.code()))?;
-    let program = std::env::current_exe()
+/// Since 0.12.200: refuses the root `root` as `operation` when it is an A/B installation, that is when
+/// it holds `install\active.json`, whatever the file holds: `install_command_refused`
+/// (`layout_ab_unsupported`, the file as `path`), as the installer refuses it. A file whose presence
+/// cannot be told is `install_selection_unavailable`.
+pub fn refuse_ab_root(operation: InstallLocation, root: &Path) -> Result<(), Outcome> {
+    refuse_marked(
+        operation,
+        actingcommand_contract::install_selection_file(root),
+    )
+}
+
+/// [`refuse_ab_root`] of the root `root` a caller names (`--root`) for a read of its configuration;
+/// one that does not resolve is `install_root_unavailable`.
+pub(crate) fn refuse_given_root(root: &Path) -> Result<(), Outcome> {
+    fs::canonicalize(root)
+        .map_err(|_| Outcome::new(RuntimeContractCode::InstallRootUnavailable))?;
+    refuse_ab_root(InstallLocation::Status, root)
+}
+
+/// Since 0.12.200: refuses the program at `program` as `operation` when its place is an A/B
+/// installation's: in a slot (the slot's folder as `path`), or in a root that holds the selection file
+/// (that file), a kept build's root too.
+pub fn refuse_ab_program(operation: InstallLocation, program: &Path) -> Result<(), Outcome> {
+    refuse_marked(
+        operation,
+        actingcommand_contract::ab_installation_of(program),
+    )
+}
+
+/// Since 0.12.200: [`refuse_ab_program`] of this process's program, looked at once: what every Lab
+/// program and the watchdog ask before anything else they do.
+pub fn refuse_ab_process(operation: InstallLocation) -> Result<(), Outcome> {
+    refuse_marked(operation, actingcommand_contract::process_ab_installation())
+}
+
+/// The location of this process's program by its own place ([`locate_from`]).
+pub fn locate() -> Result<Location, Outcome> {
+    locate_from(&this_program()?)
+}
+
+/// This process's program, its path canonical; one of an A/B installation is refused.
+fn this_program() -> Result<PathBuf, Outcome> {
+    refuse_ab_process(InstallLocation::Status)?;
+    std::env::current_exe()
         .and_then(fs::canonicalize)
         .map_err(|error| {
             Outcome::new(InstallationCode::InstallExecutableUnavailable)
                 .caused_by(Outcome::from_io_error(&error, IoOp::Canonicalize))
-        })?;
-    Ok((program, process))
+        })
 }
 
-/// The location of a program at `program` (its path as the operating system gives it),
-/// started through the install selection `process` when that is given; see the module's
-/// description for the places it reads.
-pub fn locate_from(
-    program: &Path,
-    process: Option<&InstalledProcess>,
-) -> Result<Location, Outcome> {
-    installed_location_from(program, process)?
+/// The location of a program at `program` (its path as the operating system gives it); see the
+/// module's description for the places it reads.
+pub fn locate_from(program: &Path) -> Result<Location, Outcome> {
+    installed_location_from(program)?
         .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved).path(program))
 }
 
@@ -108,25 +151,19 @@ pub fn locate_from(
 /// it runs from no installed root (where [`locate`] answers `install_root_unresolved`), so that a
 /// program inside one whose state root cannot be located is told from a program outside any.
 pub fn installed_location() -> Result<Option<Location>, Outcome> {
-    let (program, process) = this_program()?;
-    installed_location_from(&program, process)
+    installed_location_from(&this_program()?)
 }
 
-/// Workflow #463 S1-8: the location of a program at `program`, started through the install
-/// selection `process` when that is given, as [`locate_from`] finds it; `None` outside any
-/// installed root.
-pub fn installed_location_from(
-    program: &Path,
-    process: Option<&InstalledProcess>,
-) -> Result<Option<Location>, Outcome> {
-    let Some((root, installation)) = installed_place(program, process)? else {
+/// Workflow #463 S1-8: the location of a program at `program`, as [`locate_from`] finds it; `None`
+/// outside any installed root.
+pub fn installed_location_from(program: &Path) -> Result<Option<Location>, Outcome> {
+    let Some(root) = root_of_place(program)? else {
         return Ok(None);
     };
-    let config = selected_config(&root, installation.as_ref());
+    let config = root.join(ROOT_CONFIG_FILE);
     let state_root = configured_state_root(&config)?;
     Ok(Some(Location {
         root,
-        installation,
         config,
         state_root,
     }))
@@ -135,56 +172,16 @@ pub fn installed_location_from(
 /// FACT-PREFIX fix round 1 (the independent review's B6): the install root of this process's
 /// program by its place alone ([`program_root_of`]).
 pub fn program_root() -> Result<PathBuf, Outcome> {
-    let (program, process) = this_program()?;
-    program_root_of(&program, process)
+    program_root_of(&this_program()?)
 }
 
-/// FACT-PREFIX fix round 1 (B6): the install root of a program at `program`, started through the
-/// install selection `process` when that is given, by its place alone: the root [`locate_from`]
-/// finds, reading neither the root's selection nor its configuration, so that a configuration that
+/// FACT-PREFIX fix round 1 (B6): the install root of a program at `program` by its place alone:
+/// the root [`locate_from`] finds, without reading its configuration, so that a configuration that
 /// cannot be read hides no root. Outside any installed root `install_root_unresolved` with the
 /// program as `path`, as [`locate_from`] answers it.
-pub fn program_root_of(
-    program: &Path,
-    process: Option<&InstalledProcess>,
-) -> Result<PathBuf, Outcome> {
-    match process {
-        Some(selected) => Ok(selected.root().to_path_buf()),
-        None => installed_root(program)
-            .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved).path(program)),
-    }
-}
-
-/// The installed root a program at `program` acts in, with the root's selection as it is now
-/// (`None` for a single-location root): the root of `process` when it was started through one,
-/// else the root of its own place ([`installed_root`]); `None` outside any installed root.
-fn installed_place(
-    program: &Path,
-    process: Option<&InstalledProcess>,
-) -> Result<Option<(PathBuf, Option<InstalledProcess>)>, Outcome> {
-    match process {
-        Some(selected) => {
-            let current = crate::packs::current_selection(selected.root())
-                .map_err(|error| error.outcome())?;
-            Ok(Some((selected.root().to_path_buf(), Some(current))))
-        }
-        None => {
-            let Some(root) = installed_root(program) else {
-                return Ok(None);
-            };
-            let installation =
-                InstalledProcess::read_active(&root).map_err(|error| Outcome::new(error.code()))?;
-            Ok(Some((root, installation)))
-        }
-    }
-}
-
-/// The selected configuration of `root`: its selection's, or `<root>\actingd.config.json` of a
-/// root without one.
-fn selected_config(root: &Path, installation: Option<&InstalledProcess>) -> PathBuf {
-    installation
-        .map(InstalledProcess::config_path)
-        .unwrap_or_else(|| root.join(ROOT_CONFIG_FILE))
+pub fn program_root_of(program: &Path) -> Result<PathBuf, Outcome> {
+    root_of_place(program)?
+        .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved).path(program))
 }
 
 /// Workflow #434 LAB-5F: what the place a Lab program runs from says of the authoring module
@@ -196,7 +193,7 @@ pub enum AuthoringModule {
     /// module counts as installed (an unpacked Tools package, as the resource repositories' CI
     /// and scripts and the deployment tools run it).
     Unrooted,
-    /// The program runs inside an installed root whose selected configuration `config` says
+    /// The program runs inside an installed root whose configuration `config` says
     /// `installed` as [`AUTHORING_KEY`] (absent or `null`: `false`, as actingd reads it).
     Configured { config: PathBuf, installed: bool },
 }
@@ -214,33 +211,22 @@ impl AuthoringModule {
 /// Workflow #434 LAB-5F: what the place of this process's program says of the authoring module
 /// ([`authoring_module_from`]).
 pub fn authoring_module() -> Result<AuthoringModule, Outcome> {
-    let (program, process) = this_program()?;
-    authoring_module_from(&program, process)
+    authoring_module_from(&this_program()?)
 }
 
-/// Workflow #434 LAB-5F: what the place of a program at `program`, started through the install
-/// selection `process` when that is given, says of the authoring module: outside any installed
-/// root (the places [`locate_from`] reads) [`AuthoringModule::Unrooted`], else the
-/// [`AUTHORING_KEY`] of the selected configuration, read as it is now. A selection that cannot be
-/// read is the contract's install code; a configuration that cannot be read (or whose bytes are
-/// not those its selection names) is `config_read_failed`, one that is no JSON object or whose
-/// key is not a boolean `config_decode_failed`, each with the configuration as `path` and the
-/// failure as its cause. A failure is never read as installed, nor as an absent key.
-pub fn authoring_module_from(
-    program: &Path,
-    process: Option<&InstalledProcess>,
-) -> Result<AuthoringModule, Outcome> {
-    let Some((root, installation)) = installed_place(program, process)? else {
+/// Workflow #434 LAB-5F: what the place of a program at `program` says of the authoring module:
+/// outside any installed root (the places [`locate_from`] reads) [`AuthoringModule::Unrooted`], else
+/// the [`AUTHORING_KEY`] of the root's configuration, read as it is now. A program of an A/B
+/// installation is refused ([`refuse_ab_program`]); a configuration that cannot be read is
+/// `config_read_failed`, one that is no JSON object or whose key is not a boolean
+/// `config_decode_failed`, each with the configuration as `path` and the failure as its cause. A
+/// failure is never read as installed, nor as an absent key.
+pub fn authoring_module_from(program: &Path) -> Result<AuthoringModule, Outcome> {
+    let Some(root) = root_of_place(program)? else {
         return Ok(AuthoringModule::Unrooted);
     };
-    let config = selected_config(&root, installation.as_ref());
-    let bytes = match &installation {
-        Some(selected) => selected
-            .config_bytes()
-            .map_err(|error| Outcome::new(error.code())),
-        None => crate::overview::read_bounded(&config, MAX_CONFIG_BYTES),
-    }
-    .map_err(|cause| {
+    let config = root.join(ROOT_CONFIG_FILE);
+    let bytes = crate::overview::read_bounded(&config, MAX_CONFIG_BYTES).map_err(|cause| {
         Outcome::new(SharedCode::ConfigReadFailed)
             .path(&config)
             .caused_by(cause)
@@ -268,34 +254,13 @@ pub fn authoring_module_from(
 }
 
 /// #398 DB-1 (`contracts/device-binding.md`, "Against a candidate configuration"): the install
-/// root a program at `program` belongs to by its place alone, reading no install selection, of
-/// the process or of a root: an A/B slot's `<root>\<A|B>\runtime\<program>` (or `tools\`) beside
-/// the slot's `runtime\BUILD-MANIFEST.json` and the root's slot locator `install\slot-<A|B>.lock`
-/// gives `<root>`, whether or not `<root>` has selected a configuration yet; any other place is
-/// read as [`installed_root`] reads it (a kept build's root, a single-location root); `None` for
-/// every other place. `devices bind` against a candidate configuration finds the install root's
-/// adb by it when no `--root` is given.
-pub fn root_of_place(program: &Path) -> Option<PathBuf> {
-    let directory = program.parent()?;
-    if directory.file_name() == Some(OsStr::new(RUNTIME_DIRECTORY))
-        || directory.file_name() == Some(OsStr::new(TOOLS_DIRECTORY))
-    {
-        let slot = directory.parent()?;
-        if let Some(name) = slot
-            .file_name()
-            .and_then(OsStr::to_str)
-            .filter(|name| matches!(*name, "A" | "B"))
-            && let Some(root) = slot.parent()
-            && slot.join(RUNTIME_DIRECTORY).join(BUILD_MANIFEST).is_file()
-            && root
-                .join(INSTALL_DIRECTORY)
-                .join(format!("slot-{name}.lock"))
-                .is_file()
-        {
-            return Some(root.to_path_buf());
-        }
-    }
-    installed_root(program)
+/// root a program at `program` belongs to by its place alone, reading no configuration: a kept
+/// build's root or a single-location root ([`installed_root`]), `None` for every other place. A
+/// program of an A/B installation is refused ([`refuse_ab_program`]). `devices bind` against a
+/// candidate configuration finds the install root's adb by it when no `--root` is given.
+pub fn root_of_place(program: &Path) -> Result<Option<PathBuf>, Outcome> {
+    refuse_ab_program(InstallLocation::Status, program)?;
+    Ok(installed_root(program))
 }
 
 /// The install root a program at `program` belongs to by its place alone: a kept build's root,
@@ -308,21 +273,20 @@ fn installed_root(program: &Path) -> Option<PathBuf> {
         return None;
     }
     let above = directory.parent()?;
+    let installed = |root: &Path| {
+        root.join(RUNTIME_DIRECTORY)
+            .join(BUILD_MANIFEST)
+            .is_file()
+            .then(|| root.to_path_buf())
+    };
     if let Some(builds) = above.parent()
         && builds.file_name() == Some(OsStr::new(BUILDS_DIRECTORY))
         && let Some(install) = builds.parent()
         && install.file_name() == Some(OsStr::new(INSTALL_DIRECTORY))
     {
-        let root = install.parent()?;
-        let installed = root.join(RUNTIME_DIRECTORY).join(BUILD_MANIFEST).is_file()
-            || root.join(INSTALL_SELECTION_PATH).is_file();
-        return installed.then(|| root.to_path_buf());
+        return installed(install.parent()?);
     }
-    above
-        .join(RUNTIME_DIRECTORY)
-        .join(BUILD_MANIFEST)
-        .is_file()
-        .then(|| above.to_path_buf())
+    installed(above)
 }
 
 /// The absolute `state_root` of the configuration file `config`, else

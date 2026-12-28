@@ -25,7 +25,7 @@ const BOUND_AT_UNIX_MS: u64 = 1_700_000_000_000;
 
 /// The registration of the handset `alias`: its targets addressed by the bound serial, or by the
 /// unbound stand-in, and never `adb connect`ed, as actingd assembles a handset.
-fn handset_registration(
+pub(super) fn handset_registration(
     alias: &str,
     instance_id: InstanceId,
     handset: HandsetEndpoint,

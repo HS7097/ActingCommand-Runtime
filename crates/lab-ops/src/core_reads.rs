@@ -456,7 +456,9 @@ pub static HANDED: [Handed; 16] = [
     handed(
         "devices unbind",
         &[devices::COMMAND, devices::UNBIND],
-        &[word("instance"), Part::StateRoot, Part::Further],
+        // Workflow #513 hot slice 6: the module's own root, whose configuration says which
+        // applications one phone has.
+        &[word("instance"), Part::StateRoot, Part::Root, Part::Further],
     ),
 ];
 

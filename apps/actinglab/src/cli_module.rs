@@ -114,8 +114,9 @@ pub(crate) mod words;
 use crate::{CliError, ErrorKind};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_lab_ops::cli_line::{self, Exit};
-use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem};
+use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem, InstallLocation};
 use actingcommand_lab_ops::initiator::{self, Initiator};
+use actingcommand_lab_ops::locate;
 use actingcommand_lab_ops::standby::Listed;
 use actingcommand_lab_ops::table::{OperationModule, OperationTable};
 use actingcommand_policy::StandardPackBinding;
@@ -451,11 +452,12 @@ pub(crate) fn run_line(words: &[String]) -> Exit {
     }
 }
 
-/// What every operation needs first: the installation this process runs from, and its initiator
+/// What every operation needs first: that this process runs from no A/B installation (since 0.12.200,
+/// refused as the installer refuses it), and its initiator
 /// word (§4.2); a refusal sends and writes nothing.
 pub(crate) fn admitted() -> Result<(), Exit> {
-    if let Err(error) = actingcommand_contract::process_installation() {
-        return Err(cli_line::refused(&Outcome::new(error.code()), None));
+    if let Err(refused) = locate::refuse_ab_process(InstallLocation::Status) {
+        return Err(cli_line::refused(&refused, None));
     }
     Initiator::of_this_lab_process()
         .map(|_| ())

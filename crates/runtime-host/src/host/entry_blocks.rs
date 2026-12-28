@@ -515,7 +515,9 @@ impl EntryBlocks {
     /// Workflow #513 B1-3a: everything of `instance_id`, an instance removed while the Runtime
     /// runs, as a start (with no block) holds nothing of it: its block, its counts, its stretch,
     /// its pairs and a recovery the cool-down held for it. The runs' maps hold nothing of it: the
-    /// removal found no run of it in flight.
+    /// removal found no run of it in flight. Hot slice 6 (`instance_rebind.rs`): of a handset bound anew
+    /// alike, whose tasks failed on the phone before, and since 0.12.200 of an instance a changed file puts
+    /// on another emulator (`instance_edit.rs`).
     pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
         self.blocked.remove(&instance_id);
         self.ended.remove(&instance_id);
@@ -1423,7 +1425,8 @@ impl HostShared {
 
     /// Ends the entry block of `instance_id`, if it has one, and drops its held recovery with
     /// its record: a resume lifted a pause of it, or a blackout covers it or a fence took it, or
-    /// (Workflow #513 B1-4 fix round 2) a change of its entry replaced its application.
+    /// (Workflow #513 B1-4 fix round 2) a change of its entry replaced its application, or since
+    /// 0.12.200 its emulator.
     /// Counted for a settlement still to come. #503 LADDER-HOLD: the recovery the cool-down
     /// suppressed that the instance keeps is dropped with its record too.
     pub(super) fn end_entry_block(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {

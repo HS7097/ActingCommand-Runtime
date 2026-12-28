@@ -1371,7 +1371,7 @@ fn module_line(program: &Path, name: &str, params: Value) -> (Value, u8) {
         panic!("parameters are an object");
     };
     let program = std::fs::canonicalize(program).expect("the copy's path");
-    let location = locate::locate_from(&program, None).expect("the copy's root locates");
+    let location = locate::locate_from(&program).expect("the copy's root locates");
     let Answer::Line(exit) =
         actingcommand_lab_rescue::rescue::answer(name, &params, &location, Initiator::LabMcp)
     else {

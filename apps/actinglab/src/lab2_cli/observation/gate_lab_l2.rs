@@ -257,7 +257,7 @@ fn observe_entry_page(with_icon: bool) -> PageProjection {
         &evaluator,
         &[&scene],
         &outcome,
-        &LabOcr::from_installation(None),
+        &LabOcr::unconfigured(),
         &[],
     )
     .unwrap_or_else(|error| panic!("projection: {}", error.message));

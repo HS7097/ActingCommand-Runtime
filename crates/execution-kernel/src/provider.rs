@@ -1790,19 +1790,25 @@ impl PendingAdbEndpoint {
     }
 }
 
-/// The ADB endpoint state of a registered instance: bound to a HOST:PORT target, or pending
-/// until emulator control starts the discovered instance and reports its port.
+/// The ADB endpoint state of a registered instance: bound to a HOST:PORT target, pending
+/// until emulator control starts the discovered instance and reports its port, or (since 0.12.200)
+/// unresolved: the start's discovery answered and did not resolve the emulator the instance's
+/// entry names, so there is no target, no index and no `MuMuManager` to reach it by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResolvedInstanceEndpoint {
     Bound(ResolvedAdbEndpoint),
     Pending(PendingAdbEndpoint),
+    /// Why, as the start refused the entry (`contracts/provider-startup.md`, "An entry the
+    /// discovery does not resolve"). It stays so until the next start, or until a change of the entry
+    /// the running Runtime takes registers the instance on an emulator.
+    Unresolved(actingcommand_contract::outcome::Outcome),
 }
 
 impl ResolvedInstanceEndpoint {
     pub const fn bound(&self) -> Option<&ResolvedAdbEndpoint> {
         match self {
             Self::Bound(endpoint) => Some(endpoint),
-            Self::Pending(_) => None,
+            Self::Pending(_) | Self::Unresolved(_) => None,
         }
     }
 
@@ -1810,11 +1816,22 @@ impl ResolvedInstanceEndpoint {
         matches!(self, Self::Pending(_))
     }
 
-    /// Present for both states of a discovery-bound instance, absent for an explicit one.
+    /// Since 0.12.200: why the start's discovery resolved no emulator for the instance's entry;
+    /// `None` for every other state.
+    pub const fn unresolved(&self) -> Option<&actingcommand_contract::outcome::Outcome> {
+        match self {
+            Self::Unresolved(refusal) => Some(refusal),
+            Self::Bound(_) | Self::Pending(_) => None,
+        }
+    }
+
+    /// Present for the bound and the pending state of a discovery-bound instance, absent for an
+    /// explicit one and for one whose emulator the discovery did not resolve.
     pub const fn discovered_binding(&self) -> Option<&DiscoveredInstanceBinding> {
         match self {
             Self::Bound(endpoint) => endpoint.discovered_binding(),
             Self::Pending(pending) => Some(pending.discovered_binding()),
+            Self::Unresolved(_) => None,
         }
     }
 }
@@ -1881,6 +1898,16 @@ impl ResolvedExecutionInstance {
 
     pub fn with_pending_endpoint(mut self, pending: PendingAdbEndpoint) -> Self {
         self.adb_endpoint = Some(ResolvedInstanceEndpoint::Pending(pending));
+        self
+    }
+
+    /// Since 0.12.200: the start's discovery did not resolve the instance's emulator, for
+    /// `refusal`.
+    pub fn with_unresolved_endpoint(
+        mut self,
+        refusal: actingcommand_contract::outcome::Outcome,
+    ) -> Self {
+        self.adb_endpoint = Some(ResolvedInstanceEndpoint::Unresolved(refusal));
         self
     }
 

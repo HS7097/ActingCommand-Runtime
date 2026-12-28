@@ -35,6 +35,12 @@ const DEVICE_STATE_AVAILABILITY_SNAPSHOT_PREFIX: &str = "device_state:";
 /// `device_system:ios`), beside `device_link:` and `device_state:`.
 const DEVICE_SYSTEM_AVAILABILITY_DETECTOR: &str = "runtime.device-system";
 const DEVICE_SYSTEM_AVAILABILITY_SNAPSHOT_PREFIX: &str = "device_system:";
+/// Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not resolve"):
+/// `source_detector` and `source_snapshot_id` prefix of the `session.instance.available = false`
+/// record of an instance whose emulator the start's discovery did not resolve,
+/// `emulator_discovery:<the refusal's code>`, beside `device_system:`.
+const EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR: &str = "runtime.emulator-discovery";
+const EMULATOR_DISCOVERY_AVAILABILITY_SNAPSHOT_PREFIX: &str = "emulator_discovery:";
 
 // Workflow #392 DA-A (model 392 v1.1, section 8.1): the instance's display, recorded and never
 // checked. `display.aspect` has no reader in the Runtime (architecture guard DA-A-T3).
@@ -1407,6 +1413,60 @@ impl HostShared {
         })
     }
 
+    /// Since 0.12.200: withdraws the policy availability of an instance whose emulator the start's
+    /// discovery did not resolve, for `refusal` (`emulator_discovery:<its code>`), through
+    /// [`Self::publish_fact`]; it stands until a start that resolves the emulator prepares the
+    /// instance, or a changed entry gives it one (`instance_edit.rs`).
+    pub(super) fn publish_emulator_unresolved_unavailable(
+        &self,
+        instance_alias: &str,
+        refusal: &Outcome,
+    ) -> RuntimeHostResult<()> {
+        self.publish_policy_instance_availability(
+            instance_alias,
+            false,
+            EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR,
+            |_| {
+                format!(
+                    "{EMULATOR_DISCOVERY_AVAILABILITY_SNAPSHOT_PREFIX}{}",
+                    refusal.code()
+                )
+            },
+        )
+    }
+
+    /// Since 0.12.200: whether `record` is a withdrawal for an emulator a start's discovery did
+    /// not resolve, whatever the refusal. A start that resolves it finds the one an earlier start
+    /// wrote still in effect.
+    pub(super) fn withdrawn_by_emulator_discovery(record: Option<&FactRecord>) -> bool {
+        record.is_some_and(|record| {
+            record.source_detector == EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR
+                && record
+                    .source_snapshot_id
+                    .starts_with(EMULATOR_DISCOVERY_AVAILABILITY_SNAPSHOT_PREFIX)
+        })
+    }
+
+    /// Since 0.12.200: whether `record` is that withdrawal for the code of `refusal`.
+    pub(super) fn withdrawn_for_emulator_discovery(
+        record: Option<&FactRecord>,
+        refusal: &Outcome,
+    ) -> bool {
+        record.is_some_and(|record| {
+            record.source_detector == EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR
+                && record
+                    .source_snapshot_id
+                    .strip_prefix(EMULATOR_DISCOVERY_AVAILABILITY_SNAPSHOT_PREFIX)
+                    == Some(refusal.code().as_str())
+                && matches!(
+                    record.content,
+                    FactContent::Inline {
+                        value: ContractFactValue::Boolean(false)
+                    }
+                )
+        })
+    }
+
     /// Workflow #398 RD-5b: whether `record` is a withdrawal a device-state hold published,
     /// whatever the hold.
     pub(super) fn withdrawn_by_device_state(record: Option<&FactRecord>) -> bool {
@@ -1446,7 +1506,8 @@ impl HostShared {
     /// gate (`self_check`: a self-check that failed, one not recorded yet or invalidated, a
     /// preparation step that failed, and a resource fence, which the gate withdraws under the
     /// same source), the device link (`device_link`, with the state its snapshot names) or the
-    /// device state (`device_state`, with the hold its snapshot names), and any other publisher
+    /// device state (`device_state`, with the hold its snapshot names), the start's discovery
+    /// (`emulator_unresolved`, since 0.12.200, with the code its snapshot names), and any other publisher
     /// `other_publisher`. Without such a record the instance is unavailable because a policy
     /// instance fact is missing or unreadable (`facts_missing`).
     pub(super) fn availability_withdrawal(
@@ -1459,6 +1520,7 @@ impl HostShared {
             source,
             device_link_state: None,
             device_hold: None,
+            failure_code: None,
         };
         let Some(record) = record.filter(|record| {
             matches!(
@@ -1507,6 +1569,20 @@ impl HostShared {
             && snapshot.starts_with(DEVICE_SYSTEM_AVAILABILITY_SNAPSHOT_PREFIX)
         {
             return withdrawal(AvailabilitySource::DeviceSystem);
+        }
+        // Since 0.12.200: an instance whose emulator the start's discovery did not resolve, with
+        // the code its snapshot names when the catalog lists it.
+        if detector == EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR
+            && let Some(refusal) =
+                snapshot.strip_prefix(EMULATOR_DISCOVERY_AVAILABILITY_SNAPSHOT_PREFIX)
+        {
+            return crate::policy_host::AvailabilityWithdrawal {
+                failure_code: Outcome::relayed(refusal)
+                    .code()
+                    .registered()
+                    .filter(|code| code.as_str() == refusal),
+                ..withdrawal(AvailabilitySource::EmulatorUnresolved)
+            };
         }
         withdrawal(AvailabilitySource::OtherPublisher)
     }

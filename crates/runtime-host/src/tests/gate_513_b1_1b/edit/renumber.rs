@@ -1,0 +1,1194 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Since 0.12.200 (Workflow #513, an emulator renumbered; the coordinator's rulings of 12-28;
+// contracts/runtime-interface.md, "A change of an entry", "The emulator"): a person gave A's emulator
+// another number in the vendor's tool and the file says so, on the bench of `gate_513_b1_1b::edit`. A is
+// bound by discovery to one emulator of a made-up vendor; the reader hands over A's entry bound by its
+// number, completed from the discovery the test's table answers, as the daemon's reader does
+// (`gate_513_b1_1b` of actingd). The real registry of the table holds A alone, and the fake device
+// resolves A as that registry's new registration says; B has no endpoint, so no start prepares it. The
+// fake answers no read of an emulator's status. A's stuck recovery is off (`backend_rows`) but in (10): a
+// failed preparation starts no ladder. Nothing reaches a device or runs a vendor's tool.
+
+use super::super::super::gate_398_rd1b::last_availability;
+use super::backends::{available, instruct_touch, recovering_rows};
+use super::*;
+use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
+use actingcommand_contract::{InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView};
+use actingcommand_execution_kernel::DiscoveredInstanceBinding;
+
+/// The backends A's entry names, the touch backend first, in the file in use and in the changed one.
+const BACKENDS: [&str; 2] = ["maatouch", "adb"];
+/// The touch backend an instruction sets on A.
+const INSTRUCTED: &str = "minitouch";
+/// The members the changed file names.
+const NUMBER: &[&str] = &["instance_index"];
+const MANAGER: &str = "C:/fixture/nx_main/MuMuManager.exe";
+
+/// One emulator of the vendor: its number, its name and whether it runs.
+#[derive(Clone, Copy, Debug)]
+struct Emulator {
+    index: u16,
+    name: &'static str,
+    running: bool,
+}
+
+/// A's emulator before it was renumbered, and under its new number.
+const BEFORE: Emulator = Emulator {
+    index: A_INDEX,
+    name: "neutral-one",
+    running: true,
+};
+const AFTER: Emulator = Emulator { index: 7, ..BEFORE };
+
+impl Emulator {
+    const fn stopped(self) -> Self {
+        Self {
+            running: false,
+            ..self
+        }
+    }
+
+    const fn named(self, name: &'static str) -> Self {
+        Self { name, ..self }
+    }
+
+    /// The port it answers at while it runs.
+    fn port(self) -> u16 {
+        mumu_instance_port(self.index).expect("base port")
+    }
+
+    /// As the vendor's discovery reports it.
+    fn reported(self) -> DiscoveredMumuInstance {
+        let one = one_emulator()
+            .instances
+            .into_iter()
+            .next()
+            .expect("the reported emulator");
+        DiscoveredMumuInstance {
+            instance_index: self.index,
+            instance_name: self.name.to_owned(),
+            adb_host: self.running.then(|| "127.0.0.1".to_owned()),
+            adb_port: self.running.then(|| self.port()),
+            running: self.running,
+            ..one
+        }
+    }
+
+    /// The registration of `alias` on it with these backends, pending while it is stopped, as the start's
+    /// resolution completes an entry bound by discovery.
+    fn registration(
+        self,
+        alias: &str,
+        id: InstanceId,
+        touch: TouchBackendChoice,
+        capture: CaptureBackendChoice,
+    ) -> ExecutionBackendRegistration {
+        let target = DeviceTarget {
+            port: self.port(),
+            ..DeviceTarget::default()
+        };
+        let adb = AdbConfig {
+            adb_path: "neutral-adb".to_owned(),
+            ..AdbConfig::default()
+        };
+        let registration = ExecutionBackendRegistration::new(
+            alias,
+            id,
+            OLD_APPLICATION,
+            TouchBackendConfig::new(adb.clone(), target.clone(), MaaTouchConfig::default())
+                .with_requested(touch),
+            CaptureBackendConfig::new(adb, target).with_requested(capture),
+        )
+        .expect("a registration");
+        let binding = DiscoveredInstanceBinding::new(self.index, self.name, "6.5.7.0", MANAGER);
+        if self.running {
+            registration.with_discovered_binding(binding)
+        } else {
+            registration.with_pending_discovered_binding(binding)
+        }
+    }
+
+    /// A's registration on it with [`BACKENDS`].
+    fn of_a(self, a: InstanceId) -> ExecutionBackendRegistration {
+        self.registration(
+            A,
+            a,
+            TouchBackendChoice::MaaTouch,
+            CaptureBackendChoice::Adb,
+        )
+    }
+
+    /// How a registry that holds [`Self::of_a`] resolves A.
+    fn resolved(self, a: InstanceId) -> ResolvedExecutionInstance {
+        ExecutionBackendRegistry::new([self.of_a(a)])
+            .expect("a registry of A")
+            .resolve(A)
+            .expect("A is registered")
+    }
+
+    /// As an answer of `runtime-client` 46 names it.
+    fn viewed(self) -> InstanceDeviceView {
+        InstanceDeviceView {
+            kind: InstanceDeviceKind::Emulator,
+            system: None,
+            instance_index: Some(self.index),
+            instance_name: Some(self.name.to_owned()),
+            running: Some(self.running),
+        }
+    }
+}
+
+/// A discovery that reports `emulators`.
+fn discovered(emulators: &[Emulator]) -> MumuDiscoveryReport {
+    MumuDiscoveryReport {
+        instances: emulators
+            .iter()
+            .map(|emulator| emulator.reported())
+            .collect(),
+        ..one_emulator()
+    }
+}
+
+/// The entry of the instance `id`, as A, bound by the number of `emulator`, completed from a discovery
+/// that reports it.
+struct ByNumber {
+    id: InstanceId,
+    emulator: Emulator,
+}
+
+impl DeferredInstanceRegistration for ByNumber {
+    fn resolve(
+        self: Box<Self>,
+        report: &MumuDiscoveryReport,
+    ) -> Result<InstanceSpec, InstanceChangeRefusal> {
+        if report.instances.contains(&self.emulator.reported()) {
+            Ok(InstanceSpec::real(self.emulator.of_a(self.id)))
+        } else {
+            Err(
+                InstanceChangeRefusal::new(InstanceChangeProblem::DiscoveryFailed)
+                    .with_alias(A)
+                    .caused_by(Outcome::relayed("instance_discovery_no_match")),
+            )
+        }
+    }
+}
+
+/// The file whose entry of A differs from the one in use in `members`.
+fn renumbered(members: &'static [&'static str]) -> Edit {
+    Edit {
+        members,
+        settings: |config, _| config,
+        rows: |_| backend_rows(BACKENDS),
+        application_id: None,
+    }
+}
+
+/// The reader answers with the file `edit`, whose entry of A, as the instance `id`, is on `emulator`.
+fn answer_as(
+    bench: &EditBench,
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    edit: &Edit,
+    (id, emulator): (InstanceId, Emulator),
+) {
+    let file = ChangedFile::of(root, ids, edit);
+    bench.reader.answer_with(Box::new(move || {
+        let mut applied = file.read();
+        applied.candidate.discovery_bound = BTreeSet::from([ids[0]]);
+        applied.added = Some(AddedInstance::Deferred(Box::new(ByNumber { id, emulator })));
+        applied
+    }));
+}
+
+/// The reader answers with the file that puts A's entry on `emulator`, which the vendor's tool reports.
+fn answer_on(bench: &EditBench, root: &TempDir, ids: [InstanceId; 3], emulator: Emulator) {
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[emulator]));
+    answer_as(bench, root, ids, &renumbered(NUMBER), (ids[0], emulator));
+}
+
+/// The devices of A, B and C, each one's opens passing their self-check, and refused while its emulator
+/// is stopped, as the real registry refuses them.
+fn devices() -> [Arc<FakeState>; 3] {
+    [(); 3].map(|()| {
+        let state = Arc::new(FakeState::default());
+        state.observed_open.store(true, Ordering::Release);
+        state.refuse_pending_opens.store(true, Ordering::Release);
+        state
+    })
+}
+
+/// The fake provider that resolves A as `resolved` says, and B and C without an endpoint.
+fn on_emulator(
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    resolved: Arc<Mutex<ResolvedExecutionInstance>>,
+) -> FakeProvider {
+    let plain = |id: InstanceId| ResolvedExecutionInstance::new(id, "127.0.0.1:16384");
+    provider(ids, states, false)
+        .with_resolved_override(resolved)
+        .with_resolved_for(B, plain(ids[1]))
+        .with_resolved_for(C, plain(ids[2]))
+}
+
+/// A start of `root` running the file in use, which has A on `emulator`, its settings changed by
+/// `settings`.
+fn start_on_emulator(
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+    emulator: Emulator,
+    settings: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+) -> EditBench {
+    register_backends(&states[0], BACKENDS);
+    let resolved = Arc::new(Mutex::new(emulator.resolved(ids[0])));
+    let provider = on_emulator(ids, states, Arc::clone(&resolved));
+    let table = Applications::holding(Arc::new(provider), emulator.of_a(ids[0]), Some(resolved));
+    start_with_table(
+        table,
+        settings(
+            file_settings(config(root), root.path(), ids, false)
+                .with_config_manifest(manifest_with(ids, backend_rows(BACKENDS))),
+        ),
+    )
+}
+
+/// The apply of the changed file by a client that asks for the device too.
+fn apply_asking_for_the_device(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>) {
+    let (receipt, outcome, _) = ask(
+        host,
+        RuntimeOperation::ApplyInstanceChange {
+            config_sha256: CHANGED.to_owned(),
+            part: None,
+            dry_run: false,
+            with_paused_tasks: false,
+            with_device: true,
+        },
+    );
+    (receipt, outcome)
+}
+
+/// The device the answer names.
+fn device_of(receipt: &RuntimeReceipt) -> Option<InstanceDeviceChange> {
+    match receipt.result() {
+        Some(RuntimeResult::InstanceChangeApplied { change }) => change.device.as_deref().cloned(),
+        _ => panic!("a change: {receipt:?}"),
+    }
+}
+
+/// The number of the emulator the real registry of `bench` holds A on.
+fn registry_number(bench: &EditBench) -> Option<u16> {
+    bench
+        .table
+        .registry
+        .resolve(A)?
+        .adb_endpoint()?
+        .discovered_binding()
+        .map(DiscoveredInstanceBinding::instance_index)
+}
+
+/// The codes of what caused `refused`.
+fn causes(refused: &Outcome) -> Vec<String> {
+    refused
+        .causes()
+        .iter()
+        .map(|link| link.outcome().code().as_str().to_owned())
+        .collect()
+}
+
+/// A, paused by a person first, moved from the emulator `before` to `after` by the changed file, on a root
+/// of its own, stopped after the step `stop` when given; then a start of the same root with that file.
+/// What the apply left (none when it was stopped) and what the start holds.
+fn moved_then_restarted(
+    ids: [InstanceId; 3],
+    [before, after]: [Emulator; 2],
+    stop: Option<ApplyStep>,
+) -> (Option<InstanceStateSummary>, InstanceStateSummary) {
+    let root = TempDir::new().expect("tempdir");
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, before, |settings| settings);
+    let host = &bench.host;
+    let label = format!("{before:?} {after:?} {stop:?}");
+    pause_released(host, A, 5700);
+    let opened = sessions(&states);
+    assert_eq!(
+        opened[0][1],
+        opened[0][2] + usize::from(before.running),
+        "{label}: a session of A is open while its emulator runs"
+    );
+    answer_on(&bench, &root, ids, after);
+    let applied = if stop.is_some() {
+        host.stop_apply_after_for_test(stop).expect("arm the stop");
+        let (receipt, _) = apply_asking_for_the_device(host);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Failed,
+            "{label}: {receipt:?}"
+        );
+        assert!(host.fatal_error().expect("runtime health").is_some());
+        assert!(bench.host.close().is_err(), "{label}: the Runtime halted");
+        None
+    } else {
+        let bound = bound_records(host, A).len();
+        let (receipt, outcome) = apply_asking_for_the_device(host);
+        assert!(outcome.is_none(), "{label}: {outcome:?}");
+        assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+        let device = device_of(&receipt).expect("the device it asked for");
+        assert_eq!(
+            device,
+            InstanceDeviceChange {
+                from: before.viewed(),
+                to: after.viewed(),
+                same_name: true,
+            },
+            "{label}"
+        );
+        assert_eq!(bench.reader.adopted(), [CHANGED], "{label}");
+        assert_eq!(registry_number(&bench), Some(after.index), "{label}");
+        let records = bound_records(host, A);
+        assert_eq!(records.len(), bound + 1, "{label}");
+        assert_eq!(
+            records.last(),
+            Some(&(
+                InstanceBindingSource::Discovered,
+                Some(after.index),
+                Some(after.name.to_owned())
+            )),
+            "{label}"
+        );
+        let after_it = sessions(&states);
+        let [inputs, captures, _] = opened[0];
+        assert_eq!(
+            after_it[0],
+            [inputs, captures, captures],
+            "{label}: A's session is closed and nothing is opened"
+        );
+        assert_eq!(
+            after_it[1..],
+            opened[1..],
+            "{label}: no other session moved"
+        );
+        let applied = summary(host);
+        assert!(!applied.instance_pauses.contains_key(B), "{label}");
+        assert_eq!(applied.global_pause, None, "{label}");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+        Some(applied)
+    };
+    register_backends(&states[0], BACKENDS);
+    let resolved = Arc::new(Mutex::new(after.resolved(ids[0])));
+    let restarted = RuntimeHost::start(
+        changed_file(config(&root), root.path(), ids, &renumbered(NUMBER)),
+        Arc::new(on_emulator(ids, &states, resolved)),
+    )
+    .expect("the restart of the changed file");
+    let again = summary(&restarted);
+    assert!(restarted.fatal_error().expect("runtime health").is_none());
+    restarted.close().expect("close the restarted host");
+    (applied, again)
+}
+
+// (1) A file that puts A's entry on another number, its emulator running, stopped since, stopped before
+// and after, or started since: the apply completes, A's session closed and nothing opened, one more
+// `runtime.instance_bound` of A on the new number, the answer naming both emulators; the registry and the
+// host hold A on the new one, bound to its port or pending. A start of the same root with that file holds
+// what the apply left. Goes red when a stopped emulator refuses the change, when either copy of the
+// registration keeps the number, the name or the port of before, and when anything a start holds differs.
+#[test]
+fn renumber_h1_a_restart_of_a_file_with_a_renumbered_emulator_holds_what_the_apply_left() {
+    for moved in [
+        [BEFORE, AFTER],
+        [BEFORE, AFTER.stopped()],
+        [BEFORE.stopped(), AFTER.stopped()],
+        [BEFORE.stopped(), AFTER],
+    ] {
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let (applied, restarted) = moved_then_restarted(ids, moved, None);
+        let applied = applied.expect("the completed apply's summary");
+        let after = moved[1];
+        assert_eq!(
+            applied.emulators,
+            BTreeMap::from([(
+                A.to_owned(),
+                (
+                    after.index,
+                    after.name.to_owned(),
+                    after.running.then(|| after.port())
+                )
+            )]),
+            "{moved:?}"
+        );
+        assert_eq!(compared(restarted), compared(applied), "{moved:?}");
+    }
+}
+
+// (2) As (1), the apply stopped after each of its steps from its first record on: the Runtime halts, and a
+// start of the same root with the changed file holds what a start after the completed apply holds. Goes
+// red when a step leaves something the next start does not read from the file.
+#[test]
+fn renumber_h2_a_change_stopped_after_any_step_restarts_to_the_completed_changes_state() {
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let moved = [BEFORE, AFTER];
+    let reference = compared(moved_then_restarted(ids, moved, None).1);
+    for step in [
+        ApplyStep::Bound,
+        ApplyStep::Configured,
+        ApplyStep::InEffect,
+        ApplyStep::Adopted,
+    ] {
+        let (_, restarted) = moved_then_restarted(ids, moved, Some(step));
+        assert_eq!(compared(restarted), reference, "{step:?}");
+    }
+}
+
+// (3) B's direct run is held at its device's open while A's emulator is changed: the apply completes, B is
+// never paused, and B's run then ends a success. Goes red when the change waits for another instance, or
+// ends its run.
+#[test]
+fn renumber_h3_another_instances_run_goes_on_while_the_emulator_changes() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let mut states = devices();
+    states[1] = Arc::new(FakeState::default());
+    let package = direct_run_package(&root, &states[1]);
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+    let host = &bench.host;
+    let (entered, opening) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    *states[1].open_hold.lock().expect("fake open hold") = Some((entered, released));
+    let run_ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &run_ids,
+        RuntimeOperation::run_contained_task(
+            B,
+            run_ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package).expect("task request"),
+        ),
+    );
+    let ran = thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            host.process_request_for_test(&run, ConnectionId::new(5710).expect("connection"))
+                .expect("B's run")
+        });
+        opening
+            .recv_timeout(GATE_WAIT)
+            .expect("B's run is opening its device");
+        pause_released(host, A, 5711);
+        answer_on(&bench, &root, ids, AFTER);
+        let (receipt, outcome, _) = apply(host, CHANGED, None);
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+        let after = summary(host);
+        assert!(!after.instance_pauses.contains_key(B), "{after:?}");
+        release.send(()).expect("let B's open go on");
+        running.join().expect("B's run thread")
+    });
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    assert!(matches!(
+        ran.result(),
+        Some(RuntimeResult::ContainedTaskCompleted {
+            task_result: TaskOutcome::Success,
+            ..
+        })
+    ));
+    assert_eq!(registry_number(&bench), Some(AFTER.index));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (4) Each refusal of the change leaves its request's records alone, the summary and the facts as they
+// were, the file not adopted, A's registration on the number before, one `runtime.instance_bound` of A and
+// its session as it was: A unpaused, a policy run, a person's emulator control waiting and a device step
+// that does not end (`instance_not_quiet`); no answer of the vendor's tool, a number it does not report
+// and a name no record takes (`discovery_failed`); the registration of another instance
+// (`candidate_invalid`); a fence other backends do not remedy (`instance_not_quiet` caused by it). Goes red
+// when a refusal comes after a record or a close.
+#[test]
+fn renumber_h4_every_refusal_leaves_the_registration_as_it_was() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+    let host = &bench.host;
+    let not_quiet = InstanceChangeProblem::InstanceNotQuiet;
+    let refused = |expected: InstanceChangeProblem, label: &str| -> Vec<String> {
+        let before = sessions(&states);
+        let outcome = assert_answer_refused(&bench, expected, label);
+        assert_eq!(registry_number(&bench), Some(BEFORE.index), "{label}");
+        assert_eq!(bound_records(host, A).len(), 1, "{label}");
+        assert_eq!(sessions(&states), before, "{label}: no session moved");
+        causes(&outcome)
+    };
+    answer_on(&bench, &root, ids, AFTER);
+    refused(not_quiet, "A unpaused");
+
+    pause_released(host, A, 5720);
+    host.hold_policy_run_for_test(ids[0], true)
+        .expect("a policy run");
+    refused(not_quiet, "a policy run");
+    host.hold_policy_run_for_test(ids[0], false)
+        .expect("no policy run");
+    host.queue_bare_claim_for_test(ids[0], Some(ClaimKind::EmulatorControl))
+        .expect("a person's emulator control waits");
+    refused(not_quiet, "an emulator control waiting");
+    host.queue_bare_claim_for_test(ids[0], None)
+        .expect("the queue emptied");
+    let device = host
+        .instance_admission_for_test(A)
+        .expect("A's admission guard");
+    thread::scope(|scope| {
+        let (begun, holds) = mpsc::channel();
+        let (end, ended) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            let _step = device.lock().expect("A's admission guard");
+            begun.send(()).expect("the test waits for the step");
+            let _ = ended.recv_timeout(GATE_WAIT);
+        });
+        holds.recv_timeout(GATE_WAIT).expect("the step holds A");
+        refused(not_quiet, "a device step that does not end");
+        end.send(()).expect("the step ends");
+    });
+
+    let failed = InstanceChangeProblem::DiscoveryFailed;
+    *bench.table.report.lock().expect("the discovery") = None;
+    assert_eq!(
+        refused(failed, "no answer of the vendor's tool"),
+        ["instance_discovery_unavailable"]
+    );
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[BEFORE]));
+    assert_eq!(
+        refused(failed, "a number it does not report"),
+        ["instance_discovery_no_match"]
+    );
+    answer_on(&bench, &root, ids, AFTER.named("neutral\u{7}one"));
+    refused(failed, "a name no record takes");
+    answer_on(&bench, &root, ids, AFTER);
+    answer_as(&bench, &root, ids, &renumbered(NUMBER), (ids[1], AFTER));
+    refused(
+        InstanceChangeProblem::CandidateInvalid,
+        "another instance's registration",
+    );
+
+    answer_on(&bench, &root, ids, AFTER);
+    host.fence_instance_awaiting_person_for_test(
+        A,
+        SharedCode::CaptureBackendOperationFailed.code(),
+    )
+    .expect("A is fenced");
+    assert_eq!(
+        refused(not_quiet, "a fence other backends do not remedy"),
+        ["instance_resources_fenced"]
+    );
+    assert!(status_fence(host, A).is_some());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (5) A under a takeover declared realtime, its emulator stopped: the change is refused
+// `instance_not_quiet` with the takeover's hold and its deadline, nothing changed; once the takeover is
+// normal the same file is applied. Goes red when an emulator is changed under the hands of who drives it.
+#[test]
+fn renumber_h5_a_realtime_takeover_refuses_the_change_with_its_hold_and_deadline() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let bench = start_on_emulator(&root, ids, &states, BEFORE.stopped(), |settings| {
+        settings.with_runtime_clock(clock)
+    });
+    let host = &bench.host;
+    let hold = SchedulingPauseReason::new(TAKEOVER).expect("a takeover's hold");
+    let (held, outcome, _) = ask(
+        host,
+        RuntimeOperation::PauseScheduling {
+            scope: instance_scope(A),
+            pause_reason: hold.clone(),
+            drain_timeout_ms: 1_000,
+            pause_mode: SchedulingPauseMode::QuietOrLift,
+            expires_at_unix_ms: Some(TAKEOVER_ENDS),
+        },
+    );
+    assert_eq!(
+        held.state(),
+        RuntimeReceiptState::Completed,
+        "{held:?} {outcome:?}"
+    );
+    host.write_realtime_takeover_for_test(A, &hold, true)
+        .expect("the takeover is realtime");
+    answer_on(&bench, &root, ids, AFTER.stopped());
+    let refused = assert_answer_refused(
+        &bench,
+        InstanceChangeProblem::InstanceNotQuiet,
+        "a realtime takeover",
+    );
+    assert_eq!(
+        refused.value("hold_reason").and_then(Value::as_str),
+        Some(TAKEOVER),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.value("due_at_unix_ms").and_then(Value::as_u64),
+        Some(TAKEOVER_ENDS),
+        "{refused:?}"
+    );
+    assert_eq!(registry_number(&bench), Some(BEFORE.index));
+
+    host.write_realtime_takeover_for_test(A, &hold, false)
+        .expect("the takeover is normal");
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_eq!(registry_number(&bench), Some(AFTER.index));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (6) A's session on the emulator before does not close confirmed: the change is refused
+// `instance_not_quiet` with that failure its cause, no `runtime.instance_bound` and no fact of the file
+// recorded, A still on the number before; A is fenced and the Runtime runs on. Goes red when an instance
+// is given another emulator while what drives the one before may still run.
+#[test]
+fn renumber_h6_a_close_that_stays_unconfirmed_keeps_the_emulator_before() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+    let host = &bench.host;
+    pause_released(host, A, 5730);
+    let unconfirmed = || {
+        DeviceError::fatal("synthetic close left its child unconfirmed").with_resource_summary(
+            actingcommand_device::DeviceResourceQuiescence::Unconfirmed,
+            1,
+        )
+    };
+    *states[0]
+        .capture_close_error
+        .lock()
+        .expect("capture close error") = Some(unconfirmed());
+    *states[0].close_error.lock().expect("close error") = Some(unconfirmed());
+    let before = summary(host);
+    answer_on(&bench, &root, ids, AFTER);
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    let outcome = outcome.expect("the refusal's outcome");
+    assert!(
+        !outcome.causes().is_empty(),
+        "the close's failure: {outcome:?}"
+    );
+    assert_eq!(
+        problem(Some(outcome)),
+        InstanceChangeProblem::InstanceNotQuiet.as_str()
+    );
+    let after = summary(host);
+    assert_eq!(after.emulators, before.emulators);
+    assert_eq!(after.registered, before.registered);
+    assert_eq!(after.config_facts, before.config_facts);
+    assert_eq!(registry_number(&bench), Some(BEFORE.index));
+    assert_eq!(bound_records(host, A).len(), 1);
+    assert!(bench.reader.adopted().is_empty());
+    assert!(status_fence(host, A).is_some(), "A is fenced");
+    assert!(status_fence(host, B).is_none(), "B is not");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+}
+
+// (7) A's touch backend set by an instruction, then its emulator changed: the instructed backend is in
+// effect on the new registration, beside the file's capture backend. Goes red when the registration built
+// of the file loses what an instruction set.
+#[test]
+fn renumber_h7_a_backend_an_instruction_set_stays_in_effect_on_the_new_number() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+    let host = &bench.host;
+    instruct_touch(host, ids, INSTRUCTED);
+    let instructed = [INSTRUCTED, BACKENDS[1]];
+    assert_eq!(registered_backends(&states[0]), instructed);
+    pause_released(host, A, 5740);
+    answer_on(&bench, &root, ids, AFTER);
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_eq!(registry_number(&bench), Some(AFTER.index));
+    assert_eq!(registered_backends(&states[0]), instructed);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (8) Two captures of A failed on the emulator before; the second was the first frame of the capture it
+// opened anew, so A's self-check there fails with it and A is unavailable, until a capture that opens
+// again passes. With A available and the two failures counted, the emulator changes: A is unavailable and
+// neither failure counts, since all of it was said of that emulator; A's resume opens the new one for the
+// first time and passes, and A is available. A task whose runs kept failing on that emulator, in its main
+// package and at its entry, waits until a time and is set aside, and so is B's: after the change nothing
+// holds A's to that time any more, as after a restart, and B's waits as before. Goes red when what was seen
+// of the emulator before still speaks for A.
+#[test]
+fn renumber_h8_nothing_seen_of_the_emulator_before_speaks_for_the_new_one() {
+    const TASK: &str = "neutral.task";
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+    let host = &bench.host;
+    for _ in 0..2 {
+        observation_fails(host, &states[0]);
+    }
+    assert_eq!(counted(host), (2, 0), "the failures on the emulator before");
+    assert_eq!(available(&summary(host), A), Some(false));
+    observed_while_paused(host, &states[0], 5745);
+    assert_eq!(counted(host), (2, 0), "they count on after one that passed");
+    assert_eq!(available(&summary(host), A), Some(true));
+    // 2100: this host runs on the system's clock, and the time is still to come.
+    let until = 4_102_444_800_000;
+    for alias in [A, B] {
+        host.seed_failure_pair_for_test(alias, TASK, (3, POLICY_NOW_UNIX_MS, until, until, true))
+            .expect("its runs that failed");
+        host.seed_entry_pair_for_test(alias, TASK, (2, POLICY_NOW_UNIX_MS, until, true))
+            .expect("its runs that failed at the entry");
+    }
+    let held = |alias: &str| {
+        [
+            host.failure_pair_for_test(alias, TASK)
+                .expect("the failures of its runs"),
+            host.entry_pair_for_test(alias, TASK)
+                .expect("the failures at its entry"),
+        ]
+    };
+    let waits = [Some((3_u32, 1_u32, until, true)), Some((2, 1, until, true))];
+    assert_eq!([held(A), held(B)], [waits, waits]);
+
+    answer_on(&bench, &root, ids, AFTER);
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_eq!(available(&summary(host), A), Some(false));
+    assert_eq!(counted(host), (0, 0));
+    assert_eq!([held(A), held(B)], [[None, None], waits]);
+
+    let opened = sessions(&states)[0];
+    let check = resumed_check(host, 5746);
+    assert!(
+        check.capture.ok && check.touch.ok && check.failure_code.is_none(),
+        "{check:?}"
+    );
+    assert_eq!(sessions(&states)[0][1], opened[1] + 1, "opened once");
+    assert_eq!(available(&summary(host), A), Some(true));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (9) The emulator under the new number has another name: the change is made all the same, and only a
+// client that asks is told of either emulator and that the names differ; a dry run names none even so. A
+// fence of a backend that did not open, which other backends remedy, lets the change through. Goes red
+// when another name refuses the change, when an answer names a device nobody asked for, which a client of
+// revision 45 could not read, and when the way out of such a fence is shut.
+#[test]
+fn renumber_h9_another_name_is_taken_and_said_to_who_asks_alone() {
+    let other = AFTER.named("neutral-two");
+    for asked in [true, false] {
+        let root = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = devices();
+        let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+        let host = &bench.host;
+        pause_released(host, A, 5750);
+        host.fence_instance_awaiting_person_for_test(
+            A,
+            DeviceSelfCheckFailure::InputBackendOpenFailed.code(),
+        )
+        .expect("A is fenced");
+        answer_on(&bench, &root, ids, other);
+        let (checked, outcome, _) = ask(
+            host,
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256: CHANGED.to_owned(),
+                part: Some(PART.to_owned()),
+                dry_run: true,
+                with_paused_tasks: false,
+                with_device: asked,
+            },
+        );
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert_changed(&checked, ids, &renumbered(NUMBER), true);
+        assert_eq!(device_of(&checked), None, "a dry run looks for none");
+
+        let (receipt, outcome) = if asked {
+            apply_asking_for_the_device(host)
+        } else {
+            let (receipt, outcome, _) = apply(host, CHANGED, None);
+            (receipt, outcome)
+        };
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+        assert_eq!(
+            device_of(&receipt),
+            asked.then(|| InstanceDeviceChange {
+                from: BEFORE.viewed(),
+                to: other.viewed(),
+                same_name: false,
+            })
+        );
+        assert_eq!(
+            summary(host).emulators[A],
+            (other.index, other.name.to_owned(), Some(other.port()))
+        );
+        let check = resumed_check(host, 5751);
+        assert!(check.failure_code.is_none(), "{check:?}");
+        assert!(status_fence(host, A).is_none(), "the fence is lifted");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+// (10) A's stuck recovery is on and three captures of A failed on the emulator before: the ladder they
+// raise waits in A's queue (for performance release, then behind A's pause) while A's emulator is changed.
+// The change completes and cancels it, recorded once as `recovery_ladder_suppressed` `admission_denied`;
+// released and resumed, A climbs no ladder. Goes red when the ladder keeps its place: resumed, it would
+// climb on the new emulator, up to its restart, for what failed on the one before.
+#[test]
+fn renumber_h10_a_ladder_raised_on_the_emulator_before_never_climbs_on_the_new_one() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| {
+        settings.with_config_manifest(manifest_with(ids, recovering_rows(BACKENDS)))
+    });
+    let host = &bench.host;
+    host.suspend_member_performance_for_test(A, true, true)
+        .expect("A's ladders wait for performance release");
+    for _ in 0..3 {
+        observation_fails(host, &states[0]);
+    }
+    let waiting = (None, vec![ClaimKind::Ladder]);
+    wait_until("the ladder of A's failures in A's queue", || {
+        claims_of_a(host) == waiting
+    });
+    pause_released(host, A, 5755);
+    assert_eq!(claims_of_a(host), waiting);
+    assert!(suppressions(host).is_empty());
+    let inputs = states[0].input_count.load(Ordering::Acquire);
+
+    let edit = Edit {
+        rows: |_| recovering_rows(BACKENDS),
+        ..renumbered(NUMBER)
+    };
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[AFTER]));
+    answer_as(&bench, &root, ids, &edit, (ids[0], AFTER));
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &edit, false);
+    assert_eq!(registry_number(&bench), Some(AFTER.index));
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    assert_eq!(
+        suppressions(host),
+        [(RecoveryLadderSuppression::AdmissionDenied, 0)]
+    );
+    host.suspend_member_performance_for_test(A, false, false)
+        .expect("A is released");
+    assert_no_ladder_after_the_pause(host, &states[0], inputs, 5756);
+    bench.host.close().expect("close the host");
+}
+
+// (11) A start and a stop of A's emulator, asked of the backend table's real registry as the host asks
+// it, name the number the entry has to the vendor's tool: the one before until the change, and the new
+// one alone after it, the emulator running or stopped while the file changed. Goes red when a start or a
+// stop reaches the emulator that has A's old number now.
+#[test]
+fn renumber_h11_a_start_and_a_stop_after_the_change_name_the_new_number_to_the_vendors_tool() {
+    let controls = [EmulatorInstanceAction::Start, EmulatorInstanceAction::Stop];
+    for [before, after] in [[BEFORE, AFTER], [BEFORE.stopped(), AFTER.stopped()]] {
+        let root = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = devices();
+        let bench = start_on_emulator(&root, ids, &states, before, |settings| settings);
+        let host = &bench.host;
+        let named = || {
+            for action in controls {
+                assert!(
+                    bench.table.registry.control_instance(A, action).is_err(),
+                    "the test's tool runs nothing"
+                );
+            }
+            std::mem::take(&mut *bench.table.asked.controls.lock().expect("the controls"))
+        };
+        let of = |emulator: Emulator| {
+            controls.map(|action| (PathBuf::from(MANAGER), emulator.index, action))
+        };
+        assert_eq!(named(), of(before), "{before:?}");
+
+        pause_released(host, A, 5760);
+        answer_on(&bench, &root, ids, after);
+        let (receipt, outcome, _) = apply(host, CHANGED, None);
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+        assert_eq!(named(), of(after), "{after:?}");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+/// The source of the withdrawal of an instance whose number the start's discovery did not find.
+const LEFT_OUT: &str = "emulator_discovery:instance_discovery_no_match";
+
+/// A start of `root` running the file in use, whose discovery does not find A's number
+/// (contracts/provider-startup.md, "An entry the discovery does not resolve"): the fake resolves A as the
+/// real registry resolves an entry registered with that refusal. The table's own registry, which no start
+/// reads, holds A on the number before.
+fn start_left_out(root: &TempDir, ids: [InstanceId; 3], states: &[Arc<FakeState>; 3]) -> EditBench {
+    register_backends(&states[0], BACKENDS);
+    let refusal = Outcome::relayed("instance_discovery_no_match")
+        .alias(A)
+        .instance_index(BEFORE.index);
+    let resolved = ExecutionBackendRegistry::from_assembly(crate::ProviderAssembly {
+        instances: vec![InstanceSpec::real(BEFORE.of_a(ids[0])).with_unresolved_emulator(refusal)],
+        vision: None,
+        discovery: None,
+    })
+    .expect("a registry of A")
+    .resolve(A)
+    .expect("A is registered");
+    let resolved = Arc::new(Mutex::new(resolved));
+    let provider = on_emulator(ids, states, Arc::clone(&resolved));
+    start_with_table(
+        Applications::holding(Arc::new(provider), BEFORE.of_a(ids[0]), Some(resolved)),
+        file_settings(config(root), root.path(), ids, false)
+            .with_config_manifest(manifest_with(ids, backend_rows(BACKENDS))),
+    )
+}
+
+// (12) The start's discovery did not find A's number, so A has no emulator and is unavailable for that. A
+// file with another number the discovery does not report either is `discovery_failed`, A as it was; one with
+// the number it reports puts A on that emulator without a restart: its first `runtime.instance_bound`, the
+// answer naming none before, nothing opened, and A unavailable as one not checked yet, no longer for its
+// number. A's resume opens the emulator and passes, and A is available. Goes red when such an instance waits
+// for a restart, and when the reason of the start outlives the change.
+#[test]
+fn renumber_h12_an_instance_left_without_an_emulator_gets_the_one_the_file_names() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_left_out(&root, ids, &states);
+    let host = &bench.host;
+    let withdrawn = || last_availability(&all_events(host), A);
+    assert_eq!(withdrawn(), (false, LEFT_OUT.to_owned()));
+    assert!(!summary(host).emulators.contains_key(A));
+    pause_released(host, A, 5770);
+    answer_on(&bench, &root, ids, AFTER);
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[BEFORE]));
+    let refused = assert_answer_refused(
+        &bench,
+        InstanceChangeProblem::DiscoveryFailed,
+        "a number the discovery does not report",
+    );
+    assert_eq!(causes(&refused), ["instance_discovery_no_match"]);
+    assert_eq!(withdrawn(), (false, LEFT_OUT.to_owned()));
+
+    answer_on(&bench, &root, ids, AFTER);
+    let (receipt, outcome) = apply_asking_for_the_device(host);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_eq!(
+        device_of(&receipt),
+        Some(InstanceDeviceChange {
+            from: InstanceDeviceView {
+                instance_index: None,
+                instance_name: None,
+                running: None,
+                ..BEFORE.viewed()
+            },
+            to: AFTER.viewed(),
+            same_name: false,
+        })
+    );
+    assert_eq!(
+        bound_records(host, A),
+        [(
+            InstanceBindingSource::Discovered,
+            Some(AFTER.index),
+            Some(AFTER.name.to_owned())
+        )]
+    );
+    assert_eq!(
+        summary(host).emulators[A],
+        (AFTER.index, AFTER.name.to_owned(), Some(AFTER.port()))
+    );
+    assert_eq!(
+        withdrawn(),
+        (false, "backend_selfcheck:unchecked".to_owned())
+    );
+    assert_eq!(sessions(&states)[0], [0, 0, 0], "nothing is opened");
+
+    let check = resumed_check(host, 5771);
+    assert!(
+        check.capture.ok && check.touch.ok && check.failure_code.is_none(),
+        "{check:?}"
+    );
+    assert_eq!(sessions(&states)[0][1], 1, "opened once");
+    assert!(withdrawn().0, "available");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (13) The application of an instance without an emulator changed: taken as any, with no
+// `runtime.instance_bound`, since it is bound to nothing, and A stays unavailable for its number. Goes red
+// when the change records A as bound.
+#[test]
+fn renumber_h13_an_application_changed_without_an_emulator_records_no_binding() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let bench = start_left_out(&root, ids, &states);
+    let host = &bench.host;
+    pause_released(host, A, 5775);
+    let edit = Edit {
+        rows: |_| backend_rows(BACKENDS),
+        ..application_changed()
+    };
+    assert_applied(&bench, &root, ids, &edit);
+    assert!(bound_records(host, A).is_empty(), "bound to nothing");
+    assert_eq!(
+        last_availability(&all_events(host), A),
+        (false, LEFT_OUT.to_owned())
+    );
+    assert_eq!(sessions(&states)[0], [0, 0, 0], "nothing is opened");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (14) The real registry: the new registration of A is built and resolved while the one before stays in
+// use, and is refused for an instance the table does not hold under that alias and id. Once it takes its
+// place, every read by a number goes to the new one: the emulator's status, the capture's index and port,
+// and the state of A's application that a paired open reads, which is read again and not kept; the
+// binding, which a start, a stop and the reads of the emulator's processes name, is the new one, and the
+// backends are the file's until those in effect are taken again. B's entry stays as it was. Goes red when
+// any of them keeps the number of before.
+#[test]
+fn renumber_t1_a_replaced_registration_answers_for_the_new_number_alone() {
+    let [a, b, stranger] = [(); 3].map(|()| instance_id());
+    let other = Emulator {
+        index: 5,
+        name: "neutral-three",
+        running: true,
+    };
+    let (nemu_touch, nemu) = (TouchBackendChoice::NemuIpc, CaptureBackendChoice::NemuIpc);
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let applications = Arc::new(Mutex::new(Vec::new()));
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let registry = ExecutionBackendRegistry::new([
+        BEFORE.registration(A, a, nemu_touch, nemu),
+        other.registration(B, b, nemu_touch, nemu),
+    ])
+    .expect("the registry of A and B")
+    .with_manager_version_reader(accepted_version)
+    .with_instance_state_reader({
+        let states = Arc::clone(&states);
+        move |_, index| {
+            states.lock().expect("the reads").push(index);
+            Ok(InstanceState {
+                process_started: true,
+                android_started: true,
+                adb_port: mumu_instance_port(index),
+                player_state: None,
+                launch_err_code: 0,
+                launch_err_msg: String::new(),
+            })
+        }
+    })
+    .with_application_state_reader({
+        let applications = Arc::clone(&applications);
+        move |_, index, _| {
+            applications.lock().expect("the reads").push(index);
+            Ok(MumuApplicationState::Running)
+        }
+    })
+    .with_nemu_session_opener({
+        let opens = Arc::clone(&opens);
+        move |capture, _, _, _| {
+            opens
+                .lock()
+                .expect("the opens")
+                .push(capture.nemu.instance_id);
+            Err(DeviceError::fatal(
+                "fixture paired open: no device in a test",
+            ))
+        }
+    });
+    let numbered = |alias: &str| {
+        registry
+            .resolve(alias)
+            .expect("a registered instance")
+            .adb_endpoint()
+            .and_then(ResolvedInstanceEndpoint::discovered_binding)
+            .map(DiscoveredInstanceBinding::instance_index)
+    };
+    let open = |alias: &str| {
+        assert!(
+            registry.open_nemu_session(alias, None).is_err(),
+            "no device in a test"
+        );
+    };
+    open(A);
+    open(A);
+    let instructed = || {
+        registry
+            .switch_instance_backends(
+                A,
+                TouchBackendChoice::AdbShellInput,
+                CaptureBackendChoice::NemuIpc,
+            )
+            .expect("the backends an instruction sets");
+    };
+    instructed();
+
+    for (alias, id) in [(C, a), (A, stranger)] {
+        assert!(
+            registry
+                .stage_replacement(InstanceSpec::real(
+                    AFTER.registration(alias, id, nemu_touch, nemu)
+                ))
+                .is_err(),
+            "an instance the table does not hold"
+        );
+    }
+    let staged = registry
+        .stage_replacement(InstanceSpec::real(
+            AFTER.registration(A, a, nemu_touch, nemu),
+        ))
+        .expect("A's new registration");
+    assert_eq!(numbered(A), Some(BEFORE.index), "not in use yet");
+    registry
+        .replace_registered(staged)
+        .expect("A's new registration in use");
+
+    assert_eq!(numbered(A), Some(AFTER.index));
+    let backends = || {
+        let resolved = registry.resolve(A).expect("A");
+        let configuration = resolved.configuration().expect("A's configuration");
+        [
+            configuration.input_backend.clone(),
+            configuration.capture_backend.clone(),
+        ]
+    };
+    assert_eq!(backends(), ["nemu_ipc", "nemu_ipc"], "the file's");
+    open(A);
+    assert_eq!(
+        *applications.lock().expect("the reads"),
+        [BEFORE.index, AFTER.index],
+        "the application's state is read once on each number"
+    );
+    let opened = [BEFORE, BEFORE, AFTER].map(|emulator| Some(i32::from(emulator.index)));
+    assert_eq!(*opens.lock().expect("the opens"), opened);
+    states.lock().expect("the reads").clear();
+    registry.read_instance_state(A).expect("A's emulator");
+    assert_eq!(*states.lock().expect("the reads"), [AFTER.index]);
+    let capture = registry.capture_for_open(A).expect("A's capture");
+    assert_eq!(capture.nemu.instance_id, Some(i32::from(AFTER.index)));
+    assert_eq!(capture.target.port, AFTER.port());
+    instructed();
+    assert_eq!(backends(), ["adb_shell_input", "nemu_ipc"]);
+
+    assert_eq!(numbered(B), Some(other.index), "B's entry stays");
+    let capture = registry.capture_for_open(B).expect("B's capture");
+    assert_eq!(capture.nemu.instance_id, Some(i32::from(other.index)));
+}

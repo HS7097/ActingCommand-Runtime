@@ -26,7 +26,11 @@
 //!   record `ledger.health_observed` and one report for actingd ([`LedgerStorageReport`]); the
 //!   Runtime goes on.
 //! - **The log's length** after each round is what the scrub's whole-file check watches
-//!   ([`WalShared::over_limit`]).
+//!   ([`WalShared::over_check_limit`]), and whether a round has copied the log back
+//!   ([`WalShared::not_copied_back`]) is what it waits for before each table.
+//! - **While that check reads a table** (since 0.12.200) its snapshot holds the log, which is no
+//!   trouble of the copy: the limit the log is watched against is then the check's own,
+//!   `ledger_observer.scrub_whole_file_check_wal_limit_bytes`.
 //! - **The close** ends the thread after the writer and gives the shared connection its level back;
 //!   the last connection to close copies what is left and removes the log, as before. A thread that
 //!   does not end within the close bound (`ledger_observer.close_timeout_ms`) is left behind, and
@@ -49,7 +53,7 @@ use actingcommand_runtime_database::{
 use rusqlite::InterruptHandle;
 use std::fmt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -64,12 +68,18 @@ const fn operation() -> Location {
     LedgerLocation::LedgerWalCheckpoint.location()
 }
 
+fn invalid_config() -> GlobalLedgerError {
+    GlobalLedgerError::fatal(LedgerCode::InvalidLedgerConfig.code(), operation())
+}
+
 /// The background copy of the write-ahead log (`ledger_observer.wal_checkpoint_interval_ms`,
-/// `wal_limit_bytes`, `wal_over_limit_ms`) and the clock it is paced on.
+/// `wal_limit_bytes`, `wal_over_limit_ms`, since 0.12.200
+/// `scrub_whole_file_check_wal_limit_bytes`) and the clock it is paced on.
 #[derive(Clone)]
 pub struct LedgerWalPolicy {
     checkpoint_interval_ms: u64,
     limit_bytes: u64,
+    check_limit_bytes: u64,
     over_limit_ms: u64,
     clock: Arc<dyn LedgerScrubClock>,
 }
@@ -80,6 +90,7 @@ impl fmt::Debug for LedgerWalPolicy {
             .debug_struct("LedgerWalPolicy")
             .field("checkpoint_interval_ms", &self.checkpoint_interval_ms)
             .field("limit_bytes", &self.limit_bytes)
+            .field("check_limit_bytes", &self.check_limit_bytes)
             .field("over_limit_ms", &self.over_limit_ms)
             .finish()
     }
@@ -94,17 +105,26 @@ impl LedgerWalPolicy {
         over_limit_ms: u64,
     ) -> GlobalLedgerResult<Self> {
         if checkpoint_interval_ms == 0 || limit_bytes == 0 || over_limit_ms == 0 {
-            return Err(GlobalLedgerError::fatal(
-                LedgerCode::InvalidLedgerConfig.code(),
-                operation(),
-            ));
+            return Err(invalid_config());
         }
         Ok(Self {
             checkpoint_interval_ms,
             limit_bytes,
+            check_limit_bytes: limit_bytes,
             over_limit_ms,
             clock: process_clock(),
         })
+    }
+
+    /// Since 0.12.200: the log's limit while the scrub's whole-file check reads a table
+    /// (`ledger_observer.scrub_whole_file_check_wal_limit_bytes`; the ordinary limit unless set).
+    /// One below the ordinary limit is `invalid_ledger_config`.
+    pub fn with_check_limit_bytes(mut self, check_limit_bytes: u64) -> GlobalLedgerResult<Self> {
+        if check_limit_bytes < self.limit_bytes {
+            return Err(invalid_config());
+        }
+        self.check_limit_bytes = check_limit_bytes;
+        Ok(self)
     }
 
     /// The clock the rounds are paced on (a test drives its own, never the scrub's).
@@ -123,7 +143,8 @@ pub struct LedgerStorageReport {
     pub developer: String,
 }
 
-/// The write-ahead log is longer than `limit` (`bytes`; `None`: its length could not be read).
+/// The write-ahead log's length (`bytes`; `None`: it could not be read) and the limit it was watched
+/// against, for a log that is longer than it or that is not copied back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct WalOverLimit {
     pub(super) bytes: Option<u64>,
@@ -137,8 +158,13 @@ pub(in crate::global) struct WalShared {
     stop: LedgerScrubStop,
     /// The same kind of latch, raised by the thread as the last thing it does.
     ended: LedgerScrubStop,
-    /// The log's length after the latest round, or [`UNMEASURED`].
+    /// The log's length after the latest round, 0 for one that the next commit starts again, or
+    /// [`UNMEASURED`].
     bytes: AtomicU64,
+    /// Since 0.12.200: whether the latest round left the log copied back ([`Self::not_copied_back`]).
+    copied_back: AtomicBool,
+    /// Since 0.12.200: the scrub's whole-file check reads a table, whose snapshot holds the log.
+    check_reads: AtomicBool,
     /// The interrupt of the thread's connection while a round copies.
     interrupt: Mutex<Option<InterruptHandle>>,
     reports: Mutex<Vec<LedgerStorageReport>>,
@@ -159,23 +185,68 @@ impl WalShared {
             stop: LedgerScrubStop::new(),
             ended: LedgerScrubStop::new(),
             bytes: AtomicU64::new(UNMEASURED),
+            copied_back: AtomicBool::new(false),
+            check_reads: AtomicBool::new(false),
             interrupt: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
         })
     }
 
-    /// Whether the log is longer than `ledger_observer.wal_limit_bytes`, as the latest round
-    /// measured it. Without a round (the thread did not start, or it ended) the log's file is
-    /// measured, which is never shorter; a length that cannot be read counts as over the limit.
-    pub(super) fn over_limit(&self) -> Option<WalOverLimit> {
-        let bytes = match self.bytes.load(Ordering::Relaxed) {
+    /// The log's length as the latest round measured it, 0 once it is copied whole and no commit has
+    /// touched it since. Without a round (none has run yet, the thread did not start, or it ended) the
+    /// log's file is measured, which is never shorter; `None` when that cannot be read.
+    fn length(&self) -> Option<u64> {
+        match self.bytes.load(Ordering::Relaxed) {
             UNMEASURED => self.database.wal_file_bytes(operation()).ok(),
             bytes => Some(bytes),
-        };
-        let limit = self.policy.limit_bytes;
+        }
+    }
+
+    /// Whether the log is longer than `limit`; a length that cannot be read counts as longer.
+    fn over(&self, limit: u64) -> Option<WalOverLimit> {
+        let bytes = self.length();
         bytes
             .is_none_or(|bytes| bytes > limit)
             .then_some(WalOverLimit { bytes, limit })
+    }
+
+    /// Whether the log is longer than `ledger_observer.wal_limit_bytes`, its ordinary limit.
+    pub(super) fn over_limit(&self) -> Option<WalOverLimit> {
+        self.over(self.policy.limit_bytes)
+    }
+
+    /// Whether the log is longer than the whole-file check lets it grow while it reads a table
+    /// (`ledger_observer.scrub_whole_file_check_wal_limit_bytes`).
+    pub(super) fn over_check_limit(&self) -> Option<WalOverLimit> {
+        self.over(self.policy.check_limit_bytes)
+    }
+
+    /// Whether what a snapshot held is still in the log: the latest round did not copy it whole, or
+    /// the log, copied whole, is longer than its ordinary limit and commits go on adding to it.
+    /// Without a round a log's file longer than that limit is taken for it.
+    pub(super) fn not_copied_back(&self) -> Option<WalOverLimit> {
+        if self.bytes.load(Ordering::Relaxed) == UNMEASURED {
+            return self.over_limit();
+        }
+        (!self.copied_back.load(Ordering::Relaxed)).then(|| WalOverLimit {
+            bytes: self.length(),
+            limit: self.policy.limit_bytes,
+        })
+    }
+
+    /// The whole-file check begins (`true`) or has ended a table.
+    pub(super) fn set_check_reads(&self, reads: bool) {
+        self.check_reads.store(reads, Ordering::Relaxed);
+    }
+
+    /// How often the log is copied, and measured (`ledger_observer.wal_checkpoint_interval_ms`).
+    pub(super) fn checkpoint_interval_ms(&self) -> u64 {
+        self.policy.checkpoint_interval_ms
+    }
+
+    /// How long a log over its limit goes unsaid (`ledger_observer.wal_over_limit_ms`).
+    pub(super) fn over_limit_ms(&self) -> u64 {
+        self.policy.over_limit_ms
     }
 
     /// Sets whether the shared connection's commits copy the log; waits for that connection.
@@ -520,11 +591,11 @@ impl LogWatch {
     ) {
         let bytes = match copied {
             Ok(Some(copy)) => Some(copy.wal_bytes()),
-            Ok(None) | Err(_) => shared.database.wal_file_bytes(operation()).ok(),
+            // Another connection's checkpoint was under way: what was measured before stands. The
+            // log's file says its largest use so far, which one long check leaves far over the limit.
+            Ok(None) => shared.length(),
+            Err(_) => shared.database.wal_file_bytes(operation()).ok(),
         };
-        shared
-            .bytes
-            .store(bytes.unwrap_or(UNMEASURED), Ordering::Relaxed);
         self.watch_failures(shared, queue, copied, now_ms);
         // A log copied whole that no commit has touched since the round before waits for nothing:
         // the next commit starts it again.
@@ -539,10 +610,27 @@ impl LogWatch {
                 false
             }
         };
+        // So nothing of such a log is in use, however long it has grown.
+        let in_use = if settled { Some(0) } else { bytes };
+        shared
+            .bytes
+            .store(in_use.unwrap_or(UNMEASURED), Ordering::Relaxed);
+        let copied_whole =
+            matches!(copied, Ok(Some(copy)) if copy.copied_frames() == copy.wal_frames());
+        let short = in_use.is_some_and(|bytes| bytes <= shared.policy.limit_bytes);
+        shared
+            .copied_back
+            .store(copied_whole && short, Ordering::Relaxed);
+        // While the whole-file check reads a table the log may be as long as that check lets it.
+        let limit = if shared.check_reads.load(Ordering::Relaxed) {
+            shared.policy.check_limit_bytes
+        } else {
+            shared.policy.limit_bytes
+        };
         // A length that cannot be read neither starts a stretch nor ends one.
         if let Some(bytes) = bytes {
-            let over = !settled && bytes > shared.policy.limit_bytes;
-            self.watch_length(shared, queue, (over, bytes), now_ms);
+            let over = !settled && bytes > limit;
+            self.watch_length(shared, queue, (over, bytes), limit, now_ms);
         }
     }
 
@@ -583,6 +671,7 @@ impl LogWatch {
         shared: &WalShared,
         queue: &CaptureQueue,
         (over, bytes): (bool, u64),
+        limit: u64,
         now_ms: u64,
     ) {
         let (edge, since) = if over {
@@ -609,7 +698,6 @@ impl LogWatch {
             Some(LedgerSegmentEdge::Ended) => "segment_edge=ended ",
             None => "",
         };
-        let limit = shared.policy.limit_bytes;
         shared.say(
             queue,
             Outcome::new(LedgerCode::LedgerWalOverLimit)

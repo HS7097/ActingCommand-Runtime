@@ -64,6 +64,9 @@ pub mod run_evidence;
 // Workflow #398 RD-1c: `devices list|bind|unbind` (MCP `ac_devices`, `ac_device_bind`,
 // `ac_device_unbind`).
 pub mod devices;
+// Workflow #513 hot slice 6 (since 0.12.200): what the Runtime that runs does of a binding `devices
+// bind` or `devices unbind` wrote.
+mod binding_apply;
 
 // Workflow #410 item 6: `capability-gap` (MCP `ac_capability_gap`), the local capability-gap log.
 pub mod capability_gap;
@@ -241,6 +244,10 @@ mod gate_479_f2;
 // lists every alias of it; the private file's reader takes a device bound twice.
 #[cfg(test)]
 mod gate_479_g1;
+// Test-only: Workflow #513 hot slice 6: `devices bind` and `devices unbind` taken in use by the
+// Runtime that runs.
+#[cfg(test)]
+mod gate_513_hot6;
 // Test-only: the adb gate, S0, the adb server a `devices` call asks and what its adb is started
 // with.
 #[cfg(test)]
@@ -269,6 +276,10 @@ mod gate_434_lab7;
 // answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
 #[cfg(test)]
 mod gate_501_l1;
+// Test-only: since 0.12.200, an A/B installation, by the place of a program or by a root given, is
+// refused as the installer refuses it, never read as a single-location root or as no root.
+#[cfg(test)]
+mod gate_retire_ab_slots;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]
@@ -350,7 +361,9 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             devices::KEY_SALT_FLAG,
             devices::KEY_SALT_ENV_FLAG,
         ],
-        "devices" if action == Some(devices::UNBIND) => &["--state-root"],
+        // Workflow #513 hot slice 6: `--root`, the module's own, whose configuration says which
+        // applications one phone has; no word of the row's usage.
+        "devices" if action == Some(devices::UNBIND) => &["--state-root", "--root"],
         // Workflow #410 item 6: both texts are required; no root is read.
         capability_gap::COMMAND => &["--capability", "--why"],
         // Workflow #411 B15 R6: `remedy set` writes one scope's rows, an instance's or a game's

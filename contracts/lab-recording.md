@@ -2443,10 +2443,9 @@ Workflow #390 LAB-2. A step's effect may be a drag or a long press instead of a 
 Workflow #396 LAB-3. actinglab and the Lab load the OCR provider the Runtime uses: the
 in-process `ppocr-ctc` engine over the model folders (`models\<model_ref>\`) of the vision root
 that the Runtime configuration's `vision` section names (`root`, else `vision` beside the install
-root), always on the CPU whatever `vision.execution_provider` says. actinglab reads the
-configuration its installation selects, or, on a single-location root
-(`runtime\BUILD-MANIFEST.json` two levels above it, no install selection; Workflow #411 A12),
-`<root>\actingd.config.json`; outside both there is none. As in the Runtime, model files are read
+root), always on the CPU whatever `vision.execution_provider` says. actinglab reads, on a
+single-location root (`runtime\BUILD-MANIFEST.json` two levels above it; Workflow #411 A12),
+`<root>\actingd.config.json`; outside every root there is none. As in the Runtime, model files are read
 and ONNX Runtime is initialised on the first OCR request. The mark
 self-test, `record stop`'s first decision and cross-check, `observe`, `recognize`, `is-visible`,
 `detect-page`, `current-page`, the guard target of `do`/`wait` and the `package dry-run` replay

@@ -343,11 +343,14 @@ fn main() -> ExitCode {
 /// stderr with exit 1, else the envelope (`--json`, or stdout no terminal) or the output for
 /// people, and the exit codes 0 and 2 to 6.
 fn envelope_main(invocation: OwnInvocation) -> ExitCode {
-    // Parsed admission refuses retired production before installation selection takes a slot.
+    // Parsed admission refuses retired production before the installation is looked at. Since 0.12.200
+    // an A/B installation is refused as the installer refuses it.
     if invocation.is_ok()
-        && let Err(error) = actingcommand_contract::process_installation()
+        && let Err(refused) = actingcommand_lab_ops::locate::refuse_ab_process(
+            actingcommand_lab_ops::codes::InstallLocation::Status,
+        )
     {
-        eprintln!("FATAL actinglab: {error}");
+        eprintln!("FATAL actinglab: {refused}");
         return ExitCode::FAILURE;
     }
     let (text, exit_code) = enveloped(&run_invocation(invocation));

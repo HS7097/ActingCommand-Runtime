@@ -254,6 +254,9 @@ pub use instance_change::{
 mod instance_discovery;
 // Workflow #513 B1-4: the apply of an `ApplyInstanceChange` that changes one instance's entry.
 mod instance_edit;
+// Workflow #513 hot slice 6: the apply of an `ApplyInstanceChange` by whose files one handset alone is
+// bound anew.
+mod instance_rebind;
 // Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
 mod instance_remove;
 // Workflow #501 E1: the apply of an `ApplyInstanceChange` that changes the external runners alone.
@@ -8269,6 +8272,23 @@ impl RegisteredInstance {
             .is_some_and(ResolvedInstanceEndpoint::is_pending)
     }
 
+    /// Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+    /// resolve"): why the start's discovery resolved no emulator for this instance's entry; `None`
+    /// for every other instance.
+    fn unresolved_emulator(&self) -> Option<&Outcome> {
+        self.adb_endpoint
+            .as_ref()
+            .and_then(ResolvedInstanceEndpoint::unresolved)
+    }
+
+    /// Whether nothing acts on this instance without a person asking: the start does not prepare
+    /// it and the idle planner plans nothing for it. A handset of a device system that lacks
+    /// something scheduling needs ([`Self::device_system_not_schedulable`]), and (since 0.12.200)
+    /// an instance whose emulator the start did not resolve.
+    fn inert(&self) -> bool {
+        self.device_system_not_schedulable().is_some() || self.unresolved_emulator().is_some()
+    }
+
     /// Workflow #317 sc3: whether the Runtime prepares and self-checks this instance's device
     /// connection and gates its policy availability on that self-check: a physical instance
     /// with a device endpoint (bound or pending), as the device registry assembles every
@@ -8306,14 +8326,16 @@ impl RegisteredInstance {
     /// Workflow #429 R-3 (register §1.272): whether an automatic emulator start may start this
     /// instance's emulator once its `start_emulator` is on: a physical instance bound by discovery
     /// (pending or bound), whose emulator the provider starts by its binding key. A fixture, a
-    /// handset and an instance bound by its port are not.
+    /// handset and an instance bound by its port are not. Since 0.12.200 one whose emulator the
+    /// start did not resolve is one too, so its entry's `start_emulator` stays the valid setting it
+    /// is; nothing starts its emulator all the same: the daemon start starts pending instances, the
+    /// watch reads instances with a discovery binding and the idle planner leaves it out
+    /// ([`Self::inert`]).
     fn emulator_start_candidate(&self) -> bool {
         self.provenance == ExecutionBackendProvenance::PhysicalDevice
-            && self
-                .adb_endpoint
-                .as_ref()
-                .and_then(ResolvedInstanceEndpoint::discovered_binding)
-                .is_some()
+            && self.adb_endpoint.as_ref().is_some_and(|endpoint| {
+                endpoint.discovered_binding().is_some() || endpoint.unresolved().is_some()
+            })
     }
 }
 
@@ -10420,6 +10442,8 @@ fn ledger_failure_plan(
         section.wal_limit_bytes,
         section.wal_over_limit_ms,
     )
+    // Since 0.12.200: the log's limit while the whole-file check reads a table.
+    .and_then(|wal| wal.with_check_limit_bytes(section.scrub_whole_file_check_wal_limit_bytes))
     .map_err(refused)?;
     #[cfg(test)]
     let wal = match &config.ledger_wal_clock_for_test {

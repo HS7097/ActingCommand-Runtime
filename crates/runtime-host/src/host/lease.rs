@@ -4660,20 +4660,25 @@ const fn kind_capacity(kind: ClaimKind) -> CapacityUse {
 }
 
 /// The typed refusal of every device-facing path while a discovery binding is pending: the
-/// discovered instance was stopped and has reported no ADB port yet.
+/// discovered instance was stopped and has reported no ADB port yet. Since 0.12.200 also of an
+/// instance whose emulator the start's discovery did not resolve, that refusal its cause.
 pub(super) fn instance_not_running(instance: &RegisteredInstance) -> RuntimeHostResult<()> {
-    if !instance.endpoint_pending() {
+    let unresolved = instance.unresolved_emulator();
+    if unresolved.is_none() && !instance.endpoint_pending() {
         return Ok(());
     }
-    let mut error = RuntimeHostError::request(
+    let error = RuntimeHostError::request(
         HostCode::InstanceNotRunning,
         HostLocation::RequireBoundAdbEndpoint,
         RuntimeErrorCode::InvalidRequest,
-    )
-    .with_native_detail(format!(
-        "instance_alias={}; adb_endpoint=pending; start the instance with emulator control first",
-        instance.instance_alias
-    ));
+    );
+    let mut error = match unresolved {
+        Some(refusal) => error.with_caused_by(refusal.clone()),
+        None => error.with_native_detail(format!(
+            "instance_alias={}; adb_endpoint=pending; start the instance with emulator control first",
+            instance.instance_alias
+        )),
+    };
     error.lifecycle.instance_id = Some(instance.instance_id);
     Err(error)
 }
@@ -4806,21 +4811,25 @@ impl SchedulingNeeds {
 /// admission, before anything of the instance's stand-in registration is looked at (a key table,
 /// a read of its screen, the ADB baseline, a backend), and records nothing; fix round 2: also at
 /// the entry of a person's self-check and ladder drill (whose own `command.rejected` the drill
-/// writes).
+/// writes). Since 0.12.200 an instance whose emulator the start's discovery did not resolve is
+/// refused every operation here the same way, its cause that refusal: nothing reaches its stand-in
+/// registration either.
 pub(super) fn device_system_refusal(
     instance: &RegisteredInstance,
     operation: DeviceOperation,
     location: impl Into<Location>,
 ) -> Option<RuntimeHostError> {
-    // Workflow #479 F-3a: split by operation: the capture's backend and the input's.
-    if operation.has_backend_on(instance.handset_system()?) {
+    let cause = if let Some(refusal) = instance.unresolved_emulator() {
+        refusal.clone()
+    } else if operation.has_backend_on(instance.handset_system()?) {
+        // Workflow #479 F-3a: split by operation: the capture's backend and the input's.
         return None;
-    }
+    } else {
+        actingcommand_contract::outcome::Outcome::new(HostCode::DeviceSystemBackendMissing)
+    };
     let mut error =
         RuntimeHostError::request(operation.code(), location, RuntimeErrorCode::InvalidRequest)
-            .with_caused_by(actingcommand_contract::outcome::Outcome::new(
-                HostCode::DeviceSystemBackendMissing,
-            ));
+            .with_caused_by(cause);
     error.lifecycle.instance_id = Some(instance.instance_id);
     Some(error)
 }

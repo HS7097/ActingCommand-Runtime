@@ -51,29 +51,29 @@ pub(crate) fn installation_state_root() -> Option<Result<PathBuf, Outcome>> {
     installation_location().map(|found| found.map(|location| location.state_root))
 }
 
-/// #463 S2-1b: the location of the installation this process runs from (its root, its selection,
-/// its selected configuration and its state root), as [`installation_state_root`] locates it, the
+/// #463 S2-1b: the location of the installation this process runs from (its root, its
+/// configuration and its state root), as [`installation_state_root`] locates it, the
 /// variable aside: `None` when the program runs from no installation, else the location or why it
 /// could not be located. In test builds the place a test set (`super::authoring::test_place`).
 /// `record ready` and `record stop` read the instance's game and server from its configuration.
 pub(crate) fn installation_location() -> Option<Result<Location, Outcome>> {
     #[cfg(test)]
     if let Some(program) = super::authoring::test_place::program() {
-        return locate::installed_location_from(&program, None).transpose();
+        return locate::installed_location_from(&program).transpose();
     }
     locate::installed_location().transpose()
 }
 
 /// FACT-PREFIX fix round 1 (the independent review's B6): the install root this process's program
-/// runs from by its place alone (`lab_ops::locate::program_root`), reading neither the root's
-/// selection nor its configuration, or why there is none (`install_root_unresolved` outside any
+/// runs from by its place alone (`lab_ops::locate::program_root`), without reading the root's
+/// configuration, or why there is none (`install_root_unresolved` outside any
 /// installed root). In test builds the place a test set (`super::authoring::test_place`), as
 /// [`installation_location`] reads it. Its Runtime manifest says whether the Runtime keeps a fact
 /// read's prefixes (`lab_ops::runtime_facts`).
 pub(crate) fn program_root() -> Result<PathBuf, Outcome> {
     #[cfg(test)]
     if let Some(program) = super::authoring::test_place::program() {
-        return locate::program_root_of(&program, None);
+        return locate::program_root_of(&program);
     }
     locate::program_root()
 }

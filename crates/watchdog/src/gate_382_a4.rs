@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #382 A-4, test plan v2.2 APPS-G12 (inventory-apps.md key 25, "Tick orchestration"), on
-// the APPS-I3 seams (`start::TickSeams`): one whole `run-once --from-task` tick over a real A/B
-// root, with a fake machine in place of the CIM probe, the spawn, the started process, the
+// the APPS-I3 seams (`start::TickSeams`): one whole `run-once --from-task` tick over a real
+// single-location root, with a fake machine in place of the CIM probe, the spawn, the started process, the
 // owner's health probe and the clock. Every expected value comes from the requirement:
 // - contracts/runtime-watchdog.md, "Observation" item 5 (W tried shared; a free lock stays held
 //   shared until the tick ends), "Decision" rows 7a and 7f, and "Start" (readiness polled every
@@ -26,7 +26,6 @@ use super::start::{Attempt, StartedProcess, StartedState, Target, TickSeams};
 use super::{Report, run_once_with};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -262,23 +261,20 @@ fn describe(report: &Report) -> String {
         .map_or_else(|error| error.to_string(), |line| line.to_string())
 }
 
-// An A/B root with slot A and generation 1 whose zero-instance config names `<root>\state`: its
-// fixed entry exists, acsetup's writer lock is free, and the owner journal's last record is
+// A single-location root whose zero-instance config names `<root>\state` (an A/B root until 0.12.200):
+// its fixed entry exists, the installer's writer lock is free, and the owner journal's last record is
 // active while nothing holds the owner lock (the Runtime crashed), so the tick considers a start.
 // #503 HALT-1 (`gate_503_halt1`) ticks on it too.
 pub(super) fn install_root(base: &Path) -> PathBuf {
     let root = base.join("install");
-    let generation = root.join("install").join("generations").join("1");
-    for directory in [
-        root.join("A"),
-        generation.clone(),
-        root.join("state"),
-        root.join("runtime"),
-    ] {
-        fs::create_dir_all(directory).expect("create a fixture directory");
+    for directory in ["install", "state", "runtime"] {
+        fs::create_dir_all(root.join(directory)).expect("create a fixture directory");
     }
-    let members = br#"{"fixture":"watchdog-tick"}"#;
-    fs::write(root.join("A").join("MEMBERS.json"), members).expect("write the members");
+    fs::write(
+        root.join("runtime").join("BUILD-MANIFEST.json"),
+        br#"{"fixture":"watchdog-tick"}"#,
+    )
+    .expect("write the build manifest");
     let config = serde_json::to_vec(&json!({
         "schema_version": "actingcommand.actingd.config.v1",
         "state_root": root.join("state"),
@@ -288,24 +284,7 @@ pub(super) fn install_root(base: &Path) -> PathBuf {
         "instances": []
     }))
     .expect("the config JSON");
-    fs::write(generation.join("actingd.config.json"), &config).expect("write the config");
-    fs::write(root.join("install").join("slot-A.lock"), b"").expect("write the slot lock");
-    let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-    let selection = json!({
-        "schema_version": "actingcommand.install-selection.v1",
-        "slot": "A",
-        "generation": 1,
-        "members": { "path": "A/MEMBERS.json", "sha256": digest(members) },
-        "config": {
-            "path": "install/generations/1/actingd.config.json",
-            "sha256": digest(&config)
-        }
-    });
-    fs::write(
-        root.join("install").join("active.json"),
-        serde_json::to_vec(&selection).expect("the selection JSON"),
-    )
-    .expect("write the selection");
+    fs::write(root.join("actingd.config.json"), config).expect("write the config");
     fs::write(root.join("runtime").join("actingcommand-actingd.exe"), b"")
         .expect("write the fixed entry");
     fs::write(root.join("install").join("writer.lock"), b"").expect("write the writer lock");

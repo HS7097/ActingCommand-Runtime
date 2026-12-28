@@ -115,6 +115,13 @@
 //!   two end agreeing on the instance, or the operation does not end ([`fitted`], [`end_replaced`]); and
 //!   the restart that gives an application its group is not taken while somebody has its phone
 //!   ([`phone_in_use`]).
+//! - An emulator renumbered (Workflow #513, since 0.12.200; the coordinator's rulings of 12-28): the
+//!   apply of a change that says which emulator the entry is also asks for the emulator before and the
+//!   one now ([`send`]), and the answer says both ([`DeviceSaid`]). When the two do not have one name, or
+//!   the Runtime did not say, the pause the operation set is not handed back by it: a person looks first
+//!   whether it is the emulator meant, then ends it with `release-hold`, or takes the change back. So too
+//!   where `op resume` finds no Runtime running: the release step then ends refused as the release of any
+//!   hold does, and its answer says what to look at once a Runtime runs on the file.
 
 use super::config_swap::{self, BY_HAND, Candidate, PAIR, PairSaid};
 use super::deploy::StepEnd;
@@ -131,8 +138,8 @@ use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    BACKEND_MEMBERS, DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange,
-    InstanceChangeKind, SchedulingPauseReason, SchedulingResumeSelfCheck,
+    BACKEND_MEMBERS, DeviceLinkState, EMULATOR_MEMBERS, INSTANCE_ADDED_PAUSE_REASON,
+    InstanceChange, InstanceChangeKind, SchedulingPauseReason, SchedulingResumeSelfCheck,
     TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 use actingcommand_lab_ops::devices::AliasRow;
@@ -258,8 +265,34 @@ const BACKENDS_NOTE: &str = "the new backends are opened for the first time when
 /// commands (`steps`) in their order, which no form of `next` has, and what it says of itself.
 const WAY_OUT: &str = "way_out";
 const WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that passes ends that while \
-                            the Runtime runs; when the backends in use cannot pass one, a restart \
-                            ends it: run these in order, the file put in place while no Runtime runs";
+                            the Runtime runs; when the backends in use cannot pass one, or the \
+                            emulator in use is gone, a restart ends it: run these in order, the file \
+                            put in place while no Runtime runs";
+/// Since 0.12.200: the `runtime-client` revision whose apply answers the device a changed instance had
+/// and the one it has now, when it is asked.
+const DEVICE_REVISION: u64 = 46;
+/// Since 0.12.200: the member of an answer that says both emulators of a changed entry
+/// ([`DeviceSaid`]), its member that says whether they have one name, and what it says of itself when
+/// they do not or it is not known.
+pub(crate) const DEVICE: &str = "device";
+const SAME_NAME: &str = "same_name";
+const DEVICE_NOTE: &str = "the emulator under the new number is not known to have the name the one \
+                           before had: the pause this change set stays until somebody has looked \
+                           whether it is the emulator meant; next names the release-hold that ends \
+                           it, and change_back takes the change back";
+/// [`DEVICE_NOTE`] where the pause on the instance is not the operation's to keep.
+const DEVICE_THEIRS_NOTE: &str = "the emulator under the new number is not known to have the name the \
+                                  one before had: look whether it is the emulator meant before the \
+                                  instance's pause, which this change did not set, ends; change_back \
+                                  takes the change back";
+/// [`DEVICE_NOTE`] where `op resume` took the change for made with no Runtime running, so that none said
+/// which emulator the instance is on now.
+const DEVICE_UNREAD_NOTE: &str = "the instance's emulator number was changed in the file, and no Runtime \
+                                  ran to say which emulator that is: once one runs on the file, look \
+                                  whether it is the emulator meant before the instance's pause ends; \
+                                  change_back takes the change back";
+/// Since 0.12.200: what a release step that hands nothing back says for it ([`DeviceSaid::kept`]).
+pub(crate) const DEVICE_TO_CHECK: &str = "device_to_check";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
 /// Runtime takes only with a restart, and the member that holds a change it answered.
 const RESTART_KEYS: &str = "restart_keys";
@@ -629,13 +662,18 @@ fn changes(journal: &Journal) -> bool {
 
 /// Workflow #513 B1-4: whether the operation of a journal holds the one instance its apply is of, a
 /// removal's or a change's that needs it quiet ([`held_target`]), and has not handed it back by its
-/// own release step.
+/// own release step (since 0.12.200: one that kept the hold for a look, [`DEVICE_TO_CHECK`], handed
+/// nothing back).
 pub(crate) fn holds_target(journal: &Journal) -> bool {
     held_target(journal).is_some()
-        && !journal
-            .steps
-            .iter()
-            .any(|step| step.kind == StepKind::ReleaseHold && step.state == StepState::Done)
+        && !journal.steps.iter().any(|step| {
+            step.kind == StepKind::ReleaseHold
+                && step.state == StepState::Done
+                && step
+                    .evidence
+                    .as_ref()
+                    .is_none_or(|evidence| evidence.get("skipped").is_none())
+        })
 }
 
 /// Whether the Runtime uses the file the step applies.
@@ -1114,7 +1152,8 @@ fn hold_target(
 /// evidence), or by a later one (`earlier` what the runs before recorded: its record is added to
 /// it). An answered change is recorded and checked ([`verify`]); a refusal is recorded before
 /// anything else (ruling 36), then ended ([`refused_apply`]); no answer that settles it is the
-/// caller's failure, the step left `started`.
+/// caller's failure, the step left `started`. Since 0.12.200 the apply of a changed emulator asks for
+/// both emulators too, of a Runtime that declares [`DEVICE_REVISION`].
 fn send(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1129,12 +1168,14 @@ fn send(
         None => answer,
         Some(evidence) => resumed(evidence.clone(), answer),
     };
-    let answered = operation.host().runtime().apply_instance_change(
-        state_root,
-        &intent.config_sha256,
-        None,
-        false,
-    );
+    let runtime = operation.host().runtime();
+    let asks_for_the_device = emulator_record(operation.journal()).is_some()
+        && declares(operation.paths(), DEVICE_REVISION);
+    let answered = if asks_for_the_device {
+        runtime.apply_instance_change_with_device(state_root, &intent.config_sha256)
+    } else {
+        runtime.apply_instance_change(state_root, &intent.config_sha256, None, false)
+    };
     match answered {
         Ok(change) => {
             let evidence = record(json!({"sent": true, "change": change}));
@@ -1395,6 +1436,94 @@ fn took_effect(journal: &Journal) -> bool {
                 && matches!(step.state, StepState::Started | StepState::Done)
                 && !step.evidence.as_ref().is_some_and(not_applied)
         })
+}
+
+/// Since 0.12.200: the journal's record of a change that says which emulator the entry is
+/// ([`EMULATOR_MEMBERS`]); `None` for any other operation.
+fn emulator_record(journal: &Journal) -> Option<&Value> {
+    journal
+        .inputs
+        .get(config_swap::CHANGED_INPUT)
+        .filter(|record| {
+            record
+                .get("changed_members")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|member| EMULATOR_MEMBERS.contains(&member))
+        })
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "Replacing the configuration without a restart"): what
+/// the Runtime answered of the emulator a changed entry was on and the one it is on now, the answer's
+/// [`DEVICE`]: `{alias, from?, to?, same_name, note?, change_back?}`. `same_name` as the Runtime
+/// answered it, `null` when its answer never came or named no device.
+pub(crate) struct DeviceSaid {
+    value: Value,
+    change_back: Option<Value>,
+    /// Whether the operation keeps the pause it set, for a person to look: unless the two are known to
+    /// have one name.
+    pub(crate) kept: bool,
+    /// Whether a running Runtime was checked on the change; `false` when `op resume` found none, whose
+    /// next start takes the file.
+    pub(crate) checked: bool,
+}
+
+impl DeviceSaid {
+    /// Of the `config_replace` `journal`, whose apply step is done with the change in place; `None` for
+    /// any other operation.
+    pub(crate) fn of(journal: &Journal) -> Option<Self> {
+        let record = emulator_record(journal).filter(|_| took_effect(journal))?;
+        let evidence = journal
+            .steps
+            .iter()
+            .find(|step| step.kind == StepKind::ApplyChange)?
+            .evidence
+            .as_ref()?;
+        let runs = evidence.get(RESUMED).and_then(Value::as_array);
+        let answered = runs
+            .into_iter()
+            .flatten()
+            .rev()
+            .chain(std::iter::once(evidence))
+            .find_map(|run| run.get("change")?.get(DEVICE));
+        let same_name = answered
+            .and_then(|device| device.get(SAME_NAME))
+            .and_then(Value::as_bool);
+        let mut value = json!({"alias": record.get("alias")});
+        for side in ["from", "to"] {
+            if let Some(device) = answered.and_then(|device| device.get(side)) {
+                value[side] = device.clone();
+            }
+        }
+        value[SAME_NAME] = json!(same_name);
+        Some(Self {
+            value,
+            change_back: restore_words(journal),
+            kept: same_name != Some(true),
+            checked: evidence.get(VERIFIED).is_some(),
+        })
+    }
+
+    /// The answer's member, whose hold `hold_kept` says the operation kept: where a person is to look,
+    /// a note and the way back too.
+    pub(crate) fn answer(&self, hold_kept: bool) -> Value {
+        let mut value = self.value.clone();
+        if self.kept {
+            value["note"] = json!(if !self.checked && value.get("to").is_none() {
+                DEVICE_UNREAD_NOTE
+            } else if hold_kept {
+                DEVICE_NOTE
+            } else {
+                DEVICE_THEIRS_NOTE
+            });
+            if let Some(words) = &self.change_back {
+                value["change_back"] = words.clone();
+            }
+        }
+        value
+    }
 }
 
 /// What a code of the Runtime host says that this module reads ([`host_said`]).

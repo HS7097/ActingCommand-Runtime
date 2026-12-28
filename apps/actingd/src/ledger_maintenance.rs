@@ -74,11 +74,6 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     }
     let config =
         config.ok_or_else(|| ActingdError::config(ActingdCode::MaintenanceConfigMissing))?;
-    let purpose = if matches!(operation, LedgerMaintenanceOperation::Verify) {
-        actingcommand_contract::InstallConfigPurpose::CandidateCheck
-    } else {
-        actingcommand_contract::InstallConfigPurpose::Running
-    };
     // Workflow #453 S11: run from an installation root (the directory of `--config` holding the
     // installer's `install\state.json`), every pass, `verify` without flags included, takes the
     // owner and so checks the state root's installation record before it does; nothing is minted
@@ -87,7 +82,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         .map_err(|error| {
             ActingdError::runtime(error).with_report("activated", serde_json::Value::Bool(false))
         })?;
-    let file = config::load_for(&config, purpose).map_err(ActingdError::config)?;
+    let file = config::load(&config).map_err(ActingdError::config)?;
     // #422 LN-VERIFY: the bounded `verify` reads how many records the start authenticates; every
     // other pass reads no key through the configuration mechanism, as before.
     let bounded_manifest = (matches!(operation, LedgerMaintenanceOperation::Verify)

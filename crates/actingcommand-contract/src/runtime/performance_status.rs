@@ -169,7 +169,9 @@ pub enum LedgerCheckPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerCheckInterruption {
-    /// The write-ahead log passed `ledger_observer.wal_limit_bytes`.
+    /// The write-ahead log passed the limit it has while a table is read
+    /// (`ledger_observer.scrub_whole_file_check_wal_limit_bytes`; until 0.12.200
+    /// `ledger_observer.wal_limit_bytes`), or was not copied back before the next table.
     LogOverLimit,
     /// The Runtime ended while the check ran; the next one found it so as it opened the ledger.
     RuntimeEnded,

@@ -29,8 +29,8 @@ declares the command's mode in the same commit; a command without a declaration 
   (it reads or prints, is retired or reserved, or always refuses); `--dry-run` does not change its
   behaviour.
 
-Retired resource production is refused during pure parsed admission, before installation
-selection or a slot lock, configuration loading, recording directories or locks, and output
+Retired resource production is refused during pure parsed admission, before the installation
+is looked at, configuration loading, recording directories or locks, and output
 files. The same refusal applies when an explicitly named retired command carries `--dry-run`
 or `--version`. Author a content directory or use the retained Lab recording workflow, then
 use `package bundle` (`package digest` is retired, Workflow #336 PKG-S5).

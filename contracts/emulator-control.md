@@ -320,7 +320,10 @@ the host the binding will be completed with, but no port; the startup `runtime.i
 event carries `binding_source: discovered` with the discovered index, name and provider version
 and with `adb_host` and `adb_port` omitted; the Lab's `status <instance>` reports `adb_port: null`
 for it. Nothing is ever bound with a guessed port. A stopped instance elsewhere in the inventory
-does not break discovery either.
+does not break discovery either. An instance whose entry discovery did not resolve is not pending:
+no emulator is known for it, and every control of it is refused `emulator_control_unavailable`
+until a later start, or a change of the entry the running Runtime takes, resolves the entry
+(`contracts/provider-startup.md`, "An entry the discovery does not resolve", since 0.12.200).
 
 While the binding is pending, every path that would open the instance's device session refuses
 typed before any backend is touched, host code `instance_not_running` (`invalid_request`,
@@ -2381,9 +2384,8 @@ actingcommand-actingd discover [--config <file> [--install-root <root>]] [--mumu
 - **Arguments.** Each option at most once, with a non-empty value; `--install-root` only with
   `--config`; `--mumu-root` an absolute folder. Anything else is `invalid_arguments` (the
   contract's shared code), before anything is read.
-- **Read only.** No state root, no owner lock, no ledger, no socket; nothing is written. In an
-  A/B installation it holds its slot's shared lock while it runs, as check-config does
-  (`process_slot_lock`), and no other lock. Of the configuration file it reads only `mumu_root`
+- **Read only.** No state root, no owner lock, no ledger, no socket; nothing is written and no
+  lock is held. Of the configuration file it reads only `mumu_root`
   and the entries' binding keys (`instance_index`, `instance_name`), each by
   the rule a start applies to it: the file is loaded as check-config loads it (its refusals at
   stage `config_load`), then `mumu_root_invalid`, `device_config_invalid` and

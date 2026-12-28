@@ -90,7 +90,8 @@ impl ConfiguredProvider {
 }
 
 /// Workflow #513 B1-1b (`instance_change.rs`): an entry bound by discovery that a change applied
-/// while the Runtime runs adds, with the configuration's device groups and the instances the
+/// while the Runtime runs adds, or (since 0.12.200) binds to another emulator, with the
+/// configuration's device groups and the instances the
 /// Runtime holds bound by discovery (alias, index, endpoint). It is completed from one discovery
 /// report by the start's own steps for a deferred entry: the capability profile's admission and
 /// the entry's resolution (no match, several, a declared value the discovery contradicts:
@@ -264,14 +265,15 @@ fn sharing_refused(aliases: [&String; 2], key: &'static str) -> DeferredRefusal 
 /// Workflow #513 B1-1b: [`undeclared_sharing_after_discovery`] of an entry bound by discovery
 /// added while the Runtime runs (`added`, the last of the configuration), against the instances
 /// the Runtime holds bound by discovery (`others`) and the explicit entries: the pairs the added
-/// entry is in, each as the start names it.
+/// entry is in, each as the start names it. Since 0.12.200 of a changed entry too, which the Runtime
+/// holds itself: its own place before the change is no other entry's.
 pub(super) fn undeclared_sharing_of_added(
     added: &DiscoveredEntry,
     others: &[DiscoveredEntry],
     groups: &DeviceGroups,
 ) -> Option<DeferredRefusal> {
     let (alias, index, _) = added;
-    for (other, other_index, _) in others {
+    for (other, other_index, _) in others.iter().filter(|(other, _, _)| other != alias) {
         if index == other_index && apart(groups, other, alias) {
             return Some(sharing_refused(
                 [other, alias],
@@ -284,7 +286,8 @@ pub(super) fn undeclared_sharing_of_added(
 
 /// Workflow #513 B1-1b: the start's check of an explicit entry `alias` added while the Runtime
 /// runs whose `host` and `port` an instance the Runtime holds bound by discovery (`others`) is
-/// bound to, outside one device group.
+/// bound to, outside one device group. Since 0.12.200 of a changed entry too, its own place before the
+/// change left out.
 pub(crate) fn undeclared_sharing_of_explicit(
     alias: &str,
     others: &[DiscoveredEntry],
@@ -294,14 +297,17 @@ pub(crate) fn undeclared_sharing_of_explicit(
         .explicit_endpoints()
         .into_iter()
         .find(|(explicit, _, _)| explicit == alias)?;
-    others.iter().find_map(|(other, _, endpoint)| {
-        endpoint
-            .as_ref()
-            .is_some_and(|(other_host, other_port)| {
-                *other_host == host && *other_port == port && apart(groups, &alias, other)
-            })
-            .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
-    })
+    others
+        .iter()
+        .filter(|(other, _, _)| *other != alias)
+        .find_map(|(other, _, endpoint)| {
+            endpoint
+                .as_ref()
+                .is_some_and(|(other_host, other_port)| {
+                    *other_host == host && *other_port == port && apart(groups, &alias, other)
+                })
+                .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
+        })
 }
 
 /// The ADB endpoint (`host`, `port`) discovery reported for the instance of `instance_index`;
@@ -350,7 +356,10 @@ pub(super) fn bind_discovered_instances(
 /// together with the explicit ones. Every refusal is recorded as a Provider startup failure
 /// before startup fails. Workflow #437 MAPP-1: so is two entries outside one of `groups` that
 /// resolve to one device (`undeclared_shared_device`), and a discovered index several entries
-/// of one group share names the group's first member by alias as its `bound_alias`.
+/// of one group share names the group's first member by alias as its `bound_alias`. Since 0.12.200
+/// (`contracts/provider-startup.md`, "An entry the discovery does not resolve"): an entry the
+/// answered discovery refuses for itself alone (`refuses_entry_alone`) does not fail the start: it
+/// is registered without an emulator, with that refusal, which the host records.
 pub(super) fn bind_discovered_instances_of_groups(
     startup: &mut ProviderStartup<'_>,
     mumu_root: Option<&Path>,
@@ -370,8 +379,13 @@ pub(super) fn bind_discovered_instances_of_groups(
     let mut endpoints = Vec::new();
     let mut refusal = None;
     for entry in deferred {
-        let alias = entry.alias.clone();
-        match resolve_deferred_instance(entry, &report, &profile) {
+        let DeferredInstance {
+            alias,
+            key,
+            config,
+            stand_in,
+        } = entry;
+        match resolve_declared_instance(&alias, &key, config, &report, &profile) {
             Ok((instance_index, spec)) => {
                 let endpoint = discovered_endpoint(&report, instance_index);
                 endpoints.push((alias.clone(), instance_index, endpoint));
@@ -383,6 +397,13 @@ pub(super) fn bind_discovered_instances_of_groups(
                     *named = alias;
                 }
                 resolved.push(spec);
+            }
+            // Since 0.12.200: a refusal of this entry alone leaves this entry alone out. A list
+            // that names no emulator at all is not taken for one: it cannot tell a renumbered
+            // emulator from a list the vendor tool did not fill in, and would leave out every
+            // entry at once.
+            Err(failure) if !report.instances.is_empty() && refuses_entry_alone(failure.0) => {
+                resolved.push(stand_in.with_unresolved_emulator(unresolved_entry(&alias, failure)));
             }
             Err(failure) => {
                 refusal = Some(failure);
@@ -606,9 +627,36 @@ fn capability_profile_of(
 /// A deferred instance's refusal: the startup failure code and the native failure it records.
 type DeferredRefusal = (Code, ProviderNativeFailure);
 
-/// Matches one deferred instance by index or exact name, cross-checks declared ADB values
-/// against the discovered ones and builds its device registration carrying the admitted
-/// provider capability profile.
+/// Since 0.12.200: whether the startup code `refused` is a refusal of one entry against a discovery
+/// that answered: no emulator has its index or name, several have its name, or a value it declares
+/// is not the discovered one. Any other (a declaration the registration refuses, an adb path that
+/// is not text) fails the start as before.
+fn refuses_entry_alone(refused: Code) -> bool {
+    [
+        ActingdCode::InstanceDiscoveryNoMatch,
+        ActingdCode::InstanceDiscoveryAmbiguous,
+        ActingdCode::InstanceDiscoveryConflict,
+    ]
+    .into_iter()
+    .any(|alone| alone.code() == refused)
+}
+
+/// Since 0.12.200: the outcome the entry `alias` is registered and recorded with when only it is
+/// refused: under the startup code itself, so each of the three causes reads by its own code. A
+/// conflict's own failure (`adb_path_conflict`, `host_conflict`, `port_conflict` or
+/// `port_unverifiable`, with the declared and the discovered value) is the `caused_by` link of
+/// `instance_discovery_conflict`; the other two are the failure as it is.
+fn unresolved_entry(alias: &str, (refused, failure): DeferredRefusal) -> Outcome {
+    if failure.outcome.is(refused) {
+        failure.outcome
+    } else {
+        Outcome::new(refused)
+            .alias(alias)
+            .caused_by(failure.outcome)
+    }
+}
+
+/// [`resolve_declared_instance`] of the entry `entry`.
 fn resolve_deferred_instance(
     entry: DeferredInstance,
     report: &MumuDiscoveryReport,
@@ -617,6 +665,22 @@ fn resolve_deferred_instance(
     let DeferredInstance {
         alias, key, config, ..
     } = entry;
+    resolve_declared_instance(&alias, &key, config, report, profile)
+}
+
+/// Matches one deferred instance by index or exact name, cross-checks declared ADB values
+/// against the discovered ones and builds its device registration carrying the admitted
+/// provider capability profile. What it reads of the entry to find the emulator (`key`, that is
+/// `instance_index` or `instance_name`, and `adb_path`, `host` and `port`) is what the Lab's check after a
+/// start compares of two files' entries (lab-rescue's `EMULATOR_LOOKUP`; `contracts/install-cli.md`, "An
+/// instance the start left without an emulator"): a member read here for it goes there too.
+fn resolve_declared_instance(
+    alias: &str,
+    key: &InstanceBindingKey,
+    config: InstanceConfig,
+    report: &MumuDiscoveryReport,
+    profile: &EmulatorCapabilityProfile,
+) -> Result<(u16, InstanceSpec), DeferredRefusal> {
     // Ledger revision 3: a refusal is its registered code with the instance's alias and the
     // declared value as values, and what discovery reported for the instance as `instances`
     // records (the candidates of an ambiguous name) or, for the adb path, `other_path`. The
@@ -626,8 +690,8 @@ fn resolve_deferred_instance(
         module: "actingd.config".into(),
         outcome,
     };
-    let refused = |code: ActingdCode| Outcome::new(code).alias(alias.as_str());
-    let declared_key = |outcome: Outcome| match &key {
+    let refused = |code: ActingdCode| Outcome::new(code).alias(alias);
+    let declared_key = |outcome: Outcome| match key {
         InstanceBindingKey::Index(index) => outcome.instance_index(*index),
         InstanceBindingKey::Name(name) => outcome.instance_name(name.as_str()),
     };
@@ -639,7 +703,7 @@ fn resolve_deferred_instance(
     let matches = report
         .instances
         .iter()
-        .filter(|instance| match &key {
+        .filter(|instance| match key {
             InstanceBindingKey::Index(index) => instance.instance_index == *index,
             InstanceBindingKey::Name(name) => instance.instance_name == *name,
         })
@@ -1370,6 +1434,67 @@ mod tests {
             ["neutral.held", "neutral.added"],
             "instance_index",
         );
+    }
+
+    // Since 0.12.200 (Workflow #513, an emulator renumbered): an entry the Runtime holds itself, changed
+    // from the number of its emulator to its name, resolves to the emulator it is on already: the place
+    // it is held at is no other entry's. Under the number of another entry's emulator it is refused
+    // `candidate_invalid`, that one's `undeclared_shared_device` its cause, and by a name two emulators
+    // have `discovery_failed`, the start's `instance_discovery_ambiguous` its cause; on an emulator
+    // that is stopped it resolves. An explicit entry is alike no sharer of its own endpoint. Goes red
+    // when an entry stands in its own way, or another's place is passed over with it.
+    #[test]
+    fn renumber_unit_an_entrys_own_place_is_no_other_entrys() {
+        let at = |port: u16| Some(("127.0.0.1".to_owned(), port));
+        let held = vec![
+            ("neutral.changed".to_owned(), 0, at(16384)),
+            ("neutral.held".to_owned(), 2, at(16448)),
+        ];
+        let resolved = |binding: Value| {
+            let mut provider = provider_of(vec![entry_of("neutral.changed", binding)]);
+            let entry = provider.deferred.remove(0);
+            let changed = Box::new(AddedDeferred::new(
+                entry,
+                provider.device_groups,
+                held.clone(),
+            ));
+            changed.resolve(&discovery_report()).map(|spec| {
+                assert_eq!(spec.alias(), "neutral.changed");
+            })
+        };
+        for binding in [
+            json!({"instance_name": "neutral-a"}),
+            json!({"instance_index": 1}),
+        ] {
+            if let Err(refused) = resolved(binding.clone()) {
+                panic!("{binding}: {}", refused.problem().as_str());
+            }
+        }
+        let refused =
+            resolved(json!({"instance_index": 2})).expect_err("the held entry's emulator");
+        assert_eq!(refused.problem(), InstanceChangeProblem::CandidateInvalid);
+        assert_undeclared_sharing(
+            refused.cause().expect("the start's refusal"),
+            ["neutral.held", "neutral.changed"],
+            "instance_index",
+        );
+        let refused =
+            resolved(json!({"instance_name": "neutral-dup"})).expect_err("two of one name");
+        assert_eq!(refused.problem(), InstanceChangeProblem::DiscoveryFailed);
+        let cause = refused.cause().expect("the start's refusal");
+        assert!(cause.is(ActingdCode::InstanceDiscoveryAmbiguous), "{cause}");
+
+        let root = tempfile::TempDir::new().expect("tempdir");
+        let groups = provider_of(vec![entry_of(
+            "neutral.changed",
+            json!({
+                "adb_path": root.path().join("missing-adb.exe"),
+                "host": "127.0.0.1",
+                "port": 16384
+            }),
+        )])
+        .device_groups;
+        assert!(undeclared_sharing_of_explicit("neutral.changed", &held, &groups).is_none());
     }
 
     // Workflow #513 B1-1b (`undeclared_sharing_of_explicit`): an added explicit entry bound to the

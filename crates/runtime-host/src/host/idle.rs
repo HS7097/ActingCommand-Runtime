@@ -932,12 +932,13 @@ impl HostShared {
                 .unwrap_or_default(),
         };
         // Workflow #479 F-2 fix round 1: an instance inert by design (a handset whose device
-        // system has no backend in this build) has no idle action: none is planned for it.
+        // system has no backend in this build) has no idle action: none is planned for it. Since
+        // 0.12.200 nor for one whose emulator the start did not resolve.
         let instances = lock(&self.registered_instances, IdleLocation::Check)?
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_not_schedulable().is_none()
+                    && !instance.inert()
             })
             .map(|instance| {
                 (
@@ -1619,7 +1620,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_not_schedulable().is_none()
+                    && !instance.inert()
             })
             .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
             .collect::<Vec<_>>();
@@ -1671,7 +1672,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_not_schedulable().is_none()
+                    && !instance.inert()
             })
             .map(RegisteredInstance::instance_id)
             .collect::<Vec<_>>();
@@ -1812,12 +1813,13 @@ impl HostShared {
         // #405 N-2: every record from now on names this start's anchor.
         lock(&self.idle, IdleLocation::Restore)?.bind_start(anchors.current);
         // Workflow #479 F-2 fix round 1: an instance inert by design has no idle action, so none
-        // is restored for it.
+        // is restored for it. Since 0.12.200 nor for one whose emulator the start did not resolve:
+        // the next start that resolves it finds nothing kept and takes it as open.
         let instances = lock(&self.registered_instances, IdleLocation::Restore)?
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_not_schedulable().is_none()
+                    && !instance.inert()
             })
             .map(|instance| (instance.instance_alias.clone(), instance.instance_id()))
             .collect::<Vec<_>>();
@@ -3753,7 +3755,7 @@ impl HostShared {
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && instance.device_system_not_schedulable().is_none()
+                    && !instance.inert()
                     && matches!(instance.emulator_state, EmulatorRunningState::On { .. })
                     && !instance.endpoint_pending()
             })
