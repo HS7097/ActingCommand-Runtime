@@ -36,8 +36,9 @@ without a word), and the Lab's rescue module runs `status` (its row `alive`), `i
 | `install` | Registers or refreshes the task (below) and creates `<root>\watchdog\`. Idempotent. |
 | `uninstall` | Deletes the task; every file under `<root>\watchdog\` stays. `was_registered` says whether there was one. The root need not be a working installation any more. |
 
-When the process runs with an inherited installation (started through a fixed entry), its
-root must be the root it acts on; otherwise `watchdog_root_mismatch`.
+Until 0.12.200 a process that ran with an inherited installation (started through a fixed entry)
+was refused with `watchdog_root_mismatch` when that installation's root was not the root it acts
+on; no program inherits an installation any more, and the code is retired.
 
 From LAB-4, `<root>\tools\actingwatch.exe status|install|uninstall` answers the command of that
 word for the root it lies in (until LAB-7 as `actingctl watchdog <word> --root <root>` did, with

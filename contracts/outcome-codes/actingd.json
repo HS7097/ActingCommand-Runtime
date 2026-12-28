@@ -37,11 +37,12 @@
       "uncertain": false,
       "values": {},
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The install selection actingd runs under still names a vision provider file, which the vision root replaced (Workflow #360). check-config refuses at stage config_load; a start refuses before the ledger opens.",
-      "common_causes": "The installation was committed by an acsetup older than the vision root and has not been reconfigured since.",
-      "handling": "Run the current acsetup to commit the configuration again, which writes a selection without the provider file."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection actingd ran under still named a vision provider file, which the vision root had replaced (Workflow #360); actingd refused before the ledger opened.",
+      "common_causes": "The installation had been committed by an acsetup older than the vision root and not reconfigured since.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "maintenance_config_invalid": {
       "category": "error",

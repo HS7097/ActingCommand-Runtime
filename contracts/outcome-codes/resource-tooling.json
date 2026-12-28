@@ -905,11 +905,12 @@
       "uncertain": false,
       "values": {},
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The check of a staged candidate tree refused an authoring draft, so the authoring publisher stopped before it moved the current resource tree. No path of this build emits it: the publisher returns whatever code its validator gives, only a unit test's validator gives this one, and no command calls the publisher.",
-      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher and its validator. It would take a validator that refuses the candidate and names this code.",
-      "handling": "Seeing it means an internal invariant broke: something ran the publisher, which no command of this build does. Keep the refusal text, which is the validator's own, leave the resource tree and anything beside it as they are, and report a defect in the resource tools. Do not retry, and do not infer that a draft was published or which of its files was at fault."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. It was registered for a check of a staged candidate tree that refused an authoring draft, so that the authoring publisher stopped before it moved the current resource tree. Nothing emitted it: the publisher returns whatever code its validator gives, only a unit test's validator gave this one, and no command calls the publisher.",
+      "common_causes": "None when it was retired: record promote and record publish are refused with resource_production_retired, and resource restore writes its draft without the publisher and its validator.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. For an outcome of another build keep the refusal text, which is the validator's own, and do not infer from it that a draft was published or which of its files was at fault."
     },
     "record_promote_target_exists": {
       "category": "error",
