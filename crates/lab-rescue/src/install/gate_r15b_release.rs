@@ -10,6 +10,8 @@
 //   file set, a file's digest, a declaration that breaks the parse rules, an
 //   `installation_selection_schema` outside the declared `install-selection` range, the facts'
 //   digest and commit;
+// - since 0.12.200 a UI that declares `install-selection` [0, 0] and names no schema verifies and
+//   stages; every other declaration is checked against the schema as before;
 // - a zip the reader recognises as no release zip refuses `zip_set` with its name, and so does a
 //   UI zip beside another release zip, each zip named;
 // - the Runtime and Tools stage answers and keeps its build as before.
@@ -470,6 +472,123 @@ fn r15b_each_failure_of_a_ui_release_is_listed() {
             tree(&dir),
             before,
             "{name}: the release folder is unchanged"
+        );
+    }
+}
+
+// Since 0.12.200: a UI build that reads no installation selection (install-selection [0, 0], no
+// installation_selection_schema in its manifest) verifies and is staged.
+#[test]
+fn r15b_a_ui_release_that_reads_no_selection_verifies_without_a_schema() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let mut spec = UiSpec::new(U1);
+    spec.speaks["install-selection"] = json!([0, 0]);
+    spec.selection_schema = None;
+    let (dir, facts) = ui_release(temp.path(), "ui-release", &spec, |_| {});
+
+    let verified = run(
+        &host,
+        &[
+            "release",
+            "verify",
+            "--dir",
+            word(&dir),
+            "--facts",
+            word(&facts),
+        ],
+    );
+    assert_eq!(code(&verified), "install_command_done", "{verified:?}");
+    assert_eq!(verified.members["member"], json!("ui"));
+    assert_eq!(
+        verified.members["interfaces"]["install-selection"],
+        json!([0, 0])
+    );
+
+    let root = live_root(temp.path(), "root", &BuildSpec::new(C1));
+    let staged = stage(&host, &root, &dir, &facts);
+    assert_eq!(code(&staged), "install_command_done", "{staged:?}");
+    assert_eq!(staged.members["member"], json!("ui"));
+    let kept = root.join("install").join("ui-builds").join(U1).join("ui");
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(kept.join("BUILD-MANIFEST.json")).expect("the kept manifest"),
+    )
+    .expect("the kept manifest is JSON");
+    assert!(
+        manifest.get("installation_selection_schema").is_none(),
+        "{manifest}"
+    );
+}
+
+// Since 0.12.200 as before: every other declaration is checked against the manifest's schema. A
+// range other than [0, 0] needs a schema whose revision it holds, and [0, 0] agrees with no named
+// one.
+#[test]
+fn r15b_a_declared_selection_range_is_still_checked_against_the_schema() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let rows: [(&str, [u64; 2], Option<&str>, bool); 6] = [
+        ("one_without_a_schema", [1, 1], None, false),
+        ("zero_to_one_without_a_schema", [0, 1], None, false),
+        (
+            "one_with_revision_two",
+            [1, 1],
+            Some("actingcommand.install-selection.v2"),
+            false,
+        ),
+        (
+            "none_with_revision_one",
+            [0, 0],
+            Some("actingcommand.install-selection.v1"),
+            false,
+        ),
+        (
+            "none_with_revision_zero",
+            [0, 0],
+            Some("actingcommand.install-selection.v0"),
+            false,
+        ),
+        (
+            "one_with_revision_one",
+            [1, 1],
+            Some("actingcommand.install-selection.v1"),
+            true,
+        ),
+    ];
+    for (name, range, schema, agrees) in rows {
+        let mut spec = UiSpec::new(U1);
+        spec.speaks["install-selection"] = json!(range);
+        spec.selection_schema = schema.map(str::to_owned);
+        let (dir, facts) = ui_release(temp.path(), name, &spec, |_| {});
+        let answer = run(
+            &host,
+            &[
+                "release",
+                "verify",
+                "--dir",
+                word(&dir),
+                "--facts",
+                word(&facts),
+            ],
+        );
+        if agrees {
+            assert_eq!(code(&answer), "install_command_done", "{name}: {answer:?}");
+            continue;
+        }
+        assert_eq!(
+            code(&answer),
+            "install_command_refused",
+            "{name}: {answer:?}"
+        );
+        assert_eq!(
+            text(&answer, "install_refusal"),
+            Some("release_check_failed"),
+            "{name}"
+        );
+        assert_eq!(
+            checks(&answer),
+            ["selection_schema_mismatch"],
+            "{name}: {answer:?}"
         );
     }
 }

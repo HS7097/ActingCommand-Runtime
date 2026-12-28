@@ -11017,7 +11017,7 @@
           "description": "The Runtime and Tools manifests declare different interfaces."
         },
         "selection_schema_mismatch": {
-          "description": "A UI build's manifest names no installation_selection_schema of the form actingcommand.install-selection.v<N>, or N is not in its declared install-selection range (component-interfaces.md, Parse rules). (R-15b, since 0.12.35)"
+          "description": "A UI build's manifest names no installation_selection_schema of the form actingcommand.install-selection.v<N>, or N is not in its declared install-selection range (component-interfaces.md, Parse rules). (R-15b, since 0.12.35) Since 0.12.200 a build that declares install-selection [0, 0] and names no schema passes."
         }
       }
     },

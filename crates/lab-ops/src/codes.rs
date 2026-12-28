@@ -988,7 +988,8 @@ actingcommand_contract::outcome_vocabulary! {
         InterfacesInvalid => "interfaces_invalid",
         InterfacesDiffer => "interfaces_differ",
         // Workflow #429 R-15b (since 0.12.35, A.4 b): a UI build's manifest whose
-        // `installation_selection_schema` disagrees with its `install-selection` range.
+        // `installation_selection_schema` disagrees with its `install-selection` range; since
+        // 0.12.200 none beside [0, 0] agrees.
         SelectionSchemaMismatch => "selection_schema_mismatch",
     }
 }
