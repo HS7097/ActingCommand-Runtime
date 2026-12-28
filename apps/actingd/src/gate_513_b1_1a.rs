@@ -17,22 +17,23 @@
 // own module) as the start read them and as the candidate's assembly reads them; fix round 1: and
 // read and taken in use as an apply does, then judged against. Since 0.12.196 (the coordinator's ruling
 // of 12-27): a bound handset's entry changed, on a phone of two applications beside an emulator, as
-// production has one. The ids, names, serials and paths
+// production has one. Since 0.12.200: a handset bound anew, its private binding row alone changed. The
+// ids, names, serials and paths
 // are made up; no device is touched.
 
 use crate::codes::ActingdCode;
 use crate::config;
 use crate::instance_change::{ConfigReassembler, ReadConfig};
 use actingcommand_contract::{
-    DeviceSystem, EventActor, EventSource, FactScalar, IdentifierIssuer, InstallConfigPurpose,
-    InstanceChangeKind, InstanceId, InstanceMemberChange, RuntimeFactRecord, handset_member_change,
-    instance_member_change,
+    DEVICE_BINDING_MEMBER, DeviceSystem, EventActor, EventSource, FactScalar, IdentifierIssuer,
+    InstallConfigPurpose, InstanceChangeKind, InstanceId, InstanceMemberChange, RuntimeFactRecord,
+    handset_member_change, instance_member_change,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
-    AddedInstance, HostCode, InstanceChangeRefusal, InstanceMode, InstanceReassembler,
-    ReassembledCandidate, RuntimeHost, RuntimeHostConfig,
+    AddedInstance, AppliedConfiguration, HostCode, InstanceChangeRefusal, InstanceMode,
+    InstanceReassembler, ReassembledCandidate, RuntimeHost, RuntimeHostConfig,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1718,4 +1719,171 @@ fn hot3_d_a_bound_ios_handsets_entry_is_changed_as_an_android_ones() {
         &with_members(&in_use, 1, &application),
         &["application_id"],
     );
+}
+
+// ---- Since 0.12.200 (Workflow #513 hot slice 6: a handset bound anew) ----
+
+/// The apply's read of `in_use`'s own file, the private binding file holding `rows` first.
+fn read_bound(
+    in_use: &InUse,
+    rows: Vec<Value>,
+) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+    bind(in_use.root.path(), rows);
+    let sha256 = write(&in_use.root.path().join(LIVE), &in_use.json());
+    in_use.reader.reassemble_configuration(&sha256, &[])
+}
+
+/// `candidate` is the change of D (at 1 of `in_use`) in its binding alone.
+#[track_caller]
+fn assert_bound_anew(in_use: &InUse, candidate: &ReassembledCandidate, case: &str) {
+    assert_eq!(candidate.kind, InstanceChangeKind::Change, "{case}");
+    assert_eq!(
+        candidate.instance,
+        Some((D.to_owned(), in_use.ids[1])),
+        "{case}"
+    );
+    assert_eq!(candidate.changed_members, [DEVICE_BINDING_MEMBER], "{case}");
+}
+
+// hot6_a1: A, and the Android handsets D and E each on a phone of its own, D bound at the start or not. The
+// file is the one in use and D's row alone is not: bound to another phone, the same one bound again, bound
+// where it was not, or no more: D's change in its binding alone, in a dry run and in an apply's read alike,
+// whose registration of D is addressed as the row says. Taken in use, the row is the one the next change is
+// judged against: E's entry changed is E's change, and no difference is left. Goes red when a lone row takes
+// the restart, or when the apply hands over D as it was bound before.
+#[test]
+fn hot6_a1_a_handsets_row_alone_is_its_change_and_its_registration_follows_it() {
+    let (d, e) = (row(D, BOUND_AT_UNIX_MS), row(E, BOUND_AT_UNIX_MS));
+    let elsewhere = member_row(D);
+    let serial = |row: &Value| row["serial"].as_str().expect("a serial").to_owned();
+    for (ms, case, at_start, now) in [
+        (151, "another phone", Some(&d), Some(&elsewhere)),
+        (
+            153,
+            "the same phone again",
+            Some(&d),
+            Some(&row(D, BOUND_AGAIN_UNIX_MS)),
+        ),
+        (155, "a first phone", None, Some(&d)),
+        (157, "no phone any more", Some(&d), None),
+    ] {
+        let rows = |of_d: Option<&Value>| {
+            of_d.into_iter()
+                .chain([&e])
+                .cloned()
+                .collect::<Vec<Value>>()
+        };
+        let ids = vec![instance_id(), instance_id(), instance_id()];
+        let entries = vec![entry(A, ids[0]), handset(D, ids[1]), handset(E, ids[2])];
+        let in_use = in_use_bound(ids, entries, Some(rows(at_start)));
+        bind(in_use.root.path(), rows(now));
+        let judged = in_use
+            .judge(ms, &in_use.json())
+            .unwrap_or_else(|refusal| panic!("{case}, the dry run: {refusal:?}"));
+        assert_bound_anew(&in_use, &judged, case);
+
+        let applied = read_bound(&in_use, rows(now))
+            .unwrap_or_else(|refusal| panic!("{case}, the apply: {refusal:?}"));
+        assert_bound_anew(&in_use, &applied.candidate, case);
+        assert_eq!(applied.application_id, None, "{case}");
+        let Some(AddedInstance::Registered(spec)) = applied.added else {
+            panic!("{case}: D's registration is handed over");
+        };
+        assert_eq!(spec.alias(), D, "{case}");
+        assert_eq!(spec.instance_id(), in_use.ids[1], "{case}");
+        let InstanceMode::Real(registration) = spec.mode() else {
+            panic!("{case}: D is a device");
+        };
+        let addressed = registration.input_target().adb_arg();
+        match now {
+            Some(now) => assert_eq!(addressed, serial(now), "{case}"),
+            None => assert_ne!(addressed, serial(&d), "{case}"),
+        }
+
+        assert!(
+            in_use.reader.adopt(&applied.candidate.config_sha256),
+            "{case}: the files are in use"
+        );
+        let unchanged = in_use
+            .judge(ms, &in_use.json())
+            .unwrap_or_else(|refusal| panic!("{case}, once in use: {refusal:?}"));
+        assert_eq!(unchanged.kind, InstanceChangeKind::Unchanged, "{case}");
+        let next = in_use
+            .judge(
+                ms + 1,
+                &with_members(&in_use, 2, &[("stuck_recovery", json!(false))]),
+            )
+            .unwrap_or_else(|refusal| panic!("{case}, E changed next: {refusal:?}"));
+        assert_eq!(next.instance, Some((E.to_owned(), in_use.ids[2])), "{case}");
+    }
+}
+
+// hot6_a2: what is no one handset's row alone, in a dry run and in an apply's read alike: the rows of D and
+// E both bound again, and D's row now of the other device system, are `unsupported_change` naming whose rows
+// differ, as before; one member of a phone's group bound elsewhere or to nothing is what a start refuses,
+// `candidate_invalid`. Goes red when half of such a change is made.
+#[test]
+fn hot6_a2_two_rows_another_system_and_one_of_a_group_are_no_handsets_change() {
+    let ids = vec![instance_id(), instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), handset(D, ids[1]), handset(E, ids[2])];
+    let (d, e) = (row(D, BOUND_AT_UNIX_MS), row(E, BOUND_AT_UNIX_MS));
+    let in_use = in_use_bound(ids, entries, Some(vec![d, e.clone()]));
+    let both = vec![row(D, BOUND_AGAIN_UNIX_MS), row(E, BOUND_AGAIN_UNIX_MS)];
+    for (ms, rows, named) in [
+        (161, both, vec![D, E]),
+        (162, vec![ios_member_row(D), e], vec![D]),
+    ] {
+        bind(in_use.root.path(), rows.clone());
+        let dry_run = refused(in_use.judge(ms, &in_use.json()));
+        let apply = refused(read_bound(&in_use, rows).map(|applied| applied.candidate));
+        for refusal in [dry_run, apply] {
+            assert_eq!(
+                refusal.problem(),
+                InstanceChangeProblem::UnsupportedChange,
+                "{ms}"
+            );
+            assert_eq!(refusal.aliases(), named, "{ms}");
+        }
+    }
+
+    let in_use = phone_in_use();
+    for (ms, rows) in [
+        (163, vec![row(D, BOUND_AGAIN_UNIX_MS), member_row(E)]),
+        (164, vec![member_row(E)]),
+    ] {
+        bind(in_use.root.path(), rows.clone());
+        let dry_run = refused(in_use.judge(ms, &in_use.json()));
+        let apply = refused(read_bound(&in_use, rows).map(|applied| applied.candidate));
+        for refusal in [dry_run, apply] {
+            assert_eq!(
+                refusal.problem(),
+                InstanceChangeProblem::CandidateInvalid,
+                "{ms}"
+            );
+        }
+    }
+}
+
+// hot6_a3: an iOS handset, bound by its phone's key, likewise: D bound to another phone and to none.
+#[test]
+fn hot6_a3_an_ios_handsets_row_alone_is_its_change() {
+    let mut elsewhere = ios_member_row(D);
+    elsewhere["device_key"] = json!(format!("sha256:{}", "c4".repeat(32)));
+    for (ms, now) in [(171, vec![elsewhere]), (172, Vec::new())] {
+        let ids = vec![instance_id(), instance_id()];
+        let entries = vec![entry(A, ids[0]), ios_handset(D, ids[1])];
+        let in_use = in_use_bound(ids, entries, Some(vec![ios_member_row(D)]));
+        bind(in_use.root.path(), now.clone());
+        let judged = in_use
+            .judge(ms, &in_use.json())
+            .unwrap_or_else(|refusal| panic!("{ms}, the dry run: {refusal:?}"));
+        assert_bound_anew(&in_use, &judged, "the dry run");
+        let applied = read_bound(&in_use, now)
+            .unwrap_or_else(|refusal| panic!("{ms}, the apply: {refusal:?}"));
+        assert_bound_anew(&in_use, &applied.candidate, "the apply");
+        assert!(
+            matches!(applied.added, Some(AddedInstance::Registered(spec)) if spec.alias() == D),
+            "{ms}"
+        );
+    }
 }

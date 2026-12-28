@@ -243,6 +243,10 @@ mod gate_479_f2;
 // lists every alias of it; the private file's reader takes a device bound twice.
 #[cfg(test)]
 mod gate_479_g1;
+// Test-only: Workflow #513 hot slice 6: `devices bind` and `devices unbind` taken in use by the
+// Runtime that runs.
+#[cfg(test)]
+mod gate_513_hot6;
 // Test-only: the adb gate, S0, the adb server a `devices` call asks and what its adb is started
 // with.
 #[cfg(test)]

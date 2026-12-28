@@ -9064,6 +9064,24 @@ tests = [
 ]
 incident = ["#513"]
 
+# Workflow #513 hot slice 6 (0.12.200; contracts/runtime-interface.md, A handset bound anew), on B1-1b's bench with B a handset the private binding file binds as each test says (two made-up serials), the configuration file the one in use throughout: (1) a phone bound to a B that had none: its record names the phone by fingerprint, a watch is opened, both machines have B, it waits for its self-check with nothing opened, and its link up it is prepared once and available. (2) B bound to none: the session it kept closed once, the watch ended, neither machine has it, no fact of the phone or of its self-check kept, unavailable device_link:unbound. (3) B bound to another phone, or to the same one again, from a hot one that held it: a new watch before the old one stops, nothing kept of the phone before, its hold neither, available once prepared, A untouched. (1) to (3) each leave the state a restart leaves. (4) A contained run, a policy run, a lease, a takeover of either mode: bound elsewhere or to none, instance_not_quiet naming B and the takeover's hold with its deadline, nothing changed; handed back, B is let go. (5) A close not confirmed refuses it so with the fence the cause; a fence whose cause is that B's capture did not open is gone with the phone. (6) Under a person's pause the change is made, the pause stands and nothing of B is opened until its resume. (7) Stopped after each of its steps, for a B bound elsewhere, first or to none, a restart leaves the state of a restart after the whole change. (8) An iOS handset: no watch, device.bound follows, the start's preparation owed and made by the sweep. (9) A sample read from the phone before and written after the change writes nothing of B. (10) A binding of the other device system, a change without a registration and one of an instance that is no handset are unsupported_change, nothing changed. (11) The registry replaces the entry it holds under that alias and id, and no other.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b1_a_phone_bound_to_an_unbound_handset_is_watched_and_prepared",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b2_a_handset_bound_to_no_phone_any_more_lets_it_go_at_once",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b3_a_handset_bound_to_another_phone_keeps_nothing_of_the_one_before",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b4_a_phone_somebody_has_is_neither_changed_nor_let_go",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b5_a_close_not_confirmed_keeps_the_phone_and_a_failed_open_does_not",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b6_a_paused_handset_is_bound_and_left_alone_until_its_resume",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b7_a_change_stopped_after_any_step_restarts_to_the_whole_changes_state",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b8_an_ios_handset_is_bound_prepared_and_let_go_without_a_watch",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b9_a_sample_of_the_phone_before_is_not_written_of_the_new_one",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b10_what_is_no_handset_bound_anew_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b11_the_registry_replaces_the_entry_it_holds_and_no_other",
+]
+incident = ["#513"]
+
 # The device-link watch under a Windows adb (since 0.12.197; contracts/runtime-config.md, "The device_link section"; production, 2026-12-28: every handset unwatched from each start on): the 121 bytes a Windows adb 37.0.1 wrote for six devices, its serials replaced, whose length counts each newline once while each is written as a carriage return and a newline, decode into the six at device whole, cut anywhere and a byte at a time, alike between other frames, an empty one and one written with newlines alone; a carriage return without its newline and a length that counts the carriage returns are refused
 [[gate]]
 coverage = "Y"
