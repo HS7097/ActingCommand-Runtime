@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::ActingdCode;
-use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::codes::{InstallationCode, SharedCode};
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::resource_declaration::{
     ProcedureBindingConfigFile, ScheduledExecutionConfigFile,
@@ -1827,12 +1827,14 @@ type ConfiguredScheduledProcedureTask = (String, ScheduledProcedureTask);
 type AssembledProcedureBinding = (ProcedureBinding, Option<ConfiguredScheduledProcedureTask>);
 
 /// The configuration file at `path`, for a start, a check and a running Runtime's own reader alike.
-/// Since 0.12.200 a process of an A/B installation reads none (`install_process_slot_mismatch`), and
-/// the root's selection is no part of it: the file is the one `path` names.
+/// Since 0.12.200 a process of an A/B installation reads none (`install_process_slot_mismatch`), no
+/// process reads one of an A/B installation ([`refuse_ab_file`]), and the root's selection is no part of
+/// it: the file is the one `path` names.
 pub(super) fn load(path: &Path) -> Result<ActingdConfigFile, Code> {
     use std::io::Read as _;
     actingcommand_contract::refuse_ab_process().map_err(|error| error.code())?;
     let metadata = fs::metadata(path).map_err(|_| ActingdCode::ConfigUnavailable.code())?;
+    refuse_ab_file(path)?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_CONFIG_BYTES {
         return Err(ActingdCode::ConfigSizeInvalid.code());
     }
@@ -1860,6 +1862,35 @@ pub(super) fn load(path: &Path) -> Result<ActingdConfigFile, Code> {
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
     Ok(config)
+}
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "A root of the A/B layout"): refuses the configuration
+/// file `path`, which is there, when it is an A/B installation's, wherever this process runs from, with
+/// the code a process of one is refused by. It is one's when its root holds `install\active.json`,
+/// whatever that file holds: the root is the file's folder, and for a file below
+/// `<root>\install\generations\`, where that layout kept a configuration for each generation, `<root>`.
+/// A selection file whose presence cannot be told is `install_selection_unavailable`.
+fn refuse_ab_file(path: &Path) -> Result<(), Code> {
+    // The place the file really is in, as a program's own place is looked at; the path as it is
+    // given where the operating system resolves none.
+    let file = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let folder = file.parent().unwrap_or_else(|| Path::new(""));
+    let named = |place: &Path, name: &str| place.file_name().is_some_and(|own| own == name);
+    let root = folder
+        .ancestors()
+        .find(|place| {
+            named(place, "generations")
+                && place
+                    .parent()
+                    .is_some_and(|install| named(install, "install"))
+        })
+        .and_then(|generations| generations.parent()?.parent())
+        .unwrap_or(folder);
+    match actingcommand_contract::install_selection_file(root) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(InstallationCode::InstallProcessSlotMismatch.code()),
+        Err(error) => Err(error.code()),
+    }
 }
 
 impl ActingdConfigFile {

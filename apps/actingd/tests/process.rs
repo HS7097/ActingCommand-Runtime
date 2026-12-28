@@ -2413,6 +2413,76 @@ fn actingd_of_an_ab_installation_refuses_its_start_and_check_config() {
     }
 }
 
+/// Since 0.12.200: actingd that runs from no installation refuses a configuration of an A/B root as a
+/// program of that root is refused, a start and check-config alike, with
+/// `install_process_slot_mismatch` and exit code 1, nothing written: the root's own file and a
+/// generation's, named by its full path and from its own folder, whatever the selection file holds. A file
+/// that is not there is `config_unavailable` in such a root too. Without the selection file the same three
+/// pass check-config.
+#[test]
+fn actingd_from_outside_refuses_a_configuration_of_an_ab_root() {
+    let base = TempDir::new().expect("tempdir");
+    let state_root = base.path().join("state");
+    let root = base.path().join("root");
+    let (_, own) = place_actingd(&root, &state_root);
+    let generation = root.join("install").join("generations").join("7");
+    fs::create_dir_all(&generation).expect("the generation's folder");
+    let kept = generation.join("actingd.config.json");
+    fs::copy(&own, &kept).expect("the generation's configuration");
+    let named = [
+        (base.path(), own.as_path()),
+        (base.path(), kept.as_path()),
+        (generation.as_path(), Path::new("actingd.config.json")),
+    ];
+    let run = |command: Option<&str>, folder: &Path, config: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_actingcommand-actingd"))
+            .current_dir(folder)
+            .args(command)
+            .arg("--config")
+            .arg(config)
+            .output()
+            .expect("run actingd")
+    };
+    let check = |folder: &Path, config: &Path| {
+        let output = run(Some("check-config"), folder, config);
+        let report: Value = serde_json::from_slice(&output.stdout).expect("the report");
+        (output.status.code(), report)
+    };
+
+    let selection = root.join("install").join("active.json");
+    for held in [r#"{"slot":"A","generation":7}"#, ""] {
+        fs::write(&selection, held).expect("the selection file");
+        for (folder, config) in named {
+            let started = run(None, folder, config);
+            assert_eq!(started.status.code(), Some(1), "{config:?}: {started:?}");
+            let terminal = terminal_outcome(&started.stderr);
+            assert_eq!(
+                terminal["code"], "install_process_slot_mismatch",
+                "{config:?}: {terminal}"
+            );
+            let (code, report) = check(folder, config);
+            assert_eq!(code, Some(1), "{config:?}: {report}");
+            assert_eq!(
+                report["outcome"]["code"], "install_process_slot_mismatch",
+                "{config:?}: {report}"
+            );
+        }
+        let missing = run(None, base.path(), &root.join("missing.json"));
+        assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+        assert_eq!(
+            terminal_outcome(&missing.stderr)["code"],
+            "config_unavailable"
+        );
+    }
+    assert!(!state_root.exists(), "nothing is written");
+
+    fs::remove_file(&selection).expect("take the selection file out");
+    for (folder, config) in named {
+        let (code, report) = check(folder, config);
+        assert_eq!(code, Some(0), "{config:?}: {report}");
+    }
+}
+
 /// Since 0.12.200: check-config's `--install-root` names no root of the A/B layout: one that holds a
 /// selection file is `check_config_install_root_invalid` with its `path`, caused by
 /// `install_process_slot_mismatch`; the same root without the file is judged.

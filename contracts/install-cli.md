@@ -78,7 +78,10 @@ Since 0.12.200 no program of the Runtime runs from the old two-slot layout (`<ro
 slot in use named by `install\active.json`). A root that holds `install\active.json`, whatever the
 file holds, is refused by the installer, the watchdog, the Lab and `actingd`, and never used as a
 single-location root; so is each of these programs started from a slot, or from a kept build of such a
-root, whatever the root holds. The installer, the watchdog and the Lab answer
+root, whatever the root holds. An `actingd` that runs from anywhere else refuses such a root's
+configuration as its `--config`: a file beside `install\`, as the root's own, and any file below
+`install\generations\`, where the layout kept one for each generation (a file that is not there is
+`config_unavailable`, as ever). The installer, the watchdog and the Lab answer
 `install_command_refused` with `layout_ab_unsupported`, the file or the slot as its `path`; `actingd`
 and the programs that cannot name that code, `install_process_slot_mismatch`. The variables
 `ACTINGCOMMAND_INSTALL_ROOT` and `ACTINGCOMMAND_INSTALL_SELECTION` are not read. What the layout wrote

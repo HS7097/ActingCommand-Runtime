@@ -15263,12 +15263,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The program runs from another slot (or another folder) than the one the active selection names, so it refuses to run with that selection's inputs.",
-      "common_causes": "A program of the unselected slot started after acsetup switched slots, or a shortcut that points into the old slot.",
-      "handling": "Start the program of the selected slot (the installation's launcher does)."
+      "description": "The program, or the configuration file actingd is given, is of an installation of the retired two-slot (A/B) layout, so it is refused. Since 0.12.200: the program lies in a slot (A or B) or in a root that holds install\\active.json, or --config names a file in such a root's own folder or below its install\\generations. Nothing of the configuration is read. Before 0.12.200: the program ran from another slot (or another folder) than the one the active selection named.",
+      "common_causes": "A shortcut, a script or a scheduled task that still points into an old two-slot installation, at its program or at its configuration; an install\\active.json in the root the program runs from.",
+      "handling": "Start the program of the single-location installation (its runtime or tools folder) with the actingd.config.json of that same root. When the root in use is the one that holds install\\active.json, find out what wrote that file before anything is changed there: a two-slot installation is not run or converted by this version."
     },
     "instance_not_found": {
       "category": "error",

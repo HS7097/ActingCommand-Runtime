@@ -747,7 +747,9 @@ the stage tokens `load`, `assemble`, `vision`, `validate` and `resource_package`
 are gone), and its other values and links name what was refused. The stage is
 `config_load`
 (`config_unavailable`, `config_size_invalid`, `config_read_failed`,
-`config_decode_failed`), `config_assemble` (the typed configuration codes, for example
+`config_decode_failed`; since 0.12.200 `install_process_slot_mismatch` for the file of an A/B
+installation, "Default ADB", and `install_selection_unavailable` when whether it is one cannot be
+told), `config_assemble` (the typed configuration codes, for example
 `config_invalid`, `bind_host_not_loopback`, `duplicate_instance_alias`,
 `duplicate_instance_id`, `stuck_recovery_cooldown_invalid`, `invalid_pressure_samples`,
 `device_path_invalid`,
@@ -1306,7 +1308,9 @@ alone (check-config's `--install-root <root>` names it instead: `<root>`, its ad
 and `R` is an install root only when `R\runtime\BUILD-MANIFEST.json` is a file
 (the same evidence acsetup takes for "installed"). The install root's adb is
 then `R\tools\platform-tools\adb.exe`. Since 0.12.200 an `actingd` of the A/B layout
-is refused with `install_process_slot_mismatch` before it reads the file, and an
+is refused with `install_process_slot_mismatch` before it reads the file; so is, at stage
+`config_load` and wherever `actingd` runs from, a `--config` file whose own folder holds
+`install\active.json`, or one below `<root>\install\generations\` whose `<root>` does; and an
 `--install-root` that holds `install\active.json` with
 `check_config_install_root_invalid` caused by that code
 ([install-cli.md](install-cli.md), "A root of the A/B layout"). A development build, the boot smoke of
