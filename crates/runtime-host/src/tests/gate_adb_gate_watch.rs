@@ -7,10 +7,12 @@
 
 use super::*;
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Closed, ClosedServer, Counted,
-    Counts, KeptGate, Mode, News, Place, Refused, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Closed, ClosedProgram,
+    ClosedServer, Counted, Counts, HeldLoan, KeptGate, LeftServer, Loan, Mode, News, Place,
+    ProtectedServer, Refused, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, PublicEventPayload,
@@ -36,14 +38,45 @@ struct Said {
     rest: Option<Counted>,
     news: Vec<News>,
     news_lost: u64,
+    closed: Vec<ClosedProgram>,
     /// Why it does not answer.
     trouble: Option<AdbGateTrouble>,
     told: Vec<Rules>,
     asked: usize,
 }
 
+/// The loans the gate goes by now, and which gate it is: one that was started anew knows none.
+#[derive(Default)]
+struct Loans {
+    gate: u32,
+    lent: Vec<Loan>,
+}
+
+/// A loan on the line it was told on.
+struct Told {
+    loan: Loan,
+    gate: u32,
+    loans: Arc<Mutex<Loans>>,
+}
+
+impl HeldLoan for Told {
+    fn stands(&mut self) -> bool {
+        self.loans.lock().expect("the loans").gate == self.gate
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        let mut loans = self.loans.lock().expect("the loans");
+        if loans.gate == self.gate {
+            loans.lent.retain(|loan| *loan != self.loan);
+        }
+    }
+}
+
 struct FakeGate {
     said: Mutex<Said>,
+    loans: Arc<Mutex<Loans>>,
     /// Where each question is told.
     heard: Option<mpsc::Sender<()>>,
 }
@@ -68,21 +101,37 @@ impl FakeGate {
                     server: Place::Held { process_id: 25 },
                     server_started: true,
                     closed: Closed::default(),
+                    left_servers: Vec::new(),
+                    protected_elsewhere: Vec::new(),
                 },
                 rows: Vec::new(),
                 rest: None,
                 news: Vec::new(),
                 news_lost: 0,
+                closed: Vec::new(),
                 trouble: None,
                 told: Vec::new(),
                 asked: 0,
             }),
+            loans: Arc::default(),
             heard: None,
         }
     }
 
     fn said(&self) -> std::sync::MutexGuard<'_, Said> {
         self.said.lock().expect("the gate")
+    }
+
+    /// The loans the gate goes by now.
+    fn lent(&self) -> Vec<Loan> {
+        self.loans.lock().expect("the loans").lent.clone()
+    }
+
+    /// Another gate stands in place of this one from now on.
+    fn started_anew(&self) {
+        let mut loans = self.loans.lock().expect("the loans");
+        loans.gate += 1;
+        loans.lent.clear();
     }
 }
 
@@ -104,6 +153,7 @@ impl KeptGate for FakeGate {
                     rest: said.rest.clone(),
                     news: said.news.clone(),
                     news_lost: said.news_lost,
+                    closed: said.closed.clone(),
                 })));
             }
             Ask::JudgeBy { rules } => {
@@ -120,6 +170,19 @@ impl KeptGate for FakeGate {
             other => panic!("the Runtime asks no gate {other:?}"),
         }
         Ok(Answer::Status(Box::new(said.status.clone())))
+    }
+
+    fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
+        if let Some(trouble) = self.said().trouble {
+            return Err(Trouble::of(trouble));
+        }
+        let mut loans = self.loans.lock().expect("the loans");
+        loans.lent.push(loan.clone());
+        Ok(Box::new(Told {
+            loan: loan.clone(),
+            gate: loans.gate,
+            loans: Arc::clone(&self.loans),
+        }))
     }
 }
 
@@ -344,6 +407,7 @@ fn first_refusal(path: &str, byte: u8) -> News {
         sha256: Some(format!("{byte:02x}").repeat(32)),
         class: AdbRequestClass::Server,
         refusal: AdbGateRefusal::NotListed,
+        adb_refusal: None,
         at_ms: 1_001,
     })
 }
@@ -434,6 +498,8 @@ fn what_the_gate_did_and_first_refused_is_recorded_once() {
             server: ClosedServer {
                 process_id: 9,
                 program: PathBuf::from("C:/old/adb.exe"),
+                sha256: None,
+                port: 5037,
                 at_ms: 1_001,
             },
             count: 1,
@@ -503,6 +569,7 @@ fn what_the_gate_did_and_first_refused_is_recorded_once() {
         sha256: Some("04".repeat(32)),
         class: AdbRequestClass::WholeServer,
         refusal: AdbGateRefusal::WholeServer,
+        adb_refusal: None,
         at_ms: 1_005,
     });
     {
@@ -840,6 +907,8 @@ fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
         last: Some(ClosedServer {
             process_id: 9,
             program: PathBuf::from("C:/old/adb.exe"),
+            sha256: None,
+            port: 5037,
             at_ms: 1_500,
         }),
     };
@@ -862,6 +931,7 @@ fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
             ("last_refused_at_unix_ms", FactScalar::TimestampMs(1_005)),
             ("closed_servers", FactScalar::Integer(2)),
             ("last_closed_at_unix_ms", FactScalar::TimestampMs(1_500)),
+            ("left_servers", FactScalar::Integer(0)),
         ]
         .map(|(member, value)| (member.to_owned(), value)),
     );
@@ -895,6 +965,364 @@ fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
     assert_eq!(rows(&without), None);
     assert!(without.recorded().is_empty());
     without.close();
+}
+
+// Since 0.12.198 (contracts/linear-steps.md, "The adb gate"): the gate goes by the job and the device of
+// an external step while the step runs, by those of two while two run, and of none once they ended. A gate
+// that was started anew meanwhile knows none and is told at the very next tick, once. One that does not
+// answer as the step begins is said with why and stops nothing, and is told as soon as it answers.
+#[test]
+fn an_external_step_is_known_to_the_gate_for_as_long_as_it_runs() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    let loan = |job| Loan {
+        job,
+        device: Some("127.0.0.1:16384".to_owned()),
+    };
+    let step = |job, during: &dyn Fn(Option<AdbGateTrouble>)| {
+        runtime
+            .host
+            .lend_at_gate_for_test(loan(job), during)
+            .expect("a step");
+    };
+    step(3, &|trouble| {
+        assert_eq!(trouble, None);
+        assert_eq!(gate.lent(), [loan(3)]);
+        runtime.tick();
+        assert_eq!(gate.lent(), [loan(3)], "it is told once");
+        gate.started_anew();
+        assert!(gate.lent().is_empty());
+        runtime.tick();
+        runtime.tick();
+        assert_eq!(gate.lent(), [loan(3)]);
+        step(4, &|_| assert_eq!(gate.lent(), [loan(3), loan(4)]));
+        assert_eq!(gate.lent(), [loan(3)]);
+    });
+    assert!(gate.lent().is_empty());
+
+    gate.said().trouble = Some(AdbGateTrouble::Silent);
+    step(5, &|trouble| {
+        assert_eq!(trouble, Some(AdbGateTrouble::Silent));
+        runtime.tick();
+        assert!(gate.lent().is_empty());
+        gate.said().trouble = None;
+        runtime.tick();
+        assert_eq!(gate.lent(), [loan(5)]);
+    });
+    runtime.tick();
+    assert!(gate.lent().is_empty());
+    runtime.close();
+}
+
+// What an external step's program was refused is recorded with what the step does not lend it, in the adb
+// guard's words, each of them once: in the warning, in the count of an hour later and in the fact's row.
+#[test]
+fn what_a_step_does_not_lend_is_recorded_in_the_guards_words() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    let words = [AdbRefusal::DeviceNotLent, AdbRefusal::CommandNotAllowed];
+    let sha256 = "04".repeat(32);
+    {
+        let mut said = gate.said();
+        said.news = words
+            .map(|word| {
+                News::Refused(Refused {
+                    program: Some(PathBuf::from(SPEAKER)),
+                    sha256: Some(sha256.clone()),
+                    class: AdbRequestClass::Choice,
+                    refusal: AdbGateRefusal::ExternalStep,
+                    adb_refusal: Some(word),
+                    at_ms: 1_001,
+                })
+            })
+            .to_vec();
+        said.rows = words
+            .map(|word| Counted {
+                refusal: Some(AdbGateRefusal::ExternalStep),
+                adb_refusal: Some(word),
+                ..counted(SPEAKER, 4, false, 2)
+            })
+            .to_vec();
+    }
+    runtime.tick();
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    let mut recorded = runtime
+        .recorded()
+        .iter()
+        .map(|(_, outcome)| {
+            assert_eq!(
+                outcome.value("adb_gate_refusal"),
+                Some(&json!("external_step"))
+            );
+            (
+                outcome.code().as_str().to_owned(),
+                outcome.value("adb_refusal").cloned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    recorded.sort_by_key(|(code, word)| (code.clone(), word.as_ref().map(Value::to_string)));
+    let told = |code: &str, word: &str| (code.to_owned(), Some(json!(word)));
+    assert_eq!(
+        recorded,
+        [
+            told("adb_gate_program_refused", "command_not_allowed"),
+            told("adb_gate_program_refused", "device_not_lent"),
+            told("adb_gate_refusals_counted", "command_not_allowed"),
+            told("adb_gate_refusals_counted", "device_not_lent"),
+        ]
+    );
+    let shown = runtime
+        .rows()
+        .1
+        .iter()
+        .map(|row| row["adb_refusal"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(shown.len(), 2);
+    for word in words {
+        assert!(shown.contains(&text(word.as_str())), "{shown:?}");
+    }
+    runtime.close();
+}
+
+// Another program's adb server on another port than adb's own is one record when the gate ended it, with
+// that port, and one warning when it left it, with why; that one stands there still is in how the gate
+// stands, which names the one that is another program's for sure before one nobody can tell, and it is gone
+// from there with the server. What the gate did not say again is not recorded again.
+#[test]
+fn another_programs_server_that_was_left_is_recorded_and_shown_for_as_long_as_it_stands() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    runtime.tick();
+    let left = |kind, process_id, program: &str, port, os_error| LeftServer {
+        trouble: Trouble::of(kind)
+            .with_process(process_id)
+            .with_program(Path::new(program))
+            .with_os_error(os_error),
+        port: Some(port),
+    };
+    let (untold, refused) = (
+        AdbGateTrouble::ElsewhereUntold,
+        AdbGateTrouble::ElsewhereCloseRefused,
+    );
+    let nobody_can_tell = left(untold, 8, "C:/emulator/bridge.exe", 5039, None);
+    let not_let_go = left(refused, 9, "C:/old/adb.exe", 5038, Some(5));
+    {
+        let mut said = gate.said();
+        said.status.left_servers = vec![nobody_can_tell, not_let_go.clone()];
+        said.news = vec![
+            News::Closed {
+                server: ClosedServer {
+                    process_id: 7,
+                    program: PathBuf::from("C:/emulator/adb.exe"),
+                    sha256: None,
+                    port: 5040,
+                    at_ms: 1_001,
+                },
+                count: 1,
+            },
+            News::Left {
+                server: not_let_go,
+                at_ms: 1_002,
+            },
+        ];
+    }
+    runtime.look();
+    let recorded = runtime.recorded();
+    let codes = ["adb_gate_server_closed", "adb_gate_server_left"];
+    assert_eq!(runtime.codes(), codes);
+    assert_eq!(*runtime.log.0.lock().expect("the log"), codes);
+    for (at, key, value) in [
+        (0, "adb_port", json!(5040)),
+        (1, "adb_gate_trouble", json!("elsewhere_close_refused")),
+        (1, "pid", json!(9)),
+        (1, "program", json!("C:/old/adb.exe")),
+        (1, "adb_port", json!(5038)),
+        (1, "os_error", json!(5)),
+        (1, "at_unix_ms", json!(1_002)),
+    ] {
+        assert_eq!(recorded[at].0, EventSeverity::Warning);
+        assert_eq!(recorded[at].1.value(key), Some(&value), "{at} {key}");
+    }
+    let row = runtime.row();
+    assert_eq!(row["left_servers"], FactScalar::Integer(2));
+    assert_eq!(row["left_server_trouble"], text("elsewhere_close_refused"));
+    assert_eq!(row["left_server_program"], text("C:/old/adb.exe"));
+    assert_eq!(row["left_server_port"], FactScalar::Integer(5038));
+
+    gate.said().status.left_servers.pop();
+    runtime.look();
+    let row = runtime.row();
+    assert_eq!(row["left_servers"], FactScalar::Integer(1));
+    assert_eq!(row["left_server_trouble"], text("elsewhere_untold"));
+    gate.said().status.left_servers.clear();
+    runtime.look();
+    let row = runtime.row();
+    assert_eq!(row["left_servers"], FactScalar::Integer(0));
+    assert!(!row.contains_key("left_server_trouble"));
+    assert_eq!(runtime.codes(), codes);
+    runtime.close();
+}
+
+/// The adb server of the program at `path`, whose digest repeats `byte`, that the gate ended on another port
+/// than adb's own at `at_ms`.
+fn ended(path: &str, byte: u8, at_ms: u64) -> ClosedServer {
+    ClosedServer {
+        process_id: 7,
+        program: PathBuf::from(path),
+        sha256: Some(format!("{byte:02x}").repeat(32)),
+        port: 5038,
+        at_ms,
+    }
+}
+
+// A program that starts its adb server again each time the gate ends it does not fill the ledger. The first
+// one is a warning, in the daemon's log too, and in the fact at once; however often one is ended from then
+// on, nothing is recorded before the hour is over, and then it is one record, no warning, with how often by
+// then, the last one's place, port and time, and the fact says the same. The same adb at another place is
+// the same program, and an hour in which none was ended has no record. Past twenty programs the ones that
+// grew least are one record together.
+#[test]
+fn a_program_whose_server_is_ended_over_and_over_is_one_record_and_then_one_an_hour() {
+    const THEIRS: &str = "C:/emulator/adb.exe";
+    const COPY: &str = "C:/unpacked/1/adb.exe";
+    let (first, counted) = ("adb_gate_server_closed", "adb_gate_closes_counted");
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    {
+        let mut said = gate.said();
+        let server = ended(THEIRS, 2, 1_001);
+        said.status.closed = Closed {
+            count: 1,
+            last: Some(server.clone()),
+        };
+        said.closed = vec![ClosedProgram {
+            count: 1,
+            first_ms: 1_001,
+            last: server.clone(),
+        }];
+        said.news = vec![News::Closed { server, count: 1 }];
+    }
+    let shows = |program: &str, count: i64, at_ms: u64| {
+        let row = runtime.row();
+        for (member, value) in [
+            ("closed_servers", FactScalar::Integer(count)),
+            ("last_closed_at_unix_ms", FactScalar::TimestampMs(at_ms)),
+            ("closed_elsewhere_program", text(program)),
+            ("closed_elsewhere_servers", FactScalar::Integer(count)),
+            ("closed_elsewhere_port", FactScalar::Integer(5038)),
+            (
+                "closed_elsewhere_at_unix_ms",
+                FactScalar::TimestampMs(at_ms),
+            ),
+        ] {
+            assert_eq!(row.get(member), Some(&value), "{member}");
+        }
+    };
+    runtime.tick();
+    assert_eq!(runtime.codes(), [first]);
+    shows(THEIRS, 1, 1_001);
+
+    for look in 1..=5 {
+        {
+            let mut said = gate.said();
+            said.status.closed.count += 2;
+            said.closed[0].count += 2;
+            said.closed[0].last = ended(THEIRS, 2, 1_001 + look);
+        }
+        runtime.look();
+    }
+    {
+        let mut said = gate.said();
+        let server = ended(COPY, 2, 1_010);
+        said.status.closed.count += 1;
+        said.closed.push(ClosedProgram {
+            count: 1,
+            first_ms: 1_010,
+            last: server.clone(),
+        });
+        said.news = vec![News::Closed { server, count: 12 }];
+    }
+    runtime.look();
+    assert!(gate.said().news.is_empty());
+    assert_eq!(runtime.codes(), [first]);
+    shows(THEIRS, 1, 1_001);
+
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    assert_eq!(runtime.codes(), [first, counted]);
+    let (severity, outcome) = &runtime.recorded()[1];
+    assert_eq!(*severity, EventSeverity::Info);
+    for (key, value) in [
+        ("program", json!(COPY)),
+        ("adb_port", json!(5038)),
+        ("count", json!(12)),
+        ("at_unix_ms", json!(1_010)),
+    ] {
+        assert_eq!(outcome.value(key), Some(&value), "{key}");
+    }
+    shows(COPY, 12, 1_010);
+    assert_eq!(*runtime.log.0.lock().expect("the log"), [first]);
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    assert_eq!(runtime.codes().len(), 2, "none was ended since");
+
+    for number in 0..22_u8 {
+        let path = format!("C:/apps/{number}/adb.exe");
+        gate.said().closed.push(ClosedProgram {
+            count: 100 + u64::from(number),
+            first_ms: 1_000,
+            last: ended(&path, 20 + number, 2_000),
+        });
+    }
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    let later = &runtime.recorded()[2..];
+    assert_eq!(later.len(), 21);
+    let together = &later[20].1;
+    assert_eq!(together.code().as_str(), counted);
+    assert_eq!(together.value("program"), None);
+    assert_eq!(together.value("count"), Some(&json!(100 + 101)));
+    runtime.close();
+}
+
+// A server of the protected adb on another port than the configured one is nothing the gate does anything
+// about, and it is shown in how the gate stands for as long as it runs, with how many there are and the port
+// and the process of one: it is none of the servers of other programs, and no record of its own.
+#[test]
+fn another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    let shown = || {
+        let mut row = runtime.row();
+        row.retain(|member, _| member.starts_with("protected_elsewhere"));
+        row
+    };
+    runtime.tick();
+    assert!(shown().is_empty());
+
+    let server = |process_id, port| ProtectedServer { process_id, port };
+    gate.said().status.protected_elsewhere = vec![server(31, 5038), server(32, 5040)];
+    runtime.look();
+    let row = [
+        ("protected_elsewhere", 2),
+        ("protected_elsewhere_port", 5038),
+        ("protected_elsewhere_process_id", 31),
+    ];
+    let row = row.map(|(member, number)| (member.to_owned(), FactScalar::Integer(number)));
+    assert_eq!(shown(), Row::from(row));
+    assert_eq!(runtime.row()["left_servers"], FactScalar::Integer(0));
+
+    gate.said().status.protected_elsewhere.clear();
+    runtime.look();
+    assert!(shown().is_empty());
+    assert_eq!(runtime.codes(), Vec::<String>::new());
+    runtime.close();
 }
 
 // The watch runs on a thread of its own once the Runtime starts it, asks the gate without being told to,

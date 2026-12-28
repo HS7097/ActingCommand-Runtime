@@ -540,52 +540,77 @@ fn opens(state: &FakeState) -> usize {
     state.open_count.load(Ordering::Acquire) + state.capture_open_count.load(Ordering::Acquire)
 }
 
-/// C's backend opens before and after its link's restore: the watch lists C at `device`, and
-/// once the settle wait passed (the lease sweep's tick, or this one) the restore's preparation is
-/// queued on a self-check claim; waits for an open of C's backends.
-fn opens_by_its_link(host: &RuntimeHost, state: &FakeState) -> (usize, usize) {
-    let before = opens(state);
+/// C, held by its first-start pause with nothing of it opened: the watch lists C at `device` and the
+/// settle wait passes (3 s, on `clock`), and the link's restore keeps its preparation back for the
+/// pause, so nothing opens C's backends. A person's resume opens them, C is restored, and nothing
+/// opens them again.
+fn left_alone_until_its_resume(
+    host: &RuntimeHost,
+    c: InstanceId,
+    state: &FakeState,
+    clock: &ManualRuntimeClock,
+) {
+    const SETTLE_MS: u64 = 3_000;
+    let settle = || {
+        clock.advance(SETTLE_MS);
+        host.device_link_tick_for_test().expect("tick");
+    };
+    assert_eq!(opens(state), 0, "nothing opened C's backends");
     list(host, &[(C, DeviceLinkState::Device)]);
-    host.device_link_tick_for_test().expect("tick");
-    wait_until(GATE_WAIT, || opens(state) > before);
-    (before, opens(state))
+    settle();
+    wait_until(GATE_WAIT, || {
+        host.device_link_waits_out_a_pause_for_test(c)
+            .expect("the link's machine")
+    });
+    assert_eq!(opens(state), 0, "the link's restore opened nothing of C");
+    assert_eq!(
+        summary(host).instance_pauses[C].0,
+        INSTANCE_ADDED_PAUSE_REASON
+    );
+
+    let resumed = resume(host, instance_scope(C), 5138);
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    let prepared = opens(state);
+    assert!(prepared > 0, "C's resume opened its backends");
+    wait_until(GATE_WAIT, || {
+        records_of(host, HostCode::DeviceLinkRestored, C).len() == 1
+    });
+    settle();
+    assert_eq!(opens(state), prepared, "nothing opened them again");
+    assert!(host.fatal_error().expect("runtime health").is_none());
 }
 
-// (8) The coordinator's ruling 48, asked before the code was written: does the link's restore of
-// a handset held by its first-start pause open its backends? C added as the first handset, and C
-// held at a start of the applied file (as after a restart), alike: nothing opened C's backends
-// before; once the watch lists C at `device` and the settle wait passed, the restore's
-// preparation opens them, and C stays held by `instance.added`. The added handset is prepared as
-// a restart's held handset is, so nothing was changed for it.
+// (8) The coordinator's ruling of 12-28, which takes back the ruling 48 of 12-05: the link's restore
+// of a handset held by its first-start pause opens nothing of it, as the start that passes it over
+// leaves its device untouched (contracts/scheduling-pause.md, "Restore at start"). C added as the first
+// handset, and C held at a start of the applied file (as after a restart), alike: left alone while
+// `instance.added` holds it, prepared once by its resume, and back.
 #[test]
-fn b1_h1_8_a_held_handset_added_is_prepared_by_its_links_restore_as_after_a_restart() {
+fn b1_h1_8_a_held_handset_added_is_left_alone_until_its_resume_as_after_a_restart() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id(), instance_id()];
     let states = devices();
-    let bench = start_phones(&root, ids, &states, &Phones::c(), None);
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let bench = start_phones(&root, ids, &states, &Phones::c(), Some(Arc::clone(&clock)));
     let (receipt, _, _) = apply(&bench.host, APPLIED, None);
     assert_c_added(&receipt, ids);
-    let (before, after) = opens_by_its_link(&bench.host, &states[2]);
-    assert_eq!(before, 0, "the apply opened nothing of C");
-    assert!(after > 0, "the link's restore opened C's backends");
-    assert_eq!(
-        summary(&bench.host).instance_pauses[C].0,
-        INSTANCE_ADDED_PAUSE_REASON
-    );
-    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    left_alone_until_its_resume(&bench.host, ids[2], &states[2], &clock);
     bench.host.close().expect("close the host");
 
     let root = TempDir::new().expect("tempdir");
     let states = devices();
-    let restarted = restart_phones(&root, ids, &states, &Phones::c());
-    let (before, after) = opens_by_its_link(&restarted, &states[2]);
-    assert_eq!(before, 0, "the start opened nothing of C");
-    assert!(after > 0, "the link's restore opened C's backends");
-    assert_eq!(
-        summary(&restarted).instance_pauses[C].0,
-        INSTANCE_ADDED_PAUSE_REASON
-    );
-    assert!(restarted.fatal_error().expect("runtime health").is_none());
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let on_clock: Arc<ManualRuntimeClock> = Arc::clone(&clock);
+    let restarted = RuntimeHost::start(
+        file_settings(config(&root), root.path(), ids, true).with_runtime_clock(on_clock),
+        Arc::new(phone_provider(ids, &states, true, &Phones::c())),
+    )
+    .expect("the restart of the applied file");
+    left_alone_until_its_resume(&restarted, ids[2], &states[2], &clock);
     restarted.close().expect("close the restarted host");
 }
 

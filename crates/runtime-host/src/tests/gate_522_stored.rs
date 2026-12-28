@@ -376,6 +376,128 @@ fn the_rule_view_answers_by_the_stored_row_and_by_no_other_shape() {
     fixture.host.close().expect("close host");
 }
 
+/// Since 0.12.198 (`runtime-client` 45; `contracts/display-adapter.md` section 11): a client that
+/// observed a frame and names it, stating no rotation, is answered by the stored row as one that
+/// states the rotation the frame recorded, which the answer says, although the display is turned by
+/// then. A frame that recorded another rotation, or none, has no row and says so; a frame the
+/// Runtime does not hold (an identity it never answered, another size) is judged with its rotation
+/// unknown, as without its identity, and the answer says no rotation. The fact stays as it was.
+///
+/// The row is the one a run of this host wrote. The view looks for it under the server of the
+/// instance's configured identity, else of the last package a run admitted on it; this instance has
+/// no configured identity, so the run gives the server too.
+#[test]
+fn the_rule_view_of_an_observed_frame_takes_the_rotation_that_frame_recorded() {
+    let fixture = c3::Fixture::new();
+    let run = fixture.run(FRAME, Picture::Good);
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{:?}",
+        run.receipt
+    );
+    let (host, state) = (&fixture.host, &fixture.state);
+    let before = stored(host, da2a::ALIAS);
+    let sent = input_records(host);
+    let client = lab::lab_client(&fixture.temp);
+    let observe = || {
+        let observed = client
+            .observe_readonly(da2a::ALIAS)
+            .expect("the observation");
+        let Some(RuntimeResult::ReadonlyObservationCompleted { observation }) =
+            observed.receipt().result()
+        else {
+            panic!("an observation: {:?}", observed.receipt());
+        };
+        assert_eq!((observation.width(), observation.height()), FRAME);
+        *observation
+            .artifact()
+            .frame_id()
+            .expect("the frame's identity")
+    };
+    let upright = observe();
+    *state.physical_task_rotation.lock().expect("rotation") = Some(CaptureRotation::R90);
+    let turned = observe();
+    state
+        .physical_task_rotation_unrecorded
+        .store(true, Ordering::Release);
+    let unrecorded = observe();
+
+    let by_rotation = |frame: (u32, u32), rotation: Option<CaptureRotationObservation>| {
+        client
+            .display_rule_view(da2a::ALIAS, c1::GAME, frame, Some(BASE), rotation)
+            .unwrap_or_else(|error| panic!("{frame:?} at {rotation:?}: {error:?}"))
+    };
+    let found = by_rotation(FRAME, stated(CaptureRotation::R0));
+    assert_eq!(found.map_kind, Some(DisplayMapKind::Translate), "{found:?}");
+    let never_answered = *IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_frame_id()
+        .expect("a frame's identity")
+        .transport();
+    let other_size = (320, 128);
+    for (case, frame, frame_id, rotation, expected) in [
+        (
+            "the frame of the row's rotation",
+            FRAME,
+            upright,
+            stated(CaptureRotation::R0),
+            found,
+        ),
+        (
+            "the turned frame",
+            FRAME,
+            turned,
+            stated(CaptureRotation::R90),
+            by_rotation(FRAME, stated(CaptureRotation::R90)),
+        ),
+        (
+            "a frame without a rotation",
+            FRAME,
+            unrecorded,
+            Some(CaptureRotationObservation::NotProvidedBySource),
+            by_rotation(FRAME, None),
+        ),
+        (
+            "an identity never answered",
+            FRAME,
+            never_answered,
+            None,
+            by_rotation(FRAME, None),
+        ),
+        (
+            "another size",
+            other_size,
+            upright,
+            None,
+            by_rotation(other_size, None),
+        ),
+    ] {
+        let view = client
+            .display_rule_view_of_frame(da2a::ALIAS, c1::GAME, frame, Some(BASE), frame_id)
+            .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        // The answer to the stated rotation says no frame's; every other member is its.
+        assert_eq!(expected.frame_rotation, None, "{case}");
+        assert_eq!(
+            view,
+            actingcommand_contract::DisplayRuleView {
+                frame_rotation: rotation,
+                ..expected
+            },
+            "{case}"
+        );
+        assert_eq!(
+            view.map_kind.is_some(),
+            frame_id == upright && frame == FRAME,
+            "{case}: the row is found for its rotation alone"
+        );
+    }
+    drop(client);
+    assert_eq!(input_records(host), sent, "nothing sent");
+    assert_eq!(stored(host, da2a::ALIAS), before, "the fact");
+    fixture.host.close().expect("close host");
+}
+
 /// A calibrated instance with the stored row whose scheduled run and return-home run failed on an
 /// unknown, moving screen, its ladder holding (#411 A35, A56).
 struct HeldLadder {

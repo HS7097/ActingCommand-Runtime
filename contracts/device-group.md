@@ -1432,7 +1432,11 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
   by hand is not told apart (the in-use gate is off by default).
 - **The link** ([runtime-config.md](runtime-config.md), "The `device_link` section"): under
   `kick_once` one `offline` episode of the device sends one reconnect, the first member's in id
-  order; each member still waits, records and is prepared again as its own handset.
+  order; each member still waits, records and is prepared again as its own handset. Since 0.12.198
+  a member an instance pause holds is left alone until the pause ends, and keeps no other member
+  back; and a member's preparation that is due while the device is held for another member's
+  unconfirmed close waits for that hold's end, told once (`device_held_for_member_close`, `alias`
+  the fenced member) and refused nothing.
 - **A member added or removed** while the Runtime runs (since 0.12.197, Workflow #513; before, both
   took the restart path): a handset joins the members of its phone and leaves them without a restart,
   while nobody has the phone and without moving the key of another
@@ -1440,9 +1444,10 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
   applications of one phone*); from then on the members take turns as after a start. The member whose id is the device key
   of others leaves by a restart. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
   --handset android --device-group` follows the Runtime's answer, and `instance device --handset android
-  --device-group`, the one way a phone's instance that runs alone joins a group, always restarts
-  ([install-cli.md](install-cli.md), "An Android handset", "An Android handset without a
-  restart" and "What device drives an instance"). A stop between the swaps of the two files, on either
+  --device-group` always restarts; since 0.12.198 the addition gives the group to an application that
+  ran alone on the phone too, which takes one restart, and `instance remove` takes a member out with its
+  binding row ([install-cli.md](install-cli.md), "The applications of one phone", "An Android handset",
+  "An Android handset without a restart" and "What device drives an instance"). A stop between the swaps of the two files, on either
   path, keeps every start from succeeding until `op resume` or `undo`, as for an iOS
   device ([device-binding.md](device-binding.md), "The private binding file").
 - Unchanged: a member still names `idle.action` `none`, or since Workflow #526 A3a `return_home`

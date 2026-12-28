@@ -571,6 +571,7 @@ impl Scene {
         let request = client.request(RuntimeOperation::ScheduleExplanation {
             instance: Some(INSTANCE.to_owned()),
             candidates: true,
+            with_paused_tasks: false,
         });
         let receipt = client.send(&request);
         assert_eq!(

@@ -25,7 +25,7 @@ use actingcommand_contract::{
     TaskGeometryUnknownReason, TaskRunIdentity,
 };
 use actingcommand_execution_kernel::{
-    CaptureGeometrySessionRef, ContainedTaskGuardEvaluation, DesignatedEffectCap,
+    CaptureGeometrySessionRef, CaptureLinks, ContainedTaskGuardEvaluation, DesignatedEffectCap,
     ExecutionKernelCode, FrameOwner, ListReadingDeclaration, ListReadingMiss, ListReadingRows,
     ResourceAdjustmentResult, ResourceReadingProblem, ResourceReadingValue, Scene, StepPacing,
 };
@@ -1381,9 +1381,25 @@ impl ContainedRunControl {
         if self.is_host_package() {
             return None;
         }
-        let entry = self.run_entry();
         self.run_book
-            .take(entry.checked && !entry.started, !self.policy_dispatch())
+            .take(self.failed_at_entry(), !self.policy_dispatch())
+    }
+
+    /// Workflow #522 BOOK-B4b-4a (`contracts/resource-readings.md`, "Bookings", *Stopping*): the
+    /// instance's alias and the run's identifier's text, for a run that ends without its terminal once
+    /// its own package's run began and did not end at its entry: answered once. `None` for one that has its
+    /// terminal, for a run the host starts itself, which stops nothing, and for one that noted no package.
+    pub(super) fn end_book_without_terminal(&self) -> Option<(String, Option<String>)> {
+        if self.is_host_package() || !self.package_began() || self.failed_at_entry() {
+            return None;
+        }
+        self.run_book.end_without_terminal()
+    }
+
+    /// Whether the run checked its entry and its main package never started.
+    fn failed_at_entry(&self) -> bool {
+        let entry = self.run_entry();
+        entry.checked && !entry.started
     }
 
     /// Workflow #429 R-6 (register §1.302) and R-6b2 (§1.314 R6B-1, §1.316): who started a run
@@ -1604,6 +1620,13 @@ impl ContainedRunControl {
     /// LEASE-GONE (G1): what [`Self::note_lease`] noted; `None` before the run executes.
     fn lease(&self) -> Option<LeaseId> {
         self.lease.get().copied()
+    }
+
+    /// Workflow #522 BOOK-B4b-4b: the lease the run executes under while its instance's resource book does
+    /// not say yet what the run's end does to it (`RunBookCell::is_on_the_book`); `None` before the run
+    /// executes, when it has pressed nothing, and once the book says it.
+    pub(super) fn lease_off_the_book(&self) -> Option<LeaseId> {
+        self.lease().filter(|_| !self.run_book.is_on_the_book())
     }
 
     /// Workflow #463 U1b fix round 2 (review item 3): notes that the run's kernel run of its
@@ -4533,7 +4556,8 @@ impl RuntimeContainedTask<'_> {
                         HostCode::CapturePressurePauseStopped,
                         HostLocation::AdmitContainedTaskCapture,
                         RuntimeErrorCode::CaptureFailed,
-                    ),
+                    )
+                    .into_run_verdict(),
                     RuntimeReceiptState::Denied,
                     None,
                 ));
@@ -5832,6 +5856,8 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
     /// LINEAR-AGAIN: a round of `again` that did not take, a row of the task diagnostic on the
     /// frame captured last, the one the block's page passed on.
     fn record_again_round(&mut self, outcome: Outcome) -> Result<(), Self::Error> {
+        // Workflow #522 BOOK-B4b-4a: no layer goes again, so the round is the run's own.
+        self.control.run_book().note_went_again();
         self.within_run(|run| run.diagnostic_again_round(outcome))
     }
 
@@ -6521,7 +6547,11 @@ impl RuntimeContainedTask<'_> {
                 .execution()?
                 .capture_frame_retained_with_geometry_session_and_registration_guard(
                     self.instance_alias,
-                    Some(*frame_id.transport()),
+                    // Since 0.12.198 with the run's: a live view's slot names both.
+                    CaptureLinks {
+                        frame_id: Some(*frame_id.transport()),
+                        run_id: Some(*self.run_id.transport()),
+                    },
                     floor,
                     registration,
                     memory,
@@ -7494,6 +7524,12 @@ impl RuntimeContainedTask<'_> {
         }
     }
 
+    /// Workflow #522 BOOK-B4b-4a: whether the traces recorded now are of the run's own package: its run
+    /// began, and no interrupt layer runs.
+    fn in_own_package(&self) -> bool {
+        self.control.package_began() && !self.interrupt_layer
+    }
+
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
     /// starts with: its runner and the way it reaches the device, when it is an external step of
     /// the run's own package (its run began, and no interrupt layer runs); `None` for every other
@@ -7719,6 +7755,20 @@ impl RuntimeContainedTask<'_> {
                 None,
             ));
         };
+        // Since 0.12.198 (`adb_gate.rs`): the adb gate, where the Runtime keeps one, is told which job
+        // the program will run in and which device it is lent, none for a proxy program; it forgets that
+        // once the tree has ended, however it ended. Before the limit is taken: a gate that does not
+        // answer takes seconds.
+        let lent_device = own_device
+            .as_ref()
+            .filter(|_| !proxy_form)
+            .map(|own| own.address.as_str());
+        let at_gate = host.step_at_gate(
+            &request.operation_label,
+            &request.runner,
+            lent_device,
+            &links,
+        )?;
         // Fix round 1 (the review's sixth finding, its first point; the coordinator's eighth
         // item): the limit takes the time the run has left before its deadline too, less the
         // margin the end of a tree takes, so the program never runs past the package's timeout
@@ -7798,8 +7848,10 @@ impl RuntimeContainedTask<'_> {
             let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        let system: &dyn actingcommand_device::ProcessTreeSystem =
-            &actingcommand_device::SystemProcessTree;
+        let system: &dyn actingcommand_device::ProcessTreeSystem = at_gate
+            .as_ref()
+            .and_then(|at_gate| at_gate.system())
+            .unwrap_or(&actingcommand_device::SystemProcessTree);
         // External runners R2, tests only: the processes a test gives the step in place of this
         // machine's.
         #[cfg(test)]
@@ -7865,6 +7917,7 @@ impl RuntimeContainedTask<'_> {
                 &mut keeper,
                 verified,
             );
+            drop(at_gate);
             // E7: a tree not confirmed empty fences its instance alone; nothing was lent.
             let tree_fence = (!run.tree_confirmed)
                 .then(|| self.fence_external_tree(request, &run, links.clone()));
@@ -7921,6 +7974,7 @@ impl RuntimeContainedTask<'_> {
                 &mut keeper,
                 verified,
             );
+            drop(at_gate);
             // Fix round 1 (the review's second finding): a tree confirmed empty gives the device
             // back at its end; one that is not fences its instance first, and the instance stays
             // marked lent until that fence is lifted, since what the program started may still
@@ -8682,6 +8736,12 @@ impl RuntimeContainedTask<'_> {
                 self.control
                     .run_book()
                     .note_step_started(&operation_label, self.reading_frames.len());
+                // Workflow #522 BOOK-B4b-4a: one more attempt of a step keeps the step's index.
+                if self.in_own_package() {
+                    self.control
+                        .run_book()
+                        .note_attempt(step_index, &operation_label);
+                }
                 // Since 0.12.181 (the coordinator's ruling of 12-19): a step (each attempt of one
                 // too) starts with no committed input of its own, so a step that sends none names
                 // no earlier step's span.
@@ -8860,6 +8920,15 @@ impl RuntimeContainedTask<'_> {
                 self.control
                     .run_book()
                     .note_effect(&operation_label, self.reading_frames.len());
+                // Workflow #522 BOOK-B4b-4a: the frame captured last was taken before the press.
+                if self.in_own_package() {
+                    let before = self
+                        .last_frame_captured_at
+                        .and_then(|captured_at| reading_unix_ms(captured_at).ok());
+                    self.control
+                        .run_book()
+                        .note_press(before.unwrap_or_default());
+                }
                 let action_id =
                     contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
                 let identity = task_timing::BoundaryIdentity {
@@ -9137,6 +9206,8 @@ impl RuntimeContainedTask<'_> {
                 };
                 self.adjustment_confirmations
                     .push((captured_at, frame_id, step_sequence));
+                // Workflow #522 BOOK-B4b-4a: the attempt it ends was confirmed.
+                self.control.run_book().note_adjusted(&operation_label);
                 Ok(())
             }
             // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): an operation a
@@ -12302,7 +12373,17 @@ impl HostShared {
         // books: its instance, its package's bookings and the keys its adjustments change; a
         // package that books nothing notes nothing while books are not in use.
         // BOOK-B4b-1: and what of the turns it was told to make its bookings count, and its content.
-        self.note_book_package(&control, instance_alias, &prepared, one_turn);
+        self.note_book_package(
+            &control,
+            instance_alias,
+            run_id.transport(),
+            &prepared,
+            one_turn,
+        );
+        // Workflow #522 BOOK-B4b-4a: the book is written beside the run's terminal. From here on every way
+        // out of this function that wrote none (each return below, one added later, a panic) ends the
+        // rows in force of the run's instance as this value drops.
+        let _book = super::resource_book::BookUntilTerminal::of(self, Arc::clone(&control));
         let mut runtime = RuntimeContainedTask {
             host: self,
             request,
@@ -12535,9 +12616,10 @@ impl HostShared {
         // instance's handset at another state than `device` ends the run with `device_link_lost`,
         // the device failure its `caused_by` link; the run sends nothing more to the device. Since
         // 0.12.197 a failure of the run's display map or task geometry, and any failure while the
-        // link is `unwatched`, keeps its own code. The lost link explains the failure, so a device
-        // failure the device layer called fatal no longer poisons the Runtime (only this handset's
-        // run ends); a select record's poison below still joins.
+        // link is `unwatched`, keeps its own code; since 0.12.198 so does a verdict of the run
+        // itself (its navigation, a page or a dialog it met). The lost link explains the failure,
+        // so a device failure the device layer called fatal no longer poisons the Runtime (only
+        // this handset's run ends); a select record's poison below still joins.
         // RUN-SCOPE: a breach of the run is no device failure and keeps its code.
         if let Err(
             ContainedTaskRunError::Boundary(failure)
@@ -12866,6 +12948,8 @@ impl HostShared {
             {
                 return refused;
             }
+            // Workflow #522 BOOK-B4b-4a: nothing for a run whose terminal was written, failed or not.
+            self.stop_book_of_unended_run(control.request_id);
             match end {
                 TerminalStepEnd::FailedRun => self.cleanup_composite_failure_with_run_links(
                     request,
@@ -15608,6 +15692,25 @@ impl HostShared {
         Ok(now < deadline.saturating_add(self.run_end_grace_ms()?))
     }
 
+    /// The console's live view (since 0.12.198; `contracts/live-view.md`, "The words of a view"): the
+    /// host deadline, on the Runtime's monotonic clock, of the run that executes under `lease_id`
+    /// ([`ContainedRunControl::note_lease`]); the latest one when a run of the host's own executes on
+    /// the same key. `None` for a lease no run executes under: a Lab operation's or a client's own,
+    /// whose expiry a renewal moves, and a run's before it executes.
+    pub(super) fn run_deadline_of_lease(
+        &self,
+        lease_id: LeaseId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        Ok(
+            lock(&self.contained_runs, HostLocation::ReadActiveContainedRun)?
+                .values()
+                .filter(|control| control.lease() == Some(lease_id))
+                .map(|control| control.deadline())
+                .filter(|deadline| *deadline != 0)
+                .max(),
+        )
+    }
+
     /// Registers the run `request_id` of `instance_id`: `client_cancellable` for a client's direct
     /// run, `host` for a run the host starts itself (Workflow #390 EXEC-3), marked before the run
     /// enters the registry so that no stop ever sees a host run unmarked (Workflow #429 R-6b2).
@@ -16053,6 +16156,8 @@ impl HostShared {
             self.synchronize_fact_store_under_gate()
                 .map_err(RequestFailure::poison_without_terminal)?;
             drop(gate);
+            // Workflow #522 BOOK-B4b-4a: the run has its terminal and its book is written beside it.
+            self.note_run_terminal(request.request_id());
             for event in &appended {
                 self.observe_pipeline_event(event)
                     .map_err(RequestFailure::poison_without_terminal)?;

@@ -387,6 +387,10 @@ mod gate_ss4;
 #[cfg(test)]
 mod gate_522_book_b4a;
 
+// Workflow #522 BOOK-B4b-4b: the second resource book switch, off by default and nothing alone.
+#[cfg(test)]
+mod gate_522_book_b4b4b;
+
 // A realtime takeover handed over: how long its battle runs out, the looks at it and the rounds that
 // press its resume.
 #[cfg(test)]

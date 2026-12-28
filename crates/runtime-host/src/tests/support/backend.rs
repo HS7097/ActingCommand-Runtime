@@ -1465,7 +1465,8 @@ impl actingcommand_device::DeviceStateShell for FakeHandsetShell<'_> {
 // (`hold_opens`), an open waits in the provider, as a process slow to start, until they are let
 // go (`release_opens`), each waiting open counted (`held`); while `no_watch` is set, the provider
 // opens no watch (as one that has no bound handset); with `fail_next_stop` set, the next stop of a
-// running watch answers a failure, its reader let go all the same.
+// running watch answers a failure, its reader let go all the same. Since 0.12.198: a watch's first
+// list is overdue after `first_list_within`, a day when a test sets none.
 #[derive(Default)]
 pub(super) struct FakeLinkWatches {
     opened: AtomicUsize,
@@ -1477,6 +1478,7 @@ pub(super) struct FakeLinkWatches {
     held: AtomicUsize,
     no_watch: AtomicBool,
     fail_next_stop: AtomicBool,
+    first_list_within: std::sync::Mutex<Option<Duration>>,
 }
 
 // Workflow #513 B1-H1 fix round 1: one step of a fake provider's watches, the watch by its number.
@@ -1559,6 +1561,14 @@ impl actingcommand_execution_kernel::DeviceLinkWatch for FakeLinkWatch {
             guard = changed.wait(guard).expect("fake link watch");
         }
         actingcommand_execution_kernel::DeviceLinkWatchEvent::Ended
+    }
+
+    fn first_list_within(&self) -> Duration {
+        self.watches
+            .first_list_within
+            .lock()
+            .expect("fake first list")
+            .unwrap_or(Duration::from_secs(86_400))
     }
 
     fn stopper(&self) -> Arc<dyn actingcommand_execution_kernel::DeviceLinkWatchStop> {

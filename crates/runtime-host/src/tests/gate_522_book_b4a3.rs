@@ -46,6 +46,11 @@ mod gate_522_book_b5;
 #[path = "gate_goal_page_book.rs"]
 mod gate_goal_page_book;
 
+// Workflow #522 BOOK-B4b-4b: a row that stands for nothing any more since an instance was evaluated, on it
+// too.
+#[path = "gate_522_book_b4b4b_refusal.rs"]
+mod gate_522_book_b4b4b_refusal;
+
 const HOUR_MS: u64 = 3_600_000;
 const A: &str = POLICY_INSTANCE_ALIAS;
 const B: &str = POLICY_INSTANCE_ALIAS_B;
@@ -324,12 +329,25 @@ impl Bench {
         on: &[&'static str],
         physical: bool,
     ) -> RuntimeHost {
+        // Workflow #522 BOOK-B4b-4b: with each instance's second switch, off: a start's configuration
+        // names every key, and an instruction sets none it lacks.
         let mut parameters = [A, B]
             .into_iter()
             .zip(ids)
-            .map(|(alias, id)| ConfigParameter {
-                key: switch_of(id),
-                value: FactScalar::Boolean(on.contains(&alias)),
+            .flat_map(|(alias, id)| {
+                let of = crate::failure_identity::identifier_text(&id);
+                let spending = actingcommand_runtime_config::scheduling::RESOURCE_BOOK_SPENDING;
+                [
+                    (switch_of(id), on.contains(&alias)),
+                    (
+                        actingcommand_runtime_config::instance_key(&of, spending),
+                        false,
+                    ),
+                ]
+            })
+            .map(|(key, on)| ConfigParameter {
+                key,
+                value: FactScalar::Boolean(on),
                 source: ConfigParameterSource::Explicit,
                 settable: false,
             })

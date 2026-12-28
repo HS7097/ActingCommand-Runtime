@@ -1453,7 +1453,14 @@ translation", below).
   the rescue module reads a running Runtime's ([install-cli.md](install-cli.md), "Without a
   restart"). Of a Runtime that declares less, from no installation, or where the place, the manifest
   or its declaration cannot be read (the developer line then says what), they send no such request
-  and read the instance's three keys as before, byte for byte. A package whose control names no game
+  and read the instance's three keys as before, byte for byte. Since 0.12.198 (`runtime-client` 45)
+  a client that observed the frame names it (`frame_id`) in place of a rotation, and the Runtime
+  judges it at the rotation that frame's capture recorded, which it holds for the latest observed
+  frames of each instance ([runtime-interface.md](runtime-interface.md), "The rotation of an observed
+  frame"): so the three forms, `observe --capture --record`, `do --capture --record` before its
+  press, and `tap`, `swipe`, `long-tap` and `session app` with `--record` ask of a Runtime that
+  declares it. `capture --record`, the next frame of `do --capture --record` and `record start` ask
+  without it, as before: they have no identity of the frame. A package whose control names no game
   is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
   unchanged.
 - **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.141; section 8). The Lab's
@@ -2139,7 +2146,8 @@ included. Without one they answer `display_map_unresolved` (`calibration_missing
 - **The key.** A Lab request and a comparison take the size, the rotation and the insets of
   the frame the Runtime captured for them, the insets as under a factor given (section 9.3),
   each frame its own; the server is their package's. `DisplayRuleView` takes the size it is
-  asked, the rotation it states and the insets it answers a factor given by, and the server
+  asked, the rotation it states (since 0.12.198 or the one the frame it names recorded, section
+  11) and the insets it answers a factor given by, and the server
   of the instance's configured identity, else of the last package admitted on it. A rotation
   not stated is an unknown one, which only a row measured on a source that records none has.
 - **No key.** Where a frame's insets cannot be known, or the view has no base, the answer is

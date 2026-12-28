@@ -698,7 +698,12 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
                     ),
                     freshness: None,
                 },
-                &mut crate::commands::judge_recorded_display,
+                &mut |question: &actingcommand_lab::DisplayQuestion| {
+                    crate::commands::judge_recorded_display(
+                        question,
+                        observed.frame.artifact().frame_id().copied(),
+                    )
+                },
             )?),
             None => None,
         };
@@ -1479,7 +1484,11 @@ fn on_package_base(
     };
     let base = (space.width, space.height);
     let device = (loaded.scene.width(), loaded.scene.height());
-    rule.judge(base, device)?;
+    rule.judge(
+        base,
+        device,
+        loaded.input_frame.as_ref().map(|frame| frame.frame_id),
+    )?;
     if device == base {
         return Ok(loaded);
     }

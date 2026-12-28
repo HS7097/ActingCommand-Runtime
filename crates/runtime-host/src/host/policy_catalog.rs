@@ -384,6 +384,15 @@ impl HostShared {
             let before = policy.active_loaded();
             let after = catalog.clone();
             policy.publish_active(catalog);
+            // Workflow #522 BOOK-B4b-4b (`contracts/resource-readings.md`, "Bookings"): in the same hold
+            // of `policy`, no resource book row that stands now may stand for the runs before it any more:
+            // it was judged by another catalog than the one now active.
+            let stays = before.as_ref().is_some_and(|before| {
+                before.generation().catalog_hash() == after.generation().catalog_hash()
+            });
+            if !stays {
+                self.book_use.note_catalog_changed();
+            }
             // Workflow #503 FACT-R fix round 1 (review F1): in the same hold of `policy` (a leaf
             // lock under it), the publications' reclamations read the new catalog's set.
             *lock(

@@ -703,6 +703,8 @@ fn scaled_display_start(
             base: (base.width, base.height),
             frame: (display.width, display.height),
         },
+        // The display as last observed, no frame of it.
+        None,
     )
 }
 

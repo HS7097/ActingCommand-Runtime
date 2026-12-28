@@ -279,6 +279,7 @@ fn base_unresolved(
                 .frame_width(frame_width)
                 .frame_height(frame_height),
         ),
+        frame_rotation: None,
     }
 }
 
@@ -1129,7 +1130,11 @@ impl HostShared {
     /// reads the feature package of the instance's server); without one, `calibration_missing`. It
     /// touches no device, reads no other package and records nothing. An alias no instance has is Denied
     /// `instance_unknown`; a game root's `display-layout.json` that cannot be read or is not one,
-    /// the root's code, as a Lab request is refused.
+    /// the root's code, as a Lab request is refused. Since 0.12.198 (`runtime-client` 45): with
+    /// `frame_id` in place of a rotation, the rotation is the one the frame of that identity and size
+    /// recorded as it was observed ([`Self::observed_frame_rotation`]), which the answer says
+    /// (`frame_rotation`); of a frame not held it says none, and the rotation stays unknown. How a
+    /// rotation decides is as before: the frame's own, never the display's now.
     pub(super) fn display_rule_view(
         &self,
         instance_alias: &str,
@@ -1137,18 +1142,32 @@ impl HostShared {
         frame: (u32, u32),
         base: Option<(u32, u32)>,
         rotation: Option<actingcommand_contract::CaptureRotationObservation>,
+        frame_id: Option<FrameId>,
     ) -> Result<OperationSuccess, RequestFailure> {
-        let rotation = rotation.and_then(|observed| match observed {
-            actingcommand_contract::CaptureRotationObservation::Observed { rotation, .. } => {
-                Some(rotation)
-            }
-            actingcommand_contract::CaptureRotationObservation::NotProvidedBySource => None,
-        });
+        let frame_rotation = match frame_id {
+            Some(frame_id) => self
+                .observed_frame_rotation(instance_alias, frame_id, frame)
+                .map_err(super::planning::planning_request_failure)?,
+            None => None,
+        };
+        let rotation = rotation
+            .or(frame_rotation)
+            .and_then(|observed| match observed {
+                actingcommand_contract::CaptureRotationObservation::Observed {
+                    rotation, ..
+                } => Some(rotation),
+                actingcommand_contract::CaptureRotationObservation::NotProvidedBySource => None,
+            });
         self.display_rule_view_read(instance_alias, game, frame, base, rotation)
             .map(|view| OperationSuccess {
                 state: RuntimeReceiptState::Completed,
                 terminal: None,
-                result: RuntimeResult::DisplayRuleViewed { view },
+                result: RuntimeResult::DisplayRuleViewed {
+                    view: actingcommand_contract::DisplayRuleView {
+                        frame_rotation,
+                        ..view
+                    },
+                },
                 failure_outcome: None,
             })
             .map_err(super::planning::planning_request_failure)
@@ -1237,6 +1256,7 @@ impl HostShared {
                     rule_source,
                     map_kind: None,
                     unresolved: Some(outcome),
+                    frame_rotation: None,
                 });
             }
         };
@@ -1281,6 +1301,7 @@ impl HostShared {
                     rule_source,
                     map_kind: Some(map.kind()),
                     unresolved: None,
+                    frame_rotation: None,
                 },
                 // The coordinator's rulings of 12-05 (item 18): the gate's refusal itself, the
                 // outcome it gives (`display_map_unresolved` with its `display_problem`, `stage`
@@ -1289,6 +1310,7 @@ impl HostShared {
                     rule_source,
                     map_kind: None,
                     unresolved: Some(refusal.outcome()),
+                    frame_rotation: None,
                 },
             },
         )
@@ -1799,8 +1821,10 @@ fn table_refusal(code: Code, values: impl FnOnce(Outcome) -> Outcome) -> Request
 
 /// A run-ending failure the interrupt handling (Workflow #373 NAV-5: or the navigation) decides
 /// itself, with its full outcome: the run's terminal carries it, for a direct and a scheduled
-/// run alike.
+/// run alike. It is the run's verdict and no failure of its device
+/// ([`RuntimeHostError::into_run_verdict`]).
 pub(super) fn interrupt_failure(error: RuntimeHostError) -> ContainedTaskRunError<RequestFailure> {
+    let error = error.into_run_verdict();
     let outcome = error.outcome();
     let mut failure = RequestFailure::request(error, RuntimeReceiptState::Failed, None);
     failure.task_failure = Some(TaskFailureEvidence {

@@ -8,11 +8,15 @@
 //! request on the same connection, which is judged as the first was. Any other is the connection's
 //! last: behind a service of a device the bytes go both ways as they come, each side's end passed on
 //! to the other; behind a request to the server itself only the server speaks, so what a client
-//! sends there is taken and goes nowhere, and no request can follow unjudged.
+//! sends there is taken and goes nowhere, and no request can follow unjudged. Of two answers to the
+//! program of an external step more is made (since 0.12.198): a list has the rows of the lent device
+//! alone, and a port forward it made is noted as the step's ([`narrow`]).
 
 use crate::connections::{Connections, Held};
 use crate::judge::{Gate, Judgment};
+use crate::loans::{LONGEST_ANSWER, Narrowed, listed, read_list};
 use crate::say;
+use actingcommand_contract::adb_lent::{made_end, own_rows};
 use actingcommand_contract::adb_request::{AdbRequestClass, transport_id_follows};
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
@@ -110,6 +114,9 @@ fn converse(
                 error,
             });
         }
+        if let Some(narrowed) = caller.narrowed() {
+            return narrow(client, &server, narrowed);
+        }
         if class != AdbRequestClass::Choice {
             let both_ways = matches!(
                 class,
@@ -191,6 +198,54 @@ fn choice_taken(mut client: &TcpStream, mut server: &TcpStream, id_follows: bool
     }
     // A client that is gone is found at its next request.
     client.write_all(&answer).is_ok() && taken
+}
+
+/// Reads the server's whole answer to a request of an external step's program and hands on what of it is
+/// the step's; it is the connection's last. A list that does not read as one is not handed on, since it
+/// may name any device.
+fn narrow(
+    mut client: &TcpStream,
+    mut server: &TcpStream,
+    narrowed: Narrowed,
+) -> Result<(), Trouble> {
+    let mut answer = Vec::new();
+    let read = match &narrowed {
+        Narrowed::Rows { .. } => read_list(&mut server, &mut answer),
+        Narrowed::Forward { .. } => server
+            .take(LONGEST_ANSWER)
+            .read_to_end(&mut answer)
+            .map(|_| ()),
+    };
+    if let Err(error) = read {
+        fail(client, "the adb server ended the connection");
+        return Err(Trouble {
+            doing: "read an answer of the adb server",
+            error,
+        });
+    }
+    match narrowed {
+        Narrowed::Rows { device } => {
+            if let Some(rows) = listed(&answer) {
+                let own = own_rows(rows, &device);
+                answer = format!("OKAY{:04x}", own.len()).into_bytes();
+                answer.extend_from_slice(&own);
+            } else if answer.starts_with(OKAY) {
+                fail(client, "the adb server's list cannot be read");
+                return Ok(());
+            }
+        }
+        Narrowed::Forward { loan, local } => {
+            // The server took the request and made the forward, and says the port it bound where it did.
+            if let Some(told) = answer.strip_prefix(b"OKAYOKAY")
+                && let Some(loan) = loan.upgrade()
+            {
+                loan.note(made_end(&local, told.get(LENGTH..).unwrap_or_default()));
+            }
+        }
+    }
+    // A client that is gone takes nothing; the relay finds that too.
+    let _ = client.write_all(&answer);
+    relay(client, server, false)
 }
 
 /// Passes on what the server says to the client and, `both_ways`, what the client says to the

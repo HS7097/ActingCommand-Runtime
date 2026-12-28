@@ -3,7 +3,10 @@
 //! Test helper of `tests/post.rs`: stands for an adb, whose file a test copies under adb's own name.
 //! Its `start-server` starts itself as a server and ends once that listens, as adb's does; its server
 //! listens on the port `-L tcp:localhost:<port>` names, answers every request with `OKAY`, a question
-//! for its version with a version too, and keeps each connection until the client ends it. Each start
+//! for its version, a list or a port forward made with what adb's says of it too (`whole_answer`), and
+//! keeps each other connection until the client ends it. As a client, `ask <port> <request>...`, it asks
+//! each request on a connection of its own and prints a line with what it is answered, from a job of its
+//! own below the one it was started in, as programs have that end their children with them. Each other start
 //! of it is one line in the file `FAKE_ADB_NOTES` names: its words, then, after ` | `, the port and the
 //! switch of adb's own variables. A server that starts while another of the same notes runs notes that
 //! too, and one that is given the port `FAKE_ADB_ALSO` listens there beside its own, as adb's does for a
@@ -37,6 +40,16 @@ fn note(line: &str) {
 
 fn main() -> ExitCode {
     let words = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [ask, port, requests @ ..] = words.as_slice()
+        && ask == "ask"
+    {
+        let port = port.parse().expect("a port to ask on");
+        enter_a_job();
+        for request in requests {
+            println!("{}", asked(port, request));
+        }
+        return ExitCode::SUCCESS;
+    }
     note(&format!(
         "{} | {} {}",
         words.join(" "),
@@ -52,6 +65,51 @@ fn main() -> ExitCode {
         start_server(port)
     } else {
         serve(port)
+    }
+}
+
+/// Puts this process into a new job, which the system nests in the one it runs in, if any.
+fn enter_a_job() {
+    use std::ptr::null;
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: no security attributes and no name: a new, unnamed job, kept to the end of the process.
+    let job = unsafe { CreateJobObjectW(null(), null()) };
+    assert!(!job.is_null(), "a job");
+    // SAFETY: a live job handle and this process's pseudo handle.
+    let entered = unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) };
+    assert_ne!(entered, 0, "this process is in it");
+}
+
+/// What is answered to `request` on `port`, on one line: all of it, but `OKAY` alone where the connection
+/// goes on behind that.
+fn asked(port: u16, request: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("somebody listens");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("a bound for its reads");
+    stream
+        .write_all(format!("{:04x}{request}", request.len()).as_bytes())
+        .expect("it is taken");
+    let mut answer = vec![0; 4];
+    stream.read_exact(&mut answer).expect("an answer");
+    if answer != b"OKAY" || whole_answer(request).is_some() {
+        stream.read_to_end(&mut answer).expect("the answer ends");
+    }
+    String::from_utf8_lossy(&answer).replace('\n', "|")
+}
+
+/// The answer to `request` where the server ends the connection behind it, as adb's does; `None` where the
+/// connection goes on.
+fn whole_answer(request: &str) -> Option<String> {
+    let list = |rows: &str| format!("OKAY{:04x}{rows}", rows.len());
+    match request {
+        "host:version" => Some("OKAY00040029".to_owned()),
+        "host:devices" => Some(list("127.0.0.1:16384\tdevice\n127.0.0.1:16416\tdevice\n")),
+        "host:list-forward" => Some(list("127.0.0.1:16384 tcp:41234 localabstract:tool\n")),
+        // The port it bound, behind its length.
+        _ if request.contains(":forward:") => Some("OKAYOKAY000541234".to_owned()),
+        _ => None,
     }
 }
 
@@ -124,9 +182,9 @@ fn answer(mut client: TcpStream) {
             .expect("a length");
         let mut request = vec![0; length];
         client.read_exact(&mut request).expect("a request");
-        if request == b"host:version" {
+        if let Some(whole) = whole_answer(&String::from_utf8_lossy(&request)) {
             // The client reads to the end of the answer.
-            let _ = client.write_all(b"OKAY00040029");
+            let _ = client.write_all(whole.as_bytes());
             return;
         }
         if client.write_all(b"OKAY").is_err() {

@@ -44,8 +44,9 @@
 //   left, the operation ended refused with nothing unfinished and no restart, `files` listing both
 //   files as they are and `next` naming the undo, which leaves both so;
 // - `b1h2_t11_a_configuration_another_hand_replaced_leaves_both_files`: the configuration
-//   rewritten by another hand: both files left, ended refused the same way; the undo named puts
-//   the binding file back and leaves that configuration;
+//   rewritten by another hand, the phone's entry in it: both files left, which agree on the phone
+//   (`pair`), ended refused; hot slice 5 fix round 1: no undo is named, and one is refused, both files
+//   as they are, where it took the row away from beside that entry;
 // - `b1h2_t12_a_stop_after_the_configuration_is_put_back_resumes_to_the_refusal`: stopped once the
 //   configuration's swap is put back and recorded: the configuration old, the binding file still
 //   binding the phone; `op resume` puts the binding file back and ends with the apply's refusal
@@ -719,8 +720,8 @@ fn refused_after_another_hand(
 }
 
 /// Fix round 1 (ruling 62): the refusal both cases end with: the apply's refusal, the operation
-/// done with nothing unfinished, no restart, `next` naming the undo of the one operation written
-/// since `before`; that operation's id and journal.
+/// done with nothing unfinished, no restart; the id and the journal of the one operation written since
+/// `before`.
 fn ended_refused(
     host: &FakeHost,
     root: &Path,
@@ -741,11 +742,6 @@ fn ended_refused(
     let written = new_replaces(root, before);
     assert_eq!(written.len(), 1, "{written:?}");
     let (id, journal) = written[0].clone();
-    assert_eq!(
-        line["next"],
-        json!({"undo": ["undo", id.clone()]}),
-        "{line}"
-    );
     let evidence = &step_of(&journal, "apply_change")["evidence"];
     assert_eq!(evidence["put_back"], json!(false), "{journal}");
     assert!(!unfinished(root));
@@ -1490,8 +1486,14 @@ fn b1h2_t10_a_binding_file_another_hand_replaced_has_the_configuration_put_back(
     });
     assert_eq!(exit, 1, "{line}");
     let (id, journal) = ended_refused(&host, &root, &before, &line);
+    assert_eq!(
+        line["next"],
+        json!({"undo": ["undo", id.clone()]}),
+        "{line}"
+    );
 
-    // Ruling 62: the configuration put back all the same; that hand's binding file left, named.
+    // Ruling 62: the configuration put back all the same; that hand's binding file left, named. Its row
+    // of the phone is the only one of that phone, which a start only notes.
     assert_eq!(fs::read(root.join(CONFIG)).expect("the configuration"), old);
     let file = binding_file(&root).expect("the other hand's binding file");
     let name = name_of(&file);
@@ -1579,12 +1581,26 @@ fn b1h2_t11_a_configuration_another_hand_replaced_leaves_both_files() {
     );
     assert!(bindings["expected_sha256"].is_null(), "{line}");
 
-    // The undo named puts the binding file back (none, as before the command) and leaves that
-    // hand's configuration.
+    // Hot slice 5 fix round 1: that configuration has the phone's entry and the file its row, so nothing
+    // is named to do, and an undo, which would take the row away from beside the entry, is refused: both
+    // files as they are.
+    assert_eq!(line["pair"]["in_configuration"], json!(true), "{line}");
+    assert_eq!(line["pair"]["in_device_bindings"], json!(true), "{line}");
+    assert!(line.get("next").is_none(), "{line}");
     let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
-    assert_eq!(exit, 0, "{undone}");
-    assert_eq!(top_code(&undone), "install_command_done", "{undone}");
-    assert!(binding_file(&root).is_none(), "{:?}", binding_rows(&root));
+    assert_eq!(exit, 1, "{undone}");
+    assert_eq!(
+        top_value(&undone, "install_refusal"),
+        "swap_not_reversed",
+        "{undone}"
+    );
+    assert_eq!(undone["pair"]["in_configuration"], json!(true), "{undone}");
+    assert_eq!(
+        undone["pair"]["in_device_bindings"],
+        json!(false),
+        "{undone}"
+    );
+    assert!(binds_phone(&root), "{:?}", binding_rows(&root));
     assert_eq!(
         fs::read(root.join(CONFIG)).expect("the configuration"),
         other

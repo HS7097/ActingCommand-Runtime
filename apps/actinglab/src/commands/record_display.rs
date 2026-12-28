@@ -23,33 +23,39 @@
 
 use crate::{CliError, CliOutcome, ErrorKind, runtime_state_root};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{DisplayMapKind, DisplayRuleSource};
+use actingcommand_contract::{DisplayMapKind, DisplayRuleSource, FrameId};
 use actingcommand_lab::DisplayQuestion;
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::Value;
 
 /// [`judge_recorded_display_on`] on a connection of its own to the Runtime of this installation.
-pub(crate) fn judge_recorded_display(question: &DisplayQuestion) -> CliOutcome<()> {
+pub(crate) fn judge_recorded_display(
+    question: &DisplayQuestion,
+    frame: Option<FrameId>,
+) -> CliOutcome<()> {
     let client = RuntimeClient::connect(crate::lab_client_config(runtime_state_root()?))
         .map_err(crate::runtime_slice_cli::map_runtime_error)?;
-    judge_recorded_display_on(&client, question)
+    judge_recorded_display_on(&client, question, frame)
 }
 
 /// The Runtime's own judgement of `question` on `client` (see the module header): `Ok` under the
-/// identity and a pure scale, the refusal otherwise.
+/// identity and a pure scale, the refusal otherwise. Since 0.12.198: `frame`, the identity of the
+/// frame asked about where the caller has it, by which the Runtime takes its rotation; a Runtime
+/// that declares `runtime-client` 44 or lower is asked without it, as before.
 pub(crate) fn judge_recorded_display_on(
     client: &RuntimeClient,
     question: &DisplayQuestion,
+    frame: Option<FrameId>,
 ) -> CliOutcome<()> {
-    let view = client
-        .display_rule_view(
-            &question.instance,
-            &question.game,
-            question.frame,
-            Some(question.base),
-            None,
-        )
-        .map_err(|error| view_refused(question, error))?;
+    let (instance, game, base) = (&question.instance, &question.game, Some(question.base));
+    let frame = frame.filter(|_| crate::runtime_revision::takes_frame_of_display_rule_view());
+    let view = match frame {
+        Some(frame) => {
+            client.display_rule_view_of_frame(instance, game, question.frame, base, frame)
+        }
+        None => client.display_rule_view(instance, game, question.frame, base, None),
+    }
+    .map_err(|error| view_refused(question, error))?;
     match (view.map_kind, view.unresolved.as_ref()) {
         (Some(DisplayMapKind::Identity | DisplayMapKind::Scale), None) => Ok(()),
         (Some(DisplayMapKind::Translate), None) => {

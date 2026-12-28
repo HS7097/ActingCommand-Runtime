@@ -13,10 +13,11 @@
 //! `display_problem`, `stage` and sizes; `base_undeclared` or `base_not_unique` when no base was
 //! asked and the admitted packages give none or several, `rotation_unknown` when the instance
 //! declares a device model under a rule on the safe area and no known rotation of the display
-//! was asked, each without a base's size).
+//! was asked, each without a base's size). Since 0.12.198 (`runtime-client` 45) a request may name the
+//! observed frame its size is of, and the Runtime takes that frame's own recorded rotation.
 
-use crate::DisplayMapKind;
 use crate::outcome::Outcome;
+use crate::{CaptureRotationObservation, DisplayMapKind};
 use serde::{Deserialize, Serialize};
 
 /// Where the display layout rule a frame of the instance is judged under comes from.
@@ -35,7 +36,11 @@ pub enum DisplayRuleSource {
 /// (`rule_source`), and either the kind of the frame's map (`map_kind`: `identity`, `scale` or
 /// `translate`) when the gate takes the frame, or (the coordinator's rulings of 12-05, item 18)
 /// the gate's refusal itself (`unresolved`), the outcome the gate gives, serialized as an outcome
-/// always is (`{code, category, values}`).
+/// always is (`{code, category, values}`). Since 0.12.198 (`runtime-client` 45): `frame_rotation`,
+/// only in the answer to a request that names its frame (`DisplayRuleView.frame_id`), the display's
+/// rotation as that frame's capture geometry records it, by which the frame was judged
+/// (`not_provided_by_source`: its producer recorded none); absent when the Runtime holds no frame of
+/// that identity and size of the instance, and the frame was judged with its rotation unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayRuleView {
@@ -44,6 +49,8 @@ pub struct DisplayRuleView {
     pub map_kind: Option<DisplayMapKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unresolved: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rotation: Option<CaptureRotationObservation>,
 }
 
 impl DisplayRuleView {

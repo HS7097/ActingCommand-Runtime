@@ -233,6 +233,7 @@ fn explanation_of_b(host: &RuntimeHost) -> RuntimeScheduleExplanation {
     let receipt = client.send(&client.request(RuntimeOperation::ScheduleExplanation {
         instance: Some(POLICY_INSTANCE_ALIAS_B.to_owned()),
         candidates: true,
+        with_paused_tasks: false,
     }));
     assert_eq!(
         receipt.state(),

@@ -15,8 +15,9 @@
 //! - A fact refresh dispatch runs its instance's package for the keys its reason chain requests
 //!   (`fact_refresh_requested`), as any scheduled policy run, through the instance's one queue.
 
-use crate::codes::HostCode;
+use crate::codes::{HostCode, HostLocation};
 use crate::policy_host::{DeviceGroupHold, InstanceOccupancy, PolicyRunContext};
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{ControlGateCode, ControlGates, FactValue, PolicyBudgetDimension};
 use actingcommand_execution_kernel::PreparedContainedTask;
@@ -296,7 +297,8 @@ pub(crate) fn dispatch_schedule_values(outcome: &Outcome) -> Vec<(String, FactVa
 /// What the closure's positions 1-2 hold an instance with: a control gate (Workflow #429 R-7a2:
 /// the first of R-7a §2.6, an operator scheduling pause or a #403 fence; no wake: only
 /// `ResumeScheduling`, a self-check or the ladder lifts it), a holder or an eligible waiting claim
-/// (no wake: the driver wakes when a key returns), or a takeover cooldown (a wake at its end).
+/// (no wake: the driver wakes when a key returns), a takeover cooldown (a wake at its end), or a
+/// closed disk capacity gate (no wake: the driver wakes when it opens).
 pub(crate) struct Hold {
     gate: Code,
     reason: DecisionReason,
@@ -432,20 +434,23 @@ pub(crate) fn instance_hold(
 /// `device` hold, so this is [`instance_hold`]. Workflow #437 MAPP-2b: after the member's own
 /// control gates, its switch cooldown (`switch_cooldown`, the Unix instant it ends) holds it
 /// before anything another member does ([`switch_cooldown_hold`]); an instance alone on its
-/// device never has one.
+/// device never has one. Since 0.12.198: after all of these, a closed disk capacity gate
+/// (`capacity_closed`) holds every instance ([`capacity_hold`]), as the admission asks capacity
+/// after the control gates and the queue.
 pub(crate) fn member_hold(
     instance_id: &str,
     control: &ControlGates,
     switch_cooldown: Option<u64>,
     device: Option<&DeviceGroupHold>,
     occupancy: Option<InstanceOccupancy>,
+    capacity_closed: bool,
 ) -> Option<Hold> {
     if control.code().is_none()
         && let Some(until_unix_ms) = switch_cooldown
     {
         return Some(switch_cooldown_hold(instance_id, until_unix_ms));
     }
-    match device {
+    let held = match device {
         Some(device) if control.code().is_none() => Some(Hold {
             gate: PolicyCode::DeviceGroupWaiting.code(),
             reason: DecisionReason {
@@ -456,6 +461,24 @@ pub(crate) fn member_hold(
             next_wake_unix_ms: None,
         }),
         _ => instance_hold(instance_id, control, occupancy),
+    };
+    held.or_else(|| capacity_closed.then(capacity_hold))
+}
+
+/// Since 0.12.198 (`contracts/capacity-admission.md`, "While the gate is closed"): the hold of a
+/// closed disk capacity gate on every instance: the code the admission refuses with
+/// (`capacity_admission_refused`), its `operation` the evaluation's, no wake (the sample that opens
+/// the gate wakes the policy driver) and, like any hold of positions 1 and 2, no fact refresh
+/// demand.
+fn capacity_hold() -> Hold {
+    Hold {
+        gate: SharedCode::CapacityAdmissionRefused.code(),
+        reason: DecisionReason {
+            outcome: Outcome::new(SharedCode::CapacityAdmissionRefused)
+                .operation(HostLocation::EvaluatePolicyCycle),
+            detail: "the disk capacity gate lets no new work in".to_owned(),
+        },
+        next_wake_unix_ms: None,
     }
 }
 

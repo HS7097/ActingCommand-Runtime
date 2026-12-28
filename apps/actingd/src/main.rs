@@ -33,6 +33,11 @@ mod vision_report;
 #[allow(dead_code)]
 #[path = "../../../tests/support/c4_runtime.rs"]
 mod c4_support;
+// Test-only: the shared standard-pack game root fixtures (ROUT-L RL-1c), whose `schedule.json` the
+// composer-mode tests compose their rules from.
+#[cfg(test)]
+#[path = "../../../tests/support/standard_pack_schedule.rs"]
+mod schedule_fixture;
 // Test-only: Workflow #382 A-4 (test plan v2.2 §3.7), resource-package admission and the
 // policy cycle.
 #[cfg(test)]
@@ -2872,7 +2877,7 @@ impl Error for ActingdError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ScheduledProcedureTask;
+    use crate::schedule_fixture::{bundle, pool, producing, rule, schedule_with_pools, write_json};
     use actingcommand_contract::{
         ApplicationLifecycleAction, ContainedTaskRequest, EventActor, EventFamily, EventPayload,
         EventQuery, EventSource, EventType, IdentifierIssuer, PolicyPayload, ProjectionPayload,
@@ -2880,13 +2885,12 @@ mod tests {
     };
     use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, Frame, InputBackend};
     use actingcommand_policy::{
-        CatalogDocumentSource, CatalogSources, EvaluationFacts, EvaluationResources,
-        HostResourceSnapshot, InstanceSnapshot, PoolValueSnapshot,
+        EvaluationFacts, EvaluationResources, HostResourceSnapshot, InstanceSnapshot,
+        PoolValueSnapshot, STANDARD_PACK_OPERATION_ID,
     };
     use actingcommand_runtime_client::{RuntimeClient, RuntimeClientConfig};
     use actingcommand_runtime_host::{
-        ExecutionBackendProvider, PolicyInputSnapshot, ProcedureBinding, ProcedureManifest,
-        ResolvedExecutionInstance, RuntimeHostConfig,
+        ExecutionBackendProvider, PolicyInputSnapshot, ResolvedExecutionInstance, RuntimeHostConfig,
     };
     use actingcommand_runtime_host::{PolicyRecomputeDirective, PolicyRecomputeReason};
     // Workflow #383 AO-7: the wake mapping moved to the host; its tests here are unchanged.
@@ -3132,9 +3136,8 @@ mod tests {
         let root = TempDir::new().expect("tempdir");
         let ids = IdentifierIssuer::new().expect("identifier issuer");
         let instance_id = *ids.mint_instance_id().expect("instance id").transport();
-        let package = resident_test_package();
-        let package_path = root.path().join("task.zip");
-        std::fs::write(&package_path, &package).expect("write package");
+        let packs = root.path().join("packages");
+        place_resident_test_rules(&packs);
         let input_count = Arc::new(AtomicUsize::new(0));
         let capture_count = Arc::new(AtomicUsize::new(0));
         let provider = Arc::new(RecordingDeviceProvider {
@@ -3142,26 +3145,9 @@ mod tests {
             input_count: Arc::clone(&input_count),
             capture_count: Arc::clone(&capture_count),
         });
-        let catalog = resident_test_catalog();
-        let manifest = ProcedureManifest::new(vec![
-            ProcedureBinding::new(
-                "procedure.observe",
-                "operation.observe",
-                vec!["after_observation".to_string()],
-            )
-            .expect("procedure binding")
-            .with_package_path(package_path.to_string_lossy()),
-            ProcedureBinding::new(
-                "procedure.followup",
-                "operation.observe",
-                vec!["after_observation".to_string()],
-            )
-            .expect("followup procedure binding"),
-        ])
-        .expect("procedure manifest");
         let now = system_unix_ms().expect("system clock");
         // Workflow #386 SR-4a2 (SCH-M §3.2 D-6): the Recovery cycle runs at the wall clock on
-        // the resident catalog's window open all day, so the instance's day boundary is off; with
+        // the resident rules' window open all day, so the instance's day boundary is off; with
         // it on, the shipped default, its 60 s run evaluated in the day's last minute would wait
         // for the next window.
         let mut parameters = vec![actingcommand_contract::ConfigParameter {
@@ -3184,7 +3170,8 @@ mod tests {
                     resident_test_facts(),
                     resident_test_resources(now),
                 ))
-                .with_procedure_manifest(manifest)
+                .with_standard_packs_root(Some(packs))
+                .with_standard_pack_schedule(true)
                 .with_config_manifest(actingcommand_contract::RuntimeConfigManifest {
                     subsystems: Vec::new(),
                     parameters,
@@ -3192,20 +3179,13 @@ mod tests {
             provider,
         )
         .expect("start formal-provider runtime");
+        // A configuration that names no catalog (composer mode): the Recovery cycle composes the
+        // game root's rules, and each dispatch runs its rule's package from there.
         let policy = PolicyBootstrap {
-            catalog_approval_ids: vec!["approval:fixture-a".to_string()],
-            catalog: Some(catalog),
+            catalog_approval_ids: Vec::new(),
+            catalog: None,
             catalog_transition: None,
-            scheduled_tasks: BTreeMap::from([(
-                "procedure.observe".to_string(),
-                ScheduledProcedureTask {
-                    request: ContainedTaskRequest::new(package_path.to_string_lossy().into_owned())
-                        .expect("contained task request")
-                        .with_response_deadline_ms(ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS)
-                        .expect("bounded scheduled request budget"),
-                    mode: ScheduledExecutionMode::DeviceRegistry,
-                },
-            )]),
+            scheduled_tasks: BTreeMap::new(),
             cadence: PolicyCadence::default(),
         };
         let execution = initialize_policy(&host, &policy).expect("formal scheduled Recovery cycle");
@@ -3468,8 +3448,9 @@ mod tests {
                 .as_str(),
             "policy_recompute_wake_identity_conflict"
         );
-        assert_eq!(input_count.load(Ordering::SeqCst), 1);
-        assert_eq!(capture_count.load(Ordering::SeqCst), 2);
+        // Each of the two runs captures `home`, taps once and captures `terminal`.
+        assert_eq!(input_count.load(Ordering::SeqCst), 2);
+        assert_eq!(capture_count.load(Ordering::SeqCst), 4);
 
         let events = client
             .query_events(EventQuery::default(), ProjectionProfile::Forensic)
@@ -3497,24 +3478,14 @@ mod tests {
             EventType::PolicyExecutionRecorded,
             EventType::PolicyDispatchCompleted,
         ] {
-            // PR346 CI34248791592: both selected dispatches pass real admission;
-            // only the primary has a scheduled resource execution in this fixture.
-            let expected = if matches!(
-                event_type,
-                EventType::PolicyDispatchIntent
-                    | EventType::PolicyDispatchAdmitted
-                    | EventType::LeaseGranted
-            ) {
-                2
-            } else {
-                1
-            };
+            // PR346 CI34248791592: both selected dispatches pass real admission; a composed rule
+            // has its package, so each of them runs and is settled.
             assert_eq!(
                 events
                     .iter()
                     .filter(|event| event.event_type == event_type)
                     .count(),
-                expected,
+                2,
                 "{event_type:?}"
             );
         }
@@ -3690,7 +3661,10 @@ mod tests {
             let open = || -> DeviceResult<Box<dyn CaptureBackend>> {
                 Ok(Box::new(RecordingCapture {
                     count: Arc::clone(&self.capture_count),
+                    // The frames of two runs: a session kept across leases replays one queue.
                     frames: VecDeque::from([
+                        crate::c4_support::page_frame([255, 0, 0]).expect("home frame"),
+                        crate::c4_support::page_frame([0, 0, 255]).expect("terminal frame"),
                         crate::c4_support::page_frame([255, 0, 0]).expect("home frame"),
                         crate::c4_support::page_frame([0, 0, 255]).expect("terminal frame"),
                     ]),
@@ -3837,50 +3811,24 @@ mod tests {
         }
     }
 
-    fn resident_test_catalog() -> CatalogSources {
-        let mut sources = CatalogSources {
-            tasks: CatalogDocumentSource::new(
-                "memory://resident/tasks.json",
-                include_bytes!("../../../contracts/scheduling/examples/catalog-a/tasks.json")
-                    .to_vec(),
-            ),
-            pools: CatalogDocumentSource::new(
-                "memory://resident/pools.json",
-                include_bytes!("../../../contracts/scheduling/examples/catalog-a/pools.json")
-                    .to_vec(),
-            ),
-            activity: CatalogDocumentSource::new(
-                "memory://resident/activity.json",
-                include_bytes!("../../../contracts/scheduling/examples/catalog-a/activity.json")
-                    .to_vec(),
-            ),
-            timeline: CatalogDocumentSource::new(
-                "memory://resident/timeline.json",
-                include_bytes!("../../../contracts/scheduling/examples/catalog-a/timeline.json")
-                    .to_vec(),
-            ),
-            selection: None,
-        };
-        let mut tasks: Value =
-            serde_json::from_slice(&sources.tasks.bytes).expect("task catalog JSON");
-        tasks["tasks"][0]["feedback_stop"] = json!({
-            "kind": "clock",
-            "schedule": {
-                "kind": "at",
-                "clock_source": {
-                    "kind": "server",
-                    "timezone_id": "etc/utc",
-                    "utc_offset_minutes": 0,
-                    "dst_offset_minutes": 0,
-                    "maintenance_drift_ms": 0
-                },
-                "at_ms": 4_102_444_800_000_u64
-            }
-        });
-        let mut followup = tasks["tasks"][0].clone();
-        followup["id"] = json!("fixture.followup");
-        followup["procedure_ref"] = json!("procedure.followup");
-        followup["priority"] = json!(200);
+    /// Places the resident game root below `packs`: the rule `fixture.observe`, catalog-a's task,
+    /// and the rule `fixture.followup`, whose trigger is an outcome of the first, each with a
+    /// package of its own. The follow-up declares itself maintenance, so it runs for its trigger and
+    /// is not judged by a net benefit it has none of.
+    fn place_resident_test_rules(packs: &Path) {
+        const OBSERVE_PACKAGE: &str = "fixture.observe.zip";
+        const FOLLOWUP_PACKAGE: &str = "fixture.followup.zip";
+        let game = packs.join("neutral");
+        write_json(
+            &game.join("bundle.json"),
+            &bundle("neutral", "test", &[OBSERVE_PACKAGE, FOLLOWUP_PACKAGE]),
+        );
+        let observe = producing(
+            rule("fixture.observe", OBSERVE_PACKAGE, false),
+            "fixture-pool-a",
+        );
+        let mut followup = rule("fixture.followup", FOLLOWUP_PACKAGE, false);
+        followup["maintenance"] = json!(true);
         followup["loop_budget"]["daily_limit"] = json!(1);
         followup["loop_budget"]["window_iteration_limit"] = json!(1);
         followup["trigger"] = json!({
@@ -3902,37 +3850,19 @@ mod tests {
                 }
             ]
         });
-        followup["feedback_stop"] = json!({
-            "kind": "clock",
-            "schedule": {
-                "kind": "at",
-                "clock_source": {
-                    "kind": "server",
-                    "timezone_id": "etc/utc",
-                    "utc_offset_minutes": 0,
-                    "dst_offset_minutes": 0,
-                    "maintenance_drift_ms": 0
-                },
-                "at_ms": 4_102_444_800_000_u64
-            }
-        });
-        followup["produces"] = json!([]);
-        followup["instance_overrides"] = json!([]);
-        tasks["tasks"]
-            .as_array_mut()
-            .expect("resident task array")
-            .push(followup);
-        sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("task catalog bytes");
-        let mut activity: Value =
-            serde_json::from_slice(&sources.activity.bytes).expect("activity catalog JSON");
-        activity["profiles"][0]["windows"][0]["start_minute_of_day"] = json!(0);
-        activity["profiles"][0]["windows"][0]["end_minute_of_day"] = json!(0);
+        let mut schedule =
+            schedule_with_pools(&[observe, followup], &[pool("fixture-pool-a", "test")]);
+        let activity = &mut schedule["activity"][0];
+        activity["windows"][0]["start_minute_of_day"] = json!(0);
+        activity["windows"][0]["end_minute_of_day"] = json!(0);
         // PR346 CI34247423098: the successor assertion runs after driver cooldown.
-        activity["profiles"][0]["minimum_interval_ms"] = json!(1);
-        activity["profiles"][0]["maximum_interval_ms"] = json!(1);
-        sources.activity.bytes =
-            serde_json::to_vec_pretty(&activity).expect("activity catalog bytes");
-        sources
+        activity["minimum_interval_ms"] = json!(1);
+        activity["maximum_interval_ms"] = json!(1);
+        write_json(&game.join("schedule.json"), &schedule);
+        for package in [OBSERVE_PACKAGE, FOLLOWUP_PACKAGE] {
+            std::fs::write(game.join(package), resident_test_package())
+                .expect("write the rule's package");
+        }
     }
 
     fn resident_test_facts() -> EvaluationFacts {
@@ -3944,11 +3874,11 @@ mod tests {
             tasks: Vec::new(),
             instances: vec![InstanceSnapshot {
                 instance_id: "fixture-instance-a".to_string(),
-                server_id: "fixture-server-a".to_string(),
-                game_id: "fixture-game-a".to_string(),
+                server_id: "test".to_string(),
+                game_id: "neutral".to_string(),
                 host_id: "fixture-host-a".to_string(),
                 available: true,
-                capability_operation_ids: vec!["operation.observe".to_string()],
+                capability_operation_ids: vec![STANDARD_PACK_OPERATION_ID.to_string()],
                 preferred_task_ids: Vec::new(),
             }],
             priority_offsets: Vec::new(),

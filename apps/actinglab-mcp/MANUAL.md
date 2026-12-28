@@ -351,7 +351,19 @@ naming this file.
   member whose takeover already ended (its deadline, a person's pause in its place, another
   takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
   hand-back does not go back to a home page: leave the instance on a page the scheduler's next
-  task can start from.
+  task can start from. An application removed from the configuration meanwhile is `already_gone`
+  too, `registered` `false` when it is the one you named; the others are handed back all the same.
+- `ac_instance_add` and `ac_instance_remove` of an application on a phone others use are refused
+  while one of them runs or is taken over realtime, and restart nothing for it: `waiting_for` names
+  those applications, the hold and until when (`due_at_unix_ms`). `next` names the hand-back only
+  while somebody holds the takeover; under `takeover.running_out` there is nothing to hand back.
+  Wait, then call again.
+- The second application of a phone restarts the Runtime once when the first one names no device group
+  yet: `ac_instance_add` gives it the group (`added.grouped`). It is refused as above, with no restart,
+  while that phone is taken over (`normal` too) or a battle runs out on it. Later ones need none.
+- `pair` in an answer of `ac_instance_add`, `ac_instance_remove` or `ac_undo` says which of the two files,
+  the configuration and the private binding file, has the application, after another hand replaced one
+  of them. Read its `note` before anything else, and run only what `next` names.
 - `ac_takeover` takes `mode` (`normal` by default, or `realtime`), and `ac_takeover_mode`
   (`instance`, `takeover`, `mode` required) switches it later (Realtime S4). Realtime is judged at
   once: a battle the Runtime sees running is paused, and the answer's `realtime.judgement` says
@@ -1260,6 +1272,20 @@ naming this file.
   folder, or which of `declarations` is meant. With `instance`, `registration.entry_sha256` is the
   `expect` of the `ac_external_runner_add` with the same words, once the person agreed. Without it
   `add_refused` `null` does not say that the add would pass: look again with `instance` first.
+  Since 0.12.198 a host placed in the root goes first (`declaration.source` `installed`); one beside the
+  program is taken only where its kind is not placed, and `declaration.skipped` names one that knows the
+  program and was not asked: tell the person.
+- **The hosts placed in the root** (External runners L3, 0.12.198; on Windows;
+  `contracts/install-cli.md`, "The hosts placed in the root"). `ac_external_runner_host_place` puts one
+  version of a host in the root from an attachment the person has on this machine (`zip`, and `sums`, the
+  `SHA256SUMS` that lists it): call it only when the person gave it and asked, with `plan` true first, and
+  show what is in it. It downloads nothing, restarts nothing and changes no registration: a version that is
+  there is refused `runner_host_version_exists`, never replaced (`compared.whole` `true`: it is the very
+  attachment and nothing is to be done; else `compared` names the files that differ), and a runner takes
+  the new one by `ac_external_runner_update` with its `declaration`. `runner_host_attachment_invalid` is the attachment's
+  fault (`runner_host_problem`): never repack it, ask for another. `ac_external_runner_host_list` says
+  which versions are there and which runner uses each; with `verify` true it reads each version again and
+  names the files that went missing or changed since it was placed (`verified`).
 - **Changing one external runner** (External runners E3, 0.12.191; on Windows;
   `contracts/install-cli.md`, "Changing one external runner";
   `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its

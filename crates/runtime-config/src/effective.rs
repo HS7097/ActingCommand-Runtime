@@ -1053,6 +1053,18 @@ impl EffectiveConfig {
         )
     }
 
+    /// Workflow #522 BOOK-B4b-4b: whether a row of the resource book of the instance whose registry id
+    /// is `instance_id` may stand for the runs before it: its own
+    /// `instance.<instance_id>.scheduling.resource_book.spending` when the configuration carries it,
+    /// otherwise the section's `scheduling.resource_book.spending`; never where
+    /// [`Self::resource_book_enabled`] of the instance is off.
+    pub fn resource_book_spending(&self, instance_id: &str) -> Result<bool, ConfigFailure> {
+        scheduling::instance_resource_book_spending(
+            &|key: &str| self.value_or_shipped(key),
+            instance_id,
+        )
+    }
+
     /// Workflow #438 HELD-1 (register §1.322 HELD-R8): the held-record keys in effect for the
     /// instance whose registry id is `instance_id`: each of `enabled` and `after_ms` its own
     /// `instance.<instance_id>.scheduling.task_held.<member>` when the configuration carries it,

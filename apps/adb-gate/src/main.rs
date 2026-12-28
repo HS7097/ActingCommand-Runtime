@@ -9,14 +9,16 @@
 //!
 //! It judges which program asks, never what the program does on a device: whoever uses the one
 //! protected adb passes, whatever started it, and only what touches the server every device is
-//! reached through is refused to everyone.
+//! reached through is refused to everyone. The one exception is the program of an external step of the
+//! Runtime's, which reaches the device that step lends it and no other (`loans.rs`).
 //!
 //! The watchdog's tick and the Runtime start it and look whether it runs, over its control channel
 //! (`control.rs`); one gate at a time stands on a port, and a later build takes an earlier one's place
-//! (`relieve.rs`). It takes and keeps its port, ends an adb server that stands there and is not the real
-//! one, unless its mode is `off`, and no other process ever (`occupant.rs`), and has the real server
-//! started where none is, which outlives it (`post.rs`, `server.rs`). A person ends the gate with this
-//! program too: `--leave 5037`.
+//! (`relieve.rs`). It takes and keeps its port and has the real server started where none is, which
+//! outlives it (`post.rs`, `server.rs`). Unless its mode is `off` it ends an adb server that stands on its
+//! port and is not the real one (`occupant.rs`) and, since 0.12.198, other programs' adb servers on other
+//! ports (`elsewhere.rs`), and no other process ever. A person ends the gate with this program too:
+//! `--leave 5037`.
 //!
 //! Its start names everything (`arguments.rs`), and what it judges by can be told anew over the control
 //! channel; it reads no configuration and writes no file: what it has to say goes to its standard output
@@ -31,8 +33,10 @@ mod arguments;
 mod connection;
 mod connections;
 mod control;
+mod elsewhere;
 mod judge;
 mod listen;
+mod loans;
 mod occupant;
 mod peer;
 mod post;
@@ -42,8 +46,11 @@ mod server;
 
 #[cfg(test)]
 mod gate_adb_gate;
+#[cfg(test)]
+mod gate_adb_gate_elsewhere;
 
 use crate::arguments::{Settings, Told};
+use crate::elsewhere::{Elsewhere, Range};
 use crate::judge::{Gate, Mode};
 use crate::peer::{Machine, SystemMachine};
 use crate::post::Post;
@@ -183,7 +190,9 @@ fn run(settings: Settings) -> Result<(), Fault> {
             at_ms: gate.now(),
         });
     }
-    let post = Arc::new(Post::new(gate, own));
+    // By the port it was told: a gate on one of the system's choice is none of the machine's.
+    let elsewhere = Elsewhere::new(Range::of(settings.port, settings.look_below));
+    let post = Arc::new(Post::new(gate, own, elsewhere));
     if let Some(listener) = listener {
         post.stand_on(listener);
     }

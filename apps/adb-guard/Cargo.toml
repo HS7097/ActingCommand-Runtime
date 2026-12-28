@@ -35,11 +35,15 @@ actingcommand-contract = { workspace = true }
 actingcommand-device = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+# For the fake runner of the tests alone: in which external step's job it runs, as the adb gate asks it.
+actingcommand-host-metrics = { workspace = true }
 # The job that ends the real adb with the guard.
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
-# tests/external_step.rs: a Runtime host runs a package with an external step whose adb is the guard.
+# tests/external_step.rs: a Runtime host, which keeps an adb gate that does not answer, runs a package
+# with an external step whose adb is the guard.
+actingcommand-adb-gate-link = { workspace = true }
 actingcommand-runtime-client = { workspace = true }
 actingcommand-runtime-host = { workspace = true, features = ["test-hooks"] }
 serde_json = { workspace = true }

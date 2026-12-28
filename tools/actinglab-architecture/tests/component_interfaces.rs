@@ -192,7 +192,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   revision 75 adds the member `scheduling.realtime`, which an earlier Runtime refuses; revisions 5
 ///   to 74 are still read, so [5, 75]. The adb gate, S3 (0.12.197), raises it to 76: the members `mode`
 ///   and `allow` of the `adb_gate` section, which an earlier Runtime refuses; revisions 5 to 75 are
-///   still read, so [5, 76].
+///   still read, so [5, 76]. Workflow #522 BOOK-B4b-4b (0.12.198) raises it to 77: the member `spending`
+///   of `scheduling.resource_book` and of an instance entry's own, which an earlier Runtime refuses;
+///   revisions 5 to 76 are still read, so [5, 77].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -565,20 +567,25 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   byte for byte that of 42 and answered as before, so `min` stays: [18, 43]. A realtime takeover
 ///   handed over (0.12.196) raises `max` to 44: the action `hand_over` of `RealtimeControl` with the
 ///   answer's `run_out`, which no client of 43 sends or gets; every other action and its answer are
-///   byte for byte those of 43, so `min` stays: [18, 44].
+///   byte for byte those of 43, so `min` stays: [18, 44]. Four reads of a client (0.12.198) raise `max`
+///   to 45: `DisplayRuleView.frame_id` with the answer's `frame_rotation`, and
+///   `ScheduleExplanation.with_paused_tasks` with the answer's `paused_tasks`, which only a request
+///   that asks sends and gets, `until_unix_ms` of a live view that follows a run, a member of revision
+///   34, and the run and the frame a live view's slot names; every request without them is byte for
+///   byte that of 44 and answered as before, so `min` stays: [18, 45].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 76]),
+    ("actingd-config", [5, 77]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 44]),
+    ("runtime-client", [18, 45]),
     ("runtime-outcomes", [1, 1]),
 ];
 
