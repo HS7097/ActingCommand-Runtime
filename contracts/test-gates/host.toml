@@ -9132,3 +9132,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t3_a_paused_handset_alone_is_left_alone_until_its_resume",
 ]
 incident = ["12-28 one of two applications back"]
+
+# Since 0.12.200 (contracts/provider-startup.md, "An entry the discovery does not resolve"; contracts/instance-fact-store.md, "Who withdrew it"), the host's half: two policy instances gated by their device self-check, one registered without an emulator, on a manual Runtime clock. Its start writes one error record under it with the refusal's code and values, told to the daemon's log once, no runtime.instance_bound and emulator_discovery:<code> as its availability's source; the other is bound, opened, available and dispatched, and this one's instance_unavailable says emulator_unresolved with the code in the decision and in the not-run explanation. The start's records of the other instance are the same with and without it. An emulator control, a self-check, an observation and a lease are denied with the refusal as the cause, a resume's reconnect ends instance_not_running, and nothing opened. A second such start keeps the withdrawal and records the refusal again; a start that resolves the entry binds, prepares and dispatches it.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_unresolved_emulator::unresolved_emulator_only_its_instance_is_unavailable_and_it_says_why",
+    "actingcommand-runtime-host::lib::tests::gate_unresolved_emulator::unresolved_emulator_the_other_instance_starts_as_it_does_without_it",
+    "actingcommand-runtime-host::lib::tests::gate_unresolved_emulator::unresolved_emulator_every_request_on_its_instance_is_refused_with_the_cause",
+    "actingcommand-runtime-host::lib::tests::gate_unresolved_emulator::unresolved_emulator_a_start_that_resolves_the_entry_gives_its_instance_back",
+]
+incident = ["12-28 one missing emulator stopped every start"]

@@ -1401,6 +1401,10 @@ mod gate_external_adb;
 // Runtime keeps is told the rules in effect; what it did, whom it refused and that it does not answer are
 // records, how it stands a fact; without a gate nothing is done.
 mod gate_adb_gate_watch;
+// Since 0.12.200 (contracts/provider-startup.md, "An entry the discovery does not resolve"): an
+// instance registered without an emulator is unavailable alone and says why; every request on it is
+// refused with that cause; a start that resolves its entry gives it back.
+mod gate_unresolved_emulator;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`
 // (FGBG-1: a `ui` connection is answered the kept read, reading nothing).

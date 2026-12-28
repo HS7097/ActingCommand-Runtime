@@ -95,7 +95,10 @@ discovered value, codes `host_conflict` and `port_conflict`; a declared
 `adb_path` is neither canonically the discovered MuMu adb nor, when the daemon
 runs from an install root, that root's adb, code `adb_path_conflict`; or a
 `port` is declared for a matched instance that is stopped and therefore cannot
-be cross-checked, code `port_unverifiable`). Ledger revision 3 (Workflow #378
+be cross-checked, code `port_unverifiable`). Since 0.12.200 each of the last three
+leaves only its own entry without an emulator, and the start goes on, when the
+discovery listed any instance ("An entry the discovery does not resolve" below).
+Ledger revision 3 (Workflow #378
 A3): a refusal of the tool itself (module `actingcommand_device::mumu_manager`)
 records the device failure as its outcome (a Nemu resolution reason with its
 context values, else `provider_native_failed` with the device failure's
@@ -174,10 +177,44 @@ that `status` reports (see
 `docs/architecture/emulator-control-capability-matrix.md`); explicit entries
 keep the registry-only profile.
 
+### An entry the discovery does not resolve
+
+Since 0.12.200. When the discovery answered and listed at least one instance, an entry it refuses
+with `instance_discovery_no_match`, `instance_discovery_ambiguous` or
+`instance_discovery_conflict` does not fail the start: that entry alone is registered without an
+emulator, also when it is every entry, and the start and every other instance go on as if it
+resolved. A discovery that listed no instance at all fails the start with the first entry's
+`instance_discovery_no_match` as before, since it cannot tell a missing emulator from a list the
+vendor tool did not fill in; a discovery that did not answer
+(`instance_discovery_unavailable`), a device two entries share outside one device group and every
+other refusal fail it as before too.
+
+- **Recorded.** No `runtime.instance_bound`; one `runtime.failed` of severity error under the
+  instance at each such start, its outcome the refusal under its own code with the entry's `alias`
+  (`instance_discovery_conflict` with the declared and the discovered value in its `caused_by`
+  link), and the same outcome as actingd's daemon lines.
+- **Shown.** The instance is unavailable to policy, `source_detector`
+  `runtime.emulator-discovery`, `source_snapshot_id` `emulator_discovery:<code>`: why nothing runs on
+  it, in the Lab's overview and schedule, is `instance_unavailable` with `availability_source`
+  `emulator_unresolved` and the code as `failure_code`
+  ([instance-fact-store.md](instance-fact-store.md), "Who withdrew it").
+- **Untouched.** The start prepares and self-checks nothing of it, its `start_emulator` starts
+  nothing, and nothing is dispatched or planned on it. A request on it is refused before its device
+  or an emulator is reached, the refusal its cause: `instance_not_running` for a lease or an
+  observation, `emulator_control_unavailable` for an emulator control, the operation's own failure
+  code for the rest.
+- **Recovery** is the next start: correct the entry or the emulator and restart. A start that
+  resolves the entry binds and prepares the instance as any other, and the withdrawal gives way to
+  its self-check. A Runtime before 0.12.200 does not know that withdrawal and never lifts it, so let
+  a start of 0.12.200 or later resolve the entry before a rollback.
+
+A start that resolves every entry records and stores what it did before.
+
 ## Instance binding
 
 Immediately after `runtime.started` or `runtime.takeover`, the Host records one
-`runtime.instance_bound` event per registered instance, ordered by instance id.
+`runtime.instance_bound` event per registered instance, ordered by instance id (since 0.12.200
+none for an instance without an emulator, "An entry the discovery does not resolve" above).
 A registry with no configured instance records `runtime.started` and zero
 `runtime.instance_bound` events; the daemon runs control-plane-only until the
 configuration lists instances and it is restarted.

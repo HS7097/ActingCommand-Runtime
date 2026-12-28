@@ -352,6 +352,13 @@ It reads the instance's active record of scope `instance { instance_id:
   withdrawal comes first. When the last hold lifts (`device_hold_lifted`), a
   passing self-check restores the seed as a `backend_selfcheck:` withdrawal is
   restored.
+- Since 0.12.200 an instance whose entry the start's discovery did not resolve
+  ([provider-startup.md](provider-startup.md), "An entry the discovery does not
+  resolve") is unavailable until a later start resolves it, with
+  `source_detector` `runtime.emulator-discovery` and `source_snapshot_id`
+  `emulator_discovery:<code>`, the code its entry was refused with, unless that
+  record is already in effect. The start that resolves the entry replaces the
+  record with `backend_selfcheck:unchecked`.
 
 **Lifecycle.** At startup every device self-checked policy instance starts
 unavailable (`backend_selfcheck:unchecked`, published right before its
@@ -444,9 +451,10 @@ self-check gate's withdrawal (`backend_selfcheck:`): a self-check that failed, o
 yet or invalidated, a preparation step that failed, and a resource fence, which the gate
 withdraws under the same source, so these read the same word;
 `device_link` with the state the record's `device_link:<state>` names as `device_link_state`;
-`device_state` with the hold its `device_state:<hold>` names as `device_hold`; `other_publisher`
-for a record holding `false` from any other publisher; and `facts_missing` when no record holds
-`false` (one of the three keys is missing or unreadable, which the
+`device_state` with the hold its `device_state:<hold>` names as `device_hold`;
+`emulator_unresolved` (since 0.12.200) with the code its `emulator_discovery:<code>` names as
+`failure_code`; `other_publisher` for a record holding `false` from any other publisher; and
+`facts_missing` when no record holds `false` (one of the three keys is missing or unreadable, which the
 `policy_instance_fact_missing` reasons above name). The word is a value of the reason only: no
 reason is added or removed, the detail text and every other value stay, and nothing decides by
 it; the explanation's `since_unix_ms` and the held records keep comparing the code. The words

@@ -177,6 +177,10 @@ mod gate_515_acipb_wire;
 // start writes of the configuration in effect over them.
 #[cfg(test)]
 mod gate_515_preflight;
+// Test-only: since 0.12.200, an entry the start's discovery refuses for itself alone leaves only
+// that entry without an emulator.
+#[cfg(test)]
+mod gate_unresolved_emulator;
 
 const CONFIG_SCHEMA_VERSION: &str = "actingcommand.actingd.config.v1";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
