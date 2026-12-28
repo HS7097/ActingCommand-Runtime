@@ -357,7 +357,9 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             devices::KEY_SALT_FLAG,
             devices::KEY_SALT_ENV_FLAG,
         ],
-        "devices" if action == Some(devices::UNBIND) => &["--state-root"],
+        // Workflow #513 hot slice 6: `--root`, the module's own, whose configuration says which
+        // applications one phone has; no word of the row's usage.
+        "devices" if action == Some(devices::UNBIND) => &["--state-root", "--root"],
         // Workflow #410 item 6: both texts are required; no root is read.
         capability_gap::COMMAND => &["--capability", "--why"],
         // Workflow #411 B15 R6: `remedy set` writes one scope's rows, an instance's or a game's

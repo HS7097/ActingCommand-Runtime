@@ -17,7 +17,9 @@
 //! - `bind <alias> <handle>` checks that the selected configuration has the alias as a handset,
 //!   reads the list again, and writes the device of `handle` for the alias into the private
 //!   file, with the time and the channel (`cli` here, `mcp` for the tool).
-//! - `unbind <alias>` removes the alias's binding.
+//! - `unbind <alias>` removes the alias's binding. Since 0.12.200 (Workflow #513 hot slice 6) an
+//!   application of a phone that has several is refused before anything is written
+//!   ([`phone_applications`]).
 //! - #398 DB-1 (`contracts/device-binding.md`, "Choosing a device"): `bind <alias> <handle>
 //!   --config <file>` checks the alias in the candidate configuration `file` instead, by the same
 //!   rules and codes, and writes into the private file of the state root `file` names, the one a
@@ -191,6 +193,11 @@ const NO_START_TEXTS: [&str; 3] = [
 /// Workflow #513 hot slice 6: and of a change no answer settles.
 const UNKNOWN_TEXT: &str = "the private binding file holds the change, and whether the Runtime took it is not known: \
      read the instance's status, or restart the Runtime, whose next start reads the file";
+/// Workflow #513 hot slice 6: the developer text of an `unbind` of one of a phone's several applications
+/// ([`phone_applications`]), which its refusal names.
+const TOGETHER_TEXT: &str = "one phone has all the applications in aliases: taking it from one of them, or from all, is not \
+     supported yet, and nothing changed; to take the phone away, take these applications out of the \
+     configuration first (instance remove)";
 /// #398 DB-2: the configuration member that holds the installation's own secret.
 const SECRET_MEMBER: &str = "secret_fingerprint_salt";
 /// #398 DB-2: the state adb reports for an authorized device that is online, the one state a
@@ -1996,9 +2003,21 @@ fn link_state(state: &str) -> DeviceLinkState {
 }
 
 /// Removes the binding of `alias`: `{alias, unbound, restart_required}`, both true when the file
-/// had one and false when it had none (nothing is written then).
-pub fn unbind(state_root: &Path, alias: &str) -> Result<Value, Outcome> {
+/// had one and false when it had none (nothing is written then). Since 0.12.200 (Workflow #513 hot
+/// slice 6; the install root `root` as [`bind`] takes it) an application of a phone that has several
+/// ([`phone_applications`]) is refused before anything is written, `device_bindings_invalid`
+/// `group_member_unbound` with all of them as `aliases`: no start takes the file without its row, nor
+/// one without a row of any of them. A configuration that is there and cannot be read for it is a
+/// warning of the answer (`warnings`).
+pub fn unbind(state_root: &Path, root: Option<&Path>, alias: &str) -> Result<Value, Outcome> {
     let bindings = bindings(state_root)?;
+    let (together, unread) = phone_applications(root, &bindings, alias);
+    if together.len() > 1 {
+        return Err(Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+            .path(device_bindings_path(state_root))
+            .device_binding_problem(DeviceBindingProblem::GroupMemberUnbound)
+            .aliases(together));
+    }
     let unbound = bindings.get(alias).is_some();
     if unbound {
         write(
@@ -2010,7 +2029,51 @@ pub fn unbind(state_root: &Path, alias: &str) -> Result<Value, Outcome> {
                 .collect(),
         )?;
     }
-    Ok(json!({"alias": alias, "unbound": unbound, "restart_required": unbound}))
+    let mut answer = json!({"alias": alias, "unbound": unbound, "restart_required": unbound});
+    if let Some(unread) = unread {
+        answer["warnings"] = json!([cli_line::warning(&unread)]);
+    }
+    Ok(answer)
+}
+
+/// Workflow #513 hot slice 6: the applications of the phone of `alias`, which a start takes bound to it
+/// together or not at all: the entries of the selected configuration, the one a start reads, that name
+/// the `device_group` of `alias`; none for an alias of no group. Where that configuration cannot be
+/// read, the aliases `bindings` binds to the device of `alias`, and why it could not be: a file a start
+/// takes binds one device to several within one group alone. A program that runs from no install root and
+/// is given none has no configuration to read, which is no failure.
+fn phone_applications(
+    root: Option<&Path>,
+    bindings: &DeviceBindings,
+    alias: &str,
+) -> (Vec<String>, Option<Outcome>) {
+    let selected = crate::packs::selected_config(root)
+        .map_err(|error| error.outcome())
+        .and_then(|(installation, config)| configured_instances(installation.as_ref(), &config));
+    match selected {
+        Ok(instances) => {
+            let group = instances
+                .iter()
+                .find(|instance| instance.alias == alias)
+                .and_then(ConfigInstance::device_group);
+            let members = instances
+                .iter()
+                .filter(|instance| group.is_some() && instance.device_group() == group)
+                .map(|instance| instance.alias.clone())
+                .collect();
+            (members, None)
+        }
+        Err(unread) => {
+            let device = bindings.get(alias).map(DeviceBinding::bound_device);
+            let beside = bindings
+                .iter()
+                .filter(|binding| Some(binding.bound_device()) == device)
+                .map(|binding| binding.alias.clone())
+                .collect();
+            let nothing_to_read = root.is_none() && unread.is(ActingctlCode::InstallRootUnresolved);
+            (beside, (!nothing_to_read).then_some(unread))
+        }
+    }
 }
 
 /// The configured instances of the selected configuration, read as `actingctl packs` reads it:
@@ -2995,7 +3058,7 @@ fn dispatch_answer(
             .map(|answer| (answer, ActingctlCode::DeviceBindingChanged))
         }
         (UNBIND, Some(alias)) => match &parsed.against {
-            Against::StateRoot(state_root) => unbind(state_root, alias)
+            Against::StateRoot(state_root) => unbind(state_root, root, alias)
                 .map(|answer| (answer, ActingctlCode::DeviceBindingChanged)),
             // `--config` is `bind`'s and `list`'s alone (`flags_of`): `unbind` refuses it as
             // unknown, and a state root is required.
@@ -3029,7 +3092,13 @@ fn dispatch_answer(
                 _ => cli_line::success(members, &Outcome::new(code)),
             }
         }
-        Err(outcome) => cli_line::failure(&outcome, None),
+        Err(outcome) => {
+            let together = outcome
+                .value("device_binding_problem")
+                .and_then(Value::as_str)
+                == Some(DeviceBindingProblem::GroupMemberUnbound.as_str());
+            cli_line::failure(&outcome, together.then_some(TOGETHER_TEXT))
+        }
     })
 }
 
@@ -3225,7 +3294,7 @@ mod tests {
         bind(state.path(), root, &request(SECOND_PHONE, "usb:9"), &second)
             .expect("bind the second phone");
         assert_eq!(
-            unbind(state.path(), PHONE).expect("unbind the phone"),
+            unbind(state.path(), root, PHONE).expect("unbind the phone"),
             json!({"alias": PHONE, "unbound": true, "restart_required": true})
         );
         let bindings = read_device_bindings(state.path()).expect("the private file");
@@ -3235,7 +3304,7 @@ mod tests {
             Some("TESTSERIAL0002")
         );
         assert_eq!(
-            unbind(state.path(), PHONE).expect("unbind it again"),
+            unbind(state.path(), root, PHONE).expect("unbind it again"),
             json!({"alias": PHONE, "unbound": false, "restart_required": false})
         );
     }

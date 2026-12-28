@@ -1359,8 +1359,9 @@ handset whose one member is `device_binding`. The apply leaves what a start of t
 
 - **Refused** `unsupported_change`: a second differing row (`aliases`), a row of the other device system.
   One member of a phone's group bound elsewhere or to none is what a start refuses (`candidate_invalid`),
-  so the Lab puts such a file back; the group moved whole, which `devices bind` of any of it writes, is a
-  second differing row and takes a restart.
+  so the Lab puts such a file back, and `devices unbind` of a member is refused before the file is written;
+  the group moved whole, which `devices bind` of any of it writes, is a second differing row and takes a
+  restart.
 - **Nobody has the phone**, judged by the apply alone, else `instance_not_quiet` and nothing changed: no
   run or lease of an application of the phone, no hold of one with a deadline (a takeover of either
   mode, `takeover.running_out`; `hold_reason`, `due_at_unix_ms`), no close of one not confirmed

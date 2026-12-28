@@ -25,14 +25,24 @@
 // - hot6_l5: l2 and l3 together, the Runtime's refusal on the wire to the file on disk: somebody has the
 //   phone, or a start would refuse the file: the old file and exit 1; a fence of the phone before: the new
 //   file, left to the next start, the fence why.
+// - hot6_l6: the Lab's row `devices unbind` of one of the two applications of one phone, no Runtime there and
+//   one running, which nobody connects to: refused (`device_bindings_invalid` `group_member_unbound`, both
+//   named), exit 1, the file byte for byte as it was, and none written where there was none; the one
+//   application of a phone unbound as before.
+// - hot6_l7: the same where the configuration does not decode, and where there is no install root: the aliases
+//   the file binds to one device are refused, one alone on its device is unbound, with a warning for the
+//   configuration that is there and does not decode.
 
 use crate::binding_apply::{self, APPLY_REVISION, Asked};
 use crate::cli_line::Exit;
 use crate::codes::ActingctlCode;
+use crate::core_ops::{self, Caller, Place};
 use crate::devices::{self, AdbRun};
+use crate::events::CursorBinding;
 use crate::front::{Connection, Front};
 use crate::initiator::Initiator;
 use crate::runtime_facts::FACT_PREFIX_REVISION;
+use crate::table;
 use actingcommand_contract::outcome::{Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     ConfigSelection, DEVICE_BINDING_MEMBER, DeviceBinding, IdentifierIssuer, InstanceChange,
@@ -44,14 +54,15 @@ use actingcommand_runtime_client::ClientCode;
 use actingcommand_runtime_client::test_support::{
     ScriptedAnswer, ScriptedConnection, ScriptedRuntime,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-/// The handset of the selected configuration, and in l4 another one of its device group and one of none.
+/// The handset of the selected configuration, and in l4, l6 and l7 another one of its device group and one
+/// of none.
 const PHONE: &str = "neutral.hot6-a";
 const BESIDE: &str = "neutral.hot6-b";
 const ALONE: &str = "neutral.hot6-c";
@@ -81,9 +92,24 @@ fn handset(alias: &str) -> Value {
     json!({"alias": alias, "device": {"kind": "handset"}})
 }
 
+/// [`handset`], one of the applications of the one phone that has several.
+fn member(alias: &str) -> Value {
+    let mut entry = handset(alias);
+    entry["device_group"] = json!("neutral.phone");
+    entry
+}
+
 /// An install root whose Runtime declares `runtime-client` up to `revision`.
 fn installed(revision: u64) -> Installed {
     installed_with(revision, vec![handset(PHONE)])
+}
+
+/// [`installed`] with two applications of one phone, and one of a phone of its own.
+fn shared() -> Installed {
+    installed_with(
+        APPLY_REVISION,
+        vec![member(PHONE), member(BESIDE), handset(ALONE)],
+    )
 }
 
 /// [`installed`], its selected configuration of the entries `instances`.
@@ -172,9 +198,7 @@ impl Installed {
         let root = text(&self.root);
         let mut words = head.to_vec();
         words.extend(place);
-        if head[1] == devices::BIND {
-            words.extend(["--root", root.as_str()]);
-        }
+        words.extend(["--root", root.as_str()]);
         let argv = words.iter().map(OsString::from).collect::<Vec<_>>();
         let listing = |_: &Path, _: u16| AdbRun::Printed(LISTING.to_owned());
         let nothing = |_: &str| -> Option<OsString> { None };
@@ -186,6 +210,27 @@ impl Installed {
     fn run(&self, head: &[&str], ask: &dyn Fn() -> Asked) -> Exit {
         let state = text(&self.state);
         self.run_at(["--state-root", state.as_str()], head, ask)
+    }
+
+    /// The Lab's row `devices unbind` of `alias`, as a front answers it whose place is this root.
+    fn unbind_row(&self, alias: &str) -> Exit {
+        let table = table::operation_table().expect("the operation table");
+        let row = table
+            .operation("devices unbind")
+            .expect("the row devices unbind");
+        let place = || Place {
+            state_root: Ok(self.state.clone()),
+            root: Some(self.root.clone()),
+        };
+        let caller = Caller {
+            place: &place,
+            unlocated: "the test's place locates its state root",
+            connection: Connection::Connect(Front::Actinglab(Initiator::LabCli)),
+            budget: None,
+            cursor: CursorBinding::fresh(),
+        };
+        let params = Map::from_iter([("instance".to_owned(), json!(alias))]);
+        core_ops::answer(row, &params, &caller)
     }
 
     /// What came of asking the Runtime of the state root.
@@ -242,6 +287,27 @@ fn failed_with(exit: &Exit) -> [String; 2] {
     assert!(exit.developer.is_some(), "the developer line says what now");
     [&line["outcome"]["code"], &line["binding_file"]]
         .map(|text| text.as_str().expect("a word").to_owned())
+}
+
+/// `exit` refuses to unbind one of the two applications of the one phone: it names both, which with the
+/// problem is all it says, and its developer line says what to do first.
+#[track_caller]
+fn refused_together(exit: &Exit) {
+    assert_eq!(exit.code, 1, "{exit:?}");
+    let line = exit.line.clone().expect("the line encodes");
+    assert_eq!(line.as_object().map(Map::len), Some(1), "{line}");
+    assert_eq!(line["outcome"]["code"], "device_bindings_invalid");
+    let values = &line["outcome"]["values"];
+    assert_eq!(values["device_binding_problem"], "group_member_unbound");
+    assert_eq!(values["aliases"], json!([PHONE, BESIDE]));
+    let text = exit
+        .developer
+        .as_ref()
+        .and_then(|developer| developer.text.as_deref());
+    assert!(
+        text.is_some_and(|text| text.contains("instance remove")),
+        "{text:?}"
+    );
 }
 
 /// The Runtime's `instance_change_refused` for `problem`.
@@ -597,15 +663,7 @@ fn hot6_l3_the_runtime_is_asked_to_take_the_file_it_uses_and_no_other() {
 
 #[test]
 fn hot6_l4_a_bind_of_one_application_moves_its_phones_whole_group() {
-    let member = |alias: &str| {
-        let mut entry = handset(alias);
-        entry["device_group"] = json!("neutral.phone");
-        entry
-    };
-    let at = installed_with(
-        APPLY_REVISION,
-        vec![member(PHONE), member(BESIDE), handset(ALONE)],
-    );
+    let at = shared();
     let on = |serials: [Option<&str>; 3]| serials.map(|serial| serial.map(str::to_owned));
     let line = |alias: &str, handle: &str, further: Value| {
         let mut line = json!({"alias": alias, "handle": handle, "model": "Neutral_Phone"});
@@ -700,4 +758,81 @@ fn hot6_l5_a_fence_of_the_phone_before_leaves_the_new_file_and_no_other_refusal_
         })
     );
     assert!(!at.binds(), "the next start reads the new file");
+}
+
+#[test]
+fn hot6_l6_an_unbind_of_one_of_a_phones_applications_writes_nothing_and_asks_nobody() {
+    // A file that binds neither of the two: the configuration alone says that one phone has both.
+    let at = shared();
+    refused_together(&at.unbind_row(PHONE));
+    assert_eq!(at.private_file(), None);
+
+    for (alias, handle) in [(PHONE, "usb:7"), (ALONE, "usb:8")] {
+        answered(&at.run(&["devices", "bind", alias, handle], &|| Asked::NoRuntime));
+    }
+    let before = at.private_bytes().expect("the file binds the three");
+    let refused = |case: &str| {
+        for alias in [PHONE, BESIDE] {
+            refused_together(&at.unbind_row(alias));
+            assert_eq!(
+                at.private_bytes().as_ref(),
+                Some(&before),
+                "{case}: {alias}"
+            );
+        }
+    };
+    refused("no Runtime");
+    let runtime = ScriptedRuntime::start(&at.state, |_| Vec::new());
+    refused("a Runtime");
+    let record = runtime.finish();
+    assert!(
+        record.connections.is_empty() && record.unscripted.is_empty(),
+        "nobody is asked: {record:?}"
+    );
+
+    // The one application of a phone is unbound as before; the Runtime is gone.
+    assert_eq!(
+        answered(&at.unbind_row(ALONE)),
+        json!({"alias": ALONE, "unbound": true, "restart_required": true})
+    );
+    let kept = Some(SERIAL.to_owned());
+    assert_eq!(at.serials(), [kept.clone(), kept, None]);
+}
+
+#[test]
+fn hot6_l7_where_no_configuration_reads_the_file_says_which_applications_one_phone_has() {
+    let at = shared();
+    for (alias, handle) in [(PHONE, "usb:7"), (ALONE, "usb:8")] {
+        answered(&at.run(&["devices", "bind", alias, handle], &|| Asked::NoRuntime));
+    }
+    let before = at.private_bytes().expect("the file binds the three");
+    let unbound = json!({"alias": ALONE, "unbound": true, "restart_required": true});
+
+    // The configuration there is does not decode: said beside an unbind that goes on.
+    fs::write(at.configuration(), "neutral").expect("a configuration that does not decode");
+    let never = || -> Asked { panic!("nothing is asked") };
+    refused_together(&at.run(&UNBIND, &never));
+    assert_eq!(at.private_bytes().as_ref(), Some(&before));
+    let mut line = answered(&at.run(&["devices", "unbind", ALONE], &|| Asked::NoRuntime));
+    let warnings = line
+        .as_object_mut()
+        .and_then(|members| members.remove("warnings"))
+        .expect("why the configuration was not read");
+    assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
+    assert_eq!(warnings[0]["outcome"]["code"], "config_decode_failed");
+    assert_eq!(line, unbound);
+
+    // No install root, so no configuration there: nothing to say of it.
+    let file = at.private_file().expect("the private file");
+    fs::write(file, &before).expect("the file as it was");
+    let state = text(&at.state);
+    let rootless = |alias: &str| {
+        let argv = ["devices", "unbind", alias, "--state-root", state.as_str()].map(OsString::from);
+        let listing = |_: &Path, _: u16| AdbRun::Printed(LISTING.to_owned());
+        let nothing = |_: &str| -> Option<OsString> { None };
+        devices::dispatch_in(&argv, &listing, &nothing).expect("devices answers")
+    };
+    refused_together(&rootless(BESIDE));
+    assert_eq!(at.private_bytes().as_ref(), Some(&before));
+    assert_eq!(answered(&rootless(ALONE)), unbound);
 }

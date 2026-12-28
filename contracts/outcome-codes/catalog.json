@@ -8282,7 +8282,8 @@
       }
     },
     "device_binding_problem": {
-      "description": "What is wrong with the private device-binding file (model-398 section 10.1).",
+      "description": "What is wrong with the private device-binding file, or with the change of it a command asked for (model-398 section 10.1).",
+      "review": "pending",
       "tokens": {
         "unreadable": {
           "description": "The file exists but cannot be read as a file."
@@ -8304,6 +8305,9 @@
         },
         "system_mismatch": {
           "description": "The row of a handset's alias is of another device system than the handset's configuration names: an iOS row for an Android handset, or the reverse (Workflow #479 F-2)."
+        },
+        "group_member_unbound": {
+          "description": "The Lab's devices unbind names one of the several applications of one phone (one device_group), which a start takes bound to it together or not at all; refused before anything is written, aliases naming them all. No reader of the file answers it (Workflow #513 hot slice 6, since 0.12.200)."
         }
       }
     },

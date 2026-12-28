@@ -1050,7 +1050,7 @@
       "requests": ["RuntimeFactSnapshot", "ApplyInstanceChange"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "Workflow #513 hot slice 6 (0.12.200; contracts/device-binding.md, Choosing a device): the Runtime that runs is asked to take the file at once, with the members and the refusals of devices bind; an alias the file did not bind asks nothing. The row of the alias alone is taken out: no start takes a device group of several with a member bound to nothing, so a running Runtime refuses that (candidate_invalid) and the file is put back"
+      "notes": "Workflow #513 hot slice 6 (0.12.200; contracts/device-binding.md, Choosing a device): the Runtime that runs is asked to take the file at once, with the members and the refusals of devices bind; an alias the file did not bind asks nothing. An application of a phone that has several (its device_group in the selected configuration; where that cannot be read, the aliases the file binds to its device, and the answer's warnings say why) is refused before anything is written and before a Runtime is asked, whether one runs or not: device_bindings_invalid, device_binding_problem group_member_unbound, aliases all of them, exit 1. No start takes a file without its row, nor one without a row of any of them; to take the phone away, take the applications out of the configuration first (instance remove)"
     },
     {
       "name": "packs",

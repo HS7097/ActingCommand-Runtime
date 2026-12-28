@@ -497,7 +497,7 @@ the Lab's MCP server:
 |---|---|---|
 | `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
 | `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, changed_aliases?, restart_required: true}`; by key `{alias, device_key, handle?, model?, changed_aliases?, restart_required: true}` |
-| `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required}` |
+| `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required, warnings?}` |
 
 - They never start the Runtime and record nothing in the ledger; the next start records a binding
   by fingerprint in `runtime.instance_bound`, so a change takes effect at the next start
@@ -527,10 +527,15 @@ the Lab's MCP server:
   them, against a candidate too, binds every other handset of its `device_group` to that device in the same
   write, with the same time and channel; `changed_aliases` names them all, the alias given first. One bound
   to it already keeps its row, and `changed_aliases` is absent when no other row changed. A running Runtime
-  leaves the move to its next start. `unbind` takes out the row of its alias alone, which no start takes in
-  a group of several: a running Runtime refuses it so and the file is put back. Known limitation: with no
-  Runtime there to say so (none runs, or it is not asked) the row is taken out, and no start takes the file
-  until `bind` binds the group again.
+  leaves the move to its next start. `unbind` of one of them is refused before anything is written and before
+  a Runtime is asked, whether one runs or not: `device_bindings_invalid` with `path`,
+  `device_binding_problem` `group_member_unbound` and `aliases`, all of them, exit 1. No start takes a file
+  without the row of one of them, nor one without a row of any, so neither is supported yet: to take the
+  phone away, take the applications out of the configuration first (`instance remove`). They are the entries
+  that name the alias's `device_group` in the selected configuration. Where that configuration cannot be
+  read, they are the aliases the file binds to the alias's device, and the answer of an `unbind` that goes on
+  has a member `warnings` with the reader's refusal (none for a program outside any install root, which has
+  no configuration to read).
 - Both take the install root and the state root of the root the Lab runs from. A success line carries `device_list_reported` or
   `device_binding_changed`.
 - **The adb** is the install root's, `<install root>\tools\platform-tools\adb.exe` (Workflow #337),
