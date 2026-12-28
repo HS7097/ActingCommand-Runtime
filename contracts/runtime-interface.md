@@ -1513,9 +1513,11 @@ way: the stream the Runtime keeps of the emulator before for the live views is t
 closed, `runtime.instance_bound` recorded with the configuration facts, and the whole registration replaced,
 the backends in effect over it, an instruction's too. A refusal that comes after that stream was taken down
 (the close's own) changes nothing else; the stream opens again. Nothing read of the emulator before is
-kept: its self-check, connection, foreground and task facts, its counts and measurements, and every
+kept: its self-check, connection, foreground and task facts, its counts and measurements, every
 recovery its failures raised that is still to come, which would restart the new emulator for the one
-before; the pause, a waiting startup package, the tasks' failures and every reading of the account are the
+before, and, as at a restart, the waits of the instance's tasks whose runs kept failing there and their being
+set aside ([policy-suspension.md](policy-suspension.md)): such a task waits no longer for the time it had;
+the pause, a waiting startup package and every reading of the account are the
 instance's and stay. Whether the new
 one opens is known at the next preparation, no failure starting a ladder before. **A fence** refuses it as
 it refuses a changed backend: one left by a close that was not confirmed on the emulator before ends only

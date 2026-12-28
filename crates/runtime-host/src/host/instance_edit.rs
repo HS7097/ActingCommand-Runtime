@@ -116,10 +116,12 @@
 //!   history and the performance measurement forgotten, the process images handed over again. No
 //!   ladder starts before the new one opened once, and every ladder still to come, which a failure on the
 //!   emulator before raised, is dropped as a changed application's is: a restart keeps none, and it would
-//!   restart the new emulator for the one before. What is of the instance and not of its device stays: its
-//!   pause, the idle planner and its task failures, which a restart keeps too, and a startup package its
-//!   pause holds back in the queue. The answer names both emulators when it is asked to
-//!   (`with_device`, `runtime-client` 46).
+//!   restart the new emulator for the one before. The waits of its tasks whose runs kept failing there and
+//!   their being set aside go too, as of a handset bound anew (`instance_rebind.rs`): they are in memory
+//!   alone, a restart keeps none, and the runs may have failed for that emulator. What is of the instance
+//!   and not of its device stays: its pause, the idle planner and a startup package its pause holds back
+//!   in the queue. The answer names both emulators when it is asked to (`with_device`, `runtime-client`
+//!   46).
 //! - **The records**, those a start of the file writes: for a changed application or emulator the
 //!   instance's `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
 //!   `config.selection`, the notes of its restored instruction values, `host.config_overrides` when
@@ -128,7 +130,8 @@
 //!   the registration, the instance table's record, the startup claims still queued cancelled when the entry names no startup
 //!   package any more (what `host.idle_state` keeps of them with them, as a start keeps none), the
 //!   first-start rule's wait for it when the entry no longer declares `start_paused`, its
-//!   recognition binding, for a changed application or emulator the instance's ladders cancelled and
+//!   recognition binding, for a changed application or emulator the instance's ladders cancelled, for a
+//!   changed emulator what its tasks' failed runs left forgotten, and
 //!   then the application itself; then the daemon's reader takes the file as the
 //!   configuration in use. From the first record on a failure is the Runtime's own
 //!   (fatal): it stops, and its next start reads the same file, which was in place before the apply
@@ -920,6 +923,13 @@ impl HostShared {
         // of the application before; since 0.12.200: or was raised by a failure on the emulator before.
         if changes_device || application_id.is_some() {
             self.drop_ladders_of_changed_entry(instance_id)?;
+        }
+        // After its block ended there with its records: what is left of its tasks whose runs failed on the
+        // emulator before, their waits and their being set aside among it. No run of it is still to settle.
+        if changes_device {
+            let at = HostLocation::ApplyInstanceChange;
+            lock(&self.entry_blocks, at)?.forget_instance(instance_id);
+            lock(&self.failure_pairs, at)?.forget_instance(instance_id);
         }
         match application_id {
             Some(application_id) => registry.set_application(&alias, instance_id, &application_id),

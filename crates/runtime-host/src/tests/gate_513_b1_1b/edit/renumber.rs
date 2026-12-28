@@ -718,10 +718,13 @@ fn renumber_h7_a_backend_an_instruction_set_stays_in_effect_on_the_new_number() 
 // opened anew, so A's self-check there fails with it and A is unavailable, until a capture that opens
 // again passes. With A available and the two failures counted, the emulator changes: A is unavailable and
 // neither failure counts, since all of it was said of that emulator; A's resume opens the new one for the
-// first time and passes, and A is available. Goes red when what was seen of the emulator before still
-// speaks for A.
+// first time and passes, and A is available. A task whose runs kept failing on that emulator, in its main
+// package and at its entry, waits until a time and is set aside, and so is B's: after the change nothing
+// holds A's to that time any more, as after a restart, and B's waits as before. Goes red when what was seen
+// of the emulator before still speaks for A.
 #[test]
 fn renumber_h8_nothing_seen_of_the_emulator_before_speaks_for_the_new_one() {
+    const TASK: &str = "neutral.task";
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id(), instance_id()];
     let states = devices();
@@ -735,6 +738,24 @@ fn renumber_h8_nothing_seen_of_the_emulator_before_speaks_for_the_new_one() {
     observed_while_paused(host, &states[0], 5745);
     assert_eq!(counted(host), (2, 0), "they count on after one that passed");
     assert_eq!(available(&summary(host), A), Some(true));
+    // 2100: this host runs on the system's clock, and the time is still to come.
+    let until = 4_102_444_800_000;
+    for alias in [A, B] {
+        host.seed_failure_pair_for_test(alias, TASK, (3, POLICY_NOW_UNIX_MS, until, until, true))
+            .expect("its runs that failed");
+        host.seed_entry_pair_for_test(alias, TASK, (2, POLICY_NOW_UNIX_MS, until, true))
+            .expect("its runs that failed at the entry");
+    }
+    let held = |alias: &str| {
+        [
+            host.failure_pair_for_test(alias, TASK)
+                .expect("the failures of its runs"),
+            host.entry_pair_for_test(alias, TASK)
+                .expect("the failures at its entry"),
+        ]
+    };
+    let waits = [Some((3_u32, 1_u32, until, true)), Some((2, 1, until, true))];
+    assert_eq!([held(A), held(B)], [waits, waits]);
 
     answer_on(&bench, &root, ids, AFTER);
     let (receipt, outcome, _) = apply(host, CHANGED, None);
@@ -742,6 +763,7 @@ fn renumber_h8_nothing_seen_of_the_emulator_before_speaks_for_the_new_one() {
     assert_changed(&receipt, ids, &renumbered(NUMBER), false);
     assert_eq!(available(&summary(host), A), Some(false));
     assert_eq!(counted(host), (0, 0));
+    assert_eq!([held(A), held(B)], [[None, None], waits]);
 
     let opened = sessions(&states)[0];
     let check = resumed_check(host, 5746);

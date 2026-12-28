@@ -523,6 +523,8 @@ status member holds them.
   other way (its main package started, a success, a stop, an interrupted settlement, a failure of
   another class or before its chain was resolved), when the window its admission was in ends, when
   its packages change (at its next failure, which then counts from one), at a restart (memory only),
+  since 0.12.200 when a changed file puts the instance on another emulator or its handset is bound anew
+  ([runtime-interface.md](runtime-interface.md), "The emulator", "A handset bound anew"),
   and (ruling 5) when a store update task's run succeeds on the instance, for every pair of the
   instance: the game is another version. That success still ends the block and the stretch as any
   run's success does. A catalogue that becomes active and holds the pair's task no more drops the
@@ -1056,7 +1058,9 @@ immediate as before (R22): only a pair that has just failed again waits.
   pauses it; when the window its failures were in has ended (its next failure is a first); when
   its next failure names other packages (that failure is a first); when a store update task's run
   succeeds on the instance (every pair of the instance: the game is another version; that success
-  is no run that counts against a pair); at a restart. A catalogue that becomes active and holds
+  is no run that counts against a pair); at a restart; since 0.12.200 when a changed file puts the instance
+  on another emulator or its handset is bound anew ([runtime-interface.md](runtime-interface.md), "The
+  emulator", "A handset bound anew"). A catalogue that becomes active and holds
   its task no more drops it.
 - *Released, its evidence kept* (SETASIDE-KEEP; it replaces the clearing of every pair at both
   events). A catalogue that becomes active and the scheduler workbench's check that finds a game

@@ -516,7 +516,8 @@ impl EntryBlocks {
     /// runs, as a start (with no block) holds nothing of it: its block, its counts, its stretch,
     /// its pairs and a recovery the cool-down held for it. The runs' maps hold nothing of it: the
     /// removal found no run of it in flight. Hot slice 6 (`instance_rebind.rs`): of a handset bound anew
-    /// alike, whose tasks failed on the phone before.
+    /// alike, whose tasks failed on the phone before, and since 0.12.200 of an instance a changed file puts
+    /// on another emulator (`instance_edit.rs`).
     pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
         self.blocked.remove(&instance_id);
         self.ended.remove(&instance_id);
