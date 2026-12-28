@@ -2053,10 +2053,13 @@ more:
   factor, a score a little short of a bar the mark reached under the placed candidate says nothing
   against it. 0.05 is more than that rise and fall comes to; a mark that falls farther short is not
   found. Another part of the frame that looks like the mark is not counted, nor taken for it,
-  whatever it scores: the placed candidate found the mark once. Where the mark's own place falls
-  farther short and another reaches the lowered bar, the mark lies there, out of place. A mark whose
-  base place is known on no axis has no place to be found by: it must reach its bar, once, as under
-  any candidate.
+  whatever it scores: the placed candidate found the mark once. The 0.05 is for the mark's own place
+  alone: where that falls farther short and another place reaches the bar itself, the mark lies
+  there, out of place (`calibration_misplaced`); one that only comes within 0.05 of the bar is
+  nothing, and the mark is not found (`calibration_unmatched`). A base place known on one axis alone
+  is a strip across the frame: exactly one place of it may score no more than 0.05 below the bar, or
+  the mark is not found. A mark whose base place is known on no axis has no place to be found by: it
+  must reach its bar, once, as under any candidate.
 
 A candidate as far out of place as the placed one is taken: where the places tie, they decide and
 not the score.

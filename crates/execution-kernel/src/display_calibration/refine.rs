@@ -29,8 +29,10 @@
 //!   factor, and from one factor to the next the scores of the same marks rise and fall by how the
 //!   scale frame's pixels happen to fall on them, so a score a little short of a bar the mark
 //!   reached under the placed candidate says nothing against it. What else of the frame looks like
-//!   the mark is not asked again: the placed candidate found it once. A mark no axis of whose base
-//!   place is known has no place to be found by, and is found as a sweep's candidate finds it.
+//!   the mark is not asked again: the placed candidate found it once. But a base place known on one
+//!   axis alone is a strip across the frame, of which one place alone may score so; and a mark no
+//!   axis of whose base place is known has no place to be found by, and is found as a sweep's
+//!   candidate finds it.
 //!
 //! The factor is integer arithmetic only, so the same places give the same one on every host.
 
@@ -42,9 +44,7 @@ use super::{
 use crate::LabBaseScene;
 use actingcommand_contract::{DisplayMapKind, TemplateAllowance};
 use actingcommand_display_adapter::{Anchor, DisplayMap, DisplayProblem, Zone};
-use actingcommand_recognition::{
-    RecognitionResult, ScaledMatch, ScaledScoreMaps, Scene, TemplateMatch,
-};
+use actingcommand_recognition::{RecognitionResult, ScaledMatch, ScaledScoreMaps, Scene};
 use std::collections::BTreeMap;
 
 /// The most, in thousandths, the factor the marks' places give may move when one mark lies one
@@ -181,8 +181,10 @@ impl CalibrationMatching<'_> {
     }
 
     /// Where `mark` is found by its place under `map`: at the best of the places that overlap its
-    /// own, which counts where it reaches the lowered bar. Where it does not and the best place of
-    /// the whole scale frame does, the mark lies there, out of place.
+    /// own, which counts where it reaches the lowered bar, and for a mark whose base place is known
+    /// on one axis alone, where no other place along that strip reaches it too. Where it does not
+    /// reach it and the best place of the whole scale frame reaches the mark's bar itself, the mark
+    /// lies there, out of place.
     fn found_in_its_place(
         &self,
         mark: &CalibrationMark<'_>,
@@ -197,17 +199,29 @@ impl CalibrationMatching<'_> {
                 .milli()
                 .saturating_add(CALIBRATION_REFINE_DIP_MILLI),
         );
-        let reaches = |place: &TemplateMatch| lowered.admits(place.score, mark.threshold);
         let near = |found: ScaledMatch| Ok(mark.overlaps_its_place(map, &found.matched));
         let selection = maps.select(0.0, near)?;
+        let own = selection.accepted.map(|found| found.matched);
+        if let Some(own) = own
+            && lowered.admits(own.score, mark.threshold)
+        {
+            let alone = match mark.base_place {
+                (Some(_), Some(_)) => true,
+                _ => {
+                    let strip = maps.matches_at_least(lowered.bar(mark.threshold), near)?;
+                    maps.suppress_overlaps(strip, 0)?.len() == 1
+                }
+            };
+            return Ok(MarkFound {
+                place: own,
+                counts: alone,
+            });
+        }
         let best = selection.best.matched;
-        let place = match selection.accepted.map(|found| found.matched) {
-            Some(own) if reaches(&own) || !reaches(&best) => own,
-            _ => best,
-        };
+        let elsewhere = self.allowance.admits(best.score, mark.threshold);
         Ok(MarkFound {
-            place,
-            counts: reaches(&place),
+            place: own.filter(|_| !elsewhere).unwrap_or(best),
+            counts: elsewhere,
         })
     }
 }
