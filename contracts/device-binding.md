@@ -387,10 +387,10 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   configuration it reads has a handset for, by the same assembly; an apply that adds an Android
   handset the file binds takes that handset in without a restart, and its dry run reads the file as
   it stands, without the row the Lab has not swapped in yet ([runtime-interface.md](runtime-interface.md),
-  "Changing one instance while the Runtime runs"). Known limitation: a `devices bind` or `devices
-  unbind` alone, binding the same device again included (its time changes), still takes effect at
-  the next start; until then every dry run of a change is refused `unsupported_change` and the next
-  `instance add` takes the restart.
+  "Changing one instance while the Runtime runs"). Since 0.12.200 a `devices bind` or `devices unbind`
+  alone has the Runtime that runs take it at once (the same page, "A handset bound anew"). One it did
+  not take, and any before 0.12.200, takes effect at the next start; until then every dry run of another
+  change is refused `unsupported_change` and the next `instance add` takes the restart.
 - It is not part of the actingd configuration: no configuration generation, configuration
   check, manifest parameter or defaults file carries it, and the evidence export, the ledger
   maintenance archive, the kept-frame folders, the forensic reads and the diagnostic paths never
@@ -429,7 +429,8 @@ command, with the stage `device_endpoint_unbound`. Its policy availability
 `session.instance.available` is `false` with `source_detector` `runtime.device-link` and
 `source_snapshot_id` `device_link:unbound`, published at the start and kept whatever its
 self-check says ([instance-fact-store.md](instance-fact-store.md), "Backend self-check
-availability"); the other instances run. Binding it and restarting makes it a bound handset.
+availability"); the other instances run. Binding it makes it a bound handset, since 0.12.200 without a
+restart.
 
 ## Identity, label and fingerprint
 
@@ -498,9 +499,21 @@ the Lab's MCP server:
 | `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, restart_required: true}`; by key `{alias, device_key, handle?, model?, restart_required: true}` |
 | `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required}` |
 
-- They never run the Runtime and record nothing in the ledger; the next start records a binding
+- They never start the Runtime and record nothing in the ledger; the next start records a binding
   by fingerprint in `runtime.instance_bound`, so a change takes effect at the next start
-  (`restart_required`). Both take the install root and the state root of the root the Lab runs from. A success line carries `device_list_reported` or
+  (`restart_required`).
+- **The Runtime that runs** (Workflow #513 hot slice 6, since 0.12.200). `bind` and `unbind` write the
+  file, then ask the Runtime that runs on the state root to take it
+  ([runtime-interface.md](runtime-interface.md), "A handset bound anew"). Taken: `restart_required`
+  `false` and a new member `applied` `true`. Left to the next start: `restart_required` `true`, `applied`
+  `false` and `not_applied`, why, an outcome envelope (the Runtime's refusal, as of one member of a phone's
+  group or by a Runtime before 0.12.200; `runtime_operation_unsupported`; `config_generation_mismatch`
+  when the configuration file is not the one in use, which is then not asked for). Refused while somebody
+  has the phone (`instance_change_refused`, `instance_change_problem` `instance_not_quiet`): the file is
+  put back as it was, unless another hand changed it meanwhile, and the refusal is the answer, exit 1. No
+  answer: the client's failure, exit 1, and the file keeps the change. No Runtime there, a bind against a
+  candidate, and an `unbind` that found no binding: the answer as before, without the two members.
+- Both take the install root and the state root of the root the Lab runs from. A success line carries `device_list_reported` or
   `device_binding_changed`.
 - **The adb** is the install root's, `<install root>\tools\platform-tools\adb.exe` (Workflow #337),
   the install root found as the Lab's `packs` finds it (this process's install selection, else
@@ -771,7 +784,8 @@ preparation").
   `device_row_unbindable` `system_mismatch` (with the adb row's handle where there is one).
   `acib` giving no list is `device_ios_list_failed` with `alias` and `ios_list_problem`; a
   configuration without the secret is `device_binding_secret_missing`. Nothing is written by a
-  refusal; `unbind`, `restart_required` and the bind against a candidate are as for Android.
+  refusal; `unbind`, `restart_required`, the Runtime that runs and the bind against a candidate are as for
+  Android.
 - **The Runtime.** An iOS handset is bound when its private row is there; it is registered either
   way. Its `runtime.instance_bound` records `device` `{kind: "handset", fingerprint,
   bound_at_unix_ms, bound_via}` with the stored key as the fingerprint, as it is (it is one under

@@ -1406,10 +1406,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     whose check-config refuses a group of several Android handsets (before 0.12.135) has the
     command end `config_refused_by_target` with nothing written and no dry run: deploy the build
     first.
-    Known limitation: `devices bind` and `devices unbind` alone (binding the same phone again
-    included, which changes its time) still take effect at the next start; until then every dry
-    run is refused `unsupported_change`, so the next `instance add`, an emulator's too, takes the
-    restart path, which applies that binding as well.
+    Known limitation: a `devices bind` or `devices unbind` alone that the running Runtime did not
+    take (before 0.12.200 none; since, its answer says `applied` `false`) takes effect at the next
+    start; until then every dry run is refused `unsupported_change`, so the next `instance add`, an
+    emulator's too, takes the restart path, which applies that binding as well.
   - **Removing an instance** (Workflow #513 B1-3b, since 0.12.139; the coordinator's rulings of
     12-04 to 12-06, not the owner's words). `instance remove <alias>` takes an instance out while
     the Runtime runs, without a restart only; it has no restart path of its own. Its candidate is
