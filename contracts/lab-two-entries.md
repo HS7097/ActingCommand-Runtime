@@ -423,8 +423,10 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   hands a state root over to this installation, the old record kept), `vision place` (Workflow
   #453 S9: it replaces a vision root's files, the replaced ones kept), `external-runner add`,
   `external-runner remove` and `external-runner update` (External runners E3: they change which
-  programs may run beside a device), `kept clear` and
-  `resource import-mpe` (the last two reserved).
+  programs may run beside a device), `evidence mark-seen` (since 0.12.200: what it marks as seen the
+  next cleaning may delete, and no confirmation can be taken back; a core row, it writes no
+  installation journal, and its initiator is bound with its connection, section 4.3, "Online"),
+  `kept clear` and `resource import-mpe` (the last two reserved).
 - **The rule:** record the initiator (section 4.3), nothing more. No parameter, no second
   confirmation, no plan id carried back by the caller. A plan id is still computed and journalled,
   and an operation still applies only the plan it computed under the writer lock. MCP marks these
