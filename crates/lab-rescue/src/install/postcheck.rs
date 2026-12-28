@@ -26,7 +26,7 @@
 //! | `open` | the open's phases within the deadline, no `ledger_open_slow` | no |
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
-//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already and whose entry the operation did not change; of every other start nothing, the row only names them | yes |
+//! | `emulators` | of the start of a file the operation put in place (`config_replace`): no instance without an emulator but those the start it closed had left so already and whose entry looks for its emulator as before; of every other start nothing, the row only names them | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
 //! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`; since 0.12.197, without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
@@ -369,8 +369,9 @@ fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
 /// start left without an emulator, each with the refusal of its entry (`unresolved`). Of the start of
 /// a file the operation put in place, one the start it closed had not left so (`new`) is the
 /// operation's fault and fails the row, and so does one that start had left so already whose entry
-/// the operation added or changed (`changed`, [`config_swap::entries_changed`]), which did not mend
-/// it; any other that start had left so already is not, and passes. Of every other start (an
+/// the operation added or changed in a member a start finds the emulator by (`changed`,
+/// [`config_swap::entries_changed`]), which did not mend it; any other that start had left so already
+/// is not, whatever else of its entry changed, and passes. Of every other start (an
 /// update's, a rollback's, `install start`'s, a return's to the file of before) the row passes and
 /// only names them. A start log that cannot be read, or, with an instance to judge, no log of the
 /// closed start read up to its open, or, with one it had left so, a configuration to compare that is

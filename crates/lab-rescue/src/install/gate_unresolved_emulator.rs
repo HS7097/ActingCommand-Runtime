@@ -29,7 +29,12 @@
 //   its end is recorded, its check begun: `op resume` runs the check again and refuses the same;
 // - `unresolved_emulator_t8_without_either_configuration_nothing_is_judged`: the replaced file gone,
 //   the replaced file rewritten, the new file rewritten: `not_evaluated` saying which, nothing
-//   failed, the instance named.
+//   failed, the instance named;
+// - `unresolved_emulator_t9_only_a_member_that_finds_the_emulator_counts_as_a_change`: an instance the
+//   closed start had left out already, over a `config replace` that gives both instances another startup
+//   package and it another application, or writes a member it left out as `null`: done, the hold handed
+//   back, only named; one that changes, beside the package, its index for a name, its adb path, its host
+//   or its port alone, or gives its alias to another id: `post_check_failed`, `changed` naming it.
 // The machine is the fake host of `fixture.rs` with its fake Runtime, fake watchdog and fake
 // clock: no device, no emulator, no sleep; every root is a temporary folder with neutral files.
 
@@ -240,7 +245,7 @@ fn unresolved_emulator_t1_a_command_that_leaves_an_instance_without_one_fails_it
 }
 
 // An instance the closed start had left out already is no fault of a file that leaves its entry as it
-// was.
+// was (t9: or changes it in no member that finds the emulator).
 #[test]
 fn unresolved_emulator_t2_one_left_so_before_is_named_and_fails_nothing() {
     let temp = TempDir::new().expect("tempdir");
@@ -392,7 +397,7 @@ fn wrong_again(base: &Path, root: &Path, host: &FakeHost) -> PathBuf {
     candidate(base, root, 9)
 }
 
-// A file that changes the entry of an instance the closed start had left out, or adds it again, and
+// A file that gives an instance the closed start had left out another index, or adds it again, and
 // does not mend it: the check compares the two files the operation has. One whose entry the file
 // leaves as it was is only named.
 #[test]
@@ -506,6 +511,73 @@ fn unresolved_emulator_t7_a_resumed_check_judges_the_same() {
     assert_named(&resumed, &row, "neutral.b");
     assert_eq!(row["values"]["new"], json!([]), "{row}");
     assert_eq!(row["values"]["changed"], json!(["neutral.b"]), "{row}");
+}
+
+// The entry of an instance the closed start had left out changed by a file that is about something else:
+// every instance gets another startup package, as when the packages move. Only a member by which a start
+// finds the emulator makes that instance the command's own; each of them alone does (its index: t6), and
+// so does its alias given to another id, an instance taken out and added again by one file.
+#[test]
+fn unresolved_emulator_t9_only_a_member_that_finds_the_emulator_counts_as_a_change() {
+    for (written, counts) in [
+        (
+            json!({"application_id": "neutral.other-application"}),
+            false,
+        ),
+        (json!({"port": null}), false),
+        (
+            json!({"instance_index": null, "instance_name": "neutral-gone"}),
+            true,
+        ),
+        (json!({"adb_path": "neutral-tools/adb.exe"}), true),
+        (json!({"host": "127.0.0.2"}), true),
+        (json!({"port": 16_416}), true),
+        (
+            json!({"instance_id": "instance_0000000000000000000000000000000c"}),
+            true,
+        ),
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = running(temp.path(), "moved", &host);
+        host.runtime
+            .booted_with(&temp.path().join("booted.log"), &[no_match("neutral.b", 1)]);
+        leaves_out(&host, "neutral.b", 1);
+        let mut document: Value = serde_json::from_slice(&config_bytes(&root)).expect("JSON");
+        for entry in document["instances"].as_array_mut().expect("the entries") {
+            entry["startup_package"] = json!({"package": "moved/neutral-startup.zip"});
+        }
+        for (member, value) in written.as_object().expect("the changed members") {
+            document["instances"][1][member.as_str()] = value.clone();
+        }
+        let file = temp.path().join("candidate.json");
+        write_json(&file, &document);
+
+        let (line, exit) =
+            rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+        let (_, row) = checked(&root);
+        assert_named(&line, &row, "neutral.b");
+        assert_eq!(row["values"]["new"], json!([]), "{written}: {row}");
+        if counts {
+            assert_check_failed(&line, exit, &row);
+            assert_eq!(
+                row["values"]["changed"],
+                json!(["neutral.b"]),
+                "{written}: {row}"
+            );
+            continue;
+        }
+        assert_done(&line, exit);
+        assert_eq!(row["result"], "pass", "{written}: {row}");
+        assert_eq!(row["values"]["changed"], json!([]), "{written}: {row}");
+        for alias in ["neutral.a", "neutral.b"] {
+            assert_eq!(
+                host.runtime.pause_of(alias),
+                None,
+                "{written}: the hold released"
+            );
+        }
+    }
 }
 
 /// The file the swap of `root` kept, the one the operation replaced; none when it is not there.

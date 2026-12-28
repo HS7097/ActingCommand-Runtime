@@ -670,7 +670,10 @@ fn resolve_deferred_instance(
 
 /// Matches one deferred instance by index or exact name, cross-checks declared ADB values
 /// against the discovered ones and builds its device registration carrying the admitted
-/// provider capability profile.
+/// provider capability profile. What it reads of the entry to find the emulator (`key`, that is
+/// `instance_index` or `instance_name`, and `adb_path`, `host` and `port`) is what the Lab's check after a
+/// start compares of two files' entries (lab-rescue's `EMULATOR_LOOKUP`; `contracts/install-cli.md`, "An
+/// instance the start left without an emulator"): a member read here for it goes there too.
 fn resolve_declared_instance(
     alias: &str,
     key: &InstanceBindingKey,

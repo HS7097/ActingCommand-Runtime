@@ -1421,13 +1421,27 @@ pub(crate) struct ConfigUnread {
     pub(crate) outcome: Outcome,
 }
 
+/// Since 0.12.200: the members of an entry by which a start finds its emulator, all of them (actingd's
+/// `resolve_declared_instance`, which names this list): the index or the name it looks up in its
+/// discovery's answer, and the adb path, the host and the port the entry declares, which must be the
+/// discovered ones. An entry whose device a start finds another way (a handset, an address or a serial of
+/// its own) names neither index nor name, so one that becomes bound by discovery differs in them.
+const EMULATOR_LOOKUP: [&str; 5] = [
+    "instance_index",
+    "instance_name",
+    "adb_path",
+    "host",
+    "port",
+];
+
 /// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"; the
-/// coordinator's rulings of 12-28): those of `aliases` whose entry the operation of the
-/// `config_replace` `journal` wrote. Of `instance add` and `instance device` the one they record
-/// ([`entry_record`]). Of `config replace` and `config restore` every one whose entry differs between
-/// the file the operation replaced and the one it put in place, or that only the second has: both
-/// files are read here, each held to the SHA-256 the journal has of it, so that `op resume` finds the
-/// same. Nothing of an entry leaves this function: the files may hold a salt.
+/// coordinator's rulings of 12-28): those of `aliases` whose emulator the operation of the
+/// `config_replace` `journal` has a start look for anew. Of `instance add` and `instance device` the one
+/// they record ([`entry_record`]). Of `config replace` and `config restore` every one whose entry differs
+/// in a member of [`EMULATOR_LOOKUP`] between the file the operation replaced and the one it put in place,
+/// or that only the second has, under that alias and id; any other member may differ, as when a file moves
+/// every package. Both files are read here, each held to the SHA-256 the journal has of it, so that `op
+/// resume` finds the same. Nothing of an entry leaves this function: the files may hold a salt.
 pub(crate) fn entries_changed<'a>(
     paths: &Paths,
     journal: &journal::Journal,
@@ -1455,7 +1469,7 @@ pub(crate) fn entries_changed<'a>(
     )?;
     Ok(aliases
         .into_iter()
-        .filter(|alias| entries_of(&replaced, alias) != entries_of(&current, alias))
+        .filter(|alias| lookups_of(&replaced, alias) != lookups_of(&current, alias))
         .collect())
 }
 
@@ -1490,15 +1504,29 @@ fn recorded_config(
         .map_err(|error| unread(files::json_failure(&error).path(&path)))
 }
 
-/// The entries of `alias` in the `instances` of the configuration `document` (one in a file a start
-/// takes; none when it has no such instance).
-fn entries_of<'a>(document: &'a Value, alias: &str) -> Vec<&'a Value> {
+/// Since 0.12.200: what [`entries_changed`] compares of an entry: which instance it is, since its alias
+/// given to another id is an instance taken out and added again, and what it says in the members of
+/// [`EMULATOR_LOOKUP`], in that order. A `null` is a member left out, as a start reads it.
+#[derive(PartialEq)]
+struct EmulatorLookup<'a> {
+    instance_id: Option<&'a Value>,
+    members: [Option<&'a Value>; EMULATOR_LOOKUP.len()],
+}
+
+/// The [`EmulatorLookup`] of each entry of `alias` in the `instances` of the configuration `document`
+/// (one in a file a start takes; none when it has no such instance).
+fn lookups_of<'a>(document: &'a Value, alias: &str) -> Vec<EmulatorLookup<'a>> {
     document
         .get("instances")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|entry| entry.get("alias").and_then(Value::as_str) == Some(alias))
+        .map(|entry| EmulatorLookup {
+            instance_id: entry.get("instance_id"),
+            members: EMULATOR_LOOKUP
+                .map(|member| entry.get(member).filter(|value| !value.is_null())),
+        })
         .collect()
 }
 

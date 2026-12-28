@@ -938,7 +938,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `open` | the open's phases sum within its deadline and no `ledger_open_slow` (report, else the start log) | no |
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
-| `emulators` | (since 0.12.200) of the start of a file the operation put in place: no instance the start left without an emulator but one the closed start had left so too and whose entry the operation did not change; of every other start nothing, the row names them ("An instance the start left without an emulator" below) | yes |
+| `emulators` | (since 0.12.200) of the start of a file the operation put in place: no instance the start left without an emulator but one the closed start had left so too and whose entry the operation left as it was in the members that find the emulator; of every other start nothing, the row names them ("An instance the start left without an emulator" below) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
 | `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below); (since 0.12.197) without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over` (the same place) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
@@ -999,15 +999,20 @@ and nothing runs on it until a start, or a change of its entry applied without a
 the start's own log: `unresolved: [{alias, outcome}]`, `outcome` that start's refusal of the entry.
 
 - **Judged** only of the start of a file the operation put in place: `config replace`, `config
-  restore`, and `instance add` and `instance device` on their restart path. Against the log of the
+  restore`, `instance add` and `instance device` on their restart path. Against the log of the
   start the operation closed (the close step's `log`), the row fails for an instance that start had
-  not left out (`new`), and for one it had left out whose entry the operation changed and did not
-  mend (`changed`): the instance `instance add` or `instance device` names, and of `config replace`
-  and `config restore` each whose entry of `instances` differs between the file the operation
-  replaced (`backup`) and the one it put in place, or that only the second has. Of those two files
-  the entries alone are compared, and the row says nothing of them but the alias. The command then
-  ends `post_check_failed` as for any other row: the new file stays, the replaced one is kept, the
-  hold stays. Any other instance the closed start had left out fails nothing.
+  not left out (`new`), and for one it had left out whose emulator the operation has a start look for
+  anew and did not mend (`changed`): the instance `instance add` or `instance device` names, and of
+  `config replace` and `config restore` each whose entry of `instances` differs between the file the
+  operation replaced (`backup`) and the one it put in place in a member by which a start finds the
+  emulator, or that only the second has (one added, or taken out before and added again; an alias given
+  to another `instance_id` is one added again). Those members are `instance_index` and `instance_name`,
+  looked up in the discovery's answer, and `adb_path`, `host` and `port`, which must be the discovered
+  ones where the entry declares them; `null` is a member left out. Every other member may differ: a file
+  that moves the packages of every instance fails nothing for one long without an emulator. Of the two
+  files these members of the entries alone are compared, and the row says nothing of them but the alias.
+  The command then ends `post_check_failed` as for any other row: the new file stays, the replaced one
+  is kept, the hold stays. Any other instance the closed start had left out fails nothing.
 - **Not evaluated**, failing nothing, `why` saying what is missing: `start_log_unread`, the start's
   own log; `closed_start_log_unread`, with an instance to judge, the closed start's log read up to
   its open; `replaced_config_unread` or `current_config_unread`, with an instance that start had left
