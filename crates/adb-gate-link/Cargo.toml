@@ -4,7 +4,8 @@
 name = "actingcommand-adb-gate-link"
 # Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): what the adb gate and the programs that
 # keep it running (the watchdog's tick and the Runtime) share: its control channel, a named pipe of
-# the current user alone, what is said over it, and the one way a gate is started and replaced. The
+# the current user alone, what is said over it, and how a gate is started (as a process outside the
+# starter's job, or since 0.12.200 through WMI where the system refuses that) and replaced. The
 # watchdog, actingwatch and actingd forbid unsafe code, so the pipe and its security descriptor live
 # in a crate of their own. On another platform than Windows it has only what is said over the channel.
 version = "0.1.0"

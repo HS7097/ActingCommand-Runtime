@@ -2642,6 +2642,10 @@ const OTHER_PROGRAM_STARTS: &[(&str, &str)] = &[
         "git",
     ),
     (
+        "apps/adb-gate/src/fake_adb.rs::leave_the_job -> Command::new",
+        "a test helper: itself, to do nothing",
+    ),
+    (
         "apps/adb-gate/src/fake_adb.rs::start_server -> Command::new",
         "a test helper: itself, as adb's client starts its server",
     ),
@@ -2658,8 +2662,12 @@ const OTHER_PROGRAM_STARTS: &[(&str, &str)] = &[
         "the Lab's MCP server",
     ),
     (
-        "crates/adb-gate-link/src/start.rs::GateStart::start -> Command::new",
+        "crates/adb-gate-link/src/start.rs::GateStart::start_outside_the_job -> Command::new",
         "the adb gate, which starts the adb server through adb_command",
+    ),
+    (
+        "crates/adb-gate-link/src/wmi.rs::ask -> Command::new",
+        "the system's PowerShell, which has WMI start the adb gate",
     ),
     (
         "crates/agent-forward/src/claude/restore.rs::CompiledHelper::executable -> Command::new",

@@ -3404,7 +3404,7 @@
     },
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
-      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number, state what is wrong with a file of the Tools and, since 0.12.200, return_value and timeout_ms of a start WMI was asked for (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
     },
     "adb_gate_refusal": {
       "type": "vocab:adb_gate_refusal",
@@ -13856,7 +13856,7 @@
     },
     "adb_gate_trouble": {
       "description": "What keeps the adb gate from its place (adb_gate_not_standing) or the adb server from the port configured for it (adb_gate_server_unready), both since 0.12.196; and since 0.12.198 why the gate left what is or may be another program's adb server on another port (adb_gate_server_left) and why it may not hold the program of an external step to its one device (adb_gate_step_untold). It is the value adb_gate_trouble of these four codes (contracts/runtime-config.md \"The adb gate\"); the runtime fact provider.adb_gate repeats the word as stand_trouble, server_trouble and left_server_trouble. Why the gate refused a program that asked is another table, adb_gate_refusal.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/adb-gate-link/src/codes.rs",
         "enum": "AdbGateTrouble"
@@ -13872,7 +13872,16 @@
           "description": "The protected adb in the installed Tools (program) is missing, cannot be read or is not the expected file. On adb_gate_not_standing a starter found it by the Tools' manifest (state) and started no gate; one that stands goes on. On adb_gate_server_unready the gate that stands found it by the SHA-256 it was started with: with pid, that process runs the file and listens on the configured port; without pid, nobody listens there and no server was started."
         },
         "start_refused": {
-          "description": "The system did not start the gate (program, os_error), or the gate's log in the installation's watchdog folder could not be opened for it. Without program it is the thread by which a starting Runtime looks after the gate that was not started; that Runtime then starts no gate."
+          "description": "The system did not start the gate (program, os_error). Up to 0.12.199 also where the gate's log in the installation's watchdog folder could not be opened for it, which since 0.12.200 is log_refused, and with os_error 5 where the job of whoever starts it, as a task's of the task scheduler, lets no process leave it: since 0.12.200 WMI is asked to start the gate then, and wmi_start_refused or wmi_unanswered says what came of that. Without program it is the thread by which a starting Runtime looks after the gate that was not started; that Runtime then starts no gate."
+        },
+        "log_refused": {
+          "description": "The log the gate is started with, adb-gate.log in the watchdog folder of the installation, cannot be opened (os_error); none was started (since 0.12.200)."
+        },
+        "wmi_start_refused": {
+          "description": "The system refused the first way of starting the gate with error 5, usually because the job of whoever starts it lets no process leave it, and WMI, asked to start it instead, did not: return_value is what Win32_Process.Create returned, 2 access denied, 3 insufficient privilege, 8 unknown failure, 9 path not found, 21 invalid parameter (since 0.12.200)."
+        },
+        "wmi_unanswered": {
+          "description": "The system refused the first way of starting the gate with error 5, usually because the job of whoever starts it lets no process leave it, and WMI, asked to start it instead, gave no answer: not within timeout_ms, or the caused_by link says why, PowerShell's own failure or the system's where PowerShell did not run; a start WMI had taken may still come after that (since 0.12.200)."
         },
         "silent": {
           "description": "No usable answer came. Without pid it is the gate that stands: it did not answer within two seconds, went away while it was asked, or gave an answer this build cannot use, as an earlier build's gate may. With pid and program that gate was just started and none answered within ten seconds, for example since it ended by itself."

@@ -42,8 +42,8 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | `common_causes` and `handling` both written | 4111 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 1 |
-| `settled` | 4096 |
-| `pending` | 16 |
+| `settled` | 4095 |
+| `pending` | 17 |
 | all active codes | 4112 |
 
 ## By owner
@@ -55,7 +55,7 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 46 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
-| [adb-gate-link](adb-gate-link.md) | 14 | 14 | 14 | 14 |
+| [adb-gate-link](adb-gate-link.md) | 14 | 14 | 14 | 13 |
 | [artifact-store](artifact-store.md) | 78 | 77 | 77 | 77 |
 | [contract](contract.md) | 965 | 899 | 899 | 898 |
 | [device](device.md) | 40 | 40 | 40 | 40 |
@@ -80,4 +80,4 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4326 | 4112 | 4111 | 4096 |
+| all | 4326 | 4112 | 4111 | 4095 |

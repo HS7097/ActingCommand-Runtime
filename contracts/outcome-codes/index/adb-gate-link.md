@@ -8,7 +8,7 @@ hand. The [summary](README.md) says what each column means. 14 codes.
 |---|---|---|---|---|---|---|---|
 | `adb_gate_closes_counted` | info | none | 0.12.198 | active | settled | written | The adb gate ended further adb servers of program on other ports than adb's own, 5037: count of them by now since the gate began, the first included, the last… |
 | `adb_gate_news_lost` | warning | none | 0.12.197 | active | settled | written | The adb gate pid did or refused count more things than it had room to keep until a Runtime records them, so none of them has a record of its own. |
-| `adb_gate_not_standing` | warning | none | 0.12.196 | active | settled | written | The installation's adb gate is not confirmed in its place on adb's own port, 5037; adb_gate_trouble says what is in the way. |
+| `adb_gate_not_standing` | warning | none | 0.12.196 | active | pending | written | The installation's adb gate is not confirmed in its place on adb's own port, 5037; adb_gate_trouble says what is in the way. |
 | `adb_gate_program_refused` | warning | none | 0.12.197 | active | settled | written | The adb gate refused program for a reason it had not refused it for before: it asked adb_request at at_unix_ms, and adb_gate_refusal says why. |
 | `adb_gate_refusals_counted` | info | none | 0.12.197 | active | settled | written | The adb gate refused program again for the reason adb_gate_refusal, for external_step with its adb_refusal: count times in all since the gate began, the last… |
 | `adb_gate_refusals_observed` | info | none | 0.12.197 | active | settled | written | The adb gate let program through though it does not pass, because adb_gate.mode is observe: under enforce it would have been refused for adb_gate_refusal, for… |

@@ -4,12 +4,16 @@
 //! everything it goes by is said here: the port every adb looks for its server on, the port the real
 //! server has, and the one adb that passes, the file the installed Tools list.
 //!
-//! It is started as the watchdog starts the Runtime: without a window, outside the job of whoever
-//! starts it, so that it outlives the tick or the Runtime that did, and with its output in a log.
+//! It is started as the watchdog's tick starts the Runtime: without a window, outside the job of whoever
+//! starts it, so that it outlives the tick or the Runtime that did, and with its output in a log. Where
+//! that job lets no process leave it, WMI starts the gate instead (`wmi`, since 0.12.200). There is no
+//! third way: in that job the gate, and the adb server it starts, would end with whoever started it.
 
 use crate::codes::AdbGateTrouble;
+use crate::wmi;
 use crate::words::{Status, Trouble};
 use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::process_start::process_start_lock;
 use actingcommand_contract::{INSTALL_ROOT_ENV, INSTALL_SELECTION_ENV};
 use actingcommand_runtime_config::adb_gate::Rules;
@@ -20,6 +24,7 @@ use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
 
 /// The log every gate of an installation writes, in `<install root>\watchdog\`.
 pub const LOG_FILE: &str = "adb-gate.log";
@@ -111,20 +116,49 @@ impl GateStart {
         .collect()
     }
 
-    /// Starts the gate with `rules`, its log in the watchdog's folder of `install_root`; its process
-    /// id.
-    pub(crate) fn start(&self, install_root: &Path, rules: &Rules) -> io::Result<u32> {
+    /// Starts the gate with `rules`, its log in the watchdog's folder of `install_root`: its process
+    /// id, or the outcome of a gate that does not stand because there is none. The system refuses a
+    /// process that is to leave a job which lets none go with [`ERROR_ACCESS_DENIED`]; WMI is asked
+    /// then, and for no other refusal.
+    pub fn start(&self, install_root: &Path, rules: &Rules) -> Result<u32, Outcome> {
         let install_root = plain(install_root);
-        let log = open_log(&install_root)?;
+        let refused = |why, error: &io::Error| {
+            let number = error.raw_os_error();
+            Trouble::of(why)
+                .with_program(&self.program)
+                .with_os_error(number.and_then(|number| u32::try_from(number).ok()))
+                .not_standing()
+        };
+        let folder = install_root.join("watchdog");
+        let log = open_log(&folder)
+            .and_then(|log| Ok([log.try_clone()?, log]))
+            .map_err(|error| refused(AdbGateTrouble::LogRefused, &error))?;
+        match self.start_outside_the_job(&install_root, rules, log) {
+            Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+                let mut arguments: Vec<OsString> =
+                    vec!["--log".into(), folder.join(LOG_FILE).into()];
+                arguments.extend(self.arguments(rules));
+                wmi::start(&self.program, &arguments, &install_root)
+            }
+            started => started.map_err(|error| refused(AdbGateTrouble::StartRefused, &error)),
+        }
+    }
+
+    fn start_outside_the_job(
+        &self,
+        install_root: &Path,
+        rules: &Rules,
+        [output, error]: [File; 2],
+    ) -> io::Result<u32> {
         let mut command = Command::new(&self.program);
         command
             .args(self.arguments(rules))
-            .current_dir(&install_root)
+            .current_dir(install_root)
             .env_remove(INSTALL_ROOT_ENV)
             .env_remove(INSTALL_SELECTION_ENV)
             .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
+            .stdout(output)
+            .stderr(error)
             .creation_flags(
                 CREATE_NO_WINDOW
                     | CREATE_BREAKAWAY_FROM_JOB
@@ -136,9 +170,10 @@ impl GateStart {
     }
 }
 
-fn open_log(install_root: &Path) -> io::Result<File> {
-    let folder = install_root.join("watchdog");
-    fs::create_dir_all(&folder)?;
+/// Opens the log in `folder`, and first puts one that grew too long aside, whichever way the gate is
+/// started.
+fn open_log(folder: &Path) -> io::Result<File> {
+    fs::create_dir_all(folder)?;
     let log = folder.join(LOG_FILE);
     if fs::metadata(&log).is_ok_and(|log| log.len() > LOG_BYTES) {
         // A log that cannot be put aside is only longer than it should be.
