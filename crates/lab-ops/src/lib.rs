@@ -64,6 +64,9 @@ pub mod run_evidence;
 // Workflow #398 RD-1c: `devices list|bind|unbind` (MCP `ac_devices`, `ac_device_bind`,
 // `ac_device_unbind`).
 pub mod devices;
+// Workflow #513 hot slice 6 (since 0.12.200): what the Runtime that runs does of a binding `devices
+// bind` or `devices unbind` wrote.
+mod binding_apply;
 
 // Workflow #410 item 6: `capability-gap` (MCP `ac_capability_gap`), the local capability-gap log.
 pub mod capability_gap;

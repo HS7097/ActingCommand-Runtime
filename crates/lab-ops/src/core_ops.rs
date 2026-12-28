@@ -51,11 +51,11 @@ use crate::instance_selector::{self, SelectorMiss};
 use crate::table::Operation;
 use crate::wait::{Waited, wait_at_most};
 use crate::{
-    capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
-    fact_publish, facts, frames, ladder_drill, live_view_probe, material, material_export,
-    observe_export, overview, packs, perf_preset, pools, remedy, report, routine_summary,
-    run_evidence, run_list, run_show, schedule, scheduling, shutdown, standby, takeover, targets,
-    task_lift, unresolved_readings, wait, wake_test,
+    binding_apply, capability_gap, code_lookup, configure, devices, diagnose, emulators, events,
+    evidence_read, fact_publish, facts, frames, ladder_drill, live_view_probe, material,
+    material_export, observe_export, overview, packs, perf_preset, pools, remedy, report,
+    routine_summary, run_evidence, run_list, run_show, schedule, scheduling, shutdown, standby,
+    takeover, targets, task_lift, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -122,7 +122,9 @@ pub struct Caller<'a> {
     /// How the rows that reach the Runtime reach it: a connection made for the call as a front
     /// connects (actinglab: [`Connection::per_call`]), or one the caller keeps. Every such row
     /// takes it, each of the three ways: the words of a command of this crate (its `dispatch_on`),
-    /// and the parameters read here. `codes`, `gap`, `packs` and `devices` read no Runtime.
+    /// and the parameters read here. `codes`, `gap`, `packs` and `devices` read no Runtime. Since
+    /// 0.12.200 `devices bind` and `devices unbind` ask one that runs to take the binding they wrote
+    /// (`binding_apply`), and answer without one.
     pub connection: Connection<'a>,
     /// Workflow #434 LAB-5G1b: the answer budget. `None` (actinglab): the whole answer, the line
     /// the command line prints. `Some`: handed to the step that shapes the answer of `status`,
@@ -794,7 +796,13 @@ fn dispatched_with_state_root(
         "preset" | "preset set" => perf_preset::dispatch_on(&argv, detail, connection),
         "evidence read" => evidence_read::dispatch_on(&argv, detail, connection),
         // Reads no Runtime: the state root's binding file and adb.
-        "devices" | "devices bind" | "devices unbind" => devices::dispatch(&argv),
+        "devices" => devices::dispatch(&argv),
+        // Workflow #513 hot slice 6: the file written, the Runtime that runs there takes it in use.
+        "devices bind" | "devices unbind" => {
+            devices::dispatch_live(&argv, &|root: Option<&Path>| {
+                binding_apply::ask(root.or(place.root.as_deref()), state_root, connection)
+            })
+        }
         _ => return None,
     };
     Some(dispatched(exit))

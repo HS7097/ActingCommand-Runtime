@@ -69,18 +69,24 @@
 //!   alias bound, and looks at nothing else of the configuration ([`within_group`]); otherwise
 //!   `device_bindings_invalid` `duplicate_serial`, as before, and nothing is written.
 //!
-//! None of them runs the Runtime or records anything in the ledger: the next start reads the
-//! file and records the binding by fingerprint, so a change answers `restart_required`. No
+//! None of them starts the Runtime or records anything in the ledger. The next start reads the
+//! file and records the binding by fingerprint, so a change answers `restart_required`; since
+//! 0.12.200 (Workflow #513 hot slice 6, [`dispatch_live`]) the Runtime that runs on the state root is
+//! asked to take the file at once ([`Asked`]): taken, `restart_required` is false and `applied` true;
+//! left to the next start, `applied` is false and `not_applied` says why; refused while somebody has
+//! the phone, the file is put back and the refusal is the answer. No Runtime there, a candidate
+//! configuration, and the other callers of [`bind`] and [`unbind`]: as before. No
 //! answer, outcome value or developer line names a device serial: adb's own text has every
 //! serial the file binds replaced by the device's label `[device:handset:<alias>]`
 //! (`raw_text_redacted`, model-398 §3.5 rule 4). Nothing of this module ever holds an
 //! identifier of an iOS phone: `acib` keeps it and answers only salted keys.
 
+use crate::binding_apply::Asked;
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, DeviceRowProblem, IosListProblem};
 use actingcommand_contract::adb_child::{DEFAULT_ADB_SERVER_PORT, adb_command};
 use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
-use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
+use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem, DeviceBindings, DeviceBindingsFile,
     DeviceBoundVia, DeviceLinkState, DeviceSystem, InstalledProcess, InstanceDeviceKind,
@@ -148,6 +154,22 @@ const CONFIG_UNREADABLE: &str = "config_unreadable";
 /// [`DEVICE_KEYS_UNMADE_MEMBER`]: the word, and the refusal that caused it as an outcome envelope.
 const WHY_MEMBER: &str = "why";
 const CAUSE_MEMBER: &str = "cause";
+/// Workflow #513 hot slice 6: the members of `bind`'s and `unbind`'s answer that say whether only a
+/// restart takes the change; whether the Runtime that runs took it; and, when it did not, why, as an
+/// outcome envelope.
+const RESTART_REQUIRED_MEMBER: &str = "restart_required";
+const APPLIED_MEMBER: &str = "applied";
+const NOT_APPLIED_MEMBER: &str = "not_applied";
+/// Workflow #513 hot slice 6: the developer texts of a change the Runtime refused while somebody has the
+/// phone, the file put back or changed by another hand meanwhile, and of one no answer settles.
+const IN_USE_TEXT: &str = "somebody has the phone: nothing changed, the private binding file is as it was; \
+                           hand the phone back or let its run end, then run the command again";
+const IN_USE_CHANGED_TEXT: &str = "somebody has the phone, and the Runtime changed nothing; the private binding file was \
+     changed again meanwhile, so it was not put back and the next start reads it as it is";
+const NOT_PUT_BACK_TEXT: &str = "the Runtime refused the change, and the private binding file could not be put back: the \
+     next start reads the change";
+const UNKNOWN_TEXT: &str = "the private binding file holds the change, and whether the Runtime took it is not known: \
+     read the instance's status, or restart the Runtime, whose next start reads the file";
 /// #398 DB-2: the configuration member that holds the installation's own secret.
 const SECRET_MEMBER: &str = "secret_fingerprint_salt";
 /// #398 DB-2: the state adb reports for an authorized device that is online, the one state a
@@ -1569,7 +1591,7 @@ fn bound(
     if let Some(model) = &listed.model {
         answer.insert("model".to_owned(), json!(model));
     }
-    answer.insert("restart_required".to_owned(), json!(true));
+    answer.insert(RESTART_REQUIRED_MEMBER.to_owned(), json!(true));
     Ok(answer)
 }
 
@@ -1705,7 +1727,7 @@ fn bound_ios(
     answer.insert("alias".to_owned(), json!(request.alias));
     answer.insert(DEVICE_KEY_MEMBER.to_owned(), json!(device_key));
     answer.insert(SYSTEM_MEMBER.to_owned(), json!(DeviceSystem::Ios.as_str()));
-    answer.insert("restart_required".to_owned(), json!(true));
+    answer.insert(RESTART_REQUIRED_MEMBER.to_owned(), json!(true));
     Ok(answer)
 }
 
@@ -1929,6 +1951,15 @@ fn configured_instances(
         .map_err(|error| decode_failed(config, &error))
 }
 
+/// Workflow #513 hot slice 6: the selected configuration of the install root `root`, found and read as
+/// [`bind`] finds and reads it: its path and its bytes.
+pub(crate) fn selected_configuration(root: Option<&Path>) -> Result<(PathBuf, Vec<u8>), Outcome> {
+    let (installation, config) =
+        crate::packs::selected_config(root).map_err(|error| error.outcome())?;
+    let bytes = configuration_bytes(installation.as_ref(), &config)?;
+    Ok((config, bytes))
+}
+
 /// The bytes of the configuration `config`: through its install selection when it is the
 /// selection's, else read from disk; `config_read_failed` with its `path` when they cannot be read.
 fn configuration_bytes(
@@ -1992,18 +2023,23 @@ fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
 /// (each alias once; Workflow #479 G1: a device bound twice is [`within_group`]'s, before this);
 /// the file is replaced whole through a temporary sibling.
 fn write(state_root: &Path, bindings: Vec<DeviceBinding>) -> Result<(), Outcome> {
+    let bytes = checked_bytes(&device_bindings_path(state_root), bindings)?;
+    replace(state_root, &bytes)
+}
+
+/// The private file of `state_root` replaced whole by `bytes`, through a temporary sibling.
+fn replace(state_root: &Path, bytes: &[u8]) -> Result<(), Outcome> {
     let path = device_bindings_path(state_root);
     let write_failed = |error: &std::io::Error, op: IoOp, at: &Path| {
         Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
             .path(&path)
             .caused_by(Outcome::from_io_error(error, op).path(at))
     };
-    let bytes = checked_bytes(&path, bindings)?;
     let directory = path.parent().unwrap_or(state_root);
     fs::create_dir_all(directory)
         .map_err(|error| write_failed(&error, IoOp::CreateDir, directory))?;
     let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, &bytes).map_err(|error| write_failed(&error, IoOp::Write, &temporary))?;
+    fs::write(&temporary, bytes).map_err(|error| write_failed(&error, IoOp::Write, &temporary))?;
     fs::rename(&temporary, &path).map_err(|error| write_failed(&error, IoOp::Rename, &path))
 }
 
@@ -2061,12 +2097,15 @@ pub fn private_folder(state_root: &Path) -> PathBuf {
 /// `state_root`, none when it is not there; `device_bindings_write_failed` naming it when it is
 /// there and cannot be read.
 fn live_sha256(state_root: &Path) -> Result<Option<String>, Outcome> {
+    Ok(private_bytes(state_root)?
+        .map(|bytes| format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes))))
+}
+
+/// The private binding file of `state_root` as it is, by the rule of [`live_sha256`].
+fn private_bytes(state_root: &Path) -> Result<Option<Vec<u8>>, Outcome> {
     let live = device_bindings_path(state_root);
     match fs::read(&live) {
-        Ok(bytes) => Ok(Some(format!(
-            "{:x}",
-            <sha2::Sha256 as sha2::Digest>::digest(&bytes)
-        ))),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
             .path(&live)
@@ -2639,7 +2678,104 @@ pub fn dispatch_in(
     run: &dyn Fn(&Path, u16) -> AdbRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<cli_line::Exit> {
-    dispatch_answer(arguments, run, &run_acib, environment, None)
+    dispatch_answer(arguments, run, &run_acib, environment, None, None)
+}
+
+/// Workflow #513 hot slice 6: what asks the Runtime that runs on the state root to take the private
+/// binding file just written (`binding_apply::ask`), given the install root the command line names, if
+/// any.
+pub type AskRuntime<'a> = &'a dyn Fn(Option<&Path>) -> Asked;
+
+/// Workflow #513 hot slice 6 (since 0.12.200; `contracts/device-binding.md`, "Choosing a device"):
+/// [`dispatch`], a `bind` or an `unbind` against the state root then taken in use by the Runtime that
+/// runs there, as `ask` asks it ([`LiveChange::settled`]). Every other command line answers as
+/// [`dispatch`].
+pub fn dispatch_live(arguments: &[OsString], ask: AskRuntime<'_>) -> Option<cli_line::Exit> {
+    dispatch_live_in(
+        arguments,
+        &run_adb,
+        &|name: &str| std::env::var_os(name),
+        ask,
+    )
+}
+
+/// Workflow #513 hot slice 6: [`dispatch_live`] with `run` and in `environment`, as [`dispatch_in`]
+/// takes them, so that a test binds with its own listing and its own Runtime's answer.
+pub fn dispatch_live_in(
+    arguments: &[OsString],
+    run: &dyn Fn(&Path, u16) -> AdbRun,
+    environment: &dyn Fn(&str) -> Option<OsString>,
+    ask: AskRuntime<'_>,
+) -> Option<cli_line::Exit> {
+    dispatch_answer(arguments, run, &run_acib, environment, None, Some(ask))
+}
+
+/// Workflow #513 hot slice 6: a change of the private binding file of `state_root` the Runtime is asked
+/// to take: the file as it was before (`None`: it was not there), and what asks.
+struct LiveChange<'a> {
+    state_root: &'a Path,
+    before: Option<Vec<u8>>,
+    ask: AskRuntime<'a>,
+}
+
+impl LiveChange<'_> {
+    /// The line of the change `answer` tells of, written, once the Runtime was asked:
+    ///
+    /// - no Runtime runs there: `answer` and `code`, as before;
+    /// - taken in use: `restart_required` false, `applied` true;
+    /// - left to the next start: `restart_required` true, `applied` false, `not_applied` why;
+    /// - refused while somebody has the phone: the file put back and the refusal, exit 1. A file another
+    ///   hand changed meanwhile is left as it is; one that cannot be put back is
+    ///   `device_bindings_write_failed`, the refusal beside it;
+    /// - no answer: the client's failure, exit 1; the file keeps the change.
+    fn settled(
+        &self,
+        root: Option<&Path>,
+        mut answer: Map<String, Value>,
+        code: ActingctlCode,
+    ) -> cli_line::Exit {
+        let written = private_bytes(self.state_root);
+        match (self.ask)(root) {
+            Asked::NoRuntime => {}
+            Asked::InEffect => {
+                answer.insert(RESTART_REQUIRED_MEMBER.to_owned(), json!(false));
+                answer.insert(APPLIED_MEMBER.to_owned(), json!(true));
+            }
+            Asked::AtNextStart(why) => {
+                let detail = cli_line::detail().unwrap_or(Detail::Full);
+                answer.insert(APPLIED_MEMBER.to_owned(), json!(false));
+                answer.insert(
+                    NOT_APPLIED_MEMBER.to_owned(),
+                    cli_line::outcome_value(&why, detail),
+                );
+            }
+            Asked::InUse(refused) => {
+                return match self.put_back(written) {
+                    Ok(true) => cli_line::refused(&refused, Some(IN_USE_TEXT)),
+                    Ok(false) => cli_line::refused(&refused, Some(IN_USE_CHANGED_TEXT)),
+                    Err(failed) => cli_line::refused(
+                        &failed.joined(CauseRelation::Related, refused),
+                        Some(NOT_PUT_BACK_TEXT),
+                    ),
+                };
+            }
+            Asked::Unknown(outcome) => return cli_line::refused(&outcome, Some(UNKNOWN_TEXT)),
+        }
+        cli_line::success(answer, &Outcome::new(code))
+    }
+
+    /// The private file as it was before the change, one that was not there as a file that binds
+    /// nothing; `false`, and nothing written, when it is no longer the one the change wrote (`written`).
+    fn put_back(&self, written: Result<Option<Vec<u8>>, Outcome>) -> Result<bool, Outcome> {
+        if private_bytes(self.state_root)? != written? {
+            return Ok(false);
+        }
+        match &self.before {
+            Some(before) => replace(self.state_root, before)?,
+            None => write(self.state_root, Vec::new())?,
+        }
+        Ok(true)
+    }
 }
 
 /// Workflow #479 F-2: [`dispatch_in`] with `acib` for its run of `acib devices` ([`run_acib`] in
@@ -2650,7 +2786,7 @@ pub fn dispatch_in_with_acib(
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<cli_line::Exit> {
-    dispatch_answer(arguments, run, acib, environment, None)
+    dispatch_answer(arguments, run, acib, environment, None, None)
 }
 
 /// #398 DB-2 fix round 1: [`dispatch`] of the words the Lab's row `devices` gives where its place
@@ -2671,18 +2807,20 @@ pub fn dispatch_unlocated_with(
     run: &dyn Fn(&Path, u16) -> AdbRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<cli_line::Exit> {
-    dispatch_answer(arguments, run, &run_acib, environment, Some(located))
+    dispatch_answer(arguments, run, &run_acib, environment, Some(located), None)
 }
 
 /// The answer of [`dispatch_in`] and [`dispatch_unlocated_with`]: `unlocated`, the refusal of a
 /// place that located no state root, is the cause of a listing's `bindings_unread`. Workflow #479
-/// F-2: `acib` runs `acib devices`.
+/// F-2: `acib` runs `acib devices`. Workflow #513 hot slice 6: with `ask`, a change of the state root's
+/// file is taken in use by the Runtime that runs there ([`dispatch_live`]).
 fn dispatch_answer(
     arguments: &[OsString],
     run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
     unlocated: Option<&Outcome>,
+    ask: Option<AskRuntime<'_>>,
 ) -> Option<cli_line::Exit> {
     if arguments.first()?.to_str()? != COMMAND {
         return None;
@@ -2693,6 +2831,19 @@ fn dispatch_answer(
     };
     let program = std::env::current_exe().and_then(fs::canonicalize).ok();
     let root = parsed.root.as_deref();
+    let live = match (&parsed.against, ask) {
+        (Against::StateRoot(state_root), Some(ask)) if parsed.action != LIST => {
+            match private_bytes(state_root) {
+                Ok(before) => Some(LiveChange {
+                    state_root,
+                    before,
+                    ask,
+                }),
+                Err(outcome) => return Some(cli_line::failure(&outcome, None)),
+            }
+        }
+        _ => None,
+    };
     let answer = match (parsed.action, parsed.alias.as_deref()) {
         (BIND, Some(alias)) => {
             // #398 DB-2: by the handle, or by the device key under the caller's salt.
@@ -2751,7 +2902,13 @@ fn dispatch_answer(
     };
     Some(match answer {
         Ok((answer, code)) => {
-            cli_line::success(cli_line::members(answer, COMMAND), &Outcome::new(code))
+            let members = cli_line::members(answer, COMMAND);
+            // An unbind that found no binding wrote nothing the Runtime could take.
+            let changed = members.get(RESTART_REQUIRED_MEMBER) == Some(&Value::Bool(true));
+            match live {
+                Some(live) if changed => live.settled(root, members, code),
+                _ => cli_line::success(members, &Outcome::new(code)),
+            }
         }
         Err(outcome) => cli_line::failure(&outcome, None),
     })
