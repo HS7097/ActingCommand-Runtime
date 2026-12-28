@@ -1971,10 +1971,22 @@ fn release_hold(
     // operation set stays for a person to look when the emulator under the new number is not known to
     // have the name the one before had. Another party's pause, which stays anyway, is none of it.
     let device = super::instance_change::DeviceSaid::of(operation.journal());
-    if device.as_ref().is_some_and(|said| said.kept)
+    if let Some(said) = device.as_ref().filter(|said| said.kept)
         && owned_hold(operation.host(), &paths, &reason, Some(operation.journal()))?
             .is_some_and(|owned| !owned.paused.is_empty())
     {
+        // `op resume` took the change for made with no Runtime running. With none now either, the step
+        // ends refused as the release of any hold does then, the answer saying what to look at before
+        // the pause ends; one started since keeps the pause, which its start restored.
+        if !said.checked {
+            operation.start(n)?;
+            let runtime = operation.host().runtime();
+            if let Err(failed) = hold::release_status(runtime, &loaded.state_root, command) {
+                let mut members = release_kept(&paths, &reason, false, &failed);
+                members.insert(super::instance_change::DEVICE.to_owned(), said.answer(true));
+                return Ok(StepEnd::Ends(failed.refusal, members));
+            }
+        }
         return Ok(StepEnd::Done(Some(
             ReleaseEvidence {
                 reason: &reason,
@@ -2043,7 +2055,15 @@ fn release_hold(
         // INSTALL-BUSY (HR1): every pause was asked; what was handed back and what was not is the
         // kept hold's `release`.
         Err(failed) => {
-            let members = release_kept(&paths, &reason, false, &failed);
+            let mut members = release_kept(&paths, &reason, false, &failed);
+            // Since 0.12.200: the instance's pause is another party's, and before it ends somebody has to
+            // look at the changed emulator all the same.
+            if let Some(said) = device.as_ref().filter(|said| said.kept) {
+                members.insert(
+                    super::instance_change::DEVICE.to_owned(),
+                    said.answer(false),
+                );
+            }
             return Ok(StepEnd::Ends(failed.refusal, members));
         }
     };

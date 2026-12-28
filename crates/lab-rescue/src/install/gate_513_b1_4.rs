@@ -47,7 +47,9 @@
 //   Runtime that does not say, keep it for a person, the answer naming both emulators and the ways on;
 // - `renumber_l2_a_refused_number_puts_the_file_back_and_hands_the_pause_back`: no restart;
 // - `renumber_l3_op_resume_keeps_the_pause_unless_the_runtime_said_one_name`;
-// - `renumber_l4_another_partys_pause_is_never_said_to_be_the_operations`.
+// - `renumber_l4_another_partys_pause_is_never_said_to_be_the_operations`;
+// - `renumber_l5_with_no_runtime_op_resume_says_to_look_and_the_pause_stays`: none running still, or one
+//   started since by another hand.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep.
 
 use super::files;
@@ -1595,4 +1597,92 @@ fn renumber_l4_another_partys_pause_is_never_said_to_be_the_operations() {
     assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(PERSON));
     assert!(!restarted(&host), "{:?}", request_words(&host));
     assert!(!unfinished(&root));
+}
+
+/// The number of the step `apply_change` of a change that holds its instance: after the pause, the stage
+/// and the swap.
+const APPLY_STEP: usize = 4;
+
+// The apply's answer never came and the Runtime is gone when `op resume` takes the change for made: its
+// next start reads the file, and nobody has said which emulator that puts the instance on. With none
+// running still, the release step refuses as it does for any hold; with one started by another hand
+// between the two steps, the operation is done. Either way the pause stays, the answer says to look
+// first and how to go on, and the release-hold it names ends the pause. Goes red when the answer says
+// nothing of the emulator, and when the pause is handed back before anybody looked.
+#[test]
+fn renumber_l5_with_no_runtime_op_resume_says_to_look_and_the_pause_stays() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, started_since) in [("gone", false), ("started-since", true)] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, ANSWERS_THE_DEVICE);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Changed(TARGET, NUMBER),
+            FakeChange::Lost { applied: false },
+        ]);
+        let (line, exit) = replace(&host, &root, &file);
+        assert_ne!(exit, 0, "{case}: {line}");
+        let reason = hold_reason(&host);
+        let id = new_journals(&root, &before)[0].0.clone();
+        host.runtime.running.set(false);
+        if started_since {
+            host.crash_after.set(Some(APPLY_STEP));
+            let (stopped, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+            assert_ne!(exit, 0, "{case}: {stopped}");
+            assert!(unfinished(&root), "{case}");
+            host.runtime.restart_restored();
+        }
+
+        let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+        assert_eq!(exit, u8::from(!started_since), "{case}: {resumed}");
+        if !started_since {
+            assert_eq!(
+                top_value(&resumed, "install_refusal"),
+                "runtime_not_running",
+                "{case}: {resumed}"
+            );
+        }
+        let journal = journal_of(&root, &id);
+        assert_eq!(
+            step_of(&journal, "apply_change")["state"],
+            "done",
+            "{case}: {journal}"
+        );
+        let said = &resumed["device"];
+        assert_eq!(said["alias"], TARGET, "{case}: {resumed}");
+        assert_eq!(said["same_name"], Value::Null, "{case}: {resumed}");
+        assert!(said.get("to").is_none(), "{case}: {resumed}");
+        assert!(
+            said["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("no Runtime ran")),
+            "{case}: {resumed}"
+        );
+        assert_eq!(
+            said["change_back"],
+            json!(["config", "restore", journal["inputs"]["backup"]]),
+            "{case}: {resumed}"
+        );
+        assert_eq!(resumed["hold"]["kept"], json!(true), "{case}: {resumed}");
+        assert_eq!(
+            resumed["next"]["release_hold"],
+            json!(["release-hold", reason]),
+            "{case}: {resumed}"
+        );
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert!(!unfinished(&root), "{case}");
+
+        if !started_since {
+            host.runtime.restart_restored();
+        }
+        assert_eq!(
+            host.runtime.pause_of(TARGET).as_deref(),
+            Some(reason.as_str()),
+            "{case}"
+        );
+        let (released, exit) = rescue_line(&host, &root, "release-hold", json!({"reason": reason}));
+        assert_eq!(exit, 0, "{case}: {released}");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
+    }
 }

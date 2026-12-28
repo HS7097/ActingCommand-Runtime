@@ -1540,7 +1540,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     `null` when the Runtime's answer never came: the change is made and the command done, but the pause it
     set stays (`hold.kept` `true`), so that a person looks first whether that emulator is the one meant:
     `note` says so, `next` names the `release-hold` that ends the pause, and `change_back` is the `config
-    restore` of the file before. Another party's pause stays as ever and is not the command's to keep. A
+    restore` of the file before. An `op resume` that finds no Runtime running leaves the pause too:
+    nobody said which emulator it is, the next start takes the file, and while none runs the command ends
+    `runtime_not_running`, as the release of any hold does then, its `device` (`same_name` `null`) saying
+    to look first all the same. Another party's pause stays as ever and is not the command's to keep. A
     number the vendor's tool does not report, or another entry has, is refused at the apply, the file put
     back and the pause handed back. **A fence** other backends do not remedy refuses the change
     (`instance_not_quiet` caused by `instance_resources_fenced`), the way back of a `config restore`

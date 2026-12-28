@@ -119,7 +119,9 @@
 //!   apply of a change that says which emulator the entry is also asks for the emulator before and the
 //!   one now ([`send`]), and the answer says both ([`DeviceSaid`]). When the two do not have one name, or
 //!   the Runtime did not say, the pause the operation set is not handed back by it: a person looks first
-//!   whether it is the emulator meant, then ends it with `release-hold`, or takes the change back.
+//!   whether it is the emulator meant, then ends it with `release-hold`, or takes the change back. So too
+//!   where `op resume` finds no Runtime running: the release step then ends refused as the release of any
+//!   hold does, and its answer says what to look at once a Runtime runs on the file.
 
 use super::config_swap::{self, BY_HAND, Candidate, PAIR, PairSaid};
 use super::deploy::StepEnd;
@@ -283,6 +285,12 @@ const DEVICE_THEIRS_NOTE: &str = "the emulator under the new number is not known
                                   one before had: look whether it is the emulator meant before the \
                                   instance's pause, which this change did not set, ends; change_back \
                                   takes the change back";
+/// [`DEVICE_NOTE`] where `op resume` took the change for made with no Runtime running, so that none said
+/// which emulator the instance is on now.
+const DEVICE_UNREAD_NOTE: &str = "the instance's emulator number was changed in the file, and no Runtime \
+                                  ran to say which emulator that is: once one runs on the file, look \
+                                  whether it is the emulator meant before the instance's pause ends; \
+                                  change_back takes the change back";
 /// Since 0.12.200: what a release step that hands nothing back says for it ([`DeviceSaid::kept`]).
 pub(crate) const DEVICE_TO_CHECK: &str = "device_to_check";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
@@ -1457,11 +1465,14 @@ pub(crate) struct DeviceSaid {
     /// Whether the operation keeps the pause it set, for a person to look: unless the two are known to
     /// have one name.
     pub(crate) kept: bool,
+    /// Whether a running Runtime was checked on the change; `false` when `op resume` found none, whose
+    /// next start takes the file.
+    pub(crate) checked: bool,
 }
 
 impl DeviceSaid {
-    /// Of the `config_replace` `journal`, whose apply a running Runtime took and was checked on; `None`
-    /// for any other operation, and for one no Runtime ran to check.
+    /// Of the `config_replace` `journal`, whose apply step is done with the change in place; `None` for
+    /// any other operation.
     pub(crate) fn of(journal: &Journal) -> Option<Self> {
         let record = emulator_record(journal).filter(|_| took_effect(journal))?;
         let evidence = journal
@@ -1469,8 +1480,7 @@ impl DeviceSaid {
             .iter()
             .find(|step| step.kind == StepKind::ApplyChange)?
             .evidence
-            .as_ref()
-            .filter(|evidence| evidence.get(VERIFIED).is_some())?;
+            .as_ref()?;
         let runs = evidence.get(RESUMED).and_then(Value::as_array);
         let answered = runs
             .into_iter()
@@ -1492,21 +1502,24 @@ impl DeviceSaid {
             value,
             change_back: restore_words(journal),
             kept: same_name != Some(true),
+            checked: evidence.get(VERIFIED).is_some(),
         })
     }
 
     /// The answer's member, whose hold `hold_kept` says the operation kept: where a person is to look,
     /// a note and the way back too.
-    pub(crate) fn answer(self, hold_kept: bool) -> Value {
-        let mut value = self.value;
+    pub(crate) fn answer(&self, hold_kept: bool) -> Value {
+        let mut value = self.value.clone();
         if self.kept {
-            value["note"] = json!(if hold_kept {
+            value["note"] = json!(if !self.checked && value.get("to").is_none() {
+                DEVICE_UNREAD_NOTE
+            } else if hold_kept {
                 DEVICE_NOTE
             } else {
                 DEVICE_THEIRS_NOTE
             });
-            if let Some(words) = self.change_back {
-                value["change_back"] = words;
+            if let Some(words) = &self.change_back {
+                value["change_back"] = words.clone();
             }
         }
         value
