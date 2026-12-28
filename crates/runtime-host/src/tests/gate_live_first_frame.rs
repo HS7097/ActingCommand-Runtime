@@ -10,11 +10,12 @@
 // - lff_h2: the display is turned between the two: both are on the surface in their own size, none
 //   dropped.
 // The first frame after a stream stopped, on a device none was taken of, is gate_live_view_s6's
-// h15. No test reads the wall clock or sleeps; the view's writer reads the manual clock.
+// h15. No test reads the wall clock or sleeps; the view's writer reads the manual clock, and once a
+// test moved it, the test waits, within a bound, until the writer is done with what it began before.
 
 use super::gate_live_view_s2::{
     ALIAS, FRAME, configured_state, connection, latest_frame, lone_host, longest_lease,
-    manual_clock, observe, open_of, reader_of, status_of,
+    manual_clock, observe, open_of, reader_of, status_of, writer_served,
 };
 use super::*;
 use actingcommand_live_view_surface::SurfaceReader;
@@ -71,6 +72,13 @@ impl Watched {
         self.counts()
     }
 
+    /// The clock past the cap's interval, and the view's writer done with any serve it began before
+    /// (`writer_served`): from the view's next serve on its gate stays open for a frame.
+    fn past_the_interval(&self) {
+        self.clock.advance(1_000);
+        writer_served(&self.clock, self.view_id);
+    }
+
     /// The size of the device's frame the surface shows.
     fn shown(&self) -> (u32, u32) {
         let device = latest_frame(&self.reader).meta.device;
@@ -84,7 +92,7 @@ fn lff_h1_a_view_opened_before_the_devices_first_frame_shows_it_and_the_next() {
     assert_eq!(view.observed(), (1, 0));
     assert_eq!(view.shown(), FRAME);
     // Past the cap's interval the view, read, takes a frame again.
-    view.clock.advance(1_000);
+    view.past_the_interval();
     assert_eq!(view.counts(), (1, 0));
     assert_eq!(view.observed(), (2, 0));
     assert_eq!(view.shown(), FRAME);
@@ -102,7 +110,7 @@ fn lff_h2_the_display_turned_after_the_first_frame_drops_none() {
         .physical_task_extent
         .lock()
         .expect("fake physical task extent") = Some(turned);
-    view.clock.advance(1_000);
+    view.past_the_interval();
     assert_eq!(view.counts(), (1, 0));
     assert_eq!(view.observed(), (2, 0));
     assert_eq!(view.shown(), turned);

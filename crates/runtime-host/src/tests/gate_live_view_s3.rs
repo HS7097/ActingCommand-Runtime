@@ -30,13 +30,15 @@
 // No test reads the wall clock or sleeps; the views' writers read the manual clock, and the fake
 // stream's wait blocks on its condition variable at most as long as the writer asks. The view's
 // writer thread may be the one that ends it, so s3_h10 waits, within a bound, for the header to say
-// so (`gate_live_view_s2::ended_header_of`). The fake stream and what is marked `pub(super)` serve
-// the S6 gate too (`gate_live_view_s6`).
+// so (`gate_live_view_s2::ended_header_of`). It may also be in the middle of a serve it began before
+// the stream came or went, the level changed or the clock moved: s3_h3, s3_h4 and s3_h7 wait, within
+// the same bound, for its next one (`gate_live_view_s2::writer_served`). The fake stream and what is
+// marked `pub(super)` serve the S6 gate too (`gate_live_view_s6`).
 
 use super::gate_live_view_s2::{
     ALIAS, FRAME, assert_same_run, configured_state, connection, ended_header_of, header_of,
     latest_frame, lone_host, longest_lease, manual_clock, observe, open_of, reader_of, run_task,
-    status_of, traced_run_on,
+    status_of, traced_run_on, writer_served,
 };
 use super::*;
 use actingcommand_contract::{
@@ -229,6 +231,11 @@ impl Streaming {
         status_of(&self.host, &self.ids, self.console, self.opened.view_id)
     }
 
+    /// The view's writer is done with any serve it began before this ([`writer_served`]).
+    fn served(&self) {
+        writer_served(&self.clock, self.opened.view_id);
+    }
+
     fn on_tap(&self) -> bool {
         self.host
             .frame_tap_subscribed_for_test(ALIAS)
@@ -331,6 +338,7 @@ fn s3_h3_a_withdrawn_stream_hands_the_view_back_to_the_tap_and_a_new_one_makes_i
     view.host
         .close_session_for_test(ALIAS)
         .expect("the session closes");
+    view.served();
     let fallen = view.status();
     assert_eq!(
         (fallen.state, fallen.pause, fallen.end),
@@ -344,6 +352,7 @@ fn s3_h3_a_withdrawn_stream_hands_the_view_back_to_the_tap_and_a_new_one_makes_i
 
     // Past the cap's interval a run's frames reach the view through the tap again.
     view.clock.advance(1_000);
+    view.served();
     view.status();
     run_task(&view.host, &view.ids, &view.root, view.console, "tapped");
     let tapped = view.status();
@@ -359,6 +368,10 @@ fn s3_h3_a_withdrawn_stream_hands_the_view_back_to_the_tap_and_a_new_one_makes_i
     FakeStream::handed_by(&view.state, FRAME, 70);
     view.clock.advance(1_000);
     observe(&view.host, &view.ids, view.console, ALIAS);
+    // The session gives the frame to the tap before it hands the stream, so the view's writer may
+    // have shown that frame first: past its interval the stream's picture is the next.
+    view.clock.advance(INTERVAL_AT_60);
+    view.served();
     let live = view.status();
     assert_eq!(
         (live.state, live.pause, live.end),
@@ -381,6 +394,7 @@ fn s3_h4_a_stream_that_ends_hands_the_view_back_to_the_tap_and_the_view_goes_on(
     let reader = reader_of(&view.opened);
     assert_eq!(view.status().frames_delivered, 1);
     view.stream.end();
+    view.served();
     let fallen = view.status();
     assert_eq!(
         (fallen.state, fallen.pause, fallen.end),
@@ -400,6 +414,7 @@ fn s3_h4_a_stream_that_ends_hands_the_view_back_to_the_tap_and_the_view_goes_on(
     );
     // A frame another reader takes is shown again, through the tap.
     view.clock.advance(1_000);
+    view.served();
     view.status();
     observe(&view.host, &view.ids, view.console, ALIAS);
     let shown = view.status();
@@ -503,6 +518,9 @@ fn s3_h7_at_the_level_of_no_frames_the_stream_is_not_read_and_the_view_pauses_ho
     assert_eq!(view.status().frames_delivered, 1);
     view.clock.advance(INTERVAL_AT_60);
     let directive = defer_dispatch(&view.host);
+    // From the writer's next serve on no picture is read; one it began at the level before could
+    // still read the next one.
+    view.served();
     view.stream.publish(FRAME, 50);
     let busy = view.status();
     assert_eq!(

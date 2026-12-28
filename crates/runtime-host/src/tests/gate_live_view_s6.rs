@@ -57,13 +57,16 @@
 // - s6_h25: a list entry no application has, and one on a handset: one warning each, at the start and
 //   when an instruction sets the list, not for another key; the other entries work.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
-// signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's.
+// signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
+// writer thread asks for the stream too, and shows what it read of it a moment later: once the
+// stream, the emulator or the clock changed, a test waits for the writer's next serve
+// (`Managed::served`) before it checks what the view shows.
 
 use super::gate_369_s6c::{instance_scope, pause};
 use super::gate_live_view_s2::{
     ALIAS, FRAME, assert_same_run, configured_state, connection, header_of, latest_frame,
     longest_lease, manual_clock, observe, open_of, reader_of, recovery_off, run_task, send,
-    status_of, succeeded, traced_run_in,
+    status_of, succeeded, traced_run_in, writer_served,
 };
 use super::gate_live_view_s3::{FakeStream, INTERVAL_AT_60, all_of, defer_dispatch};
 use super::gate_live_view_s5::opened_then_ended;
@@ -670,9 +673,15 @@ impl Managed {
         );
     }
 
+    /// The writer of `view` is done with any serve it began before this ([`writer_served`]).
+    fn served(&self, view: &LiveViewOpened) {
+        writer_served(&self.clock, view.view_id);
+    }
+
     /// `view` once its device's managed stream is open: `live`.
     fn live(&self, view: &LiveViewOpened) -> LiveViewStatusEntry {
         self.becomes(DisplayStreamForTest::Open);
+        self.served(view);
         let status = self.status(view);
         assert_eq!(
             (status.state, status.pause, status.end),
@@ -1000,6 +1009,7 @@ fn s6_h4_an_open_that_fails_is_tried_again_at_its_time_and_not_before() {
     let view = managed.open();
     let reader = reader_of(&view);
     managed.becomes(DisplayStreamForTest::Failed);
+    managed.served(&view);
     let next_try = POLICY_NOW_UNIX_MS + RETRY_MS;
     assert_waits(&managed.status(&view), next_try);
     assert!(managed.on_tap(), "a session's frames still reach the view");
@@ -1052,6 +1062,7 @@ fn s6_h5_a_stream_that_stops_by_itself_is_opened_again_and_the_view_goes_on() {
     let reader = reader_of(&view);
     managed.live(&view);
     managed.displays.stream().end();
+    managed.served(&view);
     let next_try = POLICY_NOW_UNIX_MS + RETRY_MS;
     assert_waits(&managed.status(&view), next_try);
     assert!(managed.on_tap(), "back on the tap");
@@ -1108,6 +1119,7 @@ fn s6_h6_a_sessions_stream_comes_first_and_the_managed_one_is_closed_after_its_l
     FakeStream::handed_by(&managed.state, FRAME, 70);
     managed.clock.advance(INTERVAL_AT_60);
     observe(&managed.host, &managed.ids, managed.console, ALIAS);
+    managed.served(&view);
     let live = managed.status(&view);
     assert_eq!((live.state, live.pause), (LiveViewState::Live, None));
     let frame = latest_frame(&reader);
@@ -1155,6 +1167,7 @@ fn s6_h7_a_close_that_leaves_a_resource_is_a_warning_and_is_retried_before_the_n
 
     let again = managed.open();
     managed.becomes(DisplayStreamForTest::Failed);
+    managed.served(&again);
     let next_try = POLICY_NOW_UNIX_MS + LINGER_MS + RETRY_MS;
     assert_waits(&managed.status(&again), next_try);
     assert!(matches!(
@@ -1198,11 +1211,12 @@ fn s6_h8_the_same_run_records_the_same_with_a_managed_stream_open_or_without() {
             configured_state(),
             with_view,
             &|root, clock, state| host_of(root, clock, state, &displays, &log, named()),
-            &|host, ids, console, view_id| {
+            &|host, clock, ids, console, view_id| {
                 assert!(
                     host.display_stream_becomes_for_test(ALIAS, DisplayStreamForTest::Open)
                         .expect("the device's managed stream")
                 );
+                writer_served(clock, view_id);
                 let live = status_of(host, ids, console, view_id);
                 assert_eq!(live.state, LiveViewState::Live, "{live:?}");
                 assert!(
@@ -1419,6 +1433,7 @@ fn s6_h12_an_open_the_provider_gives_none_for_is_no_failure_and_is_asked_again()
             .expect("the application's emulator");
     };
     read_as(OFF);
+    managed.served(&view);
     assert_eq!(told(), off);
     managed.becomes(DisplayStreamForTest::Closed);
     read_as(ON);
@@ -1453,6 +1468,7 @@ fn s6_h13_a_keeper_that_does_not_start_is_a_failure_of_its_own_code() {
         .expect("the next thread does not start");
     let view = managed.open();
     managed.becomes(DisplayStreamForTest::Failed);
+    managed.served(&view);
     assert_waits(&managed.status(&view), POLICY_NOW_UNIX_MS + RETRY_MS);
     assert!(managed.displays.steps().is_empty(), "nothing was opened");
     managed.clock.advance(RETRY_MS);
@@ -1487,6 +1503,7 @@ fn s6_h14_a_stream_that_stopped_shows_its_next_try_while_it_closes() {
     managed
         .displays
         .wait_steps(|steps| steps.contains(&Step::Closing));
+    managed.served(&view);
     let next_try = POLICY_NOW_UNIX_MS + RETRY_MS;
     assert_waits(&managed.status(&view), next_try);
     assert!(managed.on_tap(), "back on the tap meanwhile");
@@ -1550,10 +1567,12 @@ fn s6_h15_an_original_view_of_a_cropped_display_is_not_outgrown_when_the_stream_
         assert_eq!((picture.width(), picture.height()), cropped);
 
         managed.displays.stream().end();
+        managed.served(&original);
         assert_waits(&managed.status(&original), POLICY_NOW_UNIX_MS + RETRY_MS);
         // The device's own frame, whole: the first one taken since, and of a device that took none
         // before the very first.
         managed.clock.advance(1_000);
+        managed.served(&original);
         managed.status(&original);
         take_frame();
         assert_eq!(managed.status(&original).end, None);
@@ -1573,6 +1592,7 @@ fn s6_h16_an_open_that_panics_is_a_failure_and_the_next_one_is_tried() {
     managed.displays.script().panicking = 1;
     let view = managed.open();
     managed.becomes(DisplayStreamForTest::Failed);
+    managed.served(&view);
     assert_waits(&managed.status(&view), POLICY_NOW_UNIX_MS + RETRY_MS);
     managed.clock.advance(RETRY_MS);
     managed.status(&view);
@@ -1874,6 +1894,7 @@ fn s6_h23_a_failure_is_said_once_until_its_cause_changes_or_a_stream_opened() {
     };
     for tries in 1..3_u64 {
         next_try(tries as usize + 1);
+        managed.served(&view);
         assert_waits(
             &managed.status(&view),
             POLICY_NOW_UNIX_MS + (tries + 1) * SHORT_RETRY_MS,
@@ -1883,6 +1904,7 @@ fn s6_h23_a_failure_is_said_once_until_its_cause_changes_or_a_stream_opened() {
 
     // Read as off, nothing is tried, however often one would be due.
     managed.read_as(ALIAS, OFF);
+    managed.served(&view);
     fail(1, DeviceStage::CaptureScrcpyServerPush);
     for _ in 0..3 {
         managed.clock.advance(SHORT_RETRY_MS);

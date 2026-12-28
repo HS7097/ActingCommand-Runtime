@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+/// What the name of a live view's writer thread begins with; the view's id follows
+/// (`host/live_view.rs`).
+const VIEW_WRITER_THREAD: &str = "actingd-live-view-";
+
 struct ManualRuntimeClock {
     unix_ms: AtomicU64,
     monotonic_ms: AtomicU64,
     samples: AtomicU64,
+    /// How often each live view's writer thread sampled this clock, by the thread's name: it does so
+    /// once as it begins to serve its view, so a gate can wait for its next serve
+    /// (`gate_live_view_s2::writer_served`).
+    view_writers: std::sync::Mutex<BTreeMap<String, u64>>,
 }
 
 impl ManualRuntimeClock {
@@ -12,7 +20,37 @@ impl ManualRuntimeClock {
             unix_ms: AtomicU64::new(unix_ms),
             monotonic_ms: AtomicU64::new(monotonic_ms),
             samples: AtomicU64::new(0),
+            view_writers: std::sync::Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// Counts the sample the current thread takes when it is a live view's writer.
+    fn count_view_writer(&self) {
+        let current = thread::current();
+        let Some(writer) = current
+            .name()
+            .filter(|name| name.starts_with(VIEW_WRITER_THREAD))
+        else {
+            return;
+        };
+        *self
+            .view_writers
+            .lock()
+            .expect("the view writers' samples")
+            .entry(writer.to_owned())
+            .or_default() += 1;
+    }
+
+    /// How often the writer thread of the live view `view_id` sampled this clock (Windows only, as
+    /// the gates that ask).
+    #[cfg(windows)]
+    fn view_writer_samples(&self, view_id: u64) -> u64 {
+        self.view_writers
+            .lock()
+            .expect("the view writers' samples")
+            .get(&format!("{VIEW_WRITER_THREAD}{view_id}"))
+            .copied()
+            .unwrap_or(0)
     }
 
     fn advance(&self, duration_ms: u64) {
@@ -40,6 +78,9 @@ impl ManualRuntimeClock {
 impl RuntimeClock for ManualRuntimeClock {
     fn sample(&self) -> RuntimeHostResult<RuntimeClockSample> {
         self.samples.fetch_add(1, Ordering::AcqRel);
+        // Counted before the times are read: a sample counted after the clock moved holds the new
+        // time.
+        self.count_view_writer();
         Ok(RuntimeClockSample {
             unix_ms: self.unix_ms.load(Ordering::SeqCst),
             monotonic_ms: self.monotonic_ms.load(Ordering::SeqCst),

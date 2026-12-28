@@ -28,7 +28,9 @@
 // - s2_g10: another application's session on the same device takes a frame: it reaches the view.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock. A view whose
 // lease ran out may be ended by its writer's thread, so s2_g4 waits, within a bound, for the header
-// to say so (`ended_header_of`).
+// to say so (`ended_header_of`). The writer's thread may also be in the middle of a serve it began
+// before the test moved the clock, fenced the application or raised the host's level: s2_g1, s2_g6
+// and s2_g7 wait, within the same bound, for its next one before they check (`writer_served`).
 // The helpers marked `pub(super)` serve the S3, S5 and S6 gates too (`gate_live_view_s3`,
 // `gate_live_view_s5`, `gate_live_view_s6`), so the gates open, read and compare views and ledgers
 // the same way;
@@ -279,6 +281,22 @@ pub(super) fn ended_header_of(reader: &SurfaceReader) -> HeaderSnapshot {
     header_of(reader)
 }
 
+/// Waits until the writer thread of the open view `view_id` began a serve after this call, so that
+/// none it began before is still under way. A serve reads the clock first, then what the device is
+/// doing and its stream, and changes the view last. So one that began before a test moved the
+/// clock, or changed what the view shows, may end after the test's own request served the view and
+/// undo it until the writer's next serve: the gate shut again on the old time, and the next frame
+/// left out; the state, the stream and the tap of before. A test waits here between such a change
+/// and what it checks of it.
+pub(super) fn writer_served(clock: &ManualRuntimeClock, view_id: u64) {
+    let before = clock.view_writer_samples(view_id);
+    wait_until_or(
+        "the view's writer to begin another serve",
+        || clock.view_writer_samples(view_id) > before,
+        || format!("the writer of the view {view_id} began {before} serves and no other"),
+    );
+}
+
 /// The neutral task run directly on `ALIAS` by `connection`, its package under `root`.
 pub(super) fn run_task(
     host: &RuntimeHost,
@@ -370,6 +388,7 @@ fn s2_g1_a_view_holds_the_runs_frames_numbered_up_with_their_size_and_session() 
 
     // Past the cap's interval the gate is open again; the next run's frames follow.
     clock.advance(1_000);
+    writer_served(&clock, opened.view_id);
     let renewed = send(
         &host,
         &ids,
@@ -622,14 +641,15 @@ pub(super) fn normalised_ledger(host: &RuntimeHost, root: &TempDir) -> Vec<Value
 pub(super) type StartsHost<'a> =
     &'a dyn Fn(&TempDir, &Arc<ManualRuntimeClock>, Arc<FakeState>) -> RuntimeHost;
 /// What a traced run does once its view, whose id it is given, is open and before the task runs.
-pub(super) type OnceOpen<'a> = &'a dyn Fn(&RuntimeHost, &IdentifierIssuer, ConnectionId, u64);
+pub(super) type OnceOpen<'a> =
+    &'a dyn Fn(&RuntimeHost, &ManualRuntimeClock, &IdentifierIssuer, ConnectionId, u64);
 
 /// The neutral task run once on a fresh host of the fake device `state` after an observation,
 /// with a view open around it (opened before the run; renewed, read and closed after it) or
 /// without. With the view, its open is named by the view's two records and by no other, and no
 /// record names another of its requests; without one, no record is a view's.
 pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace {
-    traced_run_in(state, with_view, &lone_host, &|_, _, _, _| {})
+    traced_run_in(state, with_view, &lone_host, &|_, _, _, _, _| {})
 }
 
 /// [`traced_run_on`] on the host `starts` gives, `once_open` done between the open and the run.
@@ -664,7 +684,7 @@ pub(super) fn traced_run_in(
         (opened.view_id, opened.source)
     });
     if let Some((view_id, _)) = opened {
-        once_open(&host, &ids, console, view_id);
+        once_open(&host, &clock, &ids, console, view_id);
     }
     let (_, receipt) = run_task(&host, &ids, &root, console, "traced");
     if let Some((view_id, _)) = opened {
@@ -934,6 +954,7 @@ fn s2_g6_a_fenced_application_pauses_its_devices_view_instance_fenced() {
         actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed.code(),
     )
     .expect("the application is fenced");
+    writer_served(&clock, opened.view_id);
     let fenced = status_of(&host, &ids, console, opened.view_id);
     assert_eq!(
         (fenced.state, fenced.pause),
@@ -983,6 +1004,7 @@ fn s2_g7_at_the_level_that_defers_dispatch_a_view_pauses_host_busy() {
         .performance_control_directive(ALIAS)
         .expect("the directive");
     assert!(directive.suspend_requested, "{directive:?}");
+    writer_served(&clock, opened.view_id);
     let busy = status_of(&host, &ids, console, opened.view_id);
     assert_eq!(
         (busy.state, busy.pause),
