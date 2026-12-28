@@ -25,10 +25,11 @@ use std::path::Path;
 /// The `runtime-client` revision from which a Runtime serves `ApplyInstanceChange`. One before 0.12.200
 /// refuses a handset bound anew (`unsupported_change`): its next start takes it.
 pub const APPLY_REVISION: u64 = 21;
-/// The value of the Runtime's refusal of a change that says why, and its word while somebody has the
-/// phone.
+/// The value of the Runtime's refusal of a change that says why, its word while the phone is not free, and
+/// its word for files a start would refuse.
 const CHANGE_PROBLEM: &str = "instance_change_problem";
 const NOT_QUIET_PROBLEM: &str = "instance_not_quiet";
+const INVALID_PROBLEM: &str = "candidate_invalid";
 
 /// What came of asking.
 #[derive(Debug, Clone)]
@@ -37,11 +38,16 @@ pub enum Asked {
     NoRuntime,
     /// The Runtime took the binding in use.
     InEffect,
-    /// The Runtime changed nothing, and its next start takes the file: it refused what only a start
-    /// takes, or it was not asked. Why.
+    /// The Runtime changed nothing, and its next start takes the file. Why: its refusal of what only a
+    /// start takes, or why it was not asked; or, where the phone the handset has was not let go of cleanly
+    /// (it broke, it was unplugged), the fence its refusal names (`instance_resources_fenced`), which
+    /// nobody can hand back and no start keeps.
     AtNextStart(Outcome),
     /// The Runtime changed nothing: somebody has the phone. Its refusal.
     InUse(Outcome),
+    /// The Runtime changed nothing, and a start would refuse the file too. Its refusal, the start's
+    /// refusal the cause.
+    NoStartTakes(Outcome),
     /// The change was asked for and no answer settles it. The client's failure.
     Unknown(Outcome),
 }
@@ -115,12 +121,31 @@ fn settled(applied: RuntimeClientResult<InstanceChange>) -> Asked {
         .received_receipt()
         .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
     if !denied {
-        Asked::Unknown(outcome)
-    } else if problem(&outcome) == Some(NOT_QUIET_PROBLEM) {
-        Asked::InUse(outcome)
-    } else {
-        Asked::AtNextStart(outcome)
+        return Asked::Unknown(outcome);
     }
+    match problem(&outcome) {
+        Some(INVALID_PROBLEM) => Asked::NoStartTakes(outcome),
+        Some(NOT_QUIET_PROBLEM) => match fence_behind(&outcome).cloned() {
+            Some(fence) => Asked::AtNextStart(fence),
+            None => Asked::InUse(outcome),
+        },
+        _ => Asked::AtNextStart(outcome),
+    }
+}
+
+/// The fence among the causes of the refusal `outcome`: resources of the handset, or of an application
+/// beside it, that the Runtime could not confirm released, or a failure it was isolated for. A run, a
+/// lease, a takeover and a hold name none. A code of the Runtime host, which lab-ops does not depend on:
+/// this one function spells it.
+fn fence_behind(outcome: &Outcome) -> Option<&Outcome> {
+    outcome.causes().iter().find_map(|link| {
+        let cause = link.outcome();
+        if cause.code().as_str() == "instance_resources_fenced" {
+            Some(cause)
+        } else {
+            fence_behind(cause)
+        }
+    })
 }
 
 /// The `instance_change_problem` of the Runtime's refusal in `outcome`: its own, or that of a cause

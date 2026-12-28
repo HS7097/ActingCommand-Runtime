@@ -328,7 +328,8 @@ pub(crate) struct FailurePairs {
 
 impl FailurePairs {
     /// Workflow #513 B1-3a: every pair of `instance_id`, an instance removed while the Runtime
-    /// runs, and its successes, as a start (with none) holds nothing of it.
+    /// runs, and its successes, as a start (with none) holds nothing of it. Hot slice 6
+    /// (`host/instance_rebind.rs`): of a handset bound anew alike.
     pub(crate) fn forget_instance(&mut self, instance_id: InstanceId) {
         self.succeeded.remove(&instance_id);
         self.pairs

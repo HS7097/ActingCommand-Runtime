@@ -27,6 +27,8 @@
 // - hot6_b9: a sample of the phone before, taken and not yet written: nothing of it is written of B.
 // - hot6_b10: what is no such change is refused, nothing changed.
 // - hot6_b11: the registry itself replaces the entry it holds, and no other.
+// - hot6_b12: a task that waits, or is set aside, for its runs that kept failing on the phone before does so
+//   no more on the new one, as after a restart; A's go on.
 
 use super::super::super::gate_369_s6c::pause;
 use super::super::super::gate_398_rd1b::{handset_registration, last_availability};
@@ -914,4 +916,35 @@ fn hot6_b11_the_registry_replaces_the_entry_it_holds_and_no_other() {
         StagedInstance::for_test(B, id, resolved_handset(B, id, To::Nothing.endpoint()));
     assert!(registry.replace_registered(of_another_table).is_err());
     assert_eq!(is_bound(), Some(true));
+}
+
+// (12) A task whose runs kept failing on B's phone, in its main package and at its entry, waits until a time
+// and is set aside, and so is A's. B bound to another phone: nothing holds its task to that time any more, as
+// a restart keeps none of it; A's task waits as before.
+#[test]
+fn hot6_b12_a_task_that_failed_on_the_phone_before_waits_no_more_on_the_new_one() {
+    const TASK: &str = "neutral.task";
+    let running = Running::start(To::One);
+    let host = &running.host;
+    let until = POLICY_NOW_UNIX_MS + 3_600_000;
+    for alias in [A, B] {
+        host.seed_failure_pair_for_test(alias, TASK, (3, POLICY_NOW_UNIX_MS, until, until, true))
+            .expect("its runs that failed");
+        host.seed_entry_pair_for_test(alias, TASK, (2, 0, until, true))
+            .expect("its runs that failed at the entry");
+    }
+    let held = |alias: &str| {
+        [
+            host.failure_pair_for_test(alias, TASK)
+                .expect("the failures of its runs"),
+            host.entry_pair_for_test(alias, TASK)
+                .expect("the failures at its entry"),
+        ]
+    };
+    let waits = [Some((3_u32, 1_u32, until, true)), Some((2, 1, until, true))];
+    assert_eq!([held(A), held(B)], [waits, waits]);
+
+    running.binds(To::Other);
+    assert_eq!([held(A), held(B)], [waits, [None, None]]);
+    running.host.close().expect("close the host");
 }

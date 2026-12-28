@@ -515,7 +515,8 @@ impl EntryBlocks {
     /// Workflow #513 B1-3a: everything of `instance_id`, an instance removed while the Runtime
     /// runs, as a start (with no block) holds nothing of it: its block, its counts, its stretch,
     /// its pairs and a recovery the cool-down held for it. The runs' maps hold nothing of it: the
-    /// removal found no run of it in flight.
+    /// removal found no run of it in flight. Hot slice 6 (`instance_rebind.rs`): of a handset bound anew
+    /// alike, whose tasks failed on the phone before.
     pub(super) fn forget_instance(&mut self, instance_id: InstanceId) {
         self.blocked.remove(&instance_id);
         self.ended.remove(&instance_id);

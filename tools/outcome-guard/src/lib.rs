@@ -760,6 +760,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: a Lab read of the Runtime's facts that went whole because the Runtime's revisions could not be learnt says why beside the Runtime's refusal of that read past the frame, and only there (FACT-PREFIX fix round 1, the independent review's B2), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/binding_apply.rs",
+        item: Some("fence_behind"),
+        checks: &[Check::G5],
+        reason: "standing: devices bind and devices unbind tell a binding the Runtime refused for a fence, which its next start takes, from one refused while somebody has the phone (Workflow #513 hot slice 6; contracts/device-binding.md, \"Choosing a device\"), by a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],

@@ -35,7 +35,8 @@
 //! - **Memory.** The handset leaves the device-link watch's machine and the device-state machine, so
 //!   nothing the phone before still says is read for it. What the Runtime keeps in memory alone of that
 //!   phone's troubles goes, as a restart keeps none: a fence, an entry block, every recovery still to
-//!   come, an unavailability, the failures counted in a window, a switch's cooldown. A startup package
+//!   come, the waits of its tasks whose runs kept failing and their being set aside, an unavailability,
+//!   the failures counted in a window, a switch's cooldown. A startup package
 //!   that waits stays, as a start queues it again. Then, under the policy's lock, so that no evaluation
 //!   sees one half: the backend table's entry replaced whole, its registration, and its availability
 //!   withheld (`device_link:unbound` for one bound to no phone). Its self-check's facts and the phone's
@@ -481,6 +482,10 @@ impl HostShared {
         // Before its ladders, whose end would hand a fence to a person.
         lock(&self.resource_fences, at)?.remove(&instance_id);
         self.drop_ladders_of_replaced_application(instance_id)?;
+        // After its block ended there with its records: what is left of its tasks whose runs failed on that
+        // phone, their waits and their being set aside among it. No run of it is still to settle.
+        lock(&self.entry_blocks, at)?.forget_instance(instance_id);
+        lock(&self.failure_pairs, at)?.forget_instance(instance_id);
         lock(&self.start_preparations_held, at)?.remove(&instance_id);
         lock(&self.unavailable_instances, at)?.remove(&instance_id);
         lock(&self.recovery_ladders, at)?.remove(&instance_id);

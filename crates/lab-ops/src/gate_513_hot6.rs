@@ -2,20 +2,29 @@
 
 // Workflow #513 hot slice 6 (since 0.12.200; contracts/device-binding.md, "Choosing a device"): `devices
 // bind` and `devices unbind` against the state root ask the Runtime that runs there to take the binding
-// they wrote. adb's listing is scripted (one phone on USB, a made-up serial), the Runtime is the runtime
+// they wrote. adb's listing is scripted (two phones on USB, made-up serials), the Runtime is the runtime
 // client's scripted one (loopback, a temporary state root) or a scripted answer. No device, no adb, no
 // clock read here.
 // - hot6_l1: the answer by what came of asking: no Runtime there, the line of before exactly; taken in
 //   use, `restart_required` false and `applied` true; left to the next start, `applied` false and
-//   `not_applied` why. The file holds the change when the Runtime is asked, once a change; an unbind that
-//   finds no binding, and a bind against a candidate, ask nothing.
-// - hot6_l2: refused while somebody has the phone, the file is as it was before, byte for byte, one that was
-//   not there binding nothing, and the refusal is the answer, exit 1; a file another hand changed meanwhile
-//   is left as it is. No answer: the client's failure, exit 1, and the file keeps the change.
+//   `not_applied` why; either way the file is the `new` one (`binding_file`). The file holds the change when
+//   the Runtime is asked, once a change; an unbind that finds no binding, and a bind against a candidate, ask
+//   nothing.
+// - hot6_l2: refused while somebody has the phone, or because a start would refuse the file too, the file is
+//   as it was before, byte for byte (`restored`), one that was not there binding nothing, and the refusal is
+//   the answer, exit 1; a file another hand changed meanwhile is left as it is (`changed_elsewhere`). No
+//   answer: the client's failure, exit 1, and the file keeps the change (`new`).
 // - hot6_l3: what is asked of a Runtime: its selection of the configuration read first, then the apply of
-//   that file, no dry run; its answer, its two kinds of refusal and a failed one told apart. A file that is
+//   that file, no dry run; its answer, its kinds of refusal and a failed one told apart: somebody has the
+//   phone, a fence among that refusal's causes, a file a start would refuse, any other. A file that is
 //   not the one in use, an older Runtime, one whose install root is not known: no apply is sent. No Runtime
 //   there: nothing.
+// - hot6_l4: a bind of one application of a phone's device group binds the others of the group to that phone
+//   with it, in one write, and names them (`changed_aliases`); one bound there already keeps its row; an
+//   application of no group is bound alone.
+// - hot6_l5: l2 and l3 together, the Runtime's refusal on the wire to the file on disk: somebody has the
+//   phone, or a start would refuse the file: the old file and exit 1; a fence of the phone before: the new
+//   file, left to the next start, the fence why.
 
 use crate::binding_apply::{self, APPLY_REVISION, Asked};
 use crate::cli_line::Exit;
@@ -26,10 +35,10 @@ use crate::initiator::Initiator;
 use crate::runtime_facts::FACT_PREFIX_REVISION;
 use actingcommand_contract::outcome::{Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    ConfigSelection, DEVICE_BINDING_MEMBER, IdentifierIssuer, InstanceChange, InstanceChangeKind,
-    OriginModule, RUNTIME_FACT_SCHEMA_VERSION, RuntimeErrorCode, RuntimeErrorProjection,
-    RuntimeFactSnapshot, RuntimeOperation, RuntimeOperationKind as Kind, RuntimeReceiptState,
-    RuntimeRequest, RuntimeResult, parse_device_bindings,
+    ConfigSelection, DEVICE_BINDING_MEMBER, DeviceBinding, IdentifierIssuer, InstanceChange,
+    InstanceChangeKind, OriginModule, RUNTIME_FACT_SCHEMA_VERSION, RuntimeErrorCode,
+    RuntimeErrorProjection, RuntimeFactSnapshot, RuntimeOperation, RuntimeOperationKind as Kind,
+    RuntimeReceiptState, RuntimeRequest, RuntimeResult, parse_device_bindings,
 };
 use actingcommand_runtime_client::ClientCode;
 use actingcommand_runtime_client::test_support::{
@@ -42,15 +51,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-/// The handset of the selected configuration.
+/// The handset of the selected configuration, and in l4 another one of its device group and one of none.
 const PHONE: &str = "neutral.hot6-a";
-/// adb's listing: one device on USB, transport id 7.
+const BESIDE: &str = "neutral.hot6-b";
+const ALONE: &str = "neutral.hot6-c";
+/// The two devices adb lists, on USB with the transport ids 7 and 8.
+const SERIAL: &str = "TESTSERIAL5136";
+const SERIAL_OTHER: &str = "TESTSERIAL5137";
 const LISTING: &str = "List of devices attached\n\
-    TESTSERIAL5136         device usb:1-1 product:neutral model:Neutral_Phone device:neutral transport_id:7\n\n";
+    TESTSERIAL5136         device usb:1-1 product:neutral model:Neutral_Phone device:neutral transport_id:7\n\
+    TESTSERIAL5137         device usb:1-2 product:neutral model:Neutral_Phone device:neutral transport_id:8\n\n";
 const BIND: [&str; 4] = ["devices", "bind", PHONE, "usb:7"];
 const UNBIND: [&str; 3] = ["devices", "unbind", PHONE];
 /// The handshake of every connection.
 const HANDSHAKE: [Kind; 2] = [Kind::Health, Kind::BindChannel];
+/// The Runtime's code for the fence of an instance.
+const FENCED: &str = "instance_resources_fenced";
 
 /// An install root with its selected configuration and its Runtime's manifest, and a state root.
 struct Installed {
@@ -60,8 +76,18 @@ struct Installed {
     state: PathBuf,
 }
 
+/// The Android handset `alias` as a bind reads its entry.
+fn handset(alias: &str) -> Value {
+    json!({"alias": alias, "device": {"kind": "handset"}})
+}
+
 /// An install root whose Runtime declares `runtime-client` up to `revision`.
 fn installed(revision: u64) -> Installed {
+    installed_with(revision, vec![handset(PHONE)])
+}
+
+/// [`installed`], its selected configuration of the entries `instances`.
+fn installed_with(revision: u64, instances: Vec<Value>) -> Installed {
     let temp = TempDir::new().expect("tempdir");
     let (root, state) = (temp.path().join("root"), temp.path().join("state"));
     fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
@@ -79,7 +105,7 @@ fn installed(revision: u64) -> Installed {
         "schema_version": "actingcommand.actingd.config.v1",
         "state_root": state,
         "secret_fingerprint_salt": "neutral-secret-0513-hot6",
-        "instances": [{"alias": PHONE, "device": {"kind": "handset"}}],
+        "instances": instances,
     });
     fs::write(root.join("actingd.config.json"), configuration.to_string())
         .expect("the selected configuration");
@@ -120,13 +146,24 @@ impl Installed {
             .map(|path| fs::read(path).expect("read the private file"))
     }
 
+    /// The row of `alias` in the private binding file, if it has one.
+    fn row(&self, alias: &str) -> Option<DeviceBinding> {
+        parse_device_bindings(&self.private_bytes()?)
+            .expect("the file's own rules")
+            .get(alias)
+            .cloned()
+    }
+
     /// Whether the private binding file binds the handset.
     fn binds(&self) -> bool {
-        self.private_bytes().is_some_and(|bytes| {
-            parse_device_bindings(&bytes)
-                .expect("the file's own rules")
-                .get(PHONE)
-                .is_some()
+        self.row(PHONE).is_some()
+    }
+
+    /// The serials the private binding file binds the three handsets of l4 to.
+    fn serials(&self) -> [Option<String>; 3] {
+        [PHONE, BESIDE, ALONE].map(|alias| {
+            self.row(alias)
+                .and_then(|row| row.serial().map(str::to_owned))
         })
     }
 
@@ -181,27 +218,55 @@ fn answered(exit: &Exit) -> Value {
     line
 }
 
-/// The code of the refusal or failure `exit` answers, alone, with exit code 1.
+/// The success line of `exit` for a change left to the next start: its members but `outcome` and
+/// `not_applied`, and the code of the latter.
 #[track_caller]
-fn failed_with(exit: &Exit) -> String {
+fn left(exit: &Exit) -> (Value, String) {
+    let mut line = answered(exit);
+    let why = line
+        .as_object_mut()
+        .and_then(|members| members.remove("not_applied"))
+        .expect("why it was not applied");
+    let code = why["code"].as_str().expect("the reason's code").to_owned();
+    (line, code)
+}
+
+/// The refusal or failure `exit` answers with exit code 1: its code and the file there is now, which are
+/// all it says.
+#[track_caller]
+fn failed_with(exit: &Exit) -> [String; 2] {
     assert_eq!(exit.code, 1, "{exit:?}");
     let line = exit.line.clone().expect("the line encodes");
     let members = line.as_object().expect("an object");
-    assert_eq!(members.len(), 1, "{line}");
+    assert_eq!(members.len(), 2, "{line}");
     assert!(exit.developer.is_some(), "the developer line says what now");
-    line["outcome"]["code"]
-        .as_str()
-        .expect("the outcome's code")
-        .to_owned()
+    [&line["outcome"]["code"], &line["binding_file"]]
+        .map(|text| text.as_str().expect("a word").to_owned())
 }
 
 /// The Runtime's `instance_change_refused` for `problem`.
 fn refusal(problem: &str) -> Outcome {
+    refusal_by(problem, &[])
+}
+
+/// [`refusal`] for `problem`, its causes the errors of the codes `causes`, each the cause of the one
+/// before it.
+fn refusal_by(problem: &str, causes: &[&str]) -> Outcome {
+    let causes = causes.iter().rev().fold(json!([]), |behind, code| {
+        json!([{
+            "code": code,
+            "category": "error",
+            "relation": "caused_by",
+            "values": {},
+            "causes": behind,
+        }])
+    });
     serde_json::from_value::<OutcomeEnvelope>(json!({
         "schema_version": "actingcommand.outcome.v1",
         "code": "instance_change_refused",
         "category": "error",
         "values": {"instance_change_problem": problem, "alias": PHONE},
+        "causes": causes,
     }))
     .expect("a received outcome")
     .into_outcome()
@@ -231,19 +296,15 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
     let exit = at.run(&BIND, &once_bound(Asked::InEffect));
     assert_eq!(
         answered(&exit),
-        bound(json!({"restart_required": false, "applied": true}))
+        bound(json!({"restart_required": false, "applied": true, "binding_file": "new"}))
     );
     let why = Outcome::new(ActingctlCode::ConfigGenerationMismatch);
     let exit = at.run(&BIND, &once_bound(Asked::AtNextStart(why)));
-    let mut line = answered(&exit);
-    let not_applied = line
-        .as_object_mut()
-        .and_then(|members| members.remove("not_applied"))
-        .expect("why it was not applied");
-    assert_eq!(not_applied["code"], "config_generation_mismatch");
+    let (line, why) = left(&exit);
+    assert_eq!(why, "config_generation_mismatch");
     assert_eq!(
         line,
-        bound(json!({"restart_required": true, "applied": false}))
+        bound(json!({"restart_required": true, "applied": false, "binding_file": "new"}))
     );
     assert_eq!(asked.get(), 3, "asked once each");
 
@@ -253,7 +314,13 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
     });
     assert_eq!(
         answered(&exit),
-        json!({"alias": PHONE, "unbound": true, "restart_required": false, "applied": true})
+        json!({
+            "alias": PHONE,
+            "unbound": true,
+            "restart_required": false,
+            "applied": true,
+            "binding_file": "new",
+        })
     );
     let never = || -> Asked { panic!("nothing is asked") };
     let exit = at.run(&UNBIND, &never);
@@ -272,36 +339,43 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
 #[test]
 fn hot6_l2_a_phone_somebody_has_puts_the_file_back_and_no_answer_keeps_it() {
     let in_use = || Asked::InUse(refusal("instance_not_quiet"));
+    let no_start = || Asked::NoStartTakes(refusal("candidate_invalid"));
+    let restored = ["instance_change_refused", "restored"];
 
-    // The file was not there: put back, it binds nothing.
-    let at = installed(APPLY_REVISION);
-    let exit = at.run(&BIND, &in_use);
-    assert_eq!(failed_with(&exit), "instance_change_refused");
-    assert!(!at.binds());
+    for refused in [&in_use as &dyn Fn() -> Asked, &no_start] {
+        // The file was not there: put back, it binds nothing.
+        let at = installed(APPLY_REVISION);
+        let exit = at.run(&BIND, refused);
+        assert_eq!(failed_with(&exit), restored);
+        assert!(!at.binds());
 
-    answered(&at.run(&BIND, &|| Asked::InEffect));
-    let before = at.private_bytes().expect("the file binds the phone");
-    for head in [&UNBIND[..], &BIND[..]] {
-        let exit = at.run(head, &in_use);
-        assert_eq!(failed_with(&exit), "instance_change_refused", "{head:?}");
-        assert_eq!(at.private_bytes().as_ref(), Some(&before), "{head:?}");
+        answered(&at.run(&BIND, &|| Asked::InEffect));
+        let before = at.private_bytes().expect("the file binds the phone");
+        for head in [&UNBIND[..], &BIND[..]] {
+            let exit = at.run(head, refused);
+            assert_eq!(failed_with(&exit), restored, "{head:?}");
+            assert_eq!(at.private_bytes().as_ref(), Some(&before), "{head:?}");
+        }
+
+        // Another hand changes the file while the Runtime is asked: it is that hand's.
+        let mut others = before;
+        others.push(b'\n');
+        let exit = at.run(&UNBIND, &|| {
+            let file = at.private_file().expect("the private file");
+            fs::write(file, &others).expect("another hand's file");
+            refused()
+        });
+        assert_eq!(
+            failed_with(&exit),
+            ["instance_change_refused", "changed_elsewhere"]
+        );
+        assert_eq!(at.private_bytes().as_ref(), Some(&others));
+
+        let lost = || Asked::Unknown(Outcome::new(ClientCode::RuntimeConnectFailed));
+        let exit = at.run(&UNBIND, &lost);
+        assert_eq!(failed_with(&exit), ["runtime_connect_failed", "new"]);
+        assert!(!at.binds(), "the file keeps the change");
     }
-
-    // Another hand changes the file while the Runtime is asked: it is that hand's.
-    let mut others = before;
-    others.push(b'\n');
-    let exit = at.run(&UNBIND, &|| {
-        let file = at.private_file().expect("the private file");
-        fs::write(file, &others).expect("another hand's file");
-        in_use()
-    });
-    assert_eq!(failed_with(&exit), "instance_change_refused");
-    assert_eq!(at.private_bytes().as_ref(), Some(&others));
-
-    let lost = || Asked::Unknown(Outcome::new(ClientCode::RuntimeConnectFailed));
-    let exit = at.run(&UNBIND, &lost);
-    assert_eq!(failed_with(&exit), "runtime_connect_failed");
-    assert!(!at.binds(), "the file keeps the change");
 }
 
 /// The Runtime's answer to the read of its selection, the whole one or by its key as the request says: the
@@ -385,28 +459,28 @@ fn bound_anew(
     }
 }
 
-/// The Runtime's refusal of the change for `problem`, in `state`.
+/// The Runtime's `refusal` of the change, in `state`.
 fn refuses(
     state: RuntimeReceiptState,
-    problem: &'static str,
+    refusal: Outcome,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         ScriptedAnswer::failed(
             request,
             state,
             RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false)
-                .with_receipt_values(refusal(problem)),
+                .with_receipt_values(refusal),
         )
     }
 }
 
 /// What `asking` came to with the Runtime of `at` scripted as `connection`, and the kinds of the
 /// requests its one connection received after the handshake.
-fn with_runtime(
+fn with_runtime<T>(
     at: &Installed,
     connection: ScriptedConnection,
-    asking: impl FnOnce() -> Asked,
-) -> (Asked, Vec<Kind>) {
+    asking: impl FnOnce() -> T,
+) -> (T, Vec<Kind>) {
     let runtime = ScriptedRuntime::start(&at.state, move |_| vec![connection]);
     let asked = asking();
     let record = runtime.finish();
@@ -442,31 +516,51 @@ fn hot6_l3_the_runtime_is_asked_to_take_the_file_it_uses_and_no_other() {
     let in_use = at.config_sha256();
     let scripted = || ScriptedConnection::new().request(selects(in_use.clone()));
 
-    let refused = |problem| {
+    let refused = |refusal: Outcome| {
         let connection = scripted().request(applies(
             in_use.clone(),
-            refuses(RuntimeReceiptState::Denied, problem),
+            refuses(RuntimeReceiptState::Denied, refusal),
         ));
         let (asked, sent) = with_runtime(&at, connection, || at.asked());
-        assert_eq!(sent, both, "{problem}");
+        assert_eq!(sent, both, "{asked:?}");
         asked
     };
-    let asked = refused("instance_not_quiet");
-    assert!(
-        matches!(&asked, Asked::InUse(why) if why.code().as_str() == "instance_change_refused"),
-        "{asked:?}"
-    );
-    for problem in ["unsupported_change", "candidate_invalid"] {
-        let asked = refused(problem);
+    // Somebody has the phone: no fence is among the causes, whatever else is.
+    let unfenced: [&[&str]; 2] = [&[], &["lease_busy"]];
+    for causes in unfenced {
+        let asked = refused(refusal_by("instance_not_quiet", causes));
         assert!(
-            matches!(&asked, Asked::AtNextStart(why)
-                if why.code().as_str() == "instance_change_refused"),
-            "{problem}: {asked:?}"
+            matches!(&asked, Asked::InUse(why) if why.code().as_str() == "instance_change_refused"),
+            "{causes:?}: {asked:?}"
         );
     }
+    // A fence, the refusal's cause or one below it, is why the next start takes the file.
+    let fenced: [&[&str]; 2] = [&[FENCED], &["backend_operation_failed", FENCED]];
+    for causes in fenced {
+        let asked = refused(refusal_by("instance_not_quiet", causes));
+        assert!(
+            matches!(&asked, Asked::AtNextStart(why) if why.code().as_str() == FENCED),
+            "{causes:?}: {asked:?}"
+        );
+    }
+    let asked = refused(refusal_by(
+        "candidate_invalid",
+        &["device_group_config_invalid"],
+    ));
+    assert!(
+        matches!(&asked, Asked::NoStartTakes(why)
+            if why.code().as_str() == "instance_change_refused" && why.causes().len() == 1),
+        "{asked:?}"
+    );
+    let asked = refused(refusal("unsupported_change"));
+    assert!(
+        matches!(&asked, Asked::AtNextStart(why)
+            if why.code().as_str() == "instance_change_refused"),
+        "{asked:?}"
+    );
     let failing = scripted().request(applies(
         in_use.clone(),
-        refuses(RuntimeReceiptState::Failed, "instance_not_quiet"),
+        refuses(RuntimeReceiptState::Failed, refusal("instance_not_quiet")),
     ));
     let (asked, _) = with_runtime(&at, failing, || at.asked());
     assert!(matches!(asked, Asked::Unknown(_)), "{asked:?}");
@@ -499,4 +593,111 @@ fn hot6_l3_the_runtime_is_asked_to_take_the_file_it_uses_and_no_other() {
     let nobody = installed(APPLY_REVISION);
     assert!(matches!(nobody.asked(), Asked::NoRuntime));
     assert!(matches!(at.asked(), Asked::NoRuntime));
+}
+
+#[test]
+fn hot6_l4_a_bind_of_one_application_moves_its_phones_whole_group() {
+    let member = |alias: &str| {
+        let mut entry = handset(alias);
+        entry["device_group"] = json!("neutral.phone");
+        entry
+    };
+    let at = installed_with(
+        APPLY_REVISION,
+        vec![member(PHONE), member(BESIDE), handset(ALONE)],
+    );
+    let on = |serials: [Option<&str>; 3]| serials.map(|serial| serial.map(str::to_owned));
+    let line = |alias: &str, handle: &str, further: Value| {
+        let mut line = json!({"alias": alias, "handle": handle, "model": "Neutral_Phone"});
+        for (member, value) in further.as_object().expect("members") {
+            line[member] = value.clone();
+        }
+        line
+    };
+
+    // The group first bound by one of them, then moved to the other phone by the other: two rows of the file
+    // in use differ, which the Runtime leaves to its next start.
+    for (alias, handle, beside, serial) in [
+        (PHONE, "usb:7", BESIDE, SERIAL),
+        (BESIDE, "usb:8", PHONE, SERIAL_OTHER),
+    ] {
+        let exit = at.run(&["devices", "bind", alias, handle], &|| {
+            assert_eq!(at.serials(), on([Some(serial), Some(serial), None]));
+            Asked::AtNextStart(refusal("unsupported_change"))
+        });
+        let (said, why) = left(&exit);
+        assert_eq!(why, "instance_change_refused");
+        let further = json!({
+            "changed_aliases": [alias, beside],
+            "restart_required": true,
+            "applied": false,
+            "binding_file": "new",
+        });
+        assert_eq!(said, line(alias, handle, further));
+    }
+
+    // Bound to the phone they have again: its own row alone is new, which a Runtime takes at once.
+    let beside = at.row(BESIDE).expect("the other's row");
+    let exit = at.run(&["devices", "bind", PHONE, "usb:8"], &|| Asked::InEffect);
+    let taken = json!({"restart_required": false, "applied": true, "binding_file": "new"});
+    assert_eq!(answered(&exit), line(PHONE, "usb:8", taken.clone()));
+    assert_eq!(at.row(BESIDE), Some(beside));
+
+    // An application of no group, on a phone of its own.
+    let exit = at.run(&["devices", "bind", ALONE, "usb:7"], &|| Asked::InEffect);
+    assert_eq!(answered(&exit), line(ALONE, "usb:7", taken));
+    let other = Some(SERIAL_OTHER);
+    assert_eq!(at.serials(), on([other, other, Some(SERIAL)]));
+}
+
+#[test]
+fn hot6_l5_a_fence_of_the_phone_before_leaves_the_new_file_and_no_other_refusal_does() {
+    let at = installed(APPLY_REVISION);
+    answered(&at.run(&BIND, &|| Asked::InEffect));
+    let before = at.private_bytes().expect("the file binds the phone");
+    let in_use = at.config_sha256();
+    let unbind_refused = |refusal: Outcome| {
+        let connection = ScriptedConnection::new()
+            .request(selects(in_use.clone()))
+            .request(applies(
+                in_use.clone(),
+                refuses(RuntimeReceiptState::Denied, refusal),
+            ));
+        let (exit, sent) = with_runtime(&at, connection, || at.run(&UNBIND, &|| at.asked()));
+        assert_eq!(sent, [Kind::RuntimeFactSnapshot, Kind::ApplyInstanceChange]);
+        exit
+    };
+
+    for (refusal, cause) in [
+        (refusal("instance_not_quiet"), None),
+        (
+            refusal_by("candidate_invalid", &["device_group_config_invalid"]),
+            Some("device_group_config_invalid"),
+        ),
+    ] {
+        let exit = unbind_refused(refusal);
+        assert_eq!(
+            failed_with(&exit),
+            ["instance_change_refused", "restored"],
+            "{cause:?}"
+        );
+        let line = exit.line.expect("the line encodes");
+        assert_eq!(line["outcome"]["causes"][0]["code"].as_str(), cause);
+        assert_eq!(at.private_bytes().as_ref(), Some(&before), "{cause:?}");
+    }
+
+    let exit = unbind_refused(refusal_by("instance_not_quiet", &[FENCED]));
+    let (line, why) = left(&exit);
+    assert_eq!(why, FENCED);
+    assert_eq!(
+        line,
+        json!({
+            "alias": PHONE,
+            "unbound": true,
+            "restart_required": true,
+            "applied": false,
+            "binding_file": "new",
+        })
+    );
+    assert!(!at.binds(), "the next start reads the new file");
 }

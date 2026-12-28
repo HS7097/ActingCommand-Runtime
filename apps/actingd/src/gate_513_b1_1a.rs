@@ -29,6 +29,7 @@ use actingcommand_contract::{
     InstallConfigPurpose, InstanceChangeKind, InstanceId, InstanceMemberChange, RuntimeFactRecord,
     handset_member_change, instance_member_change,
 };
+use actingcommand_lab_ops::devices::{self, AdbRun};
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
@@ -37,6 +38,7 @@ use actingcommand_runtime_host::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1885,5 +1887,50 @@ fn hot6_a3_an_ios_handsets_row_alone_is_its_change() {
             matches!(applied.added, Some(AddedInstance::Registered(spec)) if spec.alias() == D),
             "{ms}"
         );
+    }
+}
+
+// hot6_a4: D and E, the applications of one phone, in use. The Lab's own `devices bind` of D to another
+// phone, on a scripted listing, writes both rows: the running Runtime's reader takes the file for no one
+// handset's change (`unsupported_change` naming both, not `candidate_invalid`), and a start assembles it, the
+// two bound to that phone. Goes red when the Lab moves D alone.
+#[test]
+fn hot6_a4_the_lab_binds_a_phones_group_whole_and_a_start_takes_it() {
+    let in_use = phone_in_use();
+    let root = in_use.root.path();
+    let live = root.join(LIVE);
+    let mut argv = ["devices", "bind", D, "usb:7", "--config"]
+        .map(OsString::from)
+        .to_vec();
+    argv.extend([
+        live.clone().into_os_string(),
+        "--root".into(),
+        root.as_os_str().to_owned(),
+    ]);
+    let listing = |_: &Path, _: u16| {
+        AdbRun::Printed(format!(
+            "List of devices attached\n{SERIAL}-hot6 device usb:1-1 transport_id:7\n"
+        ))
+    };
+    let exit = devices::dispatch_with(&argv, &listing).expect("devices answers");
+    assert_eq!(exit.code, 0, "{exit:?}");
+    let line = exit.line.expect("the line encodes");
+    assert_eq!(line["changed_aliases"], json!([D, E]));
+
+    let sha256 = write(&live, &in_use.json());
+    let applied = in_use.reader.reassemble_configuration(&sha256, &[]);
+    let refusal = refused(applied.map(|applied| applied.candidate));
+    assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+    assert_eq!(refusal.aliases(), [D, E]);
+
+    let read = config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("it reads");
+    let assembly = crate::assemble_configuration(read)
+        .unwrap_or_else(|error| panic!("a start takes it: {}", error.outcome()));
+    assert!(assembly.unbound_handsets.is_empty());
+    let rows = assembly.device_bindings.expect("the rows it bound by");
+    let elsewhere = format!("{SERIAL}-hot6");
+    for alias in [D, E] {
+        let bound_to = rows.get(alias).and_then(|row| row.serial());
+        assert_eq!(bound_to, Some(elsewhere.as_str()), "{alias}");
     }
 }
