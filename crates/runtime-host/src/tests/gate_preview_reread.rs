@@ -11,7 +11,7 @@
 //! - `preview_a_pointer_the_ledger_never_projects_answers_catalog_active_source_mismatch`: a
 //!   stopped root whose pointer holds the first generation while its ledger projects the second
 //!   (the older pointer `releases.rs` puts back for the start) is answered
-//!   `catalog_active_source_mismatch`, as before.
+//!   `catalog_active_source_mismatch`, as before, and fatal since 0.12.200, as the start's is.
 //!
 //! Made-up catalogs of the fixture; no device, no sleep.
 
@@ -115,4 +115,7 @@ fn preview_a_pointer_the_ledger_never_projects_answers_catalog_active_source_mis
         crate::codes::HostCode::CatalogActiveSourceMismatch.as_str(),
         "{error:?}"
     );
+    // The preview refuses with the category of the start's refusal: check-config exits 2 by it.
+    let outcome = error.daemon_outcome();
+    assert_eq!(outcome.category().exit_code(), 2, "{outcome}");
 }

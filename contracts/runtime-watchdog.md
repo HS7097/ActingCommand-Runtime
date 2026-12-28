@@ -218,12 +218,15 @@ the same root too: of the release history in the state database and the ledger, 
 `release_pointer_history_missing`, `release_boundary_already_present` (its other records without the
 baseline's document) and `release_transition_effect_unresolved` (a switch without an outcome),
 `state_document_history_missing`, `catalog_migration_source_missing` (a catalog migration the
-ledger does not record), and of the old catalog pointer file `active.json`, still to import,
+ledger does not record), `catalog_active_source_mismatch` (since 0.12.200: the active catalog the
+state document names is not the one the ledger's records give), and of the old catalog pointer file
+`active.json`, still to import,
 `state_migration_content_conflict` (the state document it becomes already holds something else),
 `state_migration_schema_conflict` (that document is of a schema the import knows neither as its old
 nor as its new one) and `state_migration_state_conflict` (the import is recorded as made while that
-document is still of the old schema); of the monitor registry's import,
-`monitor_import_conflict` (the ledger
+document is still of the old schema); of the monitor registry and its import,
+`monitor_record_invalid` (since 0.12.200: a record of `monitor.journal` or of the ledger is not one
+the registry can take), `monitor_import_conflict` (the ledger
 holds an import that does not follow from its earlier records), `monitor_import_source_conflict`
 (`monitor.journal` is not the one imported) and `monitor_journal_too_large`; and of the persisted
 scheduling pauses, `scheduling_pause_fact_invalid`.

@@ -1061,6 +1061,7 @@ fn invalid_monitor_record(operation: impl Into<Location>) -> RuntimeHostError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actingcommand_contract::outcome::Category;
     use actingcommand_contract::{
         MonitorDiagnosis, MonitorDisposition, MonitorObservation, MonitorPayloadDraft,
     };
@@ -1275,19 +1276,17 @@ mod tests {
         unknown_bytes.push(b'\n');
         for bytes in [b"not-json\n".to_vec(), truncated, unknown_bytes] {
             std::fs::write(root.path().join(MONITOR_FILE_NAME), &bytes).unwrap();
-            assert_eq!(
-                MonitorRegistry::open(
-                    root.path(),
-                    ["node.a".to_owned()],
-                    owner_epoch,
-                    &ledger,
-                    &events
-                )
-                .err()
-                .unwrap()
-                .code(),
-                "monitor_record_invalid"
-            );
+            let refused = MonitorRegistry::open(
+                root.path(),
+                ["node.a".to_owned()],
+                owner_epoch,
+                &ledger,
+                &events,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(refused.code(), "monitor_record_invalid");
+            assert_eq!(refused.outcome().category(), Category::Fatal);
             assert_eq!(
                 std::fs::read(root.path().join(MONITOR_FILE_NAME)).unwrap(),
                 bytes
@@ -1312,6 +1311,7 @@ mod tests {
             // Ledger revision 3: the original cause is the record's outcome; a detail carries
             // no message and no sensitivity, so a record without foreign text is internal.
             assert_eq!(failure.outcome().code().as_str(), "monitor_record_invalid");
+            assert_eq!(failure.outcome().category(), Category::Fatal);
             assert_eq!(
                 event.payload().sensitivity(),
                 actingcommand_contract::Sensitivity::Internal
