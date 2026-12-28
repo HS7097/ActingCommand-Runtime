@@ -3135,7 +3135,7 @@
       "handling": "Read the current generation and any intent and outcome records. Rebuild the plan or reevaluate the candidate before further changes; do not replay the stale request."
     },
     "catalog_active_source_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",

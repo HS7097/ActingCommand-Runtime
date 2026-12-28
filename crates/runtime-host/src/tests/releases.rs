@@ -308,4 +308,12 @@ fn legacy_catalog_pointer_migrates_once_into_authoritative_state() {
     };
     assert_eq!(error.code(), "catalog_active_source_mismatch");
     assert!(error.is_fatal());
+    // Fatal on top, so actingd exits 2 by it and the watchdog holds the root (row 5′).
+    let outcome = error.daemon_outcome();
+    assert_eq!(
+        outcome.code().as_str(),
+        "catalog_active_source_mismatch",
+        "{outcome}"
+    );
+    assert_eq!(outcome.category().exit_code(), 2, "{outcome}");
 }

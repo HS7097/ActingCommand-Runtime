@@ -110,7 +110,7 @@ hand. The [summary](README.md) says what each column means. 1327 codes.
 | `capture_summary_state_inconsistent` | error | none | 0.12.0 | active | settled | written | Task settlement found duplicate capture summaries or a summary with the wrong payload. |
 | `catalog_activation_not_newer` | error | none | 0.12.0 | active | settled | written | Ordinary activation refused a different catalog that was not a higher version of the active catalog ID. |
 | `catalog_active_generation_changed` | error | none | 0.12.0 | active | settled | written | The active catalog no longer matched the generation expected by a transition or dispatch. |
-| `catalog_active_source_mismatch` | error | none | 0.12.0 | active | pending | written | The active policy catalog generation the Runtime's State holds (its reserved policy.catalog.active document) is not the generation the ledger's catalog records… |
+| `catalog_active_source_mismatch` | fatal | none | 0.12.0 | active | pending | written | The active policy catalog generation the Runtime's State holds (its reserved policy.catalog.active document) is not the generation the ledger's catalog records… |
 | `catalog_compile_failed` | error | none | 0.12.0 | active | settled | written | The supplied policy sources did not compile for preview or staging. |
 | `catalog_directory_sync_failed` | error | none | 0.12.0 | active | settled | written | Unix startup removed the legacy catalog pointer but failed to sync its directory. |
 | `catalog_failure_fact_undurable` | error | none | 0.12.0 | active | settled | written | The host halted because it could not build or validate the failure record for a rolled-back catalog transition. |

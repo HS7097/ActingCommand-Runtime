@@ -710,7 +710,7 @@ actingcommand_contract::outcome_codes! {
         CaptureSummaryStateInconsistent => "capture_summary_state_inconsistent": error / none,
         CatalogActivationNotNewer => "catalog_activation_not_newer": error / none,
         CatalogActiveGenerationChanged => "catalog_active_generation_changed": error / none,
-        CatalogActiveSourceMismatch => "catalog_active_source_mismatch": error / none,
+        CatalogActiveSourceMismatch => "catalog_active_source_mismatch": fatal / none,
         CatalogCompileFailed => "catalog_compile_failed": error / none,
         CatalogDirectorySyncFailed => "catalog_directory_sync_failed": error / none,
         CatalogFailureFactUndurable => "catalog_failure_fact_undurable": error / none,

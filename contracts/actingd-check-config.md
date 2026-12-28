@@ -863,7 +863,8 @@ gaps, second slice, fix round 1) a ledger and an active pointer that disagree
 are read again whole, at once, up to three reads within the ledger's deadline (an
 activation the running daemon commits between the two reads, in one transaction,
 is read as the new generation), and `phase_ms` `ledger` and `projection` sum the
-reads; only a root that disagrees at every read is `catalog_active_source_mismatch`.
+reads; only a root that disagrees at every read is `catalog_active_source_mismatch`,
+fatal since 0.12.200 (every start of that root refuses the same way), so the command exits `2`.
 Such a failure's outcome carries the refusal's own values and
 links: a `catalog_activation_not_newer` names both generations
 (`active_catalog_id`, `_version`, `_hash` and `configured_catalog_id`,
