@@ -466,10 +466,11 @@ impl RuntimeDatabase {
     /// Since 0.12.200: `PRAGMA quick_check` of `table` with all its indexes, outside any
     /// transaction, so that the read snapshot it holds ends with the table. It checks what the
     /// whole file's `quick_check` checks of that table, and with [`SCHEMA_TABLE`] the list of the
-    /// free pages too. What no table's check finds: a page that two tables use, and a page that
-    /// nothing uses. A table that does not check is `state_database_corrupt`, as the check of
-    /// `open_existing` reports it; a failed statement is `database_maintenance_sql_failed`; both of
-    /// `operation`.
+    /// free pages too. Three things that no table's check finds: a page that two tables use, a page
+    /// in the list of the free pages that a table uses all the same (but for [`SCHEMA_TABLE`]
+    /// itself, checked together with that list), and a page that nothing uses. A table that does not
+    /// check is `state_database_corrupt`, as the check of `open_existing` reports it; a failed
+    /// statement is `database_maintenance_sql_failed`; both of `operation`.
     pub fn quick_check_table(
         connection: &Connection,
         table: &str,

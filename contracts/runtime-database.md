@@ -52,8 +52,9 @@ runs them on its read-only snapshot connection (`read_snapshot_connection`), at 
 and until the write-ahead log passes its limit ([ledger-observer.md](ledger-observer.md) §15). A table
 that does not check is `state_database_corrupt`, a failed statement `database_maintenance_sql_failed`,
 both of the caller's operation. SQLite checks the list of the free pages with `sqlite_schema` alone. All
-tables together leave out two things that the check of the whole file finds: a page that two tables use,
-and a page that nothing uses. On a read-only connection SQLite drops every `CHECK` constraint as it reads the
+tables together leave out three things that the check of the whole file finds: a page that two tables
+use, a page in the list of the free pages that a table uses all the same (but for `sqlite_schema`
+itself), and a page that nothing uses. On a read-only connection SQLite drops every `CHECK` constraint as it reads the
 schema, so there the check covers the tables' and indexes' structure, `NOT NULL` and the columns'
 types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-maintenance verify
 --full` uses, is such a connection too.

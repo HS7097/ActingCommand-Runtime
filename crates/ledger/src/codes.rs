@@ -192,11 +192,11 @@ actingcommand_contract::outcome_codes! {
         /// (`started`), is twice as long as when that was last said (no `segment_edge`), or no
         /// longer is over it (`ended`).
         LedgerWalOverLimit => "ledger_wal_over_limit": error / none,
-        /// Info. The scrub's whole-file check put a table off (the last of `check_tables_left`): it gave
-        /// that table's read snapshot back because the write-ahead log was longer than
-        /// `ledger_observer.scrub_whole_file_check_wal_limit_bytes`, or did not begin it because the
-        /// log was not copied back. It found nothing, and reads the table again at the end of the next
-        /// pass.
+        /// Info. The scrub's whole-file check put a table off: it gave that table's read snapshot back
+        /// because the write-ahead log was longer than
+        /// `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (the table is now the last of
+        /// `check_tables_left`), or did not begin it because the log was not copied back (it stays the
+        /// first). It found nothing, and reads the table again at the end of the next pass.
         LedgerWholeFileCheckStopped => "ledger_whole_file_check_stopped": info / none,
         LedgerWriteFailed => "ledger_write_failed": fatal / none,
         LedgerWriteRetried => "ledger_write_retried": warning / none,

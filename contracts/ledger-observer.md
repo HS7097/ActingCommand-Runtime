@@ -1861,9 +1861,12 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     quick_check(<table>)`, SQLite's smallest part of that check, and the read snapshot, which holds the
     write-ahead log, ends with it. The order is SQLite's own table of the schema (`sqlite_schema`, and
     with it the list of the free pages), then the others as they were created.
-  - **What it no longer finds.** SQLite checks these over the whole file alone: a page that two tables
-    use, and a page that nothing uses. A round does not say that there is none; `ledger-maintenance
-    verify --structure` on a stopped Runtime does ([ledger-maintenance.md](ledger-maintenance.md)).
+  - **What it no longer finds.** SQLite checks three things over the whole file alone: a page that two
+    tables use; a page in the list of the free pages that a table uses all the same (but for
+    `sqlite_schema` itself, which is read together with that list), into which a later write may put
+    something else; and a page that nothing uses. A round does not say that there is none;
+    `ledger-maintenance verify --structure` on a stopped Runtime does
+    ([ledger-maintenance.md](ledger-maintenance.md)).
     What it finds is `state_database_corrupt`, as before, with `table=<name>` in the detail.
   - **A table found sound is not read again in its round.** `check_tables_left` in the scrub's records
     names the others, the next one first. It is written as the progress of a pass is, at most once in
@@ -1887,7 +1890,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     background copy has copied the whole log and the log is no longer than `wal_limit_bytes`, or no
     commit has touched it since. The check waits `wal_over_limit_ms` for that at most; then the
     remaining tables wait for the next pass's end, which is `ledger_whole_file_check_stopped` too, with
-    `limit_bytes` the ordinary limit and `elapsed_ms` the wait.
+    `limit_bytes` the ordinary limit and `elapsed_ms` the wait. They keep their order in
+    `check_tables_left`, for none of them began: a table goes last only when its own statement was
+    ended, so one that the log stops at every pass keeps no other from its turn.
   - The daemon's log has a line `at=table table=… elapsed_ms=…` for each table found sound, and
     `at=log table=…` for a long log. `elapsed_ms` of `ledger_check_round_ended` is the time of the last
     part, since the latest pass. No record type, table or index changes, and `ledger` stays 21: the

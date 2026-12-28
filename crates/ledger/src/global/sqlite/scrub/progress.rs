@@ -611,9 +611,10 @@ impl Progress {
         );
     }
 
-    /// The whole-file check put a table off because of the log, which `outcome` says: the last of the
-    /// tables `left`. Without `goes_on` it reads no other of them now: the pass is over without a
-    /// round. `outcome` with what is kept, as it is recorded.
+    /// The whole-file check put a table off because of the log, which `outcome` says. The next open
+    /// goes on with the tables `left` in their order, as the next pass's end does. Without `goes_on` it
+    /// reads no other of them now: the pass is over without a round. `outcome` with what is kept, as
+    /// it is recorded.
     pub(super) fn table_put_off(
         &mut self,
         shared: &ScrubShared,

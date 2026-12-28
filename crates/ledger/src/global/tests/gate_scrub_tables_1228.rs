@@ -10,6 +10,9 @@
 //!   pass's end records that it alone is left, and the next pass's end reads it alone and ends the
 //!   round.
 //! - t3: a restart goes on with the tables left; one found sound before it is not read again.
+//! - t4: a table the log stops at every pass's end, after which the log is not copied back in time,
+//!   does not keep the table behind it from its turn: that one did not begin, so it stays before the
+//!   stopped one and is read first at the next pass's end, over a restart too.
 //!
 //! Every root is a real formal root on disk, written through the Runtime's writer and its shared
 //! connection. The scrub and the background copy of the write-ahead log each run on a stepping clock
@@ -279,8 +282,13 @@ impl Run<'_> {
     /// Runs the scrub into its first pass's whole-file check and holds it while that reads `table`,
     /// with the snapshot. From there on its clock stands still.
     fn hold_at(&self, table: &str) {
+        self.hold_until(table, PASS_INTERVAL_MS - 1);
+    }
+
+    /// The same in the check of the latest pass that starts by `limit_ms`.
+    fn hold_until(&self, table: &str, limit_ms: u64) {
         self.scrub.hold_whole_file_check_at(Some(table));
-        self.scrub.run_until(PASS_INTERVAL_MS - 1);
+        self.scrub.run_until(limit_ms);
         assert!(
             self.scrub.wait_whole_file_check_held(GATE_WAIT),
             "the check reads {table}"
@@ -503,4 +511,78 @@ fn scrub_t3_a_restart_goes_on_with_the_tables_left_and_reads_no_table_twice() {
     assert_eq!(run.checked(), [SECOND], "the only one that was left");
     assert_eq!(run.recorded(LedgerCode::LedgerCheckRoundEnded).len(), 1);
     run.ledger.close().expect("close the writer");
+}
+
+#[test]
+fn scrub_t4_a_table_the_log_stops_at_every_pass_does_not_keep_the_next_one_from_its_turn() {
+    for restart in [false, true] {
+        let root = Root::new();
+        let mut run = root.start(AT_MS);
+        run.furnish();
+        run.copy_back();
+        run.hold_at(FIRST);
+        run.ballast(12);
+        run.rounds(1);
+        run.let_go();
+
+        // No round of the copy follows, so the wait for the log before the other table runs out.
+        run.run_until(PASS_INTERVAL_MS - 1);
+        assert_eq!(
+            run.checked().last().map(String::as_str),
+            Some(FIRST),
+            "the other table did not begin"
+        );
+        let stops = run.recorded(LedgerCode::LedgerWholeFileCheckStopped);
+        let [stopped, waited] = stops.as_slice() else {
+            panic!("one record for the table and one for the wait: {stops:?}");
+        };
+        assert_eq!(integer(stopped, "limit_bytes"), Some(CHECK_LIMIT_BYTES));
+        assert_eq!(tables_left(stopped), [SECOND, FIRST]);
+        assert_eq!(integer(waited, "limit_bytes"), Some(LIMIT_BYTES));
+        assert_eq!(integer(waited, "elapsed_ms"), Some(OVER_LIMIT_MS));
+        assert_eq!(
+            (word(waited, "check_phase"), tables_left(waited)),
+            (Some("waiting"), vec![SECOND, FIRST]),
+            "the one that did not begin stays before the one the log stopped"
+        );
+        let line =
+            format!(" elapsed_ms={OVER_LIMIT_MS} table={SECOND} tables_left={SECOND},{FIRST}");
+        assert!(
+            run.ledger
+                .take_storage_reports()
+                .iter()
+                .any(|report| report.developer.ends_with(&line)),
+            "the line names the table that was waited for"
+        );
+
+        // The log stops the same table at the next pass's end too; the other one was read before it.
+        let (read, limit_ms) = if restart {
+            run.ledger.close().expect("close the writer");
+            run = root.start(AT_MS + PASS_INTERVAL_MS);
+            (0, PASS_INTERVAL_MS - 1)
+        } else {
+            (run.checked().len(), 2 * PASS_INTERVAL_MS - 1)
+        };
+        run.copy_back();
+        run.hold_until(FIRST, limit_ms);
+        assert_eq!(run.checked()[read..], [SECOND.to_owned(), FIRST.to_owned()]);
+        run.ballast(12);
+        run.rounds(1);
+        run.let_go();
+        let stops = run.recorded(LedgerCode::LedgerWholeFileCheckStopped);
+        let [_, _, again] = stops.as_slice() else {
+            panic!("one more record for the table: {stops:?}");
+        };
+        assert_eq!(integer(again, "limit_bytes"), Some(CHECK_LIMIT_BYTES));
+        assert_eq!(
+            (word(again, "check_phase"), tables_left(again)),
+            (Some("waiting"), vec![FIRST]),
+            "the other one is found sound"
+        );
+        assert!(
+            run.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty(),
+            "no round has ended"
+        );
+        run.ledger.close().expect("close the writer");
+    }
 }

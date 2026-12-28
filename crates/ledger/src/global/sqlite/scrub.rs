@@ -25,8 +25,9 @@
 //!   held one read snapshot to its end, 41 minutes on the production file, while the write-ahead log
 //!   grew. The snapshot now ends with each table, and the next table begins once the log is copied
 //!   back ([`wait_for_log`]). A table found sound is not read again in its round, over restarts
-//!   either. The tables' own table is one of them and brings the list of the free pages with it; a
-//!   page that two tables use and a page that nothing uses are not found.
+//!   either. The tables' own table is one of them and brings the list of the free pages with it.
+//!   Three things are not found: a page that two tables use, a page in the list of the free pages
+//!   that a table uses all the same, and a page that nothing uses.
 //! - **The log's limit** while a table is read is
 //!   `ledger_observer.scrub_whole_file_check_wal_limit_bytes`. A log past
 //!   `ledger_observer.wal_limit_bytes` within it is said once for the table, as
@@ -825,10 +826,12 @@ struct WholeFileCheck {
 /// of them when it begins), each once, in a statement and a read snapshot of its own
 /// ([`check_table`]). Before each it waits until the log is copied back ([`wait_for_log`]). A table
 /// the log stopped goes behind the others, which are read all the same, and stays for the next
-/// pass's end; a log that is not copied back leaves all that remain to it. The round has ended once
-/// no table is left, and the next is due an interval after this part of it began. A table dropped
-/// since the round began is left out, and one created since is read from the next round on. Since
-/// 0.12.196 `progress` records how far it is.
+/// pass's end; a log that is not copied back leaves all that remain to it, in the order they have.
+/// So only a table whose statement began goes behind the others, and each comes to be the first,
+/// whichever of them the log stops at every pass. The round has ended once no table is left, and the
+/// next is due an interval after this part of it began. A table dropped since the round began is left
+/// out, and one created since is read from the next round on. Since 0.12.196 `progress` records how
+/// far it is.
 fn whole_file_check(
     shared: &Arc<ScrubShared>,
     connection: &Connection,
@@ -854,7 +857,16 @@ fn whole_file_check(
             return Ok(());
         }
         if let Some(log) = not_copied_back {
-            put_off(shared, check, log, waited_from, false, progress);
+            // The first of them did not begin, so it stays the first.
+            put_off(
+                shared,
+                &check.left,
+                &check.left[0],
+                log,
+                waited_from,
+                false,
+                progress,
+            );
             return Ok(());
         }
         if let Some(progress) = progress.as_deref_mut() {
@@ -862,9 +874,12 @@ fn whole_file_check(
         }
         let began = clock.now_ms();
         if let Some(log) = check_table(shared, connection, check, progress.as_deref())? {
+            let table = check.left.remove(0);
+            check.left.push(table.clone());
             put_off(
                 shared,
-                check,
+                &check.left,
+                &table,
                 log,
                 began,
                 others > 0,
@@ -1039,20 +1054,22 @@ impl LongLog {
     }
 }
 
-/// `ledger_whole_file_check_stopped`: the first of the tables left is not found sound, because of the
-/// `log` it met, and goes behind the others. It says how long the log was (left out when its length
-/// could not be read), the limit it was watched against, and for how long, since `began`, the table
-/// was read or waited for. Since 0.12.196 a scrub that keeps its progress records it too. `goes_on`:
-/// the check reads the next of the tables now; otherwise it is over until the next pass's end.
+/// `ledger_whole_file_check_stopped`: `table` is not found sound, because of the `log` it met. It is
+/// one of the tables `left`, which are in the order they are read next: the last when the log ended
+/// its statement, the first when that did not begin. It says how long the log was (left out when its
+/// length could not be read), the limit it was watched against, and for how long, since `began`, the
+/// table was read or waited for. Since 0.12.196 a scrub that keeps its progress records it too.
+/// `goes_on`: the check reads the next of the tables now; otherwise it is over until the next pass's
+/// end.
 fn put_off(
     shared: &ScrubShared,
-    check: &mut WholeFileCheck,
+    left: &[String],
+    table: &str,
     log: WalOverLimit,
     began: u64,
     goes_on: bool,
     progress: Option<&mut Progress>,
 ) {
-    check.left.rotate_left(1);
     let elapsed_ms = shared.clock.now_ms().saturating_sub(began);
     let mut outcome = Outcome::new(LedgerCode::LedgerWholeFileCheckStopped)
         .operation(LedgerLocation::LedgerScrub)
@@ -1062,14 +1079,13 @@ fn put_off(
         outcome = outcome.actual_bytes(bytes);
     }
     outcome = match progress {
-        Some(progress) => progress.table_put_off(shared, &check.left, goes_on, outcome),
-        None => outcome.check_tables_left(check.left.iter().map(String::as_str)),
+        Some(progress) => progress.table_put_off(shared, left, goes_on, outcome),
+        None => outcome.check_tables_left(left.iter().map(String::as_str)),
     };
     let developer = format!(
-        "{} elapsed_ms={elapsed_ms} table={} tables_left={}",
+        "{} elapsed_ms={elapsed_ms} table={table} tables_left={}",
         log_text(log),
-        check.left.last().map_or("", String::as_str),
-        check.left.join(",")
+        left.join(",")
     );
     lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
 }
