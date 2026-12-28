@@ -42,7 +42,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 - **设备。** USB 连接的安卓真机可以作为实例，截图后端用 `scrcpy`（v0.12.0）。框内点击的落点集中在框的中部，并在几个候选点之间轮换（v0.12.5）；包可以声明多拐弯的路径拖动（v0.12.6）。Runtime 启动时实例发现会有限次重试，也可以由 Runtime 自己开启实例的模拟器（`start_emulator`，默认关；v0.12.0）。
 - **隔离。** 只属于一台实例的故障（它的截图、它的应用控制、一次只读观察）只让那次运行失败或只围住那一台，Runtime 和其他实例照常运转（v0.12.2、v0.12.8、v0.12.10）。账本读取有工作预算，慢读取不再停掉 Runtime；关停最多等一个上限（v0.12.9）。
 - **MCP 与命令行。** 38 个 MCP 工具（比 0.11 多 16 个），以及对应这些读取的 `actingctl` 命令：总览、事件、运行列表、运行证据、为什么没跑、诊断、事实、包清单、查码与设置（见 [MCP 服务](#mcp-服务)）。
-- **看门狗。** v0.12.0 不启用；从 v0.12.1 起重新看管 A/B 安装，也看管单位置根。
+- **看门狗。** v0.12.0 不启用；从 v0.12.1 起看管单位置根（0.12.200 之前也看管 A/B 安装）。
 
 **升级**
 
@@ -54,7 +54,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 
 - **安装（0.12 系列）。** 0.12 的 Runtime 在一个位置上一次铺开，用空的状态根。可以用 UI 仓的安装向导 `acsetup`（UI v0.12.17 起随监控台发布，从一份安装集安装），可以用 Tools 里的 `actinglab new <新根> --build <发布目录>` 建一个全新的根，也可以手动：从本仓某个 Release 取 `actingcommand-runtime-<sha>.zip`、`actingcommand-tools-<sha>.zip` 与 `SHA256SUMS`，核对后把 Runtime zip 解到 `<root>\runtime\`，把 Tools zip 解到 `<root>\tools\`，再按模板写好私有配置 `<root>\actingd.config.json`。之后按 [INSTALL.md](distribution/windows/INSTALL.md) 操作：私有配置与 `check-config`、[自带 adb](distribution/windows/INSTALL.md#bundled-adb)（没写 `adb_path` 的实例用 `<root>\tools\platform-tools\adb.exe`）、启动 / 查看 / 关闭，以及[升级边界](distribution/windows/INSTALL.md#upgrade-boundary)。`<root>\tools\actinglab.exe up` 按看门狗的方式启动这样一个根的 Runtime（Lab 的救急行；0.12.168 起 actingctl 已删除，Workflow #434 LAB-7）。
 - **安装向导（0.11 系列）。** 伞仓的 [Releases](https://github.com/HS7097/ActingCommand/releases) 页带在线向导 `acsetup.exe`、离线向导 `acsetup-full-<tag>.exe`、一键脚本 `install.ps1` / `install.sh` 与各成员 zip。它的最新版本 v0.11.4 以 A/B 安装装上 Runtime v0.11.4：程序本体（`runtime\`、`ui\`）放进槽 `A\` 或 `B\`，`install\active.json` 选槽，安装根下的固定入口总是启动所选的槽；`tools\`、`vision\`、`packages\`、`state\` 留在安装根、两槽共用。
-- **看门狗。** 不会自动启用。在运行 Runtime 的那个用户的普通（非提权）PowerShell 里运行一次 `<install root>\tools\actinglab.exe watchdog install`（或 `<install root>\tools\actingwatch.exe install`）：它注册一个每分钟运行一次 `<install root>\tools\actingwatch.exe` 的计划任务。它看管 A/B 安装或单位置根（没有 `install\active.json`、`runtime\BUILD-MANIFEST.json` 是文件的根）；Runtime 没经正式关闭就不在了（崩溃、关窗、任务管理器结束、重启），或者上一次启动以错误结束时，看门狗把它拉起。它按该次启动的终态结果（启动日志里最后一行 `OUTCOME actingd:`）判断：正式关闭过的从不拉起，以致命结局收场的保持停机并报出，30 分钟内最多拉 3 次。记录写在 `<install root>\watchdog\watchdog.log`，不写账本；它的报告是带 `outcome` 的 `actingcommand.watchdog.report.v2`，`actingwatch.exe` 按类别以 0、1 或 2 退出。`actingwatch.exe status` 和 `uninstall` 作用于它所在的根；删除安装前先 `watchdog uninstall`（[详情](distribution/windows/INSTALL.md#runtime-watchdog)、`contracts/runtime-watchdog.md`）。
+- **看门狗。** 不会自动启用。在运行 Runtime 的那个用户的普通（非提权）PowerShell 里运行一次 `<install root>\tools\actinglab.exe watchdog install`（或 `<install root>\tools\actingwatch.exe install`）：它注册一个每分钟运行一次 `<install root>\tools\actingwatch.exe` 的计划任务。它看管单位置根（没有 `install\active.json`、`runtime\BUILD-MANIFEST.json` 是文件的根；从 0.12.200 起，带着 `install\active.json` 的根各程序一律拒绝）；Runtime 没经正式关闭就不在了（崩溃、关窗、任务管理器结束、重启），或者上一次启动以错误结束时，看门狗把它拉起。它按该次启动的终态结果（启动日志里最后一行 `OUTCOME actingd:`）判断：正式关闭过的从不拉起，以致命结局收场的保持停机并报出，30 分钟内最多拉 3 次。记录写在 `<install root>\watchdog\watchdog.log`，不写账本；它的报告是带 `outcome` 的 `actingcommand.watchdog.report.v2`，`actingwatch.exe` 按类别以 0、1 或 2 退出。`actingwatch.exe status` 和 `uninstall` 作用于它所在的根；删除安装前先 `watchdog uninstall`（[详情](distribution/windows/INSTALL.md#runtime-watchdog)、`contracts/runtime-watchdog.md`）。
 - **搭配。** 最新的 UI v0.12.33 可与 v0.12.73 起的 Runtime 搭配，包括 v0.12.83：它声明 `actingd-config` [5, 32]、`ledger` [3, 9]、`runtime-client` [12, 14] 与 `runtime-outcomes` [1, 1]，都和本版声明的区间对得上。0.11 系列的 UI（v0.11.4 及更早）、它的安装向导和 0.11 的标准包都不能用于 0.12；0.12 的标准包未公开。
 
 ## 架构总览
@@ -263,7 +263,7 @@ actinglab deploy <tag|commit> [--dir <dir>] [--plan] [--detach]
 actinglab op status [<operation_id>]
 actinglab release-hold <reason>
 
-# A/B 安装或单位置根的看门狗（INSTALL.md，"Runtime watchdog"）
+# 单位置根的看门狗（INSTALL.md，"Runtime watchdog"）
 actinglab watchdog install     # 另有 watchdog uninstall；tools\actingwatch.exe status 读它的状态
 
 # MCP：客户端对第二代入口的注册（apps/actinglab-mcp/MANUAL.md 第 11 节）
@@ -313,7 +313,7 @@ actingcommand-actingd ledger-maintenance restore --config runtime.json --backup 
 # 无副作用的配置检查（与启动相同的加载/装配/校验；不触碰 state_root 下任何内容）
 actingcommand-actingd check-config --config runtime.json
 
-# 不开运行时，列出本机的模拟器实例（只读：只跑厂商工具的版本查询和实例列表，别的都不跑；不碰 state_root、不取 owner 锁（A/B 安装下只像 check-config 一样持有所在槽位的共享锁）、不读账本、不写任何文件；带 --config 时每个实例标出绑定它的条目；contracts/emulator-control.md「Offline instance discovery」；Lab 的救急行 `actinglab emulators` 对它所在的根跑这条）
+# 不开运行时，列出本机的模拟器实例（只读：只跑厂商工具的版本查询和实例列表，别的都不跑；不碰 state_root、不取 owner 锁、不读账本、不写任何文件；带 --config 时每个实例标出绑定它的条目；contracts/emulator-control.md「Offline instance discovery」；Lab 的救急行 `actinglab emulators` 对它所在的根跑这条）
 actingcommand-actingd discover [--config runtime.json [--install-root <root>]] [--mumu-root <模拟器文件夹>]
 
 # 视觉根应当放哪些文件，以及配置的视觉根是否齐全（只读：不碰 state_root、不取 owner 锁、不读账本、不写任何文件、不下载任何东西；清单里没有任何网址；contracts/vision-model-folders.md「The manifest」；Lab 的救急行 `actinglab vision manifest --provider <p>` 和 `actinglab vision check` 对它所在的根跑这两条）
