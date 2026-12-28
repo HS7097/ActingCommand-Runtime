@@ -347,7 +347,8 @@ impl HostShared {
 
     /// The control gates of a switch (design HS-M §3.1, §3.2 step 3.1), read under the
     /// instance's admission guard: a player's hold, a #403 fence a switch does not remedy
-    /// (#402 HS-5c: `fence_remedied_by_switch`), a pending endpoint or an unbound handset.
+    /// (#402 HS-5c: `fence_remedied_by_switch`), a pending endpoint (since 0.12.200 one the start did
+    /// not resolve too) or an unbound handset.
     /// `None`: the switch may go on.
     fn switch_gate(&self, plan: &BackendSwitchPlan) -> RuntimeHostResult<Option<RuntimeHostError>> {
         let instance_alias = plan.instance_alias.as_str();
@@ -371,7 +372,7 @@ impl HostShared {
             registered
                 .adb_endpoint
                 .as_ref()
-                .is_some_and(ResolvedInstanceEndpoint::is_pending)
+                .is_some_and(|endpoint| endpoint.bound().is_none())
                 || registered
                     .bound_adb_endpoint()
                     .and_then(ResolvedAdbEndpoint::handset)

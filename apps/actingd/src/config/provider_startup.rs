@@ -350,7 +350,10 @@ pub(super) fn bind_discovered_instances(
 /// together with the explicit ones. Every refusal is recorded as a Provider startup failure
 /// before startup fails. Workflow #437 MAPP-1: so is two entries outside one of `groups` that
 /// resolve to one device (`undeclared_shared_device`), and a discovered index several entries
-/// of one group share names the group's first member by alias as its `bound_alias`.
+/// of one group share names the group's first member by alias as its `bound_alias`. Since 0.12.200
+/// (`contracts/provider-startup.md`, "An entry the discovery does not resolve"): an entry the
+/// answered discovery refuses for itself alone (`refuses_entry_alone`) does not fail the start: it
+/// is registered without an emulator, with that refusal, which the host records.
 pub(super) fn bind_discovered_instances_of_groups(
     startup: &mut ProviderStartup<'_>,
     mumu_root: Option<&Path>,
@@ -370,8 +373,13 @@ pub(super) fn bind_discovered_instances_of_groups(
     let mut endpoints = Vec::new();
     let mut refusal = None;
     for entry in deferred {
-        let alias = entry.alias.clone();
-        match resolve_deferred_instance(entry, &report, &profile) {
+        let DeferredInstance {
+            alias,
+            key,
+            config,
+            stand_in,
+        } = entry;
+        match resolve_declared_instance(&alias, &key, config, &report, &profile) {
             Ok((instance_index, spec)) => {
                 let endpoint = discovered_endpoint(&report, instance_index);
                 endpoints.push((alias.clone(), instance_index, endpoint));
@@ -383,6 +391,13 @@ pub(super) fn bind_discovered_instances_of_groups(
                     *named = alias;
                 }
                 resolved.push(spec);
+            }
+            // Since 0.12.200: a refusal of this entry alone leaves this entry alone out. A list
+            // that names no emulator at all is not taken for one: it cannot tell a renumbered
+            // emulator from a list the vendor tool did not fill in, and would leave out every
+            // entry at once.
+            Err(failure) if !report.instances.is_empty() && refuses_entry_alone(failure.0) => {
+                resolved.push(stand_in.with_unresolved_emulator(unresolved_entry(&alias, failure)));
             }
             Err(failure) => {
                 refusal = Some(failure);
@@ -606,9 +621,36 @@ fn capability_profile_of(
 /// A deferred instance's refusal: the startup failure code and the native failure it records.
 type DeferredRefusal = (Code, ProviderNativeFailure);
 
-/// Matches one deferred instance by index or exact name, cross-checks declared ADB values
-/// against the discovered ones and builds its device registration carrying the admitted
-/// provider capability profile.
+/// Since 0.12.200: whether the startup code `refused` is a refusal of one entry against a discovery
+/// that answered: no emulator has its index or name, several have its name, or a value it declares
+/// is not the discovered one. Any other (a declaration the registration refuses, an adb path that
+/// is not text) fails the start as before.
+fn refuses_entry_alone(refused: Code) -> bool {
+    [
+        ActingdCode::InstanceDiscoveryNoMatch,
+        ActingdCode::InstanceDiscoveryAmbiguous,
+        ActingdCode::InstanceDiscoveryConflict,
+    ]
+    .into_iter()
+    .any(|alone| alone.code() == refused)
+}
+
+/// Since 0.12.200: the outcome the entry `alias` is registered and recorded with when only it is
+/// refused: under the startup code itself, so each of the three causes reads by its own code. A
+/// conflict's own failure (`adb_path_conflict`, `host_conflict`, `port_conflict` or
+/// `port_unverifiable`, with the declared and the discovered value) is the `caused_by` link of
+/// `instance_discovery_conflict`; the other two are the failure as it is.
+fn unresolved_entry(alias: &str, (refused, failure): DeferredRefusal) -> Outcome {
+    if failure.outcome.is(refused) {
+        failure.outcome
+    } else {
+        Outcome::new(refused)
+            .alias(alias)
+            .caused_by(failure.outcome)
+    }
+}
+
+/// [`resolve_declared_instance`] of the entry `entry`.
 fn resolve_deferred_instance(
     entry: DeferredInstance,
     report: &MumuDiscoveryReport,
@@ -617,6 +659,19 @@ fn resolve_deferred_instance(
     let DeferredInstance {
         alias, key, config, ..
     } = entry;
+    resolve_declared_instance(&alias, &key, config, report, profile)
+}
+
+/// Matches one deferred instance by index or exact name, cross-checks declared ADB values
+/// against the discovered ones and builds its device registration carrying the admitted
+/// provider capability profile.
+fn resolve_declared_instance(
+    alias: &str,
+    key: &InstanceBindingKey,
+    config: InstanceConfig,
+    report: &MumuDiscoveryReport,
+    profile: &EmulatorCapabilityProfile,
+) -> Result<(u16, InstanceSpec), DeferredRefusal> {
     // Ledger revision 3: a refusal is its registered code with the instance's alias and the
     // declared value as values, and what discovery reported for the instance as `instances`
     // records (the candidates of an ambiguous name) or, for the adb path, `other_path`. The
@@ -626,8 +681,8 @@ fn resolve_deferred_instance(
         module: "actingd.config".into(),
         outcome,
     };
-    let refused = |code: ActingdCode| Outcome::new(code).alias(alias.as_str());
-    let declared_key = |outcome: Outcome| match &key {
+    let refused = |code: ActingdCode| Outcome::new(code).alias(alias);
+    let declared_key = |outcome: Outcome| match key {
         InstanceBindingKey::Index(index) => outcome.instance_index(*index),
         InstanceBindingKey::Name(name) => outcome.instance_name(name.as_str()),
     };
@@ -639,7 +694,7 @@ fn resolve_deferred_instance(
     let matches = report
         .instances
         .iter()
-        .filter(|instance| match &key {
+        .filter(|instance| match key {
             InstanceBindingKey::Index(index) => instance.instance_index == *index,
             InstanceBindingKey::Name(name) => instance.instance_name == *name,
         })

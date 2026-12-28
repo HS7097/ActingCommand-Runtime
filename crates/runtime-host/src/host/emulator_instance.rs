@@ -673,6 +673,27 @@ impl HostShared {
             action.event_action(),
             None,
         )?;
+        // Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+        // resolve"): no emulator is known for the instance's entry, so there is none to control;
+        // refused before its claim and before the emulator host program is placed.
+        if let Some(refusal) = resolved.unresolved_emulator() {
+            let mut error = RuntimeHostError::request(
+                HostCode::EmulatorControlUnavailable,
+                CONTROL_OPERATION,
+                RuntimeErrorCode::InvalidRequest,
+            )
+            .with_caused_by(refusal.clone());
+            error.lifecycle.instance_id = Some(resolved.instance_id());
+            return match self.emulator_control_failure(
+                links,
+                action.event_action(),
+                error,
+                RuntimeReceiptState::Denied,
+                EffectDisposition::NotPerformed,
+            ) {
+                Ok(failure) | Err(failure) => Err(failure),
+            };
+        }
         // Workflow #511 HOSTDESK-2 (the owner's ruling): a start or restart while where
         // the emulator host program runs is a danger state is refused before its claim, nothing
         // driven; a read that cannot tell, or a setting not met, refuses nothing. A stop never

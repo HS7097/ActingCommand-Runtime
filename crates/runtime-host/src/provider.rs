@@ -166,6 +166,22 @@ impl InstanceSpec {
     pub const fn mode(&self) -> &InstanceMode {
         &self.mode
     }
+
+    /// Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+    /// resolve"): the registration of an entry bound by discovery whose emulator the start's
+    /// discovery did not resolve, for `refusal`: its target is a stand-in the registry opens no
+    /// session on. A fixture has no emulator and is as it was.
+    pub fn with_unresolved_emulator(
+        mut self,
+        refusal: actingcommand_contract::outcome::Outcome,
+    ) -> Self {
+        match &mut self.mode {
+            InstanceMode::Real(registration) => registration.unresolved = Some(refusal),
+            #[cfg(feature = "fixture-backends")]
+            InstanceMode::Fixture(_) => {}
+        }
+        self
+    }
 }
 
 /// The vision provider injected into the registry, already constructed by provider startup.
@@ -242,6 +258,9 @@ pub struct ExecutionBackendRegistration {
     discovered: Option<DiscoveredInstanceBinding>,
     /// Discovery reported the instance stopped: the target carries no port yet.
     endpoint_pending: bool,
+    /// Since 0.12.200: why the start's discovery resolved no emulator for the entry
+    /// ([`InstanceSpec::with_unresolved_emulator`]).
+    unresolved: Option<actingcommand_contract::outcome::Outcome>,
     provider_profile: Option<EmulatorCapabilityProfile>,
     nemu_app_index: Option<NemuAppIndex>,
     /// Workflow #398 RD-1b: the handset behind the targets; `None` for an emulator.
@@ -305,6 +324,7 @@ impl ExecutionBackendRegistration {
             configuration,
             discovered: None,
             endpoint_pending: false,
+            unresolved: None,
             provider_profile: None,
             nemu_app_index: None,
             handset: None,
@@ -594,6 +614,22 @@ impl EntryEndpoint {
         if self.handset() == Some(&HandsetEndpoint::Unbound) {
             return Err(unbound_handset_refusal(operation));
         }
+        // Since 0.12.200: the host refuses such an instance at the front of its admission; this
+        // keeps every path of the registry off its stand-in target too.
+        if self.state.unresolved().is_some() {
+            return Err(DeviceError::fatal(
+                "adb endpoint unresolved: the start's discovery did not resolve the emulator this instance's entry names; correct the entry or the emulator and restart",
+            )
+            .with_diagnostic(
+                DeviceErrorCategory::Protocol,
+                HostLocation::AdbEndpointUnresolved,
+            )
+            .with_diagnostic_context(
+                "execution_backend_registry",
+                operation,
+                DeviceErrorSensitivity::Sensitive,
+            ));
+        }
         if self.state.is_pending() {
             return Err(DeviceError::fatal(
                 "adb endpoint pending: the discovered instance was stopped and has reported no ADB port; start it through emulator control first",
@@ -743,12 +779,16 @@ fn nemu_pair_open_report() -> actingcommand_contract::BackendOpenReport {
 
 impl ExecutionBackendEntry {
     fn new(registration: ExecutionBackendRegistration) -> RuntimeHostResult<Self> {
-        let state = match (registration.discovered, registration.endpoint_pending) {
-            (Some(discovered), true) => ResolvedInstanceEndpoint::Pending(PendingAdbEndpoint::new(
-                registration.input.target.host.clone(),
-                discovered,
-            )),
-            (discovered, _) => {
+        let state = match (
+            registration.unresolved,
+            registration.discovered,
+            registration.endpoint_pending,
+        ) {
+            (Some(refusal), _, _) => ResolvedInstanceEndpoint::Unresolved(refusal),
+            (None, Some(discovered), true) => ResolvedInstanceEndpoint::Pending(
+                PendingAdbEndpoint::new(registration.input.target.host.clone(), discovered),
+            ),
+            (None, discovered, _) => {
                 let mut adb_endpoint = ResolvedAdbEndpoint::new(
                     registration.input.target.host.clone(),
                     registration.input.target.port,
@@ -784,7 +824,7 @@ impl ExecutionBackendEntry {
             nemu_manager_version: None,
             acipb_idle_timeout: None,
         };
-        if endpoint.state.is_pending() {
+        if endpoint.state.bound().is_none() {
             let host = endpoint.application_target.host.clone();
             endpoint.set_target(&host, PENDING_ADB_PORT);
         }
@@ -898,6 +938,9 @@ impl ExecutionBackendEntry {
                 resolved.with_adb_endpoint(adb_endpoint)
             }
             ResolvedInstanceEndpoint::Pending(pending) => resolved.with_pending_endpoint(pending),
+            ResolvedInstanceEndpoint::Unresolved(refusal) => {
+                resolved.with_unresolved_endpoint(refusal)
+            }
         }
     }
 

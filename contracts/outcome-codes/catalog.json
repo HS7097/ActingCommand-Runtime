@@ -12510,6 +12510,9 @@
         "device_system": {
           "description": "The record attributes withdrawal to a missing device-system scheduling capability; this build provides all four required capabilities on Android and iOS."
         },
+        "emulator_unresolved": {
+          "description": "The start's discovery answered and did not resolve the emulator the instance's entry names: none has its index or name, several have its name, or a declared value disagrees; failure_code is the code of which."
+        },
         "other_publisher": {
           "description": "The active false record does not match the configured seed or a recognized withdrawal source."
         },

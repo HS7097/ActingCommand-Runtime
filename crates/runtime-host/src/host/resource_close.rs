@@ -1768,13 +1768,22 @@ impl HostShared {
                 instance.instance_alias.clone(),
                 instance.instance_id,
                 instance.device_system_not_schedulable().is_some(),
+                instance.unresolved_emulator().cloned(),
             )
         })
         .collect::<Vec<_>>();
         let mut cooling = Vec::new();
-        for (instance_alias, instance_id, inert) in instances {
+        for (instance_alias, instance_id, inert, unresolved) in instances {
             self.check_install_preparation()?;
             self.withhold_policy_instance_availability(instance_id)?;
+            // Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+            // resolve"): an instance whose emulator the start's discovery did not resolve has
+            // nothing to open: its availability is withdrawn above under its own source, the
+            // refusal is its record of this start, an error, and nothing is attempted.
+            if let Some(refusal) = unresolved {
+                self.record_unresolved_emulator(instance_id, &refusal)?;
+                continue;
+            }
             // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
             // instance inert by design (a handset whose device system has no backend in this
             // build) is not attempted: its availability is withdrawn above under

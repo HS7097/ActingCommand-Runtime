@@ -137,6 +137,44 @@ impl HostShared {
         Ok(())
     }
 
+    /// Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not resolve"):
+    /// the start's record of `instance_id`, whose emulator its discovery did not resolve: one
+    /// `runtime.failed` under the instance whose outcome is `refusal` as the start refused the
+    /// entry (its own code, the alias and what the entry declares), so its severity is that code's,
+    /// `error`; then the same outcome to the daemon's log. Written once per start.
+    pub(super) fn record_unresolved_emulator(
+        &self,
+        instance_id: InstanceId,
+        refusal: &Outcome,
+    ) -> RuntimeHostResult<()> {
+        let links = self
+            .events
+            .system_links()?
+            .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
+        self.append_event_raw(
+            // The envelope derives the record's severity from the refusal's category.
+            EventSeverity::Error,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                refusal.clone(),
+                DiagnosticDetailDraft::new(
+                    "startup_discovery",
+                    HostLocation::AdbEndpointUnresolved,
+                    "mumu_manager",
+                    actingcommand_contract::codes::ContractLocation::DiscoverInstances.as_str(),
+                ),
+                AuditInput::new(),
+            ),
+        )?;
+        self.fatal.report_warning(refusal);
+        Ok(())
+    }
+
     pub(super) fn append_lifecycle_failure(
         &self,
         stage: RuntimeLifecycleFailureStage,
@@ -780,13 +818,18 @@ pub(super) fn instance_bound_payload(instance: &RegisteredInstance) -> RuntimePa
     )
 }
 
-/// Records one `runtime.instance_bound` fact per registered instance, in instance_id order.
+/// Records one `runtime.instance_bound` fact per registered instance, in instance_id order. Since
+/// 0.12.200 none for an instance whose emulator the start did not resolve: it is bound to nothing,
+/// and its record is `runtime.failed` ([`HostShared::record_unresolved_emulator`]).
 pub(super) fn append_instance_binding_events(
     ledger: &GlobalLedger,
     events: &RuntimeEvents,
     instances: &BTreeMap<InstanceId, RegisteredInstance>,
 ) -> RuntimeHostResult<()> {
-    for instance in instances.values() {
+    for instance in instances
+        .values()
+        .filter(|instance| instance.unresolved_emulator().is_none())
+    {
         append_instance_binding_event(ledger, events, instance)?;
     }
     Ok(())
