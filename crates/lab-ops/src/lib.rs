@@ -173,7 +173,8 @@ pub mod live_view_probe;
 
 // Workflow #526 standby (since 0.12.193): `standby`, `standby set` and `standby clear`, the package
 // an idle application rests by, which `core_ops` serves; the packages it may name are listed by the
-// program's package reader.
+// program's package reader. Since 0.12.200 `standby packages`: those of one game root, without a
+// Runtime.
 pub mod standby;
 
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,

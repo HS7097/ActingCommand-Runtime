@@ -93,7 +93,8 @@ const DEVICES_BIND: &str = "devices bind";
 const CANDIDATE: &str = "config";
 /// #398 DB-2: the row that lists the devices, also against a candidate ([`candidate_words`]) and
 /// where the place locates no state root ([`unlocated_words`]), and its parameter that names the
-/// install root in place of the module's ([`handed_words`]).
+/// install root in place of the module's ([`handed_words`]); `standby packages` names a game root by
+/// the same parameter.
 const DEVICES: &str = "devices";
 const ROOT_PARAM: &str = "root";
 /// The developer text of an `expect` of `resume` that names no pause
@@ -115,14 +116,15 @@ pub struct Place {
 /// program's.
 pub struct Caller<'a> {
     /// The program's place, asked for when a row needs it, as before: `packs` its install root
-    /// first, then every row but `codes`, `gap` and `packs` its state root.
+    /// first, then every row but `codes`, `gap`, `packs` and `standby packages` its state root.
     pub place: &'a dyn Fn() -> Place,
     /// The developer text of a state root the program could not locate.
     pub unlocated: &'a str,
     /// How the rows that reach the Runtime reach it: a connection made for the call as a front
     /// connects (actinglab: [`Connection::per_call`]), or one the caller keeps. Every such row
     /// takes it, each of the three ways: the words of a command of this crate (its `dispatch_on`),
-    /// and the parameters read here. `codes`, `gap`, `packs` and `devices` read no Runtime.
+    /// and the parameters read here. `codes`, `gap`, `packs`, `devices` and `standby packages` read
+    /// no Runtime.
     pub connection: Connection<'a>,
     /// Workflow #434 LAB-5G1b: the answer budget. `None` (actinglab): the whole answer, the line
     /// the command line prints. `Some`: handed to the step that shapes the answer of `status`,
@@ -178,10 +180,14 @@ pub fn serves(operation: &Operation) -> bool {
 
 /// Workflow #526 standby (since 0.12.193): whether `operation`, a row [`serves`] names, is served
 /// only by a program that handed over its package reader (`standby::set_package_reader`): the row
-/// `standby`, which lists packages by the Runtime's own judgement of them. The Lab's MCP server,
-/// which reads no packages, gives the row to a `serve` child of actinglab, which does.
+/// `standby` and (since 0.12.200) `standby packages`, which list packages by the Runtime's own
+/// judgement of them. The Lab's MCP server, which reads no packages, gives the row to a `serve` child
+/// of actinglab, which does.
 pub fn reads_packages(operation: &Operation) -> bool {
-    operation.name == standby::ROW
+    matches!(
+        operation.name.as_str(),
+        standby::ROW | standby::PACKAGES_ROW
+    )
 }
 
 /// The operation `operation` with `params`, as its line, for `caller`.
@@ -200,6 +206,13 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
             "gap" => capability_gap::dispatch(&argv),
             _ => packs::dispatch_within(&argv, caller.budget),
         });
+    }
+    // Workflow #526 standby (since 0.12.200): `standby packages` reads the game root it names and
+    // nothing else, before the place is asked for: an installer asks it before anything is installed.
+    if name == standby::PACKAGES_ROW {
+        return match standby_packages_line(operation, params) {
+            Ok(exit) | Err(exit) => exit,
+        };
     }
     // #398 DB-1: `devices bind` against a candidate configuration binds into the state root the
     // candidate names, not the located one: its line needs none. Fix round 1: it is built before
@@ -570,18 +583,39 @@ fn standby_line(
 ) -> Result<Exit, Exit> {
     let client = connect(state_root, connection)?;
     let read = standby::read(&client, text(params, "instance")).map_err(standby_failed)?;
-    let reader = standby::package_reader().ok_or_else(|| {
-        cli_line::failure(
-            &cli_line::usage_invalid(Some(standby::ROW), ArgumentProblem::Unknown),
-            Some(standby::NO_READER_TEXT),
-        )
-    })?;
+    let reader = package_reader(standby::ROW)?;
     let sources = packs::standard_pack_sources(place.root.as_deref())
         .map_err(|error| cli_line::refused(&error.outcome(), None))?;
     Ok(cli_line::success(
         standby::answer(&read, &sources, reader, switch(params, "all")),
         &Outcome::new(ReceiptCode::RuntimeFactSnapshotCompleted),
     ))
+}
+
+/// Workflow #526 standby (since 0.12.200; [`standby::packages`]): `standby packages --root <dir>`: the
+/// registered standby packages of one game root, by server, listed by the program's package reader
+/// without a Runtime; a root that does not read refuses the row.
+fn standby_packages_line(operation: &Operation, params: &Map<String, Value>) -> Result<Exit, Exit> {
+    if let Some((further, _)) = further_flags(operation, params).first() {
+        return Err(usage(&flag_name(further), ArgumentProblem::Unknown));
+    }
+    let root = text(Params::of(&operation.name, params), ROOT_PARAM)
+        .ok_or_else(|| usage(core_reads::ROOT_FLAG, ArgumentProblem::Required))?;
+    let reader = package_reader(standby::PACKAGES_ROW)?;
+    let answer = standby::packages(Path::new(root), reader)
+        .map_err(|outcome| cli_line::refused(&outcome, None))?;
+    Ok(completed(Value::Object(answer)))
+}
+
+/// Workflow #526 standby: the program's package reader for the row `row`, which a program without one
+/// does not serve.
+fn package_reader(row: &str) -> Result<standby::PackageReader, Exit> {
+    standby::package_reader().ok_or_else(|| {
+        cli_line::failure(
+            &cli_line::usage_invalid(Some(row), ArgumentProblem::Unknown),
+            Some(standby::NO_READER_TEXT),
+        )
+    })
 }
 
 /// Workflow #526 standby: the line of `standby set` and `standby clear`: what is in effect

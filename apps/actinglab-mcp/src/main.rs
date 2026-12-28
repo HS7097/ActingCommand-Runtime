@@ -152,8 +152,9 @@ mod gate_frames_answer;
 // a `serve` child, and the texts it read are never written to a file.
 #[cfg(test)]
 mod gate_unknown_screen_s4;
-// Test-only: Workflow #526 standby, the rows `standby`, `standby set` and `standby clear` are offered
-// as the tools of their names with their parameters, `standby` served by a `serve` child.
+// Test-only: Workflow #526 standby, the rows `standby`, `standby set`, `standby clear` and `standby
+// packages` are offered as the tools of their names with their parameters, `standby` and `standby
+// packages` served by a `serve` child.
 #[cfg(test)]
 mod gate_526_standby_lab;
 // Test-only: External runners L1, the rows that change an external runner are offered with their

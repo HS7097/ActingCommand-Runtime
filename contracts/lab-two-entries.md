@@ -1034,8 +1034,8 @@ sentence fails that test.
       process; since LAB-6S0 (0.12.58) so are the rows whose `detach` the front gives true
       (`tools::SUPPLIED`: `deploy` and `rollback`, section 5). Since LAB-5G4b every other offered
       row (the three `app` rows, `standard-pack check`, `standard-pack ready` and `package
-      variables`, since Workflow #526 standby `standby`, which reads packages, the debugging
-      and authoring rows
+      variables`, since Workflow #526 standby `standby` and `standby packages`, which read packages,
+      the debugging and authoring rows
       actinglab's own commands serve, `record draft` among them: actinglab's own command since
       LAB-5G4c, 0.12.57, MCP's `ac_binding_draft` ported; register §1.287, "Slice LAB-5G4c") is
       served by a `serve` child ("Calls served by `serve` children", below). Since LAB-6S0 no
@@ -1786,6 +1786,18 @@ package"). They send no request of their own kind.
 - `standby` reads packages, which `lab-ops` does not: actinglab hands it its reader
   (`lab_ops::standby::set_package_reader`), and the MCP server, which has none, gives the row to a
   `serve` child.
+- `standby packages --root <dir>` (`ac_standby_packages`; since 0.12.200, entry `lab` only) lists the
+  same packages where no Runtime runs yet, as an installer needs them: of one game root, installed or
+  a bundle laid out as one (its directory named as its game; no zip), by the same reader and the same
+  judgement. It reads that root alone: no installation, no state root, no configuration. `servers`
+  holds, for each server the root lists packages of, the members `standby --all` answers of an
+  application bound to it: `game_id`, `server_id`, `packages`, `unfit_total` and `unfit`; both lists
+  are empty where the root registers none, which is no failure. `not_judged` names what only the
+  Runtime tells, once an instruction names the package: `application_game`, whether the application
+  is of this game and server (`game_unknown`, `other_server`), and `models_installed`, whether the
+  recognition models a package needs are installed (`package_unreadable`). A path that holds no game
+  root is refused (`--root` `unusable`), and so is a root with a file that does not read; a package
+  that does not read is a warning.
 
 #### A live view probe (the console's live view)
 
