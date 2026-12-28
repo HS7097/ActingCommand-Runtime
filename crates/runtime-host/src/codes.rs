@@ -1124,7 +1124,7 @@ actingcommand_contract::outcome_codes! {
         MonitorMetadataFailed => "monitor_metadata_failed": error / none,
         MonitorPolicyInvalid => "monitor_policy_invalid": error / none,
         MonitorProbeIdIssueFailed => "monitor_probe_id_issue_failed": error / none,
-        MonitorRecordInvalid => "monitor_record_invalid": fatal / none,
+        MonitorRecordInvalid => "monitor_record_invalid": error / none,
         MonitorRecoveryFencingStateInvalid => "monitor_recovery_fencing_state_invalid": error / none,
         MonitorRevisionOverflow => "monitor_revision_overflow": error / none,
         MonitorSourceChanged => "monitor_source_changed": error / none,

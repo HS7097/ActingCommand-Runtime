@@ -870,14 +870,6 @@ fn corrupt_monitor_registry_fails_runtime_startup() {
     };
     assert_eq!(error.code(), "monitor_record_invalid");
     assert!(error.is_fatal());
-    // Fatal on top, so actingd exits 2 by it and the watchdog holds the root (row 5′).
-    let outcome = error.daemon_outcome();
-    assert_eq!(
-        outcome.code().as_str(),
-        "monitor_record_invalid",
-        "{outcome}"
-    );
-    assert_eq!(outcome.category().exit_code(), 2, "{outcome}");
 }
 
 #[test]

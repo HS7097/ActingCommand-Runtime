@@ -678,7 +678,7 @@ hand. The [summary](README.md) says what each column means. 1327 codes.
 | `monitor_policy_invalid` | error | none | 0.12.0 | active | settled | written | Monitor configuration would halt the host if a policy failed registry validation. |
 | `monitor_probe_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted because it could not issue the identities for a monitor probe. |
 | `monitor_record_dropped` | info | none | 0.12.137 | active | settled | written | Startup omitted a configured monitor for an alias absent from the active registry and recorded a clear for it. |
-| `monitor_record_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor record invalid. |
+| `monitor_record_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor record invalid. |
 | `monitor_recovery_fencing_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor recovery fencing state invalid. |
 | `monitor_revision_overflow` | error | none | 0.12.0 | active | settled | written | The monitor registry could not advance its revision for a change. |
 | `monitor_source_changed` | error | none | 0.12.0 | active | settled | written | The legacy monitor journal yielded a different byte count than its metadata reported. |

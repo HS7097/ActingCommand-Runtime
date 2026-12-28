@@ -10508,7 +10508,7 @@
       "handling": "Check the identifier issuer and monitor state after restart. Verify the probe schedule before depending on further monitoring."
     },
     "monitor_record_invalid": {
-      "category": "fatal",
+      "category": "error",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
