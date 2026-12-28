@@ -24,8 +24,9 @@
 //   `range_min` 0 and `range_max` 80, or `wrong_type`; 80 is taken. Beside `--capture` the four
 //   verbs refuse it, `conflicting`: their live forms read no allowance of a saved frame.
 // - `tpl_offline_t4_without_the_option_the_answer_is_as_before`: without the option `recognize`'s
-//   answer holds the members it held before, its template evaluations none named `allowance`, and
-//   no answer of the readers on the template mentions an allowance.
+//   answer holds the members it held before (and, since 0.12.199, `smoothed_retry`, which every
+//   answer of an offline reader has), its template evaluations none named `allowance`, and no answer
+//   of the readers on the template mentions an allowance.
 // - `tpl_offline_t5_the_mcp_face_takes_the_member`: through `serve --stdio --front mcp`, the row
 //   `recognize` with `template_allowance_milli` 30 passes and names it, without it fails, and with
 //   81 is refused `validation_failed`.
@@ -567,7 +568,8 @@ fn tpl_offline_t4_without_the_option_the_answer_is_as_before() {
             "template",
             "color",
             "evaluation",
-            "match_metric"
+            "match_metric",
+            "smoothed_retry"
         ],
         "{recognized}"
     );

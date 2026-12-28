@@ -87,7 +87,18 @@ pub(super) fn run_version(global: &GlobalOptions, args: &[String]) -> CliOutcome
     Ok(version_data())
 }
 
+/// Since 0.12.199: the option of the offline commands that judge saved frames
+/// (`offline_rule::SMOOTHED_RETRY_FLAG`), as their help says it.
+const SMOOTHED_RETRY_OPTION: &str = "--smoothed-retry (a template short of its bar on a frame brought to the package's base is compared a second time, both sides smoothed, as a Runtime whose execution.smoothed_retry.enabled is true does; without it once, as the Runtime ships; the answer says which as smoothed_retry)";
+
 pub(super) fn help_data() -> Value {
+    // Workflow #503 LIST-A3.
+    let list_check = [
+        "--package <directory | .zip | .json container>",
+        "--frames <directory of PNG frames in file-name order: the step's dispatched frame, then every capture of its scan>",
+        "--step <operation id of one read_list step; absent: every read_list step of the task>",
+        SMOOTHED_RETRY_OPTION,
+    ];
     let mut help = json!({
         "usage": "actinglab [global-options] <command> [args]",
         "global_options": [
@@ -124,7 +135,8 @@ pub(super) fn help_data() -> Value {
                 "--out <the result file>",
                 "--seed <unsigned 64-bit integer: the run's draws, 0 without it>",
                 "--standard-pack-root <the root of the game directories: the shared tables a select step reads>",
-                "--variable <name>=<json> (repeatable, once per variable the package declares; replaces that variable's default, and gives a variable only a rule gives, which has none: without it such a run is refused)"
+                "--variable <name>=<json> (repeatable, once per variable the package declares; replaces that variable's default, and gives a variable only a rule gives, which has none: without it such a run is refused)",
+                SMOOTHED_RETRY_OPTION
             ],
             "operation validate": ["--repo <repository root>", "--operation-dir <repository-relative operation directory>"],
             "lab watch": crate::runtime_debug::watch_options(),
@@ -154,7 +166,8 @@ pub(super) fn help_data() -> Value {
                 "--scan <the step's scan declaration, a JSON file, with --select>",
                 "--parameter <name>=<value> (with --select; repeatable, once per parameter the package declares; replaces that parameter's declared default)",
                 "--variable <name>=<json> (with or without --select; repeatable, once per variable the package declares; replaces that variable's default, and gives a variable only a rule gives, which has none: without it such a run is refused)",
-                "--standard-pack-root <the root of the game directories: the shared tables a select step reads>"
+                "--standard-pack-root <the root of the game directories: the shared tables a select step reads>",
+                SMOOTHED_RETRY_OPTION
             ],
             "package bundle": [
                 "--applications <applications.json>", "--packs-root <directory of pack directories>",
@@ -213,12 +226,7 @@ pub(super) fn help_data() -> Value {
                 "--variable <name> (the variable one select step of the package reads)",
                 "--fixed <name,name,...> (the names to fix the select to, in an order of preference; absent: the variable's default)"
             ],
-            // Workflow #503 LIST-A3.
-            "package list-check": [
-                "--package <directory | .zip | .json container>",
-                "--frames <directory of PNG frames in file-name order: the step's dispatched frame, then every capture of its scan>",
-                "--step <operation id of one read_list step; absent: every read_list step of the task>"
-            ]
+            "package list-check": list_check
         },
         "compatibility_notes": {
             "recognize --target": "target output includes width, height, matched_rect, and the shared evaluation object"
@@ -253,7 +261,8 @@ pub(super) fn help_data() -> Value {
         allowance,
         variants,
         factor,
-        anchors
+        anchors,
+        SMOOTHED_RETRY_OPTION
     ]);
     help["command_options"]["detect-page"] = json!([
         scene,
@@ -262,10 +271,18 @@ pub(super) fn help_data() -> Value {
         allowance,
         variants,
         factor,
-        anchors
+        anchors,
+        SMOOTHED_RETRY_OPTION
     ]);
-    help["command_options"]["current-page"] =
-        json!([scene, package, allowance, variants, factor, anchors]);
+    help["command_options"]["current-page"] = json!([
+        scene,
+        package,
+        allowance,
+        variants,
+        factor,
+        anchors,
+        SMOOTHED_RETRY_OPTION
+    ]);
     help["command_options"]["is-visible"] = json!([
         "<target> | --target <id>",
         scene,
@@ -273,7 +290,8 @@ pub(super) fn help_data() -> Value {
         allowance,
         variants,
         factor,
-        anchors
+        anchors,
+        SMOOTHED_RETRY_OPTION
     ]);
     // Workflow #392 DA-L0: one saved frame of the base's ratio or wider, read offline. Workflow
     // #522 S2: or of any size under a rule given, or the factor swept.
@@ -317,7 +335,8 @@ pub(super) fn help_data() -> Value {
         allowance,
         variants,
         factor,
-        anchors
+        anchors,
+        SMOOTHED_RETRY_OPTION
     ]);
     // The colors of one rectangle on saved frames, to set a threshold by, offline.
     help["command_options"]["color probe"] = json!([

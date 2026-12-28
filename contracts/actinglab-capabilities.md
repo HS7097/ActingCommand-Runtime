@@ -98,12 +98,27 @@ Runtime's switch of the second comparison on a resampled frame (`execution.smoot
 off by default and on a Runtime that renders no row of it), refused alike, and judge by it as its
 runs do ([runtime-config.md](runtime-config.md), "A second comparison on a resampled frame",
 "Live"); a template evaluation of any answer that reached its bar only on that comparison carries
-`smoothed` `{sigma_milli, scale_milli, dx, dy}`. The offline readings of a saved frame larger than
-the base compare a second time, the evaluator's own default, whatever the Runtime's switch says:
-they are how saved frames are checked before the switch is turned on (but `layout probe
---calibration-root`, below). Workflow #392 RM-1b: a
+`smoothed` `{sigma_milli, scale_milli, dx, dy}`. Workflow #392 RM-1b: a
 template read from one of the instance's variants is compared once, live and offline alike, as
 the instance's runs compare it.
+
+Since 0.12.199 the offline readings of a saved frame larger than the base compare a template once
+too, as the Runtime ships, and a second time only with `--smoothed-retry` (MCP `smoothed_retry`),
+given to judge as a Runtime whose `execution.smoothed_retry.enabled` is `true` does; until then they
+compared a second time whatever the switch said (but for the page of `observe --scene`, compared
+once, beside targets compared twice). The commands that take it are `recognize`,
+`detect-page`, `current-page`, `is-visible`, the dry runs of `tap-target` and `navigate`, the
+`--scene` paths of `observe`, `do`, `ensure` and `wait`, `unknown-screen probe`, `resource
+regression` (one switch for the whole run), `replay` (with and without `--select`), `package
+list-check` and `package dry-run`, beside `layout probe --calibration-root`, below, since 0.12.198.
+Each answer says which it was, `smoothed_retry` `true` or `false`, and so do the details of a
+refusal the reading decided (no page, two pages, the page of no guard, a target not found, a wait
+not met, a failed run of cases, frames or list steps). It reads no Runtime: whoever asks says how
+the Runtime is set. Where no saved frame is judged the switch is refused `validation_failed`
+(`conflicting`): beside `--capture`, without `--scene`, with `detect-page --check-pages`, which
+evaluates nothing and whose answer does not carry the member (nor does `recognize`'s for a
+click-only target). `recover --scene`, `locate`, `layout probe` without a calibration root and
+`recognition-regression` compare once in any case and do not take it.
 
 Workflow #392 DA-L0 (0.12.83; [display-adapter.md](display-adapter.md) section 14): `layout probe
 --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px <n>]

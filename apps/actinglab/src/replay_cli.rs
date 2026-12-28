@@ -50,8 +50,14 @@
 //! file; its ledger position the offline one. A view that binds no server and no game is refused
 //! `replay_facts_invalid`, never completed from the package's; the report `facts` names the
 //! instance's alias.
+//!
+//! Since 0.12.199 (`contracts/runtime-config.md`, "A second comparison on a resampled frame"): both
+//! replays compare a template short of its bar on a frame brought to the package's base once, as the
+//! Runtime ships, and a second time only with `--smoothed-retry`; the replay, a refused one in its
+//! details, says which (`smoothed_retry`).
 
 use super::codes::ActinglabCode;
+use super::offline_rule::{SMOOTHED_RETRY_FLAG, SMOOTHED_RETRY_MEMBER};
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Detail;
@@ -83,7 +89,7 @@ const REPLAY_FACTS_SNAPSHOT_PREFIX: &str = "snapshot:replay:";
 /// A scan declaration is a few hundred bytes; a saved one stays well inside this bound.
 const MAX_SCAN_BYTES: u64 = 1024 * 1024;
 /// Workflow #434 LAB-5B2: the flags `replay` takes.
-pub(crate) const REPLAY_FLAGS: [&str; 9] = [
+pub(crate) const REPLAY_FLAGS: [&str; 10] = [
     "--package",
     "--frames",
     "--facts",
@@ -93,7 +99,11 @@ pub(crate) const REPLAY_FLAGS: [&str; 9] = [
     "--variable",
     "--seed",
     crate::lab_tables::STANDARD_PACK_ROOT_FLAG,
+    SMOOTHED_RETRY_FLAG,
 ];
+/// Since 0.12.199: the one of them that takes no value, nor one from the next word but `true` or
+/// `false` (`FlagArgs::parse_switches`).
+pub(crate) const REPLAY_SWITCHES: [&str; 1] = [SMOOTHED_RETRY_FLAG];
 
 pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Value> {
     let args = ReplayArgs::parse(global, flags)?;
@@ -117,9 +127,10 @@ pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome
                 variables: &args.variables,
             },
             args.standard_pack_root.as_deref(),
+            args.smoothed_retry,
         );
     }
-    let task = admit(&args.package)?;
+    let task = admit(&args.package, args.smoothed_retry)?;
     // Workflow #455 TK-1: the package's parameters and variables at their defaults, each
     // `--variable` replacing its variable's, judged before any frame is read.
     let parameters = task
@@ -150,6 +161,7 @@ pub(super) fn run_replay(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome
     let mut payload = serde_json::to_value(&result)
         .map_err(|error| CliError::device(format!("failed to encode the replay: {error}")))?;
     payload["frames_given"] = json!(paths.len());
+    payload[SMOOTHED_RETRY_MEMBER] = json!(args.smoothed_retry);
     payload["facts"] = facts_used;
     payload["ocr"] = crate::offline_ocr::status();
     payload["production_global_ledger_written"] = json!(false);
@@ -186,6 +198,9 @@ struct ReplayArgs {
     seed: Option<u64>,
     /// Workflow #357 DB-2: the standard-pack root a select step's shared tables are read from.
     standard_pack_root: Option<PathBuf>,
+    /// Since 0.12.199: whether a template short of its bar on a frame brought to the package's base
+    /// is compared a second time, by either replay.
+    smoothed_retry: bool,
 }
 
 /// `--select <operation> --scan <file>`.
@@ -267,6 +282,7 @@ impl ReplayArgs {
             parameters,
             variables,
             seed,
+            smoothed_retry: super::offline_rule::smoothed_retry_once(flags)?,
         })
     }
 }
@@ -406,9 +422,10 @@ fn run_scan_replay(
     (facts, facts_used): (&OfflineReplayFacts, Value),
     given: GivenValues<'_>,
     standard_pack_root: Option<&Path>,
+    smoothed_retry: bool,
 ) -> CliOutcome<Value> {
     let declaration = read_scan(&select.declaration)?;
-    let task = admit(package)?;
+    let task = admit(package, smoothed_retry)?;
     let tables = crate::lab_tables::run_tables(standard_pack_root, &task, replay_instant(facts))?;
     let run_parameters = given_scan_parameters(&task, &given)?;
     let frames = paths
@@ -431,6 +448,7 @@ fn run_scan_replay(
         "task_id": task.task_label(),
         "operation_id": select.operation,
         "frames_given": paths.len(),
+        SMOOTHED_RETRY_MEMBER: smoothed_retry,
         "facts": facts_used,
         "ocr": crate::offline_ocr::status(),
         "production_global_ledger_written": false,
@@ -485,7 +503,7 @@ pub(crate) fn scan_replay_parameters(
     variables: &[(String, Value)],
 ) -> CliOutcome<actingcommand_lab::RunParameters> {
     given_scan_parameters(
-        &admit(package)?,
+        &admit(package, false)?,
         &GivenValues {
             parameters,
             variables,
@@ -661,15 +679,23 @@ fn replay_instant(facts: &OfflineReplayFacts) -> u64 {
 }
 
 /// The package at `package`, read by its path (Workflow #336 option 丙: no reference is given
-/// or compared) with the Runtime's OCR provider when actinglab has one.
-fn admit(package: &Path) -> CliOutcome<PreparedContainedTask> {
-    admit_with(package, crate::offline_ocr::lab_ocr())
+/// or compared) with the Runtime's OCR provider when actinglab has one; `smoothed_retry` as
+/// [`admit_with`] takes it.
+fn admit(package: &Path, smoothed_retry: bool) -> CliOutcome<PreparedContainedTask> {
+    admit_with(package, crate::offline_ocr::lab_ocr(), smoothed_retry)
 }
 
 /// Workflow #503 LIST-A3: [`admit`] with the OCR provider `ocr`, the one recognition set-up of the
 /// replay and of `package list-check` (the process's provider, or a test's scripted one): a pack
-/// that declares an OCR target is refused `lab_ocr_unavailable` when `ocr` reads no text.
-pub(crate) fn admit_with(package: &Path, ocr: &LabOcr) -> CliOutcome<PreparedContainedTask> {
+/// that declares an OCR target is refused `lab_ocr_unavailable` when `ocr` reads no text. Since
+/// 0.12.199 (`contracts/runtime-config.md`, "A second comparison on a resampled frame"): its run
+/// compares a template short of its bar a second time when `smoothed_retry` (`--smoothed-retry`),
+/// once otherwise, as the Runtime ships.
+pub(crate) fn admit_with(
+    package: &Path,
+    ocr: &LabOcr,
+    smoothed_retry: bool,
+) -> CliOutcome<PreparedContainedTask> {
     let package = if package.is_absolute() {
         package.to_path_buf()
     } else {
@@ -691,13 +717,15 @@ pub(crate) fn admit_with(package: &Path, ocr: &LabOcr) -> CliOutcome<PreparedCon
     )
     .map_err(|error| CliError::package_invalid(error.to_string()))?;
     crate::offline_ocr::require_package(&bundle, ocr)?;
-    PreparedContainedTask::from_bundle(bundle).map_err(|error| {
-        CliError::package_invalid(format!(
-            "{}: {}",
-            error.code(),
-            error.detail().unwrap_or("task preparation failed")
-        ))
-    })
+    PreparedContainedTask::from_bundle(bundle)
+        .map(|task| task.with_smoothed_retry(smoothed_retry))
+        .map_err(|error| {
+            CliError::package_invalid(format!(
+                "{}: {}",
+                error.code(),
+                error.detail().unwrap_or("task preparation failed")
+            ))
+        })
 }
 
 /// One instance's facts as a Runtime answers them: the result of `actingctl facts --instance`

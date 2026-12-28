@@ -36,6 +36,12 @@ pub struct ReadonlyRecognitionInput {
     /// anchor area and the insets), under which every frame is brought to its scale frame by the
     /// kernel's frame gate (`crate::scene_under_rule`); `None` reads every frame as before.
     pub display_rule: Option<crate::OfflineDisplayRule>,
+    /// Since 0.12.199 (`contracts/runtime-config.md`, "A second comparison on a resampled frame"):
+    /// whether a template short of its bar on a frame the frame gate resampled is compared a second
+    /// time, both sides smoothed: what `execution.smoothed_retry.enabled` is on the Runtime asked
+    /// about (`--smoothed-retry`). `false` compares once, as the Runtime ships; the evaluator's own
+    /// default is not it.
+    pub smoothed_retry: bool,
 }
 
 /// Workflow #522 S2 (`contracts/display-adapter.md` sections 12 and 14): the bounds, in

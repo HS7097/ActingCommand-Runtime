@@ -624,7 +624,11 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         }
         [cmd] if cmd == "observe" => lab2_cli::run_observe(&invocation.global, &invocation.args),
         [cmd] if cmd == "replay" => {
-            replay_cli::run_replay(&invocation.global, &FlagArgs::parse(&invocation.args)?)
+            // Since 0.12.199: its switch takes no value from the next word but `true` or `false`.
+            replay_cli::run_replay(
+                &invocation.global,
+                &FlagArgs::parse_switches(&invocation.args, &replay_cli::REPLAY_SWITCHES),
+            )
         }
         [cmd] if cmd == "recognition-regression" => {
             recognition_regression::run_recognition_regression(

@@ -565,6 +565,10 @@ mod gate_522_s2;
 // Workflow #522 C4: a calibration candidate on one saved frame, offline.
 #[path = "gate_522_c4.rs"]
 mod gate_522_c4;
+// Since 0.12.199: every offline reading of a saved frame compares a template once, as the Runtime
+// ships, and a second time only with `--smoothed-retry`; its answer says which.
+#[path = "gate_smoothed_default.rs"]
+mod gate_smoothed_default;
 // Workflow #522 C: `layout boxes`, every box of a page on a translation, the identity and a pure
 // scale, its answer's members and its picture, and its refusals.
 #[path = "gate_522_c.rs"]
@@ -4114,11 +4118,19 @@ fn lab2_chain_acceptance_min_projection_and_error_shape_are_actionable() {
     let observe_elapsed = observe_started.elapsed();
 
     assert_eq!(observe.exit_code(), 0);
-    let data = observe.envelope.data.as_ref().unwrap();
+    // Since 0.12.199 every answer says how it compared, a member Min never drops: the projection is
+    // measured beside it. 1 KiB is what Min aims at (`contracts/page-projection.md`); its hard limit
+    // holds for the whole answer.
+    let mut data = observe.envelope.data.clone().unwrap();
+    assert!(serde_json::to_string(&data).unwrap().len() <= 2048);
+    assert_eq!(
+        data.as_object_mut().unwrap().remove("smoothed_retry"),
+        Some(json!(false))
+    );
     assert!(
-        serde_json::to_string(data).unwrap().len() <= 1024,
+        serde_json::to_string(&data).unwrap().len() <= 1024,
         "min projection data exceeded 1 KiB: {}",
-        serde_json::to_string(data).unwrap().len()
+        serde_json::to_string(&data).unwrap().len()
     );
     assert!(
         observe_elapsed < Duration::from_millis(300),

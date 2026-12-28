@@ -30,9 +30,15 @@ pub(super) fn run_resource(
     args: &[String],
 ) -> CliOutcome<Value> {
     // Workflow #434 LAB-5B4: `compile-maa`'s command line is parsed by its read list, which
-    // refuses a word the list does not hold, before `--repo` is read.
+    // refuses a word the list does not hold, before `--repo` is read. Since 0.12.199:
+    // `regression`'s switch takes no value from the next word but `true` or `false`.
     let flags = if sub == "compile-maa" {
         FlagArgs::parse_reading(args, &maa_task_graph::COMPILE_MAA_READS)?
+    } else if sub == "regression" {
+        FlagArgs::parse_switches(
+            args,
+            &crate::resource_verify::regression::REGRESSION_SWITCHES,
+        )
     } else {
         FlagArgs::parse(args)?
     };

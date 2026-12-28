@@ -87,7 +87,9 @@ const UNREAD_READING: &str = "the text does not tell the screen's buttons (unrea
 /// its game; the server whose feature package reads the frame; and what the frame's instance has of
 /// its own: its display rule (none: the map a frame without one takes, or the game root's own
 /// declaration's), what was given of one without its factor, its template allowance and its template
-/// variants.
+/// variants; and, since 0.12.199, whether a template short of its bar (an icon, a mark of a page) is
+/// compared a second time, as a run does where `execution.smoothed_retry.enabled` is on (`false`:
+/// once, as the Runtime ships).
 #[derive(Debug, Clone)]
 pub struct UnknownScreenProbeRequest {
     pub scene: PathBuf,
@@ -97,6 +99,7 @@ pub struct UnknownScreenProbeRequest {
     pub rule_parts: Option<DisplayRuleParts>,
     pub template_allowance: TemplateAllowance,
     pub template_variants: Vec<String>,
+    pub smoothed_retry: bool,
 }
 
 /// What was given of a display rule without its factor (since 0.12.188): it is no rule. Beside a game
@@ -342,7 +345,8 @@ pub fn probe_unknown_screen(
     } = root.admit(watched.clone())?;
     let package = package
         .with_template_allowance(request.template_allowance)
-        .with_template_variants(&request.template_variants);
+        .with_template_variants(&request.template_variants)
+        .with_smoothed_retry(request.smoothed_retry);
     let saved = saved_scene(&request.scene)?;
     let frame = (saved.width(), saved.height());
     let base = package.resolution();

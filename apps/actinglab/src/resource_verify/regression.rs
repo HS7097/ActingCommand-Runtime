@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! #463 RC-1 (`contracts/resource-regression-case.md`, "The operation"): `actinglab resource
-//! regression --repo <checkout> [--game <game>] [--case <case>] [--package-id <id>]` runs the
-//! regression cases of a resource repository's checkout offline, each paired with its package
-//! under the checkout's `packs/`, through the Lab's runner (`actingcommand_lab`'s
-//! `read_regression_case` and `RegressionPackage`, the functions `record stop` will call too), and
-//! answers every case's verdict and the counts.
+//! regression --repo <checkout> [--game <game>] [--case <case>] [--package-id <id>]
+//! [--smoothed-retry]` runs the regression cases of a resource repository's checkout offline, each
+//! paired with its package under the checkout's `packs/`, through the Lab's runner
+//! (`actingcommand_lab`'s `read_regression_case` and `RegressionPackage`, the functions `record stop`
+//! will call too), and answers every case's verdict and the counts.
 //!
 //! - **The cases** are the directories `regression/<game>/<case>/`, in the order of their names;
 //!   `--game` (actinglab's global option) keeps one game's, `--case` the directories of one name,
 //!   `--package-id` the cases whose `case.json` names that package. A directory without a
 //!   readable `case.json` is a case of its own, `failed` (`case_missing`), unless `--package-id`
 //!   is given, since its package is not known. No case selected is refused.
-//! - **The package** of a case is admitted once per run, however many cases name it.
+//! - **The package** of a case is admitted once per run, however many cases name it. Since 0.12.199
+//!   every case of a run is compared alike: a template short of its bar once, as the Runtime ships,
+//!   or, with `--smoothed-retry`, a second time (`contracts/runtime-config.md`, "A second comparison
+//!   on a resampled frame"); the answer and the refusal's details say which (`smoothed_retry`).
 //! - **The answer** (fix round 1: it always fits and says which cases failed first): `repo` and
 //!   `counts`; a short row of a case ([`CaseRow`]) is its `path`, `id`, `package_id`, verdict, the
 //!   checks that did not pass (each with its word and what it names, without its `detail`) and its
@@ -42,9 +45,17 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The three flags `resource regression` reads (its game is actinglab's global `--game`); every
+/// The four flags `resource regression` reads (its game is actinglab's global `--game`); every
 /// other flag is refused.
-pub(crate) const REGRESSION_FLAGS: [&str; 3] = ["--repo", "--case", "--package-id"];
+pub(crate) const REGRESSION_FLAGS: [&str; 4] = [
+    "--repo",
+    "--case",
+    "--package-id",
+    crate::offline_rule::SMOOTHED_RETRY_FLAG,
+];
+/// Since 0.12.199: the one of them that takes no value, nor one from the next word but `true` or
+/// `false` (`FlagArgs::parse_switches`).
+pub(crate) const REGRESSION_SWITCHES: [&str; 1] = [crate::offline_rule::SMOOTHED_RETRY_FLAG];
 /// The directory of a checkout that holds the cases, by game, and the one that holds the
 /// packages, by `package_id`.
 const REGRESSION_DIRECTORY: &str = "regression";
@@ -54,12 +65,13 @@ const PACKS_DIRECTORY: &str = "packs";
 /// own line and the MCP server's answer budget whatever the number of cases.
 pub(crate) const ROWS_LISTED_MAX: usize = 10;
 
-pub(crate) fn regression_options() -> [&'static str; 4] {
+pub(crate) fn regression_options() -> [&'static str; 5] {
     [
         "--repo <a resource repository's checkout>",
         "--game <game> (global option: only the cases under regression/<game>/)",
         "--case <the name of a case's directory>",
         "--package-id <the package_id a case names>",
+        "--smoothed-retry (for the whole run: a template short of its bar on a scene brought to its package's base is compared a second time, both sides smoothed, as a Runtime whose execution.smoothed_retry.enabled is true does; without it once, as the Runtime ships; the answer says which as smoothed_retry)",
     ]
 }
 
@@ -69,6 +81,8 @@ struct RegressionRequest {
     game: Option<String>,
     case: Option<String>,
     package_id: Option<String>,
+    /// Since 0.12.199: whether the run compares a template short of its bar a second time.
+    smoothed_retry: bool,
 }
 
 /// A case's directory, `regression/<game>/<case>/`.
@@ -101,11 +115,13 @@ pub(crate) struct CaseRow {
     warnings: Vec<RegressionWarning>,
 }
 
-/// The answer: the counts; when a case failed, how many did not pass and how many rows are listed;
-/// the rows (see the module header); the run's warnings.
+/// The answer: how the run compared, for every case alike (since 0.12.199); the counts; when a case
+/// failed, how many did not pass and how many rows are listed; the rows (see the module header); the
+/// run's warnings.
 #[derive(Serialize)]
 struct RegressionAnswer {
     repo: String,
+    smoothed_retry: bool,
     counts: RegressionCounts,
     #[serde(skip_serializing_if = "Option::is_none")]
     failed_total: Option<usize>,
@@ -162,6 +178,7 @@ pub(crate) fn run_resource_regression(
             request.game.is_some() || request.case.is_some() || request.package_id.is_some();
         let answer = RegressionAnswer {
             repo,
+            smoothed_retry: request.smoothed_retry,
             counts,
             failed_total: None,
             listed: None,
@@ -184,6 +201,7 @@ pub(crate) fn run_resource_regression(
     );
     let answer = RegressionAnswer {
         repo,
+        smoothed_retry: request.smoothed_retry,
         counts,
         failed_total: Some(total),
         listed: Some(rows.len()),
@@ -263,7 +281,7 @@ impl CaseRow {
 }
 
 /// The usage checks, before anything is read: the global options that name a device, a Runtime,
-/// an instance or a server, then the three flags and their values.
+/// an instance or a server, then the four flags and their values.
 fn parse_request(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<RegressionRequest> {
     if global.run_root.is_some()
         || global.instance.is_some()
@@ -317,6 +335,7 @@ fn parse_request(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<Regress
         game: global.game.clone(),
         case: optional("--case")?,
         package_id: optional("--package-id")?,
+        smoothed_retry: flags.bool(crate::offline_rule::SMOOTHED_RETRY_FLAG),
     })
 }
 
@@ -425,9 +444,13 @@ impl CasePackages for CheckoutPackages<'_> {
     fn package(&mut self, package_id: &str) -> &Result<RegressionPackage, RegressionCheck> {
         let package_dir = self.request.repo.join(PACKS_DIRECTORY).join(package_id);
         let ocr = self.ocr;
+        let smoothed_retry = self.request.smoothed_retry;
         self.admitted
             .entry(package_id.to_owned())
-            .or_insert_with(|| RegressionPackage::load(&package_dir, ocr))
+            .or_insert_with(|| {
+                RegressionPackage::load(&package_dir, ocr)
+                    .map(|package| package.with_smoothed_retry(smoothed_retry))
+            })
     }
 }
 

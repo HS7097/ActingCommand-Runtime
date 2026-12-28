@@ -923,9 +923,9 @@ pub struct RecognitionEvaluator {
     template_variants: std::collections::BTreeMap<String, String>,
     /// Workflow #392 RM-1: whether a template that did not reach its bar on a scene the frame gate
     /// resampled is compared once more, both sides smoothed ([`Self::with_smoothed_retry`]); on by
-    /// default, which the Lab's offline readings keep. The Runtime sets it from its configuration's
-    /// switch, off unless the configuration turns it on (fix round 1, the coordinator's ruling of
-    /// 12-06, item 20).
+    /// default. The Runtime sets it from its configuration's switch, off unless the configuration
+    /// turns it on (fix round 1, the coordinator's ruling of 12-06, item 20); since 0.12.199 the
+    /// Lab's offline readings set it too, off unless they are told so.
     smoothed_retry: bool,
     /// Workflow #392 DA-2b-A: the layout this evaluator's regions were placed for
     /// ([`Self::on_scene`]); `None` for the package's own evaluator, whose regions are the base's.

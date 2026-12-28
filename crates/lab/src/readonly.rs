@@ -131,9 +131,10 @@ impl<P: LabPorts> Lab<P> {
     }
 }
 
-/// The input's package evaluator, judging under the input's template allowance (#479 TPL-ALLOW):
-/// the one evaluator `recognize`, `detect-page`, `current-page`, `is-visible` and the layout probe
-/// read.
+/// The input's package evaluator, judging under the input's template allowance (#479 TPL-ALLOW)
+/// and, since 0.12.199, comparing a second time only where the input says so
+/// (`ReadonlyRecognitionInput::smoothed_retry`): the one evaluator `recognize`, `detect-page`,
+/// `current-page`, `is-visible`, `tap-target`, `navigate` and the layout probe read.
 pub(crate) fn load_evaluator<P: LabPorts>(
     _lab: &mut Lab<P>,
     input: &mut crate::ReadonlyRecognitionInput,
@@ -148,7 +149,8 @@ pub(crate) fn load_evaluator<P: LabPorts>(
                 "externally verified resource bundle has no recognition evaluator",
             )
         })?
-        .with_template_allowance(input.template_allowance);
+        .with_template_allowance(input.template_allowance)
+        .with_smoothed_retry(input.smoothed_retry);
     Ok((evaluator, Vec::new()))
 }
 

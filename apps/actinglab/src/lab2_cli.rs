@@ -187,6 +187,8 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
     let template_variants = super::offline_variants::template_variants_option(&flags)?;
+    // Since 0.12.199: whether a template short of its bar is compared a second time.
+    let smoothed_retry = super::offline_rule::smoothed_retry(&flags, saved_scene(&flags))?;
     let ids = Lab2Ids::new();
     let instance = lab2_instance(global, &flags);
     let resources =
@@ -196,14 +198,17 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
     let resources =
         super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
     let (evaluator, _) = super::contained_resources::recognition_pipeline(&resources)?;
-    let evaluator = judged_under(evaluator, template_allowance);
+    let evaluator = judged_under(evaluator, template_allowance, smoothed_retry);
     super::offline_ocr::require_pages(&resources)?;
     let view = super::contained_resources::observation_resources(&resources)?;
     // #411 Lab B-2: one to five frames, oldest first, the last the current frame; target
     // consensus reads the last frames it requires.
     let loaded_scene = load_lab2_scene(global, &flags, &evaluator)?;
     let frames = loaded_scene.frames();
-    let (outcome, recovery_hint) = observation::detect(resources, &frames, template_allowance)?;
+    let (outcome, recovery_hint) =
+        observation::detect(resources, &frames, template_allowance, smoothed_retry).map_err(
+            |refusal| super::offline_rule::refusal_stating_smoothed_retry(refusal, smoothed_retry),
+        )?;
     if outcome.matched {
         refuse_layouts_beyond_the_frames(&evaluator, &outcome.page, frames.len())?;
     }
@@ -252,6 +257,8 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
         "actions": actions,
         "arbitration": isolated_offline_projection(),
     });
+    // Since 0.12.199: how the observation compared.
+    let payload = super::offline_rule::stating_smoothed_retry(Ok(payload), smoothed_retry)?;
     // Workflow #428 LAB-OCR-DL: the deadline the switch raised the OCR inference to, when given.
     // #479 TPL-OFFLINE: and the template allowance the observation judged under, when given.
     // Workflow #392 V5b: and the template variants it read the package for, when given.
@@ -1957,9 +1964,10 @@ const LAB2_EVERY_PATH_READS: [&str; 4] = ["--instance", "--fields", "--pretty", 
 /// (read with `FlagArgs::bool`); a verb's paths read some of them. Workflow #434 LAB-5B4: nor do
 /// they take one from the next word, but `true` or `false` (`FlagArgs::parse_switches`); the
 /// register reads them (`cli_module::own_flags`). Workflow #428 LAB-OCR-DL: the switch that raises
-/// the OCR inference deadline, which only the `--scene` paths read. #517 BRIEF: the short line of
+/// the OCR inference deadline, which only the `--scene` paths read; since 0.12.199 the one of the
+/// second comparison (`offline_rule::smoothed_retry`), the same. #517 BRIEF: the short line of
 /// `observe --capture`, which only that path reads.
-pub(crate) const LAB2_SWITCHES: [&str; 10] = [
+pub(crate) const LAB2_SWITCHES: [&str; 11] = [
     "--capture",
     "--dry-run",
     "--allow-destructive",
@@ -1969,6 +1977,7 @@ pub(crate) const LAB2_SWITCHES: [&str; 10] = [
     "--pretty",
     "--verbose",
     super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+    super::offline_rule::SMOOTHED_RETRY_FLAG,
     brief::BRIEF_FLAG,
 ];
 
@@ -2002,7 +2011,9 @@ impl UnreadFlag {
 /// Workflow #428 LAB-OCR-DL: each `--scene` path of the four verbs reads the switch that raises the
 /// OCR inference deadline of its evaluation; no `--capture` path does. #479 TPL-OFFLINE: so with
 /// the template allowance of the instance whose saved frame it reads; a `--capture` path refuses
-/// it (`conflicting`). Workflow #392 V5b: and so with that instance's template variants.
+/// it (`conflicting`). Workflow #392 V5b: and so with that instance's template variants. Since
+/// 0.12.199: and so with the switch of the second comparison; a `--capture` path takes the Runtime's
+/// own (`session_backend::instance_live_settings`).
 const OBSERVE_SCENE: Lab2Path = Lab2Path {
     name: "observe --scene",
     reads: &[
@@ -2017,6 +2028,7 @@ const OBSERVE_SCENE: Lab2Path = Lab2Path {
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
         super::offline_variants::TEMPLATE_VARIANTS_FLAG,
+        super::offline_rule::SMOOTHED_RETRY_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2057,6 +2069,7 @@ const DO_SCENE: Lab2Path = Lab2Path {
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
         super::offline_variants::TEMPLATE_VARIANTS_FLAG,
+        super::offline_rule::SMOOTHED_RETRY_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2139,6 +2152,7 @@ const ENSURE_SCENE: Lab2Path = Lab2Path {
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
         super::offline_variants::TEMPLATE_VARIANTS_FLAG,
+        super::offline_rule::SMOOTHED_RETRY_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2189,6 +2203,7 @@ const WAIT_SCENE: Lab2Path = Lab2Path {
         super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
         super::readonly_cli::TEMPLATE_ALLOWANCE_FLAG,
         super::offline_variants::TEMPLATE_VARIANTS_FLAG,
+        super::offline_rule::SMOOTHED_RETRY_FLAG,
     ],
     repeats: &["--scene"],
 };
@@ -2345,11 +2360,15 @@ fn saved_scene(flags: &FlagArgs) -> bool {
 /// #479 TPL-OFFLINE: `evaluator` judging every template comparison of the saved frames under the
 /// template allowance `--template-allowance-milli` gave, by the evaluator's own
 /// `with_template_allowance`, the one a run of an instance of that allowance judges by; the
-/// evaluator as it is without the option.
+/// evaluator as it is without the option. Since 0.12.199: and comparing a template short of its bar a
+/// second time only when `smoothed_retry` (`--smoothed-retry`), once otherwise, as the Runtime
+/// ships.
 fn judged_under(
     evaluator: RecognitionEvaluator,
     template_allowance: Option<actingcommand_recognition_pack::TemplateAllowance>,
+    smoothed_retry: bool,
 ) -> RecognitionEvaluator {
+    let evaluator = evaluator.with_smoothed_retry(smoothed_retry);
     match template_allowance {
         Some(allowance) => evaluator.with_template_allowance(allowance),
         None => evaluator,
@@ -2507,6 +2526,8 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
     let template_variants = super::offline_variants::template_variants_option(&flags)?;
+    // Since 0.12.199: whether a template short of its bar is compared a second time.
+    let smoothed_retry = super::offline_rule::smoothed_retry(&flags, saved_scene(&flags))?;
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "do", ocr_deadline_max)?;
@@ -2514,7 +2535,7 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
         let resources =
             super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
-        let evaluator = judged_under(evaluator, template_allowance);
+        let evaluator = judged_under(evaluator, template_allowance, smoothed_retry);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
         guard_evaluable_target(&evaluator, &target, "do")?;
         let loaded_scene = load_lab2_scene(global, &flags, &evaluator)?;
@@ -2622,7 +2643,9 @@ pub(crate) fn run_do(global: &GlobalOptions, args: &[String]) -> CliOutcome<Valu
             template_variants.as_deref(),
         )
     })();
-    result.and_then(|payload| project_lab2_payload(&payload, &flags))
+    // Since 0.12.199: the answer says how the reading compared, a refusal it decided too.
+    super::offline_rule::stating_smoothed_retry(result, smoothed_retry)
+        .and_then(|payload| project_lab2_payload(&payload, &flags))
 }
 
 pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<Value> {
@@ -2655,6 +2678,8 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
     let template_variants = super::offline_variants::template_variants_option(&flags)?;
+    // Since 0.12.199: whether a template short of its bar is compared a second time.
+    let smoothed_retry = super::offline_rule::smoothed_retry(&flags, saved_scene(&flags))?;
     let result = (|| -> CliOutcome<Value> {
         let resources =
             super::contained_resources::load_with_ocr_deadline(&flags, "ensure", ocr_deadline_max)?;
@@ -2662,7 +2687,7 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
         let resources =
             super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
-        let evaluator = judged_under(evaluator, template_allowance);
+        let evaluator = judged_under(evaluator, template_allowance, smoothed_retry);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
         let graph = super::contained_resources::navigation_graph(&resources)?;
         let scene = load_lab2_scene(global, &flags, &evaluator)?;
@@ -2745,7 +2770,9 @@ pub(crate) fn run_ensure(global: &GlobalOptions, args: &[String]) -> CliOutcome<
             template_variants.as_deref(),
         )
     })();
-    result.and_then(|payload| project_lab2_payload(&payload, &flags))
+    // Since 0.12.199: the answer says how the reading compared, a refusal it decided too.
+    super::offline_rule::stating_smoothed_retry(result, smoothed_retry)
+        .and_then(|payload| project_lab2_payload(&payload, &flags))
 }
 
 pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Value> {
@@ -2771,6 +2798,8 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
     let template_allowance = super::readonly_cli::template_allowance_option(&flags)?;
     // Workflow #392 V5b: and its template variants, refused off the instance key's rule there.
     let template_variants = super::offline_variants::template_variants_option(&flags)?;
+    // Since 0.12.199: whether a template short of its bar is compared a second time.
+    let smoothed_retry = super::offline_rule::smoothed_retry(&flags, saved_scene(&flags))?;
     let ids = Lab2Ids::new();
     let wf_id = ids.issue(IdKind::Wf);
     let instance = lab2_instance(global, &flags);
@@ -2781,7 +2810,7 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
         let resources =
             super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
         let (evaluator, detector) = super::contained_resources::recognition_pipeline(&resources)?;
-        let evaluator = judged_under(evaluator, template_allowance);
+        let evaluator = judged_under(evaluator, template_allowance, smoothed_retry);
         let env_resolved = Vec::<env_detection::ResolvedEnvValue>::new();
         let timeout = parse_optional_duration_ms(&flags, "--timeout-ms", 5_000)?;
         let poll = parse_optional_duration_ms(&flags, "--poll-ms", 200)?;
@@ -2816,7 +2845,9 @@ pub(crate) fn run_wait(global: &GlobalOptions, args: &[String]) -> CliOutcome<Va
             template_variants.as_deref(),
         )
     })();
-    result.and_then(|payload| project_lab2_payload(&payload, &flags))
+    // Since 0.12.199: the answer says how the reading compared, a refusal it decided too.
+    super::offline_rule::stating_smoothed_retry(result, smoothed_retry)
+        .and_then(|payload| project_lab2_payload(&payload, &flags))
 }
 
 /// Workflow #434 LAB-5B4: the flags `lab receipt` reads: the correlation, as `--req` or its first
@@ -2961,6 +2992,7 @@ fn lab2_projection_request(flags: &FlagArgs, evidence_id: Option<String>) -> Pro
         },
         // Workflow #428 LAB-OCR-DL: Min never drops the raised deadline's member either. #479
         // TPL-OFFLINE: nor the template allowance's. Workflow #392 V5b: nor the template variants'.
+        // Since 0.12.199: nor the one that says how an offline reading compared.
         fields: fields_from_flags(flags)
             .into_iter()
             .chain(FRAME_MEMBERS.map(str::to_string))
@@ -2968,6 +3000,7 @@ fn lab2_projection_request(flags: &FlagArgs, evidence_id: Option<String>) -> Pro
                 super::offline_ocr::OCR_DEADLINE_MEMBER.to_string(),
                 super::readonly_cli::TEMPLATE_ALLOWANCE_MEMBER.to_string(),
                 super::offline_variants::TEMPLATE_VARIANTS_MEMBER.to_string(),
+                super::offline_rule::SMOOTHED_RETRY_MEMBER.to_string(),
             ])
             .collect(),
         evidence_id,
@@ -3020,6 +3053,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--record (with --capture: store the frame in the active recording)",
                 "--preview (write a JPEG preview of the frame, long edge at most 1024)",
                 "--brief (with --capture: the page, its taps in device pixels and the text read, in one line of at most 2048 bytes)",
+                "--smoothed-retry (with --scene: a template short of its bar on a frame brought to the package's base is compared a second time, both sides smoothed; without it once, as the Runtime ships; --capture compares as the Runtime's configuration says)",
                 "--test-capture-delay-ms <ms> (test-only scene delay)",
             ],
             output_fields: &[
@@ -3033,6 +3067,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "backend",
                 "record",
                 "frame_coordinates",
+                "smoothed_retry",
                 "preview",
             ],
             requires_lease: false,
@@ -3059,6 +3094,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--tap-rect <x,y,w,h> (only with --record: declare the step click rectangle)",
                 "--preview (with --capture, not --dry-run: also preview the after frame of a known page)",
                 "--seed <u64> (with --scene, --dry-run, or --capture --record: draw the point pressed in the box from this seed; without it the box's centre)",
+                "--smoothed-retry (with --scene: a template short of its bar on a frame brought to the package's base is compared a second time, both sides smoothed; without it once, as the Runtime ships; --capture compares as the Runtime's configuration says)",
                 "--test-capture-delay-ms <ms> (test-only scene delay)",
             ],
             output_fields: &[
@@ -3077,6 +3113,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "ledger",
                 "record",
                 "frame_coordinates",
+                "smoothed_retry",
                 "after_attachment",
                 "operation",
                 "end",
@@ -3097,6 +3134,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--step-timeout-ms <ms> (with --capture, not --dry-run)",
                 "--poll-ms <ms> (with --capture, not --dry-run)",
                 "--seed <u64> (with --capture, not --dry-run: draw the point of each box the route presses from this seed; without it each box's centre)",
+                "--smoothed-retry (with --scene: a template short of its bar on a frame brought to the package's base is compared a second time, both sides smoothed; without it once, as the Runtime ships; --capture compares as the Runtime's configuration says)",
                 "--test-capture-delay-ms <ms> (test-only scene delay)",
             ],
             output_fields: &[
@@ -3107,6 +3145,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "route",
                 "steps",
                 "frame_coordinates",
+                "smoothed_retry",
                 "ledger",
             ],
             requires_lease: true,
@@ -3122,6 +3161,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--timeout-ms <ms>",
                 "--poll-ms <ms>",
                 "--fields <field,field>",
+                "--smoothed-retry (with --scene: a template short of its bar on a frame brought to the package's base is compared a second time, both sides smoothed; without it once, as the Runtime ships; --capture compares as the Runtime's configuration says)",
                 "--test-capture-delay-ms <ms> (test-only scene delay)",
             ],
             output_fields: &[
@@ -3132,6 +3172,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "target",
                 "elapsed_ms",
                 "frame_coordinates",
+                "smoothed_retry",
                 "ledger",
             ],
             requires_lease: false,

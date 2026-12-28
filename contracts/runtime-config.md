@@ -3587,13 +3587,12 @@ the coordinator's rulings of 12-06).
   `config_value_invalid` (`wrong_type`) at a start, in check-config and in an instruction.
   `config.parameters.execution` records its row. So a Runtime of 0.12.141 judges every frame as
   before until the key is set `true`, by the file or by an instruction while it runs.
-- **Why two defaults.** The second comparison lifts every score near its bar, a similar template
+- **Why it is off.** The second comparison lifts every score near its bar, a similar template
   that differs from the shown one only in a detail too, so the Runtime compares once until the
-  frames it is meant for have been checked: the Lab's offline readings of saved frames, whose
-  evaluator compares a second time by default, are that check (each match found so carries
-  `smoothed`), and the key is turned on once they show only the right marks. The layout probe's
-  calibration is not that check but a run's own question, so since 0.12.198 it compares as this
-  key's default says ("Live" below).
+  frames it is meant for have been checked: the Lab's offline readings of saved frames, given
+  `--smoothed-retry`, are that check (each match found so carries `smoothed`), and the key is turned
+  on once they show only the right marks. Without the switch those readings say what a Runtime as
+  shipped finds: they compare once, as this key's default says ("Offline" below).
 - **What it changes.** The host reads it with an instance's template allowance and variants,
   whenever it prepares a package or an observation (the places "Template allowance" lists), so an
   instruction takes effect at the next preparation. On, a template target of a package that
@@ -3613,12 +3612,14 @@ the coordinator's rulings of 12-06).
   reading, and judge by it as the instance's runs do. A Runtime before 0.12.141 renders no row, and
   the switch is then off, as that Runtime compares once. A row that does not read back refuses the
   form as an allowance that cannot be read does (`invalid_fact_snapshot_record`,
-  `config_value_invalid` with the key and its problem), before anything is captured. The offline
-  readings of a saved frame larger than the base compare a second time, the evaluator's own
-  default, whatever the key says ("Why two defaults" above), but for `layout probe` with a
-  calibration root: since 0.12.198 its page check compares once, this key's default, and a second
-  time only with `--smoothed-retry`, given for a Runtime whose key is `true`; it reads no Runtime,
-  and its answer says which it was ([display-adapter.md](display-adapter.md) section 14).
+  `config_value_invalid` with the key and its problem), before anything is captured.
+- **Offline.** The Lab's readings of a saved frame larger than the base compare a template once,
+  this key's default, and a second time only with `--smoothed-retry` (MCP `smoothed_retry`), given
+  to judge as a Runtime whose key is `true`: `layout probe` with a calibration root since 0.12.198
+  ([display-adapter.md](display-adapter.md) section 14), every other one since 0.12.199
+  ([actinglab-capabilities.md](actinglab-capabilities.md) lists them), which until then compared a
+  second time whatever the key said. They read no Runtime, so the switch is not taken from this key:
+  each answer says how it compared, `smoothed_retry` `true` or `false`.
 - **Why a switch.** `ledger` 13 is one way; the switch turns the second comparison off without
   going back.
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the

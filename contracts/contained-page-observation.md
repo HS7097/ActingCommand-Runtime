@@ -474,6 +474,9 @@ press nothing. Since 0.12.188 the frame is mapped as a run maps its frames: by t
 area given beside it is refused (`validation_failed`, `conflicting`); where it measures on the safe area
 the area's insets are given on the command line. Over a root without that file the frame of an instance
 with a display rule is given with that rule; the root's
-`display-calibration.json` is not read. It reaches no Runtime and no device and writes nothing. Its
+`display-calibration.json` is not read. Since 0.12.199 a template (of a page, or an icon) short of its
+bar on a resampled frame is compared once, as the Runtime ships, and a second time only with
+`--smoothed-retry` (MCP `smoothed_retry`), given for a Runtime whose `execution.smoothed_retry.enabled`
+is `true`; the answer says which (`smoothed_retry`). It reaches no Runtime and no device and writes nothing. Its
 answer holds the screen's whole text, a player's name among it perhaps: it is material of this
 machine, answered to the one who asked and never put into a ledger, a record or a file.

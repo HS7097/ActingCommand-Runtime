@@ -969,6 +969,19 @@ naming this file.
   scene's own size). A scene of the base's size answers as before. Any other scene is refused
   `lab_scene_size_unsupported` (`display_problem`, `frame_width`, `frame_height`, `base_width`,
   `base_height`); a live capture the map cannot take is `display_map_unresolved` instead.
+- **How an offline reading compares** (since 0.12.199; `contracts/runtime-config.md`, "A second
+  comparison on a resampled frame"). A template short of its bar on a saved frame larger than the
+  package's base is compared once, as the Runtime ships. Give `smoothed_retry` true to judge as a
+  Runtime whose `execution.smoothed_retry.enabled` is `true` does: it is then compared a second time,
+  both sides smoothed, and an evaluation found so carries `smoothed`. `ac_recognize`,
+  `ac_detect_page`, `ac_current_page`, `ac_is_visible`, `ac_tap_target`, `ac_navigate`,
+  `ac_lab_observe`, `ac_do`, `ac_ensure` and `ac_wait` on a saved scene, `ac_unknown_screen_probe`,
+  `ac_resource_regression` (for the whole run), `ac_replay` and `ac_package_list_check` take it, and
+  `ac_layout_probe` with `calibration_root`. Every answer says which it was, `smoothed_retry` true or
+  false, and so do the details of a refusal the reading decided: compare two answers only when it is
+  the same in both. No offline tool reads the Runtime's key for you. With `capture`, without a scene
+  and with `check_pages` it is refused (`validation_failed`, `conflicting`): a live form judges as the
+  Runtime's key says.
 - **The layout probe** (Workflow #392 DA-L0, 0.12.83; `contracts/display-adapter.md` section 14).
   `ac_layout_probe` (`scene`, `package` or `zip`, `page`, `tolerance_px`, default 4), through a
   child, offline and reading only: on a saved frame of the package's orientation, at least its
@@ -1068,9 +1081,9 @@ naming this file.
   `kernel_refused`) and writes nothing.
 - **The offline check of a list reading** (Workflow #503 LIST-A3, 0.12.91;
   `contracts/resource-readings.md`, "List readings", "Offline"). `ac_package_list_check`
-  (`package`, `frames`, `step`), through a child, offline and reading only: over a package and a
-  directory of saved frames, read as `ac_replay` reads them, it runs the kernel's dry run of one
-  `read_list` step (`step`) or of every one of the task, and answers for each step every position
+  (`package`, `frames`, `step`, `smoothed_retry`), through a child, offline and reading only: over a
+  package and a directory of saved frames, read as `ac_replay` reads them, it runs the kernel's dry
+  run of one `read_list` step (`step`) or of every one of the task, and answers for each step every position
   the scan read: where it stands, the reads of its name (the text as read, its confidence, the
   identity mapping's mark, why it names no key, the nearest wanted key and alias, the distance and
   the limit the distance had to exceed) and what it gives the list (its known key, passed over, or
@@ -1176,9 +1189,10 @@ naming this file.
   package's entry gets its display only; `ac_standard_pack_adopt` is refused on such a root until a
   later slice writes the adopted entry.
 - **Regression cases** (#463 RC-1, 0.12.69; `contracts/resource-regression-case.md`).
-  `ac_resource_regression` (`repo`, `game`, `case`, `package_id`) runs the regression cases of a
-  resource repository's checkout offline, through a child: each case `regression/<game>/<case>/`
-  on its package `packs/<package_id>/`, with the kernel's page detection and target evaluation,
+  `ac_resource_regression` (`repo`, `game`, `case`, `package_id`, `smoothed_retry`) runs the
+  regression cases of a resource repository's checkout offline, through a child: each case
+  `regression/<game>/<case>/` on its package `packs/<package_id>/`, with the kernel's page detection
+  and target evaluation,
   and answers the counts of the verdicts (`passed`, `failed`, `partial`, `not_run`); with `game`,
   `case` or `package_id` also a short row of each case asked for (`path`, `id`, `package_id`,
   `verdict`, the checks that did not pass with their words, its warnings). It reads only. A failed

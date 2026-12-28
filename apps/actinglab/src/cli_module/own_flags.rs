@@ -400,7 +400,11 @@ pub(crate) fn accepted(row: &str) -> Option<Accepted> {
             from_lists(package_tool::FIX_SELECT_FLAGS.iter().copied(), &[], none)
         }
         // Workflow #503 LIST-A3.
-        "package list-check" => from_lists(list_check_cli::LIST_CHECK_FLAGS, &[], none),
+        "package list-check" => from_lists(
+            list_check_cli::LIST_CHECK_FLAGS,
+            &list_check_cli::LIST_CHECK_SWITCHES,
+            none,
+        ),
         "resource catalog" => from_lists(
             resource_runtime_support::CATALOG_FLAGS,
             &[],
@@ -413,9 +417,11 @@ pub(crate) fn accepted(row: &str) -> Option<Accepted> {
         ),
         "resource verify" => from_lists(resource_verify::FLAGS, &[], none),
         // #463 RC-1: its game is actinglab's global `--game`.
-        "resource regression" => {
-            from_lists(resource_verify::regression::REGRESSION_FLAGS, &[], none)
-        }
+        "resource regression" => from_lists(
+            resource_verify::regression::REGRESSION_FLAGS,
+            &resource_verify::regression::REGRESSION_SWITCHES,
+            none,
+        ),
         "resource restore" => from_lists(resource_restore::RESTORE_FLAGS, &[], none),
         "standard-pack check" => from_lists(standard_pack_cli::CHECK_FLAGS, &[], none),
         // Workflow #463 V3.
@@ -451,7 +457,7 @@ pub(crate) fn accepted(row: &str) -> Option<Accepted> {
         "scheduling compile" => from_lists(scheduling_cli::COMPILE_FLAGS, &[], none),
         "scheduling timeline" => from_lists(scheduling_cli::TIMELINE_FLAGS, &[], none),
         "regression" => from_lists(recognition_regression::REGRESSION_FLAGS, &[], none),
-        "replay" => from_lists(replay_cli::REPLAY_FLAGS, &[], none),
+        "replay" => from_lists(replay_cli::REPLAY_FLAGS, &replay_cli::REPLAY_SWITCHES, none),
         _ => return None,
     })
 }

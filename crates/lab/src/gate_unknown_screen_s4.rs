@@ -509,6 +509,7 @@ impl Bench {
                 rule_parts,
                 template_allowance: TemplateAllowance::NONE,
                 template_variants: Vec::new(),
+                smoothed_retry: false,
             },
             ocr,
         )

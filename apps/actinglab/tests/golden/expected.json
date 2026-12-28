@@ -50,6 +50,7 @@
         "values": {}
       },
       "passed": true,
+      "smoothed_retry": false,
       "target": "home_anchor",
       "template": null
     }
@@ -126,6 +127,7 @@
       },
       "reco_id": "<RECO_ID>",
       "req_id": "<REQ_ID>",
+      "smoothed_retry": false,
       "standby": false,
       "trace_record_count": 2
     }
@@ -213,6 +215,7 @@
         "values": {}
       },
       "page": "fixture-game-a/home",
+      "smoothed_retry": false,
       "standby": false
     }
   },
@@ -264,6 +267,7 @@
         "schema_version": "actingcommand.outcome.v1",
         "values": {}
       },
+      "smoothed_retry": false,
       "target": "home_button",
       "visible": true
     }
@@ -341,6 +345,7 @@
       "reco_id": "<RECO_ID>",
       "req_id": "<REQ_ID>",
       "safety_gate": "navigation_only_default",
+      "smoothed_retry": false,
       "status": "planned",
       "target": "home_button",
       "trace_record_count": 3
@@ -383,6 +388,7 @@
             "target": "home_button",
             "template": null
           },
+          "smoothed_retry": false,
           "target": "home_button"
         },
         "error": "target_not_visible",
@@ -459,6 +465,7 @@
         }
       ],
       "safety_gate": "navigation_only_default",
+      "smoothed_retry": false,
       "status": "planned",
       "to": "fixture-game-a/target",
       "trace_record_count": 3
@@ -4503,6 +4510,7 @@
       "page": "fixture-game-a/home",
       "projection_schema_version": "actingcommand.projection.v0.1",
       "req_id": "<REQ_ID>",
+      "smoothed_retry": false,
       "state": "observed",
       "targets": [
         {
@@ -4654,6 +4662,7 @@
       "projection_schema_version": "actingcommand.projection.v0.1",
       "reco_id": "<RECO_ID>",
       "req_id": "<REQ_ID>",
+      "smoothed_retry": false,
       "state": "planned",
       "target": "home_button"
     }
@@ -4668,6 +4677,7 @@
         "error": "resource_drift",
         "hint": "observe-current-page-and-refresh-resource-or-target",
         "req_id": "<REQ_ID>",
+        "smoothed_retry": false,
         "state": "fixture-game-a/target",
         "suspicion": {
           "actual": "color failed",
