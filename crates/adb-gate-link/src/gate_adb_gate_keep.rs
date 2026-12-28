@@ -2,7 +2,8 @@
 
 // Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): when a gate is started and when it is
 // left alone, on gates of the test's own, whose gate is told anything, and what an installation's gate is
-// started with, from a temporary install root. No pipe is opened and nothing is started.
+// started with, from a temporary install root. No pipe is opened and nothing is started: the one program
+// that is to be is not there.
 
 use crate::codes::{AdbGateCode, AdbGateTrouble};
 use crate::keep::{Gates, Kept, RulesFor, ask_own, keep_with, look};
@@ -16,7 +17,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 const SERVER_PORT: u16 = 25_037;
@@ -77,8 +77,8 @@ fn status(start: &GateStart, process_id: u32) -> Status {
 struct FakeGates {
     there: Result<Status, Unanswered>,
     wanted: Result<GateStart, Trouble>,
-    /// What answers once one was started, or the number the system refuses the start with.
-    then: Result<Result<Status, Unanswered>, i32>,
+    /// What answers once one was started, or what the start says that did not come about.
+    then: Result<Result<Status, Unanswered>, Outcome>,
     starts: Cell<u32>,
     /// The rules the gate that stands was told, and whether it answers then.
     told: RefCell<Vec<Rules>>,
@@ -121,14 +121,11 @@ impl Gates for FakeGates {
         })
     }
 
-    fn start(&self, gate: &GateStart, with: &Rules) -> io::Result<u32> {
+    fn start(&self, gate: &GateStart, with: &Rules) -> Result<u32, Outcome> {
         assert_eq!(*gate, wanted());
         assert_eq!(*with, rules());
         self.starts.set(self.starts.get() + 1);
-        match self.then {
-            Ok(_) => Ok(STARTED),
-            Err(number) => Err(io::Error::from_raw_os_error(number)),
-        }
+        self.then.clone().map(|_| STARTED)
     }
 
     fn status_once(&self, _gate: &GateStart) -> Result<Status, Unanswered> {
@@ -168,7 +165,7 @@ impl Gates for Untouched {
         panic!("the installed files were read");
     }
 
-    fn start(&self, _gate: &GateStart, _rules: &Rules) -> io::Result<u32> {
+    fn start(&self, _gate: &GateStart, _rules: &Rules) -> Result<u32, Outcome> {
         panic!("a gate was started");
     }
 
@@ -267,11 +264,15 @@ fn what_keeps_the_gate_from_standing_is_said() {
     );
     assert_eq!(unlisted.status, Some(earlier()));
 
-    let mut gates = FakeGates::new(Err(Unanswered::Nobody));
-    gates.then = Err(5);
+    // Which way did not start one, and why, is said as the start says it.
+    let refusal = Trouble::of(AdbGateTrouble::WmiStartRefused)
+        .not_standing()
+        .return_value(2);
+    let mut gates = FakeGates::new(Ok(earlier()));
+    gates.then = Err(refusal.clone());
     let refused = kept(&gates);
-    assert_eq!(said(&refused), [trouble(AdbGateTrouble::StartRefused)]);
-    assert_eq!(refused.said[0].value("os_error"), Some(&json!(5)));
+    assert_eq!(refused.said, [refusal]);
+    assert_eq!(refused.status, Some(earlier()));
 
     let mut gates = FakeGates::new(Err(Unanswered::Nobody));
     gates.then = Ok(Err(Unanswered::Nobody));
@@ -488,6 +489,34 @@ fn a_start_goes_by_the_files_the_installed_tools_list() {
 
     fs::write(tools.join("platform-tools").join("adb.exe"), b"another").expect("another adb");
     unready(AdbGateTrouble::AdbUnready, FileState::Sha256Mismatch);
+}
+
+// Since 0.12.200: a start that fails for anything else than a job that lets no process leave it is not
+// asked of WMI: a program that is not there is the system's own refusal, with its number, and a log that
+// cannot be opened comes before either way. What WMI says is `wmi`'s, and a start from such a job is in
+// `apps/adb-gate/tests/post.rs`.
+#[test]
+fn only_a_job_that_lets_nobody_leave_has_wmi_asked() {
+    let root = tempfile::tempdir().expect("an install root");
+    let mut gate = wanted();
+    gate.program = root.path().join("no gate.exe");
+    let why = |outcome: Outcome, key: &str| outcome.value(key).cloned();
+
+    let missing = || gate.start(root.path(), &rules()).expect_err("no program");
+    assert_eq!(
+        why(missing(), "adb_gate_trouble"),
+        Some(json!("start_refused"))
+    );
+    assert_eq!(why(missing(), "os_error"), Some(json!(2)));
+
+    let watchdog = root.path().join("watchdog");
+    assert!(watchdog.join("adb-gate.log").is_file());
+    fs::remove_dir_all(&watchdog).expect("the log's folder is gone");
+    fs::write(&watchdog, "no folder").expect("a file in its place");
+    assert_eq!(
+        why(missing(), "adb_gate_trouble"),
+        Some(json!("log_refused"))
+    );
 }
 
 /// What an outcome is made of here; kept to the words the catalog lists for its code.

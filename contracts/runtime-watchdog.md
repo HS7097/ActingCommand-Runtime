@@ -445,9 +445,15 @@ yet, since it reads it at its start alone. That Runtime keeps the gate itself, b
 start has opened its ledger. A gate that is missing then is said (`absent`) at every tick; after a change
 of the port that lasts until the Runtime is restarted.
 
-**Without one** the tick starts a gate where none answers or the one there is outdated. It waits ten
-seconds for it and asks once more at their end, so all of it takes about fourteen seconds at the worst.
-That counts within the time a tick waits for a start, which begins with the tick.
+**Without one** the tick starts a gate where none answers or the one there is outdated, outside its
+task's job as it does the Runtime ("Start") and, since 0.12.200, through WMI too where that job denies the
+breakaway (os error 5): until then the gate could not be started from such a task at all, which was said as
+`start_refused` with `os_error` 5 at every tick. WMI has thirty seconds to answer and creates the gate
+itself, without a `cmd` between, so `pid` of `adb_gate_started` is the gate's by either way. The tick waits
+ten seconds for the gate and asks once more at their end, so all of it takes about fourteen seconds at the
+worst, and about forty-five where WMI is asked: while WMI as a whole does not answer each tick turns to the
+Runtime half a minute later. That counts within the time a tick waits for a start, which begins with the
+tick.
 
 What came of it changes nothing of the decision and counts against no
 budget; the Runtime is started without a gate too. The log gets one line for a gate that was started

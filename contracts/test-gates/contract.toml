@@ -1570,3 +1570,14 @@ tests = [
     "actingcommand-adb-gate-link::lib::pipe::tests::the_channel_opens_to_the_current_user_alone",
 ]
 incident = ["another program's adb stops the shared server"]
+
+# The adb gate's second way to be started (since 0.12.200; contracts/runtime-config.md, "The adb gate", "Who starts it"). A program that is not there is start_refused with the system's 2, a log that cannot be opened log_refused, and WMI is asked for neither. Each word of the command line WMI is given is one word whatever it holds: spaces, a shell's characters, a backslash at its end, a quotation mark. An answer of WMI's is the process it started, a refusal with its number, or none with PowerShell's exit code and text; the machine's own WMI, asked for a program that is not there, answers a number, and given no time to answer that is said with the time. Red before: there was no second way
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::only_a_job_that_lets_nobody_leave_has_wmi_asked",
+    "actingcommand-adb-gate-link::lib::wmi::tests::each_word_of_a_command_line_is_whole",
+    "actingcommand-adb-gate-link::lib::wmi::tests::an_answer_is_a_process_a_refusal_or_none",
+    "actingcommand-adb-gate-link::lib::wmi::tests::wmi_says_why_it_starts_nothing_and_is_not_waited_for_without_end",
+]
+incident = ["the gate the scheduled task could not start, 12-28"]

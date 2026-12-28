@@ -29,14 +29,16 @@
         "pid": "optional",
         "program": "optional",
         "os_error": "optional",
-        "state": "optional"
+        "state": "optional",
+        "return_value": "optional",
+        "timeout_ms": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.196",
       "description": "The installation's adb gate does not stand on adb's own port, so another program's adb can start a server of its own there; adb_gate_trouble says what is in the way. The Runtime's own adb uses the configured port and is not affected. The watchdog looks again every minute and the gate itself tries again every few seconds. In the ledger (since 0.12.197) it is one record once it has lasted half a minute; while the gate does not answer (absent, silent, channel_refused, other_installation) nothing it refuses is recorded, so that no record of a refusal then does not mean that none was refused.",
       "common_causes": "Another program listens on adb's own port, among them an adb server the gate does not end, which is any while adb_gate.mode is off; the configuration was given a port for the adb server and the Runtime that runs was started before that; the Tools are not installed as their manifest lists them; the gate of another installation stands.",
-      "handling": "Read adb_gate_trouble. For a program on the port, end it or let it end (pid, program); the gate takes the port then by itself. For port_mode_off nothing needs to be done while the gate is to be off; set adb_gate.mode to enforce or observe to have it end that server. For port_the_server do not end it: take the forward away, with the protected adb on the configured port (adb -P <adb_gate.server_port> forward --remove tcp:5037). For absent while a Runtime runs, restart the Runtime when adb_gate.server_port was changed since it was started. For a file, install the Tools of this build again. For a start or a gate that does not answer, read adb-gate.log in the watchdog folder of the installation."
+      "handling": "Read adb_gate_trouble. For a program on the port, end it or let it end (pid, program); the gate takes the port then by itself. For port_mode_off nothing needs to be done while the gate is to be off; set adb_gate.mode to enforce or observe to have it end that server. For port_the_server do not end it: take the forward away, with the protected adb on the configured port (adb -P <adb_gate.server_port> forward --remove tcp:5037). For absent while a Runtime runs, restart the Runtime when adb_gate.server_port was changed since it was started. For a file, install the Tools of this build again. For a gate that does not answer, read adb-gate.log in the watchdog folder of the installation. For start_refused see what the system's number os_error says. For log_refused have that log and its folder writable for this user. For wmi_start_refused and wmi_unanswered see that WMI answers and starts programs for this user: the service Windows Management Instrumentation runs, and nothing on the machine keeps it from starting one; the watchdog asks again every minute, and a gate that came after the time was over is found then."
     },
     "adb_gate_server_unready": {
       "category": "warning",

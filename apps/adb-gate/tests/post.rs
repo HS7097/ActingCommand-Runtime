@@ -7,8 +7,9 @@
 //! server is ended on the gate's port and whose is not, and that there are never two of the gate's
 //! making; whose is ended on another port, of the programs below the test's folder alone; what the gate
 //! has to say of all that until it is recorded; what the control channel answers, the end of the gate by
-//! it among that; and that a program in the very job the Runtime starts an external step in reaches the
-//! device it is lent alone. The ports are free ones of the machine, never adb's own, and every gate looks
+//! it among that; that a program in the very job the Runtime starts an external step in reaches the
+//! device it is lent alone; and that whoever keeps a gate can start it from a job no process may leave
+//! (`GateStart::start`, which asks the machine's own WMI then). The ports are free ones of the machine, never adb's own, and every gate looks
 //! for other programs' servers below the folder of its test alone (`support/mod.rs`). No adb runs, and no
 //! device and no adb server is reached.
 
@@ -17,8 +18,8 @@
 mod support;
 
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, Line, Loan, Mode, News,
-    Place, ProtectedServer, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, LOG_FILE, Line, Loan,
+    Mode, News, Place, ProtectedServer, Rules, Status, Trouble,
 };
 use actingcommand_device::{
     NamedProcessTree, ProcessTreeEnd, ProcessTreeRequest, ProcessTreeStdio, run_process_tree,
@@ -875,6 +876,120 @@ fn a_gate_that_is_told_to_leave_ends_and_its_server_runs_on() {
     assert!(gate.process.ended().success(), "{}", gate.said());
     assert_eq!(answer(server_port, "host:version"), VERSION);
     assert_eq!(bench.starts().len(), 1);
+}
+
+/// The gate on this port, which is no child of the test's; it is told to leave when the test is over.
+struct LeftToItself(u16);
+
+impl Drop for LeftToItself {
+    fn drop(&mut self) {
+        let until = Instant::now() + WAIT;
+        if let Ok(mut line) = Line::open(self.0, until) {
+            let _ = line.ask(Ask::Leave, until);
+            line.ends(Some(until));
+        }
+    }
+}
+
+// Since 0.12.200: a gate is started as those that keep one start it, `GateStart::start`, once from a job
+// that lets processes go and once from one that does not, as a tick of the watchdog may run in: there the
+// system refuses what is to leave with its 5, and WMI starts the gate. Either way the process the start
+// names is the gate, which has its rules and every path whole, spaces in them too, takes on the real server,
+// and writes the same lines to the installation's log; and it stands on once the whole job it was started
+// from has been ended.
+#[test]
+fn a_gate_is_started_from_a_job_nobody_may_leave_and_outlives_it() {
+    let bench = Bench::new();
+    let adb = bench.adb("the protected one");
+    let digest = sha256(&adb);
+    let server_port = free_port();
+    let server = bench.server(&adb, server_port);
+    for (job, refused) in [("let-go", 0), ("kept", 5)] {
+        let root = bench.folder.path().join(format!("installation {job}"));
+        fs::create_dir_all(root.join("tools")).expect("an install root");
+        let program = root.join("tools").join("a gate.exe");
+        fs::copy(gate_program(), &program).expect("its gate");
+        let port = free_port();
+        let _gate = LeftToItself(port);
+        let starter = Command::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate-fake-adb"))
+            .args(["start-a-gate", job])
+            .args([&root, &program])
+            .args([port, server_port].map(|port| port.to_string()))
+            .arg(&adb)
+            .arg(&digest)
+            .stdin(Stdio::null())
+            .output()
+            .expect("the starter runs");
+        assert!(starter.status.success(), "{job}: {starter:?}");
+        let printed = String::from_utf8_lossy(&starter.stdout);
+        let numbers = printed
+            .split_whitespace()
+            .map(|number| number.parse::<u32>().expect("a number"))
+            .collect::<Vec<_>>();
+        let [number, process_id] = numbers.as_slice() else {
+            panic!("{job}: {starter:?}");
+        };
+        assert_eq!(*number, refused, "{job}");
+
+        let watchdog = root.join("watchdog");
+        let log = || fs::read_to_string(watchdog.join(LOG_FILE)).expect("the gate's log");
+        let mut last = None;
+        let stands = within_the_wait(|| {
+            last = status(port);
+            last.clone()
+                .filter(|status| matches!(status.server, Place::Held { .. }))
+        })
+        .unwrap_or_else(|| panic!("{job}: the last answer was {last:?}; it said {}", log()));
+        let process_id = *process_id;
+        assert_eq!(stands.process_id, process_id, "{job}");
+        assert_eq!(stands.stand, Place::Held { process_id }, "{job}");
+        let process_id = server.id();
+        assert_eq!(stands.server, Place::Held { process_id }, "{job}");
+        let rules = Rules {
+            mode: Mode::Observe,
+            allow: vec![AllowedProgram {
+                program: root.join("speaker.exe"),
+                sha256: digest.clone(),
+            }],
+        };
+        assert_eq!(stands.rules(), rules, "{job}");
+
+        let log = log();
+        for line in [
+            format!(
+                "listening on 127.0.0.1:{port}, the adb server on 127.0.0.1:{server_port}, mode observe"
+            ),
+            format!("the adb server on port {server_port} is process {process_id}"),
+        ] {
+            let line = format!("actingcommand-adb-gate: {line} (at ");
+            let said = log.lines().filter(|said| said.starts_with(&line)).count();
+            assert_eq!(said, 1, "{job}: {line:?} in {log}");
+        }
+    }
+    assert_eq!(bench.starts(), Vec::<String>::new());
+}
+
+// A gate that is given a log says everything there, behind what is in it, and nothing where whoever started
+// it might not listen: here why it is none.
+#[test]
+fn a_gate_that_is_given_a_log_says_there_why_it_does_not_stand() {
+    let bench = Bench::new();
+    let log = bench.folder.path().join("the log.txt");
+    fs::write(&log, "from before\n").expect("a log");
+    let ended = gate_command(gate_program(), (0, free_port()), &bench.folder)
+        .arg("--log")
+        .arg(&log)
+        .args(["--look-below", r"C:\"])
+        .output()
+        .expect("it runs");
+    assert_eq!(ended.status.code(), Some(2), "{ended:?}");
+    assert!(
+        ended.stdout.is_empty() && ended.stderr.is_empty(),
+        "{ended:?}"
+    );
+    let said = fs::read_to_string(&log).expect("the log");
+    let expected = "from before\nactingcommand-adb-gate: --look-below is given twice (at ";
+    assert!(said.starts_with(expected), "{said}");
 }
 
 /// The device an external step lends here, and the other one the fake server lists.

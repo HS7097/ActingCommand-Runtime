@@ -5,6 +5,9 @@
 //! those are somebody's. So no gate of a test has anything to do with that port, and each looks below a
 //! temporary folder of the test's alone, whatever port it stands on. No test has to remember either: a gate
 //! does not stand without its port, whose option is named here alone, which `tests/post.rs` looks after.
+//! The one start that is not made here is the keepers' own (`GateStart::start`, since 0.12.200), which the
+//! test helper makes (`start_a_gate` in `src/fake_adb.rs`): it refuses adb's own port as well, and its gate
+//! looks at no other process at all, since on another port nobody tells it where.
 
 use std::path::Path;
 use std::process::Command;

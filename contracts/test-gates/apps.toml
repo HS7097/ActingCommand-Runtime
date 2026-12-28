@@ -4508,6 +4508,15 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate started from a job (since 0.12.200; contracts/runtime-config.md, "The adb gate", "Who starts it"; contracts/runtime-watchdog.md, "The adb gate"), by the very function the watchdog's tick and the Runtime start it with, in a program of the test's own that puts itself into a job first, on free ports. From a job that lets processes go it is started as ever; from one that does not, where the system refuses with its 5 a process that is to leave, the machine's own WMI starts it. Either way the process the start named is the gate, has the rules and the paths it was given, spaces in them too, takes on the server that is there, and has written the same lines to the installation's adb-gate.log, once each; and it answers after the whole job it was started from was ended. A gate that is given a log says there, behind what is in it, why it does not stand, and nothing anywhere else. Red before: from the second job the start was refused with 5 and there was no gate
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate::post::a_gate_is_started_from_a_job_nobody_may_leave_and_outlives_it",
+    "actingcommand-adb-gate::post::a_gate_that_is_given_a_log_says_there_why_it_does_not_stand",
+]
+incident = ["the gate the scheduled task could not start, 12-28"]
+
 # gate_mcp_optional (since 0.12.195; contracts/install-cli.md, "Without the MCP programs"): the rescue rows new and adopt with --mcp false, on the fake host with its fake clock, into temporary roots. Without the option and with true every file is placed and state.json is byte for byte what it was; with false the two MCP programs are not placed, state.json records it, and up, an update, its verification, a rollback and its undo pass without putting them back, each plan naming them; the same for an adopted root whose kept build lacks them, and such a root without the option is refused live_build_modified as before; a copy put there by hand is neither checked, kept nor replaced and is listed in extra; a record that does not read is refused state_invalid; mcp plan refuses mcp_not_installed and op status answers without; an adopt of the build recorded as live with the other choice is refused actingctl_usage_invalid (--mcp, unusable) and changes nothing, another build laid over the root adopted as asked; a composite update whose new build does not start is rolled back by itself without them, the choice recorded and the root verifying; an adopt with false stopped before state.json is written and resumed records the choice its journal holds
 [[gate]]
 coverage = "Y"

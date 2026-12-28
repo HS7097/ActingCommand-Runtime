@@ -27,7 +27,6 @@ use crate::words::{Answer, Ask, Loan, Place, Status, Trouble};
 use actingcommand_contract::adb_child::{ADB_GATE_FILE, DEFAULT_ADB_SERVER_PORT};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_config::adb_gate::Rules;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -44,8 +43,8 @@ pub trait Gates {
     fn status(&self, port: u16) -> Result<Status, Unanswered>;
     /// What the installation's gate is started with.
     fn wanted(&self, server_port: u16) -> Result<GateStart, Trouble>;
-    /// Starts it with `rules`; its process id.
-    fn start(&self, gate: &GateStart, rules: &Rules) -> io::Result<u32>;
+    /// Starts it with `rules`; its process id, or what there is to say of the gate that does not stand.
+    fn start(&self, gate: &GateStart, rules: &Rules) -> Result<u32, Outcome>;
     /// Has the gate that stands judge by `rules`; how it stands then.
     fn tell(&self, rules: &Rules) -> Result<Status, Unanswered>;
     /// The gate on the port of `gate` once it is that one, or the last answer there was in the time a
@@ -83,7 +82,7 @@ impl Gates for InstalledGates {
         GateStart::of(&self.0, server_port)
     }
 
-    fn start(&self, gate: &GateStart, rules: &Rules) -> io::Result<u32> {
+    fn start(&self, gate: &GateStart, rules: &Rules) -> Result<u32, Outcome> {
         gate.start(&self.0, rules)
     }
 
@@ -239,8 +238,13 @@ impl Kept {
     }
 
     /// Says `trouble` before anything else.
-    fn but(mut self, trouble: &Trouble) -> Self {
-        self.said.insert(0, trouble.not_standing());
+    fn but(self, trouble: &Trouble) -> Self {
+        self.saying(trouble.not_standing())
+    }
+
+    /// Says `first` before anything else.
+    fn saying(mut self, first: Outcome) -> Self {
+        self.said.insert(0, first);
         self
     }
 }
@@ -281,16 +285,7 @@ pub fn keep_with(gates: &dyn Gates, server_port: u16, rules: &Rules, rules_for: 
     }
     let started = match gates.start(&wanted, rules) {
         Ok(started) => started,
-        Err(error) => {
-            let refused = Trouble::of(AdbGateTrouble::StartRefused)
-                .with_program(&wanted.program)
-                .with_os_error(
-                    error
-                        .raw_os_error()
-                        .and_then(|number| u32::try_from(number).ok()),
-                );
-            return there.but(&refused);
-        }
+        Err(not_started) => return there.saying(not_started),
     };
     match gates.status_once(&wanted) {
         Ok(status) if wanted.is(&status) => {

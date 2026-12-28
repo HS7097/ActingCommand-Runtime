@@ -3404,7 +3404,7 @@
     },
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
-      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number, state what is wrong with a file of the Tools and, since 0.12.200, return_value and timeout_ms of a start WMI was asked for (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
     },
     "adb_gate_refusal": {
       "type": "vocab:adb_gate_refusal",
@@ -13857,7 +13857,16 @@
           "description": "The protected adb is missing in the installed Tools, cannot be read or is not the file their manifest lists (state where the starter says it); no gate was started, or the gate that stands started no server with it."
         },
         "start_refused": {
-          "description": "The system did not start the gate (os_error)."
+          "description": "The system did not start the gate (os_error). Up to 0.12.199 also with os_error 5 where the job of whoever starts it, as a task's of the task scheduler, lets no process leave it; since 0.12.200 WMI is asked to start the gate then, and wmi_start_refused or wmi_unanswered says what came of that."
+        },
+        "log_refused": {
+          "description": "The log the gate is started with, adb-gate.log in the watchdog folder of the installation, cannot be opened (os_error); none was started (since 0.12.200)."
+        },
+        "wmi_start_refused": {
+          "description": "The job of whoever starts the gate lets no process leave it, and WMI, asked to start it instead, did not: return_value is what Win32_Process.Create returned, 2 access denied, 3 insufficient privilege, 8 unknown failure, 9 path not found, 21 invalid parameter (since 0.12.200)."
+        },
+        "wmi_unanswered": {
+          "description": "The job of whoever starts the gate lets no process leave it, and WMI, asked to start it instead, gave no answer: not within timeout_ms, or the caused_by link says why, PowerShell's own failure or the system's where PowerShell did not run (since 0.12.200)."
         },
         "silent": {
           "description": "The gate that was started, or the one that stands, did not answer in time."
