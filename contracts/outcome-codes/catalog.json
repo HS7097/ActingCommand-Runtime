@@ -3442,6 +3442,10 @@
       "type": "boolean",
       "description": "True from the end of a pass of the ledger's background check, at rows_checked_at_unix_ms, until the check of the whole database file after it has ended; absent otherwise. An open that finds it reads only the records written since, which does not change rows_checked_at_unix_ms (contracts/ledger-observer.md §15, since 0.12.196)."
     },
+    "check_tables_left": {
+      "type": "list<name>",
+      "description": "The tables that the check of the whole database file has not found sound yet in this round of the ledger's background check, in the order it reads them: the next one, or the one it reads now, is the first, and one that the write-ahead log stopped goes to the end. After the end of a pass it names the tables that every try has failed at so far. Absent before the first table of a round and after its last (contracts/ledger-observer.md §15, since 0.12.200)."
+    },
     "check_missing": {
       "type": "vocab:ledger_check_part",
       "description": "Which part of a round of the ledger's background check has been missing for longer than limit_ms (contracts/ledger-observer.md §15, since 0.12.196)."
@@ -8001,10 +8005,10 @@
       },
       "tokens": {
         "log_over_limit": {
-          "description": "The write-ahead log passed ledger_observer.wal_limit_bytes, so the check gave its read snapshot back."
+          "description": "The write-ahead log passed ledger_observer.scrub_whole_file_check_wal_limit_bytes (until 0.12.200 ledger_observer.wal_limit_bytes), so the check gave the read snapshot of a table back, or the log was not copied back within ledger_observer.wal_over_limit_ms before the next table."
         },
         "runtime_ended": {
-          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger runs that check again, from its beginning, once the records written since are read and the ledger has been open for ten minutes."
+          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger goes on with that check once the records written since are read and the ledger has been open for ten minutes: with the tables of check_tables_left (since 0.12.200; until then, and without that list, from its beginning)."
         }
       }
     },

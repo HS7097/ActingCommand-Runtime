@@ -6,7 +6,9 @@
 //! longer than its Runtime runs never had its last records read, and nobody could see it.
 //!
 //! - **A round** is a pass over every record and the check of the whole database file at its end
-//!   that finds the ledger sound.
+//!   that finds the ledger sound. Since 0.12.200 that check reads the file table by table, and a table
+//!   found sound is not read again in its round: `check_tables_left` names the others, over the end of
+//!   a pass and a restart too.
 //! - **What is kept** ([`Kept`]) lies in the ledger, in the scrub's own records
 //!   `ledger.health_observed`: a stretch of a pass read (`ledger_check_progress`), a round ended
 //!   (`ledger_check_round_ended`), a whole-file check that gave its snapshot back
@@ -107,7 +109,7 @@ impl LastRound {
 }
 
 /// What the next open needs, whole in every record the scrub writes of itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Kept {
     /// The last record the pass authenticated; 0 before its first and between two passes.
     position: u64,
@@ -120,6 +122,10 @@ struct Kept {
     /// last record and the end of its whole-file check, so all it still reads is what was written
     /// since, and its end is no new `rows_checked_at`.
     tail_only: bool,
+    /// Since 0.12.200: the tables the round's whole-file check has not found sound yet, the next to be
+    /// read first and those the log stopped last. Empty before the first of a round and after the
+    /// last: a check that begins then reads them all.
+    tables_left: Vec<String>,
     /// When the round that is missing was last said.
     overdue_said_at: Option<u64>,
     interrupted: Option<LedgerCheckInterrupted>,
@@ -134,6 +140,7 @@ impl Kept {
             round: LastRound::NoneSince(now),
             rows_checked_at: None,
             tail_only: false,
+            tables_left: Vec::new(),
             overdue_said_at: None,
             interrupted: None,
         }
@@ -165,6 +172,9 @@ impl Kept {
         }
         if self.tail_only {
             outcome = outcome.check_tail_only(true);
+        }
+        if !self.tables_left.is_empty() {
+            outcome = outcome.check_tables_left(self.tables_left.iter().map(String::as_str));
         }
         if let Some(at) = self.overdue_said_at {
             outcome = outcome.overdue_said_unix_ms(at);
@@ -206,6 +216,13 @@ impl Kept {
             None => false,
             Some(value) => value.as_bool()?,
         };
+        let tables_left = match outcome.value("check_tables_left") {
+            // A list cut at the length a value may have does not name every table that is left, so
+            // the check reads them all again.
+            Some(_) if outcome.value("check_tables_left_total").is_some() => Vec::new(),
+            Some(tables) => serde_json::from_value(tables.clone()).ok()?,
+            None => Vec::new(),
+        };
         // An open that still searches knows nothing to keep, so no record says it.
         (position < sequence && phase != LedgerCheckPhase::Searching).then_some(Self {
             position,
@@ -213,6 +230,7 @@ impl Kept {
             round,
             rows_checked_at: time(outcome, "rows_checked_at_unix_ms")?,
             tail_only,
+            tables_left,
             overdue_said_at: time(outcome, "overdue_said_unix_ms")?,
             interrupted,
         })
@@ -407,12 +425,14 @@ impl Progress {
         if shared.stop.is_raised() {
             return Ok(None);
         }
-        let (recorded, unusable) = match search.newest {
+        let (recorded, unusable) = match &search.newest {
             None => (None, None),
-            Some((_, Some(kept))) => (Some(kept), None),
-            Some((sequence, None)) => (None, Some(sequence)),
+            Some((_, Some(kept))) => (Some(kept.clone()), None),
+            Some((sequence, None)) => (None, Some(*sequence)),
         };
-        let mut kept = recorded.map_or_else(|| Kept::first(now), |kept| kept.no_later_than(now));
+        let mut kept = recorded
+            .clone()
+            .map_or_else(|| Kept::first(now), |kept| kept.no_later_than(now));
         // The pass had read every record and its whole-file check had begun: neither its end nor its
         // stop is recorded, so the Runtime ended while it ran.
         let cut_off = kept.phase == LedgerCheckPhase::WholeFile;
@@ -425,11 +445,11 @@ impl Progress {
         }
         let mut progress = Self {
             policy,
+            rows_read: kept.position,
             kept,
             recorded,
             recorded_ms: shared.clock.now_ms(),
             rows,
-            rows_read: kept.position,
         };
         progress.publish(shared);
         let mut outcome = Outcome::new(LedgerCode::LedgerCheckProgress);
@@ -516,18 +536,69 @@ impl Progress {
         self.say_overdue_when_due(shared);
         let under_way = self
             .recorded
+            .as_ref()
             .is_some_and(|recorded| recorded.phase != LedgerCheckPhase::Waiting);
-        if self.recorded != Some(self.kept) && (whole_file_check_next || under_way) {
+        if !self.is_recorded() && (whole_file_check_next || under_way) {
             self.record(shared, Outcome::new(LedgerCode::LedgerCheckProgress));
         } else {
             self.record_when_due(shared);
         }
     }
 
-    /// The whole-file check that began at `started_ms` found the file sound: the round has ended.
+    /// The tables the round's whole-file check has left, as the scrub before this open recorded them.
+    pub(super) fn tables_left(&self) -> Vec<String> {
+        self.kept.tables_left.clone()
+    }
+
+    /// The whole-file check goes on with the first of the tables `left`.
+    pub(super) fn table_begins(&mut self, shared: &ScrubShared, left: &[String]) {
+        self.kept.tables_left = left.to_vec();
+        self.on_the_way(shared);
+    }
+
+    /// `table` is found sound, in `elapsed_ms`, and `left` are the tables of the round that are not
+    /// yet. A line for the daemon's log says so; the record is written when one is due, as for the
+    /// rows of a pass, so a restart reads no more again than that. Without `goes_on` the check has
+    /// read every table it reads after this pass: while any is left the pass is over without a round,
+    /// which is recorded at once.
+    pub(super) fn table_ended(
+        &mut self,
+        shared: &ScrubShared,
+        table: &str,
+        left: &[String],
+        goes_on: bool,
+        elapsed_ms: u64,
+    ) {
+        self.kept.tables_left = left.to_vec();
+        say(
+            shared,
+            self.outcome(),
+            format!(
+                "at=table table={table} elapsed_ms={elapsed_ms} {}",
+                self.describe()
+            ),
+        );
+        if goes_on {
+            self.on_the_way(shared);
+        } else if !left.is_empty() {
+            self.wait_for_next_pass();
+            self.publish(shared);
+            self.record(shared, Outcome::new(LedgerCode::LedgerCheckProgress));
+        }
+    }
+
+    /// `ledger_check_progress` with what is kept now.
+    pub(super) fn outcome(&self) -> Outcome {
+        self.kept
+            .stamp(Outcome::new(LedgerCode::LedgerCheckProgress))
+    }
+
+    /// The whole-file check found every table of the file sound, its last part, since the latest
+    /// pass, begun at `started_ms`: the round has ended.
     pub(super) fn round_ended(&mut self, shared: &ScrubShared, started_ms: u64) {
         let elapsed_ms = shared.clock.now_ms().saturating_sub(started_ms);
         self.wait_for_next_pass();
+        self.kept.tables_left = Vec::new();
         self.kept.round = LastRound::EndedAt(shared.clock.now_unix_ms());
         self.kept.overdue_said_at = None;
         self.publish(shared);
@@ -540,14 +611,21 @@ impl Progress {
         );
     }
 
-    /// The whole-file check gave its snapshot back over the log's limit, which `outcome` says: the
-    /// pass is over without a round. `outcome` with what is kept, as it is recorded.
-    pub(super) fn whole_file_check_stopped(
+    /// The whole-file check put a table off because of the log, which `outcome` says. The next open
+    /// goes on with the tables `left` in their order, as the next pass's end does. Without `goes_on` it
+    /// reads no other of them now: the pass is over without a round. `outcome` with what is kept, as
+    /// it is recorded.
+    pub(super) fn table_put_off(
         &mut self,
         shared: &ScrubShared,
+        left: &[String],
+        goes_on: bool,
         outcome: Outcome,
     ) -> Outcome {
-        self.wait_for_next_pass();
+        self.kept.tables_left = left.to_vec();
+        if !goes_on {
+            self.wait_for_next_pass();
+        }
         self.kept.interrupted = Some(LedgerCheckInterrupted {
             at_unix_ms: shared.clock.now_unix_ms(),
             by: LedgerCheckInterruption::LogOverLimit,
@@ -559,7 +637,7 @@ impl Progress {
     /// When a wait for the next pass has something to do before that pass, on the scrub's clock.
     pub(super) fn wakes_at(&self, shared: &ScrubShared) -> u64 {
         let overdue = on_scrub_clock(shared, self.overdue_at(shared));
-        if self.recorded == Some(self.kept) {
+        if self.is_recorded() {
             overdue
         } else {
             overdue.min(self.record_due())
@@ -582,8 +660,13 @@ impl Progress {
         self.recorded_ms.saturating_add(self.policy.interval_ms)
     }
 
+    /// Whether the ledger's newest record of the scrub carries what is kept now.
+    fn is_recorded(&self) -> bool {
+        self.recorded.as_ref() == Some(&self.kept)
+    }
+
     fn record_when_due(&mut self, shared: &ScrubShared) {
-        if self.recorded != Some(self.kept) && shared.clock.now_ms() >= self.record_due() {
+        if !self.is_recorded() && shared.clock.now_ms() >= self.record_due() {
             self.record(shared, Outcome::new(LedgerCode::LedgerCheckProgress));
         }
     }
@@ -644,7 +727,7 @@ impl Progress {
     fn record(&mut self, shared: &ScrubShared, outcome: Outcome) -> Outcome {
         let outcome = self.kept.stamp(outcome);
         shared.queue.capture_finding(outcome.clone());
-        self.recorded = Some(self.kept);
+        self.recorded = Some(self.kept.clone());
         self.recorded_ms = shared.clock.now_ms();
         outcome
     }
@@ -664,7 +747,8 @@ impl Progress {
         });
     }
 
-    /// The developer text of a line about it: the latest round, the pass and the latest interruption.
+    /// The developer text of a line about it: the latest round, the pass, the latest interruption and
+    /// the tables the round has left.
     fn describe(&self) -> String {
         let round = match self.kept.round {
             LastRound::EndedAt(at) => format!("checked_at_unix_ms={at}"),
@@ -679,8 +763,13 @@ impl Progress {
                 last.by.token()
             )
         });
+        let tables_left = if self.kept.tables_left.is_empty() {
+            String::new()
+        } else {
+            format!(" tables_left={}", self.kept.tables_left.join(","))
+        };
         format!(
-            "{round} phase={} rows_checked={} rows_total={}{interrupted}",
+            "{round} phase={} rows_checked={} rows_total={}{interrupted}{tables_left}",
             self.kept.phase.token(),
             self.rows_read,
             self.rows

@@ -4,3 +4,4 @@
 //! one gate test binary per crate, one module per work item).
 
 mod maintenance;
+mod tables;

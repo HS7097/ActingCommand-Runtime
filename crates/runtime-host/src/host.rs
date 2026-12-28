@@ -10420,6 +10420,8 @@ fn ledger_failure_plan(
         section.wal_limit_bytes,
         section.wal_over_limit_ms,
     )
+    // Since 0.12.200: the log's limit while the whole-file check reads a table.
+    .and_then(|wal| wal.with_check_limit_bytes(section.scrub_whole_file_check_wal_limit_bytes))
     .map_err(refused)?;
     #[cfg(test)]
     let wal = match &config.ledger_wal_clock_for_test {

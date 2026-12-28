@@ -9,8 +9,8 @@
 //!   the database file's length), not timed: the time grew by exactly that work.
 //! - t2: the background copy takes what waited, the next commit starts the log again, and the log
 //!   does not grow with what is written after it.
-//! - t3: a whole-file check gives its snapshot back once the log passes its limit, says so, finds
-//!   nothing, and runs again at the end of the next pass.
+//! - t3: a whole-file check gives a table's snapshot back once the log passes its limit, says so, finds
+//!   nothing, and reads that table again at the end of the next pass.
 //! - t4: a copy that fails is an error the ledger records and actingd writes; so is its end.
 //! - t5: so is a log that stays over its limit.
 //! - t6: a clean close leaves no log, and every record is in the database file.
@@ -572,8 +572,11 @@ fn wal_t3_a_whole_file_check_gives_its_snapshot_back_over_the_limit_and_runs_aga
         "CREATE TABLE fixture_rows (v INTEGER NOT NULL);
          INSERT INTO fixture_rows (v) WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM n WHERE v < 5000) SELECT v FROM n;",
     );
+    // The log is short, so the check does not wait for it.
     let probe = root.probe();
     clocks.round(0);
+    let round = start_the_log_again(&ledger, &clocks, &probe, 0);
+    clocks.round(round + 1);
 
     // The check is in its statement, with its snapshot, when the log passes its limit.
     clocks.scrub.hold_whole_file_check(true);
@@ -584,7 +587,7 @@ fn wal_t3_a_whole_file_check_gives_its_snapshot_back_over_the_limit_and_runs_aga
     );
     root.ballast(4);
     append(&ledger);
-    clocks.round(1);
+    clocks.round(round + 2);
     let held = probe.log();
     assert!(
         held.frames - held.copied >= 4 * FRAMES_PER_MIB,
@@ -592,11 +595,10 @@ fn wal_t3_a_whole_file_check_gives_its_snapshot_back_over_the_limit_and_runs_aga
     );
     assert!(ledger.take_storage_reports().is_empty(), "nothing said yet");
 
+    // The table it reads is put off; before the next one the check waits for the log.
+    clocks.scrub.run_until(clocks.scrub.now());
     clocks.scrub.hold_whole_file_check(false);
-    assert!(
-        clocks.scrub.wait_idle(GATE_WAIT),
-        "the scrub waits for its next pass"
-    );
+    assert!(clocks.scrub.wait_idle(GATE_WAIT), "the scrub waits");
     assert!(!clocks.scrub.has_ended(), "the scrub goes on");
     assert!(ledger.scrub_finding().is_none(), "no finding");
     let reports = ledger.take_storage_reports();
@@ -620,10 +622,11 @@ fn wal_t3_a_whole_file_check_gives_its_snapshot_back_over_the_limit_and_runs_aga
 
     // The snapshot is back: the log is copied whole and starts again, and the round after that
     // measures it.
-    let round = start_the_log_again(&ledger, &clocks, &probe, 1);
+    let round = start_the_log_again(&ledger, &clocks, &probe, round + 2);
     clocks.round(round + 1);
 
-    // The next pass's end checks again, to the end this time.
+    // The other tables are read, and the next pass's end reads that one again, to its end this time.
+    clocks.before_pass(1);
     let looks = clocks.scrub.whole_file_check_steps();
     clocks.before_pass(2);
     assert!(
@@ -904,12 +907,10 @@ fn wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_
             LedgerLocation::LedgerScrub.as_str()
         )
     );
-    assert!(
-        finding
-            .detail()
-            .is_some_and(|detail| detail.contains("phase=scrub")),
-        "{:?}",
-        finding.detail()
+    assert_eq!(
+        finding.detail(),
+        Some("table=fixture_checked; phase=scrub"),
+        "it names the table"
     );
     assert!(
         ledger.take_storage_reports().is_empty(),

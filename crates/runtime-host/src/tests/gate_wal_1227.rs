@@ -4,7 +4,8 @@
 //! host's part: a host opens its ledger with the write-ahead log's background copy, takes the log's
 //! limit, the copy's interval and the time over the limit from `ledger_observer.*`, and hands what
 //! the ledger's storage threads say to the daemon's log once, latching nothing (h1); a copy its close
-//! leaves behind is a daemon line too, and the Runtime closes as usual (h2).
+//! leaves behind is a daemon line too, and the Runtime closes as usual (h2). Since 0.12.200 the scrub's
+//! whole-file check takes its own limit for the log from there (h3).
 //!
 //! The copy runs on a stepping clock the test drives, so no wait follows the wall clock.
 //! `GATE_WAIT` only bounds a broken run.
@@ -30,8 +31,8 @@ const OVER_LIMIT_MS: u64 = 5_000;
 const CLOSE_BOUND_MS: u64 = 60_000;
 const READ_BUDGET: Duration = Duration::from_secs(1);
 
-/// A start as actingd makes one, with the log's three keys set.
-fn manifest() -> RuntimeConfigManifest {
+/// A start as actingd makes one, with the log's three keys set and what `more` sets beside them.
+fn manifest(limit_bytes: i64, more: Vec<(&str, FactScalar)>) -> RuntimeConfigManifest {
     let explicit = |key: &str, value: FactScalar| ConfigParameter {
         key: key.to_owned(),
         value,
@@ -47,7 +48,7 @@ fn manifest() -> RuntimeConfigManifest {
         },
         explicit(
             "ledger_observer.wal_limit_bytes",
-            FactScalar::Integer(LIMIT_BYTES),
+            FactScalar::Integer(limit_bytes),
         ),
         explicit(
             "ledger_observer.wal_checkpoint_interval_ms",
@@ -58,6 +59,7 @@ fn manifest() -> RuntimeConfigManifest {
             FactScalar::DurationMs(OVER_LIMIT_MS),
         ),
     ];
+    parameters.extend(more.into_iter().map(|(key, value)| explicit(key, value)));
     actingcommand_runtime_config::annotate_settable(&mut parameters)
         .expect("every key is in the key table");
     RuntimeConfigManifest {
@@ -177,7 +179,7 @@ fn wal_h1_a_log_over_the_configured_limit_is_one_daemon_line_and_the_runtime_kee
     let log = Arc::new(DaemonLog::default());
     let host = RuntimeHost::start(
         config(&root)
-            .with_config_manifest(manifest())
+            .with_config_manifest(manifest(LIMIT_BYTES, Vec::new()))
             .with_daemon_reporter(log.clone())
             .with_ledger_wal_clock_for_test(Arc::clone(&clock) as Arc<dyn LedgerScrubClock>),
         Arc::new(FakeProvider::one(
@@ -256,5 +258,96 @@ fn wal_h1_a_log_over_the_configured_limit_is_one_daemon_line_and_the_runtime_kee
     held.execute_batch("COMMIT").expect("end the long read");
     drop(held);
     drop(reader);
+    host.close().expect("the Runtime closes as usual");
+}
+
+/// No round of the copy runs, so the log's file is measured: whatever else reads the database beside
+/// the check, its length alone decides.
+#[test]
+fn wal_h3_a_tables_check_gives_way_at_its_own_configured_limit_in_one_daemon_line() {
+    const MIB: i64 = 1_048_576;
+    /// More than a start writes to the log, and twice that while a table is read.
+    const ORDINARY_BYTES: i64 = 32 * MIB;
+    const CHECK_BYTES: i64 = 64 * MIB;
+    /// The default of `ledger_observer.scrub_pass_interval_ms`; the check is due after an hour, so at
+    /// the end of the third pass.
+    const PASS_MS: u64 = 2_400_000;
+    let root = TempDir::new().expect("tempdir");
+    let scrub = SteppingScrubClock::starting_at(1_752_147_200_000);
+    let log = Arc::new(DaemonLog::default());
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_config_manifest(manifest(
+                ORDINARY_BYTES,
+                vec![
+                    (
+                        "ledger_observer.scrub_whole_file_check_interval_ms",
+                        FactScalar::DurationMs(3_600_000),
+                    ),
+                    (
+                        "ledger_observer.scrub_whole_file_check_wal_limit_bytes",
+                        FactScalar::Integer(CHECK_BYTES),
+                    ),
+                ],
+            ))
+            .with_daemon_reporter(log.clone())
+            .with_ledger_wal_clock_for_test(SteppingScrubClock::new())
+            .with_ledger_scrub_clock_for_test(Arc::clone(&scrub) as Arc<dyn LedgerScrubClock>),
+        Arc::new(FakeProvider::one(
+            "node.a",
+            instance_id(),
+            Arc::new(FakeState::default()),
+        )),
+    )
+    .expect("runtime host");
+    assert!(scrub.wait_idle(GATE_WAIT), "the scrub waits for its pass");
+    let writer = RuntimeDatabase::open_existing(root.path(), false).expect("a writer");
+    let write = |sql: &str| {
+        writer
+            .connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("the writer's connection")
+            .execute_batch(sql)
+            .expect("write beside the host");
+    };
+    write(
+        "CREATE TABLE fixture_ballast (data BLOB NOT NULL);
+         CREATE TABLE fixture_rows (v INTEGER NOT NULL);
+         INSERT INTO fixture_rows (v) WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM n WHERE v < 5000) SELECT v FROM n;",
+    );
+
+    // 72 MiB are committed while the check reads the last table.
+    scrub.hold_whole_file_check_at(Some("fixture_rows"));
+    scrub.run_until(3 * PASS_MS - 1);
+    assert!(
+        scrub.wait_whole_file_check_held(GATE_WAIT),
+        "the third pass ends with the check"
+    );
+    write("INSERT INTO fixture_ballast (data) VALUES (randomblob(75497472));");
+    scrub.hold_whole_file_check_at(None);
+    assert!(scrub.wait_idle(GATE_WAIT), "the scrub waits again");
+    assert!(!scrub.has_ended(), "the scrub goes on");
+    for _ in 0..2 {
+        assert!(
+            host.fatal_error().expect("health").is_none(),
+            "nothing is latched"
+        );
+    }
+    let said = log.storage.lock().expect("daemon log").clone();
+    let [(outcome, developer)] = said.as_slice() else {
+        panic!("one daemon line: {said:?}");
+    };
+    assert!(
+        outcome.is(LedgerCode::LedgerWholeFileCheckStopped),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome
+            .value("limit_bytes")
+            .and_then(serde_json::Value::as_i64),
+        Some(CHECK_BYTES),
+        "{outcome:?}"
+    );
+    assert!(developer.contains(" table=fixture_rows "), "{developer}");
+    drop(writer);
     host.close().expect("the Runtime closes as usual");
 }

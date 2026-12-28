@@ -106,8 +106,8 @@ fn stored(sequence: u64) -> i64 {
     (sequence ^ (1_u64 << 63)) as i64
 }
 
-/// The two paces of a start's scrub, and whether its whole-file check meets a log over its limit at
-/// its first look.
+/// The two paces of a start's scrub, and whether its whole-file check meets a log that is over its
+/// limit and is not copied back.
 #[derive(Clone, Copy)]
 struct Pace {
     pass_interval_ms: u64,
@@ -180,9 +180,9 @@ impl Root {
         .with_clock(Arc::clone(clock) as Arc<dyn LedgerScrubClock>);
         if pace.log_over_limit {
             // A limit of one byte, on a clock no round of which ever runs: the log's file is
-            // measured, and it is longer.
+            // measured, and it is longer. The check waits a millisecond for the log, in vain.
             scrub = scrub.with_wal_checkpoint(
-                LedgerWalPolicy::new(1_000, 1, u64::MAX)
+                LedgerWalPolicy::new(1_000, 1, 1)
                     .expect("log policy")
                     .with_clock(SteppingScrubClock::new()),
             );
@@ -601,7 +601,9 @@ fn scrub_p5_a_round_missing_for_seven_days_is_said_once_a_day_until_one_ends() {
     for (_, outcome) in &stopped {
         assert_eq!(word(outcome, "interrupted_by"), Some("log_over_limit"));
         assert_eq!(word(outcome, "check_phase"), Some("waiting"));
+        assert_eq!(integer(outcome, "elapsed_ms"), Some(1), "it waited");
     }
+    assert!(clock.checked_tables().is_empty(), "no table was begun");
     assert_eq!(
         status(&ledger).interrupted.map(|last| last.by),
         Some(LedgerCheckInterruption::LogOverLimit)
@@ -619,6 +621,16 @@ fn scrub_p5_a_round_missing_for_seven_days_is_said_once_a_day_until_one_ends() {
         word(&overdue, "check_missing"),
         Some("whole_file"),
         "every record was read two days before"
+    );
+    let tables = overdue
+        .value("check_tables_left")
+        .and_then(serde_json::Value::as_array)
+        .expect("the tables that no check has found sound");
+    assert!(
+        ["sqlite_schema", "ledger_events", "fixture_rows"]
+            .iter()
+            .all(|table| tables.iter().any(|left| left == table)),
+        "{tables:?}"
     );
     assert_eq!(
         ledger
