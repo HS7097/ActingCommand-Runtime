@@ -10,11 +10,13 @@
 // - live_run_b: a slot with a run's frame names the run and the frame as the ledger's records link
 //   them; one with an observation's frame names that frame and no run.
 // No test reads the wall clock or sleeps: the run waits in its first capture until the test lets it
-// go, and `GATE_WAIT` only bounds a broken run.
+// go, and `GATE_WAIT` only bounds a broken run. Once the run began or ended, or the clock moved, a
+// test waits, within a bound, until the view's writer is done with what it began before
+// (`gate_live_view_s2::writer_served`).
 
 use super::gate_live_view_s2::{
     ALIAS, configured_state, connection, header_of, latest_frame, lone_host, longest_lease,
-    manual_clock, observe, open_of, reader_of, run_task, status_of, succeeded,
+    manual_clock, observe, open_of, reader_of, run_task, status_of, succeeded, writer_served,
 };
 use super::*;
 use actingcommand_contract::LiveViewState;
@@ -53,6 +55,7 @@ fn live_run_a_a_view_that_follows_a_run_says_the_runs_host_deadline() {
         // Less than any bound of the package's one step.
         let seen = [0, 10].map(|step| {
             clock.advance(step);
+            writer_served(&clock, opened.view_id);
             (
                 status_of(&host, &ids, console, opened.view_id),
                 header_of(&reader).status.state,
@@ -84,6 +87,7 @@ fn live_run_a_a_view_that_follows_a_run_says_the_runs_host_deadline() {
         );
     }
 
+    writer_served(&clock, opened.view_id);
     let after = status_of(&host, &ids, console, opened.view_id);
     assert_eq!(
         (after.state, after.until_unix_ms),
@@ -126,6 +130,7 @@ fn live_run_b_a_slot_names_the_run_and_the_frame_the_ledger_holds() {
 
     // Past the cap's interval the gate is open again, and an observation takes the next frame.
     clock.advance(1_000);
+    writer_served(&clock, opened.view_id);
     status_of(&host, &ids, console, opened.view_id);
     observe(&host, &ids, console, ALIAS);
     status_of(&host, &ids, console, opened.view_id);

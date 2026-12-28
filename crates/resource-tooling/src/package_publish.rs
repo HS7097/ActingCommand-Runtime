@@ -3466,7 +3466,12 @@ mod tests {
 
     #[test]
     fn concurrent_readers_wait_for_live_generation_gate() {
-        const READER_COUNT: usize = 32;
+        // The gate lets one reader through at a time, and a reader gives up once it waited
+        // `GENERATION_GATE_TIMEOUT` of real time, the turns of the readers before it included. A
+        // turn syncs two records to the disk: 32 readers at once needed 32 turns within that
+        // time, which a slow disk does not give, so they come in rounds.
+        const ROUNDS: usize = 4;
+        const READER_COUNT: usize = 8;
 
         let temp = TempDir::new().unwrap();
         let env = FakeEnvironment::new(122, "start-a");
@@ -3479,34 +3484,36 @@ mod tests {
         let pointer_path = locator.pointer_path.clone();
         locator.abort().unwrap();
         let record = read_pointer_log(&pointer_path).unwrap().last.unwrap();
-        let gate = acquire_generation_gate(
-            &state_parent,
-            &authority_root,
-            &record,
-            &record.generation_id,
-        )
-        .unwrap();
+        for _ in 0..ROUNDS {
+            let gate = acquire_generation_gate(
+                &state_parent,
+                &authority_root,
+                &record,
+                &record.generation_id,
+            )
+            .unwrap();
 
-        let barrier = Arc::new(Barrier::new(READER_COUNT + 1));
-        let readers = (0..READER_COUNT)
-            .map(|_| {
-                let output = output.clone();
-                let barrier = Arc::clone(&barrier);
-                thread::spawn(move || {
-                    barrier.wait();
-                    open_published_package(&output)
-                        .and_then(PublishedPackageReader::read_all)
-                        .map_err(|error| error.message)
+            let barrier = Arc::new(Barrier::new(READER_COUNT + 1));
+            let readers = (0..READER_COUNT)
+                .map(|_| {
+                    let output = output.clone();
+                    let barrier = Arc::clone(&barrier);
+                    thread::spawn(move || {
+                        barrier.wait();
+                        open_published_package(&output)
+                            .and_then(PublishedPackageReader::read_all)
+                            .map_err(|error| error.message)
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>();
 
-        barrier.wait();
-        thread::sleep(Duration::from_millis(75));
-        gate.release().unwrap();
+            barrier.wait();
+            thread::sleep(Duration::from_millis(75));
+            gate.release().unwrap();
 
-        for reader in readers {
-            assert_eq!(reader.join().unwrap().unwrap(), b"first");
+            for reader in readers {
+                assert_eq!(reader.join().unwrap().unwrap(), b"first");
+            }
         }
     }
 
