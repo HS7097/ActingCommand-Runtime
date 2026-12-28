@@ -38,7 +38,7 @@ code, sorted by code; nobody edits it by hand. The [summary](README.md) says wha
 | `record_not_archived` | error | none | 0.12.59 | active | settled | written | Lab could not use the selected recording in the required archive state. |
 | `record_optional_after_invalid` | error | none | 0.12.63 | active | settled | written | Lab refused to insert an optional step after a recorded step's effect, to make such a step required, or to give up a step inserted after the stop, a press step… |
 | `record_scan_invalid` | error | none | 0.12.70 | active | settled | written | Lab refused to fold recorded swipes or page taps into one scrolling choice, to undo such a fold, or to use a step inside one, or found while planning the… |
-| `record_select_invalid` | error | none | 0.12.61 | active | pending | written | #463 R1: the select of a Lab recording step (a request's select, the choice in a list of fixed slots by the name read in each slot) cannot be declared, or… |
+| `record_select_invalid` | error | none | 0.12.61 | active | settled | written | Lab refused the select of a recording step, or the mark that the step holds a choice; select_problem says why. |
 | `record_select_page_passes_after_press` | warning | none | 0.12.73 | active | settled | written | A later recorded frame matched both the selection page and another page after the selection press. |
 | `record_size_not_base` | error | none | 0.12.67 | active | settled | written | An existing recording's stored coordinate space fails the base-size check for adding frames or generating a package. |
 | `record_template_near_threshold` | warning | none | 0.12.72 | active | settled | written | A recorded template check produced a score closer to its threshold than the configured margin bound. |

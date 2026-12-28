@@ -1111,50 +1111,50 @@
     "capture_acipb_stream_capture_wait": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.195",
-      "description": "Wait for a frame new enough for one capture of an ACIPB frame stream until the time that capture has is up, over every stream it started meanwhile."
+      "description": "Wait, within the time one ACIPB capture has in all, for a frame new enough from the stream that runs and from any stream the capture starts after it, the ending of a stream in between included."
     },
     "capture_acipb_stream_close": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.193",
-      "description": "End the ADB child of an ACIPB frame stream and confirm that it and the readers of its output ended."
+      "description": "End the ADB child of an ACIPB frame stream and confirm that the child and both threads reading its output and its errors ended, before a capture may start another stream."
     },
     "capture_acipb_stream_first_frame": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.193",
-      "description": "Wait for the first whole frame of an ACIPB frame stream just started."
+      "description": "Wait for the first whole frame of an ACIPB frame stream, timed from the start of its ADB child, while the stream has given none."
     },
     "capture_acipb_stream_fresh_wait": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.193",
-      "description": "Wait for a frame of a running ACIPB frame stream taken after the last input and new enough for the capture."
+      "description": "Wait, on an ACIPB frame stream that already gives frames, for one new enough for the capture: later than the frame given last and than the last input, where the capture names them, and not taken too long before the capture was asked."
     },
     "capture_acipb_stream_read": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.193",
-      "description": "Read the frames of a running ACIPB frame stream from the output of its ADB child."
+      "description": "Read the frames of a started ACIPB frame stream from the output of its ADB child until the stream ends. It is also the operation in which a capture waits for a frame new enough."
     },
     "capture_acipb_stream_start": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.193",
-      "description": "Start the ADB child of an ACIPB frame stream and the threads that read and watch it."
+      "description": "Start the ADB child of an ACIPB frame stream and the threads that read its output, read its errors and watch it, for a capture that finds no stream running."
     },
     "capture_frame_layout": {
       "owner": "device",
