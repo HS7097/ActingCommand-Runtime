@@ -9,8 +9,8 @@
 //! - **Listed** ([`module`], `lab_ops::locate::authoring_module`, read at each listing): outside
 //!   any installation root, always (the coordinator's ruling of 2026-11-10 on #434, point 15: an
 //!   unpacked Tools package has no configuration to read); inside one, when its selected
-//!   configuration says `lab_module_authoring: true`. Absent or `false`: not listed. A selection
-//!   or configuration that cannot be read, or whose key is not a boolean: not listed, and the
+//!   configuration says `lab_module_authoring: true`. Absent or `false`: not listed. A
+//!   configuration that cannot be read, or whose key is not a boolean: not listed, and the
 //!   command that lists says why once, on its developer line ([`unread_option_line`]: the path and
 //!   the cause).
 //! - **The listing** ([`listed`], [`listed_help`]): `help`, `list commands` and `capabilities`
@@ -51,7 +51,7 @@ const AUTHORING: &str = "authoring";
 pub(crate) fn module() -> Result<AuthoringModule, Outcome> {
     #[cfg(test)]
     if let Some(program) = test_place::program() {
-        return locate::authoring_module_from(&program, None);
+        return locate::authoring_module_from(&program);
     }
     locate::authoring_module()
 }

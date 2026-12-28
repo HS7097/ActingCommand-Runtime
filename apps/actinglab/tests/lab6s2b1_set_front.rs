@@ -53,16 +53,14 @@ fn runtime_for_one_resume(state_root: &Path) -> ScriptedRuntime {
 }
 
 /// actinglab with the scripted Runtime's state root, its environment without an initiator, the
-/// detached run's marker, an outcome detail or an installation's inherited selection.
+/// detached run's marker or an outcome detail.
 fn actinglab(state_root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_actinglab"));
     command
         .env("ACTINGCOMMAND_RUNTIME_STATE_ROOT", state_root)
         .env_remove("ACTINGCOMMAND_INITIATOR")
         .env_remove("ACTINGCOMMAND_DETACHED_RUN")
-        .env_remove("ACTINGCOMMAND_DETAIL")
-        .env_remove("ACTINGCOMMAND_INSTALL_ROOT")
-        .env_remove("ACTINGCOMMAND_INSTALL_SELECTION");
+        .env_remove("ACTINGCOMMAND_DETAIL");
     command
 }
 

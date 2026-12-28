@@ -535,14 +535,16 @@ the Lab's MCP server:
   that name the alias's `device_group` in the selected configuration. Where that configuration cannot be
   read, they are the aliases the file binds to the alias's device, and the answer of an `unbind` that goes on
   has a member `warnings` with the reader's refusal (none for a program outside any install root, which has
-  no configuration to read).
+  no configuration to read); a root of the A/B layout is no such case, and `unbind` refuses it as `bind`
+  does (below), nothing written.
 - Both take the install root and the state root of the root the Lab runs from. A success line carries `device_list_reported` or
   `device_binding_changed`.
 - **The adb** is the install root's, `<install root>\tools\platform-tools\adb.exe` (Workflow #337),
-  the install root found as the Lab's `packs` finds it (this process's install selection, else
-  `--root`, else the install root the executable runs from; `install_root_unresolved` without
-  one; against a candidate configuration, and for a listing without a state root, without the
-  selection, below). It runs `adb devices -l` once per `list` and once per `bind`.
+  the install root found as the Lab's `packs` finds it (`--root`, else the install root the
+  executable runs from; `install_root_unresolved` without
+  one; against a candidate configuration, and for a listing without a state root, as below). Since
+  0.12.200 a root of the A/B layout, given or found, is refused before anything is listed
+  ([install-cli.md](install-cli.md), "A root of the A/B layout"). It runs `adb devices -l` once per `list` and once per `bind`.
 - **A row** is one device of adb's list: `handle` `<transport>:<transport_id>` (the adb server's
   session number for the device, never a device value; it changes when the device is replugged
   or the server restarts), `transport` (below), `state` as adb reports it (`device`,
@@ -594,18 +596,14 @@ the Lab's MCP server:
     must be absolute (else `install_state_root_unresolved` with `config_path`, the rule the Lab
     locates a state root by): the file actingd's check-config of `file` reads, with or without
     `--install-root`, and so the Lab's rescue row `check-config <file>`, which runs it;
-  - **no install selection is read**, of the process (one it inherited from another installation
-    included) or of a root, and no located state root: the Lab's line carries neither the
+  - **no configuration of a root is read**, and no located state root: the Lab's line carries neither the
     located `--state-root` nor the located `--root` then (`--state-root` beside `--config` is
     `conflicting`). The install root gives its adb alone: the root `--root` names when it is
     given (on the Lab's command line a further `--root`, the row's parameter `root` since #398
     DB-2 fix round 1), else the root the program runs from by
-    its place (`locate::root_of_place`: a program in an A/B slot, `<root>\<A|B>\runtime\` or
-    `tools\`, beside the slot's `runtime\BUILD-MANIFEST.json` and the root's
-    `install\slot-<A|B>.lock`, belongs to `<root>`; a program in a kept build or in a
-    single-location root to that root), else `install_root_unresolved`. So a root whose files are
-    laid and whose configuration is not selected yet binds, from a slot too. check-config of a
-    candidate reads no selection either;
+    its place (`locate::root_of_place`: a program in a kept build or in a
+    single-location root belongs to that root), else `install_root_unresolved`. So a root whose files are
+    laid and that has no configuration yet binds;
   - before the bind the candidate and the install root's adb must exist; **the bind creates the
     state root's folder and its `private` folder when they are missing**, and the private file,
     nothing else of the state root. So an operation that requires an empty state root must come
@@ -641,7 +639,7 @@ the Lab's MCP server:
   - with neither `--state-root` nor `--config` (the Lab's row where its place locates no state
     root: its line then carries neither the module's state root nor its root) it reads no binding,
     takes its adb as a bind against a candidate does (the root `--root` names, else the root the
-    program runs from by its place, never an install selection; else `install_root_unresolved`),
+    program runs from by its place; else `install_root_unresolved`),
     and its answer says so: `bindings_unread` `{why, cause?}`, `why` `state_root_unknown`, so that
     rows without `bound_aliases` never read as "nothing is bound". The place's own refusal is then
     not the answer: a listing needs no state root; it is the member's `cause` (fix round 1: the

@@ -31,15 +31,16 @@
 
 use crate::budget::{self, Budget, Fitted};
 use crate::cli_line;
-use crate::codes::{ActingctlCode, ArgumentProblem};
+use crate::codes::{ActingctlCode, ArgumentProblem, InstallLocation};
 use crate::instance_selector::SelectorMiss;
+use crate::locate;
 use actingcommand_contract::codes::{ContractCode, SharedCode};
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     BundleIndex, BundleMaintenance, CatalogEntry, CatalogScheduleFacts, DeclaredCapabilities,
-    InstalledProcess, IrreversiblePackages, MAX_STANDARD_PACK_CATALOG_BYTES,
-    MAX_STANDARD_PACK_SCHEDULE_BYTES, ProvidedCapability, STANDARD_PACK_BUNDLE_FILE,
-    STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    IrreversiblePackages, MAX_STANDARD_PACK_CATALOG_BYTES, MAX_STANDARD_PACK_SCHEDULE_BYTES,
+    ProvidedCapability, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_INTERRUPTS_FILE,
     STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE, STANDARD_PACK_RETIRED_UI_FILE,
     STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackCatalog,
     StandardPackCatalogIndex, StandardPackRegistry, StandardPackRoot, StandardPackRootBytes,
@@ -437,16 +438,11 @@ struct ControlProvides {
     provides: Option<Vec<ProvidedCapability>>,
 }
 
-/// Reads the selected configuration `config` (through `installation`'s checked read when there
-/// is an install selection, as actingd does) and lists its package bindings. A configuration
+/// Reads the selected configuration `config` and lists its package bindings. A configuration
 /// that cannot be read is `config_read_failed`, one that does not decode `config_decode_failed`
 /// (ruling Q6), each with the configuration's `path` and the failure beneath it as its cause.
-pub fn read(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-    query: &Query<'_>,
-) -> Result<Answer, PacksError> {
-    read_answer(installation, config, query, false)
+pub fn read(config: &Path, query: &Query<'_>) -> Result<Answer, PacksError> {
+    read_answer(config, query, false)
 }
 
 /// Workflow #357 DB-1 (register §1.65 TB4): [`read`] for `actingctl packs` and `ac_packs`, which
@@ -454,12 +450,8 @@ pub fn read(
 /// read the tables: other readers of the bindings (the overview) do not. ROUT-L RL-1c: only these
 /// two compose a composer-mode configuration's procedures (the installation rows); the overview
 /// reads the instances' bindings only.
-pub fn read_with_tables(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-    query: &Query<'_>,
-) -> Result<Answer, PacksError> {
-    read_answer(installation, config, query, true)
+pub fn read_with_tables(config: &Path, query: &Query<'_>) -> Result<Answer, PacksError> {
+    read_answer(config, query, true)
 }
 
 /// #463 S2-1b: the game and server the selected configuration `config` binds one instance to, for
@@ -471,11 +463,10 @@ pub fn read_with_tables(
 /// one function both call), and refused as it refuses one that cannot be; nothing else of it is
 /// kept.
 pub fn instance_binding(
-    installation: Option<&InstalledProcess>,
     config: &Path,
     selector: &str,
 ) -> Result<Option<StandardPackBinding>, PacksError> {
-    let (_, file) = read_config(installation, config)?;
+    let (_, file) = read_config(config)?;
     let Ok(instance) = select(&file.instances, selector) else {
         return Ok(None);
     };
@@ -503,8 +494,7 @@ pub struct StandardPackSources {
 /// [`StandardPackSources`] of the configuration the install root `root` selects now
 /// ([`selected_config`]), read and refused as [`read`] reads and refuses it.
 pub fn standard_pack_sources(root: Option<&Path>) -> Result<StandardPackSources, PacksError> {
-    let (installation, config) = selected_config(root)?;
-    let (config, file) = read_config(installation.as_ref(), &config)?;
+    let (config, file) = read_config(&selected_config(root)?)?;
     let rows = Rows {
         base: config.parent().map(Path::to_path_buf).unwrap_or_default(),
         role: None,
@@ -531,13 +521,8 @@ pub fn standard_pack_sources(root: Option<&Path>) -> Result<StandardPackSources,
     })
 }
 
-fn read_answer(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-    query: &Query<'_>,
-    tables: bool,
-) -> Result<Answer, PacksError> {
-    let (config, file) = read_config(installation, config)?;
+fn read_answer(config: &Path, query: &Query<'_>, tables: bool) -> Result<Answer, PacksError> {
+    let (config, file) = read_config(config)?;
     let selected = match query.instance {
         Some(selector) => vec![select(&file.instances, selector)?],
         None => file.instances.iter().collect(),
@@ -571,14 +556,10 @@ fn read_answer(
 }
 
 /// The selected configuration `config`, made absolute, and the parts of it this module reads
-/// ([`ConfigFile`]): read through `installation`'s checked read when there is an install
-/// selection, as actingd reads it. A configuration that cannot be read is `config_read_failed`,
+/// ([`ConfigFile`]). A configuration that cannot be read is `config_read_failed`,
 /// one that does not decode `config_decode_failed` (ruling Q6), each with the configuration's
 /// `path` and the failure beneath it as its cause.
-fn read_config(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-) -> Result<(PathBuf, ConfigFile), PacksError> {
+fn read_config(config: &Path) -> Result<(PathBuf, ConfigFile), PacksError> {
     let unreadable = |path: &Path, cause: Outcome| {
         PacksError(
             Outcome::new(SharedCode::ConfigReadFailed)
@@ -588,13 +569,8 @@ fn read_config(
     };
     let config = std::path::absolute(config)
         .map_err(|error| unreadable(config, Outcome::from_io_error(&error, IoOp::Absolute)))?;
-    let bytes = match installation {
-        Some(selected) => selected
-            .config_bytes()
-            .map_err(|error| unreadable(&config, Outcome::new(error.code())))?,
-        None => fs::read(&config)
-            .map_err(|error| unreadable(&config, Outcome::from_io_error(&error, IoOp::Read)))?,
-    };
+    let bytes = fs::read(&config)
+        .map_err(|error| unreadable(&config, Outcome::from_io_error(&error, IoOp::Read)))?;
     let file = serde_json::from_slice::<ConfigFile>(&bytes).map_err(|error| {
         PacksError(
             Outcome::new(SharedCode::ConfigDecodeFailed)
@@ -1587,9 +1563,8 @@ fn run(
     budget: Option<&Budget<'_>>,
 ) -> Result<Map<String, Value>, PacksError> {
     let flags = parse(arguments)?;
-    let (installation, config) = selected_config(flags.root.as_deref())?;
+    let config = selected_config(flags.root.as_deref())?;
     let answer = read_with_tables(
-        installation.as_ref(),
         &config,
         &Query {
             instance: flags.instance.as_deref(),
@@ -1607,73 +1582,22 @@ fn run(
     Ok(budget::line_members(fitted, "packs", warnings))
 }
 
-/// The selected configuration generation, found as mcp-serve finds it (`mcp/runtime.rs`): this
-/// process's install selection; else the install selection of `--root`; else
-/// `<root>\actingd.config.json` of a root without one, `--root` or the install root this
-/// executable runs from. An installed process reads its root's selection again here, from
-/// `install\active.json` as it is now (`current_selection`), not the one it holds from its start:
-/// `ac_packs` calls this at every call with the server's `--root`, so a long-running mcp-serve
-/// answers the generation selected now, as a fresh `actingctl packs` does (train 4 review
-/// ruling), also when the fixed entry started it with an inherited selection (Workflow #389
-/// MCP-7 scope extension).
-pub fn selected_config(
-    root: Option<&Path>,
-) -> Result<(Option<InstalledProcess>, PathBuf), PacksError> {
-    // The install selection of this process cannot be read: the contract's code.
-    let process = actingcommand_contract::process_installation()
-        .map_err(|error| PacksError(Outcome::new(error.code())))?;
-    if let Some(selected) = process {
-        if let Some(given) = root {
-            // `--root` that does not resolve, or is not the install root this actingctl runs
-            // from (`install_root`).
-            let root = fs::canonicalize(given).map_err(|error| {
-                PacksError(
-                    Outcome::new(ActingctlCode::InstallRootUnresolved)
-                        .path(given)
-                        .caused_by(Outcome::from_io_error(&error, IoOp::Canonicalize)),
-                )
-            })?;
-            if root != selected.root() {
-                return Err(PacksError(
-                    Outcome::new(ActingctlCode::InstallProcessRootMismatch)
-                        .path(root)
-                        .install_root(selected.root()),
-                ));
-            }
-        }
-        let current = current_selection(selected.root())?;
-        let config = current.config_path();
-        return Ok((Some(current), config));
-    }
+/// The configuration file of the install root, `<root>\actingd.config.json`: of `--root`, else of the
+/// install root this executable runs from. Since 0.12.200 a process that runs from an A/B
+/// installation, and a root that is one now, is refused as the installer refuses it
+/// (`locate::refuse_ab_process`, `locate::refuse_ab_root`: `install_command_refused`,
+/// `layout_ab_unsupported`). A root given that does not resolve is `install_root_unavailable`.
+pub fn selected_config(root: Option<&Path>) -> Result<PathBuf, PacksError> {
+    locate::refuse_ab_process(InstallLocation::Status).map_err(PacksError)?;
     if let Some(root) = root {
-        // The install selection of `--root` cannot be read: the contract's code.
-        let selected =
-            InstalledProcess::read(root).map_err(|error| PacksError(Outcome::new(error.code())))?;
-        return Ok(match selected {
-            Some(selected) => {
-                let config = selected.config_path();
-                (Some(selected), config)
-            }
-            None => (None, root.join(ROOT_CONFIG_FILE)),
-        });
+        locate::refuse_given_root(root).map_err(PacksError)?;
+        return Ok(root.join(ROOT_CONFIG_FILE));
     }
     // actingctl does not run from an install root, and no `--root` was given.
-    executable_install_root()
-        .map(|root| (None, root.join(ROOT_CONFIG_FILE)))
-        .ok_or_else(|| PacksError(Outcome::new(ActingctlCode::InstallRootUnresolved)))
-}
-
-/// The selection `install\active.json` of the install root `root` holds now (Workflow #389 MCP-7
-/// scope extension). An installed process holds the selection of its start for its whole life:
-/// the one the fixed entry `<root>\runtime\actingctl.exe` handed it (`InstalledProcess::read`
-/// prefers that inherited snapshot), or the one its slot read when it started. A long-running
-/// process (mcp-serve) reads this instead at every call, as a process started now through the
-/// fixed entry would be handed it. A selection that cannot be read answers the contract's install
-/// code, one the root no longer has `install_selection_unavailable`.
-pub fn current_selection(root: &Path) -> Result<InstalledProcess, PacksError> {
-    InstalledProcess::read_active(root)
-        .map_err(|error| PacksError(Outcome::new(error.code())))?
-        .ok_or_else(|| PacksError(Outcome::new(SharedCode::InstallSelectionUnavailable)))
+    let root = executable_install_root()
+        .ok_or_else(|| PacksError(Outcome::new(ActingctlCode::InstallRootUnresolved)))?;
+    locate::refuse_ab_root(InstallLocation::Status, &root).map_err(PacksError)?;
+    Ok(root.join(ROOT_CONFIG_FILE))
 }
 
 /// Two levels above the running executable when `<root>\runtime\BUILD-MANIFEST.json` is a
@@ -1714,19 +1638,18 @@ mod tests {
 
         // Ruling Q6: a configuration that cannot be read is actingd's config_read_failed,
         // one that does not decode its config_decode_failed, both shared through SharedCode.
-        let missing = refused(read(None, &config, &everything)).outcome();
+        let missing = refused(read(&config, &everything)).outcome();
         assert!(missing.is(SharedCode::ConfigReadFailed), "{missing}");
         assert_eq!(missing.category(), Category::Error);
 
         fs::write(&config, b"not json").expect("write configuration");
-        let malformed = refused(read(None, &config, &everything)).outcome();
+        let malformed = refused(read(&config, &everything)).outcome();
         assert!(malformed.is(SharedCode::ConfigDecodeFailed), "{malformed}");
         assert_eq!(malformed.category(), Category::Error);
 
         // Command table §2.1: a selector that names no configured instance is instance_unknown.
         fs::write(&config, ONE_INSTANCE).expect("write configuration");
         let unknown = refused(read(
-            None,
             &config,
             &Query {
                 instance: Some("node-z"),
@@ -1802,7 +1725,7 @@ mod tests {
         });
         fs::write(&config, document.to_string()).expect("write configuration");
 
-        let answer = read_with_tables(None, &config, &Query::default())
+        let answer = read_with_tables(&config, &Query::default())
             .unwrap_or_else(|error| panic!("packs reads a composer-mode configuration: {error}"));
 
         let base = Path::new(&answer.packs().source().config)
@@ -1898,7 +1821,7 @@ mod tests {
             "{warnings:?}"
         );
 
-        let overview = read(None, &config, &Query::default())
+        let overview = read(&config, &Query::default())
             .unwrap_or_else(|error| panic!("the overview's read decodes it: {error}"));
         assert_eq!(installation_rows(&overview), serde_json::json!([]));
         assert!(
@@ -1956,7 +1879,7 @@ mod tests {
         });
         fs::write(&config, document.to_string()).expect("write configuration");
 
-        let answer = read_with_tables(None, &config, &Query::default())
+        let answer = read_with_tables(&config, &Query::default())
             .unwrap_or_else(|error| panic!("packs reads a catalog-mode configuration: {error}"));
 
         let base = Path::new(&answer.packs().source().config)
@@ -2148,7 +2071,7 @@ mod tests {
 
     /// The answer of `actingctl packs` (`ac_packs`'s reader) for `config`.
     fn r11_answer(config: &Path) -> Answer {
-        read_with_tables(None, config, &Query::default())
+        read_with_tables(config, &Query::default())
             .unwrap_or_else(|error| panic!("packs reads the composer-mode configuration: {error}"))
     }
 

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `actingwatch.exe` (Workflow #374): the program the Runtime watchdog's scheduled task runs
-//! every minute from `<root>\tools\`. A GUI-subsystem program opens no console window. It reads
-//! no slot material and takes no slot occupancy of its own (`contracts/runtime-watchdog.md`).
-//! While acsetup holds the installation writer lock it does nothing at all (exit 0); otherwise
-//! it holds that lock shared for the tick, so acsetup cannot replace this program while a tick
-//! runs.
+//! every minute from `<root>\tools\`. A GUI-subsystem program opens no console window. While
+//! acsetup holds the installation writer lock it does nothing at all (exit 0); otherwise it holds
+//! that lock shared for the tick, so acsetup cannot replace this program while a tick runs.
 //!
 //! Workflow #434 LAB-4 (`contracts/lab-two-entries.md` §7, §8.1; register §1.287, "Slice LAB-4"):
 //! it runs the tick itself, in this process, from `crates/watchdog`: what its child
@@ -40,8 +38,9 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_lab_ops::cli_line;
 // The registry, for the launcher's own codes (never a literal spelling): actingctl's, in
 // `crates/lab-ops` since Workflow #434 LAB-1.
-use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem};
+use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem, InstallLocation};
 use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_lab_ops::locate;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -225,8 +224,8 @@ fn tick_in_process(root: &Path, log: &'static LogLines) -> i32 {
         log.append(&format!("thread 'main' {info}"));
     }));
     actingcommand_runtime_client::set_channel_unsupported_reporter(tick_channel_report);
-    if let Err(error) = actingcommand_contract::process_installation() {
-        let outcome = Outcome::new(error.code());
+    // Since 0.12.200 an A/B installation is refused as the installer refuses it.
+    if let Err(outcome) = locate::refuse_ab_process(InstallLocation::Start) {
         developer(&outcome, None);
         return i32::from(cli_line::exit_code(outcome.category(), true));
     }
@@ -293,8 +292,8 @@ fn command(launch: &impl Launch, arguments: &[OsString]) -> ExitCode {
             None,
         ));
     };
-    if let Err(error) = actingcommand_contract::process_installation() {
-        return print(cli_line::refused(&Outcome::new(error.code()), None));
+    if let Err(outcome) = locate::refuse_ab_process(InstallLocation::Start) {
+        return print(cli_line::refused(&outcome, None));
     }
     if let Err(outcome) = cli_line::detail() {
         return print(cli_line::refused(&outcome, Some(DETAIL_USAGE)));

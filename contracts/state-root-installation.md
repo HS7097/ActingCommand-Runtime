@@ -61,11 +61,6 @@ claim-state-root` and `actingd check-config` with `state_root_installation_recor
 `install\state.json`, the operating system's failure as its `caused_by` link): whether the
 program belongs to an installation is then unknown, and the check is not skipped silently.
 
-**Not protected by this slice:** an A/B root of the older installer whose configuration is given
-from `install\generations\…` has no `install\state.json` beside that configuration, so a program
-started with it is `not_installed` and checks nothing. The installer's contract says that no A/B
-root is in use ([install-cli.md](install-cli.md), the paragraph on `tools\actingwatch.exe`).
-
 ## The state root's record
 
 `<state root>\installation.json`, schema `actingcommand.state-root-installation.v1`:

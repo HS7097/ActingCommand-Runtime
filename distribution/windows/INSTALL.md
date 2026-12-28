@@ -119,62 +119,15 @@ combination whose interfaces do not fit before it changes anything.
 
 ## Prepare private configuration
 
-### A/B installation inputs and Host control
+### The A/B layout and Host control
 
-An A/B installation selects the program core `<root>/A/{runtime,ui}` or
-`<root>/B/{runtime,ui}` through `<root>/install/active.json`. `tools\`,
-`vision\`, `packages\` and `state\` stay at the install root and are shared by
-both slots (Workflow #359, #360).
-`actingcommand-contract::InstallSelection` defines this input: schema
-`actingcommand.install-selection.v1`, slot, positive generation, and SHA-256
-references for the slot's `MEMBERS.json` and private generation config/provider
-files. acsetup owns selection and configuration commits. Runtime reads them and
-keeps its state under the one configured state root.
-
-The stable launcher supplies `ACTINGCOMMAND_INSTALL_ROOT` and
-`ACTINGCOMMAND_INSTALL_SELECTION` (the complete selection JSON) to the chosen
-program. Each process verifies and retains those inputs. Direct slot entry also
-checks that the selected slot matches its executable. The fixed configuration
-argument `<root>/actingd.config.json` resolves to the pinned private generation.
-MCP subprocesses inherit that same selection and use `<root>\tools`, the tools of
-the install root that their slot lock names; restart the MCP process to select
-another generation. ADB subprocesses use the installation root as their working
-directory, and the adb hash check reads the root's `tools\platform-tools`.
-
-acsetup creates and permanently retains the empty `install/slot-A.lock` and
-`slot-B.lock` locators. `InstallSlotLock::try_shared(root, slot)` opens an existing
-locator and acquires nonblocking OS read occupancy before slot material is read;
-`try_exclusive` acquires materialization occupancy. Neither operation creates,
-truncates or writes a locator. Missing, nonempty, unavailable and occupied locators
-return distinct errors. `release(self)` reports an explicit unlock error; dropping
-the handle or terminating its process releases the OS occupancy.
-
-All six Runtime/Tools binary entrypoints take process-lifetime read occupancy,
-including direct slot entry. The watchdog launcher `actingwatch.exe` is the one
-exception: it takes no process-lifetime occupancy. It runs the watchdog's tick
-itself (Workflow #434 LAB-4), reads the selection `install\active.json` and the
-configuration it names itself, and on an A/B root holds the selected slot's shared
-occupancy for the tick only. An `InstalledProcess` clone retains shared occupancy
-with its immutable inputs. MCP children receive the same snapshot and acquire
-their own occupancy for their full process lifetimes, including after MCP exits.
-UI and stable forwarding consumers use this same contract. acsetup must also
-check native process/file occupation for older consumers and ADB: shared-lock
-availability alone does not prove their absence or permit a slot replacement.
-
-The installation owner uses `InstalledProcess::read_active(root)` for its current
-CAS baseline, independent of inherited environment, and `from_selection_bytes(root,
-bytes)` for an explicit candidate or an exact selection returned to UI. Both use
-the same bounded reader and shared occupancy as `read(root)`. Running consumers
-retain their original `read` result. The installer releases exclusive occupancy
-after materialization, then retains the candidate reader's shared occupancy
-through checking and commit; acquisition failure stops that step.
-
-`check-config` and `ledger-maintenance verify` use `InstallConfigPurpose::CandidateCheck`:
-they lock their actual executable slot and read the explicitly supplied config,
-without substituting the active selection. Relative paths keep that config's
-parent directory as their base. The launcher only resolves the root config alias;
-an explicit candidate path is preserved. Running processes use `Running` and
-require the configuration selected by their pinned snapshot.
+An installation is a single-location root: `<root>\runtime\` and `<root>\tools\`, configured by
+`<root>\actingd.config.json`. The older layout of two program slots, `<root>\A\` and `<root>\B\`, the
+one in use named by `<root>\install\active.json`, runs no more since Runtime 0.12.200: each program of
+the Runtime refuses a root that holds that file, and refuses to run from a slot
+(`contracts/install-cli.md`, "A root of the A/B layout"). The variables
+`ACTINGCOMMAND_INSTALL_ROOT` and `ACTINGCOMMAND_INSTALL_SELECTION` are not read, and no program takes
+a slot's lock.
 
 Installation control is the cold protocol only since Runtime 0.12.63 (Workflow
 #434 LAB-6S4a; `contracts/v012-register.md` §1.287, "Slice LAB-6S4a"): the Runtime
@@ -321,10 +274,7 @@ An install root is the layout acsetup installs: `<install root>\runtime\` holds
 this Runtime artifact with its `BUILD-MANIFEST.json`, and `<install root>\tools\`
 the Tools artifact. The daemon recognises it from its own executable path alone
 (two levels above `actingcommand-actingd.exe`, `runtime\BUILD-MANIFEST.json` must
-be a file). Under the A/B layout a program in `<root>\<A|B>\runtime` holds its
-slot lock and takes `tools\` from the install root `<root>` that the lock names,
-never from its slot (Workflow #359); acsetup runs `check-config` with the actingd
-of the slot it prepares, so that check reads the root's adb. So any directory
+be a file). So any directory
 named `runtime` that holds this Runtime artifact makes its parent an install
 root, whoever laid it out: an acsetup install or a hand layout such as
 `<dir>\runtime\` + `<dir>\tools\`. A hand layout that should keep using the MuMu
@@ -370,18 +320,8 @@ which adb the Runtime uses.
 
 Sharing the adb server (port 5037) with other tools:
 
-- Do not point ALAS, MAA or other tools at the install root's adb. Under the
-  A/B layout an upgrade replaces a root `tools\` file only when its content
-  changed, and keeps every file it replaces under
-  `install\root-tools-<generation>\` (`install\initial-backup-<generation>\tools\`
-  at the first migration from the old layout). An adb server another tool
-  started from the root's adb still runs from that file, and the upgrade then
-  stops before the Runtime is touched. To use 37.0.1 there as well, keep a
-  separate byte-identical copy elsewhere.
-- Do not change into a slot directory (`A\`, `B\` or anything below them) and
-  start adb or `actingcommand-actingd.exe` by hand there. The adb server started
-  that way keeps that directory as its working directory, and a later upgrade
-  that lays out that slot stops because the directory cannot be moved.
+- Do not point ALAS, MAA or other tools at the install root's adb. To use 37.0.1
+  there as well, keep a separate byte-identical copy elsewhere.
 - An adb client reuses a running server whose protocol version equals its own
   (the third field of the first line of `adb version`, `41` for 37.0.1) and
   otherwise kills and restarts it. This has not been measured with several adb
@@ -442,7 +382,7 @@ Do not treat a startup line as proof of device execution.
 ## Runtime watchdog
 
 The Runtime watchdog (`contracts/runtime-watchdog.md`, Workflow #374) starts the
-Runtime of an A/B installation, or of a single-location root, again when it is gone
+Runtime of a single-location root again when it is gone
 without a formal close (a
 crash, a closed console window, an end in Task Manager, a reboot), or when its last
 start ended in an error. The start's terminal outcome is the last `OUTCOME actingd:`
@@ -459,12 +399,12 @@ in 30 minutes; then it stays down until a formal start (`watchdog_budget_exhaust
 or `panic_unrecovered` when every one of those starts ended in
 `runtime_restart_required`).
 
-From v0.12.1 the watchdog also watches a single-location root (Workflow #390 WD-1):
-a root without `install\active.json` whose `runtime\BUILD-MANIFEST.json` is a file. It
+A single-location root (Workflow #390 WD-1, v0.12.1) is
+a root without `install\active.json` whose `runtime\BUILD-MANIFEST.json` is a file. The watchdog
 starts `<root>\runtime\actingcommand-actingd.exe --config <root>\actingd.config.json`
 in `<root>`, the logon script's command line, and its report says `layout` `single`
-with no `generation` or `slot`. An A/B selection wins when a root has both; a root
-with neither is `watchdog_layout_unknown` (`status` and `run-once` answer
+with no `generation` or `slot`. A root that holds `install\active.json` is refused (since 0.12.200), one
+without `runtime\BUILD-MANIFEST.json` is `watchdog_layout_unknown` (`status` and `run-once` answer
 `watchdog_misconfigured` caused by it, `watchdog install` refuses with it). A script
 that replaces `runtime\` or `tools\` of a single-location root holds
 `install\writer.lock` exclusively while it does, or disables the task first.

@@ -276,6 +276,10 @@ mod gate_434_lab7;
 // answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
 #[cfg(test)]
 mod gate_501_l1;
+// Test-only: since 0.12.200, an A/B installation, by the place of a program or by a root given, is
+// refused as the installer refuses it, never read as a single-location root or as no root.
+#[cfg(test)]
+mod gate_retire_ab_slots;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

@@ -439,11 +439,8 @@ fn check_report(
         .as_deref()
         .map(check_config::install_root_of)
         .transpose()?;
-    let file = config::load_for(
-        &config_path,
-        actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-    )
-    .map_err(|code| staged(ActingdError::config(code), ActingdLocation::ConfigLoad))?;
+    let file = config::load(&config_path)
+        .map_err(|code| staged(ActingdError::config(code), ActingdLocation::ConfigLoad))?;
     let file = match install_root {
         Some(root) => file.with_install_root(root),
         None => file,

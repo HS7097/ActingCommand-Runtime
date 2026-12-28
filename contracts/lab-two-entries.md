@@ -816,8 +816,10 @@ sentence fails that test.
   `ensure`, `wait` and `text` it would be read as the target, the page or the text). `remedy set`
   and `wake-test` declare `instance` as an option of their own and read `--instance` as that
   option, as before. `serve --stdio` and MCP are unchanged: they pass the parameter `instance`.
-- The root is located from the program's own place (a slot's `…\runtime\actinglab.exe`, or a fixed
-  entry); the state root comes from the selected configuration. No operation takes the
+- The root is located from the program's own place; the state root comes from the root's
+  configuration. Since 0.12.200 a program of a root of the A/B layout, or in one of its slots, is
+  refused before anything it is asked ([install-cli.md](install-cli.md), "A root of the A/B layout").
+  No operation takes the
   installation's root or its state root as `--root` or `--state-root` (`new` names its new root).
   Four offline rows take options of those names that name something else, as their consumers pass
   them (LAB-5A): `standard-pack check` (a core row since LAB-5F fix 1) and the authoring row

@@ -33,10 +33,9 @@ use super::*;
 use actingcommand_contract::{
     CONFIG_CATALOG_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY, CONFIG_START_FACT_KEY,
     CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
-    EventActor, EventSource, FactScalar, FactValue, IdentifierIssuer, InstallConfigPurpose,
-    MAX_RUNTIME_FACT_RECORD_ROWS, MAX_RUNTIME_FACT_SNAPSHOT_BYTES, OriginModule,
-    RuntimeConfigManifest, RuntimeFactScope, config_instance_parameters_fact_key,
-    config_parameters_fact_key,
+    EventActor, EventSource, FactScalar, FactValue, IdentifierIssuer, MAX_RUNTIME_FACT_RECORD_ROWS,
+    MAX_RUNTIME_FACT_SNAPSHOT_BYTES, OriginModule, RuntimeConfigManifest, RuntimeFactScope,
+    config_instance_parameters_fact_key, config_parameters_fact_key,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::scheduling::INSTANCE_BLACKOUT;
@@ -287,7 +286,7 @@ fn bare_entry(alias: &str, id: &str) -> Value {
 /// c3: a host running the configuration file at `path`, read and assembled as a start reads and
 /// assembles it, its provider the assembly's.
 fn started(path: &Path) -> RuntimeHost {
-    let read = load_for(path, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read = load(path).expect("the file reads");
     let assembly = crate::assemble_configuration(read)
         .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
     let provider = assembly.provider;
@@ -374,7 +373,7 @@ fn preflight_c3_check_config_checks_the_records_a_start_of_the_file_and_instruct
     // check-config's preflight of the same file over the same rows, handed over as
     // `restored_instructions` hands them: the restored rows when there are any, and the manifest in
     // effect over them.
-    let read = load_for(&path, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read = load(&path).expect("the file reads");
     let assembly = crate::assemble_configuration(read)
         .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
     let Ok((effective, not_restored)) =
@@ -510,7 +509,7 @@ fn preflight_c5_a_record_at_the_bound_of_a_snapshot_part_passes_and_one_byte_mor
     let root = TempDir::new().expect("tempdir");
     let id = instance_id();
     let (path, _) = runner_files(&root, &id, &runner_of_argument(&root, 0));
-    let read = load_for(&path, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read = load(&path).expect("the file reads");
     let assembly = crate::assemble_configuration(read)
         .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
     let bytes = assembly

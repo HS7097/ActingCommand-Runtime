@@ -6,17 +6,15 @@
 // Every expected value comes from the slice's requirement lines and
 // contracts/runtime-watchdog.md ("Layout", "Observation" item 5, "Decision" rows 2, 6, 7a, 7a′
 // and 7f, "Start", "Task", "Exit codes"):
-// - req. 1: an A/B selection wins; otherwise a root with `runtime\BUILD-MANIFEST.json` is single,
-//   configured by `<root>\actingd.config.json` and its absolute `state_root`; a root with neither
-//   stays `watchdog_layout_unknown`;
+// - req. 1: a root with `runtime\BUILD-MANIFEST.json` is single, configured by
+//   `<root>\actingd.config.json` and its absolute `state_root`; a root without it stays
+//   `watchdog_layout_unknown`; since 0.12.200 a root with `install\active.json` is refused, where the
+//   A/B selection won before;
 // - req. 2: `install\active.json` appearing before the start is `watchdog_selection_changed`;
 // - req. 3: the decisions are unchanged; a start runs `<root>\runtime\actingcommand-actingd.exe
 //   --config <root>\actingd.config.json` in `<root>`, and its record names no generation;
 // - req. 4: report v2 carries `layout` and `config`, with null `generation` and `slot`;
 // - req. 5: `install` on a single root passes the layout precondition and keeps the launcher's;
-// - req. 6: `actingctl start` / `restart` without `--config` still need an A/B selection (its
-//   test, `wd1_start_without_config_still_needs_an_ab_selection`, stays with actingctl's `start`,
-//   in `crates/lab-rescue/src/gate_wd1_start.rs` since Workflow #434 LAB-3);
 // - coordinator decision 5 of 2026-10-18: a deploy that holds `install\writer.lock` exclusively
 //   while it replaces `runtime\` is row 7a: nothing starts.
 // The machine is a fake on the APPS-I3 seams (`start::TickSeams`), as in `gate_382_a4`; a live
@@ -24,7 +22,7 @@
 // probe and the task query.
 
 use super::decide::{self, LiveOwner, Stage};
-use super::observe::{self, HostProbe, Installation, Layout};
+use super::observe::{self, HostProbe, Installation};
 use super::start::{Attempt, StartedProcess, StartedState, Target, TickSeams};
 use super::state::WatchdogState;
 use super::{Report, Tick, install, run_once_with};
@@ -32,7 +30,6 @@ use crate::no_instance_runtime::{NoInstances, TEST_SALT};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_runtime_host::{RuntimeHost, RuntimeHostConfig};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -58,15 +55,9 @@ fn wd1_a_single_location_root_resolves_with_its_root_config_and_state_root() {
 
     let installation = Installation::resolve(&single.root)
         .unwrap_or_else(|failure| panic!("the single-location root resolves: {failure}"));
-    assert!(matches!(installation.layout, Layout::Single));
-    assert_eq!(installation.layout_name(), "single");
     assert_eq!(installation.config_plain, config);
     assert_eq!(installation.state_root, single.state);
     assert_eq!(installation.root_plain, single.plain);
-    assert_eq!(
-        (installation.generation(), installation.slot()),
-        (None, None)
-    );
 
     // No owner journal yet: the tick decides without a start, and its report names the layout.
     let machine = FakeMachine::new();
@@ -178,8 +169,8 @@ fn wd1_a_live_single_location_runtime_is_left_alone() {
 }
 
 // Req. 2, row 7a′: the tick observed a single-location root and considers a start; before the
-// start an A/B selection appears in `install\active.json` (an installer converted the root):
-// `watchdog_selection_changed`, the same as a changed A/B selection.
+// start a selection file appears, `install\active.json` (an installer converted the root):
+// `watchdog_selection_changed`, and the tick steps aside.
 #[test]
 fn wd1_active_json_appearing_before_the_start_is_a_selection_change() {
     let single = SingleRoot::new();
@@ -197,7 +188,7 @@ fn wd1_active_json_appearing_before_the_start_is_a_selection_change() {
         "the crashed Runtime's start is considered"
     );
 
-    single.add_ab_selection(&single.state);
+    single.add_selection(HELD[0]);
     let (probes, guard) = tick
         .probe_start(&machine)
         .unwrap_or_else(|decision| panic!("the start probes: {decision:?}"));
@@ -252,10 +243,9 @@ fn wd1_install_on_a_single_location_root_checks_the_launcher_not_the_layout() {
 }
 
 // Req. 1: a root with neither marker (no `install\active.json`, no `runtime\BUILD-MANIFEST.json`,
-// though it holds a root config) stays `watchdog_layout_unknown` with its `path`; a root with both
-// markers is A/B: the selection's generation, slot, config and state root, not the root config's.
+// though it holds a root config) stays `watchdog_layout_unknown` with its `path`.
 #[test]
-fn wd1_a_root_with_neither_marker_stays_layout_unknown_and_ab_wins_over_single() {
+fn wd1_a_root_with_neither_marker_stays_layout_unknown() {
     let temp = TempDir::new().expect("tempdir");
     let neither = temp.path().join("neither");
     fs::create_dir_all(neither.join("runtime")).expect("create the runtime directory");
@@ -268,27 +258,52 @@ fn wd1_a_root_with_neither_marker_stays_layout_unknown_and_ab_wins_over_single()
         .expect("a root with neither marker is refused");
     assert_eq!(failure.code().as_str(), "watchdog_layout_unknown");
     assert_eq!(failure.value("path"), Some(&json!(text(&plain(&neither)))));
+}
 
-    let both = SingleRoot::new();
-    let selected_state = both.base().join("selected-state");
-    fs::create_dir_all(&selected_state).expect("create the selected state root");
-    both.add_ab_selection(&selected_state);
-    let installation = Installation::resolve(&both.root)
-        .unwrap_or_else(|failure| panic!("the root with both markers resolves: {failure}"));
-    assert_eq!(installation.layout_name(), "ab");
-    assert_eq!(
-        (installation.generation(), installation.slot()),
-        (Some(1), Some("A"))
-    );
-    assert_eq!(
-        installation.config_plain,
-        both.plain
-            .join("install")
-            .join("generations")
-            .join("1")
-            .join("actingd.config.json")
-    );
-    assert_eq!(installation.state_root, selected_state);
+// Since 0.12.200 (contracts/install-cli.md, "A root of the A/B layout"): a root that holds
+// `install\active.json`, whatever the file holds, is an A/B installation and is refused as the
+// installer refuses it, though it holds a single-location root's marker and configuration too. A tick
+// on a crashed Runtime there is `watchdog_misconfigured` for it, starts nothing and records no start;
+// `install` is refused before it looks for the launcher or makes a directory.
+#[test]
+fn wd1_a_root_that_holds_a_selection_is_refused_and_nothing_is_started() {
+    for held in HELD {
+        let single = SingleRoot::new();
+        single.owner_journal(Owner::Crashed);
+        single.add_selection(held);
+        let selection = json!(text(&single.plain.join("install").join("active.json")));
+        let assert_refusal = |refusal: &Outcome| {
+            assert_eq!(refusal.code().as_str(), "install_command_refused");
+            assert_eq!(
+                refusal.value("install_refusal"),
+                Some(&json!("layout_ab_unsupported"))
+            );
+            assert_eq!(refusal.value("path"), Some(&selection));
+        };
+
+        let failure = Installation::resolve(&single.root)
+            .err()
+            .expect("a root with a selection is refused");
+        assert_refusal(&failure);
+
+        let installed = install(&single.root);
+        assert_refusal(&installed.outcome);
+        assert!(!single.root.join("watchdog").exists(), "{held}");
+
+        let machine = FakeMachine::new();
+        let (report, state) = tick(&single.root, &machine);
+        assert_eq!(
+            report.outcome.code().as_str(),
+            "watchdog_misconfigured",
+            "{}",
+            describe(&report)
+        );
+        let causes = report.outcome.causes();
+        assert_eq!(causes.len(), 1, "{}", describe(&report));
+        assert_refusal(causes[0].outcome());
+        assert!(machine.spawns.borrow().is_empty(), "nothing is spawned");
+        assert_eq!(state["starts"], json!([]), "{state}");
+    }
 }
 
 // Coordinator decision 5 of 2026-10-18 (contract "Observation" item 5, row 7a): a deploy script
@@ -327,7 +342,7 @@ fn wd1_a_deploy_holding_the_writer_lock_of_a_single_location_root_starts_nothing
 // A single-location root: `runtime\BUILD-MANIFEST.json`, a stand-in fixed entry and
 // `actingd.config.json` naming an absolute state root outside the root; no `install\`.
 struct SingleRoot {
-    temp: TempDir,
+    _temp: TempDir,
     root: PathBuf,
     // The plain spelling of the canonical root, as the watchdog hands it to children.
     plain: PathBuf,
@@ -360,15 +375,11 @@ impl SingleRoot {
         write_config(&root.join("actingd.config.json"), &state);
         let plain = plain(&root);
         Self {
-            temp,
+            _temp: temp,
             root,
             plain,
             state,
         }
-    }
-
-    fn base(&self) -> &Path {
-        self.temp.path()
     }
 
     // The owner journal of the config's state root.
@@ -396,46 +407,31 @@ impl SingleRoot {
         fs::write(self.state.join("owner.lock"), journal).expect("write the owner journal");
     }
 
-    // Makes the root an A/B installation too: slot A, generation 1, whose config names
-    // `state_root`.
-    fn add_ab_selection(&self, state_root: &Path) {
-        let generation = self.root.join("install").join("generations").join("1");
-        for directory in [self.root.join("A"), generation.clone()] {
-            fs::create_dir_all(directory).expect("create an A/B directory");
-        }
-        let members = br#"{"fixture":"watchdog-single-and-ab"}"#;
-        fs::write(self.root.join("A").join("MEMBERS.json"), members).expect("write the members");
-        let config = write_config(&generation.join("actingd.config.json"), state_root);
-        fs::write(self.root.join("install").join("slot-A.lock"), b"").expect("write the slot lock");
-        let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-        let selection = json!({
-            "schema_version": "actingcommand.install-selection.v1",
-            "slot": "A",
-            "generation": 1,
-            "members": { "path": "A/MEMBERS.json", "sha256": digest(members) },
-            "config": {
-                "path": "install/generations/1/actingd.config.json",
-                "sha256": digest(&config)
-            }
-        });
-        fs::write(
-            self.root.join("install").join("active.json"),
-            serde_json::to_vec(&selection).expect("the selection JSON"),
-        )
-        .expect("write the selection");
+    // Makes the root an A/B installation: its selection file, holding `held`.
+    fn add_selection(&self, held: &str) {
+        let install = self.root.join("install");
+        fs::create_dir_all(&install).expect("create the install directory");
+        fs::write(install.join("active.json"), held).expect("write the selection file");
     }
 }
 
-// A zero-instance configuration naming `state_root`; returns its bytes.
-fn write_config(path: &Path, state_root: &Path) -> Vec<u8> {
+// What a selection file may hold: the document the A/B installer wrote, no document, nothing. The
+// watchdog opens none of them.
+const HELD: [&str; 3] = [
+    r#"{"schema_version":"actingcommand.install-selection.v1","slot":"A","generation":1}"#,
+    "{no document",
+    "",
+];
+
+// Writes a zero-instance configuration naming `state_root`.
+fn write_config(path: &Path, state_root: &Path) {
     let config = serde_json::to_vec(&json!({
         "schema_version": "actingcommand.actingd.config.v1",
         "state_root": state_root,
         "instances": []
     }))
     .expect("the config JSON");
-    fs::write(path, &config).expect("write the config");
-    config
+    fs::write(path, config).expect("write the config");
 }
 
 // The plain spelling of a fixture path's canonical form.

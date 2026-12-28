@@ -2381,9 +2381,8 @@ actingcommand-actingd discover [--config <file> [--install-root <root>]] [--mumu
 - **Arguments.** Each option at most once, with a non-empty value; `--install-root` only with
   `--config`; `--mumu-root` an absolute folder. Anything else is `invalid_arguments` (the
   contract's shared code), before anything is read.
-- **Read only.** No state root, no owner lock, no ledger, no socket; nothing is written. In an
-  A/B installation it holds its slot's shared lock while it runs, as check-config does
-  (`process_slot_lock`), and no other lock. Of the configuration file it reads only `mumu_root`
+- **Read only.** No state root, no owner lock, no ledger, no socket; nothing is written and no
+  lock is held. Of the configuration file it reads only `mumu_root`
   and the entries' binding keys (`instance_index`, `instance_name`), each by
   the rule a start applies to it: the file is loaded as check-config loads it (its refusals at
   stage `config_load`), then `mumu_root_invalid`, `device_config_invalid` and

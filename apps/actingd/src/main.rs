@@ -173,13 +173,12 @@ fn main() -> ExitCode {
     // Workflow #485 START-1 (register §1.489): the daemon's start counts its stages from here.
     let process_started_at = Instant::now();
     let arguments: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
-    let installed = |purpose| {
-        actingcommand_contract::process_installation_for(purpose)
-            .map(|_| ())
+    // Since 0.12.200 an actingd of an A/B installation is refused before it does anything
+    // (`contracts/install-cli.md`, "A root of the A/B layout"), a start as every subcommand.
+    let admitted = || {
+        actingcommand_contract::refuse_ab_process()
             .map_err(|error| ActingdError::config(error.code()))
     };
-    let candidate = actingcommand_contract::InstallConfigPurpose::CandidateCheck;
-    let running = actingcommand_contract::InstallConfigPurpose::Running;
     let subcommand = arguments
         .first()
         .and_then(|argument| argument.to_str())
@@ -188,39 +187,29 @@ fn main() -> ExitCode {
         Some("check-config") => subcommand_report(
             check_config::SCHEMA_VERSION,
             ActingdCode::CheckConfigReportEncodeFailed,
-            installed(candidate).and_then(|()| check_config::run(arguments)),
+            admitted().and_then(|()| check_config::run(arguments)),
         ),
-        Some("ledger-maintenance") => {
-            let purpose = if arguments
-                .get(1)
-                .is_some_and(|argument| argument == "verify")
-            {
-                candidate
-            } else {
-                running
-            };
-            subcommand_report(
-                ledger_maintenance::SCHEMA_VERSION,
-                ActingdCode::MaintenanceReceiptEncodeFailed,
-                installed(purpose).and_then(|()| ledger_maintenance::run(arguments)),
-            )
-        }
+        Some("ledger-maintenance") => subcommand_report(
+            ledger_maintenance::SCHEMA_VERSION,
+            ActingdCode::MaintenanceReceiptEncodeFailed,
+            admitted().and_then(|()| ledger_maintenance::run(arguments)),
+        ),
         Some("unlock-owner") => subcommand_report(
             owner_unlock::SCHEMA_VERSION,
             ActingdCode::UnlockOwnerReportEncodeFailed,
-            installed(running).and_then(|()| owner_unlock::run(arguments)),
+            admitted().and_then(|()| owner_unlock::run(arguments)),
         ),
         Some("suspended") => subcommand_report(
             suspended::SCHEMA_VERSION,
             ActingdCode::SuspendedReportEncodeFailed,
-            installed(running).and_then(|()| suspended::run(arguments)),
+            admitted().and_then(|()| suspended::run(arguments)),
         ),
         // Workflow #453 S12: writes the state root as a start's claim does (its owner journal, its
         // record, the installation's identity), so it runs as a start runs.
         Some("claim-state-root") => subcommand_report(
             state_root_claim::SCHEMA_VERSION,
             SharedCode::SerializationFailed,
-            installed(running).and_then(|()| state_root_claim::run(arguments)),
+            admitted().and_then(|()| state_root_claim::run(arguments)),
         ),
         // Workflow #453 S10: read only, judged as check-config judges a configuration. Fix 1
         // (review): before it does anything, its own stdout and stderr are made not inheritable,
@@ -235,7 +224,7 @@ fn main() -> ExitCode {
             subcommand_report(
                 discover::SCHEMA_VERSION,
                 SharedCode::SerializationFailed,
-                installed(candidate).and_then(|()| discover::run(arguments)),
+                admitted().and_then(|()| discover::run(arguments)),
             )
         }
         // Workflow #453 S7: read only, the vision root judged as a start judges it. It starts no
@@ -250,7 +239,7 @@ fn main() -> ExitCode {
             subcommand_report(
                 vision_report::SCHEMA_VERSION,
                 SharedCode::SerializationFailed,
-                installed(candidate).and_then(|()| vision_report::run(arguments)),
+                admitted().and_then(|()| vision_report::run(arguments)),
             )
         }
         _ => run_daemon(arguments, process_started_at),
@@ -572,18 +561,14 @@ fn run_daemon(arguments: Vec<std::ffi::OsString>, process_started_at: Instant) -
     if let Some(warning) = standard_handles::apply(&standard_handles::SystemStandardHandles) {
         write_stderr(&daemon_lines(&warning, None));
     }
-    let installation = match actingcommand_contract::process_installation_for(
-        actingcommand_contract::InstallConfigPurpose::Running,
-    ) {
-        Ok(installation) => installation,
-        Err(error) => return start_refused(&ActingdError::config(error.code()), None),
-    };
-    let install_root = installation.map(actingcommand_contract::InstalledProcess::root);
+    if let Err(error) = actingcommand_contract::refuse_ab_process() {
+        return start_refused(&ActingdError::config(error.code()));
+    }
     // Workflow #434 LAB-6S4a (0.12.63): a starting Runtime answers a shutdown request busy, so no
     // start ends as a requested stop any more (`install_startup_shut_down`, retired).
     let (host, policy) = match start_daemon(arguments, process_started_at) {
         Ok(started) => started,
-        Err(error) => return start_refused(&error, install_root),
+        Err(error) => return start_refused(&error),
     };
     // Workflow #369 S6c: the configured emulator starts' reports, also the ones written while
     // the host closes.
@@ -639,17 +624,18 @@ fn run_daemon(arguments: Vec<std::ffi::OsString>, process_started_at: Instant) -
 }
 
 /// Model section 8.2 (F8, H1, N4): a start refusal before the ledger opens is the refusal's
-/// daemon lines on stderr, with `install_root` once actingd resolved its installation. When
-/// stderr is a console or absent, nobody keeps it, so the same lines are appended to the
-/// fallback log `%LOCALAPPDATA%\ActingCommand\logs\actingd-<ms>.log` too, which every root's
-/// watchdog scans. A failed append is one more developer line on stderr; the exit still
+/// daemon lines on stderr, without an `install_root`: only a start from an A/B installation, refused
+/// since 0.12.200, had resolved one. When stderr is a console or absent, nobody keeps it, so the
+/// same lines are appended to the fallback log
+/// `%LOCALAPPDATA%\ActingCommand\logs\actingd-<ms>.log` too, which every root's watchdog scans. A
+/// failed append is one more developer line on stderr; the exit still
 /// follows the refusal's category. No ledger is opened for a refusal.
-fn start_refused(error: &ActingdError, install_root: Option<&Path>) -> Category {
+fn start_refused(error: &ActingdError) -> Category {
     let mut stderr = std::io::stderr();
     let now_unix_ms = system_unix_ms().unwrap_or_default();
     write_start_refusal(
         error,
-        install_root,
+        None,
         &mut stderr,
         stderr_unkept(),
         fallback_log_directory().as_deref(),

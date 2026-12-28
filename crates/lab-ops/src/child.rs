@@ -100,26 +100,6 @@ pub fn run_to_end(command: Command) -> Result<Captured, ChildFailure> {
     run(command, None, AtDeadline::Leave)
 }
 
-/// Pins a child of an installed process to that installation: the install root and the
-/// selection travel as the launcher's snapshot, and the child starts in the install root.
-pub fn pin_child(
-    command: &mut Command,
-    installation: Option<&actingcommand_contract::InstalledProcess>,
-) {
-    if let Some(installation) = installation {
-        command
-            .env(
-                actingcommand_contract::INSTALL_ROOT_ENV,
-                installation.root(),
-            )
-            .env(
-                actingcommand_contract::INSTALL_SELECTION_ENV,
-                installation.selection_json(),
-            )
-            .current_dir(installation.root());
-    }
-}
-
 fn run(
     mut command: Command,
     deadline: Option<Instant>,

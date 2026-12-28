@@ -568,7 +568,7 @@ fn own_commands_print_the_cli_line() {
     // An offline replay without an OCR model (crates/lab `ocr.rs`, `unavailable_error`, as
     // `offline_ocr` refuses with it; here the provider of no installation): `{outcome}` with the
     // OCR target.
-    let ocr = actingcommand_lab::LabOcr::from_installation(None)
+    let ocr = actingcommand_lab::LabOcr::unconfigured()
         .unavailable_error(Some("fixture/ocr"))
         .expect("no OCR model without an installation");
     let exit = own_line::exit(&CliResult::err("replay".to_owned(), ocr, true));

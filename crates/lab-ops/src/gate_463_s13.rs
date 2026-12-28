@@ -16,7 +16,6 @@ const ALIAS: &str = "neutral.a";
 fn line(app: &App) -> Vec<String> {
     let lab = Actinglab {
         program: Path::new("actinglab"),
-        installation: None,
         state_root: None,
         via: "mcp",
     };

@@ -20,7 +20,6 @@ use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_runtime_config::adb_gate::AdbGateConfig;
 use actingcommand_runtime_host::{RuntimeHost, RuntimeHostConfig};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -127,22 +126,11 @@ fn installation(base: &Path, adb_gate: Option<Value>) -> PathBuf {
     let Some(section) = adb_gate else {
         return root;
     };
-    let file = root
-        .join("install")
-        .join("generations")
-        .join("1")
-        .join("actingd.config.json");
-    let read = |path: &Path| {
-        serde_json::from_slice::<Value>(&fs::read(path).expect("a fixture file")).expect("JSON")
-    };
-    let mut config = read(&file);
+    let file = root.join("actingd.config.json");
+    let mut config =
+        serde_json::from_slice::<Value>(&fs::read(&file).expect("the config")).expect("JSON");
     config["adb_gate"] = section;
-    let bytes = serde_json::to_vec(&config).expect("the config JSON");
-    fs::write(&file, &bytes).expect("write the config");
-    let active = root.join("install").join("active.json");
-    let mut selection = read(&active);
-    selection["config"]["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
-    fs::write(&active, selection.to_string()).expect("write the selection");
+    fs::write(&file, config.to_string()).expect("write the config");
     root
 }
 

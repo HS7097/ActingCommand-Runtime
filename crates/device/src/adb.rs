@@ -1507,8 +1507,7 @@ pub fn run_text_with_timeout(
 }
 
 /// Runs `program`, another one than adb (the emulator's manager), as an adb command is run and with
-/// its errors, in `directory` unless this process runs from an installation. Its environment is
-/// this process's own, as it is.
+/// its errors, in `directory`. Its environment is this process's own, as it is.
 pub(crate) fn run_text_in_directory_with_timeout(
     program: &str,
     args: &[&str],
@@ -1627,26 +1626,25 @@ pub(crate) fn spawn_child(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
-/// The start of the adb at `program_path` every adb child of this crate is made by, in the
-/// installation's folder. Since 0.12.195 its environment is
+/// The start of the adb at `program_path` every adb child of this crate is made by. Since 0.12.195
+/// its environment is
 /// `actingcommand_contract::adb_child::adb_command`'s: the adb server's port and adb's switch that
 /// keeps a server from ending on another client's request, and none of adb's other variables this
-/// process inherited.
+/// process inherited. Since 0.12.200 a process that runs from an A/B installation starts none
+/// ([`refuse_ab_process`]).
 pub(crate) fn installation_adb_command(program_path: &str) -> DeviceResult<Command> {
-    in_installation(actingcommand_contract::adb_child::adb_command(
+    refuse_ab_process()?;
+    Ok(actingcommand_contract::adb_child::adb_command(
         program_path,
         crate::adb_server::adb_server_port(),
     ))
 }
 
-/// `command` in the folder of the installation this process runs from, if it runs from one.
-fn in_installation(mut command: Command) -> DeviceResult<Command> {
-    if let Some(selected) = actingcommand_contract::process_installation()
-        .map_err(|error| DeviceError::fatal(format!("{} before adb spawn", error.code())))?
-    {
-        command.current_dir(selected.root());
-    }
-    Ok(command)
+/// Refuses a process that runs from an A/B installation, before it starts an adb or a program run as
+/// adb is.
+fn refuse_ab_process() -> DeviceResult<()> {
+    actingcommand_contract::refuse_ab_process()
+        .map_err(|error| DeviceError::fatal(format!("{} before adb spawn", error.code())))
 }
 
 fn run_raw_with_boundary(
@@ -1669,12 +1667,13 @@ fn run_raw_with_boundary(
     // as adb does and is none, so it is given nothing of adb's.
     let mut command = match (name == ADB_PROGRAM.name, directory) {
         (true, None) => installation_adb_command(program_path)?,
-        (true, Some(_)) => in_installation(Command::new(program_path))?,
+        (true, Some(_)) => {
+            refuse_ab_process()?;
+            Command::new(program_path)
+        }
         (false, _) => Command::new(program_path),
     };
-    if command.get_current_dir().is_none()
-        && let Some(directory) = directory
-    {
+    if let Some(directory) = directory {
         command.current_dir(directory);
     }
     command

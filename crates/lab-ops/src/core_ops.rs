@@ -217,7 +217,7 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     }
     // #398 DB-1: `devices bind` against a candidate configuration binds into the state root the
     // candidate names, not the located one: its line needs none. Fix round 1: it is built before
-    // the place is asked for, so that no install selection decides it (`devices` takes the
+    // the place is asked for, so that no configuration of the root decides it (`devices` takes the
     // install root's adb from a `--root` given, else from its program's place). #398 DB-2:
     // `devices` against a candidate the same way.
     if let Some(words) = candidate_words(operation, params) {
@@ -929,9 +929,8 @@ pub fn unlocated_words(
 /// its command against a candidate configuration (its `config` given): the row's command line
 /// without the module's state root, since the binding goes into the state root the candidate names
 /// (`devices::bind_candidate`), so that a root whose configuration is not switched in yet, and
-/// whose state root cannot be located, binds too. Fix round 1: without the module's root either,
-/// which the place reads from the process's install selection when there is one; a `--root` the
-/// command line gives is handed on (`Part::Further`; since #398 DB-2 fix round 1 the row's
+/// whose state root cannot be located, binds too. Fix round 1: without the module's root either; a
+/// `--root` the command line gives is handed on (`Part::Further`; since #398 DB-2 fix round 1 the row's
 /// parameter `root`, in the same place), and without it `devices` takes the root its program runs
 /// from by its place. `None` for every other call. #398 DB-2: `devices` with `config`
 /// the same way, listing the bindings of the state root the candidate names (its `root` written

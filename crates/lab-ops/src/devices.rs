@@ -25,7 +25,7 @@
 //!   rules and codes, and writes into the private file of the state root `file` names, the one a
 //!   check-config of `file` reads, so that a new installation binds its handset before its
 //!   configuration passes check-config and is switched in: no `--state-root` is taken, and no
-//!   install selection is read, of the process or of a root (fix round 1): the install root's adb
+//!   configuration of a root is read (fix round 1): the install root's adb
 //!   is that of `--root`, else of the root the program runs from by its place
 //!   (`locate::root_of_place`); the answer names `config`. `--bound-via ui` writes the channel
 //!   `ui` (the installer's); without it the channel is the caller's, as before.
@@ -88,15 +88,17 @@
 
 use crate::binding_apply::Asked;
 use crate::cli_line;
-use crate::codes::{ActingctlCode, ArgumentProblem, DeviceRowProblem, IosListProblem};
+use crate::codes::{
+    ActingctlCode, ArgumentProblem, DeviceRowProblem, InstallLocation, IosListProblem,
+};
 use actingcommand_contract::adb_child::{DEFAULT_ADB_SERVER_PORT, adb_command};
 use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem, DeviceBindings, DeviceBindingsFile,
-    DeviceBoundVia, DeviceLinkState, DeviceSystem, InstalledProcess, InstanceDeviceKind,
-    RuntimeErrorCode, SecretField, SecretFingerprinter, device_bindings_path,
-    device_bindings_schema, device_key_valid, parse_device_bindings, read_device_bindings,
+    DeviceBoundVia, DeviceLinkState, DeviceSystem, InstanceDeviceKind, RuntimeErrorCode,
+    SecretField, SecretFingerprinter, device_bindings_path, device_bindings_schema,
+    device_key_valid, parse_device_bindings, read_device_bindings,
 };
 use actingcommand_ledger::Sha256SecretFingerprinter;
 use serde::Deserialize;
@@ -988,11 +990,8 @@ fn secret_of(document: &Value) -> Option<Vec<u8>> {
 
 /// The configuration `config` as one JSON document, read as [`configured_instances`] reads it
 /// (`config_read_failed`, `config_decode_failed`, each with its `path`).
-fn configuration_document(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-) -> Result<Value, Outcome> {
-    let bytes = configuration_bytes(installation, config)?;
+fn configuration_document(config: &Path) -> Result<Value, Outcome> {
+    let bytes = configuration_bytes(config)?;
     serde_json::from_slice::<Value>(&bytes).map_err(|error| decode_failed(config, &error))
 }
 
@@ -1044,31 +1043,36 @@ fn tools_of(install_root: &Path) -> Tools {
     }
 }
 
-/// The selected configuration of the install root and its tools, found as the Lab's `packs` finds
-/// them (command table D5): this process's install selection, else `root`'s, else the install
-/// root this executable runs from. Its adb is `<install root>\tools\platform-tools\adb.exe`, its
-/// acib `<install root>\tools\acib.exe`.
-fn install(root: Option<&Path>) -> Result<(Option<InstalledProcess>, PathBuf, Tools), Outcome> {
-    let (installation, config) =
-        crate::packs::selected_config(root).map_err(|error| error.outcome())?;
-    let install_root = installation
-        .as_ref()
-        .map(|installation| installation.root().to_path_buf())
-        .or_else(|| root.map(Path::to_path_buf))
+/// The configuration of the install root and its tools, found as the Lab's `packs` finds
+/// them (command table D5): `root`'s, else those of the install root this executable runs from.
+/// Its adb is `<install root>\tools\platform-tools\adb.exe`, its acib
+/// `<install root>\tools\acib.exe`.
+fn install(root: Option<&Path>) -> Result<(PathBuf, Tools), Outcome> {
+    let config = crate::packs::selected_config(root).map_err(|error| error.outcome())?;
+    let install_root = root
+        .map(Path::to_path_buf)
         .or_else(crate::packs::executable_install_root)
         .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved))?;
-    Ok((installation, config, tools_of(&install_root)))
+    Ok((config, tools_of(&install_root)))
 }
 
 /// #398 DB-1 fix round 1: the adb a bind against a candidate configuration lists the devices
 /// with: that of `root` (`--root`) when it is given, else that of the install root the program
-/// at `program` runs from by its place alone (`locate::root_of_place`). No install selection is
-/// read, of this process (one it inherited from another installation included) or of a root, so
-/// a root whose files are laid and whose configuration is not selected yet binds, from a slot too.
-/// Neither root: `install_root_unresolved`. Workflow #479 F-2: and the acib of that root.
+/// at `program` runs from by its place alone (`locate::root_of_place`). No configuration of the root
+/// is read, so a root whose files are laid and that has none yet binds. Neither root:
+/// `install_root_unresolved`. Workflow #479 F-2: and the acib of that root. Since 0.12.200 an A/B
+/// installation's is refused as the installer refuses it (`locate::refuse_ab_root`), a program in a
+/// slot too.
 fn candidate_tools(root: Option<&Path>, program: Option<&Path>) -> Result<Tools, Outcome> {
-    root.map(Path::to_path_buf)
-        .or_else(|| program.and_then(crate::locate::root_of_place))
+    let install_root = match (root, program) {
+        (Some(root), _) => {
+            crate::locate::refuse_ab_root(InstallLocation::Status, root)?;
+            Some(root.to_path_buf())
+        }
+        (None, Some(program)) => crate::locate::root_of_place(program)?,
+        (None, None) => None,
+    };
+    install_root
         .map(|install_root| tools_of(&install_root))
         .ok_or_else(|| Outcome::new(ActingctlCode::InstallRootUnresolved))
 }
@@ -1168,17 +1172,16 @@ pub struct ListRequest<'a> {
 /// #398 DB-2 (`contracts/device-binding.md`, "Choosing a device"): [`list`] for the program at
 /// `program`, whose place names the install root where neither the state root nor `root` does.
 /// - Against a state root: its bindings, and the adb of the install root found as before
-///   ([`install`]: the install selection, else `root`, else the root the executable runs from);
-///   the device keys under the salt, else under the selected configuration's secret (read as
-///   `bind` reads it). Fix round 1: a configuration that cannot be read or decoded provides no
+///   ([`install`]: `root`, else the root the executable runs from); the device keys under the salt,
+///   else under the selected configuration's secret (read as `bind` reads it). Fix round 1: a configuration that cannot be read or decoded provides no
 ///   secret, so the rows carry no key and the answer says so, the reader's refusal
 ///   (`config_read_failed`, `config_decode_failed`) its cause (`device_keys_unmade`
 ///   `config_unreadable`); the listing is not refused for it. Since 0.12.195 the adb asks the
 ///   server of the configuration's `adb_gate.server_port`, here and against a candidate; a value
 ///   that is no port refuses the call (`config_value_invalid`).
 /// - Against a candidate configuration: the bindings of the state root it names, the adb of
-///   `root`, else of the root the program runs from by its place ([`candidate_tools`]; no install
-///   selection is read), the keys under the salt, else under the candidate's secret.
+///   `root`, else of the root the program runs from by its place ([`candidate_tools`]; no
+///   configuration of that root is read), the keys under the salt, else under the candidate's secret.
 /// - Against neither: no binding is read, the adb as against a candidate, the keys under the salt
 ///   alone; the answer says that the bindings were not read, and why (`bindings_unread`
 ///   `state_root_unknown`), so that no row's missing `bound_aliases` reads as "nothing is bound";
@@ -1210,12 +1213,12 @@ pub fn list_with_acib(
     let (bindings, tools, secret, unmade, ios_configured) = match request.against {
         Against::StateRoot(state_root) => {
             let bindings = bindings(state_root)?;
-            let (installation, config, tools) = install(request.root)?;
+            let (config, tools) = install(request.root)?;
             // Workflow #479 F-2: the secret is read beside a caller's salt too, for the iOS rows'
             // keys under it (the binding keys); its refusal is said only where the rows' keys
             // needed it, as before. Since 0.12.195: and the adb server of the same configuration,
             // adb's own where it cannot be read, which refuses no listing.
-            let document = configuration_document(installation.as_ref(), &config);
+            let document = configuration_document(&config);
             let server_port = document
                 .as_ref()
                 .map_or(Ok(DEFAULT_ADB_SERVER_PORT), server_port_of)?;
@@ -1480,9 +1483,9 @@ fn bind_against(
 ) -> Result<Value, Outcome> {
     match against {
         Against::StateRoot(state_root) => {
-            let (installation, config, tools) = install(root)?;
-            let instances = configured_instances(installation.as_ref(), &config)?;
-            let document = configuration_document(installation.as_ref(), &config)?;
+            let (config, tools) = install(root)?;
+            let instances = configured_instances(&config)?;
+            let document = configuration_document(&config)?;
             let tools = tools.on(server_port_of(&document)?);
             let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(secret_of(&document)) };
             let devices = Devices {
@@ -1525,7 +1528,7 @@ fn bind_against(
 /// #398 DB-1 (`contracts/device-binding.md`, "Choosing a device"): [`bind`] against the candidate
 /// configuration `file` in place of the selected one. The alias is checked in `file` by the same
 /// rules and codes, and the binding goes into the private file of the state root `file` names,
-/// which a check-config of `file` reads; no install selection is read, and the install root is
+/// which a check-config of `file` reads; no configuration of the install root is read, and it is
 /// asked for its adb alone ([`candidate_tools`]: `root`, else the root this program runs from by its
 /// place). A file that cannot be read is `config_read_failed`, one that does not decode
 /// `config_decode_failed`, each with its `path`; one without an absolute `state_root` is
@@ -2008,8 +2011,12 @@ fn link_state(state: &str) -> DeviceLinkState {
 /// ([`phone_applications`]) is refused before anything is written, `device_bindings_invalid`
 /// `group_member_unbound` with all of them as `aliases`: no start takes the file without its row, nor
 /// one without a row of any of them. A configuration that is there and cannot be read for it is a
-/// warning of the answer (`warnings`).
+/// warning of the answer (`warnings`); an A/B installation's `root` is no such one: it is refused before
+/// anything is written, as [`bind`] refuses it (`locate::refuse_ab_root`).
 pub fn unbind(state_root: &Path, root: Option<&Path>, alias: &str) -> Result<Value, Outcome> {
+    if let Some(root) = root {
+        crate::locate::refuse_ab_root(InstallLocation::Status, root)?;
+    }
     let bindings = bindings(state_root)?;
     let (together, unread) = phone_applications(root, &bindings, alias);
     if together.len() > 1 {
@@ -2049,7 +2056,7 @@ fn phone_applications(
 ) -> (Vec<String>, Option<Outcome>) {
     let selected = crate::packs::selected_config(root)
         .map_err(|error| error.outcome())
-        .and_then(|(installation, config)| configured_instances(installation.as_ref(), &config));
+        .and_then(|config| configured_instances(&config));
     match selected {
         Ok(instances) => {
             let group = instances
@@ -2079,11 +2086,8 @@ fn phone_applications(
 /// The configured instances of the selected configuration, read as `actingctl packs` reads it:
 /// one that cannot be read is `config_read_failed`, one that does not decode
 /// `config_decode_failed`, each with its `path`.
-fn configured_instances(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-) -> Result<Vec<ConfigInstance>, Outcome> {
-    let bytes = configuration_bytes(installation, config)?;
+fn configured_instances(config: &Path) -> Result<Vec<ConfigInstance>, Outcome> {
+    let bytes = configuration_bytes(config)?;
     serde_json::from_slice::<ConfigFile>(&bytes)
         .map(|file| file.instances)
         .map_err(|error| decode_failed(config, &error))
@@ -2092,30 +2096,19 @@ fn configured_instances(
 /// Workflow #513 hot slice 6: the selected configuration of the install root `root`, found and read as
 /// [`bind`] finds and reads it: its path and its bytes.
 pub(crate) fn selected_configuration(root: Option<&Path>) -> Result<(PathBuf, Vec<u8>), Outcome> {
-    let (installation, config) =
-        crate::packs::selected_config(root).map_err(|error| error.outcome())?;
-    let bytes = configuration_bytes(installation.as_ref(), &config)?;
+    let config = crate::packs::selected_config(root).map_err(|error| error.outcome())?;
+    let bytes = configuration_bytes(&config)?;
     Ok((config, bytes))
 }
 
-/// The bytes of the configuration `config`: through its install selection when it is the
-/// selection's, else read from disk; `config_read_failed` with its `path` when they cannot be read.
-fn configuration_bytes(
-    installation: Option<&InstalledProcess>,
-    config: &Path,
-) -> Result<Vec<u8>, Outcome> {
-    match installation {
-        Some(selected) => selected.config_bytes().map_err(|error| {
-            Outcome::new(SharedCode::ConfigReadFailed)
-                .path(config)
-                .caused_by(Outcome::new(error.code()))
-        }),
-        None => fs::read(config).map_err(|error| {
-            Outcome::new(SharedCode::ConfigReadFailed)
-                .path(config)
-                .caused_by(Outcome::from_io_error(&error, IoOp::Read))
-        }),
-    }
+/// The bytes of the configuration `config`; `config_read_failed` with its `path` when they cannot be
+/// read.
+fn configuration_bytes(config: &Path) -> Result<Vec<u8>, Outcome> {
+    fs::read(config).map_err(|error| {
+        Outcome::new(SharedCode::ConfigReadFailed)
+            .path(config)
+            .caused_by(Outcome::from_io_error(&error, IoOp::Read))
+    })
 }
 
 /// `config_decode_failed` for the configuration `config`, caused by the decoder's refusal.
@@ -2139,12 +2132,12 @@ struct Candidate {
     server_port: u16,
 }
 
-/// #398 DB-1: the candidate configuration `file`, read as the configuration of a root without a
-/// selection is read ([`configured_instances`]: `config_read_failed`, `config_decode_failed`), and
+/// #398 DB-1: the candidate configuration `file`, read as the configuration of a root is read
+/// ([`configured_instances`]: `config_read_failed`, `config_decode_failed`), and
 /// the absolute state root it names, by the rule the Lab locates a state root by
 /// (`locate::state_root_of`: `install_state_root_unresolved` with `config_path`).
 fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
-    let document = configuration_document(None, file)?;
+    let document = configuration_document(file)?;
     let instances = ConfigFile::deserialize(&document)
         .map_err(|error| decode_failed(file, &error))?
         .instances;
@@ -2973,8 +2966,8 @@ pub fn dispatch_in_with_acib(
 
 /// #398 DB-2 fix round 1: [`dispatch`] of the words the Lab's row `devices` gives where its place
 /// located no state root (`core_ops::unlocated_words`): `located` is the place's refusal, which the
-/// answer's `bindings_unread` carries as its cause, so that the real cause (a selection that
-/// cannot be read, a configuration without a state root) is not lost.
+/// answer's `bindings_unread` carries as its cause, so that the real cause (a configuration that
+/// cannot be read or names no state root) is not lost.
 pub fn dispatch_unlocated(arguments: &[OsString], located: &Outcome) -> Option<cli_line::Exit> {
     dispatch_unlocated_with(arguments, located, &run_adb, &|name: &str| {
         std::env::var_os(name)

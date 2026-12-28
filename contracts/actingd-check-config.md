@@ -285,7 +285,8 @@ The members of `report`:
   carries `settable` (Workflow #387 D1b). Printing it here has no side effect.
 - `config_selection` (Workflow #387 D1b): what startup records as the program
   fact `config.selection`: `config_sha256` and `defaults_sha256`
-  (`sha256:<hex>`) and, for an installed Runtime, `config_generation`. The
+  (`sha256:<hex>`); `config_generation` is in none since 0.12.200, as in none of a
+  single-location root before it. The
   exact-SHA build compares `defaults_sha256` with the shipped
   `actingd.defaults.json`. This command reads only the files: the instruction
   values a running Runtime holds are not read, and `not_checked` names
@@ -746,7 +747,9 @@ the stage tokens `load`, `assemble`, `vision`, `validate` and `resource_package`
 are gone), and its other values and links name what was refused. The stage is
 `config_load`
 (`config_unavailable`, `config_size_invalid`, `config_read_failed`,
-`config_decode_failed`), `config_assemble` (the typed configuration codes, for example
+`config_decode_failed`; since 0.12.200 `install_process_slot_mismatch` for the file of an A/B
+installation, "Default ADB", and `install_selection_unavailable` when whether it is one cannot be
+told), `config_assemble` (the typed configuration codes, for example
 `config_invalid`, `bind_host_not_loopback`, `duplicate_instance_alias`,
 `duplicate_instance_id`, `stuck_recovery_cooldown_invalid`, `invalid_pressure_samples`,
 `device_path_invalid`,
@@ -895,8 +898,7 @@ root (for check-config, also the root `--install-root` names), else `vision`
 next to the configuration file; a relative `root` resolves
 against the configuration file's directory. A file that still names
 `vision_provider_manifest` is refused as one with an unknown member
-("Retired members" below), and an install selection that still names a
-provider file fails loading with `install_provider_retired`.
+("Retired members" below).
 
 The check lists the vision root exactly as startup does and reads no model
 file: the root must exist (`vision_root_unavailable`) outside the install root's
@@ -1306,12 +1308,13 @@ alone (check-config's `--install-root <root>` names it instead: `<root>`, its ad
 `<root>\tools\platform-tools\adb.exe`; Workflow #421 INST-1): `R` is two levels above the canonical path of the `actingd` executable,
 and `R` is an install root only when `R\runtime\BUILD-MANIFEST.json` is a file
 (the same evidence acsetup takes for "installed"). The install root's adb is
-then `R\tools\platform-tools\adb.exe`. Under the A/B layout an `actingd` in
-`<root>\<A|B>\runtime` holds its slot lock, and the install root is the root
-`<root>` that the lock names: its adb is `<root>\tools\platform-tools\adb.exe`,
-never a slot's (Workflow #359). acsetup runs `check-config` with the `actingd`
-of the slot it prepares, so that check sees and hashes the root's adb; acsetup
-runs nothing from its staging directory. A development build, the boot smoke of
+then `R\tools\platform-tools\adb.exe`. Since 0.12.200 an `actingd` of the A/B layout
+is refused with `install_process_slot_mismatch` before it reads the file; so is, at stage
+`config_load` and wherever `actingd` runs from, a `--config` file whose own folder holds
+`install\active.json`, or one below `<root>\install\generations\` whose `<root>` does; and an
+`--install-root` that holds `install\active.json` with
+`check_config_install_root_invalid` caused by that code
+([install-cli.md](install-cli.md), "A root of the A/B layout"). A development build, the boot smoke of
 the exact-SHA build and a staging directory named after the zip files (older
 acsetup) are no install root and behave as before.
 

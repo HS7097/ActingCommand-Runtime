@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use actingcommand_contract::codes::InstallationCode;
 use actingcommand_contract::outcome::{FileState, Record, VocabularyToken};
 use actingcommand_contract::{
     ConfigParameter, FactScalar, InstanceResourcePackage, RuntimeConfigManifest,
@@ -89,11 +90,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     let install_root = install_root
         .map(|root| install_root_of(&root))
         .transpose()?;
-    let file = config::load_for(
-        &config_path,
-        actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-    )
-    .map_err(|code| staged(ActingdError::config(code), ActingdLocation::ConfigLoad))?;
+    let file = config::load(&config_path)
+        .map_err(|code| staged(ActingdError::config(code), ActingdLocation::ConfigLoad))?;
     // Workflow #453 S11: the installation root the state root's record is judged for: the root
     // `--install-root` names, else the directory of `--config`, each only when it holds the
     // installer's own `install\state.json` (the start's rule); none reads nothing.
@@ -469,7 +467,10 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
 /// Workflow #421 INST-1: the root `--install-root` names, canonical; one that does not resolve or
 /// holds no `runtime\BUILD-MANIFEST.json` is no install root (`check_config_install_root_invalid`,
 /// `path` the given root, the OS's failure as its link). Workflow #453 S10: `actingd discover`'s
-/// `--install-root` too.
+/// `--install-root` too. Since 0.12.200 a root of the A/B layout, which holds `install\active.json`,
+/// is none either, whatever else it holds: its link is `install_process_slot_mismatch`, as a program
+/// started from one is refused, or `install_selection_unavailable` when the file's presence cannot be
+/// told.
 pub(super) fn install_root_of(given: &Path) -> Result<PathBuf, ActingdError> {
     let refused = |cause: Option<Outcome>| {
         let outcome = Outcome::new(ActingdCode::CheckConfigInstallRootInvalid).path(given);
@@ -485,6 +486,15 @@ pub(super) fn install_root_of(given: &Path) -> Result<PathBuf, ActingdError> {
             actingcommand_contract::outcome::IoOp::Canonicalize,
         )))
     })?;
+    match actingcommand_contract::install_selection_file(&root) {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return Err(refused(Some(Outcome::new(
+                InstallationCode::InstallProcessSlotMismatch,
+            ))));
+        }
+        Err(error) => return Err(refused(Some(Outcome::new(error.code())))),
+    }
     if !root.join("runtime").join("BUILD-MANIFEST.json").is_file() {
         return Err(refused(None));
     }

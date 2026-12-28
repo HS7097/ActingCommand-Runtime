@@ -26,10 +26,7 @@
 //!   its `policy.facts.instances` row, must be equal ([`ReassembledCandidate`]); it refuses what is
 //!   not one instance's change ([`InstanceChangeRefusal`]). Workflow #513 B1-1b: of the resource
 //!   packages it admits the one instance's alone, so a package of another instance broken on disk
-//!   since the start is refused only by the next start of the file; and a Runtime started from an
-//!   installation's selection (its configuration a generation's file, pinned by its hash) refuses
-//!   both, `unsupported_change` naming that `generation`: a later slice sets how a change is
-//!   made there.
+//!   since the start is refused only by the next start of the file.
 //! - **The host's checks.** A `config_sha256` that is not `sha256:` and 64 lowercase hexadecimal
 //!   digits is refused before the reader is asked (`config_changed`). The candidate's file layer
 //!   passes the whole-section checks a start makes, and every check that asks which instances are

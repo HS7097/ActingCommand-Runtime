@@ -385,6 +385,10 @@ mod gate_external_l3;
 // what the check's adb is started with.
 #[cfg(test)]
 mod gate_adb_port;
+// Test-only: since 0.12.200, a root that holds an A/B selection is refused by the commands that read
+// and by the start of `restart`.
+#[cfg(test)]
+mod gate_retire_ab_slots;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

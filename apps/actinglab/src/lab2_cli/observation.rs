@@ -1047,7 +1047,7 @@ mod lab3_tests {
             "{resolution:?}"
         );
 
-        let unavailable = LabOcr::from_installation(None);
+        let unavailable = LabOcr::unconfigured();
         let without_model = evaluator(None);
         let mut resolved = BTreeMap::new();
         let resolution = resolve(

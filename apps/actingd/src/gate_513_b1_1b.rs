@@ -12,8 +12,8 @@ use crate::config::{self, ScheduledExecutionMode};
 use crate::instance_change::ReadConfig;
 use crate::{registry_mode, validate_scheduled_execution_mode};
 use actingcommand_contract::{
-    EventActor, EventSource, FactScalar, FactValue, IdentifierIssuer, InstallConfigPurpose,
-    InstanceChangeKind, InstanceId,
+    EventActor, EventSource, FactScalar, FactValue, IdentifierIssuer, InstanceChangeKind,
+    InstanceId,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_host::RuntimeHost;
@@ -82,8 +82,7 @@ fn start(root: &TempDir, a: InstanceId) -> (RuntimeHost, RuntimeClient, Value) {
 /// starts it (the reader of its file and the provider's backend table), and a client of it.
 pub(super) fn start_from_file(root: &TempDir) -> (RuntimeHost, RuntimeClient) {
     let live = root.path().join(LIVE);
-    let read_file =
-        config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let read_file = config::load(&live).expect("the file reads");
     let read = ReadConfig::of(&read_file);
     let assembly = crate::assemble_configuration(read_file)
         .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));

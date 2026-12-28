@@ -10,12 +10,12 @@
 //! - A manual run uses WMI `Win32_Process.Create` only: no handle of the caller's terminal
 //!   reaches the Runtime, which is never started inside the caller's job.
 //!
-//! The installation selection travels once: the fixed entry gets no inherited selection and
-//! `--config` names the selected generation's config, read again under the shared writer lock
-//! (review M3). Both methods run the Runtime at normal priority (review M5).
+//! `--config` names the root's configuration (review M3). The fixed entry gets neither variable an A/B
+//! installation's launcher handed a selection in: no build since 0.12.200 reads them, one placed back
+//! by a rollback may. Both methods run the Runtime at normal priority (review M5).
 //!
 //! Workflow #389 MCP-10: `actingctl start` and `restart` start through the same manual method,
-//! for an A/B root's selection or for a verification root's explicit config ([`Target`]).
+//! for a root's configuration or for a verification root's explicit one ([`Target`]).
 //!
 //! Workflow #378 A5: a failed start is one outcome: `entry_missing`, `log_create_failed`,
 //! `spawn_failed`, `watchdog_wmi_path_unsafe`, `wmi_start_failed`, `process_probe_failed`,
@@ -280,7 +280,7 @@ pub struct Target<'a> {
 }
 
 impl<'a> Target<'a> {
-    /// The tick's target: the installation's selection and its start window (#411 A66,
+    /// The tick's target: the installation's configuration and its start window (#411 A66,
     /// `watchdog.start_window_ms`).
     pub fn of(installation: &'a Installation) -> Self {
         Self {

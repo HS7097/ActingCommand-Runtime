@@ -72,6 +72,23 @@ root-relative default of the configuration's vision root, governed by the config
 this statement. Nothing reads this list yet: no installer command of this build takes an
 inventory.
 
+### A root of the A/B layout
+
+Since 0.12.200 no program of the Runtime runs from the old two-slot layout (`<root>\A`, `<root>\B`, the
+slot in use named by `install\active.json`). A root that holds `install\active.json`, whatever the
+file holds, is refused by the installer, the watchdog, the Lab and `actingd`, and never used as a
+single-location root; so is each of these programs started from a slot, or from a kept build of such a
+root, whatever the root holds. An `actingd` that runs from anywhere else refuses such a root's
+configuration as its `--config`: a file beside `install\`, as the root's own, and any file below
+`install\generations\`, where the layout kept one for each generation (a file that is not there is
+`config_unavailable`, as ever). The installer, the watchdog and the Lab answer
+`install_command_refused` with `layout_ab_unsupported`, the file or the slot as its `path`; `actingd`
+and the programs that cannot name that code, `install_process_slot_mismatch`. The variables
+`ACTINGCOMMAND_INSTALL_ROOT` and `ACTINGCOMMAND_INSTALL_SELECTION` are not read. What the layout wrote
+still reads, and the members it filled keep their place in every report, with a single-location root's
+value (fixed: the watchdog's `layout` `single`, `generation` and `slot` null; no `config_generation` in
+a Runtime's `config.selection`).
+
 ## Common rules
 
 - **Form.** This document names the installer's commands `install <group> <verb>`, as their
@@ -1423,7 +1440,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     (`runtime_not_running`); a root whose Runtime manifest declares `runtime-client` below 21
     (`interface_edge`, the edge in `edges`, nothing asked); a dry run refused `not_single_instance`,
     `subsystems_changed` or `unsupported_change` (before Runtime 0.12.197 any handset, since then the
-    one whose id keys the others of its phone; an installed Runtime, an instance the Runtime does not
+    one whose id keys the others of its phone; an instance the Runtime does not
     hold) or one the Runtime does not know
     (`config_refused_by_target`, its answer the cause). The candidate holds only for the live file
     it was composed from and is to be used at once: a live file changed since is
@@ -1977,8 +1994,8 @@ The rescue face:
   only the release is owed the watchdog does not stand aside (row 7a″ passes such a placement as an
   unfinished `release_hold`; a placement whose items are not all placed and checked still holds a
   start back): a Runtime that stopped meanwhile is started by the watchdog as usual and restores
-  the hold's pauses by their reason, and the release still waits for `op resume`; `restart` (and
-  `up` on an A/B root) passes row 7a″ alike. `up` on a single-location root runs `install start`,
+  the hold's pauses by their reason, and the release still waits for `op resume`; `restart`
+  passes row 7a″ alike. `up` runs `install start`,
   which opens an operation of its own and so still refuses `operation_unfinished` until the
   placement ends, as every other write does.
   With no Runtime answering the release refuses `runtime_not_running` as before, its hold kept, and
@@ -3093,7 +3110,7 @@ The rescue face:
     is for a configuration no Runtime was started with yet, and for a copy: it takes no lock, journals
     nothing and tells a Runtime nothing. The configuration of the root the program runs in is no
     candidate (`--config`, `unusable`), and while which file that is cannot be told (the root's
-    selection or configuration does not read) no file is one, that failure the cause; a root that has
+    configuration does not read) no file is one, that failure the cause; a root that has
     no configuration yet has none of its own. Another root's configuration the program knows only by
     where it is: the `actingd.config.json` of an install root is refused `owner_lock_held` while
     the owner lock of the state root it names is held (`processes_unreadable` when that cannot be
@@ -3245,7 +3262,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 - `install\writer.lock` is held exclusively from before the first change to after the last one;
   in a composite update from before the hold until after readiness. While it is held the
   launcher runs nothing, a tick answers `watchdog_installer_busy` (row 7a), and the Lab's
-  `restart` (the watchdog's manual start, as `up` is on an A/B root) refuses. A free lock is held shared by a tick until the tick ends; the installer
+  `restart` (the watchdog's manual start) refuses. A free lock is held shared by a tick until the tick ends; the installer
   waits `install.lock_wait_ms` for it.
 - `<root>\watchdog\run.lock` is held by the installer's start, as by the watchdog's manual start
   (the Lab's `restart`).
@@ -3270,9 +3287,9 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 - `owner.lock` is only read, never locked. The ledger verification and check-config take their
   own locks as their contracts say.
 - **`tools\actingwatch.exe` since Workflow #434 LAB-4.** It no longer speaks only through a command
-  line: it runs the watchdog's tick itself, so it reads the selection (`install\active.json`) and
-  the configuration it names itself and sends the Runtime `Health`
-  ([runtime-watchdog.md](runtime-watchdog.md), "Launcher"). Today no A/B root is in use, and a
+  line: it runs the watchdog's tick itself, so it reads the root's
+  configuration itself and sends the Runtime `Health`
+  ([runtime-watchdog.md](runtime-watchdog.md), "Launcher"). A
   single-location root replaces `runtime\` and `tools\` together, so actingwatch and the Runtime
   it watches come from one release: no interface revision now.
 

@@ -10,7 +10,6 @@
 // The package is made up.
 
 use super::*;
-use actingcommand_contract::InstallConfigPurpose;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -25,21 +24,15 @@ fn named_tap_gone_a1_a_configuration_naming_the_section_is_config_decode_failed(
         "secret_fingerprint_salt": "0123456789abcdef",
         "instances": []
     });
-    let purposes = [
-        InstallConfigPurpose::Running,
-        InstallConfigPurpose::CandidateCheck,
-    ];
     fs::write(
         &path,
         serde_json::to_vec(&base).expect("configuration JSON"),
     )
     .expect("write the configuration");
-    for purpose in purposes {
-        assert!(
-            load_for(&path, purpose).is_ok(),
-            "{purpose:?}: the configuration without named_tap loads"
-        );
-    }
+    assert!(
+        load(&path).is_ok(),
+        "the configuration without named_tap loads"
+    );
     for section in [
         json!({}),
         json!({"allowed_application_ids": []}),
@@ -52,13 +45,11 @@ fn named_tap_gone_a1_a_configuration_naming_the_section_is_config_decode_failed(
             serde_json::to_vec(&named).expect("configuration JSON"),
         )
         .expect("write the configuration");
-        for purpose in purposes {
-            assert_eq!(
-                load_for(&path, purpose).err(),
-                Some(SharedCode::ConfigDecodeFailed.code()),
-                "{purpose:?}: named_tap {section}"
-            );
-        }
+        assert_eq!(
+            load(&path).err(),
+            Some(SharedCode::ConfigDecodeFailed.code()),
+            "named_tap {section}"
+        );
     }
     assert!(
         actingcommand_runtime_config::find_row("named_tap.allowed_application_ids").is_none(),

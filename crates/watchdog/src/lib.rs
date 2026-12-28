@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The Runtime watchdog (Workflow #374) of an A/B installation or, from v0.12.1 (Workflow #390
-//! WD-1), of a single-location root: `actingctl watchdog` and, from Workflow #434 LAB-4,
-//! `<root>\tools\actingwatch.exe`, which runs the task's tick in its own process.
+//! The Runtime watchdog (Workflow #374) of a single-location root (from v0.12.1, Workflow #390
+//! WD-1; the A/B installation it began with is refused since 0.12.200): `actingctl watchdog` and,
+//! from Workflow #434 LAB-4, `<root>\tools\actingwatch.exe`, which runs the task's tick in its own process.
 //! `run-once` is one supervision tick, run every minute by Task Scheduler through
 //! `<root>\tools\actingwatch.exe`; it starts the Runtime only when it is gone without a formal
 //! close. `status` computes the same decision read-only and adds attention outcomes, the task's
@@ -1115,8 +1115,7 @@ fn start_runtime(
         at_unix_ms: now,
         method: if from_task { "breakaway" } else { "wmi" }.to_owned(),
         log: log_plain.clone(),
-        // A single-location root has no generation (Workflow #390 WD-1).
-        generation: installation.generation(),
+        // A single-location root has no generation (Workflow #390 WD-1): the record's stays null.
         ..StartRecord::default()
     });
     state::save(directory, &with_start)?;
@@ -1179,11 +1178,7 @@ fn start_runtime(
         *state = with_start;
     }
     let outcome = decision.outcome();
-    let mut fields = Vec::new();
-    if let Some(generation) = installation.generation() {
-        fields.push(("generation", generation.to_string()));
-    }
-    fields.push(("method", attempt.method.to_owned()));
+    let mut fields = vec![("method", attempt.method.to_owned())];
     fields.extend(log::outcome_fields(&outcome));
     fields.push(("previous_epoch", previous_epoch));
     fields.push(("previous_pid", previous_pid));
@@ -1244,6 +1239,7 @@ fn settle_open_start(
         }
     };
     let mut fields = Vec::new();
+    // The record of a start an A/B installation's watchdog left open names its generation.
     if let Some(generation) = record.generation {
         fields.push(("generation", generation.to_string()));
     }
@@ -1474,12 +1470,13 @@ fn report(tick: &Tick, decision: &Decision, state: &WatchdogState, directory: &P
     let now = now_unix_ms();
     let data = json!({
         "root": installation.root_plain.display().to_string(),
-        // Workflow #390 WD-1: `ab` or `single`, and the config the fixed entry gets; a
-        // single-location root has no generation or slot.
-        "layout": installation.layout_name(),
+        // Workflow #390 WD-1: `layout`, and the config the fixed entry gets. Since 0.12.200
+        // `layout`, `generation` and `slot` are fixed: every installation is a single-location
+        // root, which has no generation and no slot.
+        "layout": "single",
         "config": installation.config_plain.display().to_string(),
-        "generation": installation.generation(),
-        "slot": installation.slot(),
+        "generation": Value::Null,
+        "slot": Value::Null,
         "state_root": installation.state_root.display().to_string(),
         "owner_lock": tick.lock.as_str(),
         "journal": journal,
@@ -1896,18 +1893,15 @@ pub fn hold_run_lock(directory: &Path, wait: Duration) -> Result<File, Outcome> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
 
-    /// An A/B root with slot A and generation 1 whose zero-instance config names
-    /// `<root>\state` (the process tests' fixture layout).
+    /// A single-location root whose zero-instance config names `<root>\state`.
     fn installation(base: &Path) -> Installation {
         let root = base.join("install");
-        let generation = root.join("install").join("generations").join("1");
-        for directory in [root.join("A"), generation.clone(), root.join("state")] {
+        let runtime = root.join("runtime");
+        for directory in [&runtime, &root.join("state")] {
             fs::create_dir_all(directory).expect("create fixture directory");
         }
-        let members = br#"{"fixture":"watchdog-report"}"#;
-        fs::write(root.join("A").join("MEMBERS.json"), members).expect("write members");
+        fs::write(runtime.join("BUILD-MANIFEST.json"), b"{}").expect("write the build manifest");
         let config = serde_json::to_vec(&json!({
             "schema_version": "actingcommand.actingd.config.v1",
             "state_root": root.join("state"),
@@ -1917,24 +1911,7 @@ mod tests {
             "instances": []
         }))
         .expect("config JSON");
-        fs::write(generation.join("actingd.config.json"), &config).expect("write config");
-        fs::write(root.join("install").join("slot-A.lock"), b"").expect("write slot lock");
-        let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-        let selection = json!({
-            "schema_version": "actingcommand.install-selection.v1",
-            "slot": "A",
-            "generation": 1,
-            "members": { "path": "A/MEMBERS.json", "sha256": digest(members) },
-            "config": {
-                "path": "install/generations/1/actingd.config.json",
-                "sha256": digest(&config)
-            }
-        });
-        fs::write(
-            root.join("install").join("active.json"),
-            serde_json::to_vec(&selection).expect("selection JSON"),
-        )
-        .expect("write selection");
+        fs::write(root.join("actingd.config.json"), &config).expect("write config");
         Installation::resolve(&root).expect("the fixture installation")
     }
 
@@ -1996,7 +1973,10 @@ mod tests {
         assert_eq!(line["live_owner"]["owner_epoch"], "epoch_live");
         assert_eq!(line["live_owner"]["started_by_watchdog"], false);
         assert_eq!(line["owner_lock"], "locked");
-        assert_eq!(line["generation"], 1);
-        assert_eq!(line["slot"], "A");
+        // Since 0.12.200 the three members the A/B layout filled stay, with the values every
+        // single-location root has given.
+        assert_eq!(line["layout"], "single");
+        assert_eq!(line.get("generation"), Some(&Value::Null));
+        assert_eq!(line.get("slot"), Some(&Value::Null));
     }
 }

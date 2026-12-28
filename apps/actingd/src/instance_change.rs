@@ -104,11 +104,6 @@
 //!   0.12.197 a handset is refused so only while its own id is the device key others are keyed by;
 //!   any other member, and one alone in its group, is removed. A dry run supposes its row gone
 //!   from the private binding file, where it would name a device the others share.
-//! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
-//!   from an installation's selection runs the file of the generation the selection names, its
-//!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
-//!   value `generation` naming that generation), before anything is read. A later slice sets how
-//!   a change is made there; a Runtime of one root is not touched by it.
 //! - **An apply** (B1-1b) hands the host, for an instance added, what a start of the file hands
 //!   it and the instance's registration as the start registers it: an explicit or fixture entry's
 //!   as it is (one bound to the endpoint of an instance the Runtime holds bound by discovery,
@@ -134,7 +129,7 @@ use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, DEVICE_BINDING_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem,
-    EMULATOR_MEMBERS, InstallConfigPurpose, InstanceChangeKind, InstanceId, handset_member_change,
+    EMULATOR_MEMBERS, InstanceChangeKind, InstanceId, handset_member_change,
     instance_member_change,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
@@ -163,13 +158,11 @@ const MAX_KEY_PATH_DEPTH: usize = 8;
 const MAX_CANDIDATE_DIGITS: usize = 20;
 
 /// What a start keeps of the file it read before its assembly takes the file (module
-/// documentation): the path the start read, its canonical form, its handsets and the
-/// installation's generation it was selected by.
+/// documentation): the path the start read, its canonical form and its handsets.
 pub(crate) struct ReadConfig {
     config_path: PathBuf,
     canonical: Option<Value>,
     handsets: BTreeMap<String, DeviceSystem>,
-    config_generation: Option<u64>,
 }
 
 impl ReadConfig {
@@ -178,7 +171,6 @@ impl ReadConfig {
             config_path: file.config_path().to_path_buf(),
             canonical: file.canonical().cloned(),
             handsets: file.handset_systems(),
-            config_generation: file.config_generation(),
         }
     }
 
@@ -194,11 +186,9 @@ impl ReadConfig {
             config_path,
             canonical,
             handsets,
-            config_generation,
         } = self;
         Some(ConfigReassembler {
             config_path,
-            config_generation,
             in_use: Mutex::new(ConfigInUse {
                 canonical: canonical?,
                 handsets,
@@ -244,8 +234,6 @@ impl ConfigInUse {
 pub(crate) struct ConfigReassembler {
     /// The file the start read.
     config_path: PathBuf,
-    /// Workflow #513 B1-1b: the installation's generation the start's file was selected by.
-    config_generation: Option<u64>,
     /// The configuration in use. Every write replaces it whole, or (Workflow #501 E1) its
     /// canonical form alone, in one move, so a poisoned lock holds a consistent value.
     in_use: Mutex<ConfigInUse>,
@@ -316,15 +304,6 @@ impl ConfigReassembler {
         well_formed.then(|| self.config_path.with_file_name(part))
     }
 
-    /// Workflow #513 B1-1b (module documentation): the refusal of a dry run and of an apply on a
-    /// Runtime started from an installation's selection, naming its generation; `None` for a
-    /// Runtime of one root.
-    fn installed(&self) -> Option<InstanceChangeRefusal> {
-        self.config_generation.map(|generation| {
-            refusal(InstanceChangeProblem::UnsupportedChange).with_generation(generation)
-        })
-    }
-
     /// The file at `path` read and assembled by the start's steps up to the comparison (module
     /// documentation): its sha256 `config_sha256`, Workflow #437 AG-1: an instance added to a
     /// group that has members, and one removed from such a group, refused before the assembly where
@@ -339,10 +318,9 @@ impl ConfigReassembler {
         in_use: &ConfigInUse,
         dry_run: bool,
     ) -> Result<Candidate, InstanceChangeRefusal> {
-        let file =
-            config::load_for(path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
-                refusal(InstanceChangeProblem::CandidateUnreadable).caused_by(Outcome::new(code))
-            })?;
+        let file = config::load(path).map_err(|code| {
+            refusal(InstanceChangeProblem::CandidateUnreadable).caused_by(Outcome::new(code))
+        })?;
         if file.config_sha256() != Some(config_sha256) {
             return Err(refusal(InstanceChangeProblem::ConfigChanged));
         }
@@ -710,9 +688,6 @@ impl InstanceReassembler for ConfigReassembler {
         part: &str,
         config_sha256: &str,
     ) -> Result<ReassembledCandidate, InstanceChangeRefusal> {
-        if let Some(refused) = self.installed() {
-            return Err(refused);
-        }
         let path = self
             .candidate_path(part)
             .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
@@ -738,9 +713,6 @@ impl InstanceReassembler for ConfigReassembler {
         config_sha256: &str,
         discovered: &[DiscoveredPlace],
     ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
-        if let Some(refused) = self.installed() {
-            return Err(refused);
-        }
         let in_use = held(&self.in_use);
         let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use, false)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
@@ -1484,37 +1456,5 @@ mod tests {
         assert_eq!(refused.aliases(), ["c".to_owned()]);
         let alone = used(&file(vec![b]), &["b"], &[("b", small)]);
         assert!(leaves_group(&alone, &file(Vec::new())).is_ok());
-    }
-
-    // Workflow #513 B1-1b (the coordinator's ruling): a Runtime started from an installation's
-    // selection refuses a dry run and an apply before anything is read (its file names no file
-    // there, so a read would answer `candidate_unreadable`): `unsupported_change`, the value
-    // `generation` naming the generation it runs from.
-    #[test]
-    fn b1_1b_unit_an_installed_runtime_refuses_a_dry_run_and_an_apply_naming_its_generation() {
-        let reader = ConfigReassembler {
-            config_path: PathBuf::from("b1-1b-unread.json"),
-            config_generation: Some(3),
-            in_use: Mutex::new(ConfigInUse {
-                canonical: file(vec![entry("a", "1")]),
-                handsets: BTreeMap::new(),
-                device_bindings: None,
-                device_keys: BTreeMap::new(),
-            }),
-            pending: Mutex::new(None),
-        };
-        let sha256 = format!("sha256:{}", "0".repeat(64));
-        let dry_run = reader
-            .reassemble_candidate("b1-1b-unread.json.new-1.part", &sha256)
-            .expect_err("an installed Runtime refuses a dry run");
-        let apply = match reader.reassemble_configuration(&sha256, &[]) {
-            Ok(_) => panic!("an installed Runtime refuses an apply"),
-            Err(refused) => refused,
-        };
-        for refused in [dry_run, apply] {
-            assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
-            assert_eq!(refused.generation(), Some(3));
-        }
-        assert!(held(&reader.pending).is_none(), "nothing was read");
     }
 }
