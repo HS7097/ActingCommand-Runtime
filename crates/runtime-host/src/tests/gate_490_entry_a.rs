@@ -3097,6 +3097,17 @@ fn wait_for_suppressions(host: &RuntimeHost, count: usize) {
     );
 }
 
+/// Waits until the host holds the record that a person is told of a stretch of entry blocks
+/// (`instance_entry_blocked_awaiting_person`). As [`wait_for_suppressions`]: the lease sweep marks
+/// the stretch told and then records it, and the Runtime's own sweep thread may be the one that
+/// did, so that the test's own tick finds it told already with the record still to come. The caller
+/// then asserts the whole list.
+fn wait_for_the_attention(host: &RuntimeHost) {
+    wait_until("the record that a person is told", || {
+        !failed_outcomes(host, HostCode::InstanceEntryBlockedAwaitingPerson).is_empty()
+    });
+}
+
 /// `ConfigureSettings` of one key while the Runtime runs, as a client sends it.
 fn configure(host: &RuntimeHost, key: &str, value: Value) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
@@ -3201,6 +3212,7 @@ fn entry_a_f2_a_covering_blackout_ends_the_block_and_drops_its_held_recovery() {
     );
     replay.tick();
     assert!(!replay.blocked(), "the blackout ends the block");
+    wait_for_suppressions(&replay.host, 2);
     assert_eq!(
         suppressions(&replay.host),
         vec![
@@ -3348,6 +3360,7 @@ fn entry_a_f2_a_block_that_lasts_the_threshold_tells_a_person_once_with_its_reco
     assert_no_one_told(&replay.host);
     replay.manual_clock().advance(1);
     replay.tick();
+    wait_for_the_attention(&replay.host);
     let attentions = failed_outcomes(&replay.host, HostCode::InstanceEntryBlockedAwaitingPerson);
     let [attention] = attentions.as_slice() else {
         panic!("one attention: {attentions:#?}");
@@ -4342,6 +4355,7 @@ fn entry_r6_two_blocks_chained_by_a_recovery_that_let_nothing_in_tell_a_person_o
     );
     advance_manual_clock_to(&clock, since + ATTENTION_AFTER_MS);
     host.entry_block_tick_for_test().expect("the sweep's tick");
+    wait_for_the_attention(&host);
     let attentions = failed_outcomes(&host, HostCode::InstanceEntryBlockedAwaitingPerson);
     let [attention] = attentions.as_slice() else {
         panic!("one attention: {attentions:#?}");
