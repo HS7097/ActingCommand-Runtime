@@ -710,6 +710,34 @@ impl HostShared {
             super::host_claims::retire_instance_worker(self, instance_id)?;
         }
         lock(&self.person_waits, at)?.remove(&instance_id);
+        self.forget_device_of_instance(instance_id, alias)?;
+        self.stopped_runs.forget_instance(instance_id)?;
+        self.routine_summary.forget_instance(alias)?;
+        lock(&self.fact_refresh_recorder, at)?.forget_instance(alias);
+        lock(&self.performance_control, at)?.forget_instance(alias);
+        self.execution()?
+            .forget_unconfirmed_instance_close(instance_id)
+            .map_err(|error| RuntimeHostError::execution(at, &error))?;
+        lock(&self.admission_guards, at)?.remove(&instance_id);
+        lock(&self.queue_order_locks, at)?.remove(&instance_id);
+        // The console's live view, S6: what its last stream for the views left, never waited for.
+        self.retire_display(alias);
+        Ok(())
+    }
+
+    /// What the Runtime keeps in memory alone of the device `instance_id` (`alias`) is on and of the
+    /// troubles it had there, each by its own lock: a fence, an unavailability, an entry block, the
+    /// failures counted, every recovery and the cooldowns, what is in front, a close still owed, the
+    /// emulator watch's counts, the observe marks, the touch history and the performance measurement. A
+    /// start holds none of it. A removal forgets it with the rest of the instance; since 0.12.201 an
+    /// instance moved between an emulator and a phone (`instance_swap.rs`) forgets it and nothing else.
+    /// Its session is closed and nothing of it runs.
+    pub(super) fn forget_device_of_instance(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::ApplyInstanceChange;
         lock(&self.resource_fences, at)?.remove(&instance_id);
         lock(&self.unavailable_instances, at)?.remove(&instance_id);
         lock(&self.entry_blocks, at)?.forget_instance(instance_id);
@@ -728,18 +756,7 @@ impl HostShared {
         lock(&self.emulator_watch, at)?.forget_instance(instance_id);
         lock(&self.observe_marks, at)?.forget_instance(instance_id);
         lock(&self.touch_history, at)?.forget_instance(alias);
-        self.stopped_runs.forget_instance(instance_id)?;
-        self.routine_summary.forget_instance(alias)?;
-        lock(&self.fact_refresh_recorder, at)?.forget_instance(alias);
         lock(&self.performance, at)?.forget_instance(alias);
-        lock(&self.performance_control, at)?.forget_instance(alias);
-        self.execution()?
-            .forget_unconfirmed_instance_close(instance_id)
-            .map_err(|error| RuntimeHostError::execution(at, &error))?;
-        lock(&self.admission_guards, at)?.remove(&instance_id);
-        lock(&self.queue_order_locks, at)?.remove(&instance_id);
-        // The console's live view, S6: what its last stream for the views left, never waited for.
-        self.retire_display(alias);
         Ok(())
     }
 }

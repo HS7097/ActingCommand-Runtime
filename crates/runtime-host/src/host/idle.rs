@@ -4800,11 +4800,23 @@ impl RuntimeHost {
         alias: &str,
         wake_at_unix_ms: u64,
     ) -> RuntimeHostResult<()> {
+        self.asleep_by_idle_for_test(alias, IdleAction::CloseApp, wake_at_unix_ms)
+    }
+
+    /// Workflow #513 (an application between an emulator and a phone), tests: `alias` is asleep after
+    /// `action`, owing its wake at `wake_at_unix_ms`, as a start restores such an instance. Nothing is
+    /// sent to it.
+    pub(crate) fn asleep_by_idle_for_test(
+        &self,
+        alias: &str,
+        action: IdleAction,
+        wake_at_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
         let shared = self.shared_ref(IdleLocation::Check)?;
         lock(&shared.idle, IdleLocation::Check)?.restore(
             alias,
             KeptIdle {
-                action: IdleAction::CloseApp,
+                action,
                 wake_at_unix_ms: Some(wake_at_unix_ms),
                 woken: false,
                 always_on: false,

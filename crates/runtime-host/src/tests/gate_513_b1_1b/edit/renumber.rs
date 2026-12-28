@@ -18,7 +18,7 @@ use actingcommand_contract::{InstanceDeviceChange, InstanceDeviceKind, InstanceD
 use actingcommand_execution_kernel::DiscoveredInstanceBinding;
 
 /// The backends A's entry names, the touch backend first, in the file in use and in the changed one.
-const BACKENDS: [&str; 2] = ["maatouch", "adb"];
+pub(super) const BACKENDS: [&str; 2] = ["maatouch", "adb"];
 /// The touch backend an instruction sets on A.
 const INSTRUCTED: &str = "minitouch";
 /// The members the changed file names.
@@ -27,22 +27,22 @@ const MANAGER: &str = "C:/fixture/nx_main/MuMuManager.exe";
 
 /// One emulator of the vendor: its number, its name and whether it runs.
 #[derive(Clone, Copy, Debug)]
-struct Emulator {
-    index: u16,
-    name: &'static str,
-    running: bool,
+pub(super) struct Emulator {
+    pub(super) index: u16,
+    pub(super) name: &'static str,
+    pub(super) running: bool,
 }
 
 /// A's emulator before it was renumbered, and under its new number.
-const BEFORE: Emulator = Emulator {
+pub(super) const BEFORE: Emulator = Emulator {
     index: A_INDEX,
     name: "neutral-one",
     running: true,
 };
-const AFTER: Emulator = Emulator { index: 7, ..BEFORE };
+pub(super) const AFTER: Emulator = Emulator { index: 7, ..BEFORE };
 
 impl Emulator {
-    const fn stopped(self) -> Self {
+    pub(super) const fn stopped(self) -> Self {
         Self {
             running: false,
             ..self
@@ -54,7 +54,7 @@ impl Emulator {
     }
 
     /// The port it answers at while it runs.
-    fn port(self) -> u16 {
+    pub(super) fn port(self) -> u16 {
         mumu_instance_port(self.index).expect("base port")
     }
 
@@ -110,7 +110,7 @@ impl Emulator {
     }
 
     /// A's registration on it with [`BACKENDS`].
-    fn of_a(self, a: InstanceId) -> ExecutionBackendRegistration {
+    pub(super) fn of_a(self, a: InstanceId) -> ExecutionBackendRegistration {
         self.registration(
             A,
             a,
@@ -128,7 +128,7 @@ impl Emulator {
     }
 
     /// As an answer of `runtime-client` 46 names it.
-    fn viewed(self) -> InstanceDeviceView {
+    pub(super) fn viewed(self) -> InstanceDeviceView {
         InstanceDeviceView {
             kind: InstanceDeviceKind::Emulator,
             system: None,
@@ -140,7 +140,7 @@ impl Emulator {
 }
 
 /// A discovery that reports `emulators`.
-fn discovered(emulators: &[Emulator]) -> MumuDiscoveryReport {
+pub(super) fn discovered(emulators: &[Emulator]) -> MumuDiscoveryReport {
     MumuDiscoveryReport {
         instances: emulators
             .iter()
@@ -152,9 +152,9 @@ fn discovered(emulators: &[Emulator]) -> MumuDiscoveryReport {
 
 /// The entry of the instance `id`, as A, bound by the number of `emulator`, completed from a discovery
 /// that reports it.
-struct ByNumber {
-    id: InstanceId,
-    emulator: Emulator,
+pub(super) struct ByNumber {
+    pub(super) id: InstanceId,
+    pub(super) emulator: Emulator,
 }
 
 impl DeferredInstanceRegistration for ByNumber {
@@ -209,7 +209,7 @@ fn answer_on(bench: &EditBench, root: &TempDir, ids: [InstanceId; 3], emulator: 
 
 /// The devices of A, B and C, each one's opens passing their self-check, and refused while its emulator
 /// is stopped, as the real registry refuses them.
-fn devices() -> [Arc<FakeState>; 3] {
+pub(super) fn devices() -> [Arc<FakeState>; 3] {
     [(); 3].map(|()| {
         let state = Arc::new(FakeState::default());
         state.observed_open.store(true, Ordering::Release);
@@ -254,7 +254,7 @@ fn start_on_emulator(
 }
 
 /// The apply of the changed file by a client that asks for the device too.
-fn apply_asking_for_the_device(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>) {
+pub(super) fn apply_asking_for_the_device(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>) {
     let (receipt, outcome, _) = ask(
         host,
         RuntimeOperation::ApplyInstanceChange {
@@ -269,7 +269,7 @@ fn apply_asking_for_the_device(host: &RuntimeHost) -> (RuntimeReceipt, Option<Ou
 }
 
 /// The device the answer names.
-fn device_of(receipt: &RuntimeReceipt) -> Option<InstanceDeviceChange> {
+pub(super) fn device_of(receipt: &RuntimeReceipt) -> Option<InstanceDeviceChange> {
     match receipt.result() {
         Some(RuntimeResult::InstanceChangeApplied { change }) => change.device.as_deref().cloned(),
         _ => panic!("a change: {receipt:?}"),

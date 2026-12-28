@@ -405,6 +405,15 @@ fn watch_tick(shared: &HostShared, next_poll_ms: &mut u64) -> RuntimeHostResult<
     shared.poll_emulators(&settings, now_ms)
 }
 
+/// Whether `instance` is on an emulator the discovery found, which the watch reads.
+fn on_found_emulator(instance: &RegisteredInstance) -> bool {
+    instance
+        .adb_endpoint
+        .as_ref()
+        .and_then(ResolvedInstanceEndpoint::discovered_binding)
+        .is_some()
+}
+
 /// The reading `state` holds: `Some(true)` on, `Some(false)` off, `None` without a reading.
 const fn reading_of(state: EmulatorRunningState) -> Option<bool> {
     match state {
@@ -428,13 +437,7 @@ impl HostShared {
         let configured = self.emulator_starts_in_effect(EmulatorWatchLocation::Watch)?;
         let watched = lock(&self.registered_instances, EmulatorWatchLocation::Watch)?
             .values()
-            .filter(|instance| {
-                instance
-                    .adb_endpoint
-                    .as_ref()
-                    .and_then(ResolvedInstanceEndpoint::discovered_binding)
-                    .is_some()
-            })
+            .filter(|instance| on_found_emulator(instance))
             .map(|instance| (instance.instance_id(), instance.instance_alias.clone()))
             .collect::<Vec<_>>();
         let mut readings = Vec::new();
@@ -514,6 +517,10 @@ impl HostShared {
         settings: &EmulatorWatchConfig,
         now_ms: u64,
     ) -> RuntimeHostResult<()> {
+        // Since 0.12.201: moved to a phone after it was read, it has no emulator to start or recognize.
+        if !self.still_on_found_emulator(instance_id)? {
+            return Ok(());
+        }
         // PAUSE-AUTO (0.12.34): the one question of every automatic start
         // (`automatic_start_hold`): WATCH-P's instance pause, in any stage, or (#480 PG-1) the
         // global pause.
@@ -674,6 +681,16 @@ impl HostShared {
         )
     }
 
+    /// Since 0.12.201 (Workflow #513, an application between an emulator and a phone): whether the instance
+    /// a poll listed is still on an emulator the discovery found.
+    fn still_on_found_emulator(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        Ok(
+            lock(&self.registered_instances, EmulatorWatchLocation::Watch)?
+                .get(&instance_id)
+                .is_some_and(on_found_emulator),
+        )
+    }
+
     /// The status read of one instance under its admission guard, when the guard is free: the
     /// reading replaces `emulator_state`, recorded when it changed. The reading, or `None` when
     /// the guard was taken or the read failed.
@@ -692,6 +709,10 @@ impl HostShared {
                 return Err(lock_poison_error(EmulatorWatchLocation::Watch));
             }
         };
+        // Since 0.12.201: under the guard a change keeps to its end, so what is read is what it is on.
+        if !self.still_on_found_emulator(instance_id)? {
+            return Ok(None);
+        }
         let state = match self.execution()?.read_emulator_instance_state(alias) {
             Ok(state) => state,
             Err(error) => {

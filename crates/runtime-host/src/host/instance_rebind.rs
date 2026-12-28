@@ -101,7 +101,7 @@ type RebindChecked =
 
 /// The handset behind the registration of `instance`: its device system and whether it is bound to a
 /// phone; `None` for an emulator and a fixture.
-fn handset_of(instance: &RegisteredInstance) -> Option<(DeviceSystem, bool)> {
+pub(super) fn handset_of(instance: &RegisteredInstance) -> Option<(DeviceSystem, bool)> {
     instance
         .bound_adb_endpoint()
         .and_then(ResolvedAdbEndpoint::handset)
@@ -194,17 +194,7 @@ impl HostShared {
         let change = instance_change(plan.candidate.clone(), false);
         let (alias, instance_id) = (plan.alias.clone(), plan.instance_id);
         let (system, is_bound) = (plan.system, plan.is_bound);
-        let shared = self
-            .own_handle
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .ok_or_else(|| {
-                RuntimeHostError::fatal(
-                    HostCode::RuntimeComponentNotPrepared,
-                    HostLocation::ApplyInstanceChange,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-            })?;
+        let shared = self.own_host()?;
         self.rebind_memory(&shared, plan, checked)?;
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;

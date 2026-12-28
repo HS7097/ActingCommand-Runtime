@@ -102,6 +102,9 @@
 //!   the machine and, bound to a phone, joins it again, each as above: the running watch names it by the
 //!   phone before, so it is read once a watch that lists the phone it has now runs. It is under no
 //!   first-start pause: at `device`, and after its settle wait, its restore prepares it.
+//! - **An application moved between an emulator and a phone** (since 0.12.201; `instance_swap.rs`). One that
+//!   gives its phone up leaves as a removed handset does, one that takes a phone joins as an added one
+//!   does, held by the pause its change needs as by a first-start one.
 //!
 //! No record names a device serial: a handset is its label `handset:<alias>`.
 

@@ -147,7 +147,7 @@ pub const CAPTURE_BACKEND_TOKENS: &[&str] =
 /// #402 HS-1: Nemu IPC, a word of both lists; Nemu touch works only beside Nemu capture.
 const NEMU_IPC: &str = "nemu_ipc";
 /// The [`DEVICE_KIND`] of a handset.
-pub(crate) const HANDSET: &str = "handset";
+pub const HANDSET: &str = "handset";
 
 /// #402 HS-1 (HS-M §2.1; register §1.267): the instance's two backends. A device instance's
 /// entry always names both and a fixture's names neither (actingd refuses the rest), so they have

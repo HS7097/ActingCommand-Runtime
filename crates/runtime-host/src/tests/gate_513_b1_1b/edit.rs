@@ -10,8 +10,8 @@
 // a file a Runtime takes, by their names in the file, is the daemon's reader's gate too
 // (`gate_513_b1_1a` and `gate_513_b1_4` of actingd). Pauses are compared without their revision (the
 // coordinator's shape). No test reaches a device or reads a clock. The entry of a handset changed is
-// `handset`, on this bench, the two backends of an emulator's (hot slice 4) are `backends`, and which
-// emulator it is (0.12.200) is `renumber`.
+// `handset`, on this bench, the two backends of an emulator's (hot slice 4) are `backends`, which
+// emulator it is (0.12.200) is `renumber`, and an emulator given up for a phone or back (0.12.201) `swap`.
 
 use super::super::gate_369_s6c::pause;
 use super::super::gate_403::status_fence;
@@ -37,6 +37,8 @@ mod backends;
 mod handset;
 // Since 0.12.200: the entry of an emulator renumbered.
 mod renumber;
+// Since 0.12.201: the entry moved between an emulator and a phone.
+mod swap;
 
 /// The hash of the file that changes A's entry, and the candidate a dry run names.
 const CHANGED: &str = "sha256:6666666666666666666666666666666666666666666666666666666666666666";

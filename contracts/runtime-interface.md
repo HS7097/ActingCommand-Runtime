@@ -1428,7 +1428,7 @@ groups:
   changed. A dry run never judges quiet, nor whether a takeover is realtime;
 - taken by a restart alone, `unsupported_change` naming the instance and each such member by path
   (`keys`), in a dry run and an apply alike, whatever else the file changes with it: every other member
-  (`instance_id`, `device`, `device_group`, the adb and tool members), the
+  (`instance_id`, `device` but for "An emulator and a phone" below, `device_group`, the adb and tool members), the
   instance's `policy.facts.instances` row, `application_id` of a handset or of a
   member of a device group, any member of a handset the private binding file binds no device to, and `start_paused` named `true` while the first-start rule was never
   applied to the instance (a start of the file would pause it). A file that leaves its two backends as
@@ -1529,12 +1529,42 @@ by a self-check that passes there or with the process, so once that emulator is 
 restart: stop the Runtime, put the file in place, start it. An apply sent with `with_device` `true`
 (`runtime-client` 46; `false`, its default, is not written) answers `device`: `{from, to, same_name}`,
 each side `{kind, system?, instance_index?, instance_name?, running?}`: `kind` `emulator` or `handset`
-(a handset's `system` `android` or `ios`; no change of this section answers one yet), the number and name
+(a handset's `system` `android` or `ios`; since 0.12.201, "An emulator and a phone" below), the number and name
 the discovery gave (absent for an entry that gives its address), and whether it ran when last read
 (absent when nothing read it). `same_name` is whether the two names are one (two devices without a name
 are alike): another name is taken all the same and `false` is a reason to look, since two emulators may
 have one name and a person may rename one. The member goes to the client that asks alone: a request without
 it is answered byte for byte as under revision 45.
+
+**An emulator and a phone** (Workflow #513, since 0.12.201; no revision changes, no record kind and no code
+is new). An entry that names its emulator (`instance_index`, `instance_name`) and becomes a phone's, an
+Android or an iOS one the application has to itself, or a phone's entry that names an emulator, is a
+`change` that goes the way of a changed emulator above in every step: the quiet, the takeover, the fence,
+the stream and the session closed, the records, one registration replaced by the other. Every member of the
+entry may change with it but its `instance_id`, its `device_group` and its policy row. The answer's `device`
+names both, `same_name` `false`, since a phone has no name. The apply leaves what a start of the two files would:
+
+- **Refused** `unsupported_change`, in a dry run and an apply alike: an entry that names a `device_group` in
+  either file (the restart path, whatever the group holds), one phone for another by the entry, an
+  emulator the entry gives the address of, and a phone the Runtime holds bound to no device; and by the
+  apply alone a phone the private binding file binds to no device, which a dry run does not ask. The
+  instance's own row of that file is not compared; the others' must be those in use. An entry that makes
+  it the first or leaves none bound by discovery changes which subsystems run (`subsystems_changed`).
+- **The phone.** An Android phone joins the device-state sampler and the device-link watch as an added one
+  does, and leaves them as a removed one does; no other phone's link moves. It leaves them only once nothing
+  refuses the change any more, so a refusal keeps it watched. Nothing is opened on the new device: a
+  person's resume prepares it. A phone that is not connected then refuses nothing: its link says so and the
+  application waits for it.
+- **What does not follow the application**: every fact of the device before (its `device.*` facts, by which an
+  overview shows a phone, its self-check, what was in front), a fence, the waits and counts of its failures,
+  every recovery still to come, a switch's cooldown, the touch history and the performance measurement. A
+  start does the same to those facts of an instance whose file gave it another kind of device or another
+  device system than the last start's or change's. **What does**: its pause, a startup package waiting
+  behind it, its readings, its goals, its calibration and its display settings; a rule written for one
+  screen is not rewritten for the other.
+- **Asleep.** One whose emulator the idle action had stopped still sleeps, and wakes on a phone by its startup
+  package alone ([runtime-config.md](runtime-config.md), "What wakes an idle instance"). The emulator left is
+  neither started nor stopped.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

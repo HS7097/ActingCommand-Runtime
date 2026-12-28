@@ -62,6 +62,8 @@
 //! - **A handset bound anew while the Runtime runs** (since 0.12.200; `instance_rebind.rs`). It leaves
 //!   the machine as a removed one does and, bound to a phone, comes in as an added one, with nothing of
 //!   the phone before: a sample read before is not taken for it ([`HoldMachine::joined`]).
+//! - **An application moved between an emulator and a phone** (since 0.12.201; `instance_swap.rs`): it leaves
+//!   as a removed handset and comes in as an added one.
 //! - **By convention** (Workflow #515 ACIPB-WIRE, the owner's ruling: a phone that runs ACIPB is
 //!   unlocked and on its home screen at all times): a handset whose touch backend in effect is
 //!   `acipb` has its power and its keyguard taken as satisfied. Neither the start gate, the check

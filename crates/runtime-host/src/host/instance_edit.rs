@@ -13,7 +13,8 @@
 //!   `command.validated`. The file is read by the add's own read; a change goes on here.
 //! - **What only a restart takes** (`HostShared::edit_refusal`, a dry run's check too), each
 //!   `unsupported_change` naming the instance and its members by path: a member that is not one of
-//!   those above; any change of an instance the Runtime does not hold; of a handset (since 0.12.196
+//!   those above (of an instance moved between an emulator and a phone, [`swap_member_change`]); any
+//!   change of an instance the Runtime does not hold; of a handset (since 0.12.196
 //!   the coordinator's ruling of 12-27, in place of his ruling 40) its application
 //!   ([`actingcommand_contract::handset_member_change`]), and any change of one the private binding file
 //!   binds no device to; the application of a member of a device group (its session closes under
@@ -125,6 +126,11 @@
 //!   (`contracts/provider-startup.md`, "An entry the discovery does not resolve") is given one so too:
 //!   there is no emulator before, and once the registration is replaced the start's withdrawal of its
 //!   availability gives way to that of an instance not checked yet.
+//! - **An emulator and a phone** (since 0.12.201). An entry that gives up its emulator for a phone it has to
+//!   itself, or that phone for an emulator, goes the changed emulator's way in every step: its registration
+//!   handed over by the reader and replaced whole, its quiet, its fence, its session, its records. Every
+//!   other member of the entry may change with it, but its id and its group. What it does beside, for the
+//!   phone, is `instance_swap.rs`.
 //! - **The records**, those a start of the file writes: for a changed application or emulator the
 //!   instance's `runtime.instance_bound` (none for a changed application of an instance without an
 //!   emulator), then the configuration facts (`config.subsystems`,
@@ -148,7 +154,8 @@
 //! - **A handset** (since 0.12.196). Its entry's members are taken as any entry's: its registration, its
 //!   binding, the device-link watch, the device-state machine and its session are not touched, since a
 //!   start reads none of the members taken for them, but the two backends (above), which its
-//!   registration and its session are of. Quiet is the instance's own, on a device of several
+//!   registration and its session are of; and when the entry gives the phone up ("An emulator and a
+//!   phone"). Quiet is the instance's own, on a device of several
 //!   too: another member's lease, run or waiting claim does not count, and nothing here reaches another
 //!   member.
 
@@ -157,15 +164,16 @@ use super::failure_scope::Contained;
 use super::instance_add::resolved_registration;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_remove::not_quiet;
+use super::instance_swap::{DeviceSwap, off_the_other_kind};
 use super::resource_close::RetainedClose;
 use super::runtime_config::{AppliedConfigFacts, backends_named};
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, BACKEND_MEMBERS, EMULATOR_MEMBERS, EmulatorInstanceAction,
-    EmulatorRunningState, InstanceChange, InstanceChangeKind, InstanceDeviceChange,
-    InstanceDeviceKind, InstanceDeviceView, InstanceMemberChange, handset_member_change,
-    instance_member_change,
+    APPLICATION_ID_MEMBER, BACKEND_MEMBERS, DEVICE_MEMBER, EMULATOR_MEMBERS,
+    EmulatorInstanceAction, EmulatorRunningState, InstanceChange, InstanceChangeKind,
+    InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView, InstanceMemberChange,
+    handset_member_change, instance_member_change, swap_member_change,
 };
 use actingcommand_execution_kernel::ExecutionKernelCode;
 use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_PAUSED, instance_key};
@@ -215,6 +223,8 @@ struct EditPlan {
     application_id: Option<String>,
     /// The new registration, when a changed member says which emulator the instance is.
     registration: Option<NewRegistration>,
+    /// Since 0.12.201: between an emulator and a phone, with that registration (`instance_swap.rs`).
+    swap: Option<DeviceSwap>,
     /// Whether a changed member is taken only while the instance is quiet.
     quiet: bool,
 }
@@ -328,7 +338,9 @@ pub(super) fn moved_backends(
     else {
         return None;
     };
-    if changes_a_backend(candidate) {
+    // Since 0.12.201: an instance moved between an emulator and a phone is quiet, its session closed and
+    // its registration taken anew, whatever the two backends in effect are.
+    if changes_a_backend(candidate) || candidate.changes(DEVICE_MEMBER) {
         return None;
     }
     let moved = backends_moved(*instance_id, checked);
@@ -368,7 +380,9 @@ impl HostShared {
                 handset.map(actingcommand_execution_kernel::HandsetEndpoint::is_bound),
             )
         };
+        let swap = self.device_swap(candidate, alias, instance_id)?;
         let member_change = match bound_handset {
+            _ if swap.is_some() => swap_member_change,
             Some(_) => handset_member_change,
             None => instance_member_change,
         };
@@ -383,7 +397,12 @@ impl HostShared {
         if !held || bound_handset == Some(false) {
             return Ok(Some(unsupported(alias, &members)));
         }
-        if candidate.changes(APPLICATION_ID_MEMBER)
+        if swap.is_some() {
+            // The registration is replaced whole, the application with it.
+            if self.in_device_group(instance_id)? {
+                return Ok(Some(unsupported(alias, &[DEVICE_MEMBER])));
+            }
+        } else if candidate.changes(APPLICATION_ID_MEMBER)
             && (self.in_device_group(instance_id)?
                 || self.execution()?.assigned_application_id(alias).is_none())
         {
@@ -403,7 +422,8 @@ impl HostShared {
     /// under the command's `links` and the instance change gate the caller holds. A refusal is
     /// Denied `instance_change_refused` with its `command.rejected` and records and changes nothing
     /// else; a completed apply answers the change (`dry_run` false) with `command.validated` as its
-    /// terminal, and of a changed emulator, when it is asked to (`with_device`), both emulators.
+    /// terminal, and of a changed emulator, when it is asked to (`with_device`), both emulators, or the
+    /// emulator and the phone.
     pub(super) fn apply_changed_instance(
         &self,
         links: EventLinksDraft,
@@ -459,6 +479,12 @@ impl HostShared {
         // while the change waited for it may have bound another port.
         let before = self.registered_now(plan.instance_id)?;
         let left_out = before.unresolved_emulator().is_some();
+        let swapped = plan
+            .swap
+            .map(|swap| (swap, plan.instance_id, plan.alias.clone()));
+        if let Some(DeviceSwap::FromPhone(_)) = plan.swap {
+            self.leave_phone(plan.instance_id)?;
+        }
         let bound = match &plan.registration {
             Some(registration) => Some(&registration.registered),
             // An instance the start left without an emulator is bound to nothing: no record of it.
@@ -468,6 +494,11 @@ impl HostShared {
             super::lifecycle::append_instance_binding_event(&self.ledger, &self.events, bound)?;
             #[cfg(test)]
             self.stop_apply_after_for_test(ApplyStep::Bound)?;
+        }
+        // Before the configuration facts say the device it has now: a start that finds those as they were
+        // drops these itself (`instance_swap.rs`).
+        if plan.swap.is_some() {
+            self.invalidate_facts_of_device_before(plan.instance_id)?;
         }
         self.record_applied_config(facts, &checked.notes)?;
         // Hot slice 4: what the closed session's self-check said is of the backends before, and so (fix
@@ -499,6 +530,9 @@ impl HostShared {
         if let Some(instance_id) = found {
             self.withhold_policy_instance_availability(instance_id)?;
         }
+        if let Some((swap, instance_id, alias)) = &swapped {
+            self.settle_on_other_device(*swap, *instance_id, alias)?;
+        }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;
         let adopted = self
@@ -519,6 +553,12 @@ impl HostShared {
         drop(withheld);
         drop(config_gate);
         drop(admission);
+        // The watch's reader may have waited for either gate.
+        if let Some((swap, instance_id, alias)) = &swapped {
+            self.join_or_end_device_watch(*swap, *instance_id, alias)?;
+            #[cfg(test)]
+            self.stop_apply_after_for_test(ApplyStep::Joined)?;
+        }
         let event = self.append_event(
             EventSeverity::Info,
             EventSource::Runtime,
@@ -566,8 +606,12 @@ impl HostShared {
         if let Some(refused) = self.edit_refusal(&candidate, &alias, instance_id)? {
             return Ok(Err(refused));
         }
-        // The reader hands a registration over exactly for a changed emulator.
-        if changes_the_emulator(&candidate) != added.is_some() {
+        let swap = self.device_swap(&candidate, &alias, instance_id)?;
+        // The reader hands a registration over exactly for a changed emulator, one given up for a phone or
+        // taken for one among them.
+        if changes_the_emulator(&candidate) != added.is_some()
+            || (swap.is_some() && added.is_none())
+        {
             return Ok(Err(unsupported(&alias, &[])));
         }
         let invalid = |cause: Option<Outcome>| {
@@ -596,6 +640,11 @@ impl HostShared {
                 }
             }
         };
+        if let (Some(swap), Some(registration)) = (swap, &registration)
+            && let Some(refused) = off_the_other_kind(swap, &alias, &registration.registered)
+        {
+            return Ok(Err(refused));
+        }
         let registered = match &registration {
             Some(registration) => registration.registered.clone(),
             None => self.registered_now(instance_id)?,
@@ -614,10 +663,11 @@ impl HostShared {
         } else {
             RecognitionEdit::Kept
         };
-        let quiet = candidate
-            .changed_members
-            .iter()
-            .any(|member| instance_member_change(member) == Some(InstanceMemberChange::Quiet));
+        let quiet = swap.is_some()
+            || candidate
+                .changed_members
+                .iter()
+                .any(|member| instance_member_change(member) == Some(InstanceMemberChange::Quiet));
         Ok(Ok(EditPlan {
             candidate,
             host,
@@ -628,6 +678,7 @@ impl HostShared {
             recognition,
             application_id,
             registration,
+            swap,
             quiet,
         }))
     }
@@ -893,6 +944,7 @@ impl HostShared {
             recognition,
             application_id,
             registration,
+            swap,
             ..
         } = plan;
         self.take_applied_config_of_change(checked.over)?;
@@ -930,6 +982,11 @@ impl HostShared {
                 self.insert_fact_refresh_binding(alias.clone(), binding)?;
             }
             RecognitionEdit::Unbound => self.remove_fact_refresh_binding(&alias)?,
+        }
+        // Since 0.12.201: a fence other backends may mend was the device's before; gone before the ladders,
+        // whose end would hand it to a person.
+        if swap.is_some() {
+            lock(&self.resource_fences, HostLocation::ApplyInstanceChange)?.remove(&instance_id);
         }
         // Fix round 2: a ladder that waited behind the pause may be bound to a return-home package
         // of the application before; since 0.12.200: or was raised by a failure on the emulator before.
