@@ -1092,6 +1092,7 @@ fn renumber_t1_a_replaced_registration_answers_for_the_new_number_alone() {
                 player_state: None,
                 launch_err_code: 0,
                 launch_err_msg: String::new(),
+                instance_name: None,
             })
         }
     })

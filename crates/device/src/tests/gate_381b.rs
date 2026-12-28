@@ -129,6 +129,7 @@ fn stopped_state() -> InstanceState {
         player_state: None,
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some("fixture".to_owned()),
     }
 }
 
@@ -303,6 +304,21 @@ fn gate_the_info_document_is_read_in_both_shapes_with_its_required_and_optional_
         player_state: Some("start_finished".to_owned()),
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some("fixture".to_owned()),
+    };
+    // Since 0.12.200: a name that is no string, is empty, holds a control character or is longer than
+    // a discovered one may be is no name, and the status stands without it.
+    let unnamed = |name: serde_json::Value| {
+        json!({
+            "index": "0",
+            "name": name,
+            "is_process_started": false,
+            "is_android_started": false
+        })
+    };
+    let no_name = InstanceState {
+        instance_name: None,
+        ..stopped_state()
     };
     let stopped = json!({
         "android_version": "12",
@@ -332,9 +348,14 @@ fn gate_the_info_document_is_read_in_both_shapes_with_its_required_and_optional_
             }),
             Ok(InstanceState {
                 process_started: true,
+                instance_name: None,
                 ..stopped_state()
             }),
         ),
+        (unnamed(json!(7)), Ok(no_name.clone())),
+        (unnamed(json!("")), Ok(no_name.clone())),
+        (unnamed(json!("fix\nture")), Ok(no_name.clone())),
+        (unnamed(json!("n".repeat(257))), Ok(no_name)),
         (
             json!({ "index": "0", "is_android_started": false }),
             Err("mumu_manager_shape"),

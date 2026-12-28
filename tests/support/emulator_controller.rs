@@ -52,7 +52,25 @@ pub enum ScriptedControl {
     },
 }
 
+/// Since 0.12.200: what a read of the name under the instance's number answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptedName {
+    /// The emulator there has this name.
+    Named(&'static str),
+    /// The answer names no emulator.
+    Unnamed,
+    /// The vendor's tool does not answer.
+    Silent,
+}
+
 struct Script {
+    /// The number and the name of the emulator a discovery binds the instance to.
+    placed: (u16, &'static str),
+    /// The name reads' answers in order, and the one of every read after them; without one a read
+    /// answers `placed`'s name.
+    names: VecDeque<ScriptedName>,
+    name: Option<ScriptedName>,
+    name_reads: usize,
     stop: VecDeque<ScriptedControl>,
     start: VecDeque<ScriptedControl>,
     restart: VecDeque<ScriptedControl>,
@@ -72,6 +90,10 @@ impl Default for FakeEmulatorController {
     }
 }
 
+/// Since 0.12.200: the name of the emulator behind a scripted read, the one the fakes' discovery
+/// binding names.
+pub const FAKE_EMULATOR_NAME: &str = "fixture";
+
 /// A stopped instance as `info` reports it: no process, no Android, no port.
 pub fn stopped_state() -> InstanceState {
     InstanceState {
@@ -81,6 +103,7 @@ pub fn stopped_state() -> InstanceState {
         player_state: None,
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some(FAKE_EMULATOR_NAME.to_owned()),
     }
 }
 
@@ -93,6 +116,7 @@ pub fn running_state(adb_port: u16) -> InstanceState {
         player_state: None,
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some(FAKE_EMULATOR_NAME.to_owned()),
     }
 }
 
@@ -131,6 +155,10 @@ impl FakeEmulatorController {
     fn with_binding(bound_port: Option<u16>) -> Self {
         Self {
             script: Mutex::new(Script {
+                placed: (0, FAKE_EMULATOR_NAME),
+                names: VecDeque::new(),
+                name: None,
+                name_reads: 0,
                 stop: VecDeque::new(),
                 start: VecDeque::new(),
                 restart: VecDeque::new(),
@@ -159,6 +187,55 @@ impl FakeEmulatorController {
     /// Appends one state to the reads' script.
     pub fn script_read(&self, state: InstanceState) {
         self.lock().reads.push_back(state);
+    }
+
+    /// Since 0.12.200: a discovery from now on binds the instance to the emulator `number`, named
+    /// `name`.
+    pub fn place(&self, number: u16, name: &'static str) {
+        self.lock().placed = (number, name);
+    }
+
+    /// Since 0.12.200: the number and the name of the emulator a discovery binds the instance to.
+    pub fn placed(&self) -> (u16, &'static str) {
+        self.lock().placed
+    }
+
+    /// Since 0.12.200: appends one answer to the name reads' script. A name read is no `ReadState`: it
+    /// takes no scripted state and is not logged as one.
+    pub fn script_name(&self, name: ScriptedName) {
+        self.lock().names.push_back(name);
+    }
+
+    /// Since 0.12.200: every name read after the scripted ones answers `name`.
+    pub fn answer_names(&self, name: ScriptedName) {
+        self.lock().name = Some(name);
+    }
+
+    /// Since 0.12.200: the name reads made so far.
+    pub fn name_reads(&self) -> usize {
+        self.lock().name_reads
+    }
+
+    /// Since 0.12.200: one read of the name under the instance's number.
+    pub fn read_name(&self) -> DeviceResult<Option<String>> {
+        let mut script = self.lock();
+        script.name_reads += 1;
+        let answer = script
+            .names
+            .pop_front()
+            .or_else(|| script.name.clone())
+            .unwrap_or(ScriptedName::Named(script.placed.1));
+        match answer {
+            ScriptedName::Named(name) => Ok(Some(name.to_owned())),
+            ScriptedName::Unnamed => Ok(None),
+            ScriptedName::Silent => Err(DeviceError::fatal(
+                "scripted emulator name read: no answer",
+            )
+            .with_diagnostic(
+                DeviceErrorCategory::BackendLaunch,
+                actingcommand_device::codes::DeviceStage::MumuManagerTimeout.location(),
+            )),
+        }
     }
 
     /// Every later call is also sent to the returned receiver.
@@ -227,6 +304,7 @@ impl FakeEmulatorController {
                 player_state: None,
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: Some(device_process_present),
+                instance_name: None,
             }),
             ScriptedControl::Running { adb_port } => Ok(EmulatorControlOutcome {
                 exit_code: Some(0),
@@ -238,6 +316,7 @@ impl FakeEmulatorController {
                 player_state: None,
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: None,
+                instance_name: None,
             }),
             ScriptedControl::Failed {
                 stage,

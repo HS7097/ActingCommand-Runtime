@@ -825,6 +825,10 @@ pub struct InstanceState {
     pub player_state: Option<String>,
     pub launch_err_code: i64,
     pub launch_err_msg: String,
+    /// Since 0.12.200: the name the vendor tool gives the instance of the index, under the bounds a
+    /// discovered name has; `None` when the answer carries none within them, which says nothing of
+    /// which instance it is and is no failure of the read.
+    pub instance_name: Option<String>,
 }
 
 impl InstanceState {
@@ -900,6 +904,9 @@ pub struct EmulatorControlOutcome {
     /// Workflow #381 B F2: a Stop's process check (`Absent`, or `Unknown` when the listing
     /// failed and `info` alone confirmed the Stop); `None` for a Start.
     pub device_process_present: Option<DeviceProcessPresence>,
+    /// Since 0.12.200: the instance's name as the poll that satisfied this action read it
+    /// ([`InstanceState::instance_name`]).
+    pub instance_name: Option<String>,
 }
 
 /// Typed failure of one `control` dispatch or of the readiness wait that follows it.
@@ -1261,6 +1268,7 @@ pub(crate) fn control_instance_with(
                             player_state: state.player_state,
                             elapsed_ms: elapsed_ms_between(started, runner.now()),
                             device_process_present,
+                            instance_name: state.instance_name,
                         });
                     }
                 }
@@ -1340,7 +1348,8 @@ pub(crate) fn control_instance_with(
 
 /// Runs `info -v <index>` and reads the instance leniently: the flat single-instance shape
 /// and the map shape are both accepted, and `adb_port` / `player_state` may be absent (a
-/// stopped instance). The booleans and a consistent `index` are still required.
+/// stopped instance), and (since 0.12.200) so may a usable `name`. The booleans and a consistent
+/// `index` are still required.
 pub fn read_instance_state(
     mumu_manager_path: &Path,
     instance_index: u16,
@@ -1497,6 +1506,17 @@ fn parse_instance_state(
             .ok_or_else(|| invalid("launch_err_msg", "a string", value))?
             .to_owned(),
     };
+    // Since 0.12.200: a name out of the discovery's bounds is no name here, never a failed read: the
+    // status is what the callers of before asked for, and it stands without one.
+    let instance_name = entry
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= MAX_MUMU_INSTANCE_NAME_BYTES
+                && !name.chars().any(char::is_control)
+        })
+        .map(str::to_owned);
     Ok(InstanceState {
         process_started,
         android_started,
@@ -1504,6 +1524,7 @@ fn parse_instance_state(
         player_state,
         launch_err_code,
         launch_err_msg,
+        instance_name,
     })
 }
 

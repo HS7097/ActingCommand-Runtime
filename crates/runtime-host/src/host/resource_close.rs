@@ -950,8 +950,9 @@ impl HostShared {
     /// is returned as the close path recorded (and, unconfirmed, settled) it; an unconfirmed close
     /// keeps its lease, as every dedicated close lease is kept then. Workflow #456 (0.12.110): so
     /// is the close after a capture failure of an instance that holds no lease of its own, alone on
-    /// its device or a member (`finish_capture_failure_while_guarded`).
-    fn close_session_ahead_while_guarded(
+    /// its device or a member (`finish_capture_failure_while_guarded`). Since 0.12.200: and the close
+    /// for an instance another emulator holds the number of (`settle_other_emulator`).
+    pub(super) fn close_session_ahead_while_guarded(
         &self,
         instance_id: InstanceId,
         links: EventLinksDraft,

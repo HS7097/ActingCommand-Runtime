@@ -211,6 +211,7 @@ fn a48_t3_a_running_emulator_whose_device_is_not_recognized_reports_why_with_the
         player_state: None,
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: stopped_state().instance_name,
     });
 
     let (request_id, selfcheck) = self_check(&host, 483);

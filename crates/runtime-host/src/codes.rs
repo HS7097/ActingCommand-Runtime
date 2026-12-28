@@ -1966,8 +1966,32 @@ actingcommand_contract::outcome_codes! {
         /// Runtime's own state of the instance. The read's failure text is the cause. emu-watch:
         /// also a failed status read of the emulator watch, or of its autostart claim just before
         /// the Start (keys `alias`); the instance's reading stays.
+        /// Since 0.12.200 also a read the vendor's tool answered without telling which emulator is under
+        /// the instance's number (`emulator_name.rs`): it names none, or two answers disagree; the
+        /// instance stays as last known.
         EmulatorStateReadFailed => "emulator_state_read_failed": warning / none,
         // ---- #411 A48: end
+        // ---- The emulator under a number (0.12.200; `contracts/provider-startup.md`): begin
+        /// Error. Another emulator than the one the instance was last bound to is under its number, by
+        /// its name (keys `alias`, `instance_index`, `instance_name` the name its own is to have,
+        /// `instances` the one there now). The instance is held: nothing is started, stopped, pressed or
+        /// run on it until the name is back, its entry names another emulator or a person takes the name.
+        /// A `runtime.failed` record under the instance, once per hold and at each start under it, and a
+        /// daemon line; the cause of every refusal meanwhile.
+        EmulatorNameMismatch => "emulator_name_mismatch": error / none,
+        /// Warning. A start found the entry of an instance under another number than it was last bound
+        /// to, and the emulator there has another name too (keys `alias`, `instance_index` and
+        /// `instance_name` now, `instances` the ones before). The file says so, so it is taken; two
+        /// numbers mixed up in it look the same.
+        EmulatorNameChangedWithNumber => "emulator_name_changed_with_number": warning / none,
+        /// Warning. At a start, several emulators bound by number have one name (keys `aliases` their
+        /// instances, `instance_name`): exchanged, they could not be told apart. Nothing is held.
+        EmulatorNamesShared => "emulator_names_shared": warning / none,
+        /// Error. A person's self-check said that the emulator under the instance's number has a name it
+        /// does not have now (keys `alias`, `instance_name` the one said, `instance_index`, `instances`
+        /// the one read), or none could be read (its `caused_by` link). Nothing changed.
+        EmulatorNameNotAccepted => "emulator_name_not_accepted": error / none,
+        // ---- The emulator under a number: end
         // ---- #411 A50: a restart launches only after the old VM has exited: begin
         /// Error. A restart (an operator's, or the ladder's emulator-restart rung) whose Stop's
         /// readiness wait expired read the emulator status until
@@ -2474,6 +2498,8 @@ actingcommand_contract::outcome_locations! {
         CheckCleanupLease => "check_cleanup_lease",
         CheckContainedTaskDeadline => "check_contained_task_deadline",
         CheckContainedTaskTerminal => "check_contained_task_terminal",
+        // Since 0.12.200: whose emulator is under an instance's number, by its name.
+        CheckEmulatorName => "check_emulator_name",
         CheckInstallCleanup => "check_install_cleanup",
         CheckInstallLeases => "check_install_leases",
         CheckInstallPreparation => "check_install_preparation",

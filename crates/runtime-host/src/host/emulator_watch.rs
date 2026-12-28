@@ -86,6 +86,11 @@
 //!   blackout gets its one autostart claim as above, which the routine gate holds until the
 //!   blackout's end (no key, no Start; `emulator_autostart`); while it waits, the watch requests
 //!   none again, so the restart counts once.
+//! - **The emulator under the number** (since 0.12.200; `emulator_name.rs`). A poll's read says which
+//!   emulator answered it, by its name. One that is not the instance's gives no reading, no restart and
+//!   no recognition: the instance is held, its session closed and its endpoint returned to pending once
+//!   it is free. The poll that reads the name again ends the hold, and restarts or recognizes as for
+//!   any instance.
 //! - **Codes (#420 S4).** The watch's own codes are the state change and the used-up bound; the
 //!   read failure, the restart's enqueue, a skip for a pause and a failed thread spawn are
 //!   existing codes (`emulator_state_read_failed`, `emulator_autostart_queued`,
@@ -97,6 +102,7 @@
 //! Each record is also a report line, which actingd writes as a daemon line.
 
 use super::emulator_autostart::AutomaticStartHold;
+use super::emulator_name::EmulatorNameVerdict;
 use super::*;
 use crate::InstanceState;
 use crate::codes::{EmulatorWatchCode, EmulatorWatchLocation, HostCode};
@@ -130,6 +136,9 @@ pub(super) struct EmulatorWatch {
     paused_skips: BTreeMap<(InstanceId, WatchSkipReason), PausedSkips>,
     /// The instances whose last status read failed (reported once per failing streak).
     unreadable: BTreeSet<InstanceId>,
+    /// Since 0.12.200: the instances whose last answered read did not tell which emulator is under
+    /// their number (`emulator_name.rs`; reported once per streak).
+    unnamed: BTreeSet<InstanceId>,
     /// Test only: the polls finished so far.
     #[cfg(test)]
     polls: u64,
@@ -180,6 +189,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// the instance's `health.application.person_required`, or another member's of its device,
         /// names a page, until a person's word ends the wait.
         PersonRequired => "person_required",
+        /// Since 0.12.200: no pause of the instance and no global one holds it, and another emulator
+        /// than its own is under its number (`emulator_name_mismatch`), until the name comes back, the
+        /// entry names another emulator or a person takes the name.
+        EmulatorNameMismatch => "emulator_name_mismatch",
     }
 }
 
@@ -260,6 +273,29 @@ impl EmulatorWatch {
         self.paused_skips
             .retain(|(instance, _), _| *instance != instance_id);
         self.unreadable.remove(&instance_id);
+        self.unnamed.remove(&instance_id);
+    }
+
+    /// Since 0.12.200: a read of the number of `instance_id` failed, whoever made it; whether it is the
+    /// first of its streak.
+    pub(super) fn note_unread(&mut self, instance_id: InstanceId) -> bool {
+        self.unreadable.insert(instance_id)
+    }
+
+    /// Since 0.12.200: a read of the number of `instance_id` was answered.
+    pub(super) fn note_read(&mut self, instance_id: InstanceId) {
+        self.unreadable.remove(&instance_id);
+    }
+
+    /// Since 0.12.200: an answered read of `instance_id` did not tell which emulator is under its
+    /// number; whether it is the first of its streak.
+    pub(super) fn note_unnamed(&mut self, instance_id: InstanceId) -> bool {
+        self.unnamed.insert(instance_id)
+    }
+
+    /// Since 0.12.200: a read of `instance_id` told which emulator is under its number.
+    pub(super) fn note_named(&mut self, instance_id: InstanceId) {
+        self.unnamed.remove(&instance_id);
     }
 
     /// The bound of `kind` for `instance_id` at `now_ms`: the requests that left the window are
@@ -676,7 +712,8 @@ impl HostShared {
 
     /// The status read of one instance under its admission guard, when the guard is free: the
     /// reading replaces `emulator_state`, recorded when it changed. The reading, or `None` when
-    /// the guard was taken or the read failed.
+    /// the guard was taken, the read failed or (since 0.12.200) it is not known to be the
+    /// instance's own emulator's.
     fn read_watched_emulator(
         &self,
         instance_id: InstanceId,
@@ -685,7 +722,7 @@ impl HostShared {
         let instance_guard = self
             .instance_guard(instance_id)
             .map_err(|failure| *failure.error)?;
-        let _admission = match instance_guard.try_lock() {
+        let admission = match instance_guard.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => return Ok(None),
             Err(TryLockError::Poisoned(_)) => {
@@ -711,9 +748,18 @@ impl HostShared {
                 return Ok(None);
             }
         };
-        lock(&self.emulator_watch, EmulatorWatchLocation::Watch)?
-            .unreadable
-            .remove(&instance_id);
+        lock(&self.emulator_watch, EmulatorWatchLocation::Watch)?.note_read(instance_id);
+        // Since 0.12.200 (`emulator_name.rs`): the status is the instance's only while its own emulator
+        // is under the number. Another one there gets no reading, no restart and no recognition; the
+        // instance is held, and what it still has open is closed once it is free.
+        match self.judge_emulator_name(instance_id, alias, state.instance_name.as_deref())? {
+            EmulatorNameVerdict::Its => {}
+            EmulatorNameVerdict::Unread(_) => return Ok(None),
+            EmulatorNameVerdict::Other(_) => {
+                self.settle_other_emulator(instance_id, &admission)?;
+                return Ok(None);
+            }
+        }
         let running = state.running();
         let observed_at_unix_ms = self.clock.sample()?.unix_ms;
         let changed = {
