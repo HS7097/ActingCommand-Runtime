@@ -10891,6 +10891,11 @@ impl HostShared {
         {
             return Err(self.cleanup_composite_failure(token, connection_id, told(failure)));
         }
+        // Since 0.12.200 (`emulator_name.rs`): the emulator under the instance's number is asked for its
+        // name before anything of the run, its switch included, touches it.
+        if let Err(failure) = self.confirm_emulator_before_run(resolved.instance_id()) {
+            return Err(self.cleanup_composite_failure(token, connection_id, failure));
+        }
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run"): a direct
         // run of a member switches as a policy run does, on its claim's key once granted, before
         // it executes. Its deadline, anchored at its receipt, moves on by the switch's time,
@@ -11724,6 +11729,7 @@ impl HostShared {
                 HostLocation::RunPreparedPackage,
             )));
         }
+        let borrowed = borrowed_need.is_some();
         let deadline = match borrowed_need {
             None => self.contained_task_deadline(&task_request, &token),
             Some(need) => self.borrowed_key_deadline(&task_request, &token, need),
@@ -11741,6 +11747,17 @@ impl HostShared {
                 connection_id,
                 Some(run_links),
                 told(failure),
+            ));
+        }
+        // Since 0.12.200 (`emulator_name.rs`): as before every run; one on a borrowed key runs inside a
+        // switch, whose run asked just before.
+        if !borrowed && let Err(failure) = self.confirm_emulator_before_run(instance_id) {
+            return Err(self.cleanup_composite_failure_with_run_links(
+                &validated,
+                token,
+                connection_id,
+                Some(run_links),
+                failure,
             ));
         }
         // Workflow #429 R-0b (register §1.238): the host's run shows while it executes, on its
@@ -12052,6 +12069,10 @@ impl HostShared {
                 None,
             ));
         }
+        // Since 0.12.200 (`emulator_name.rs`): the emulator under the instance's number is asked for its
+        // name before the switch below touches it. Refused, the run ends as one whose switch failed:
+        // no record of the run and no terminal, and its failed settlement releases the key.
+        self.confirm_emulator_before_run(resolved.instance_id())?;
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run"): a
         // member of a device group of several brings its application to the front on the run's
         // key, after the run's own checks (so a run they refuse stops nothing) and before its

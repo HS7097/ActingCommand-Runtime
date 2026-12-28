@@ -1704,11 +1704,15 @@ impl HostShared {
     /// (`contracts/emulator-control.md`, "A page for a person"), a person's wait holds it (its own
     /// `health.application.person_required` names a page, or another member's of its device does):
     /// a waiting instance is left to the person as a paused one is, so no ladder is admitted, none
-    /// climbs on, and nothing restarts the application or the emulator, whatever started it.
+    /// climbs on, and nothing restarts the application or the emulator, whatever started it. Since
+    /// 0.12.200 (`emulator_name.rs`) so is one under whose number another emulator is: what failed was
+    /// no failure of its own, and a rung would restart somebody else's emulator.
     fn ladder_paused(&self, pending: &PendingRecoveryLadder) -> RuntimeHostResult<bool> {
         let paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
             .pauses(&pending.instance_alias);
-        Ok(paused || self.person_wait_holds(pending.instance_id)?)
+        Ok(paused
+            || self.person_wait_holds(pending.instance_id)?
+            || self.other_emulator_holds(pending.instance_id)?)
     }
 
     /// A ladder's admission (A3 shutdown, A6 the scheduling pause, A5 business capacity, A7 a

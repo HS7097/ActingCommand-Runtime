@@ -1814,12 +1814,15 @@ impl HostShared {
         lock(&self.idle, IdleLocation::Restore)?.bind_start(anchors.current);
         // Workflow #479 F-2 fix round 1: an instance inert by design has no idle action, so none
         // is restored for it. Since 0.12.200 nor for one whose emulator the start did not resolve:
-        // the next start that resolves it finds nothing kept and takes it as open.
+        // the next start that resolves it finds nothing kept and takes it as open. One held for
+        // another emulator under its number (`emulator_name.rs`) is restored: its hold ends while the
+        // Runtime runs, and the wake it owes is then still owed; the check plans nothing for it before.
         let instances = lock(&self.registered_instances, IdleLocation::Restore)?
             .values()
             .filter(|instance| {
                 instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
-                    && !instance.inert()
+                    && instance.device_system_not_schedulable().is_none()
+                    && instance.entry_unresolved().is_none()
             })
             .map(|instance| (instance.instance_alias.clone(), instance.instance_id()))
             .collect::<Vec<_>>();
