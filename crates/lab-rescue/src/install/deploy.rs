@@ -2578,7 +2578,11 @@ pub(crate) fn finish(
     }
     super::instance_change::say_backends(&journal, releases.last(), &mut members);
     if let Some(said) = super::instance_change::DeviceSaid::of(&journal) {
-        members.insert(super::instance_change::DEVICE.to_owned(), said.value);
+        let hold_kept = !handed_back(&members);
+        members.insert(
+            super::instance_change::DEVICE.to_owned(),
+            said.answer(hold_kept),
+        );
     }
     let outcome = plan::with_notes(outcome, &notes);
     operation.finish(&outcome)?;

@@ -278,6 +278,11 @@ const DEVICE_NOTE: &str = "the emulator under the new number is not known to hav
                            before had: the pause this change set stays until somebody has looked \
                            whether it is the emulator meant; next names the release-hold that ends \
                            it, and change_back takes the change back";
+/// [`DEVICE_NOTE`] where the pause on the instance is not the operation's to keep.
+const DEVICE_THEIRS_NOTE: &str = "the emulator under the new number is not known to have the name the \
+                                  one before had: look whether it is the emulator meant before the \
+                                  instance's pause, which this change did not set, ends; change_back \
+                                  takes the change back";
 /// Since 0.12.200: what a release step that hands nothing back says for it ([`DeviceSaid::kept`]).
 pub(crate) const DEVICE_TO_CHECK: &str = "device_to_check";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
@@ -1447,7 +1452,8 @@ fn emulator_record(journal: &Journal) -> Option<&Value> {
 /// [`DEVICE`]: `{alias, from?, to?, same_name, note?, change_back?}`. `same_name` as the Runtime
 /// answered it, `null` when its answer never came or named no device.
 pub(crate) struct DeviceSaid {
-    pub(crate) value: Value,
+    value: Value,
+    change_back: Option<Value>,
     /// Whether the operation keeps the pause it set, for a person to look: unless the two are known to
     /// have one name.
     pub(crate) kept: bool,
@@ -1482,14 +1488,28 @@ impl DeviceSaid {
             }
         }
         value[SAME_NAME] = json!(same_name);
-        let kept = same_name != Some(true);
-        if kept {
-            value["note"] = json!(DEVICE_NOTE);
-            if let Some(words) = restore_words(journal) {
+        Some(Self {
+            value,
+            change_back: restore_words(journal),
+            kept: same_name != Some(true),
+        })
+    }
+
+    /// The answer's member, whose hold `hold_kept` says the operation kept: where a person is to look,
+    /// a note and the way back too.
+    pub(crate) fn answer(self, hold_kept: bool) -> Value {
+        let mut value = self.value;
+        if self.kept {
+            value["note"] = json!(if hold_kept {
+                DEVICE_NOTE
+            } else {
+                DEVICE_THEIRS_NOTE
+            });
+            if let Some(words) = self.change_back {
                 value["change_back"] = words;
             }
         }
-        Some(Self { value, kept })
+        value
     }
 }
 
