@@ -700,7 +700,10 @@ Every v1 reader applies these rules:
   revision 1 in the range, and in general `actingcommand.install-selection.v<N>` requires N in
   it. Since 0.12.35 the installer's `release verify` and `release stage` refuse a UI
   build that breaks this, or names no schema, with the release check `selection_schema_mismatch`
-  (Workflow #429 R-15b; [install-cli.md](install-cli.md), "Release verify and stage").
+  (Workflow #429 R-15b; [install-cli.md](install-cli.md), "Release verify and stage"). Since
+  0.12.200 a UI build that reads no installation selection declares `install-selection` [0, 0] and
+  names no schema, and passes; [0, 0] beside a named schema, and any other range without one, are
+  refused as before.
 
 ## Releases without a declaration (the known table)
 

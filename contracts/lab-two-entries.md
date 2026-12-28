@@ -42,7 +42,7 @@ answers above) wins wherever it differs from its earlier sections; coordinator w
 | LAB-6S2-B1 | Runtime | the Lab's own programs (`actinglab`, its `serve`, `actinglab-mcp`, the rescue module, `actingwatch`) bind `lab` with their word and keep the envelope they sent on 0.12.58; LAB-6S2-M in the same Runtime build. Built, 0.12.59 (register §1.287, "Slice LAB-6S2-B1"): `actinglab`'s core rows (`Front::Actinglab`, (Lab, Lab)) and its own commands ((Lab, Lab)) with the process's word, `Lab-CLI` or the `Lab-制包` / `Lab-救急` of `ACTINGCOMMAND_INITIATOR`; `serve --stdio` the same, and with `--front mcp` `Lab-MCP`; MCP's `--via mcp` actinglab child `Lab-MCP` without `via` (`--via ui`, which no word names, binds as before); `actinglab-mcp` in its own process (`Front::Mcp`, (Cli, Cli)) `Lab-MCP`; the rescue module's own client ((Cli, Cli)) with the module's word, `Lab-MCP` for `actinglab-mcp`, `serve --front mcp` and the detached run; the watchdog's probe ((Cli, Cli), `Health` and `BindChannel` only) `Lab-看门狗` in `actingwatch`, else the word of the Lab program that reads the watchdog's status or starts the Runtime. `actingctl install` (the rescue module as `actingctl` calls it) and `actingctl`'s other paths through the code it shares with the Lab (`start`, `restart`, `watchdog` and the overview's `watchdog` block) declare no word in this slice and bind as on 0.12.58, `cli` without a word; LAB-6S2-B2 moves them, with the rest of `actingctl` and today's MCP server, which keep their binding until then. Way back: yes |
 | LAB-6S2-B2 | Runtime | `actingctl` and today's MCP server (`actingctl mcp-serve`) the same: `lab` with `Lab-CLI` or `Lab-MCP`, the envelope they sent on 0.12.58; after LAB-6S2-M. Built, 0.12.59 (register §1.287, "Slice LAB-6S2-B2"): every connection of `actingctl`'s command lines declares `Lab-CLI`: its own commands ((Cli, Cli); (Agent, Adapter) for `agent-publish-facts` and `agent-apply-resource-targets`), the operation layer's commands (`Front::Actingctl`, (Cli, Cli)) and the code it shares with the Lab, (Cli, Cli): `install` (the rescue module as `actingctl` calls it; its journals still record no initiator), `start`, `restart`, `watchdog` and the overview's `watchdog` block; every connection of today's MCP server declares `Lab-MCP`: the kept one and each write's ((Cli, Cli); (Agent, Adapter) for the resource targets, the remedy choices and the evidence read confirmation), and its overview's `watchdog` block (the server says it is `Front::Mcp`); its actinglab children (`--via mcp`) bind `Lab-MCP` without `via` since LAB-6S2-B1. The Runtime records and answers every request of theirs on `cli` and `mcp` as on 0.12.58 (section 2.4, the map M; section 4.3, the receipt rule R). Since this slice no program of this repository binds `cli` or `mcp`; a `lab` binding without a word is left only where LAB-6S2-B1 keeps one (`--via ui`, and actinglab's own commands under a variable that names no word). Way back: yes |
 | LAB-6S3 | Runtime | the UI list on `ui` (section 3, `ui_allows`; section 2.3 step 5): a `ui` connection is refused, `channel_request_refused`, every kind off the list and a setting outside the console's tiers; every other connection as before. Way back: yes |
-| LAB-6S4a | Runtime | the five kinds deleted; `install-control` [0, 0]. Built, 0.12.63 (register §1.287, "Slice LAB-6S4a"): `DeclareGovernanceIdentity`, `RecordApprovalDecision`, `InstallTransition`, `UpgradeState` and `UpgradeStateStatus` with their results, the host's handlers, the client's methods and the codes only they emitted (retired in 0.12.63); `actingctl install-transition` and actingd's `--install-held` start; the identity card and the client action the two MCP servers sent before a write, and the card of `evidence read` (the coordinator's ruling N8 on board #434: the initiator the binding carries replaces them; the client action after a capture stays). A request of a deleted kind does not decode: the connection is dropped without a receipt and `runtime_protocol_invalid` recorded once. Way back: yes |
+| LAB-6S4a | Runtime | the five kinds deleted; `install-control` [0, 0]. Built, 0.12.63 (register §1.287, "Slice LAB-6S4a"): `DeclareGovernanceIdentity`, `RecordApprovalDecision`, `InstallTransition`, `UpgradeState` and `UpgradeStateStatus` with their results, the host's handlers, the client's methods and the codes only they emitted (retired in 0.12.63); `actingctl install-transition` and actingd's `--install-held` start; the identity card and the client action the two MCP servers sent before a write, and the card of `evidence mark-seen` (`evidence read` until 0.12.200; the coordinator's ruling N8 on board #434: the initiator the binding carries replaces them; the client action after a capture stays). A request of a deleted kind does not decode: the connection is dropped without a receipt and `runtime_protocol_invalid` recorded once. Way back: yes |
 | LAB-6S4b | Runtime | `cli`, `mcp` and a `lab` without a word refused; `via` off the wire; `runtime-client` [8, 8]; `actingd-config` 30. Way back: yes |
 | LAB-6S5 | Runtime | the initiator in the ledger and in the settings rows; the next free `ledger` revision when it ships (9 went to Workflow #463 CH-1, Runtime 0.12.71). Way back: **no** |
 | LAB-6S2-E | Runtime | the envelope becomes the channel's (section 2.4: `lab` → `(Lab, Lab)`), and the map M and the receipt rule R end; the host's evidence-read confirmation and its index take `(Lab, Lab)` already (built ahead of this slice, with the diagnostics a confirmed run lets go), the senders' identity card step having gone with LAB-6S4a, and the kept frames of CLI and MCP reads are decided. What a person then sees change comes with it, each the owner's to accept: the console's ledger page and Lab tab show the requests of `actingctl` and of both MCP servers as the Lab's, its settings page says "via Lab" for the rows they set, the runs they start have the origin `lab`, and the frames they read are kept as Lab frames. LAB-6S4b, which takes `via` off the wire, ends M's `via` cell with it. Way back: settled with the slice |
@@ -203,7 +203,7 @@ capture, pacing, host shutdown handling) is no request and never passes the gate
   `emu selfcheck`, `drill`, `wake-test`, `facts publish`, `offset`, `remedy set|lift` and
   `targets set`; through `actinglab-mcp`, whose core rows send `(Cli, Cli)` until LAB-6S2,
   `targets set` and `facts publish` of a family without the origin exception. No program changes
-  what it sends (LAB-6S2 does); `evidence read` from the Lab was still refused, by the host's
+  what it sends (LAB-6S2 does); `evidence mark-seen` from the Lab was still refused, by the host's
   check of its identity card until LAB-6S4a took the card off the row, and then by its check of a
   read confirmation's origin, which takes `(Lab, Lab)` now, as the ledger's frame index does.
 - Frame pins follow the channel as runtime-interface.md, "Blocks", says: a frame a `lab` request
@@ -423,8 +423,10 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   hands a state root over to this installation, the old record kept), `vision place` (Workflow
   #453 S9: it replaces a vision root's files, the replaced ones kept), `external-runner add`,
   `external-runner remove` and `external-runner update` (External runners E3: they change which
-  programs may run beside a device), `kept clear` and
-  `resource import-mpe` (the last two reserved).
+  programs may run beside a device), `evidence mark-seen` (since 0.12.200: what it marks as seen the
+  next cleaning may delete, and no confirmation can be taken back; a core row, it writes no
+  installation journal, and its initiator is bound with its connection, section 4.3, "Online"),
+  `kept clear` and `resource import-mpe` (the last two reserved).
 - **The rule:** record the initiator (section 4.3), nothing more. No parameter, no second
   confirmation, no plan id carried back by the caller. A plan id is still computed and journalled,
   and an operation still applies only the plan it computed under the writer lock. MCP marks these
@@ -1032,8 +1034,8 @@ sentence fails that test.
       process; since LAB-6S0 (0.12.58) so are the rows whose `detach` the front gives true
       (`tools::SUPPLIED`: `deploy` and `rollback`, section 5). Since LAB-5G4b every other offered
       row (the three `app` rows, `standard-pack check`, `standard-pack ready` and `package
-      variables`, since Workflow #526 standby `standby`, which reads packages, the debugging
-      and authoring rows
+      variables`, since Workflow #526 standby `standby` and `standby packages`, which read packages,
+      the debugging and authoring rows
       actinglab's own commands serve, `record draft` among them: actinglab's own command since
       LAB-5G4c, 0.12.57, MCP's `ac_binding_draft` ported; register §1.287, "Slice LAB-5G4c") is
       served by a `serve` child ("Calls served by `serve` children", below). Since LAB-6S0 no
@@ -1784,6 +1786,18 @@ package"). They send no request of their own kind.
 - `standby` reads packages, which `lab-ops` does not: actinglab hands it its reader
   (`lab_ops::standby::set_package_reader`), and the MCP server, which has none, gives the row to a
   `serve` child.
+- `standby packages --root <dir>` (`ac_standby_packages`; since 0.12.200, entry `lab` only) lists the
+  same packages where no Runtime runs yet, as an installer needs them: of one game root, installed or
+  a bundle laid out as one (its directory named as its game; no zip), by the same reader and the same
+  judgement. It reads that root alone: no installation, no state root, no configuration. `servers`
+  holds, for each server the root lists packages of, the members `standby --all` answers of an
+  application bound to it: `game_id`, `server_id`, `packages`, `unfit_total` and `unfit`; both lists
+  are empty where the root registers none, which is no failure. `not_judged` names what only the
+  Runtime tells, once an instruction names the package: `application_game`, whether the application
+  is of this game and server (`game_unknown`, `other_server`), and `models_installed`, whether the
+  recognition models a package needs are installed (`package_unreadable`). A path that holds no game
+  root is refused (`--root` `unusable`), and so is a root with a file that does not read; a package
+  that does not read is a warning.
 
 #### A live view probe (the console's live view)
 

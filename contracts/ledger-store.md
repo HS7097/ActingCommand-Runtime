@@ -1241,8 +1241,9 @@ writer keeps no frame facts and answers no frame view.
   14-day question answered A: there is no 14-day key). A Lab or error frame is removed at
   the next pass once an agent or a person confirmed reading it: a `client.action` of
   control `evidence_read_frame` (the frame) or `evidence_read_run` (its run) recorded at
-  or after the frame's ingestion time ([runtime-interface.md](runtime-interface.md),
-  `evidence confirm-read`), found by its index row `read_confirmed`. That holds in `kept\`
+  or after the frame's ingestion time (the Lab's `evidence mark-seen`;
+  [runtime-interface.md](runtime-interface.md), `evidence confirm-read`), found by its index
+  row `read_confirmed`. That holds in `kept\`
   (K's `remove_confirmed`) and for a live frame classed Lab or error (L's
   `remove_confirmed`, instead of the move). An unconfirmed kept frame is removed once
   `frame_retention_evidence_max_age_days` (15) have passed since its ingestion time (K's
@@ -1278,7 +1279,7 @@ writer keeps no frame facts and answers no frame view.
   only, with its use lock, by the file handling below: a file that cannot be removed keeps
   its lock.
   - **A run that was read** (the owner's rule: what was looked at may go, what was not stays its
-    days). `evidence read --run` ([runtime-interface.md](runtime-interface.md), `evidence
+    days). `evidence mark-seen --run` ([runtime-interface.md](runtime-interface.md), `evidence
     confirm-read`) also says that nobody needs the run's diagnostics any more: at the next pass
     they go, younger than the key's days. **A Lab run's stay all the same**: the cleaner removes
     no diagnostic of a run in a Lab scope, confirmed or not, at any age (`keep_lab`); a

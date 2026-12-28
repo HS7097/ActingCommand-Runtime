@@ -147,6 +147,12 @@ actingcommand_contract::outcome_codes! {
         /// page's `marks`). `package bundle` and `actinglab standard-pack check` list one per page
         /// and feature package that tell no factor of 2 in `warnings`; nothing is refused.
         PackageBundleCalibrationMarksNear => "package_bundle_calibration_marks_near": info / none,
+        /// Info (since 0.12.200): a page of a package has required targets and none of them checks
+        /// colour or brightness, so a popup that darkens the screen leaves the page recognised
+        /// (keys `package_id`, `page_id`, `count`, its required targets, its anchor among them).
+        /// `package bundle` with any root file and `actinglab standard-pack check` list one per
+        /// package and page in `warnings`; nothing is refused.
+        PackageBundlePageBrightnessUnchecked => "package_bundle_page_brightness_unchecked": info / none,
         /// Warning (Workflow #384 D2-S2, transitional): a pack of a bundle with maintenance
         /// declarations only navigates and reads, but the declarations do not name it for
         /// `recognition` (key `package_id`). The resource repositories make it an error once

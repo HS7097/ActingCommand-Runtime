@@ -6644,9 +6644,10 @@ fn validate_task_recognition_targets(
                 .iter()
                 .any(|prior| prior.target_id == target.target_id)
         {
-            return Err(SanitizationError::new(
-                SanitizationCode::InvalidTaskRecognitionTargets,
+            return Err(SanitizationError::recognition_target(
                 "target_id",
+                target,
+                (frame_width, frame_height),
             ));
         }
         if let Some(region) = target.region
@@ -6661,9 +6662,10 @@ fn validate_task_recognition_targets(
                     .checked_add(region.height)
                     .is_none_or(|bottom| bottom > frame_height))
         {
-            return Err(SanitizationError::new(
-                SanitizationCode::InvalidTaskRecognitionTargets,
+            return Err(SanitizationError::recognition_target(
                 "region",
+                target,
+                (frame_width, frame_height),
             ));
         }
     }

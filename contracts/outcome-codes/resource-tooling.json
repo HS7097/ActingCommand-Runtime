@@ -1290,6 +1290,24 @@
       "common_causes": "Every mark lies close by the anchor it declares, or, without one, by the edge or the middle its third of the base belongs to. Or a mark's search box is not the one the Lab's recording grows around its crop, so its base place is not known and it tells nothing.",
       "handling": "Name marks that lie farther from their anchors at json_pointer, best two that share one anchor and lie on either side of it, each with its display_anchor and the box the recording gave it. A mark alone tells a factor up to its offset from its anchor, in base pixels, divided by 200. Leave it when the displays in use are scaled by less than factor_limit_milli."
     },
+    "package_bundle_page_brightness_unchecked": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "resource-tooling",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "page_id": "required",
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "None of the required targets of page_id checks colour or brightness, so the page is still recognised below a popup that darkens the whole screen. count is how many required targets the page has, its anchor among them. Nothing is refused.",
+      "common_causes": "The page is told by templates and texts alone. A template's score and a text do not change when everything they look at turns darker alike, and only a popup that one of the page's forbidden targets knows keeps the page from being recognised.",
+      "handling": "Give one required template of the page a color_check or a luma_floor, or add a required color probe, at a place the popup darkens. A check counts when it needs all its members and one of them checks colour or brightness, or when any one is enough and every member does. Leave it when no popup of the game darkens this page."
+    },
     "adopt_refused": {
       "category": "error",
       "ladder_class": "none",

@@ -151,7 +151,7 @@ pub(crate) fn anchor_divergences(
     Ok(check.warnings)
 }
 
-fn target_id(target: &RecognitionTarget) -> &str {
+pub(crate) fn target_id(target: &RecognitionTarget) -> &str {
     match target {
         RecognitionTarget::Template(t) => &t.id,
         RecognitionTarget::Color(t) => &t.id,

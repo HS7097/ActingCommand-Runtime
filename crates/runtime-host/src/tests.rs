@@ -857,6 +857,9 @@ mod gate_522_s4c;
 // declares and the task evidence pairs it, a box that does not fit ends the run naming its
 // operation, and the Lab projects and presses declared boxes and a target's click with their own.
 mod gate_522_s4d;
+// Since 0.12.200 (contracts/display-adapter.md section 5, "The far edges"): a run with a target and a
+// tap at the far edge of a display whose side, divided by the factor, is rounded up completes.
+mod gate_far_edges;
 // Workflow #522 S5: on an instance that declares a device model, the Lab's requests the Runtime
 // serves take the insets a run's frame takes, frame by frame.
 mod gate_522_s5;
@@ -1238,8 +1241,8 @@ mod gate_incident_1227;
 // #419 DIAG-RUN: a task diagnostic's read the writer does not answer in time fails only its run;
 // a fatal ledger failure of that read still stops the Runtime.
 mod gate_diag_run;
-// Viewed diagnostics: `evidence read` of a run is recorded from the command line as from the MCP
-// server, and the run's diagnostic no longer waits for its age.
+// Viewed diagnostics: `evidence mark-seen` of a run is recorded from the command line as from the
+// MCP server, and the run's diagnostic no longer waits for its age.
 mod gate_viewed_diag;
 // #419 LN-WS-F: the reconciliation's and the proposals' recurring ledger reads stay bounded, and
 // one the writer does not answer in time fails only its own settlement step or request; a live

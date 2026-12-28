@@ -14,14 +14,18 @@
 //!   application ([`NEVER_RESTS`]). Whether the package may be one is the Runtime's answer.
 //! - `standby clear <instance>` returns the package's key to the configuration file's value, none as
 //!   a rule, and leaves `idle.action` as it is.
+//! - `standby packages --root <dir>` (since 0.12.200) lists the registered standby packages of one
+//!   game root, read by the same reader, where no Runtime runs and nothing is installed or configured
+//!   yet ([`packages`]); it reads no install root, no state root and no configuration.
 //!
 //! Both changes carry the version the settings were read at when the caller gives none, so that what
 //! is written was decided on what is in effect, and answer each key with what it was and is.
 
 use crate::cli_line;
-use crate::codes::ActingctlCode;
+use crate::codes::{ActingctlCode, ArgumentProblem};
+use crate::core_reads::ROOT_FLAG;
 use crate::instance_selector::{self, SelectorMiss};
-use crate::packs::StandardPackSources;
+use crate::packs::{self, StandardPackSources};
 use crate::runtime_facts;
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
@@ -35,11 +39,19 @@ use actingcommand_runtime_config::performance::presets;
 use actingcommand_runtime_config::{DEVICE_KIND, idle, instance_key};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::OnceLock;
 
 /// The row that reads.
 pub const ROW: &str = "standby";
+/// The row that lists a game root's packages without a Runtime.
+pub const PACKAGES_ROW: &str = "standby packages";
+/// What [`packages`] leaves to the Runtime, which refuses a package for it once an instruction names
+/// one: whether the application is of the root's game and of the server (`game_unknown`,
+/// `other_server`), and whether the recognition models a package needs are installed
+/// (`package_unreadable`). Every other rule is judged.
+const NOT_JUDGED: [&str; 2] = ["application_game", "models_installed"];
 /// The developer text of a program that hands over no package reader.
 pub const NO_READER_TEXT: &str = "this program reads no packages; actinglab serves the row";
 /// The value of `idle.action` under which an application rests and nothing closes it.
@@ -293,6 +305,50 @@ pub fn answer(
         answer.insert("warnings".to_owned(), Value::Array(warnings));
     }
     answer
+}
+
+/// The answer of `standby packages`: `{servers, not_judged, warnings?}`, of the game root at `root`,
+/// its directory named as its game, as the Runtime finds one: for each server the root lists packages
+/// of, the members `standby --all` answers of an application bound to it (`game_id`, `server_id`,
+/// `packages`, `unfit_total`, `unfit`), listed by the same `reader`; both lists are empty for a
+/// server the root registers none for. `not_judged` is [`NOT_JUDGED`]. A path that holds no game root
+/// (a container that is not unpacked too) is refused as [`ROOT_FLAG`] `unusable`; a root whose files
+/// do not read, by the file's own refusal; a package that does not read is a warning.
+pub fn packages(root: &Path, reader: PackageReader) -> Result<Map<String, Value>, Outcome> {
+    let unusable = || cli_line::usage_invalid(Some(ROOT_FLAG), ArgumentProblem::Unusable);
+    let root = std::path::absolute(root).map_err(|_| unusable())?;
+    let (Some(roots), Some(game)) = (root.parent(), root.file_name().and_then(OsStr::to_str))
+    else {
+        return Err(unusable());
+    };
+    let mut servers = Vec::new();
+    let mut warnings = Vec::new();
+    for server_id in packs::game_servers(&root, game)?.ok_or_else(unusable)? {
+        let binding = StandardPackBinding {
+            game_id: game.to_owned(),
+            server_id,
+        };
+        let listed = reader(Some(roots), Some(&binding));
+        if listed.problem.is_some() {
+            return Err(listed.warnings.into_iter().next().unwrap_or_else(unusable));
+        }
+        servers.push(json!({
+            "game_id": binding.game_id,
+            "server_id": binding.server_id,
+            "packages": listed.fit,
+            "unfit_total": listed.unfit.len(),
+            "unfit": listed.unfit,
+        }));
+        warnings.extend(listed.warnings.iter().map(cli_line::warning));
+    }
+    let mut answer = cli_line::members(
+        json!({"servers": servers, "not_judged": NOT_JUDGED}),
+        PACKAGES_ROW,
+    );
+    if !warnings.is_empty() {
+        answer.insert("warnings".to_owned(), Value::Array(warnings));
+    }
+    Ok(answer)
 }
 
 /// `standby set`: `package_id` as the standby package of the application `selector` names, and

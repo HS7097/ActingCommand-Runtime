@@ -141,7 +141,8 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// `serve` child.
 /// Workflow #526 standby (`526-STANDBY`): its rows `standby set` and `standby clear`
 /// (`ac_standby_set`, `ac_standby_clear`), served in this process (`lab_ops::core_ops`), and
-/// `standby` (`ac_standby`), which reads packages, through a `serve` child.
+/// `standby` (`ac_standby`) and `standby packages` (`ac_standby_packages`), which read packages,
+/// through a `serve` child.
 pub(crate) const ACTINGLAB_SLICES: [&str; 33] = [
     "392-DAL0",
     "463-RC1",
@@ -437,7 +438,8 @@ pub(crate) enum Serving {
 /// authoring rows actinglab's own commands serve, `record draft` among them since LAB-5G4c gave
 /// it its command (a row no command serves is refused by the child; none is left). Workflow #526
 /// standby: and a row of `lab_ops::core_ops` that only a program with a package reader serves
-/// (`core_ops::reads_packages`: `standby`), since this process has none and actinglab has.
+/// (`core_ops::reads_packages`: `standby`, `standby packages`), since this process has none and
+/// actinglab has.
 pub(crate) fn serving(operation: &Operation) -> Serving {
     use actingcommand_lab_ops::core_ops;
     if core_ops::serves(operation) {

@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 45] = [
+pub static READ_HERE: [Reads; 46] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -205,6 +205,8 @@ pub static READ_HERE: [Reads; 45] = [
     reads("standby", &["instance", "all"]),
     reads("standby set", &["instance", "package", "expected_version"]),
     reads("standby clear", &["instance", "expected_version"]),
+    // Since 0.12.200: the standby packages of a game root, without a Runtime.
+    reads("standby packages", &["root"]),
     // #517 TAKEOVER: an application taken over until a deadline, and handed back by its takeover
     // id (fix round 1). Realtime S4: the takeover's mode, declared at the takeover and switched by
     // its takeover id.
@@ -403,8 +405,8 @@ pub static HANDED: [Handed; 16] = [
         &[word("name"), Part::StateRoot],
     ),
     handed(
-        "evidence read",
-        &[evidence_read::COMMAND, evidence_read::CONFIRM_READ],
+        "evidence mark-seen",
+        &[evidence_read::COMMAND, evidence_read::MARK_SEEN],
         &[
             Part::StateRoot,
             flag("artifact", "--artifact"),

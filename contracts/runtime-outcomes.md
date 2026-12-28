@@ -512,7 +512,10 @@ a contained run's do now too, on the run's path (`host/contained_task.rs`):
   unchanged: a record that passes is written as it was, in the same order and with the same
   sequence. A draft the check refuses for what the record itself holds is a breach of the run,
   with the check's own code (`invalid_task_*`, ...) and the record's operation (most often
-  `run_contained_task`); nothing of it is written. A draft refused for what is not the record's
+  `run_contained_task`); nothing of it is written. Since 0.12.200 a recognition refused for one of
+  its targets (`invalid_task_recognition_targets`) names it in the run's receipt and terminal:
+  `target_id`, its region as `box_x`, `box_y`, `box_width` and `box_height`, and the frame's size,
+  `frame_width` and `frame_height`. A draft refused for what is not the record's
   content (`fingerprinter_failed`, `invalid_fingerprint`, the artifact store's issue and
   verification codes, a query's filter codes, `policy_runtime_budget_exceeded`, and
   `invalid_timestamp` of a clock that gave 0) stays the Runtime's. A pair whose first record was
