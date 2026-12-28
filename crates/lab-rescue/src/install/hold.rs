@@ -963,7 +963,7 @@ impl ReleaseFailed {
 
 /// The status a release reads before it asks anything: none (no Runtime holds the owner lock), or a
 /// read that fails, refuses `runtime_not_running` of `operation`, the failure its cause.
-fn release_status(
+pub(crate) fn release_status(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
     operation: InstallLocation,

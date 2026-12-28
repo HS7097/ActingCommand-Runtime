@@ -1507,8 +1507,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     `apply_change` (`change: true`), checked by the alias still registered (`bindings`),
     `config.selection` the new file's hash (`config`) and the instance's run-time instructions as
     they were (`instructions`, below). No instance is paused, unless a changed member needs the
-    instance quiet (`application_id`, `recognition_package`, `startup_package` and, since 0.12.197,
-    `touch_backend` and `capture_backend`): then that instance alone is held
+    instance quiet (`application_id`, `recognition_package`, `startup_package`, since 0.12.197
+    `touch_backend` and `capture_backend`, and since 0.12.200 `instance_index`, `instance_name` and
+    `nemu_app_index`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
     held), `apply`; the answer's `changed` is the journal's input. A handset's entry takes this path too
@@ -1531,9 +1532,23 @@ restore` ([lab-operations.json](lab-operations.json)).
     two are too that the backends before would meet as well: an emulator that does not run whose entry is
     bound by no discovery (its status is not read), and a phone that is not connected. A `release-hold` of
     the hold such a change kept, ended before its own release (a dropped instruction, below), opens them
-    first and says and ends the same. **A fence** other backends do not remedy refuses the change
+    first and says and ends the same. **An emulator renumbered** (since 0.12.200; a changed
+    `instance_index`, `instance_name` or `nemu_app_index`). The answer's `device` says the emulator the
+    instance was on and the one it is on now: `alias`, `from` and `to` as the Runtime answered them
+    ([runtime-interface.md](runtime-interface.md), "The emulator") and `same_name`. `true`: the hold is
+    released as ever (`hold.release` lists in `selfchecks_failed` a reconnect that failed). `false`, or
+    `null` when the Runtime's answer never came: the change is made and the command done, but the pause it
+    set stays (`hold.kept` `true`), so that a person looks first whether that emulator is the one meant:
+    `note` says so, `next` names the `release-hold` that ends the pause, and `change_back` is the `config
+    restore` of the file before. An `op resume` that finds no Runtime running leaves the pause too:
+    nobody said which emulator it is, the next start takes the file, and while none runs the command ends
+    `runtime_not_running`, as the release of any hold does then, its `device` (`same_name` `null`) saying
+    to look first all the same. Another party's pause stays as ever and is not the command's to keep. A
+    number the vendor's tool does not report, or another entry has, is refused at the apply, the file put
+    back and the pause handed back. **A fence** other backends do not remedy refuses the change
     (`instance_not_quiet` caused by `instance_resources_fenced`), the way back of a `config restore`
-    too; when the backends in use cannot pass a self-check, only a restart ends it, and the answer's
+    too; when the backends in use cannot pass a self-check, or the emulator in use is gone, only a restart
+    ends it, and the answer's
     `way_out` names it: `steps`, in order `down`, `config replace` of the file, which with no Runtime
     running only swaps it, and `up`, and a `note`. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that

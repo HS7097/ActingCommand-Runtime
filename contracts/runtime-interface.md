@@ -1102,9 +1102,10 @@ pages under one identity may show the holdings of two evaluations. A moved decla
 ### Changing one instance while the Runtime runs
 
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
-`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?}`, a general instruction not
-on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind,
-instance_alias?, instance_id?, changed_members?, paused_tasks?}`, `kind` one of `unchanged`, `add`,
+`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?}`, a general
+instruction not on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
+kind, instance_alias?, instance_id?, changed_members?, paused_tasks?, device?}` (`with_device` and
+`device`: "A change of an entry", "The emulator"), `kind` one of `unchanged`, `add`,
 `remove`, `change` and (Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one
 change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too). The
 Runtime
@@ -1378,14 +1379,16 @@ groups:
   realtime at the very moment of such a change may load the settings of before too). Once it is
   normal, handed back or past its deadline they are taken as ever;
 - taken only while the instance is quiet: `application_id`, `recognition_package`,
-  `startup_package` and, since 0.12.197, `touch_backend` and `capture_backend`. Quiet is a removal's
+  `startup_package`, since 0.12.197 `touch_backend` and `capture_backend` and, since 0.12.200,
+  `instance_index`, `instance_name` and `nemu_app_index` ("The emulator" below). Quiet is a removal's
   quiet: paused at `released`, no client's reset owed, no
   contained run, no policy run registered, no lease of it and nothing of it waiting in its device's
   queue but the Runtime's own routine entries its pause holds back (a ladder, a startup package).
   A waiting startup package keeps its place and, once the pause ends, is the one the entry names then;
   it is cancelled when the change leaves it none. A waiting ladder keeps its place unless
-  `application_id` changes: its return-home rung was bound to a package of the failed run's
-  application when it was admitted, so a changed application cancels every recovery of the instance
+  `application_id` or (since 0.12.200) the emulator changes: its return-home rung was bound to a package
+  of the failed run's application when it was admitted, and the failure that raised it was the emulator's
+  of before, so either change cancels every recovery of the instance
   still to come, as a restart keeps none: a queued ladder (`recovery_ladder_suppressed`
   `admission_denied`), one held for a cool-down's end, an unavailable instance's probe or an entry
   block, which ends (each `cooldown` once more), and a resource fence left without its ladder waits for
@@ -1396,7 +1399,7 @@ groups:
   changed. A dry run never judges quiet, nor whether a takeover is realtime;
 - taken by a restart alone, `unsupported_change` naming the instance and each such member by path
   (`keys`), in a dry run and an apply alike, whatever else the file changes with it: every other member
-  (`instance_index`, `device`, `device_group`, `nemu_app_index`, the adb and tool members), the
+  (`instance_id`, `device`, `device_group`, the adb and tool members), the
   instance's `policy.facts.instances` row, `application_id` of a handset or of a
   member of a device group, any member of a handset the private binding file binds no device to, and `start_paused` named `true` while the first-start rule was never
   applied to the instance (a start of the file would pause it). A file that leaves its two backends as
@@ -1464,6 +1467,39 @@ another member that holds the device or waits for it first refuses the change `i
 does a device step of another member that goes on past those 2 s. The last question before anything is
 recorded is whether a session of the instance is still open, which the registration would be changed
 under: `instance_not_quiet` caused by `execution_endpoint_rebind_session_open`.
+
+**The emulator** (Workflow #513, since 0.12.200; `runtime-client` revision 46; no record kind and no
+code is new). A changed `instance_index`, `instance_name` or `nemu_app_index` puts the instance on the
+emulator the file names, for one renumbered in the vendor's tool; the emulator may be stopped. The Runtime
+follows the file alone: an emulator that got another number with the file unchanged, one an entry names by
+its name too, is met at the next start only, and two emulators that exchanged their numbers are two
+entries changed (`not_single_instance`). An apply completes an entry bound by discovery as a start does,
+from one discovery of the Runtime's own (a dry run looks for nothing): a number or a name it does not
+find, a name several emulators have and a tool that does not answer are `discovery_failed`
+(`instance_discovery_no_match`, `instance_discovery_ambiguous`, `instance_discovery_unavailable` the
+cause), the emulator of another entry `candidate_invalid` (`device_group_config_invalid`). Beside the
+quiet, a realtime takeover of the instance, or a battle that runs out after one, refuses it
+`instance_not_quiet` with `hold_reason` and that hold's `due_at_unix_ms`. Then it goes a changed backend's
+way: the stream the Runtime keeps of the emulator before for the live views is taken down, the session
+closed, `runtime.instance_bound` recorded with the configuration facts, and the whole registration replaced,
+the backends in effect over it, an instruction's too. A refusal that comes after that stream was taken down
+(the close's own) changes nothing else; the stream opens again. Nothing read of the emulator before is
+kept: its self-check, connection, foreground and task facts, its counts and measurements, and every
+recovery its failures raised that is still to come, which would restart the new emulator for the one
+before; the pause, a waiting startup package, the tasks' failures and every reading of the account are the
+instance's and stay. Whether the new
+one opens is known at the next preparation, no failure starting a ladder before. **A fence** refuses it as
+it refuses a changed backend: one left by a close that was not confirmed on the emulator before ends only
+by a self-check that passes there or with the process, so once that emulator is gone the way out is a
+restart: stop the Runtime, put the file in place, start it. An apply sent with `with_device` `true`
+(`runtime-client` 46; `false`, its default, is not written) answers `device`: `{from, to, same_name}`,
+each side `{kind, system?, instance_index?, instance_name?, running?}`: `kind` `emulator` or `handset`
+(a handset's `system` `android` or `ios`; no change of this section answers one yet), the number and name
+the discovery gave (absent for an entry that gives its address), and whether it ran when last read
+(absent when nothing read it). `same_name` is whether the two names are one (two devices without a name
+are alike): another name is taken all the same and `false` is a reason to look, since two emulators may
+have one name and a person may rename one. The member goes to the client that asks alone: a request without
+it is answered byte for byte as under revision 45.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

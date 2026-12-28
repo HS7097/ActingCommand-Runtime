@@ -1302,6 +1302,17 @@ tests = [
 ]
 incident = ["client reads 45"]
 
+# Workflow #513, an emulator renumbered, the contract's half (since 0.12.200; runtime-client 46; contracts/component-interfaces.md, the row of revision 46), no Runtime and no clock: an ApplyInstanceChange without with_device is the text of revision 45, one that spells it false reads back as one without it, and asked it carries true (k1); a reader of 45, which refuses unknown members, reads the answer to a request that did not ask and not the one with device, whose two sides are written with an emulator's index, name and running or a handset's system (k2); only an apply of a change names a device, each side with the members of its kind, same_name what the two names say, two without a name being alike (k3); instance_index, instance_name and nemu_app_index need the instance quiet and are no handset's (k4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_instance_device_46::instance_device_k1_a_request_that_does_not_ask_is_revision_45s_and_one_that_does_reads_back",
+    "actingcommand-contract::lib::runtime::gate_instance_device_46::instance_device_k2_a_reader_of_45_takes_the_answer_it_did_not_ask_more_of",
+    "actingcommand-contract::lib::runtime::gate_instance_device_46::instance_device_k3_only_an_apply_of_a_change_names_a_device_whose_sides_hold_together",
+    "actingcommand-contract::lib::runtime::gate_instance_device_46::instance_device_k4_the_members_that_say_which_emulator_it_is_need_the_instance_quiet",
+]
+incident = ["#513 emulator renumbered"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"

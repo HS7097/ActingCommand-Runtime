@@ -44,8 +44,9 @@
 //! - **What is not made** (`unsupported_change`): a changed `instance_id`, and a private binding row
 //!   that differs. Workflow #513 B1-4: of a changed
 //!   instance, any member a running Runtime does not take
-//!   (`actingcommand_contract::instance_member_change`: its id, its device and its emulator, its
-//!   device group, its adb and tool settings, its policy row; until 0.12.197 its two backends), all of
+//!   (`actingcommand_contract::instance_member_change`: its id, its device, its
+//!   device group, its adb and tool settings, its policy row; until 0.12.197 its two backends, until
+//!   0.12.200 which emulator it is), all of
 //!   them named by path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's
 //!   ruling of
 //!   12-27, in place of his ruling 40 of 12-05 for a handset's change): of a handset's entry the same
@@ -104,7 +105,9 @@
 //!   outside one device group, is the start's refusal: `candidate_invalid`), or an entry bound by
 //!   discovery to complete from the host's discovery by the start's own resolution. Workflow #513
 //!   B1-4: for an instance changed, what a start of the file hands it and, when the entry's
-//!   `application_id` differs, the one the file names.
+//!   `application_id` differs, the one the file names. Since 0.12.200, when a member that says which
+//!   emulator the entry is differs (`actingcommand_contract::EMULATOR_MEMBERS`), its registration too,
+//!   as an added one's; the place the Runtime holds it at itself is no other entry's.
 //! - **The external runners** (Workflow #501 E1; `contracts/runtime-config.md`, "External
 //!   runners"). When no instance's part differs and the two canonical forms are equal without their
 //!   section `external_runners`, the change is that section's (`InstanceChangeKind::ExternalRunners`),
@@ -120,8 +123,9 @@
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose,
-    InstanceChangeKind, InstanceId, handset_member_change, instance_member_change,
+    APPLICATION_ID_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem, EMULATOR_MEMBERS,
+    InstallConfigPurpose, InstanceChangeKind, InstanceId, handset_member_change,
+    instance_member_change,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -726,18 +730,25 @@ impl InstanceReassembler for ConfigReassembler {
         };
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
         let added_binding = added_binding(&change.kind, change.alias.as_deref(), &finished.host);
-        let added = match (&change.kind, &change.alias) {
-            (InstanceChangeKind::Add, Some(alias)) => {
-                match finished.provider.into_added(alias, discovered) {
-                    Some(Ok(added)) => Some(added),
-                    Some(Err(cause)) => {
-                        return Err(refusal(InstanceChangeProblem::CandidateInvalid)
-                            .with_alias(alias)
-                            .caused_by(cause));
-                    }
-                    None => None,
+        // Since 0.12.200 (module documentation) the entry of a changed emulator is registered anew.
+        let registers = match change.kind {
+            InstanceChangeKind::Add => true,
+            InstanceChangeKind::Change => change
+                .changed_members
+                .iter()
+                .any(|member| EMULATOR_MEMBERS.contains(&member.as_str())),
+            _ => false,
+        };
+        let added = match &change.alias {
+            Some(alias) if registers => match finished.provider.into_added(alias, discovered) {
+                Some(Ok(added)) => Some(added),
+                Some(Err(cause)) => {
+                    return Err(refusal(InstanceChangeProblem::CandidateInvalid)
+                        .with_alias(alias)
+                        .caused_by(cause));
                 }
-            }
+                None => None,
+            },
             _ => None,
         };
         *held(&self.pending) = Some((config_sha256.to_owned(), next));

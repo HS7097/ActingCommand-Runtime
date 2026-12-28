@@ -90,7 +90,8 @@ impl ConfiguredProvider {
 }
 
 /// Workflow #513 B1-1b (`instance_change.rs`): an entry bound by discovery that a change applied
-/// while the Runtime runs adds, with the configuration's device groups and the instances the
+/// while the Runtime runs adds, or (since 0.12.200) binds to another emulator, with the
+/// configuration's device groups and the instances the
 /// Runtime holds bound by discovery (alias, index, endpoint). It is completed from one discovery
 /// report by the start's own steps for a deferred entry: the capability profile's admission and
 /// the entry's resolution (no match, several, a declared value the discovery contradicts:
@@ -264,14 +265,15 @@ fn sharing_refused(aliases: [&String; 2], key: &'static str) -> DeferredRefusal 
 /// Workflow #513 B1-1b: [`undeclared_sharing_after_discovery`] of an entry bound by discovery
 /// added while the Runtime runs (`added`, the last of the configuration), against the instances
 /// the Runtime holds bound by discovery (`others`) and the explicit entries: the pairs the added
-/// entry is in, each as the start names it.
+/// entry is in, each as the start names it. Since 0.12.200 of a changed entry too, which the Runtime
+/// holds itself: its own place before the change is no other entry's.
 pub(super) fn undeclared_sharing_of_added(
     added: &DiscoveredEntry,
     others: &[DiscoveredEntry],
     groups: &DeviceGroups,
 ) -> Option<DeferredRefusal> {
     let (alias, index, _) = added;
-    for (other, other_index, _) in others {
+    for (other, other_index, _) in others.iter().filter(|(other, _, _)| other != alias) {
         if index == other_index && apart(groups, other, alias) {
             return Some(sharing_refused(
                 [other, alias],
@@ -284,7 +286,8 @@ pub(super) fn undeclared_sharing_of_added(
 
 /// Workflow #513 B1-1b: the start's check of an explicit entry `alias` added while the Runtime
 /// runs whose `host` and `port` an instance the Runtime holds bound by discovery (`others`) is
-/// bound to, outside one device group.
+/// bound to, outside one device group. Since 0.12.200 of a changed entry too, its own place before the
+/// change left out.
 pub(crate) fn undeclared_sharing_of_explicit(
     alias: &str,
     others: &[DiscoveredEntry],
@@ -294,14 +297,17 @@ pub(crate) fn undeclared_sharing_of_explicit(
         .explicit_endpoints()
         .into_iter()
         .find(|(explicit, _, _)| explicit == alias)?;
-    others.iter().find_map(|(other, _, endpoint)| {
-        endpoint
-            .as_ref()
-            .is_some_and(|(other_host, other_port)| {
-                *other_host == host && *other_port == port && apart(groups, &alias, other)
-            })
-            .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
-    })
+    others
+        .iter()
+        .filter(|(other, _, _)| *other != alias)
+        .find_map(|(other, _, endpoint)| {
+            endpoint
+                .as_ref()
+                .is_some_and(|(other_host, other_port)| {
+                    *other_host == host && *other_port == port && apart(groups, &alias, other)
+                })
+                .then(|| sharing_refused([&alias, other], device_group::PORT_KEY))
+        })
 }
 
 /// The ADB endpoint (`host`, `port`) discovery reported for the instance of `instance_index`;
@@ -1370,6 +1376,67 @@ mod tests {
             ["neutral.held", "neutral.added"],
             "instance_index",
         );
+    }
+
+    // Since 0.12.200 (Workflow #513, an emulator renumbered): an entry the Runtime holds itself, changed
+    // from the number of its emulator to its name, resolves to the emulator it is on already: the place
+    // it is held at is no other entry's. Under the number of another entry's emulator it is refused
+    // `candidate_invalid`, that one's `undeclared_shared_device` its cause, and by a name two emulators
+    // have `discovery_failed`, the start's `instance_discovery_ambiguous` its cause; on an emulator
+    // that is stopped it resolves. An explicit entry is alike no sharer of its own endpoint. Goes red
+    // when an entry stands in its own way, or another's place is passed over with it.
+    #[test]
+    fn renumber_unit_an_entrys_own_place_is_no_other_entrys() {
+        let at = |port: u16| Some(("127.0.0.1".to_owned(), port));
+        let held = vec![
+            ("neutral.changed".to_owned(), 0, at(16384)),
+            ("neutral.held".to_owned(), 2, at(16448)),
+        ];
+        let resolved = |binding: Value| {
+            let mut provider = provider_of(vec![entry_of("neutral.changed", binding)]);
+            let entry = provider.deferred.remove(0);
+            let changed = Box::new(AddedDeferred::new(
+                entry,
+                provider.device_groups,
+                held.clone(),
+            ));
+            changed.resolve(&discovery_report()).map(|spec| {
+                assert_eq!(spec.alias(), "neutral.changed");
+            })
+        };
+        for binding in [
+            json!({"instance_name": "neutral-a"}),
+            json!({"instance_index": 1}),
+        ] {
+            if let Err(refused) = resolved(binding.clone()) {
+                panic!("{binding}: {}", refused.problem().as_str());
+            }
+        }
+        let refused =
+            resolved(json!({"instance_index": 2})).expect_err("the held entry's emulator");
+        assert_eq!(refused.problem(), InstanceChangeProblem::CandidateInvalid);
+        assert_undeclared_sharing(
+            refused.cause().expect("the start's refusal"),
+            ["neutral.held", "neutral.changed"],
+            "instance_index",
+        );
+        let refused =
+            resolved(json!({"instance_name": "neutral-dup"})).expect_err("two of one name");
+        assert_eq!(refused.problem(), InstanceChangeProblem::DiscoveryFailed);
+        let cause = refused.cause().expect("the start's refusal");
+        assert!(cause.is(ActingdCode::InstanceDiscoveryAmbiguous), "{cause}");
+
+        let root = tempfile::TempDir::new().expect("tempdir");
+        let groups = provider_of(vec![entry_of(
+            "neutral.changed",
+            json!({
+                "adb_path": root.path().join("missing-adb.exe"),
+                "host": "127.0.0.1",
+                "port": 16384
+            }),
+        )])
+        .device_groups;
+        assert!(undeclared_sharing_of_explicit("neutral.changed", &held, &groups).is_none());
     }
 
     // Workflow #513 B1-1b (`undeclared_sharing_of_explicit`): an added explicit entry bound to the

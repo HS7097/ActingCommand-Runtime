@@ -1423,7 +1423,8 @@ impl HostShared {
 
     /// Ends the entry block of `instance_id`, if it has one, and drops its held recovery with
     /// its record: a resume lifted a pause of it, or a blackout covers it or a fence took it, or
-    /// (Workflow #513 B1-4 fix round 2) a change of its entry replaced its application.
+    /// (Workflow #513 B1-4 fix round 2) a change of its entry replaced its application, or since
+    /// 0.12.200 its emulator.
     /// Counted for a settlement still to come. #503 LADDER-HOLD: the recovery the cool-down
     /// suppressed that the instance keeps is dropped with its record too.
     pub(super) fn end_entry_block(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {

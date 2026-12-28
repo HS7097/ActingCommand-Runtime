@@ -257,6 +257,10 @@ pub use task_pause_lift::*;
 // for byte that of 44, its answer too); the member `until_unix_ms` of a live view's status, there since
 // 34, has a value under `following_work` too; and a live view's slot names its run and its frame in
 // bytes that were zero (`contracts/live-view-surface.md`); `min` stays 18, declared [18, 45].
+// Revision 46 (Workflow #513, an emulator renumbered, since 0.12.200): the request member
+// `ApplyInstanceChange.with_device` and the answer member `InstanceChange.device`
+// (`instance_change.rs`), which only an apply that asks for the device sends and gets (a request without
+// it is byte for byte that of 45, its answer too); `min` stays 18, declared [18, 46].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4933,6 +4937,12 @@ pub enum RuntimeOperation {
     /// ([`RunnerPausedTask`]); of a dry run and of any other change it asks nothing. Absent (false),
     /// the request serializes, and the change answers, byte for byte as under revision 39. A client
     /// sends it only to a Runtime whose manifest declares `runtime-client` 40 or later.
+    ///
+    /// Since 0.12.200 (`runtime-client` 46): `with_device` also asks an apply that registers the
+    /// instance anew on its device for the one it had and the one it has now
+    /// ([`InstanceDeviceChange`]); of a dry run and of any other change it asks nothing. Absent
+    /// (false), the request serializes, and the change answers, byte for byte as under revision 45. A
+    /// client sends it only to a Runtime whose manifest declares `runtime-client` 46 or later.
     ApplyInstanceChange {
         config_sha256: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4940,6 +4950,8 @@ pub enum RuntimeOperation {
         dry_run: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_paused_tasks: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_device: bool,
     },
     // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
     // size is judged under on an instance, a read no client of revision 21 sends.
@@ -8123,6 +8135,11 @@ mod gate_ledger_check;
 // `ScheduleExplanation.with_paused_tasks` and their answers' members (`runtime-client` 45).
 #[cfg(test)]
 mod gate_client_reads_45;
+
+// Since 0.12.200: the request member `ApplyInstanceChange.with_device` and the answer member
+// `InstanceChange.device` (`runtime-client` 46).
+#[cfg(test)]
+mod gate_instance_device_46;
 
 // PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).

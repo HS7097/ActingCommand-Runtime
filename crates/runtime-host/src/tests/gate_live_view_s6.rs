@@ -56,6 +56,9 @@
 // - s6_h24: what a close left is not said again while the next opens fail for it alone.
 // - s6_h25: a list entry no application has, and one on a handset: one warning each, at the start and
 //   when an instruction sets the list, not for another key; the other entries work.
+// Since 0.12.200 (Workflow #513, an emulator renumbered):
+// - s6_h26: a changed file gives the application another emulator: the stream of the one before is
+//   closed before its registration is replaced, and one of the new one opens after the change.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -63,6 +66,7 @@
 // (`Managed::served`) before it checks what the view shows.
 
 use super::gate_369_s6c::{instance_scope, pause};
+use super::gate_513_b1_1b::spec_of;
 use super::gate_live_view_s2::{
     ALIAS, FRAME, assert_same_run, configured_state, connection, header_of, latest_frame,
     longest_lease, manual_clock, observe, open_of, reader_of, recovery_off, run_task, send,
@@ -128,6 +132,8 @@ enum Step {
     Closed,
     /// An owner's close that waited for others in vain ([`Script::together`]).
     ClosedAlone,
+    /// The backend table took a new registration of `ALIAS` ([`ChangedAlias`]).
+    Replaced,
 }
 
 #[derive(Default)]
@@ -438,15 +444,24 @@ fn both_named() -> Value {
 const WITHOUT_ALIAS: &str =
     "sha256:5555555555555555555555555555555555555555555555555555555555555555";
 
-/// What the removal of `ALIAS` (`removed`) while the host of [`host_of_two`] runs needs of the
-/// daemon: a reader of its configuration that answers an apply with the file without that
-/// application, and the backend table that takes it out.
-struct WithoutAlias {
+/// The hash of the file that has `ALIAS` on another emulator.
+const RENUMBERED_ALIAS: &str =
+    "sha256:7777777777777777777777777777777777777777777777777777777777777777";
+
+/// What the removal of `ALIAS` (`id`), and its other emulator, while the host of [`host_of_two`] runs
+/// need of the daemon: a reader of its configuration that answers an apply with the file of its hash,
+/// without that application ([`WITHOUT_ALIAS`]) or with it on another emulator
+/// ([`RENUMBERED_ALIAS`]), and the backend table that takes it out, or gives the fake provider its new
+/// registration and notes that among the steps of `displays`.
+struct ChangedAlias {
     state_root: PathBuf,
-    removed: InstanceId,
+    id: InstanceId,
+    displays: FakeDisplays,
+    /// How the fake provider resolves `ALIAS`, as its registration in use says.
+    resolved: Arc<Mutex<ResolvedExecutionInstance>>,
 }
 
-impl InstanceReassembler for WithoutAlias {
+impl InstanceReassembler for ChangedAlias {
     fn reassemble_candidate(
         &self,
         _part: &str,
@@ -462,21 +477,35 @@ impl InstanceReassembler for WithoutAlias {
         config_sha256: &str,
         _discovered: &[DiscoveredPlace],
     ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        let renumbered = config_sha256 == RENUMBERED_ALIAS;
+        let (kind, changed_members, order) = if renumbered {
+            (
+                InstanceChangeKind::Change,
+                vec!["instance_index".to_owned()],
+                vec![ALIAS.to_owned(), OTHER.to_owned()],
+            )
+        } else {
+            (
+                InstanceChangeKind::Remove,
+                Vec::new(),
+                vec![OTHER.to_owned()],
+            )
+        };
         Ok(AppliedConfiguration {
             candidate: ReassembledCandidate {
                 config_sha256: config_sha256.to_owned(),
-                kind: InstanceChangeKind::Remove,
-                instance: Some((ALIAS.to_owned(), self.removed)),
-                changed_members: Vec::new(),
+                kind,
+                instance: Some((ALIAS.to_owned(), self.id)),
+                changed_members,
                 manifest: manifest(both_named()),
                 discovery_bound: BTreeSet::new(),
                 added_binding: None,
             },
             host: RuntimeHostConfig::new(self.state_root.as_path(), b"runtime-host-test-salt")
-                .with_instance_order(vec![OTHER.to_owned()])
+                .with_instance_order(order)
                 .with_policy_inputs(PolicyInputSnapshot::new(policy_facts(), policy_resources()))
                 .with_config_manifest(manifest(both_named())),
-            added: None,
+            added: renumbered.then(|| AddedInstance::Registered(spec_of(ALIAS, self.id))),
             application_id: None,
         })
     }
@@ -486,7 +515,7 @@ impl InstanceReassembler for WithoutAlias {
     }
 }
 
-impl InstanceRegistry for WithoutAlias {
+impl InstanceRegistry for ChangedAlias {
     fn stage_instance(&self, _spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
         unreachable!("this file adds nothing")
     }
@@ -502,10 +531,29 @@ impl InstanceRegistry for WithoutAlias {
     fn retire_registered(&self, _alias: &str, _instance_id: InstanceId) -> RuntimeHostResult<()> {
         Ok(())
     }
+
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        let port = FAKE_EMULATOR_ADB_PORT + 32;
+        Ok(StagedInstance::for_test(
+            spec.alias(),
+            spec.instance_id(),
+            ResolvedExecutionInstance::new(spec.instance_id(), format!("127.0.0.1:{port}"))
+                .with_adb_endpoint(ResolvedAdbEndpoint::new("127.0.0.1", port, false)),
+        ))
+    }
+
+    // The provider answers for the new registration from here on, as the daemon's one table does for the
+    // host and the kernel alike: the host compares the two at every use of the application.
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        *self.resolved.lock().expect("the fake's resolution") = staged.resolved().clone();
+        self.displays.step(Step::Replaced);
+        Ok(())
+    }
 }
 
 /// A host of `ALIAS` and `OTHER`, both named, on one device's running emulator (`one_device`) or
-/// each on its own, whose streams for the views are `displays`; it can remove `ALIAS`.
+/// each on its own, whose streams for the views are `displays`; it can remove `ALIAS`, and give it
+/// another emulator.
 fn host_of_two(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
@@ -520,9 +568,14 @@ fn host_of_two(
         (alias.to_owned(), instance_id(), state)
     });
     let (a, b) = (entries[0].1, entries[1].1);
-    let daemon = Arc::new(WithoutAlias {
+    // As the fake resolves an instance no test says more of: `ALIAS`'s changes with its registration.
+    let plain = |id: InstanceId| ResolvedExecutionInstance::new(id, "127.0.0.1:16384");
+    let resolved = Arc::new(Mutex::new(plain(a)));
+    let daemon = Arc::new(ChangedAlias {
         state_root: root.path().to_path_buf(),
-        removed: a,
+        id: a,
+        displays: displays.clone(),
+        resolved: Arc::clone(&resolved),
     });
     let reporter: Arc<dyn RuntimeDaemonReporter> = Arc::clone(log) as _;
     let settings = config(root)
@@ -545,7 +598,11 @@ fn host_of_two(
         settings
     };
     let table: Arc<dyn InstanceRegistry> = daemon;
-    let provider: Arc<dyn ExecutionBackendProvider> = Arc::new(FakeProvider::from_entries(entries));
+    let provider: Arc<dyn ExecutionBackendProvider> = Arc::new(
+        FakeProvider::from_entries(entries)
+            .with_resolved_override(resolved)
+            .with_resolved_for(OTHER, plain(b)),
+    );
     let host = RuntimeHost::start_with_provider(settings, move |startup| {
         startup.offer_instance_registry(table);
         Ok(provider)
@@ -620,25 +677,31 @@ impl Managed {
         open_of(&self.host, &self.ids, self.console, alias, longest_lease())
     }
 
-    /// `ALIAS` paused by a person and taken out of the running host ([`WithoutAlias`]).
+    /// `ALIAS` paused by a person and taken out of the running host ([`ChangedAlias`]).
     fn remove_alias(&self, connection: u64) {
+        self.change_alias(connection, WITHOUT_ALIAS);
+    }
+
+    /// `ALIAS` paused by a person, then the file `config_sha256` applied ([`ChangedAlias`]).
+    fn change_alias(&self, connection: u64, config_sha256: &str) {
         let paused = pause(&self.host, instance_scope(ALIAS), connection);
         assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
-        let removed = send(
+        let changed = send(
             &self.host,
             &self.ids,
             self.console,
             RuntimeOperation::ApplyInstanceChange {
-                config_sha256: WITHOUT_ALIAS.to_owned(),
+                config_sha256: config_sha256.to_owned(),
                 part: None,
                 dry_run: false,
                 with_paused_tasks: false,
+                with_device: false,
             },
         );
         assert_eq!(
-            removed.state(),
+            changed.state(),
             RuntimeReceiptState::Completed,
-            "{removed:?}"
+            "{changed:?}"
         );
     }
 
@@ -2027,5 +2090,30 @@ fn s6_h25_a_list_entry_that_does_nothing_is_a_warning_at_the_start_and_when_the_
     assert_eq!(told(), expected);
     let view = managed.open();
     managed.live(&view);
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_first() {
+    let managed = Managed::start_two(4_643, false);
+    let view = managed.open();
+    managed.live(&view);
+    managed.change_alias(4_644, RENUMBERED_ALIAS);
+    managed.status(&view);
+    managed.live(&view);
+    assert!(
+        matches!(
+            managed.displays.steps().as_slice(),
+            [
+                Step::Opened(_),
+                Step::Closed,
+                Step::Replaced,
+                Step::Opened(_)
+            ]
+        ),
+        "{:?}",
+        managed.displays.steps()
+    );
+    assert!(managed.host.fatal_error().expect("health").is_none());
     managed.host.close().expect("close host");
 }

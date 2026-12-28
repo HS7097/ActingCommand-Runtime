@@ -22,7 +22,8 @@
 //!   pause it. And, once the instruction values are restored over the file ([`moved_backends`]), a
 //!   file that leaves the instance's two backends as they are but over which one in effect is another.
 //! - **Quiet** (`HostShared::instance_quiet`). A change of `application_id`, `recognition_package`,
-//!   `startup_package` or, since hot slice 4, a backend is applied only on a quiet instance: paused at
+//!   `startup_package`, since hot slice 4 a backend or, since 0.12.200, which emulator the instance is
+//!   ("The emulator" below) is applied only on a quiet instance: paused at
 //!   `released`, no client's reset owed, no contained run, no policy run registered, and nothing of it
 //!   holding its device or
 //!   waiting for it but the Runtime's own routine entries its pause holds back (a ladder, a startup
@@ -34,8 +35,9 @@
 //!   cancelled). A waiting ladder keeps its place only while the application stays (fix round 2):
 //!   its return-home rung is bound when it is admitted, to the failed run's own recovery package or
 //!   to the one of that run's game, so a changed application cancels every ladder of the instance
-//!   still to come, queued or held for later (`HostShared::drop_ladders_of_replaced_application`).
-//!   With the application as it was, that package is still the application's, a ladder with no
+//!   still to come, queued or held for later (`HostShared::drop_ladders_of_changed_entry`); so does,
+//!   since 0.12.200, another emulator ("The emulator" below).
+//!   With both as they were, that package is still the application's, a ladder with no
 //!   failed run takes its own from the startup package named when it climbs, the rungs that restart
 //!   the application or the emulator read the startup package named then, and no rung reads the
 //!   recognition package. Otherwise `instance_not_quiet`, nothing waited for and nothing changed. A
@@ -93,20 +95,46 @@
 //!   when such a close was refused; another member that holds the device, or waits for it first, then
 //!   refuses the close lease too, and with it the change. Without one the change is taken while another
 //!   member runs, between two of its device steps (the guard is the device's).
-//! - **The records**, those a start of the file writes: for a changed application the instance's
-//!   `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
+//! - **The emulator** (since 0.12.200; the coordinator's rulings of 12-28 on an emulator renumbered;
+//!   [`actingcommand_contract::EMULATOR_MEMBERS`]). A person gave an emulator another number in the
+//!   vendor's tool and the file says so: the Runtime follows the file alone, never the emulator. The
+//!   daemon's reader hands the entry's registration over ([`AppliedConfiguration`]'s `added`), which is
+//!   completed, for an entry bound by discovery, from one discovery as a start completes it: an emulator
+//!   that is stopped is taken, bound pending, as a start takes it; a number the discovery does not find, a
+//!   name it finds twice and a tool that does not answer are `discovery_failed`, the emulator of another
+//!   entry `candidate_invalid`. Nobody may have the instance in hand (`HostShared::device_in_use`): a
+//!   realtime takeover, or a battle that runs out after one, is `instance_not_quiet` with its hold and its
+//!   deadline. A fence other backends do not remedy refuses it as it refuses a changed backend: a close
+//!   not confirmed on the emulator before ends only by a self-check there that passes, or with the
+//!   process, so when that emulator is gone a restart is the way out. Then, in this order: the stream kept
+//!   of the emulator before for the live views is taken down and none is opened until the change is over,
+//!   the session is closed as a changed backend's is, the records are written, and in memory the whole
+//!   registration is replaced (`HostShared::replace_instance_registration_live`), over which the backends
+//!   in effect are taken again, since the registration is built of the file's; what an instruction set
+//!   would be lost otherwise. Of the emulator before nothing is kept: the self-check, the connection, the
+//!   foreground and the task facts are dropped, the emulator watch's counts, the observe marks, the touch
+//!   history and the performance measurement forgotten, the process images handed over again. No
+//!   ladder starts before the new one opened once, and every ladder still to come, which a failure on the
+//!   emulator before raised, is dropped as a changed application's is: a restart keeps none, and it would
+//!   restart the new emulator for the one before. What is of the instance and not of its device stays: its
+//!   pause, the idle planner and its task failures, which a restart keeps too, and a startup package its
+//!   pause holds back in the queue. The answer names both emulators when it is asked to
+//!   (`with_device`, `runtime-client` 46).
+//! - **The records**, those a start of the file writes: for a changed application or emulator the
+//!   instance's `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
 //!   `config.selection`, the notes of its restored instruction values, `host.config_overrides` when
 //!   its rows changed, each `config.parameters.<fact section>` that changed). No record kind is new.
-//!   Then memory, each by its own lock: the configuration over the file in effect, the instance
-//!   table's record, the startup claims still queued cancelled when the entry names no startup
+//!   Then memory, each by its own lock: the configuration over the file in effect, for a changed emulator
+//!   the registration, the instance table's record, the startup claims still queued cancelled when the entry names no startup
 //!   package any more (what `host.idle_state` keeps of them with them, as a start keeps none), the
 //!   first-start rule's wait for it when the entry no longer declares `start_paused`, its
-//!   recognition binding, for a changed application the instance's ladders cancelled and then the
-//!   application itself; then the daemon's reader takes the file as the
+//!   recognition binding, for a changed application or emulator the instance's ladders cancelled and
+//!   then the application itself; then the daemon's reader takes the file as the
 //!   configuration in use. From the first record on a failure is the Runtime's own
 //!   (fatal): it stops, and its next start reads the same file, which was in place before the apply
 //!   was asked, and reaches the state the apply would have left.
-//! - **Lock order**: `instance_change_gate` -> (for an application or a backend, the admission guard)
+//! - **Lock order**: `instance_change_gate` -> (for an application, a backend or an emulator, the
+//!   admission guard)
 //!   -> the configuration's gate -> the device's queue-order lock (the quiet, let go before anything
 //!   else) -> the close's own locks -> each lock of the records and of memory, one after the other.
 //!   Never the policy's lock: no evaluation reads its inputs from what changes here in one piece.
@@ -117,7 +145,9 @@
 //!   too: another member's lease, run or waiting claim does not count, and nothing here reaches another
 //!   member.
 
+use super::display_stream::DisplayHold;
 use super::failure_scope::Contained;
+use super::instance_add::resolved_registration;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_remove::not_quiet;
 use super::resource_close::RetainedClose;
@@ -125,8 +155,10 @@ use super::runtime_config::{AppliedConfigFacts, backends_named};
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, BACKEND_MEMBERS, InstanceChangeKind, InstanceMemberChange,
-    handset_member_change, instance_member_change,
+    APPLICATION_ID_MEMBER, BACKEND_MEMBERS, EMULATOR_MEMBERS, EmulatorInstanceAction,
+    EmulatorRunningState, InstanceChange, InstanceChangeKind, InstanceDeviceChange,
+    InstanceDeviceKind, InstanceDeviceView, InstanceMemberChange, handset_member_change,
+    instance_member_change,
 };
 use actingcommand_execution_kernel::ExecutionKernelCode;
 use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_PAUSED, instance_key};
@@ -155,6 +187,13 @@ enum RecognitionEdit {
     Unbound,
 }
 
+/// Module documentation ("The emulator"): the instance's registration as a start of the file gives it:
+/// the backend table's entry, not in use yet, and the host's copy of it.
+struct NewRegistration {
+    staged: crate::StagedInstance,
+    registered: RegisteredInstance,
+}
+
 /// What an apply took before it closed or recorded anything (module documentation).
 struct EditPlan {
     candidate: ReassembledCandidate,
@@ -166,25 +205,40 @@ struct EditPlan {
     recognition: RecognitionEdit,
     /// The new application, when it changes.
     application_id: Option<String>,
+    /// The new registration, when a changed member says which emulator the instance is.
+    registration: Option<NewRegistration>,
     /// Whether a changed member is taken only while the instance is quiet.
     quiet: bool,
 }
 
 impl EditPlan {
-    /// Whether the change may close the instance's session (module documentation, "The application" and
-    /// "The two backends"), so that its admission guard is held to the end.
+    /// Whether the change may close the instance's session (module documentation, "The application",
+    /// "The two backends" and "The emulator"), so that its admission guard is held to the end.
     fn reaches_session(&self) -> bool {
-        self.application_id.is_some() || changes_a_backend(&self.candidate)
+        self.application_id.is_some()
+            || self.registration.is_some()
+            || changes_a_backend(&self.candidate)
     }
 }
 
 /// The refusal or the plan of a change; the outer error is the Runtime's own failure.
 type EditPlanned = Result<Result<EditPlan, InstanceChangeRefusal>, RequestFailure>;
 
+/// The refusal or the new registration of a changed emulator; the outer error is the Runtime's own
+/// failure.
+type RegistrationPlanned = Result<Result<NewRegistration, InstanceChangeRefusal>, RequestFailure>;
+
+/// A change that passed every check, its session closed.
+struct PassedEdit {
+    checked: CheckedCandidate,
+    facts: AppliedConfigFacts,
+    /// Of a changed emulator: while it is held, no stream of the device is opened for the live views.
+    withheld: Option<DisplayHold>,
+}
+
 /// What the checks under the configuration's gate found, or the refusal; the outer error is the
 /// Runtime's own failure.
-type EditChecked =
-    Result<Result<(CheckedCandidate, AppliedConfigFacts), InstanceChangeRefusal>, RequestFailure>;
+type EditChecked = Result<Result<PassedEdit, InstanceChangeRefusal>, RequestFailure>;
 
 /// The path of `member`, a changed member of `alias`'s part of the file, as a refusal names it.
 fn member_path(alias: &str, member: &str) -> String {
@@ -208,6 +262,37 @@ fn changes_a_backend(candidate: &ReassembledCandidate) -> bool {
     BACKEND_MEMBERS
         .iter()
         .any(|member| candidate.changes(member))
+}
+
+/// Whether the file changes a member that says which emulator the instance is.
+fn changes_the_emulator(candidate: &ReassembledCandidate) -> bool {
+    EMULATOR_MEMBERS
+        .iter()
+        .any(|member| candidate.changes(member))
+}
+
+/// The device of `instance` as an answer names it (`runtime-client` 46).
+fn device_view(instance: &RegisteredInstance) -> InstanceDeviceView {
+    let system = instance.handset_system();
+    let discovered = instance
+        .adb_endpoint
+        .as_ref()
+        .and_then(ResolvedInstanceEndpoint::discovered_binding);
+    InstanceDeviceView {
+        kind: if system.is_some() {
+            InstanceDeviceKind::Handset
+        } else {
+            InstanceDeviceKind::Emulator
+        },
+        system,
+        instance_index: discovered.map(DiscoveredInstanceBinding::instance_index),
+        instance_name: discovered.map(|binding| binding.instance_name().to_owned()),
+        running: match instance.emulator_state {
+            EmulatorRunningState::On { .. } => Some(true),
+            EmulatorRunningState::Off { .. } => Some(false),
+            EmulatorRunningState::Unknown => None,
+        },
+    }
 }
 
 /// The backends of `instance_id` in effect over the file that are not those in effect now.
@@ -310,20 +395,21 @@ impl HostShared {
     /// under the command's `links` and the instance change gate the caller holds. A refusal is
     /// Denied `instance_change_refused` with its `command.rejected` and records and changes nothing
     /// else; a completed apply answers the change (`dry_run` false) with `command.validated` as its
-    /// terminal.
+    /// terminal, and of a changed emulator, when it is asked to (`with_device`), both emulators.
     pub(super) fn apply_changed_instance(
         &self,
         links: EventLinksDraft,
         applied: AppliedConfiguration,
         registry: Arc<dyn crate::InstanceRegistry>,
         config_sha256: &str,
+        with_device: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         let plan = match self.plan_changed_instance(applied, registry)? {
             Ok(plan) => plan,
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
-        // Only a changed application or backend takes the guard, which another member's device step
-        // may hold: waited for a moment, and before any other lock but the change gate.
+        // Only a changed application, backend or emulator takes the guard, which another member's
+        // device step may hold: waited for a moment, and before any other lock but the change gate.
         let instance_guard = if plan.reaches_session() {
             Some(self.instance_guard(plan.instance_id)?)
         } else {
@@ -348,38 +434,54 @@ impl HostShared {
             &self.config_override_gate,
             HostLocation::ApplyInstanceChange,
         )?;
-        let (checked, facts) =
-            match self.check_changed_instance(&plan, admission.as_ref(), &links)? {
-                Ok(passed) => passed,
-                Err(refused) => {
-                    drop(config_gate);
-                    drop(admission);
-                    return Err(self.refuse_instance_change(links, refused));
-                }
-            };
+        let PassedEdit {
+            checked,
+            facts,
+            withheld,
+        } = match self.check_changed_instance(&plan, admission.as_ref(), &links)? {
+            Ok(passed) => passed,
+            Err(refused) => {
+                drop(config_gate);
+                drop(admission);
+                return Err(self.refuse_instance_change(links, refused));
+            }
+        };
         // From here on every failure is the Runtime's own.
-        if plan.application_id.is_some() {
-            // Fix round 2: as it is registered now: a self-check of the instance that held the guard
-            // while the change waited for it may have bound another port.
-            super::lifecycle::append_instance_binding_event(
-                &self.ledger,
-                &self.events,
-                &self.registered_now(plan.instance_id)?,
-            )?;
+        // Fix round 2: as it is registered now: a self-check of the instance that held the guard
+        // while the change waited for it may have bound another port.
+        let before = self.registered_now(plan.instance_id)?;
+        let bound = match &plan.registration {
+            Some(registration) => Some(&registration.registered),
+            None => plan.application_id.is_some().then_some(&before),
+        };
+        if let Some(bound) = bound {
+            super::lifecycle::append_instance_binding_event(&self.ledger, &self.events, bound)?;
             #[cfg(test)]
             self.stop_apply_after_for_test(ApplyStep::Bound)?;
         }
         self.record_applied_config(facts, &checked.notes)?;
         // Hot slice 4: what the closed session's self-check said is of the backends before, and so (fix
         // round 2) is every failure counted until now; fix round 1: none of the new ones starts a ladder
-        // until they opened once.
-        if !backends_moved(plan.instance_id, &checked).is_empty() {
+        // until they opened once. The same of the emulator before.
+        if plan.registration.is_some() || !backends_moved(plan.instance_id, &checked).is_empty() {
             self.invalidate_backend_selfcheck_facts(plan.instance_id)?;
             self.await_first_backend_open(plan.instance_id)?;
         }
+        let device = plan.registration.as_ref().map(|registration| {
+            Box::new(InstanceDeviceChange::between(
+                device_view(&before),
+                device_view(&registration.registered),
+            ))
+        });
+        if device.is_some() {
+            self.invalidate_stopped_facts(plan.instance_id)?;
+        }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Configured)?;
-        let change = instance_change(plan.candidate.clone(), false);
+        let change = InstanceChange {
+            device: device.filter(|_| with_device),
+            ..instance_change(plan.candidate.clone(), false)
+        };
         self.edit_instance_memory(plan, checked)?;
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;
@@ -398,6 +500,7 @@ impl HostShared {
         }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Adopted)?;
+        drop(withheld);
         drop(config_gate);
         drop(admission);
         let event = self.append_event(
@@ -424,7 +527,8 @@ impl HostShared {
     }
 
     /// The refusals of a change that need no guard, and what its records and memory take: the
-    /// change this Runtime makes, the dry run's checks, the start's settings of the instance
+    /// change this Runtime makes, the dry run's checks, of a changed emulator its registration
+    /// ([`Self::plan_registration`]), the start's settings of the instance
     /// resolved against its registration (a start's refusal of one is `candidate_invalid`) and its
     /// changed recognition binding's marks read. Nothing is written.
     fn plan_changed_instance(
@@ -443,11 +547,12 @@ impl HostShared {
                 InstanceChangeProblem::UnsupportedChange,
             )));
         };
-        if added.is_some() {
-            return Ok(Err(unsupported(&alias, &[])));
-        }
         if let Some(refused) = self.edit_refusal(&candidate, &alias, instance_id)? {
             return Ok(Err(refused));
+        }
+        // The reader hands a registration over exactly for a changed emulator.
+        if changes_the_emulator(&candidate) != added.is_some() {
+            return Ok(Err(unsupported(&alias, &[])));
         }
         let invalid = |cause: Option<Outcome>| {
             let refused = InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
@@ -466,7 +571,19 @@ impl HostShared {
         if let Err(refused) = self.check_over_candidate(&candidate, Some(target.as_str()))? {
             return Ok(Err(refused));
         }
-        let registered = self.registered_now(instance_id)?;
+        let registration = match added {
+            None => None,
+            Some(added) => {
+                match self.plan_registration(registry.as_ref(), &alias, instance_id, added)? {
+                    Ok(registration) => Some(registration),
+                    Err(refused) => return Ok(Err(refused)),
+                }
+            }
+        };
+        let registered = match &registration {
+            Some(registration) => registration.registered.clone(),
+            None => self.registered_now(instance_id)?,
+        };
         let record = match super::instance_add::added_instance_record(&host, &registered) {
             Ok(record) => record,
             Err(error) => return invalid(Some(error.outcome())),
@@ -494,8 +611,43 @@ impl HostShared {
             record,
             recognition,
             application_id,
+            registration,
             quiet,
         }))
+    }
+
+    /// Module documentation ("The emulator"): the registration the file gives the instance, from one
+    /// discovery for an entry bound by one, and its refusals: what a start refuses of the entry, and a
+    /// `runtime.instance_bound` the ledger would not take. Nothing is written and the registration held
+    /// stays the one in use.
+    fn plan_registration(
+        &self,
+        registry: &dyn crate::InstanceRegistry,
+        alias: &str,
+        instance_id: InstanceId,
+        added: AddedInstance,
+    ) -> RegistrationPlanned {
+        let spec = match resolved_registration(registry, alias, instance_id, added) {
+            Ok(spec) => spec,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let discovered_at_unix_ms = self.clock.sample()?.unix_ms;
+        let staged = match registry.stage_replacement(spec) {
+            Ok(staged) => staged,
+            Err(error) => {
+                return Ok(Err(InstanceChangeRefusal::new(
+                    InstanceChangeProblem::CandidateInvalid,
+                )
+                .with_alias(alias)
+                .caused_by(error.outcome())));
+            }
+        };
+        let registered =
+            registered_instance_of(alias.to_owned(), staged.resolved(), discovered_at_unix_ms);
+        if let Some(refused) = self.refused_binding_record(&registered)? {
+            return Ok(Err(refused));
+        }
+        Ok(Ok(NewRegistration { staged, registered }))
     }
 
     /// `instance_id` as it is registered now; one that is not is the Runtime's own failure.
@@ -516,11 +668,13 @@ impl HostShared {
     }
 
     /// The refusals of a change under the configuration's gate, which the caller holds with (for a
-    /// changed application or backend) the instance's guard (`admission`): the dry run's checks once
-    /// more, the backends in effect, every configuration fact the apply records as the ledger takes it
-    /// (`candidate_invalid`, the record's refusal its cause), the instance's quiet when a changed
-    /// member needs it, for backends that move a fence they do not remedy, for a changed application
-    /// or backends that move its session closed, and last (hot slice 4 fix round 1) that none is open.
+    /// changed application, backend or emulator) the instance's guard (`admission`): the dry run's checks
+    /// once more, the backends in effect, every configuration fact the apply records as the ledger takes
+    /// it (`candidate_invalid`, the record's refusal its cause), for a changed emulator that nobody has
+    /// the instance in hand, the instance's quiet when a changed
+    /// member needs it, for backends that move or another emulator a fence they do not remedy, for a
+    /// changed application, backends that move or another emulator its session closed (of the emulator
+    /// before, the views' stream first), and last (hot slice 4 fix round 1) that none is open.
     fn check_changed_instance(
         &self,
         plan: &EditPlan,
@@ -551,16 +705,29 @@ impl HostShared {
         if let Some(refused) = self.realtime_refusal(plan)? {
             return Ok(Err(refused));
         }
+        if plan.registration.is_some()
+            && let Some(admission) = admission
+        {
+            let members = self.members_on_device(plan.instance_id)?;
+            if let Some(refused) = self.device_in_use(&plan.alias, &members, admission)? {
+                return Ok(Err(refused));
+            }
+        }
         if plan.quiet && !self.instance_quiet(&plan.alias, plan.instance_id)? {
             return Ok(Err(not_quiet(&plan.alias)));
         }
-        let moves_backends = !backends_moved(plan.instance_id, &checked).is_empty();
-        if moves_backends
-            && let Some(fence) = self.fence_kept_from_other_backends(plan.instance_id)?
-        {
+        let reopens =
+            plan.registration.is_some() || !backends_moved(plan.instance_id, &checked).is_empty();
+        if reopens && let Some(fence) = self.fence_kept_from_other_backends(plan.instance_id)? {
             return Ok(Err(not_quiet(&plan.alias).caused_by(fence.outcome())));
         }
-        if (plan.application_id.is_some() || moves_backends)
+        // The views' stream of the emulator before is no session of the instance: it is taken down here
+        // and, until the hold is let go, none is opened again.
+        let withheld = plan
+            .registration
+            .is_some()
+            .then(|| self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop));
+        if (plan.application_id.is_some() || reopens)
             && let Some(admission) = admission
             && let Some(refused) = self.close_before_application(plan, links.clone(), admission)?
         {
@@ -571,21 +738,27 @@ impl HostShared {
                 ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
             ))));
         }
-        Ok(Ok((checked, facts)))
+        Ok(Ok(PassedEdit {
+            checked,
+            facts,
+            withheld,
+        }))
     }
 
     /// Hot slice 4 fix round 1 (the coordinator's ruling: the last guard against a stop of the whole
     /// Runtime): whether the instance still has a session though the change is about to give its
-    /// registration another application or other backends, which the kernel refuses while one is open,
-    /// after the records, as the Runtime's own failure. The close before leaves none, but whether there
-    /// is one to close is judged by the two configurations ([`backends_moved`]) and what is registered
-    /// anew by the registration itself, so it is asked here of the registration.
+    /// registration another application, other backends or another emulator, which the kernel refuses
+    /// while one is open, after the records, as the Runtime's own failure (another emulator's
+    /// registration would leave the session on the one before). The close before leaves none, but whether
+    /// there is one to close is judged by the two configurations ([`backends_moved`]) and what is
+    /// registered anew by the registration itself, so it is asked here of the registration.
     fn session_left_open(
         &self,
         plan: &EditPlan,
         checked: &CheckedCandidate,
     ) -> Result<bool, RequestFailure> {
         let registers = plan.application_id.is_some()
+            || plan.registration.is_some()
             || (changes_a_backend(&plan.candidate)
                 && match backends_named(&checked.over, plan.instance_id)? {
                     Some(backends) => self.registers_other_backends(&plan.alias, &backends)?,
@@ -634,7 +807,8 @@ impl HostShared {
                 .instance_is_quiet(instance_id))
     }
 
-    /// Module documentation ("The application", "The two backends"): the session the quiet instance of
+    /// Module documentation ("The application", "The two backends", "The emulator"): the session the quiet
+    /// instance of
     /// `plan` still holds closed under its admission guard (`admission`), nothing when it holds none. Fix
     /// round 1: as a
     /// pause's hand-back closes it, so the entries of the instance its pause holds back, which its
@@ -686,7 +860,8 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let startup_taken_away =
             plan.candidate.changes(STARTUP_PACKAGE_MEMBER) && plan.record.startup_package.is_none();
-        let takes_backends = changes_a_backend(&plan.candidate);
+        // A new registration is built of the file's backends, not of those an instruction set over it.
+        let takes_backends = changes_a_backend(&plan.candidate) || plan.registration.is_some();
         let EditPlan {
             host,
             alias,
@@ -695,14 +870,22 @@ impl HostShared {
             record,
             recognition,
             application_id,
+            registration,
             ..
         } = plan;
         self.take_applied_config_of_change(checked.over)?;
+        let changes_device = registration.is_some();
+        if let Some(NewRegistration { staged, registered }) = registration {
+            self.replace_instance_registration_live(registered, staged, registry.as_ref())?;
+        }
         // Hot slice 4: its session was closed before, under the guard still held, if they move.
         if takes_backends {
             self.take_backends_in_effect(&alias)?;
         }
         self.replace_instance_record_live(instance_id, record)?;
+        if changes_device {
+            self.forget_device_before(&alias, instance_id)?;
+        }
         // Fix round 1: a claim that waited behind the pause has nothing to run any more; one the
         // entry still names a package for runs that package when it is granted
         // (`run_startup_claim`).
@@ -726,13 +909,27 @@ impl HostShared {
             }
             RecognitionEdit::Unbound => self.remove_fact_refresh_binding(&alias)?,
         }
-        let Some(application_id) = application_id else {
-            return Ok(());
-        };
         // Fix round 2: a ladder that waited behind the pause may be bound to a return-home package
-        // of the application before.
-        self.drop_ladders_of_replaced_application(instance_id)?;
-        registry.set_application(&alias, instance_id, &application_id)
+        // of the application before; since 0.12.200: or was raised by a failure on the emulator before.
+        if changes_device || application_id.is_some() {
+            self.drop_ladders_of_changed_entry(instance_id)?;
+        }
+        match application_id {
+            Some(application_id) => registry.set_application(&alias, instance_id, &application_id),
+            None => Ok(()),
+        }
+    }
+
+    /// Module documentation ("The emulator"): what the Runtime measured or counted of the emulator
+    /// `instance_id` (`alias`) was on, each by its own lock, as a start holds none of it; and the process
+    /// images handed over again, the new registration's program among them.
+    fn forget_device_before(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        let at = HostLocation::ApplyInstanceChange;
+        lock(&self.emulator_watch, at)?.forget_instance(instance_id);
+        lock(&self.observe_marks, at)?.forget_instance(instance_id);
+        lock(&self.touch_history, at)?.forget_instance(alias);
+        lock(&self.performance, at)?.forget_instance(alias);
+        self.hand_over_owned_images_of_registered()
     }
 }
 
