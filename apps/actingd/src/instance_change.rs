@@ -64,10 +64,20 @@
 //!   its row is judged by check-config and by the apply (the host adds only a handset the file
 //!   binds), so a dry run may pass where the apply is refused. A handset bound again after the start,
 //!   or a row left of an alias no instance has when the first handset is added or the last one
-//!   removed, still makes this refusal until the Runtime restarts; fix round 1 (the coordinator's
+//!   removed, still makes this refusal until the Runtime restarts (since 0.12.200 the first until it is
+//!   taken in use by an apply of its own, below); fix round 1 (the coordinator's
 //!   ruling 57): the refusal names the aliases whose rows differ (`aliases`). An apply's rows and
 //!   handsets become those in use with its file (`adopt`), so the next dry run compares with them. A
 //!   change that moves another instance's device key is refused too (`other_instances_affected`).
+//! - **A handset bound anew** (Workflow #513 hot slice 6, since 0.12.200; `contracts/runtime-interface.md`,
+//!   "A handset bound anew"). When the file's canonical form is the one in use and the private binding row
+//!   of one handset of it alone is not (another phone, the same one bound again, a row where there was
+//!   none, or none any more), the change is that handset's, its one member
+//!   [`DEVICE_BINDING_MEMBER`]; an apply hands over its registration as the start's assembly of the two
+//!   files makes it. The device groups are held to their rules by that assembly (`candidate_invalid`: a
+//!   member of a group of several bound to another phone than the others, or to none). Any other
+//!   difference beside it, a second row's among them, and a row of the other device system, are refused as
+//!   before.
 //! - **An instance added to a group that has members** (Workflow #437 AG-1, the coordinator's
 //!   rulings of 12-05, 6a and 7): an added entry that names a `device_group` another entry of the
 //!   file names too is `unsupported_change` (`alias` the added instance, `keys` its entry's
@@ -120,8 +130,9 @@
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose,
-    InstanceChangeKind, InstanceId, handset_member_change, instance_member_change,
+    APPLICATION_ID_MEMBER, DEVICE_BINDING_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem,
+    InstallConfigPurpose, InstanceChangeKind, InstanceId, handset_member_change,
+    instance_member_change,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -374,6 +385,20 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
             instance: None,
         });
     }
+    // Hot slice 6 (module documentation): the file is the one in use, and one handset's row alone is not.
+    if change.kind == InstanceChangeKind::Unchanged
+        && let Some(alias) = bound_anew(in_use, candidate)
+    {
+        let instance_id = entry_instance_id(&in_use.canonical, &alias)?;
+        return Ok(Judged {
+            change: OneInstance {
+                kind: InstanceChangeKind::Change,
+                alias: Some(alias.clone()),
+                changed_members: vec![DEVICE_BINDING_MEMBER.to_owned()],
+            },
+            instance: Some((alias, instance_id)),
+        });
+    }
     let instance = match &change.alias {
         None => None,
         Some(alias) => {
@@ -597,6 +622,21 @@ fn rows_differing(
         .collect()
 }
 
+/// Hot slice 6 (module documentation): of two files of one canonical form, the one handset whose private
+/// binding row differs, when it is the only alias whose row does and the row it has now, if any, is of
+/// its own device system, as the assembly binds one.
+fn bound_anew(in_use: &ConfigInUse, candidate: &Candidate) -> Option<String> {
+    let rows = candidate.assembly.device_bindings.as_ref();
+    let mut differing = rows_differing(in_use.device_bindings.as_ref(), rows, None).into_iter();
+    let (Some(alias), None) = (differing.next(), differing.next()) else {
+        return None;
+    };
+    let system = in_use.handsets.get(&alias)?;
+    rows.and_then(|rows| rows.get(&alias))
+        .is_none_or(|row| row.system() == *system)
+        .then_some(alias)
+}
+
 /// The start's remaining steps of a judged file (module documentation): the admission of the one
 /// instance's resource package (`alias`; none for a change of no instance), then the recognition
 /// bindings, whose row joins the manifest, as a start takes them.
@@ -677,7 +717,7 @@ impl InstanceReassembler for ConfigReassembler {
         let candidate = self.read_file(&path, config_sha256, &in_use, true)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
-        let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        let finished = finish(candidate.assembly, change.entry_of())?;
         let added_binding = added_binding(&change.kind, change.alias.as_deref(), &finished.host);
         Ok(ReassembledCandidate {
             config_sha256: config_sha256.to_owned(),
@@ -724,10 +764,11 @@ impl InstanceReassembler for ConfigReassembler {
                 handsets: candidate.handsets,
             })
         };
-        let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        let finished = finish(candidate.assembly, change.entry_of())?;
         let added_binding = added_binding(&change.kind, change.alias.as_deref(), &finished.host);
-        let added = match (&change.kind, &change.alias) {
-            (InstanceChangeKind::Add, Some(alias)) => {
+        let added = match &change.alias {
+            // Hot slice 6: a handset bound anew takes the registration it has over the new row.
+            Some(alias) if change.kind == InstanceChangeKind::Add || change.rebinds() => {
                 match finished.provider.into_added(alias, discovered) {
                     Some(Ok(added)) => Some(added),
                     Some(Err(cause)) => {
@@ -896,6 +937,19 @@ pub(crate) struct OneInstance {
     pub(crate) kind: InstanceChangeKind,
     pub(crate) alias: Option<String>,
     pub(crate) changed_members: Vec<String>,
+}
+
+impl OneInstance {
+    /// Hot slice 6: whether the change is a handset's bound anew, its entry as it was.
+    fn rebinds(&self) -> bool {
+        self.changed_members == [DEVICE_BINDING_MEMBER]
+    }
+
+    /// The alias of the instance whose entry is added, removed or changed, whose resource package the
+    /// start's steps admit again; none when no entry is ([`Self::rebinds`]).
+    fn entry_of(&self) -> Option<&str> {
+        self.alias.as_deref().filter(|_| !self.rebinds())
+    }
 }
 
 /// The comparison of the canonical forms (module documentation): `in_use` and `candidate` differ

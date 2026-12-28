@@ -142,8 +142,9 @@ const STARTUP_PACKAGE_MEMBER: &str = "startup_package";
 /// long a changed application or backend waits for the device's admission guard. Another member of the
 /// device holds it for one step at a time, a capture or an input, and lets it go between two; a wait
 /// for the device's queue, which a whole trip of that member may hold, has 3 s
-/// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS`), and this one, for a step alone, less.
-const EDIT_ADMISSION_WAIT: Duration = Duration::from_secs(2);
+/// (`CONNECTION_PREPARATION_CLAIM_WAIT_MS`), and this one, for a step alone, less. Hot slice 6: a
+/// handset bound anew waits as long.
+pub(super) const EDIT_ADMISSION_WAIT: Duration = Duration::from_secs(2);
 
 /// What a change does to the instance's recognition binding.
 enum RecognitionEdit {
@@ -562,7 +563,12 @@ impl HostShared {
         }
         if (plan.application_id.is_some() || moves_backends)
             && let Some(admission) = admission
-            && let Some(refused) = self.close_before_application(plan, links.clone(), admission)?
+            && let Some(refused) = self.close_before_application(
+                (plan.instance_id, &plan.alias),
+                links.clone(),
+                LeaseReleaseReason::InstancePaused,
+                admission,
+            )?
         {
             return Ok(Err(refused));
         }
@@ -634,23 +640,25 @@ impl HostShared {
                 .instance_is_quiet(instance_id))
     }
 
-    /// Module documentation ("The application", "The two backends"): the session the quiet instance of
-    /// `plan` still holds closed under its admission guard (`admission`), nothing when it holds none. Fix
-    /// round 1: as a
+    /// Module documentation ("The application", "The two backends"): the session the quiet instance
+    /// `instance_id` (`alias`) still holds closed under its admission guard (`admission`), nothing when
+    /// it holds none. Fix round 1: as a
     /// pause's hand-back closes it, so the entries of the instance its pause holds back, which its
     /// quiet lets wait, are not ahead of the close lease. `Some`: the refusal of the change, nothing
-    /// of it recorded.
-    fn close_before_application(
+    /// of it recorded. Hot slice 6 (`instance_rebind.rs`): of a handset about to be bound anew too, its
+    /// lease released with `release_reason`; without a pause nothing is passed over.
+    pub(super) fn close_before_application(
         &self,
-        plan: &EditPlan,
+        (instance_id, alias): (InstanceId, &str),
         links: EventLinksDraft,
+        release_reason: LeaseReleaseReason,
         admission: &MutexGuard<'_, ()>,
     ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
         let closed = self.close_retained_instance_with(
-            plan.instance_id,
+            instance_id,
             links.clone(),
             false,
-            LeaseReleaseReason::InstancePaused,
+            release_reason,
             true,
             admission,
         )?;
@@ -658,21 +666,21 @@ impl HostShared {
             RetainedClose::Ran(Ok(())) => return Ok(None),
             RetainedClose::Ran(Err(close_error)) => close_error,
             RetainedClose::LeaseRefused(error) => {
-                return Ok(Some(not_quiet(&plan.alias).caused_by(error.outcome())));
+                return Ok(Some(not_quiet(alias).caused_by(error.outcome())));
             }
         };
         let Some(unconfirmed) = self.settle_retained_close_failure(
             HostLocation::ApplyInstanceChange,
-            plan.instance_id,
+            instance_id,
             &close_error,
         )?
         else {
             return Ok(None);
         };
-        match self.contain_failure(unconfirmed, Some(plan.instance_id), links)? {
+        match self.contain_failure(unconfirmed, Some(instance_id), links)? {
             Contained::Latched(error) => Err(RequestFailure::poison_without_terminal(error)),
             Contained::Fenced(error) | Contained::Failed(error) => {
-                Ok(Some(not_quiet(&plan.alias).caused_by(error.outcome())))
+                Ok(Some(not_quiet(alias).caused_by(error.outcome())))
             }
         }
     }

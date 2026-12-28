@@ -17,7 +17,8 @@
 //!   with the dry run's own steps; the host makes the dry run's own checks with the same function
 //!   (`check_over_candidate`). The change must be one instance added (Workflow #513 B1-3a: or one
 //!   removed, which goes on as `instance_remove.rs` says once the file is read; Workflow #513 B1-4: or
-//!   one instance's entry changed in the members `instance_edit.rs` takes, as it says; Workflow #501
+//!   one instance's entry changed in the members `instance_edit.rs` takes, as it says; hot slice 6: or
+//!   one handset bound anew, as `instance_rebind.rs` says; Workflow #501
 //!   E1: or the external runners alone, as `runner_change.rs` says; `unsupported_change`
 //!   otherwise: another change, no change, a handset added that the
 //!   private binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule
@@ -108,7 +109,7 @@ use super::runtime_config::AppliedConfigFacts;
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::codes::SanitizationCode;
-use actingcommand_contract::{DeviceSystem, InstanceChangeKind};
+use actingcommand_contract::{DEVICE_BINDING_MEMBER, DeviceSystem, InstanceChangeKind};
 use actingcommand_runtime_config::RestoreNote;
 
 /// Workflow #513 B1-1b, tests only: the steps of an apply after its first record, after each of
@@ -219,6 +220,10 @@ impl HostShared {
         };
         if applied.candidate.kind == InstanceChangeKind::Remove {
             return self.apply_removed_instance(links, applied, registry, config_sha256);
+        }
+        // Hot slice 6: no entry changed, and one handset is bound anew.
+        if applied.candidate.changes(DEVICE_BINDING_MEMBER) {
+            return self.apply_rebound_handset(links, applied, registry, config_sha256);
         }
         // Workflow #513 B1-4: one instance's entry changed.
         if applied.candidate.kind == InstanceChangeKind::Change {

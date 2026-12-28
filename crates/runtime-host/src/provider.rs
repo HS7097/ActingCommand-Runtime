@@ -494,7 +494,8 @@ struct ExecutionBackendEntry {
     /// Workflow #515 S2b: what the ACIPB touch's answers tell of an Android handset's clock, in
     /// memory only; nothing reads it yet: the capture tells its frames' times by its own stream
     /// alone until both clocks are measured (S2d, `acipb_capture_backend`). Every entry has one, and
-    /// a handset's entry keeps the binding it was registered with, so it is always of one phone.
+    /// a handset's entry keeps the binding it was registered with (one bound anew gets an entry of its
+    /// own, [`InstanceRegistry::replace_registered`]), so it is always of one phone.
     acipb_clock: Arc<actingcommand_device::InputBridgePhoneClock>,
     /// Workflow #515 T3: an Android handset's application (its Android user and launch
     /// component), the registration's; read only while the endpoint is an Android handset's.
@@ -692,7 +693,7 @@ struct NemuOpenReads<'a> {
 /// unbound iOS handset's capture answers it too.
 fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     DeviceError::fatal(
-        "device binding missing: the private binding file binds no device to this handset instance; bind one and restart",
+        "device binding missing: the private binding file binds no device to this handset instance; bind one",
     )
     .with_diagnostic(
         DeviceErrorCategory::Protocol,
@@ -2036,6 +2037,26 @@ pub trait InstanceRegistry: Send + Sync {
         let _ = (alias, instance_id, application_id);
         Err(entry_not_held())
     }
+
+    /// Workflow #513 hot slice 6 (since 0.12.200): the entry of `spec` built and resolved as
+    /// [`Self::stage_instance`] builds one, for the instance the table holds already under its alias
+    /// and its id: nothing in the table changes until [`Self::replace_registered`]. An alias the table
+    /// does not hold with that id is the Runtime's own failure, as is every call on a table that takes
+    /// no such change.
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        let _ = spec;
+        Err(entry_not_held())
+    }
+
+    /// Workflow #513 hot slice 6 (since 0.12.200): the entry [`Self::stage_replacement`] built takes the
+    /// place of the one the table holds under its alias and its id, whole, as a start registers it:
+    /// nothing the entry before kept in memory of its device goes over. Nothing is opened; its session
+    /// was closed before. An alias the table does not hold with that id is the Runtime's own failure, as
+    /// is every call on a table that takes no such change.
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let _ = staged;
+        Err(entry_not_held())
+    }
 }
 
 /// The failure of a change of an entry the table does not hold as the caller names it.
@@ -2131,34 +2152,50 @@ fn discovery_unsupported() -> Box<InstanceDiscoveryFailure> {
     })
 }
 
+/// Whether `entries` holds the entry of `alias` under the instance id `instance_id`.
+fn holds_entry(
+    entries: &BTreeMap<String, Arc<RegistryEntry>>,
+    alias: &str,
+    instance_id: InstanceId,
+) -> bool {
+    entries
+        .get(alias)
+        .is_some_and(|entry| entry.instance_id() == instance_id)
+}
+
+/// The entry of `spec` and its resolution, in no table yet.
+fn staged_entry(spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+    let InstanceSpec {
+        alias,
+        instance_id,
+        mode,
+    } = spec;
+    let entry = match mode {
+        InstanceMode::Real(registration) => {
+            RegistryEntry::Real(Box::new(ExecutionBackendEntry::new(*registration)?))
+        }
+        #[cfg(feature = "fixture-backends")]
+        InstanceMode::Fixture(fixture) => {
+            RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
+        }
+    };
+    let resolved = match &entry {
+        RegistryEntry::Real(entry) => entry.resolve(),
+        #[cfg(feature = "fixture-backends")]
+        RegistryEntry::Fixture(fixture) => fixture.resolve(),
+    };
+    Ok(StagedInstance {
+        alias,
+        instance_id,
+        resolved,
+        entry: Some(Arc::new(entry)),
+    })
+}
+
 impl InstanceRegistry for ExecutionBackendRegistry {
     fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
-        let InstanceSpec {
-            alias,
-            instance_id,
-            mode,
-        } = spec;
-        refuse_registered(&self.entries(), &alias, instance_id)?;
-        let entry = match mode {
-            InstanceMode::Real(registration) => {
-                RegistryEntry::Real(Box::new(ExecutionBackendEntry::new(*registration)?))
-            }
-            #[cfg(feature = "fixture-backends")]
-            InstanceMode::Fixture(fixture) => {
-                RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
-            }
-        };
-        let resolved = match &entry {
-            RegistryEntry::Real(entry) => entry.resolve(),
-            #[cfg(feature = "fixture-backends")]
-            RegistryEntry::Fixture(fixture) => fixture.resolve(),
-        };
-        Ok(StagedInstance {
-            alias,
-            instance_id,
-            resolved,
-            entry: Some(Arc::new(entry)),
-        })
+        refuse_registered(&self.entries(), spec.alias(), spec.instance_id())?;
+        staged_entry(spec)
     }
 
     fn register_staged(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
@@ -2191,13 +2228,34 @@ impl InstanceRegistry for ExecutionBackendRegistry {
 
     fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let mut entries = self.entries();
-        if !entries
-            .get(alias)
-            .is_some_and(|entry| entry.instance_id() == instance_id)
-        {
+        if !holds_entry(&entries, alias, instance_id) {
             return Err(entry_not_held());
         }
         entries.remove(alias);
+        Ok(())
+    }
+
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        if !holds_entry(&self.entries(), spec.alias(), spec.instance_id()) {
+            return Err(entry_not_held());
+        }
+        staged_entry(spec)
+    }
+
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let StagedInstance {
+            alias,
+            instance_id,
+            entry,
+            ..
+        } = staged;
+        // A staged instance of another table holds no entry of this one.
+        let entry = entry.ok_or_else(entry_not_held)?;
+        let mut entries = self.entries();
+        if !holds_entry(&entries, &alias, instance_id) {
+            return Err(entry_not_held());
+        }
+        entries.insert(alias, entry);
         Ok(())
     }
 

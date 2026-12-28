@@ -1812,7 +1812,8 @@ impl HostShared {
     /// with its `recovery_ladder_suppressed` `admission_denied`, which no block is left to hold
     /// again. A resource fence whose ladder went so waits for a person, as after a ladder that ends
     /// with its instance still fenced (`resource_fence_awaits_person`), its rechecks with it. The
-    /// caller holds the instance's admission guard, so no claim is granted meanwhile.
+    /// caller holds the instance's admission guard, so no claim is granted meanwhile. Hot slice 6: of a
+    /// handset bound anew alike (`instance_rebind.rs`), whose recoveries were the phone before's.
     pub(super) fn drop_ladders_of_replaced_application(
         &self,
         instance_id: InstanceId,

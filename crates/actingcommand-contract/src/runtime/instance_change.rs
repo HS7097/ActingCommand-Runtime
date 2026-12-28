@@ -70,6 +70,12 @@ pub const APPLICATION_ID_MEMBER: &str = "application_id";
 /// nothing opens the new ones before the instance's next preparation.
 pub const BACKEND_MEMBERS: [&str; 2] = ["touch_backend", "capture_backend"];
 
+/// Workflow #513 hot slice 6 (since 0.12.200; `contracts/runtime-interface.md`, "A handset bound
+/// anew"): what an answer names as the changed member of a handset whose configuration entry is as it
+/// was and whose row of the private binding file alone is not: another phone, one where it had none, or
+/// none any more. It is no member of the configuration file, whose sha256 the answer carries as it is.
+pub const DEVICE_BINDING_MEMBER: &str = "device_binding";
+
 /// The members of an entry a running Runtime takes only while the instance is quiet.
 const QUIET_MEMBERS: [&str; 5] = [
     APPLICATION_ID_MEMBER,
@@ -118,7 +124,8 @@ const EXTERNAL_RUNNERS_MEMBER: &str = "external_runners";
 /// differs, in that order, each name once. Workflow #501 E1: for `external_runners`, no instance,
 /// and each runner added, removed or changed as `external_runners.<runner id>`, in identifier
 /// order, or `external_runners` alone when no runner differs (the section named, even empty, by
-/// one file only). External runners E4 (`runtime-client` 40): `paused_tasks`, only in the answer of
+/// one file only). Since 0.12.200 a `change` may name [`DEVICE_BINDING_MEMBER`] alone, the handset
+/// bound anew with its file as it was. External runners E4 (`runtime-client` 40): `paused_tasks`, only in the answer of
 /// an apply of that kind that asked for them (`with_paused_tasks`) and only when there are any.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

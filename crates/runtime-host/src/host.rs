@@ -254,6 +254,9 @@ pub use instance_change::{
 mod instance_discovery;
 // Workflow #513 B1-4: the apply of an `ApplyInstanceChange` that changes one instance's entry.
 mod instance_edit;
+// Workflow #513 hot slice 6: the apply of an `ApplyInstanceChange` by whose files one handset alone is
+// bound anew.
+mod instance_rebind;
 // Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
 mod instance_remove;
 // Workflow #501 E1: the apply of an `ApplyInstanceChange` that changes the external runners alone.

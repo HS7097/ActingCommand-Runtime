@@ -59,6 +59,9 @@
 //!   observed (`device_state_observed` with that failure's code) and is no failure, while any other
 //!   failure goes its usual way. The sampler goes on without a handset, where a start without one has
 //!   none: it reads nothing, and the next handset added finds it running.
+//! - **A handset bound anew while the Runtime runs** (since 0.12.200; `instance_rebind.rs`). It leaves
+//!   the machine as a removed one does and, bound to a phone, comes in as an added one, with nothing of
+//!   the phone before: a sample read before is not taken for it ([`HoldMachine::joined`]).
 //! - **By convention** (Workflow #515 ACIPB-WIRE, the owner's ruling: a phone that runs ACIPB is
 //!   unlocked and on its home screen at all times): a handset whose touch backend in effect is
 //!   `acipb` has its power and its keyguard taken as satisfied. Neither the start gate, the check
@@ -171,6 +174,9 @@ struct Handset {
     /// the screen awake). Kept in memory only; the check before an input under `wait` reads it
     /// instead of the handset.
     screen_read: Option<(u64, bool)>,
+    /// Hot slice 6: which of the machine's additions brought the handset in ([`HoldMachine::add`]);
+    /// 0 for one of the start.
+    joined: u64,
 }
 
 /// The level of a thermal status read on a handset.
@@ -238,6 +244,7 @@ impl Handset {
             last_interaction_ms: None,
             unreadable: false,
             screen_read: None,
+            joined: 0,
         }
     }
 
@@ -292,6 +299,8 @@ impl Handset {
 #[derive(Debug, Default)]
 pub(super) struct HoldMachine {
     handsets: BTreeMap<InstanceId, Handset>,
+    /// How many handsets were added since the start ([`Self::add`]).
+    additions: u64,
 }
 
 impl HoldMachine {
@@ -307,11 +316,13 @@ impl HoldMachine {
                 .into_iter()
                 .map(|(instance_id, alias)| (instance_id, Handset::new(alias, now_ms, config)))
                 .collect(),
+            additions: 0,
         }
     }
 
     /// Workflow #513 B1-H1: the bound handset `instance_id` (`alias`), added while the Runtime
-    /// runs, as [`HoldMachine::new`] takes one: first sampled one interval after `now_ms`.
+    /// runs, as [`HoldMachine::new`] takes one: first sampled one interval after `now_ms`. Hot slice 6:
+    /// or bound anew, on another phone: it is told apart from the one of before ([`Self::joined`]).
     pub(super) fn add(
         &mut self,
         instance_id: InstanceId,
@@ -319,8 +330,18 @@ impl HoldMachine {
         now_ms: u64,
         config: &DeviceStateConfig,
     ) {
+        self.additions = self.additions.saturating_add(1);
+        let mut handset = Handset::new(alias, now_ms, config);
+        handset.joined = self.additions;
+        self.handsets.insert(instance_id, handset);
+    }
+
+    /// Hot slice 6: which addition brought `instance_id` in, `None` for an instance the machine does not
+    /// have: what a sample read before a handset was bound anew is not the new phone's.
+    fn joined(&self, instance_id: InstanceId) -> Option<u64> {
         self.handsets
-            .insert(instance_id, Handset::new(alias, now_ms, config));
+            .get(&instance_id)
+            .map(|handset| handset.joined)
     }
 
     /// The handset `instance_id`, removed while the Runtime runs, leaves the machine with its holds;
@@ -1226,6 +1247,14 @@ impl HostShared {
             }
             return Ok(());
         }
+        // Hot slice 6: a handset bound anew while its device is read has another phone from then on.
+        let joined = {
+            let states = lock(&self.device_states, DeviceStateLocation::Apply)?;
+            handsets
+                .iter()
+                .map(|(member, _, _)| states.machine.joined(*member))
+                .collect::<Vec<_>>()
+        };
         let look_at_foreground = handsets.iter().any(|(_, _, look)| *look);
         let members = if look_at_foreground {
             self.member_applications(handsets[1..].iter().map(|(_, alias, _)| alias.as_str()))?
@@ -1300,26 +1329,32 @@ impl HostShared {
             let mut states = lock(&self.device_states, DeviceStateLocation::Apply)?;
             handsets
                 .iter()
-                .map(|(member, alias, _)| {
-                    (
+                .zip(joined)
+                .filter_map(|((member, alias, _), joined)| {
+                    if states.machine.joined(*member) != joined {
+                        return None;
+                    }
+                    let changes = states.machine.on_sample(
                         *member,
-                        alias.as_str(),
-                        states.machine.on_sample(
-                            *member,
-                            now_ms,
-                            config,
-                            &held_by,
-                            failure.is_some(),
-                        ),
-                    )
+                        now_ms,
+                        config,
+                        &held_by,
+                        failure.is_some(),
+                    );
+                    Some((*member, alias.as_str(), joined, changes))
                 })
                 .collect::<Vec<_>>()
         };
         #[cfg(test)]
         self.run_membership_hook_for_test(super::device_membership::MembershipPoint::SampleTaken)?;
-        for (member, alias, (changes, newly_unreadable)) in taken {
-            // Removed since the sample was taken for it: nothing of it is written any more.
-            if !self.device_state_watches(member)? {
+        for (member, alias, joined, (changes, newly_unreadable)) in taken {
+            // Removed since the sample was taken for it, or bound anew: nothing of it is written any
+            // more.
+            if lock(&self.device_states, DeviceStateLocation::Read)?
+                .machine
+                .joined(member)
+                != joined
+            {
                 continue;
             }
             self.contain_handset_failure(
