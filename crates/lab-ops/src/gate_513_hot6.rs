@@ -298,7 +298,7 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
         answered(&exit),
         bound(json!({"restart_required": false, "applied": true, "binding_file": "new"}))
     );
-    let why = Outcome::new(ActingctlCode::ConfigGenerationMismatch);
+    let why = Outcome::new(ActingctlCode::ConfigGenerationMismatch).path(at.configuration());
     let exit = at.run(&BIND, &once_bound(Asked::AtNextStart(why)));
     let (line, why) = left(&exit);
     assert_eq!(why, "config_generation_mismatch");
