@@ -723,6 +723,15 @@ tests = [
 ]
 incident = ["#429 R-15b"]
 
+# Workflow #513 (since 0.12.200; contracts/component-interfaces.md, "Parse rules"; contracts/install-cli.md, "Release verify and stage"): a UI build that reads no installation selection, declaring install-selection [0, 0] with no installation_selection_schema in its manifest, verifies and is staged with the manifest as it came; every other declaration is checked as before: [1, 1] and [0, 1] without a schema, [1, 1] with revision 2 and [0, 0] with a named revision refuse selection_schema_mismatch, [1, 1] with revision 1 verifies
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_r15b_release::r15b_a_ui_release_that_reads_no_selection_verifies_without_a_schema",
+    "actingcommand-lab-rescue::lib::install::gate_r15b_release::r15b_a_declared_selection_range_is_still_checked_against_the_schema",
+]
+incident = ["#513"]
+
 # #411 P49 (v0.12.25; brief rd-1028/brief-wave1.md W1-10, board #411 6444748093 and #421 6436231390, review rd-1027/mcp-entry/review.md L4, L9, L10): the entry's status file records its process creation time beside its pid, null when the operating system did not say (E-24, L4); actingctl mcp-entry list marks an entry stale when no process runs with its pid or the one that does has another creation time (recorded) or was created after the file's started_at_unix_ms (not recorded), and lists stale ones only with --all (L4); a pid the process probe cannot judge answers only its own row, listed with or without --all with stale null and probe_failed, and the answer carries one process_probe_failed warning naming those rows (fix round 1, review rd-1028/review-w1-10.md M1); the update plan's notice asks MCP clients to reconnect only for a renamed mcp-serve image not started by an MCP entry under the root, and the process probe reads each image's parent (L9); a newer install that lands while a planned switch waits drops that plan, and once it settles the one switch goes to the newest build under its own name (E-25, L10)
 [[gate]]
 coverage = "Y"
@@ -2748,6 +2757,19 @@ tests = [
 ]
 incident = ["#522"]
 
+# Pages recognised below a popup that darkens the screen, since 0.12.200 (the coordinator's rulings of 12-28; contracts/package-reference.md, "Standard-pack root files"; no interface revision; new code package_bundle_page_brightness_unchecked, info): over one synthetic neutral feature package, standard-pack check and package bundle with a page list tell of a page that requires a template and a text alone, by its id and how many targets it requires, and refuse nothing (1); one required target that a darker screen fails is enough, a template with a color_check, a mean or a contrast floor, or a color probe, digest or share, while a luma_floor that sets no floor is none (2); a color in an any_of group or among the forbidden targets does not count, and a page told by a group alone is not judged (3); a page's anchor is a required target, enough with a color_check and counted without one (4); an all_of check counts by one such member, an any_of check only by such members alone (5); two pages of one package are two hints, each with its own id and count (6). Adapted: gate_522_anchor_crosscheck::anchors_distinguish_pages_and_kinds_and_ignore_operations_own_clicks requires the color it had as optional, so that no page of it is told by a text alone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_brightness_hint::brightness_a_page_of_templates_and_texts_is_told_of_and_nothing_is_refused",
+    "actingcommand-resource-tooling::lib::gate_brightness_hint::brightness_one_required_target_that_checks_it_is_enough",
+    "actingcommand-resource-tooling::lib::gate_brightness_hint::brightness_any_of_groups_and_forbidden_targets_do_not_count",
+    "actingcommand-resource-tooling::lib::gate_brightness_hint::brightness_a_pages_anchor_is_a_required_target",
+    "actingcommand-resource-tooling::lib::gate_brightness_hint::brightness_a_check_counts_by_its_mode",
+    "actingcommand-resource-tooling::lib::gate_brightness_hint::brightness_each_page_has_its_own_hint",
+]
+incident = []
+
 # The member unknown_screen of a game root's interrupts.json (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21; contracts/package-reference.md, "Standard package root", unknown_screen; contracts/component-interfaces.md, the package row 57), the tools. package bundle and standard-pack check over the feature packages of two servers: a member that keeps every rule is laid byte for byte and checked with nothing said of it, the targets it names standing in no page rule, and package check's admission takes the packages (1); words equal once normalized (full width, capitals, white space inside) are duplicates in one list and a conflict across both, white space alone unknown_screen_word_blank, refused by both tools at the word (2); a target the second server's package lacks or none has, and one of another kind than needed, a text target that merges boxes of a line within a gap_factor of 3 (the coordinator's rulings of 12-26 on the unknown screen, item 22), one whose read may take longer than 10000 ms, a max_ms no press fits in (those of 12-26 on the review of the unknown screen's loop) and a limit past its bound, each refused by both tools at its pointer, no --out written (3). The Lab: the revision table counts the member of interrupts.json itself as 57 whatever it holds, a file without it and the same name elsewhere as before, and this build declares [3, 57] (4); resource validate reads the member in the file's family and refuses one past a bound (5). The rescue module's place, on the fake host of fixture.rs: an installer of [3, 56] refuses a bundle that declares [57, 57] interface_edge in the plan, nothing paused, journalled or written, and this build's places it, interrupts.json byte for byte (6); a member past a bound is pack_invalid in the plan, nothing written (7). Adapted, the requirement moving the shipped package range to [3, 57]: the gates the comment of #522 C2a lists as adapted, and gate_522_c2a's and gate_522_s4e's own
 [[gate]]
 coverage = "Y"
@@ -4389,6 +4411,14 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l3_standby_clear_sends_the_packages_key_alone",
     "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l4_the_command_line_reads_the_parameters_the_table_declares",
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_526_standby_lab::sb_l4_the_tools_have_the_rows_names_and_parameters",
+]
+incident = ["#526 standby"]
+
+# gate_526_standby_lab, a game root without a Runtime (Workflow #526 standby, since 0.12.200; contracts/lab-two-entries.md section 9.3, "The standby package"): standby packages lists the game root it is given as standby with --all lists it for an application bound to it, each package that may not be one with its word, asks for no install root, no state root and no Runtime, and names what it does not judge; a root that registers none answers empty lists for each of its servers and does not fail; a path that holds no game root and a root whose schedule.json does not read are refused, each with its own code (l6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l6_standby_packages_lists_a_game_root_without_a_runtime",
 ]
 incident = ["#526 standby"]
 

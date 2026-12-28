@@ -51,6 +51,8 @@
 //!   what is not its content (the clock's zero, on the run's own thread only) is answered as the
 //!   Runtime's failure, and stops the Runtime at the request door; 9: the tripwire of the check's
 //!   family and the table of what is not a record's content.
+//! - 10 (since 0.12.200): the end of the run of test 2 names the target its recognition was refused
+//!   for, its region and the frame's size.
 //!
 //! REC-CONTENT fix round 1 (the coordinator's revision of 12-10), in `gate_463_u1`: test 6 on a
 //! scheduled run (W1), a failure after the detail's record was written (W2), and test 1 on a
@@ -1335,54 +1337,113 @@ fn rec_content_1_a_recognition_start_the_content_check_refuses_fails_only_its_ru
     );
 }
 
+/// A recognition completed with the target `page/shop` whose region (1, 0, 2, 1) leaves its 2 x 1
+/// frame.
+fn target_outside_its_frame(
+    run: &mut crate::host::RunObjectForTest<'_, '_>,
+) -> Vec<Result<(), AnsweredForTest>> {
+    vec![
+        run.capture(),
+        run.record(ContainedTaskTrace::RecognitionStarted {
+            candidate_pages: vec!["neutral/shop".to_owned()],
+            width: 2,
+            height: 1,
+        }),
+        run.record(ContainedTaskTrace::RecognitionCompleted {
+            candidate_pages: vec!["neutral/shop".to_owned()],
+            page_label: None,
+            width: 2,
+            height: 1,
+            targets: vec![RecognizedTarget {
+                target_id: "page/shop".to_owned(),
+                role: RecognizedTargetRole::Required,
+                passed: false,
+                region: Some(PageRect {
+                    x: 1,
+                    y: 0,
+                    width: 2,
+                    height: 1,
+                }),
+            }],
+            candidate_scores: Box::new(RecognitionCandidateScores {
+                pages: vec![RecognitionCandidateScore {
+                    page_id: "neutral/shop".to_owned(),
+                    passed: false,
+                    best_score_milli: None,
+                    first_failed_target_id: None,
+                }],
+                omitted: 0,
+            }),
+        }),
+    ]
+}
+
 /// The ruling's test 2: a recognition completed with a target whose region leaves its 2 x 1 frame
 /// (`invalid_task_recognition_targets`): its `recognition.completed` stays in the ledger, its
 /// `task.recognition_completed` was not written.
 #[test]
 fn rec_content_2_a_recognition_end_the_content_check_refuses_fails_only_its_run() {
     refused_record_fails_only_its_run(
-        |run| {
-            vec![
-                run.capture(),
-                run.record(ContainedTaskTrace::RecognitionStarted {
-                    candidate_pages: vec!["neutral/shop".to_owned()],
-                    width: 2,
-                    height: 1,
-                }),
-                run.record(ContainedTaskTrace::RecognitionCompleted {
-                    candidate_pages: vec!["neutral/shop".to_owned()],
-                    page_label: None,
-                    width: 2,
-                    height: 1,
-                    targets: vec![RecognizedTarget {
-                        target_id: "page/shop".to_owned(),
-                        role: RecognizedTargetRole::Required,
-                        passed: false,
-                        region: Some(PageRect {
-                            x: 1,
-                            y: 0,
-                            width: 2,
-                            height: 1,
-                        }),
-                    }],
-                    candidate_scores: Box::new(RecognitionCandidateScores {
-                        pages: vec![RecognitionCandidateScore {
-                            page_id: "neutral/shop".to_owned(),
-                            passed: false,
-                            best_score_milli: None,
-                            first_failed_target_id: None,
-                        }],
-                        omitted: 0,
-                    }),
-                }),
-            ]
-        },
+        target_outside_its_frame,
         TARGETS_REFUSED,
         (
             EventType::RecognitionCompleted,
             EventType::TaskRecognitionCompleted,
         ),
     );
+}
+
+/// Since 0.12.200: the end of the run of test 2 says which target it was and why. Its receipt and
+/// its `task.failed` both carry, beside the code and the record's operation, the target's id, its
+/// region (1, 0, 2, 1) and the frame's size (2 x 1).
+#[test]
+fn rec_content_10_the_runs_end_names_the_target_its_recognition_was_refused_for() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("press.zip");
+    fs::write(&package, press_package()).expect("write the package");
+    let (first, second) = (instance_id(), instance_id());
+    let (device, other) = (press_device(), press_device());
+    let log = Arc::new(DaemonLog::default());
+    let host = press_host(&root, &log, (first, &device), (second, &other));
+    host.before_run_kernel_for_test(ALIAS, |run| {
+        target_outside_its_frame(run);
+    })
+    .expect("the run object hook");
+
+    let receipt = run_on(&host, ALIAS, &package, 4_951);
+
+    let terminal = last_failed_run(&host, first)
+        .iter()
+        .find_map(|event| match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+                TaskSemanticFact::TerminalCommitted {
+                    outcome: Some(outcome),
+                    ..
+                } => Some(outcome.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the run's failed terminal");
+    for (case, outcome) in [
+        ("the receipt", receipt.outcome()),
+        ("the terminal", &terminal),
+    ] {
+        assert_eq!(outcome.code().as_str(), TARGETS_REFUSED, "{case}");
+        for (key, value) in [
+            ("operation", json!("run_contained_task")),
+            ("target_id", json!("page/shop")),
+            ("box_x", json!(1)),
+            ("box_y", json!(0)),
+            ("box_width", json!(2)),
+            ("box_height", json!(1)),
+            ("frame_width", json!(2)),
+            ("frame_height", json!(1)),
+        ] {
+            assert_eq!(outcome.value(key), Some(&value), "{case}: {key}");
+        }
+    }
+    host.close().expect("close the host");
 }
 
 /// The ruling's test 3: a step ended on an empty page (`invalid_task_semantic_label`): its

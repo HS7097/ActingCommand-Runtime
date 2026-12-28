@@ -999,6 +999,21 @@ pub struct ProjectedEvent {
 pub struct SanitizationError {
     code: crate::outcome::Code,
     field: &'static str,
+    /// Since 0.12.200: the recognised target a recognition record is refused for, when it is
+    /// refused for one.
+    refused_target: Option<Box<RefusedTarget>>,
+}
+
+/// Since 0.12.200: the recognised target `invalid_task_recognition_targets` refuses a recognition
+/// record for, as the record gives it: its id (absent when no result value holds it: an empty one,
+/// one too long), its region when it has one, and the frame's size, in the frame's pixels. No text
+/// that was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RefusedTarget {
+    target_id: Option<String>,
+    region: Option<crate::page_projection::Rect>,
+    frame_width: u32,
+    frame_height: u32,
 }
 
 impl SanitizationError {
@@ -1006,6 +1021,57 @@ impl SanitizationError {
         Self {
             code: code.into(),
             field,
+            refused_target: None,
+        }
+    }
+
+    /// Since 0.12.200: the refusal of a recognition record at `field` for its target `target` on a
+    /// frame of `frame` size (width, height).
+    fn recognition_target(
+        field: &'static str,
+        target: &RecognizedTarget,
+        (frame_width, frame_height): (u32, u32),
+    ) -> Self {
+        use crate::outcome::{KeyKind, key_text_fits};
+        let named = !target.target_id.is_empty() && key_text_fits(KeyKind::Id, &target.target_id);
+        Self {
+            refused_target: Some(Box::new(RefusedTarget {
+                target_id: named.then(|| target.target_id.clone()),
+                region: target.region,
+                frame_width,
+                frame_height,
+            })),
+            ..Self::new(SanitizationCode::InvalidTaskRecognitionTargets, field)
+        }
+    }
+
+    /// Since 0.12.200: whether the refusal has values beside its code ([`Self::with_values`]).
+    pub const fn has_values(&self) -> bool {
+        self.refused_target.is_some()
+    }
+
+    /// Since 0.12.200: `outcome`, an outcome of this refusal's code, with the values the refusal has
+    /// beside it: for a recognition record refused for one of its targets, that target's id
+    /// (`target_id`), its region (`box_x`, `box_y`, `box_width`, `box_height`) and the frame's size
+    /// (`frame_width`, `frame_height`). Unchanged for every other refusal.
+    pub fn with_values(&self, outcome: crate::outcome::Outcome) -> crate::outcome::Outcome {
+        let Some(refused) = self.refused_target.as_deref() else {
+            return outcome;
+        };
+        let outcome = outcome
+            .frame_width(refused.frame_width)
+            .frame_height(refused.frame_height);
+        let outcome = match &refused.target_id {
+            Some(target_id) => outcome.target_id(target_id.as_str()),
+            None => outcome,
+        };
+        match refused.region {
+            Some(region) => outcome
+                .box_x(region.x)
+                .box_y(region.y)
+                .box_width(region.width)
+                .box_height(region.height),
+            None => outcome,
         }
     }
 

@@ -189,15 +189,22 @@ impl RuntimeEvents {
     }
 
     /// A rejected draft fails with the contract's own sanitization code; the rejected
-    /// field travels in the native detail.
+    /// field travels in the native detail. Since 0.12.200 the values the check gives beside its
+    /// code, when it gives any, are the failure's (`SanitizationError::with_values`: the target a
+    /// recognition record is refused for).
     pub(crate) fn sanitize(&self, draft: EventDraft) -> RuntimeHostResult<SanitizedEventDraft> {
         draft.sanitize(&self.fingerprinter).map_err(|error| {
-            RuntimeHostError::fatal(
+            let failure = RuntimeHostError::fatal(
                 error.code(),
                 SANITIZE_RUNTIME_EVENT,
                 RuntimeErrorCode::LedgerFailure,
             )
-            .with_native_detail(error.to_string())
+            .with_native_detail(error.to_string());
+            if error.has_values() {
+                failure.with_outcome_values(|outcome| error.with_values(outcome))
+            } else {
+                failure
+            }
         })
     }
 

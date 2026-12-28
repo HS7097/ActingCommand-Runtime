@@ -1425,6 +1425,24 @@ fn schedule_game(directory: &Path, game: &str) -> Result<Option<ScheduleGame>, O
     }))
 }
 
+/// Workflow #526 standby (since 0.12.200): the servers the game root of `game` at `directory` lists
+/// packages of, for the row `standby packages`; `None` when the directory holds no game root. Read
+/// and refused as [`schedule_game`] reads and refuses one.
+pub(crate) fn game_servers(
+    directory: &Path,
+    game: &str,
+) -> Result<Option<BTreeSet<String>>, Outcome> {
+    Ok(schedule_game(directory, game)?.map(|found| {
+        found
+            .root
+            .registry
+            .listed()
+            .into_iter()
+            .map(|(_, server)| server)
+            .collect()
+    }))
+}
+
 enum PathKind {
     Directory,
     File,

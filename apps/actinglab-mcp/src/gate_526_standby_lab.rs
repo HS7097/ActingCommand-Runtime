@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #526 standby (since 0.12.193; `contracts/lab-two-entries.md` §9.3, "The standby
-//! package"): the MCP face of the core rows `standby`, `standby set` and `standby clear`. The tools
-//! this build generates from the operation table it embeds: no Runtime, no child, no clock.
+//! package"): the MCP face of the core rows `standby`, `standby set`, `standby clear` and (since
+//! 0.12.200) `standby packages`. The tools this build generates from the operation table it embeds: no
+//! Runtime, no child, no clock.
 //!
 //! - `sb_l4_the_tools_have_the_rows_names_and_parameters`: each row is offered as the tool of its name
 //!   in the core module's list, its input schema has exactly the row's parameters in their order, no
-//!   other member, and requires what the row requires; `standby` reads only and is served by a `serve`
-//!   child, which reads packages; the two that write are served in this process and are not
-//!   destructive.
+//!   other member, and requires what the row requires; `standby` and `standby packages` read only and
+//!   are served by a `serve` child, which reads packages; the two that write are served in this
+//!   process and are not destructive.
 
 use crate::tools::{self, Catalog, Listing, Serving};
 use actingcommand_contract::outcome::Outcome;
@@ -29,7 +30,7 @@ fn sb_l4_the_tools_have_the_rows_names_and_parameters() {
     let table = table::operation_table().expect("the operation table this build embeds reads");
     let catalog = Catalog::of(&table).expect("the table's tools are generated");
     let listed = catalog.listed(&Listing::Named(vec![OperationModule::Core]), &unrooted);
-    let rows: [(&str, &str, Serving, Names, Names); 3] = [
+    let rows: [(&str, &str, Serving, Names, Names); 4] = [
         (
             "standby",
             "ac_standby",
@@ -50,6 +51,13 @@ fn sb_l4_the_tools_have_the_rows_names_and_parameters() {
             Serving::Core,
             &["instance", "expected_version"],
             &["instance"],
+        ),
+        (
+            "standby packages",
+            "ac_standby_packages",
+            Serving::Child,
+            &["root"],
+            &["root"],
         ),
     ];
     for (name, tool, serving, params, required) in rows {

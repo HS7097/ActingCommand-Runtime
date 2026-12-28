@@ -2304,7 +2304,7 @@ part is the failure's `artifact_id` is the frame; `material <ref> --out <dir>` (
 it whole as `<dir>/<sha256>.png`, the file `--frame` takes (MCP `ac_material` with `mode: export`
 writes the same file into the server's materials folder). Take it in time: a pinned frame nobody
 confirmed as read is removed once `frame_retention_evidence_max_age_days` (a top-level key, 15 by
-default) have passed since its ingestion, and one confirmed as read (`evidence confirm-read`) at
+default) have passed since its ingestion, and one confirmed as read (`evidence mark-seen`) at
 the next pass ([ledger-store.md](ledger-store.md), the evidence-frame rule of the frame cleaner).
 
 The pinned frame is the device's own capture: on an instance whose resolution differs from the one

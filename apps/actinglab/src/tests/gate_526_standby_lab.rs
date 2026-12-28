@@ -19,6 +19,11 @@
 //   file names is in effect again, and the answer says so.
 // - l4, the command line's half: each row's words are read into the parameters its table row declares,
 //   and its tool has the row's name.
+// - l6 (since 0.12.200): `standby packages` lists the same game root as l1 lists it for an application
+//   bound to it, each package that may not be one with its word, with no Runtime, no install root and
+//   no state root asked for, and names what it does not judge; a root that registers none answers
+//   empty lists for each of its servers; a path that holds no game root, and a root with a file that
+//   does not read, are refused.
 // That the list and the Runtime judge alike (l5) is the runtime host's gate.
 
 use super::gate_463_s17::{instance, status};
@@ -633,7 +638,7 @@ fn sb_l4_the_command_line_reads_the_parameters_the_table_declares() {
             .collect::<Vec<_>>();
         words::parse(table, &line)
     };
-    let rows: [(&str, &str, &[&str], Value); 3] = [
+    let rows: [(&str, &str, &[&str], Value); 4] = [
         (
             "standby",
             "ac_standby",
@@ -659,6 +664,12 @@ fn sb_l4_the_command_line_reads_the_parameters_the_table_declares() {
             "ac_standby_clear",
             &["standby", "clear", A, "--expected-version", "7"],
             json!({"instance": A, "expected_version": 7}),
+        ),
+        (
+            "standby packages",
+            "ac_standby_packages",
+            &["standby", "packages", "--root", "packages/neutral"],
+            json!({"root": "packages/neutral"}),
         ),
     ];
     for (name, tool, line, params) in rows {
@@ -686,4 +697,118 @@ fn sb_l4_the_command_line_reads_the_parameters_the_table_declares() {
         read(&["standby", "set", A]).is_err(),
         "a set names its package"
     );
+}
+
+#[test]
+fn sb_l6_standby_packages_lists_a_game_root_without_a_runtime() {
+    let _guard = env_lock();
+    // The reader this program's `main` hands over; the first one stays.
+    actingcommand_lab_ops::standby::set_package_reader(cli_module::standby_packages);
+    let temp = TempDir::new().expect("tempdir");
+    write_install(temp.path());
+    let roots = temp.path().join("packages");
+    let table = cli_module::table().expect("the operation table");
+    let listed = |root: &Path| {
+        let root = root.to_str().expect("a UTF-8 path");
+        let line = ["standby", "packages", "--root", root].map(str::to_owned);
+        let call = words::parse(table, &line)
+            .unwrap_or_else(|outcome| panic!("{line:?} is read: {outcome:?}"));
+        let unasked = || -> Place { panic!("the row asks for no install root and no state root") };
+        let exit = core_ops::answer(
+            table.operation(&call.name).expect("the call's row"),
+            &call.params,
+            &Caller {
+                place: &unasked,
+                unlocated: "no state root",
+                connection: Connection::Connect(Front::Actinglab(Initiator::LabCli)),
+                budget: None,
+                cursor: CursorBinding::fresh(),
+            },
+        );
+        (exit.code, exit.line.expect("the row's line"))
+    };
+
+    let (code, line) = listed(&roots.join("neutral"));
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(line["outcome"]["code"], "lab_operation_completed", "{line}");
+    assert_eq!(
+        line["servers"],
+        json!([{
+            "game_id": "neutral",
+            "server_id": "test",
+            "packages": [{"package_id": STANDBY, "title": {"en": "Rest"}, "timeout_ms": 8000}],
+            "unfit_total": 2,
+            "unfit": [
+                {"package_id": SPENDING, "timeout_ms": 8000,
+                 "standby_problem": "designated_operation"},
+                {"package_id": STRAY, "timeout_ms": 8000, "standby_problem": "end_page_unlisted",
+                 "page_id": "lost"}
+            ]
+        }]),
+        "{line}"
+    );
+    assert_eq!(
+        line["not_judged"],
+        json!(["application_game", "models_installed"]),
+        "{line}"
+    );
+    assert_eq!(line.get("warnings"), None, "{line}");
+
+    // A root of two servers that registers none; its packages are not read.
+    let bare = roots.join("bare");
+    let pack = |package_id: &str, server: &str| {
+        json!({
+            "package_id": package_id,
+            "server": server,
+            "entry_task_id": "task",
+            "path": format!("packs/{package_id}"),
+            "file_count": 1,
+            "byte_count": 1
+        })
+    };
+    write_json_file(
+        &bare.join("bundle.json"),
+        &json!({
+            "schema_version": "actingcommand.bundle.v4",
+            "game": "bare",
+            "packs": [pack("neutral.bare.south", "south"), pack("neutral.bare.north", "north")]
+        }),
+    );
+    let (code, line) = listed(&bare);
+    assert_eq!(code, 0, "{line}");
+    let none = |server: &str| {
+        json!({"game_id": "bare", "server_id": server, "packages": [], "unfit_total": 0,
+               "unfit": []})
+    };
+    assert_eq!(
+        line["servers"],
+        json!([none("north"), none("south")]),
+        "{line}"
+    );
+    assert_eq!(line.get("warnings"), None, "{line}");
+
+    // The folder of the game roots is none itself.
+    let (code, line) = listed(&roots);
+    assert_eq!(code, 1, "{line}");
+    assert_eq!(line["outcome"]["code"], "actingctl_usage_invalid", "{line}");
+    assert_eq!(
+        line["outcome"]["values"],
+        json!({"argument": "--root", "argument_problem": "unusable"}),
+        "{line}"
+    );
+    // A root whose rules do not read.
+    write_json_file(&bare.join("schedule.json"), &json!({}));
+    let (code, line) = listed(&bare);
+    assert_eq!(code, 1, "{line}");
+    assert_eq!(
+        line["outcome"]["code"], "standard_pack_root_invalid",
+        "{line}"
+    );
+    assert!(
+        line["outcome"]["values"]["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("schedule.json")),
+        "{line}"
+    );
+    assert_eq!(line.get("servers"), None, "{line}");
 }

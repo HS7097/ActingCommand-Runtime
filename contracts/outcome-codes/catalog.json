@@ -2441,19 +2441,19 @@
     },
     "box_x": {
       "type": "integer",
-      "description": "The left edge of a click box, in the coordinate space of its task, pixels (Workflow #411 B34)."
+      "description": "The left edge of a click box, in the coordinate space of its task, pixels (Workflow #411 B34). Beside invalid_task_recognition_targets, of the refused target's region, in the frame's pixels (since 0.12.200)."
     },
     "box_y": {
       "type": "integer",
-      "description": "The top edge of a click box, in the coordinate space of its task, pixels (Workflow #411 B34)."
+      "description": "The top edge of a click box, in the coordinate space of its task, pixels (Workflow #411 B34). Beside invalid_task_recognition_targets, of the refused target's region, in the frame's pixels (since 0.12.200)."
     },
     "box_width": {
       "type": "integer",
-      "description": "The width of a click box, pixels; a point click's box is 1 wide (Workflow #411 B34)."
+      "description": "The width of a click box, pixels; a point click's box is 1 wide (Workflow #411 B34). Beside invalid_task_recognition_targets, of the refused target's region, in the frame's pixels (since 0.12.200)."
     },
     "box_height": {
       "type": "integer",
-      "description": "The height of a click box, pixels; a point click's box is 1 high (Workflow #411 B34)."
+      "description": "The height of a click box, pixels; a point click's box is 1 high (Workflow #411 B34). Beside invalid_task_recognition_targets, of the refused target's region, in the frame's pixels (since 0.12.200)."
     },
     "layer_outcome_key": {
       "type": "name",
@@ -11017,7 +11017,7 @@
           "description": "The Runtime and Tools manifests declare different interfaces."
         },
         "selection_schema_mismatch": {
-          "description": "A UI build's manifest names no installation_selection_schema of the form actingcommand.install-selection.v<N>, or N is not in its declared install-selection range (component-interfaces.md, Parse rules). (R-15b, since 0.12.35)"
+          "description": "A UI build's manifest names no installation_selection_schema of the form actingcommand.install-selection.v<N>, or N is not in its declared install-selection range (component-interfaces.md, Parse rules). (R-15b, since 0.12.35) Since 0.12.200 a build that declares install-selection [0, 0] and names no schema passes."
         }
       }
     },

@@ -255,7 +255,13 @@ impl UiDeclaration {
     /// Workflow #429 R-15b (A.4 b; `component-interfaces.md`, Parse rules): whether the UI
     /// manifest's `installation_selection_schema` agrees with this declaration, that is it is
     /// `actingcommand.install-selection.v<N>` with N in the declared `install-selection` range.
+    /// Since 0.12.200 a UI that reads no installation selection agrees too: it declares [0, 0] and
+    /// its manifest names no schema.
     pub(crate) fn agrees_with_schema(&self, schema: Option<&str>) -> bool {
+        let declared = self.speaks.get("install-selection");
+        if schema.is_none() && declared == Some(&NO_SELECTION) {
+            return true;
+        }
         let revision = schema
             .and_then(|schema| schema.strip_prefix(SELECTION_SCHEMA_PREFIX))
             .filter(|digits| {
@@ -265,7 +271,7 @@ impl UiDeclaration {
                     && !digits.starts_with('0')
             })
             .and_then(|digits| digits.parse::<u64>().ok());
-        match (revision, self.speaks.get("install-selection")) {
+        match (revision, declared) {
             (Some(revision), Some([min, max])) => *min <= revision && revision <= *max,
             _ => false,
         }
@@ -274,6 +280,8 @@ impl UiDeclaration {
 
 /// The prefix of a UI manifest's `installation_selection_schema`, before its revision.
 const SELECTION_SCHEMA_PREFIX: &str = "actingcommand.install-selection.v";
+/// The `install-selection` range of a component that reads no installation selection.
+const NO_SELECTION: [u64; 2] = [0, 0];
 
 /// The UI member's folder in a UI build and in a slot.
 pub(crate) const UI_DIR: &str = "ui";

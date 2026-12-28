@@ -75,8 +75,8 @@ pub mod capability_gap;
 // instance's remedy choices.
 pub mod remedy;
 
-// #422 LN-7c C: `evidence confirm-read` (MCP `ac_evidence_confirm_read`), the confirmation that an
-// evidence frame or a run was read.
+// #422 LN-7c C: `evidence mark-seen` (MCP `ac_evidence_mark_seen`), the confirmation that an
+// evidence frame or a run was seen, by which the next cleaning may delete it. It reads nothing.
 pub mod evidence_read;
 
 // Workflow #386 SR-6b, MCP-19b: `schedule` (MCP `ac_schedule`), the latest policy evaluation's
@@ -176,7 +176,8 @@ pub mod live_view_probe;
 
 // Workflow #526 standby (since 0.12.193): `standby`, `standby set` and `standby clear`, the package
 // an idle application rests by, which `core_ops` serves; the packages it may name are listed by the
-// program's package reader.
+// program's package reader. Since 0.12.200 `standby packages`: those of one game root, without a
+// Runtime.
 pub mod standby;
 
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
@@ -368,7 +369,7 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             &["--state-root", "--instance"]
         }
         // #422 LN-7c C: a confirmation names one frame (`--artifact`) or one run (`--run`).
-        evidence_read::COMMAND if action == Some(evidence_read::CONFIRM_READ) => {
+        evidence_read::COMMAND if action == Some(evidence_read::MARK_SEEN) => {
             &["--state-root", "--artifact", "--run"]
         }
         // Workflow #429 R-2: `set` names its preset as a word; both read the Runtime's facts.

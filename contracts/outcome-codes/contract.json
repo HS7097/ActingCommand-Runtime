@@ -11550,6 +11550,13 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "target_id": "optional",
+        "box_x": "optional",
+        "box_y": "optional",
+        "box_width": "optional",
+        "box_height": "optional",
+        "frame_width": "optional",
+        "frame_height": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -11559,9 +11566,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The recognition target list cannot describe the supplied frame.",
-      "common_causes": "There are too many targets, IDs are empty, oversized or repeated, or a target region is empty, overflows or exceeds the frame.",
-      "handling": "Check target count, unique IDs and bounds against this frame."
+      "description": "The recognition target list cannot describe the supplied frame. Since 0.12.200, when one target is refused, target_id names it, box_x, box_y, box_width and box_height are its region and frame_width and frame_height the frame's size, all in the frame's pixels.",
+      "common_causes": "There are too many targets, IDs are empty, oversized or repeated, or a target region is empty, overflows or exceeds the frame. Until 0.12.200 also a region at the right or the bottom edge of a display whose side, divided by the display scale, was rounded up.",
+      "handling": "Check target count, unique IDs and bounds against this frame. When box_x plus box_width exceeds frame_width, or box_y plus box_height exceeds frame_height, the region of target_id leaves the frame."
     },
     "invalid_task_candidate_pages": {
       "category": "error",

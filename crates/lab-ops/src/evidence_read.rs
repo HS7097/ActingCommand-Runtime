@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `actingctl evidence confirm-read (--artifact <id> | --run <id>)` (#422 LN-7c C;
-//! `rd-1026/ln7c/final-query.md` §4; Alice's ruling 70), the CLI original of MCP
-//! `ac_evidence_confirm_read` (`mcp::evidence_read`). A person or an agent confirms that it read
-//! one evidence frame, or a run (every frame captured in it before the confirmation, and its
-//! diagnostic JSON objects written before it). The confirmation is one `client.action`: kind
-//! `Command`, control `evidence_read_frame` or `evidence_read_run`, the artifact id or the run id as
-//! its path-safe value, surface `cli` here and `mcp` there; there is no other record and no new
-//! record type.
+//! `evidence mark-seen (--artifact <id> | --run <id>)` (#422 LN-7c C;
+//! `rd-1026/ln7c/final-query.md` §4; the owner's ruling 70), MCP `ac_evidence_mark_seen`. It reads
+//! nothing (`material` reads a material's content; until 0.12.200 this operation was named
+//! `evidence read`): a person or an agent confirms that it has seen one evidence frame, or a run
+//! (every frame captured in it before the confirmation, and its diagnostic JSON objects written
+//! before it). The confirmation is one `client.action`: kind `Command`, control
+//! `evidence_read_frame` or `evidence_read_run`, the artifact id or the run id as its path-safe
+//! value, surface `cli`; there is no other record and no new record type.
 //!
 //! The Runtime records it with the connection's origin: (Lab, Lab) from `actinglab`'s command
 //! line, (Cli, Cli) from the Lab's MCP server; until Workflow #434 LAB-6S4a the CLI declared the
@@ -49,8 +49,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 pub const COMMAND: &str = "evidence";
-pub const CONFIRM_READ: &str = "confirm-read";
-const USAGE: &str = "usage: actinglab evidence read (--artifact <artifact_id> | --run <run_id>)";
+pub const MARK_SEEN: &str = "mark-seen";
+const USAGE: &str =
+    "usage: actinglab evidence mark-seen (--artifact <artifact_id> | --run <run_id>)";
 /// The `surface_id` of the confirmations the CLI records.
 const CLI_SURFACE: &str = "cli";
 
@@ -297,12 +298,12 @@ pub(crate) fn parse_refusal(arguments: &[OsString]) -> Option<Outcome> {
     parse(arguments).err()
 }
 
-/// `evidence confirm-read` and the flags `flags_of` names for it, each once with a value: exactly
+/// `evidence mark-seen` and the flags `flags_of` names for it, each once with a value: exactly
 /// one of `--artifact` and `--run`, and `--state-root`. Any other word is `unknown`; an id that is
 /// not one is `not_recognised`.
 fn parse(arguments: &[OsString]) -> Result<(PathBuf, Target), Outcome> {
     match arguments.get(1).and_then(|word| word.to_str()) {
-        Some(CONFIRM_READ) => {}
+        Some(MARK_SEEN) => {}
         Some(word) => {
             return Err(cli_line::usage_invalid(
                 Some(word),
@@ -311,7 +312,7 @@ fn parse(arguments: &[OsString]) -> Result<(PathBuf, Target), Outcome> {
         }
         None => return Err(cli_line::usage_invalid(None, ArgumentProblem::Required)),
     }
-    let takes = crate::flags_of(COMMAND, Some(CONFIRM_READ)).unwrap_or_default();
+    let takes = crate::flags_of(COMMAND, Some(MARK_SEEN)).unwrap_or_default();
     let mut values = BTreeMap::<&str, String>::new();
     let mut words = arguments[2..].iter();
     while let Some(word) = words.next() {

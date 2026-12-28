@@ -157,7 +157,9 @@ pub struct StandardPackCheckResponse {
     /// package, OCR target and shared read whose chains differ; then (Workflow #522) one
     /// `package_bundle_anchor_divergent` per package, target or layout and member whose display
     /// anchor differs from the first package's on a common page; then (Workflow #411 B15) one
-    /// `package_bundle_remedy_invalid` per remedy finding; then (since 0.12.187), with the member
+    /// `package_bundle_remedy_invalid` per remedy finding; then (since 0.12.200) one
+    /// `package_bundle_page_brightness_unchecked` hint per package and page with required targets
+    /// and none that checks colour or brightness; then (since 0.12.187), with the member
     /// `unknown_screen` of `interrupts.json`, one `standard_pack_unknown_screen_time_short` per
     /// package that leads to the home page and is too short for one press on an iOS handset, and
     /// (since 0.12.188) one `standard_pack_unknown_screen_moving_short` per feature package by which
@@ -439,7 +441,9 @@ pub struct PackageBundleResponse {
     /// and store step that taps a fixed place; Workflow #522: with any root file, one
     /// `package_bundle_anchor_divergent` per differing display anchor as in the game root's
     /// check; Workflow #411 B15: with any root file, one
-    /// `package_bundle_remedy_invalid` per remedy finding; with `--schedule`, the composition's
+    /// `package_bundle_remedy_invalid` per remedy finding, and since 0.12.200 one
+    /// `package_bundle_page_brightness_unchecked` hint per pack and page as in the game root's
+    /// check; with `--schedule`, the composition's
     /// warnings, then (SS-2b) one `standard_pack_benefit_undeclared` per judged rule that
     /// declares no value, then (SS-2c) one `standard_pack_priority_tier_mismatch` per rule whose
     /// maintenance declaration disagrees with its tier, then (STOP-LINT) one

@@ -80,8 +80,8 @@ use serde_json::{Map, Value};
 /// view's probe its row `live-view probe` (slice `LIVE-VIEW-PROBE`), since Workflow #522 C its
 /// row `layout boxes` (slice `522-C`), since the offline trial of an unknown screen its row
 /// `unknown-screen probe` (slice `UNKNOWN-SCREEN-S4`), its row `color probe` (slice
-/// `COLOR-PROBE`), and since Workflow #526 standby its rows `standby`, `standby set` and `standby
-/// clear` (slice `526-STANDBY`).
+/// `COLOR-PROBE`), and since Workflow #526 standby its rows `standby`, `standby set`, `standby
+/// clear` and `standby packages` (slice `526-STANDBY`).
 /// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
 /// [`rescue_served`]); a reserved row comes with the slice that opens it.
 pub(crate) const BUILT_SLICES: [&str; 33] = [

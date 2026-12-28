@@ -2496,7 +2496,8 @@ The rule is asked twice. An instruction that names a package it refuses is `conf
 unasked. And before each run of it, on the package about to run: one that may not be a standby
 package any more is not run, and nothing is sent. The Lab's `standby`, `standby set` and `standby
 clear` (since 0.12.193) list the packages an instance may name, by the same rule, and name and clear
-one ([lab-two-entries.md](lab-two-entries.md) section 9.3, "The standby package").
+one; its `standby packages` (since 0.12.200) lists those of a game root without a Runtime
+([lab-two-entries.md](lab-two-entries.md) section 9.3, "The standby package").
 
 **Not again.** The instance counts as rested for as long as its device was not acted on since. An act
 is the begin of any run, reconnect, self-check, emulator control or ladder on the device, the

@@ -84,8 +84,8 @@ const IDENTIFIERS: [(&str, &str); 6] = [
     ("events", "task_id"),
     ("events", "correlation_id"),
     ("diagnose", "task"),
-    ("evidence read", "artifact"),
-    ("evidence read", "run"),
+    ("evidence mark-seen", "artifact"),
+    ("evidence mark-seen", "run"),
 ];
 
 /// Item 1's list, pinned (the work order: "the reverse list as a pinned table, so that a later

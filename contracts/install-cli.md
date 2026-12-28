@@ -196,7 +196,7 @@ Checks (every failure is listed, not only the first; each is a `release_check` t
    declaration valid by the parse rules (`interfaces_invalid`), and its
    `installation_selection_schema` is `actingcommand.install-selection.v<N>` with N in the
    declared `install-selection` range (`selection_schema_mismatch`; a manifest without one breaks
-   it too). Results and the kept `release.json` carry `member: "ui"`; a Runtime pair's carry no
+   it too, except, since 0.12.200, where the declared range is [0, 0]). Results and the kept `release.json` carry `member: "ui"`; a Runtime pair's carry no
    such member, so they are as before.
 
 Results: done (`commit_sha`, `tag`) with the result members `commit`, `tree`, `tag`,
