@@ -13863,10 +13863,10 @@
           "description": "The log the gate is started with, adb-gate.log in the watchdog folder of the installation, cannot be opened (os_error); none was started (since 0.12.200)."
         },
         "wmi_start_refused": {
-          "description": "The job of whoever starts the gate lets no process leave it, and WMI, asked to start it instead, did not: return_value is what Win32_Process.Create returned, 2 access denied, 3 insufficient privilege, 8 unknown failure, 9 path not found, 21 invalid parameter (since 0.12.200)."
+          "description": "The system refused the first way of starting the gate with error 5, usually because the job of whoever starts it lets no process leave it, and WMI, asked to start it instead, did not: return_value is what Win32_Process.Create returned, 2 access denied, 3 insufficient privilege, 8 unknown failure, 9 path not found, 21 invalid parameter (since 0.12.200)."
         },
         "wmi_unanswered": {
-          "description": "The job of whoever starts the gate lets no process leave it, and WMI, asked to start it instead, gave no answer: not within timeout_ms, or the caused_by link says why, PowerShell's own failure or the system's where PowerShell did not run (since 0.12.200)."
+          "description": "The system refused the first way of starting the gate with error 5, usually because the job of whoever starts it lets no process leave it, and WMI, asked to start it instead, gave no answer: not within timeout_ms, or the caused_by link says why, PowerShell's own failure or the system's where PowerShell did not run; a start WMI had taken may still come after that (since 0.12.200)."
         },
         "silent": {
           "description": "The gate that was started, or the one that stands, did not answer in time."

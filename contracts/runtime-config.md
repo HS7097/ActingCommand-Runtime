@@ -2822,7 +2822,10 @@ which an adb prints and ends at.
     wait for the watchdog's next tick, until `actingwatch status` shows `stand` and `server` of
     `adb_gate.status` as `held`; `up`. `adb_gate_started` in the watchdog's log is the gate's start, by
     either way; where `adb_gate_not_standing` comes instead, its word says what to do, and nothing was
-    touched on 5037 while no gate was started. A `config replace` while the Runtime runs
+    touched on 5037 while no gate was started. After `wmi_unanswered` a gate may still come late, and
+    it has no `adb_gate_started` line: `stand` and `server` of `actingwatch status` say whether one
+    stands, and before the port is set back wait until WMI answers again, run `--leave 5037` once more
+    and see who listens on 5037 after the change. A `config replace` while the Runtime runs
     comes to the same, except that the Runtime's first adb command may start the new server a moment
     before the gate ends the old one.
   - *From such a port to another one, or back to 5037*: `watchdog uninstall`; `down`; `--leave 5037`; end

@@ -96,9 +96,11 @@ const OPTIONS: [&str; 8] = [
 /// The file behind `--log`. It is looked for before the rest is read, so that what is wrong with that is
 /// said there too.
 pub(crate) fn log(arguments: &[OsString]) -> Option<PathBuf> {
-    let [_, file] = arguments.chunks_exact(2).find(|option| option[0] == LOG)? else {
-        return None;
-    };
+    let [_, file] = arguments
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .find(|option| option[0] == LOG)?;
     full_path(file.to_str()?)
 }
 
