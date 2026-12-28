@@ -73,7 +73,7 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `frame_store_budget_floor_applied` | warning | none | 0.12.12 | active | settled | written | The frame store used its effective memory floor because the sampled budget after the OS reserve was below that floor. |
 | `frame_store_device` | error | none | 0.12.0 | active | settled | written | The store for captured frames failed in its own work: computing its memory budget, taking a frame in or encoding it as PNG. |
 | `frame_store_flush_reserve_invalid` | error | none | 0.12.0 | active | settled | written | The frame store's settings check refuses a flush workspace reserve of zero bytes. |
-| `frame_store_invalid` | error | none | 0.12.0 | active | settled | written | The frame store's registered error for package content it finds invalid, beside frame_store_usage (invalid use) and frame_store_device (its own work failed). |
+| `frame_store_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `frame_store_memory_limit_invalid` | error | none | 0.12.0 | active | settled | written | The frame store's settings check refuses a memory cap or a memory floor of zero bytes. |
 | `frame_store_ratio_invalid` | error | none | 0.12.0 | active | settled | written | The frame store's settings check refuses a ratio that is not strictly between 0 and 1. |
 | `frame_store_usage` | error | none | 0.12.0 | active | settled | written | The frame store guards its budget, history window and frame indices against invalid use. |

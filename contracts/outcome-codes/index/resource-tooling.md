@@ -75,7 +75,7 @@ it by hand. The [summary](README.md) says what each column means. 121 codes.
 | `authoring_tree_remove_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not delete a directory tree it was replacing or cleaning up; part of the tree may already be gone. |
 | `authoring_tree_type_mismatch` | error | none | 0.12.0 | active | settled | written | A path the authoring tool was about to delete as a directory tree exists but is not a directory. |
 | `authoring_validation_empty` | error | none | 0.12.0 | active | settled | written | An authoring validation report was refused because it listed no check, or a check with a blank name. |
-| `authoring_validation_failed` | error | none | 0.12.0 | active | settled | written | The check of a staged candidate tree refused an authoring draft, so the authoring publisher stopped before it moved the current resource tree. |
+| `authoring_validation_failed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `enabling_needs_authorization` | warning | none | 0.12.68 | active | settled | written | The adoption decision selected a class other than held. |
 | `not_tried` | warning | none | 0.12.68 | active | settled | written | Lab read the trial history but found no passing record for the package content being adopted. |
 | `package_bundle_anchor_divergent` | warning | none | 0.12.184 | active | settled | written | Packages sharing a page disagree on a display anchor for the same kind of target or layout, identifier and member. |

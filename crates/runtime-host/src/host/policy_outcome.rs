@@ -2712,11 +2712,10 @@ pub(super) struct UnsettledDispatch {
 /// explicit settlement refusals (`actingcommand_ledger::SCHEDULED_SETTLEMENT_REFUSALS`, which the
 /// ledger raises as non-terminal). Every other failure, among them a ledger that cannot be read
 /// or written, stays fatal.
-const PER_RUN_SETTLEMENT_REFUSALS: [&str; 10] = [
+const PER_RUN_SETTLEMENT_REFUSALS: [&str; 9] = [
     HostCode::PolicyRunIdentityMissing.as_str(),
     HostCode::PolicyRunLeaseFactNotUnique.as_str(),
     HostCode::PolicyRunReleaseFactNotUnique.as_str(),
-    HostCode::PolicyRunFailureSeverityAmbiguous.as_str(),
     HostCode::PolicyRunTerminalInvalid.as_str(),
     HostCode::PolicyRunTerminalConflict.as_str(),
     HostCode::PolicyRunTaskRequestNotUnique.as_str(),

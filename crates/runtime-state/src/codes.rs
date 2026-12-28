@@ -21,14 +21,14 @@ actingcommand_contract::outcome_codes! {
         CatalogMigrationIdentityInvalid => "catalog_migration_identity_invalid": error / none,
         CatalogStateOwnerRequired => "catalog_state_owner_required": error / none,
         CatalogStateTooLarge => "catalog_state_too_large": error / none,
-        FactInvalidationPublicationMissing => "fact_invalidation_publication_missing": error / none,
-        FactInvalidationTriggerMissing => "fact_invalidation_trigger_missing": error / none,
+        // `fact_invalidation_publication_missing`, `fact_invalidation_trigger_missing`,
+        // `fact_projection_history_order_invalid` and `fact_projection_rollback_failed` are retired
+        // in 0.12.200 (Workflow #378, the coordinator's ruling of 12-28): 0.12.13 took away the
+        // rebuild of the fact tombstones at a start, which alone emitted them.
         FactProjectionEncodeFailed => "fact_projection_encode_failed": error / none,
-        FactProjectionHistoryOrderInvalid => "fact_projection_history_order_invalid": error / none,
         FactProjectionOriginInvalid => "fact_projection_origin_invalid": error / none,
         FactProjectionOwnerRequired => "fact_projection_owner_required": error / none,
         FactProjectionPayloadMismatch => "fact_projection_payload_mismatch": error / none,
-        FactProjectionRollbackFailed => "fact_projection_rollback_failed": error / none,
         FactProjectionTransactionFailed => "fact_projection_transaction_failed": error / none,
         FactProjectionWorkPoisoned => "fact_projection_work_poisoned": error / none,
         FactTombstoneIdentityEncodeFailed => "fact_tombstone_identity_encode_failed": error / none,

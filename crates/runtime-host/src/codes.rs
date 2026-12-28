@@ -1422,7 +1422,9 @@ actingcommand_contract::outcome_codes! {
         PolicyRunDecisionMismatch => "policy_run_decision_mismatch": error / none,
         PolicyRunDispatchUnknown => "policy_run_dispatch_unknown": error / none,
         PolicyRunExecutionIdentityMismatch => "policy_run_execution_identity_mismatch": error / none,
-        PolicyRunFailureSeverityAmbiguous => "policy_run_failure_severity_ambiguous": error / none,
+        // `policy_run_failure_severity_ambiguous` is retired in 0.12.200 (Workflow #378, the
+        // coordinator's ruling of 12-28): a failed run's class comes from its record's failure code
+        // and `failure_severe`, no longer from the record's severity.
         PolicyRunFailureStateInvalid => "policy_run_failure_state_invalid": error / none,
         PolicyRunFailureTerminalConflict => "policy_run_failure_terminal_conflict": error / none,
         PolicyRunFailureTerminalInvalid => "policy_run_failure_terminal_invalid": error / none,
@@ -3802,8 +3804,7 @@ actingcommand_contract::outcome_codes! {
     /// Codes SH-1 registers with the shapes they belong to, ahead of the slices that emit them
     /// (named on each entry): the two performance endings of a policy run that
     /// `ContainedTaskCancellationReason::PerformanceYield` reads (register P7; Workflow #385 PERF
-    /// §11, M387 §3.2), and the refusal of the reserved single-touch path drag (register
-    /// §1.18; Workflow #406).
+    /// §11, M387 §3.2).
     pub(crate) enum ShapeHostCode {
         /// Info. A policy run hit its wall-clock ceiling after pacing lengthened it, or was
         /// preempted while held; it ends and is owed a rerun (keys `instance_id`,
@@ -3813,10 +3814,9 @@ actingcommand_contract::outcome_codes! {
         /// the default ladder item starts once performance releases the instance (keys
         /// `instance_id`, `held_ms`, `timeout_ms`; P-h).
         PerfHoldExpired => "perf_hold_expired": info / planned_stop,
-        /// Error. An input request names an action this build decodes but does not perform: the
-        /// single-touch path drag was reserved until #406 T-3. Nothing reaches the device. Since
-        /// T-3 performs the path drag, nothing emits it; it stays registered.
-        InputActionUnsupported => "input_action_unsupported": error / none,
+        // `input_action_unsupported` is retired in 0.12.200 (Workflow #378, the coordinator's
+        // ruling of 12-28): it refused the single-touch path drag, reserved until #406 T-3
+        // performed it (register §1.18, §1.137), and nothing has emitted it since.
     }
 }
 // ---- Workflow #383 SH-1: end ----

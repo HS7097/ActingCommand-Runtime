@@ -14744,11 +14744,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or recoverable. No path in this build emits this code: the host no longer reads that from the record's severity.",
-      "common_causes": "None in this build. A failed run's class now comes from the failure code and the failure_severe flag in the record's payload, which always give severe or recoverable. The code is still named only in the list of refusals that make a start set one run aside instead of failing.",
-      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the ledger and the outcome, note which Runtime version wrote it, and report a defect. Do not rerun the task, and do not infer from it how the run ended or what it did on the device; the run's own task.failed record says how it ended."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or recoverable. Nothing emitted it any more: the host no longer reads that from the record's severity.",
+      "common_causes": "None when it was retired. A failed run's class comes from the failure code and the failure_severe flag in the record's payload, which always give severe or recoverable. The code was still named in the list of refusals that make a start set one run aside instead of failing; 0.12.200 takes it off that list.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. For an older outcome keep the ledger and note which Runtime version wrote it. Do not rerun the task on it, and do not infer from it how the run ended: the run's own task.failed record says that."
     },
     "policy_run_failure_state_invalid": {
       "category": "error",
@@ -22995,11 +22996,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. No path in this build emits this code: the one action it was registered for, the single-touch path drag, is now performed.",
-      "common_causes": "None in this build. The host no longer refuses any action because its build cannot perform it. What the instance's own input cannot perform is reported under another code, for example input_key_unsupported or nemu_input_capability_unsupported for a key.",
-      "handling": "Seeing it means the answer came from another Runtime version or an internal invariant broke. Keep the request and its receipt, note the client and Runtime versions, and report a defect. Do not send the input again on it. For an action the instance's input cannot perform, follow the code that this build gives."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. The one action it was registered for, the single-touch path drag, is performed now, so nothing emitted it any more.",
+      "common_causes": "An input request that named the path drag, in a build that did not perform it yet. What the instance's own input cannot perform is reported under another code, for example input_key_unsupported or nemu_input_capability_unsupported for a key.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. For an older answer note the client and Runtime versions; nothing of that request reached the device. For an action the instance's input cannot perform, follow the code the build gives."
     },
     "device_link_lost": {
       "category": "error",

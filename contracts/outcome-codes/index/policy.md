@@ -127,7 +127,7 @@ means. 135 codes.
 | `selection_evaluation_aborted` | error | none | 0.9.0 | retired | settled | written | An unknown selection outcome used to abort the entire scheduling evaluation, including candidates on other instances. |
 | `selection_input_unknown` | warning | none | 0.12.0 | active | settled | written | An unknown selection input could not be resolved by refreshing instance facts. |
 | `selection_policy_invalid` | error | none | 0.12.0 | active | settled | written | The catalog's selection document could not score an instance's candidates, so the whole evaluation failed. |
-| `selection_unknown_clause_ignored` | warning | declaration_error | 0.12.0 | active | settled | written | Meant as a warning that a gate or term (rule_id) of the scheduling layer's selection document declares a clause (unknown_clause) which that layer does not… |
+| `selection_unknown_clause_ignored` | warning | declaration_error | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `spend_line_pressed` | info | none | 0.12.104 | active | settled | written | A judged task's run would leave a pool below the spending line set on it, so its net benefit was charged for the units it would take from below that line. |
 | `step_budget_exhausted` | warning | none | 0.12.0 | active | settled | written | The forward projection used all evaluation steps before reaching the horizon. |
 | `strategy_catalog_mismatch` | error | none | 0.12.0 | active | settled | written | The strategic projection could not use the supplied catalog generation or one of its required templates. |

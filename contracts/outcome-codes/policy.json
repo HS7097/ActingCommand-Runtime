@@ -181,11 +181,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Meant as a warning that a gate or term (rule_id) of the scheduling layer's selection document declares a clause (unknown_clause) which that layer does not apply. No code path of this build produces it.",
-      "common_causes": "None in this build. The scheduling layer applies none of the document's on_unknown clauses, and nothing reports that a document declares a drop_candidate or substitute clause there. A candidate that meets an unknown input is deferred with selection_input_unknown or with one of the fact_refresh codes, whatever the clause says.",
-      "handling": "Seeing it means an internal invariant is broken or two component versions do not match: keep the outcome with rule_id and unknown_clause, the scheduling catalog in use and the build id, and report a defect. Do not retry, and do not edit the document on account of it. Its absence does not mean that the document's clauses take effect: the scheduling layer ignores every one of them without a warning."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200. It was meant as a warning that a gate or term (rule_id) of the scheduling layer's selection document declares a clause (unknown_clause) which that layer does not apply. Nothing emitted it.",
+      "common_causes": "None when it was retired. The scheduling layer applies none of the document's on_unknown clauses, and nothing reports that a document declares a drop_candidate or substitute clause there. A candidate that meets an unknown input is deferred with selection_input_unknown or with one of the fact_refresh codes, whatever the clause says.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. Its absence does not mean that the document's clauses take effect: the scheduling layer ignores every one of them without a warning."
     },
     "policy_evaluation_input_invalid": {
       "category": "error",
