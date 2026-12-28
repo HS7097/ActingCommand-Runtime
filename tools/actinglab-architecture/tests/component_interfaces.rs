@@ -572,7 +572,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `ScheduleExplanation.with_paused_tasks` with the answer's `paused_tasks`, which only a request
 ///   that asks sends and gets, `until_unix_ms` of a live view that follows a run, a member of revision
 ///   34, and the run and the frame a live view's slot names; every request without them is byte for
-///   byte that of 44 and answered as before, so `min` stays: [18, 45].
+///   byte that of 44 and answered as before, so `min` stays: [18, 45]. An emulator renumbered (0.12.200)
+///   raises `max` to 46: the request member `ApplyInstanceChange.with_device` with the answer's
+///   `device`, which only a request that asks sends and gets; every request without it is byte for byte
+///   that of 45 and answered as before, so `min` stays: [18, 46].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -585,7 +588,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 45]),
+    ("runtime-client", [18, 46]),
     ("runtime-outcomes", [1, 1]),
 ];
 

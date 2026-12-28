@@ -1177,6 +1177,29 @@ fn policy_row(alias: &str, game: &str, server: &str) -> Value {
     })
 }
 
+/// The section `policy` without a catalog whose instances are bound as `rows` say.
+fn policy_of(rows: Vec<Value>) -> Value {
+    json!({
+        "facts": {
+            "ledger_position": 0,
+            "fact_snapshot_id": "b1_1a",
+            "facts": [],
+            "outcomes": [],
+            "tasks": [],
+            "instances": rows
+        },
+        "resources": {
+            "pools": [],
+            "hosts": [{
+                "host_id": HOST,
+                "cpu_available_milli": 1000,
+                "gpu_available_milli": 1000,
+                "io_available_milli": 1000
+            }]
+        }
+    })
+}
+
 // catalog_preflight_515_actingd (the review's "not covered": `added_binding`, which the host's dry
 // run of an instance added composes the scheduler workbench's rules with, was only ever written by
 // hand). A and B in use in composer mode (a `policy` without a catalog, both rows bound to one game
@@ -1190,25 +1213,10 @@ fn catalog_preflight_515_actingd_an_added_instances_game_and_server_are_read_fro
     let ids = vec![instance_id(), instance_id()];
     let mut json = file(root.path(), vec![entry(A, ids[0]), entry(B, ids[1])]);
     json["standard_packs"] = json!({"root": "packages"});
-    json["policy"] = json!({
-        "facts": {
-            "ledger_position": 0,
-            "fact_snapshot_id": "b1_1a",
-            "facts": [],
-            "outcomes": [],
-            "tasks": [],
-            "instances": [policy_row(A, GAME, SERVER), policy_row(B, GAME, SERVER)]
-        },
-        "resources": {
-            "pools": [],
-            "hosts": [{
-                "host_id": HOST,
-                "cpu_available_milli": 1000,
-                "gpu_available_milli": 1000,
-                "io_available_milli": 1000
-            }]
-        }
-    });
+    json["policy"] = policy_of(vec![
+        policy_row(A, GAME, SERVER),
+        policy_row(B, GAME, SERVER),
+    ]);
     let in_use = in_use_written(root, ids, json);
 
     let added = instance_id();
@@ -1322,37 +1330,55 @@ fn with_members(in_use: &InUse, at: usize, members: &[(&str, Value)]) -> Value {
 }
 
 // b1_4_a (contracts/runtime-interface.md, "A change of an entry"): A, a fixture, and the emulator D
-// bound by discovery are in use. Each member of D's entry a running Runtime does not take
-// (`instance_index`, `nemu_app_index`, `device_group`) changed alone, two of them beside
-// ones it takes (a backend among them since hot slice 4), and D's row of the policy are
-// `unsupported_change` naming D and exactly those members by path, so the file takes the restart path.
+// bound by discovery are in use, each with its row of the policy. Each member of D's entry a running
+// Runtime does not take (`instance_id`, `device_group`) changed alone and both beside ones it takes (a
+// backend among them since hot slice 4, the emulator's number since 0.12.200), and D's row of the
+// policy, alone and beside such a one, are `unsupported_change` naming D and exactly those members by
+// path, so the file takes the restart path.
 #[test]
 fn b1_4_a_the_members_only_a_restart_takes_are_named_by_path() {
+    let root = TempDir::new().expect("tempdir");
+    fs::create_dir_all(root.path().join("packages")).expect("the standard-pack root");
     let ids = vec![instance_id(), instance_id()];
     let entries = vec![entry(A, ids[0]), discovered(D, ids[1], 2)];
-    let in_use = in_use_of(ids, entries);
+    let mut json = file(root.path(), entries);
+    json["standard_packs"] = json!({"root": "packages"});
+    json["policy"] = policy_of(vec![
+        policy_row(A, GAME, SERVER),
+        policy_row(D, GAME, SERVER),
+    ]);
+    let in_use = in_use_written(root, ids, json);
     let path = |member: &str| format!("instances[{D}].{member}");
     let index = ("instance_index", json!(3));
     let clone = ("nemu_app_index", json!(0));
+    let id = ("instance_id", json!(instance_id()));
     let group = ("device_group", json!(GROUP));
     let capture = ("capture_backend", json!("nemu_ipc"));
     let taken = ("stuck_recovery", json!(false));
-    for (ms, members, named) in [
-        (81, vec![index.clone()], vec![path("instance_index")]),
-        (82, vec![clone.clone()], vec![path("nemu_app_index")]),
-        (83, vec![group], vec![path("device_group")]),
+    let row = "policy.facts.instances".to_owned();
+    for (ms, members, row_changed, named) in [
+        (81, vec![id.clone()], false, vec![path("instance_id")]),
+        (82, vec![group.clone()], false, vec![path("device_group")]),
+        (
+            83,
+            vec![capture, index.clone(), group.clone()],
+            false,
+            vec![path("device_group")],
+        ),
         (
             84,
-            vec![capture.clone(), clone.clone()],
-            vec![path("nemu_app_index")],
+            vec![taken, clone, id, group],
+            false,
+            vec![path("device_group"), path("instance_id")],
         ),
-        (
-            85,
-            vec![taken, capture, clone, index],
-            vec![path("instance_index"), path("nemu_app_index")],
-        ),
+        (85, Vec::new(), true, vec![row.clone()]),
+        (89, vec![index], true, vec![row]),
     ] {
-        let refusal = refused(in_use.judge(ms, &with_members(&in_use, 1, &members)));
+        let mut candidate = with_members(&in_use, 1, &members);
+        if row_changed {
+            candidate["policy"]["facts"]["instances"][1]["server_id"] = json!(SERVER_C);
+        }
+        let refusal = refused(in_use.judge(ms, &candidate));
         assert_eq!(
             refusal.problem(),
             InstanceChangeProblem::UnsupportedChange,
@@ -1360,6 +1386,101 @@ fn b1_4_a_the_members_only_a_restart_takes_are_named_by_path() {
         );
         assert_eq!(refusal.alias(), Some(D), "{ms}");
         assert_eq!(refusal.keys(), named, "{ms}");
+    }
+}
+
+// renumber_a (since 0.12.200, Workflow #513, an emulator renumbered; the coordinator's rulings of
+// 12-28): of the fixture A, the emulator D bound by its number and the emulator E bound by its name, D's
+// number, the number of its application's clone, its number given up for a name, two of them, and one
+// beside the two backends and a member taken in place are D's change in exactly those members, and so is
+// E's other name E's; in a dry run and in an apply's read alike, which hands the host the registration
+// the entry gives, to be completed from a discovery. Each needs the instance quiet. A change of D that
+// says nothing of its emulator hands none. Goes red when such a file takes the restart, and when the
+// host is given no registration to put in the place of the one it has.
+#[test]
+fn renumber_a_which_emulator_an_entry_is_is_its_change() {
+    let ids = vec![instance_id(), instance_id(), instance_id()];
+    let mut by_name = discovered(E, ids[2], 0);
+    let members = by_name.as_object_mut().expect("E's entry");
+    members.remove("instance_index");
+    members.insert("instance_name".to_owned(), json!("neutral-e"));
+    let entries = vec![entry(A, ids[0]), discovered(D, ids[1], 2), by_name];
+    let in_use = in_use_of(ids, entries);
+    let index = ("instance_index", json!(3));
+    let clone = ("nemu_app_index", json!(0));
+    let named = ("instance_name", json!("neutral-d"));
+    let touch = ("touch_backend", json!("maatouch"));
+    let capture = ("capture_backend", json!("scrcpy"));
+    let taken = ("stuck_recovery", json!(false));
+    for (ms, at, set, changed, registers) in [
+        (111, 1, vec![index.clone()], vec!["instance_index"], true),
+        (112, 1, vec![clone.clone()], vec!["nemu_app_index"], true),
+        (
+            113,
+            1,
+            vec![named.clone()],
+            vec!["instance_index", "instance_name"],
+            true,
+        ),
+        (
+            114,
+            1,
+            vec![index.clone(), clone],
+            vec!["instance_index", "nemu_app_index"],
+            true,
+        ),
+        (
+            115,
+            1,
+            vec![index, touch.clone(), capture, taken],
+            vec![
+                "capture_backend",
+                "instance_index",
+                "stuck_recovery",
+                "touch_backend",
+            ],
+            true,
+        ),
+        (116, 2, vec![named], vec!["instance_name"], true),
+        (117, 1, vec![touch], vec!["touch_backend"], false),
+    ] {
+        let mut candidate = with_members(&in_use, at, &set);
+        let entry = candidate["instances"][at]
+            .as_object_mut()
+            .expect("the entry");
+        if entry.contains_key("instance_name") {
+            entry.remove("instance_index");
+        }
+        let instance = Some(([A, D, E][at].to_owned(), in_use.ids[at]));
+        let judged = in_use
+            .judge(ms, &candidate)
+            .unwrap_or_else(|refusal| panic!("{ms}: {}", refusal.problem().as_str()));
+        assert_eq!(judged.kind, InstanceChangeKind::Change, "{ms}");
+        assert_eq!(judged.instance, instance, "{ms}");
+        assert_eq!(judged.changed_members, changed, "{ms}");
+
+        let sha256 = write(&in_use.root.path().join(LIVE), &candidate);
+        let configuration = match in_use.reader.reassemble_configuration(&sha256, &[]) {
+            Ok(configuration) => configuration,
+            Err(refusal) => panic!("{ms}: the apply's read: {}", refusal.problem().as_str()),
+        };
+        assert_eq!(configuration.candidate.instance, instance, "{ms}");
+        assert_eq!(configuration.candidate.changed_members, changed, "{ms}");
+        assert_eq!(configuration.application_id, None, "{ms}");
+        assert_eq!(
+            matches!(configuration.added, Some(AddedInstance::Deferred(_))),
+            registers,
+            "{ms}"
+        );
+        assert_eq!(configuration.added.is_some(), registers, "{ms}");
+    }
+    for member in actingcommand_contract::EMULATOR_MEMBERS {
+        assert_eq!(
+            instance_member_change(member),
+            Some(InstanceMemberChange::Quiet),
+            "{member}"
+        );
+        assert_eq!(handset_member_change(member), None, "{member}");
     }
 }
 

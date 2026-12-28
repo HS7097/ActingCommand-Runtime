@@ -149,7 +149,9 @@ stream only the views read, and the work goes on with its own backend.
   nothing: it shows the screen, as a session's stream does (S3, item 3). Since 0.12.190 the Runtime
   closes it before it stops the device's emulator itself (a stop or a restart, a person's, the idle
   action's or the recovery ladder's): that is a close like any other, never a failure, and an open
-  under way gives up without a line. The stop waits for it 5 seconds at most.
+  under way gives up without a line. The stop waits for it 5 seconds at most. Since 0.12.200 a changed
+  file that puts the application on another emulator closes it likewise, and one of the new emulator
+  opens after it ([runtime-interface.md](runtime-interface.md), "The emulator").
 - **For the views alone** (item 2). No run, no Lab operation, no observation and no monitor probe
   reads it. It takes no session, no lease and no admission, writes no record, and changes neither
   the schedule nor the idle action: an emulator with a view open is stopped as any other.

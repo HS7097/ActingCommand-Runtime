@@ -1378,6 +1378,67 @@ mod tests {
         );
     }
 
+    // Since 0.12.200 (Workflow #513, an emulator renumbered): an entry the Runtime holds itself, changed
+    // from the number of its emulator to its name, resolves to the emulator it is on already: the place
+    // it is held at is no other entry's. Under the number of another entry's emulator it is refused
+    // `candidate_invalid`, that one's `undeclared_shared_device` its cause, and by a name two emulators
+    // have `discovery_failed`, the start's `instance_discovery_ambiguous` its cause; on an emulator
+    // that is stopped it resolves. An explicit entry is alike no sharer of its own endpoint. Goes red
+    // when an entry stands in its own way, or another's place is passed over with it.
+    #[test]
+    fn renumber_unit_an_entrys_own_place_is_no_other_entrys() {
+        let at = |port: u16| Some(("127.0.0.1".to_owned(), port));
+        let held = vec![
+            ("neutral.changed".to_owned(), 0, at(16384)),
+            ("neutral.held".to_owned(), 2, at(16448)),
+        ];
+        let resolved = |binding: Value| {
+            let mut provider = provider_of(vec![entry_of("neutral.changed", binding)]);
+            let entry = provider.deferred.remove(0);
+            let changed = Box::new(AddedDeferred::new(
+                entry,
+                provider.device_groups,
+                held.clone(),
+            ));
+            changed.resolve(&discovery_report()).map(|spec| {
+                assert_eq!(spec.alias(), "neutral.changed");
+            })
+        };
+        for binding in [
+            json!({"instance_name": "neutral-a"}),
+            json!({"instance_index": 1}),
+        ] {
+            if let Err(refused) = resolved(binding.clone()) {
+                panic!("{binding}: {}", refused.problem().as_str());
+            }
+        }
+        let refused =
+            resolved(json!({"instance_index": 2})).expect_err("the held entry's emulator");
+        assert_eq!(refused.problem(), InstanceChangeProblem::CandidateInvalid);
+        assert_undeclared_sharing(
+            refused.cause().expect("the start's refusal"),
+            ["neutral.held", "neutral.changed"],
+            "instance_index",
+        );
+        let refused =
+            resolved(json!({"instance_name": "neutral-dup"})).expect_err("two of one name");
+        assert_eq!(refused.problem(), InstanceChangeProblem::DiscoveryFailed);
+        let cause = refused.cause().expect("the start's refusal");
+        assert!(cause.is(ActingdCode::InstanceDiscoveryAmbiguous), "{cause}");
+
+        let root = tempfile::TempDir::new().expect("tempdir");
+        let groups = provider_of(vec![entry_of(
+            "neutral.changed",
+            json!({
+                "adb_path": root.path().join("missing-adb.exe"),
+                "host": "127.0.0.1",
+                "port": 16384
+            }),
+        )])
+        .device_groups;
+        assert!(undeclared_sharing_of_explicit("neutral.changed", &held, &groups).is_none());
+    }
+
     // Workflow #513 B1-1b (`undeclared_sharing_of_explicit`): an added explicit entry bound to the
     // host and port of an instance the Runtime holds bound by discovery, outside one device group,
     // is the start's `undeclared_shared_device` (the explicit entry first, `port`); one on another

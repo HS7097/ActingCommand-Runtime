@@ -3031,8 +3031,14 @@ fn hot_change(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(true));
     members.insert("changed".to_owned(), record);
-    // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened.
-    for member in ["hold", "next", instance_change::BACKENDS] {
+    // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened. Since
+    // 0.12.200: `device`, the emulator a changed entry was on and the one it is on now.
+    for member in [
+        "hold",
+        "next",
+        instance_change::BACKENDS,
+        instance_change::DEVICE,
+    ] {
         if let Some(value) = applied.members.get(member) {
             members.insert(member.to_owned(), value.clone());
         }

@@ -199,7 +199,7 @@ fn applied_host(state_root: &Path, ids: [InstanceId; 3], game_c: &str) -> Runtim
 }
 
 /// C's registration, a device instance on the default target.
-fn spec_of(alias: &str, id: InstanceId) -> InstanceSpec {
+pub(super) fn spec_of(alias: &str, id: InstanceId) -> InstanceSpec {
     let adb = AdbConfig {
         adb_path: "neutral-adb".to_owned(),
         ..AdbConfig::default()

@@ -42,6 +42,12 @@
 // - `hot4_t4_the_release_hold_of_a_change_that_kept_its_hold_says_whether_its_backends_opened`: with a
 //   dropped backend instruction, whose way back is a command of its own;
 // - `hot4_t5_a_change_refused_for_a_fence_names_the_way_out_in_order`.
+// An emulator renumbered (since 0.12.200):
+// - `renumber_l1_the_pause_is_handed_back_only_when_both_emulators_have_one_name`: another name, and a
+//   Runtime that does not say, keep it for a person, the answer naming both emulators and the ways on;
+// - `renumber_l2_a_refused_number_puts_the_file_back_and_hands_the_pause_back`: no restart;
+// - `renumber_l3_op_resume_keeps_the_pause_unless_the_runtime_said_one_name`;
+// - `renumber_l4_another_partys_pause_is_never_said_to_be_the_operations`.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep.
 
 use super::files;
@@ -52,8 +58,8 @@ use super::gate_513_b1_3b::{
     step_of, top_code, top_value, unfinished,
 };
 use actingcommand_contract::{
-    InstanceChangeKind, SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck,
-    SchedulingResumeTouchCheck,
+    InstanceChangeKind, InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView,
+    SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck, SchedulingResumeTouchCheck,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -300,12 +306,9 @@ fn b14_t3_a_file_that_is_no_such_change_restarts_and_names_its_keys() {
         ),
         (
             "restart-member",
-            FakeChange::RefusedNaming(
-                "unsupported_change",
-                &["instances[neutral.a].instance_index"],
-            ),
+            FakeChange::RefusedNaming("unsupported_change", &["instances[neutral.a].device_group"]),
             "instance_change_refused",
-            json!(["instances[neutral.a].instance_index"]),
+            json!(["instances[neutral.a].device_group"]),
         ),
         (
             "unanswered",
@@ -1360,4 +1363,236 @@ fn hot4_t5_a_change_refused_for_a_fence_names_the_way_out_in_order() {
         assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
         assert!(!unfinished(&root), "{case}");
     }
+}
+
+/// Since 0.12.200: the member that says which emulator the entry is, and what a Runtime declares that
+/// answers both emulators when it is asked.
+const NUMBER: &[&str] = &["instance_index"];
+const ANSWERS_THE_DEVICE: [u64; 2] = [12, 46];
+
+/// An emulator of the vendor's tool, running.
+fn emulator(index: u16, name: &str) -> InstanceDeviceView {
+    InstanceDeviceView {
+        kind: InstanceDeviceKind::Emulator,
+        system: None,
+        instance_index: Some(index),
+        instance_name: Some(name.to_owned()),
+        running: Some(true),
+    }
+}
+
+/// The emulator of [`TARGET`] under another number, now named `name`.
+fn renumbered(name: &str) -> InstanceDeviceChange {
+    InstanceDeviceChange::between(emulator(3, "neutral-one"), emulator(7, name))
+}
+
+// Goes red when the pause is lifted though the emulator under the new number may be another one, when it
+// is kept though both have one name, when the answer does not say why or how to go on, when the kept
+// pause cannot be ended by the command `next` names, and when a Runtime is asked what it does not know.
+#[test]
+fn renumber_l1_the_pause_is_handed_back_only_when_both_emulators_have_one_name() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, client, device, same_name) in [
+        (
+            "one-name",
+            ANSWERS_THE_DEVICE,
+            Some(renumbered("neutral-one")),
+            json!(true),
+        ),
+        (
+            "two-names",
+            ANSWERS_THE_DEVICE,
+            Some(renumbered("neutral-two")),
+            json!(false),
+        ),
+        ("not-said", ANSWERS_THE_DEVICE, None, Value::Null),
+        ("not-asked", [12, 45], None, Value::Null),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, client);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        *host.runtime.device.borrow_mut() = device.clone();
+        answers(&host, NUMBER, Some(reconnect(None)));
+
+        let (line, exit) = replace(&host, &root, &file);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(top_code(&line), "install_command_done", "{case}: {line}");
+        assert_eq!(
+            host.runtime.devices_asked.get(),
+            usize::from(client == ANSWERS_THE_DEVICE),
+            "{case}"
+        );
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert_eq!(line["changed"]["quiet"], json!(true), "{case}: {line}");
+        let said = &line["device"];
+        assert_eq!(said["alias"], TARGET, "{case}: {line}");
+        assert_eq!(said["same_name"], same_name, "{case}: {line}");
+        assert_eq!(
+            said["to"],
+            json!(device.as_ref().map(|device| &device.to)),
+            "{case}: {line}"
+        );
+        let reason = hold_reason(&host);
+        let mut expected = vec![
+            "dry run".to_owned(),
+            format!("pause {TARGET} {reason}"),
+            "apply".to_owned(),
+        ];
+        let kept = same_name != json!(true);
+        if !kept {
+            expected.push(format!("resume {TARGET}"));
+        }
+        assert_eq!(request_words(&host), expected, "{case}");
+        assert_eq!(line["hold"]["kept"], json!(kept), "{case}: {line}");
+        assert_eq!(
+            host.runtime.pause_of(TARGET),
+            kept.then(|| reason.clone()),
+            "{case}"
+        );
+        assert!(!unfinished(&root), "{case}");
+        let written = new_journals(&root, &before);
+        assert_eq!(written.len(), 1, "{case}: {written:?}");
+        let journal = &written[0].1;
+        assert_eq!(
+            step_of(journal, "release_hold")["state"],
+            "done",
+            "{case}: {journal}"
+        );
+        if !kept {
+            assert!(said.get("note").is_none(), "{case}: {line}");
+            assert!(line.get("next").is_none(), "{case}: {line}");
+            continue;
+        }
+        assert!(said["note"].is_string(), "{case}: {line}");
+        assert_eq!(
+            said["change_back"],
+            json!(["config", "restore", journal["inputs"]["backup"]]),
+            "{case}: {line}"
+        );
+        assert_eq!(
+            line["next"]["release_hold"],
+            json!(["release-hold", reason]),
+            "{case}: {line}"
+        );
+
+        let (released, exit) = rescue_line(&host, &root, "release-hold", json!({"reason": reason}));
+        assert_eq!(exit, 0, "{case}: {released}");
+        assert_eq!(released["hold"]["kept"], json!(false), "{case}: {released}");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
+        assert!(!restarted(&host), "{case}: {:?}", request_words(&host));
+        assert!(!unfinished(&root), "{case}");
+    }
+}
+
+// Goes red when a number the vendor's tool does not report, or one another entry has, restarts the
+// Runtime, leaves the new file in place, or leaves the instance paused.
+#[test]
+fn renumber_l2_a_refused_number_puts_the_file_back_and_hands_the_pause_back() {
+    let temp = TempDir::new().expect("tempdir");
+    for problem in ["discovery_failed", "candidate_invalid"] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{problem}")));
+        let root = running(temp.path(), problem, &host, ANSWERS_THE_DEVICE);
+        let old = fs::read(root.join("actingd.config.json")).expect("the configuration");
+        let (file, _) = changed_file(temp.path(), &root);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Changed(TARGET, NUMBER),
+            FakeChange::Refused(problem),
+        ]);
+
+        let (line, exit) = replace(&host, &root, &file);
+        assert_eq!(exit, 1, "{problem}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "config_refused_by_target",
+            "{problem}: {line}"
+        );
+        let refused = link_of(&line["outcome"], "instance_change_refused").expect("the refusal");
+        assert_eq!(
+            refused["values"]["instance_change_problem"], problem,
+            "{line}"
+        );
+        assert!(line.get("device").is_none(), "{problem}: {line}");
+        assert_eq!(line["hold"]["kept"], json!(false), "{problem}: {line}");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{problem}");
+        assert!(!restarted(&host), "{problem}: {:?}", request_words(&host));
+        assert_eq!(
+            fs::read(root.join("actingd.config.json")).expect("the configuration"),
+            old,
+            "{problem}"
+        );
+        assert!(!unfinished(&root), "{problem}");
+    }
+}
+
+// The apply's answer never came. Found in effect by `op resume`, nobody knows which emulator it is: the
+// pause stays, and the answer says so. Sent again and answered with one name, the pause is handed back.
+// Goes red when an answer that never came counts as one name.
+#[test]
+fn renumber_l3_op_resume_keeps_the_pause_unless_the_runtime_said_one_name() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, in_use) in [("in-use", true), ("sent-again", false)] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, ANSWERS_THE_DEVICE);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        *host.runtime.device.borrow_mut() = Some(renumbered("neutral-one"));
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Changed(TARGET, NUMBER),
+            FakeChange::Lost { applied: false },
+            FakeChange::Changed(TARGET, NUMBER),
+        ]);
+        let (line, exit) = replace(&host, &root, &file);
+        assert_ne!(exit, 0, "{case}: {line}");
+        assert_eq!(
+            top_code(&line),
+            "install_operation_interrupted",
+            "{case}: {line}"
+        );
+        let reason = hold_reason(&host);
+        if in_use {
+            *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+        }
+
+        let id = new_journals(&root, &before)[0].0.clone();
+        let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_eq!(exit, 0, "{case}: {resumed}");
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert_eq!(resumed["hold"]["kept"], json!(in_use), "{case}: {resumed}");
+        assert_eq!(
+            host.runtime.pause_of(TARGET),
+            in_use.then_some(reason),
+            "{case}"
+        );
+        assert_eq!(
+            resumed["device"]["same_name"],
+            if in_use { Value::Null } else { json!(true) },
+            "{case}: {resumed}"
+        );
+        assert!(!unfinished(&root), "{case}");
+    }
+}
+
+// The instance is paused by a person already: the operation sets no pause of its own, so it keeps none,
+// whatever the emulator is named, and theirs stays. Goes red when the answer names a release of a pause
+// that is not the operation's.
+#[test]
+fn renumber_l4_another_partys_pause_is_never_said_to_be_the_operations() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "theirs", &host, ANSWERS_THE_DEVICE);
+    let (file, changed) = changed_file(temp.path(), &root);
+    host.runtime.pause_as(TARGET, PERSON);
+    *host.runtime.device.borrow_mut() = Some(renumbered("neutral-two"));
+    answers(&host, NUMBER, None);
+
+    let (line, exit) = replace(&host, &root, &file);
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(config_of(&root), changed);
+    assert_eq!(line["device"]["same_name"], json!(false), "{line}");
+    assert_eq!(line["hold"]["kept"], json!(false), "{line}");
+    assert!(line.get("next").is_none(), "{line}");
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(PERSON));
+    assert!(!restarted(&host), "{:?}", request_words(&host));
+    assert!(!unfinished(&root));
 }
