@@ -168,6 +168,23 @@ fn moved(ends: [On; 2]) -> Edit {
     }
 }
 
+/// What the daemon's reader hands over of A, as the instance `id`, on `to`: a phone's registration as it is, an
+/// emulator's to be completed from a discovery that binds it.
+fn registered_on(
+    to: On,
+    id: InstanceId,
+) -> impl Fn(&mut AppliedConfiguration) + Send + Sync + 'static {
+    move |applied: &mut AppliedConfiguration| {
+        applied.added = Some(match to {
+            On::Emulator(emulator) => {
+                applied.candidate.discovery_bound = BTreeSet::from([id]);
+                AddedInstance::Deferred(Box::new(ByNumber { id, emulator }))
+            }
+            On::Phone(_) => AddedInstance::Registered(InstanceSpec::real(to.registration(id))),
+        });
+    }
+}
+
 /// One root of the tests, A on the first of `ends` in the file in use and on the second in the changed one.
 struct Moving {
     root: TempDir,
@@ -242,21 +259,18 @@ impl Moving {
         .expect("the restart of the changed file")
     }
 
-    /// The reader answers with the file `edit`, whose entry of A discovery binds or not and is registered
-    /// as `added` says.
+    /// The reader answers with the file `edit`, what it hands over of it completed by `complete`: nothing of
+    /// A is registered or bound by discovery otherwise.
     fn answer_with(
         &self,
         bench: &EditBench,
         edit: &Edit,
-        by_discovery: bool,
-        added: impl Fn() -> Option<AddedInstance> + Send + Sync + 'static,
+        complete: impl Fn(&mut AppliedConfiguration) + Send + Sync + 'static,
     ) {
         let file = ChangedFile::of(&self.root, self.ids, edit);
-        let a = self.ids[0];
         bench.reader.answer_with(Box::new(move || {
             let mut applied = file.read();
-            applied.candidate.discovery_bound = by_discovery.then_some(a).into_iter().collect();
-            applied.added = added();
+            complete(&mut applied);
             applied
         }));
     }
@@ -264,20 +278,11 @@ impl Moving {
     /// The reader answers with the file `edit`, whose entry of A is on the second of `ends`, an emulator
     /// the vendor's tool reports or a phone the private binding file binds.
     fn answer(&self, bench: &EditBench, edit: &Edit) {
-        let (to, id) = (self.ends[1], self.ids[0]);
-        match to {
-            On::Emulator(emulator) => {
-                *bench.table.report.lock().expect("the discovery") = Some(discovered(&[emulator]));
-                self.answer_with(bench, edit, true, move || {
-                    Some(AddedInstance::Deferred(Box::new(ByNumber { id, emulator })))
-                });
-            }
-            On::Phone(_) => self.answer_with(bench, edit, false, move || {
-                Some(AddedInstance::Registered(InstanceSpec::real(
-                    to.registration(id),
-                )))
-            }),
+        let to = self.ends[1];
+        if let On::Emulator(emulator) = to {
+            *bench.table.report.lock().expect("the discovery") = Some(discovered(&[emulator]));
         }
+        self.answer_with(bench, edit, registered_on(to, self.ids[0]));
     }
 
     /// The Android handsets of a file that has A on `on`, which the link watch and the device state have.
@@ -527,9 +532,10 @@ fn swap_h3_the_watch_follows_the_phones_and_no_other_phones_link_moves() {
 // (4) Each refusal of the change, both ways, leaves its request's records alone, the summary and the facts as
 // they were, the file not adopted, A's registration, its session, its binding record and the link watch as
 // they were: A unpaused, which a dry run does not ask, and a policy run (`instance_not_quiet`); a phone the
-// private binding file binds to nothing (`unsupported_change`, in the apply alone). A phone's entry given
-// another phone's device, and an A in a device group, are `unsupported_change` naming `device` in a dry run
-// and in an apply alike. Goes red when a refusal comes after the phone was let go.
+// private binding file binds to nothing (`unsupported_change`, in the apply alone); and a file whose entry of
+// A is the last or the first bound by discovery, so that a subsystem changes (`subsystems_changed`). A phone's
+// entry given another phone's device, and an A in a device group, are `unsupported_change` naming `device` in
+// a dry run and in an apply alike. Goes red when a refusal comes after the phone was let go.
 #[test]
 fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
     let not_quiet = InstanceChangeProblem::InstanceNotQuiet;
@@ -565,10 +571,9 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
             .expect("no policy run");
         if matches!(ends[1], On::Phone(_)) {
             let a = ids[0];
-            moving.answer_with(&bench, &edit, false, move || {
-                Some(AddedInstance::Registered(InstanceSpec::real(
-                    handset_registration(A, a, HandsetEndpoint::Unbound),
-                )))
+            moving.answer_with(&bench, &edit, move |applied| {
+                let unbound = handset_registration(A, a, HandsetEndpoint::Unbound);
+                applied.added = Some(AddedInstance::Registered(InstanceSpec::real(unbound)));
             });
             let (checked, outcome, _) = dry_run(host);
             assert!(outcome.is_none(), "{ends:?}: {outcome:?}");
@@ -578,6 +583,30 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
                 "a phone bound to nothing",
             );
         }
+
+        // As the daemon's manifest says it when no other entry is bound by discovery.
+        let registers = registered_on(ends[1], ids[0]);
+        moving.answer_with(&bench, &edit, move |applied| {
+            registers(applied);
+            applied.candidate.manifest.subsystems.push(ConfigSubsystem {
+                name: "mumu_discovery".to_owned(),
+                enabled: true,
+                outcome: Outcome::relayed("config_subsystem_configured"),
+            });
+        });
+        let before = (summary(host), sessions(&moving.states), moving.opened());
+        for (receipt, outcome, _) in [dry_run(host), apply(host, CHANGED, None)] {
+            assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+            let outcome = outcome.expect("the refusal's outcome");
+            assert_eq!(named(&outcome, "keys"), ["mumu_discovery"], "{outcome:?}");
+            assert_eq!(
+                problem(Some(outcome)),
+                InstanceChangeProblem::SubsystemsChanged.as_str()
+            );
+        }
+        let after = (summary(host), sessions(&moving.states), moving.opened());
+        assert_eq!(after, before, "{ends:?}, a subsystem changed");
+        assert_eq!(registry_holds(&bench), ends[0].held(), "{ends:?}");
         assert!(host.fatal_error().expect("runtime health").is_none());
         bench.host.close().expect("close the host");
     }
@@ -592,7 +621,7 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
         application_id: None,
         ..moved(another_phone.ends)
     };
-    another_phone.answer_with(&bench, &edit, false, || None);
+    another_phone.answer_with(&bench, &edit, |_| {});
     assert_answer_takes_the_restart(&bench, &device);
     assert_eq!(registry_holds(&bench), ANDROID.held());
     bench.host.close().expect("close the host");

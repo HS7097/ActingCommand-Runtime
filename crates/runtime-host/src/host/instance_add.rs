@@ -129,7 +129,8 @@ pub(crate) enum ApplyStep {
     /// Android handset in the device-state machine among it).
     Admitted,
     /// Workflow #513 B1-H1: a bound Android handset joined the device-link watch's machine (any
-    /// other instance: nothing joined), before `command.validated`.
+    /// other instance: nothing joined), before `command.validated`. Since 0.12.201 of an instance moved
+    /// between an emulator and a phone: or the watch its phone left ended.
     Joined,
     /// Workflow #513 B1-3a (the coordinator's ruling 77): a removal's door closed (its device
     /// retired in the scheduler), before its session's close.
