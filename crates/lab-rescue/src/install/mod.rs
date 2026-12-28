@@ -312,6 +312,11 @@ mod gate_513_hot1;
 // phone that is not free now answers.
 #[cfg(test)]
 mod gate_513_hot5;
+// Test-only: Workflow #513, since 0.12.201, the rescue module's `instance device` applied by a running
+// Runtime without a restart: the pause set before a file is moved and never ended, the order of the two
+// files, every stop's `op resume` and `undo`, and the restart where the Runtime does not take it.
+#[cfg(test)]
+mod gate_513_swap;
 // Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
 // Android handset in a device group: the first member without a restart, every other on the
 // restart path, `op resume` and `undo` between its two swaps.

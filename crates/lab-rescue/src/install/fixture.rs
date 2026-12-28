@@ -18,7 +18,7 @@ use actingcommand_contract::{
     InstanceChange, InstanceChangeKind, InstanceDeviceChange, RunnerPausedTask,
     SchedulingPauseReason, SchedulingResumeSelfCheck,
 };
-use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
+use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun, AliasRow, handset_in, row_of};
 use actingcommand_lab_ops::initiator;
 use actingcommand_runtime_client::ClientCode;
 use serde_json::{Value, json};
@@ -1517,6 +1517,14 @@ pub(super) enum Skip {
     Selection,
 }
 
+/// Since 0.12.201: the members a [`FakeChange::Moved`] names.
+pub(super) const MOVED_MEMBERS: [&str; 4] = [
+    "capture_backend",
+    "device",
+    "instance_index",
+    "touch_backend",
+];
+
 /// Workflow #513 B1-2: how the fake Runtime answers one `ApplyInstanceChange`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FakeChange {
@@ -1535,6 +1543,12 @@ pub(super) enum FakeChange {
     /// records the file as `config.selection`, the instructions of `drops_at_apply` gone and those
     /// of `sets_at_apply` set.
     Changed(&'static str, &'static [&'static str]),
+    /// Since 0.12.201: the file the request names (which must hold the request's hash, else Denied
+    /// `config_changed`) changes which device drives this instance ([`MOVED_MEMBERS`]). An apply is
+    /// Denied `instance_not_quiet` while nothing holds the instance, and `unsupported_change` while the
+    /// private binding file does not go with the entry: a handset without its row, or a row left of one
+    /// that is no handset any more; else it records the file as `config.selection`.
+    Moved(&'static str),
     /// Workflow #513 B1-4 fix round 1: Denied `instance_not_quiet` naming this instance and, as its
     /// `hold_reason`, this hold of the realtime takeover in the way.
     HeldBy(&'static str, &'static str),
@@ -2785,6 +2799,44 @@ impl RuntimeLink for FakeRuntime {
                         .get(alias)
                         .and_then(|id| serde_json::from_value(json!(id)).ok()),
                     changed_members: members.iter().map(|member| (*member).to_owned()).collect(),
+                    paused_tasks: Vec::new(),
+                    device: None,
+                })
+            }
+            FakeChange::Moved(alias) => {
+                let root = root.as_ref().expect("the root the Runtime reads");
+                let file = root.join(part.unwrap_or("actingd.config.json"));
+                let bytes = fs::read(&file).expect("the file the request names");
+                if format!("sha256:{}", sha256_hex(&bytes)) != config_sha256 {
+                    return Err(denied("config_changed"));
+                }
+                if !dry_run {
+                    if self.pause_of(alias).is_none() {
+                        let values = json!({"instance_change_problem": "instance_not_quiet",
+                            "alias": alias});
+                        return Err(ChangeFailed::of(true, change_refused_with(values), dry_run));
+                    }
+                    let state = actingcommand_lab_ops::locate::configured_state_root(&file)
+                        .expect("the configured state root");
+                    let bindings = actingcommand_contract::device_bindings_path(&state);
+                    let handset = handset_in(&file, alias).expect("the file's entries");
+                    let row = row_of(&bindings, alias).expect("the binding file's rows");
+                    if handset != (row != AliasRow::Absent) {
+                        return Err(denied("unsupported_change"));
+                    }
+                    *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+                }
+                Ok(InstanceChange {
+                    dry_run,
+                    config_sha256: config_sha256.to_owned(),
+                    kind: InstanceChangeKind::Change,
+                    instance_alias: Some(alias.to_owned()),
+                    instance_id: self
+                        .instance_ids
+                        .borrow()
+                        .get(alias)
+                        .and_then(|id| serde_json::from_value(json!(id)).ok()),
+                    changed_members: MOVED_MEMBERS.map(str::to_owned).to_vec(),
                     paused_tasks: Vec::new(),
                     device: None,
                 })

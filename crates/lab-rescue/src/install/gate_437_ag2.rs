@@ -914,7 +914,8 @@ fn ag2_t5_instance_device_joins_a_group_on_the_restart_path_and_leaves_it_as_an_
     );
     assert!(binding_rows(&root).is_empty());
 
-    // Never a dry run or an apply: `instance device` always restarts.
+    // Never a dry run or an apply: a Runtime that declares less than `runtime-client` 46 takes no change of
+    // a device and is not asked (`gate_513_swap` has the one that is).
     assert!(
         request_words(&host)
             .iter()
