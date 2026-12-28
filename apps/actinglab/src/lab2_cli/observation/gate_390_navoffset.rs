@@ -220,7 +220,7 @@ fn navoffset_actinglab_reads_an_offset_click_with_its_target_and_offset() {
 #[test]
 fn navoffset_actinglab_observe_resolves_an_offset_click_to_its_box_on_the_frame() {
     let evaluator = evaluator();
-    let ocr = LabOcr::from_installation(None);
+    let ocr = LabOcr::unconfigured();
     let input = parse_navigation_input(&offset_click()).expect("an offset click");
     let icon = Gray::icon();
 

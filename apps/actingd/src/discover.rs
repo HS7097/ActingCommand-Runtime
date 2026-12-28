@@ -148,11 +148,8 @@ fn read_config(
         error.stage = Some(stage.location());
         error
     };
-    let file = config::load_for(
-        config_path,
-        actingcommand_contract::InstallConfigPurpose::CandidateCheck,
-    )
-    .map_err(|code| staged(code, ActingdLocation::ConfigLoad))?;
+    let file =
+        config::load(config_path).map_err(|code| staged(code, ActingdLocation::ConfigLoad))?;
     file.discovery_inputs()
         .map_err(|code| staged(code, ActingdLocation::ConfigAssemble))
 }

@@ -22,7 +22,9 @@
 //! second (settable, read after each chunk) and the live frames of one statement (read at start).
 //! `actingd-config` revision 69 (0.12.193, the production stop of 2026-12-27) adds the interval of
 //! the scrub's whole-file check, how often the write-ahead log is copied back in the background,
-//! its limit, and how long it may stay over it (all read when the ledger opens).
+//! its limit, and how long it may stay over it (all read when the ledger opens). `actingd-config`
+//! revision 78 (0.12.200) adds the limit that log has while the whole-file check reads a table (read
+//! when the ledger opens).
 //!
 //! The section is read whole and checked whole (M387 §5.3): the tiers rise strictly within
 //! `(0, 1]`, the hysteresis lies within `(0, 1)` so each release line is below its activation
@@ -117,6 +119,11 @@ pub const SCRUB_PASS_INTERVAL_MS: &str = "ledger_observer.scrub_pass_interval_ms
 /// from the ledger's open to the first, in milliseconds. A due check runs at the end of a pass.
 pub const SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS: &str =
     "ledger_observer.scrub_whole_file_check_interval_ms";
+/// Since 0.12.200: the length of the write-ahead log, in bytes, above which the scrub's whole-file
+/// check gives the read snapshot of the table it reads back; while it reads one, the log is reported
+/// for passing this limit and not `wal_limit_bytes`. Never below `wal_limit_bytes`.
+pub const SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES: &str =
+    "ledger_observer.scrub_whole_file_check_wal_limit_bytes";
 /// Since 0.12.196: how often at most the background scrub records how far its pass is, in
 /// milliseconds: what the next open of the ledger may read twice.
 pub const SCRUB_PROGRESS_INTERVAL_MS: &str = "ledger_observer.scrub_progress_interval_ms";
@@ -126,9 +133,9 @@ pub const SCRUB_OVERDUE_DAYS: &str = "ledger_observer.scrub_overdue_days";
 /// Since 0.12.193: the time from one background copy of the database's write-ahead log into the
 /// database file to the next, in milliseconds; no commit of the ledger copies it.
 pub const WAL_CHECKPOINT_INTERVAL_MS: &str = "ledger_observer.wal_checkpoint_interval_ms";
-/// Since 0.12.193: the length of the write-ahead log, in bytes, above which the whole-file check
-/// gives its read snapshot back, and which the log may pass for `wal_over_limit_ms` at most before
-/// it is reported.
+/// Since 0.12.193: the length of the write-ahead log, in bytes, which the log may pass for
+/// `wal_over_limit_ms` at most before it is reported. Since 0.12.200 the scrub's whole-file check has
+/// a limit of its own (`scrub_whole_file_check_wal_limit_bytes`).
 pub const WAL_LIMIT_BYTES: &str = "ledger_observer.wal_limit_bytes";
 /// Since 0.12.193: how long the log may stay longer than `wal_limit_bytes`, in milliseconds,
 /// before `ledger_wal_over_limit` says so.
@@ -190,6 +197,13 @@ const SCRUB_PASS_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
 const SCRUB_WHOLE_FILE_CHECK_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
     min: 3_600_000,
     max: 2_592_000_000,
+};
+
+/// Since 0.12.200: the log's limit while the whole-file check reads a table lies within 16 MiB and
+/// 64 GiB.
+const SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES_RANGE: KeyRange = KeyRange::Integer {
+    min: 16_777_216,
+    max: 68_719_476_736,
 };
 
 /// Since 0.12.196: the scrub records its progress at most once a minute and at least once a day.
@@ -364,6 +378,11 @@ pub struct LedgerObserverFile {
     scrub_progress_interval_ms: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scrub_overdue_days: Option<Value>,
+    // Interface anchor `actingd-config` revision 78 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.200 refuses a file that names it, because the section denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_whole_file_check_wal_limit_bytes: Option<Value>,
 }
 
 /// The `buffer` member: the capture queue's tiers.
@@ -727,6 +746,17 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "SCRUB-1227",
         since: "0.12.196",
     },
+    // Since 0.12.200: read when the ledger opens, as the log's other limit is.
+    KeyRow {
+        name: KeyName::Exact(SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES),
+        file_path: FilePath::Key,
+        value_type: ValueType::Integer,
+        range: SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES_RANGE,
+        default: DefaultSource::File,
+        settable: AT_OPEN,
+        reader: "SCRUB-1228",
+        since: "0.12.200",
+    },
 ];
 
 /// A milliseconds key read when the ledger opens, with the release that added its row.
@@ -819,6 +849,9 @@ pub struct LedgerObserverConfig {
     pub scrub_progress_interval_ms: u64,
     /// Since 0.12.196: after how many days a missing round of the scrub is said.
     pub scrub_overdue_days: u64,
+    /// Since 0.12.200: the write-ahead log's limit while the scrub's whole-file check reads a table,
+    /// never below `wal_limit_bytes`.
+    pub scrub_whole_file_check_wal_limit_bytes: u64,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -957,6 +990,17 @@ impl LedgerObserverConfig {
         if close_timeout_ms <= read_budget_ms {
             return Err(invalid(CLOSE_TIMEOUT_MS, ConfigValueProblem::SectionCheck));
         }
+        // Since 0.12.200: the whole-file check, whose snapshot holds the log, lets it grow at least
+        // as far as it may without one.
+        let wal_limit_bytes = reader.count(WAL_LIMIT_BYTES)?;
+        let scrub_whole_file_check_wal_limit_bytes =
+            reader.count(SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES)?;
+        if scrub_whole_file_check_wal_limit_bytes < wal_limit_bytes {
+            return Err(invalid(
+                SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES,
+                ConfigValueProblem::SectionCheck,
+            ));
+        }
         Ok(Self {
             buffer_bytes,
             buffer_records: reader.count(BUFFER_RECORDS)?,
@@ -993,10 +1037,11 @@ impl LedgerObserverConfig {
             scrub_whole_file_check_interval_ms: reader
                 .duration(SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS)?,
             wal_checkpoint_interval_ms: reader.duration(WAL_CHECKPOINT_INTERVAL_MS)?,
-            wal_limit_bytes: reader.count(WAL_LIMIT_BYTES)?,
+            wal_limit_bytes,
             wal_over_limit_ms: reader.duration(WAL_OVER_LIMIT_MS)?,
             scrub_progress_interval_ms: reader.duration(SCRUB_PROGRESS_INTERVAL_MS)?,
             scrub_overdue_days: reader.count(SCRUB_OVERDUE_DAYS)?,
+            scrub_whole_file_check_wal_limit_bytes,
         })
     }
 }

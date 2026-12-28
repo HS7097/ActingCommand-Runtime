@@ -5,11 +5,9 @@
 //! The install root is recognised from the running executable alone: `R` is two levels
 //! above the canonical `current_exe`, and `R` is an install root only when
 //! `R\runtime\BUILD-MANIFEST.json` is a file, the evidence acsetup itself takes for "installed".
-//! acsetup runs nothing from its staging directory: its `check-config` runs with the actingd of
-//! the slot it prepares. Anything else (a development build, H3, an older acsetup's zip-named
-//! staging) is no install root and keeps the earlier behaviour.
-//! Workflow #359: a program in an A/B slot (`<root>\<A|B>\runtime`, holding its slot lock)
-//! takes `tools\` from the install root `<root>` that lock names, not from its slot.
+//! Anything else (a development build, H3, an older acsetup's zip-named
+//! staging) is no install root and keeps the earlier behaviour. A program in an A/B slot never gets
+//! here: since 0.12.200 it is refused before it reads a configuration.
 //!
 //! An instance uses this adb when the daemon runs from an install root and the instance's
 //! `adb_path` is absent or names that same file. `require` then hashes the distributed
@@ -42,7 +40,7 @@ own adb as before; an explicit instance may name any other adb)";
 /// The adb of the install root the daemon runs from; the file may be missing.
 #[derive(Clone)]
 pub(super) struct InstalledAdb {
-    /// The canonical install root holding `tools\`: `R`, or a slot program's A/B root.
+    /// The canonical install root holding `tools\`.
     root: PathBuf,
     /// `<root>\tools\platform-tools\adb.exe`.
     adb: PathBuf,
@@ -58,12 +56,6 @@ impl InstalledAdb {
         if !root.join("runtime").join("BUILD-MANIFEST.json").is_file() {
             return None;
         }
-        // A lock error has already stopped startup: `process_installation_for` takes this
-        // same cached slot lock first, for running and candidate checks alike.
-        let root = match actingcommand_contract::process_slot_lock() {
-            Ok(Some(lock)) => lock.root().to_path_buf(),
-            Ok(None) | Err(_) => root,
-        };
         let adb = root.join("tools").join("platform-tools").join("adb.exe");
         Some(Self { root, adb })
     }

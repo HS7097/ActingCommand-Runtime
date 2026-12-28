@@ -774,10 +774,10 @@ fn runtime_aliases(state_root: &Path, wait: Duration) -> Option<Vec<String>> {
 /// The aliases of the selected configuration of `install_root` (or of the install root this
 /// program runs from), as the offline row `packs` reads it; none when it cannot be read.
 fn configured_aliases(install_root: Option<&Path>) -> Vec<String> {
-    let Ok((installation, config)) = packs::selected_config(install_root) else {
+    let Ok(config) = packs::selected_config(install_root) else {
         return Vec::new();
     };
-    let Ok(answer) = packs::read(installation.as_ref(), &config, &packs::Query::default()) else {
+    let Ok(answer) = packs::read(&config, &packs::Query::default()) else {
         return Vec::new();
     };
     let Ok(document) = serde_json::to_value(answer.packs()) else {

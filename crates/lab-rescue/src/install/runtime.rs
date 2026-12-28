@@ -627,6 +627,13 @@ pub(crate) trait RuntimeLink {
         state_root: &Path,
         config_sha256: &str,
     ) -> Result<InstanceChange, ChangeFailed>;
+    /// Since 0.12.200 (`runtime-client` 46): the apply of [`Self::apply_instance_change`] that also asks
+    /// for the device the instance had and the one it has now (`InstanceChange::device`).
+    fn apply_instance_change_with_device(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+    ) -> Result<InstanceChange, ChangeFailed>;
     /// External runners E2: the newest run of each of `runners`, by identifier, among the runs that
     /// began from `since_unix_ms` on (`QueryRuns`, `runtime-client` 32; [`ExternalRunsSeen`]).
     fn external_runs(
@@ -1021,6 +1028,17 @@ impl RuntimeLink for SystemRuntime {
         let client = connect(state_root, self.initiator).map_err(ChangeFailed::Unknown)?;
         client
             .apply_instance_change_with_paused_tasks(config_sha256)
+            .map_err(|error| change_failed(&error, false))
+    }
+
+    fn apply_instance_change_with_device(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        let client = connect(state_root, self.initiator).map_err(ChangeFailed::Unknown)?;
+        client
+            .apply_instance_change_with_device(config_sha256)
             .map_err(|error| change_failed(&error, false))
     }
 

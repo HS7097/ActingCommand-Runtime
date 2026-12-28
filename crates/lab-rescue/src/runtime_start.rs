@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `actingctl start` and `actingctl restart` (Workflow #389 MCP-10; command table v1.1 §4.11).
-//! Starting the Runtime belongs to the person and the watchdog and is no Runtime request, so
-//! both commands exist in the CLI only and have no MCP tool. Like `watchdog` they take `--root`
-//! and leave before `Invocation::parse`.
+//! `actingctl restart` (Workflow #389 MCP-10; command table v1.1 §4.11), as the Lab's rescue module
+//! runs it. Starting the Runtime belongs to the person and the watchdog and is no Runtime request.
 //!
-//! - `start` refuses a state root whose owner lock a live process holds, and then changes
+//! - The start refuses a state root whose owner lock a live process holds, and then changes
 //!   nothing. While acsetup holds `install\writer.lock` it refuses as the watchdog does (row
 //!   7a, `watchdog_installer_busy`), again with nothing changed. Otherwise it holds the
 //!   watchdog's `<root>\watchdog\run.lock`, so no tick starts beside it, starts through the
@@ -14,36 +12,35 @@
 //!   once for the pauses the new owner restored.
 //! - `restart` takes the same installer check before it stops anything, waits until every
 //!   instance is idle (no lease, nothing queued) or refuses with nothing stopped, requests the
-//!   shutdown and waits for it as `request-shutdown --wait 60` does, then starts as `start`
-//!   does. While it waits for idle it reads Status every 10 s and once more at the end of
-//!   `--wait-idle`: each Status appends a ledger observation (command table §2.5), so a long
-//!   wait must not read it every second.
+//!   shutdown and waits for it as `request-shutdown --wait 60` does, then starts. While it waits
+//!   for idle it reads Status every 10 s and once more at the end of `--wait-idle`: each Status
+//!   appends a ledger observation (command table §2.5), so a long wait must not read it every
+//!   second.
 //!
-//! The root is an A/B installation (the selection of `install\active.json`, as the watchdog
-//! starts it) or, with `--config`, a verification root started with that config. Processes are
-//! recognised by the owner lock, runtime-info and the accepted shutdown target only, never by
-//! image name.
+//! The root is started with its configuration. Since 0.12.200 an A/B root is refused as the installer
+//! refuses it, and with the A/B layout the start of its selection, which `up` ran here, is gone: `up`
+//! is the installer's `install start`. Processes are recognised by the owner lock, runtime-info and
+//! the accepted shutdown target only, never by image name.
 //!
-//! Workflow #378 A5: both print one result line through `crate::cli_line`: on success
-//! `{…report, outcome}` with `start_runtime_started` or `start_runtime_restarted` (`pid`,
+//! Workflow #378 A5: it prints one result line through `crate::cli_line`: on success
+//! `{…report, outcome}` with `start_runtime_restarted` (`pid`,
 //! `owner_epoch`, `log`), on failure `{outcome}` with the failure. A refusal the watchdog
 //! decides as info (the installer holds its writer lock, a tick holds the run lock) is
 //! `start_runtime_refused` caused by that decision, so it exits 1.
 //!
-//! Workflow #434 LAB-3: moved from `apps/actingctl` unchanged; the Lab's rescue module's `up` (on
-//! an A/B root) and `restart` run the same start and restart for the root they run from
-//! ([`run_located`]). Workflow #434 LAB-7: `actingctl start|restart`, their `dispatch` and the
-//! parse of their flags are deleted with actingctl.
+//! Workflow #434 LAB-3: moved from `apps/actingctl` unchanged; the Lab's rescue module's `restart`
+//! runs it for the root it runs from ([`restart_located`]). Workflow #434 LAB-7: `actingctl
+//! start|restart`, their `dispatch` and the parse of their flags are deleted with actingctl.
 
 use crate::cli_line::{self, Exit};
-use crate::codes::ActingctlCode;
+use crate::codes::{ActingctlCode, InstallLocation};
 use crate::watchdog::{self, decide, io_failure, observe, start};
 use actingcommand_contract::outcome::{Category, CauseRelation, IoOp, Outcome};
 use actingcommand_contract::{
     InstancePauseState, OwnerEpoch, RuntimeReceipt, SchedulingPauseState,
 };
 use actingcommand_lab_ops::initiator::Initiator;
-use actingcommand_lab_ops::shutdown_wait;
+use actingcommand_lab_ops::{locate, shutdown_wait};
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientConfig, RuntimeClientError};
 use serde::Serialize;
 use serde_json::Value;
@@ -59,31 +56,15 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(60);
 /// appends a ledger observation (command table §2.5), so the wait reads it every 10 s, and once
 /// more when `--wait-idle` ends.
 const IDLE_POLL: Duration = Duration::from_secs(10);
-/// The bound of a configuration file (the bound of an installed selection's config).
+/// The bound of a configuration file.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
-/// Workflow #434 LAB-3: `start` or `restart` of the installation at `root`, with `config` (a
-/// single-location root's configuration file) or without it (an A/B root's selection), as
-/// `actingctl start|restart --root <root> [--config <config>]` runs it: the rescue module's `up`
-/// on an A/B root and its `restart`. Workflow #434 LAB-6S2-B1: every connection it makes, the
-/// readiness probe's included, declares `initiator`, the rescue module's word.
-pub(crate) fn run_located(
-    mode: Mode,
-    root: &Path,
-    config: Option<&Path>,
-    initiator: Option<Initiator>,
-) -> Exit {
-    exit_of(run(
-        mode,
-        &Arguments {
-            root: root.to_path_buf(),
-            config: config.map(Path::to_path_buf),
-            state_root: None,
-            ready_timeout: None,
-            wait_idle: Duration::ZERO,
-        },
-        initiator,
-    ))
+/// Workflow #434 LAB-3: the restart of the installation at `root` with its configuration file
+/// `config`: the rescue module's `restart`. Every instance is idle when it is asked, or it is refused.
+/// Workflow #434 LAB-6S2-B1: every connection it makes, the readiness probe's included, declares
+/// `initiator`, the rescue module's word.
+pub(crate) fn restart_located(root: &Path, config: &Path, initiator: Option<Initiator>) -> Exit {
+    exit_of(restart(root, config, initiator))
 }
 
 /// Workflow #434 LAB-6S2-B1 (`contracts/lab-two-entries.md` §2.4, §4.3): the configuration of
@@ -98,7 +79,7 @@ pub fn client_config(state_root: &Path, initiator: Option<Initiator>) -> Runtime
     actingcommand_lab_ops::front::cli_envelope(state_root, initiator)
 }
 
-/// The line of a start's or a restart's result.
+/// The line of a restart's result.
 fn exit_of(result: Result<(Report, Outcome), Failed>) -> Exit {
     match result {
         Ok((report, outcome)) => match serde_json::to_value(&report) {
@@ -116,25 +97,7 @@ fn exit_of(result: Result<(Report, Outcome), Failed>) -> Exit {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Mode {
-    Start,
-    Restart,
-}
-
-/// What one `start` or `restart` runs with (Workflow #434 LAB-7: since actingctl's flags left with
-/// it, as [`run_located`] gives them).
-#[derive(Debug)]
-struct Arguments {
-    root: PathBuf,
-    config: Option<PathBuf>,
-    state_root: Option<PathBuf>,
-    /// `--ready-timeout-s`; without it the configuration's start window (#411 A66).
-    ready_timeout: Option<Duration>,
-    wait_idle: Duration,
-}
-
-/// A failure of `start` or `restart`: its outcome, and developer text for the stderr line (what
+/// A failure of a start or a restart: its outcome, and developer text for the stderr line (what
 /// was already done, the start log's last line).
 #[derive(Debug)]
 pub(crate) struct Failed {
@@ -181,17 +144,14 @@ fn refused(failure: Outcome) -> Failed {
     }
 }
 
+/// `restart`'s output (§4.11): the shutdown, then the start.
 #[derive(Serialize)]
-#[serde(untagged)]
-enum Report {
-    Start(StartReport),
-    Restart {
-        shutdown: Box<ShutdownReport>,
-        start: StartReport,
-    },
+struct Report {
+    shutdown: ShutdownReport,
+    start: StartReport,
 }
 
-/// `start`'s output (§4.11): the answering owner, how it was started and the pauses it holds.
+/// The start's output (§4.11): the answering owner, how it was started and the pauses it holds.
 #[derive(Serialize)]
 struct StartReport {
     pid: u32,
@@ -219,42 +179,32 @@ struct ShutdownReport {
     wait: Value,
 }
 
-/// The report and its success outcome: `start_runtime_started` or `start_runtime_restarted`,
+/// The report and its success outcome: `start_runtime_restarted`,
 /// with the answering owner's `pid`, `owner_epoch` and the start `log`. Every connection declares
 /// `initiator` ([`client_config`]).
-fn run(
-    mode: Mode,
-    arguments: &Arguments,
+fn restart(
+    root: &Path,
+    config: &Path,
     initiator: Option<Initiator>,
 ) -> Result<(Report, Outcome), Failed> {
-    let located = Located::resolve(arguments)?;
-    // #411 A66: an explicit `--ready-timeout-s` wins; otherwise the start may take the
-    // configuration's start window (`watchdog.start_window_ms`), as a watchdog start may.
+    let located = Located::resolve(root, config)?;
+    // #411 A66: the start may take the configuration's start window
+    // (`watchdog.start_window_ms`), as a watchdog start may.
     let target = start::Target {
         root_plain: &located.root_plain,
         config_plain: &located.config_plain,
         state_root: &located.state_root,
-        ready_timeout: arguments
-            .ready_timeout
-            .unwrap_or(Duration::from_millis(located.start_window_ms)),
+        ready_timeout: Duration::from_millis(located.start_window_ms),
     };
-    let report = match mode {
-        Mode::Start => Report::Start(start_runtime(&located, &target, initiator)?),
-        Mode::Restart => restart_runtime(&located, &target, arguments.wait_idle, initiator)?,
-    };
-    let outcome = match &report {
-        Report::Start(start) => started(ActingctlCode::StartRuntimeStarted, start),
-        Report::Restart { start, .. } => started(ActingctlCode::StartRuntimeRestarted, start),
-    };
-    Ok((report, outcome))
-}
-
-fn started(code: ActingctlCode, report: &StartReport) -> Outcome {
-    let outcome = Outcome::new(code).pid(report.pid).log(&report.log);
-    match serde_json::to_value(report.owner_epoch) {
+    let report = restart_runtime(&located, &target, Duration::ZERO, initiator)?;
+    let outcome = Outcome::new(ActingctlCode::StartRuntimeRestarted)
+        .pid(report.start.pid)
+        .log(&report.start.log);
+    let outcome = match serde_json::to_value(report.start.owner_epoch) {
         Ok(Value::String(epoch)) => outcome.owner_epoch(epoch),
         _ => outcome,
-    }
+    };
+    Ok((report, outcome))
 }
 
 /// The root, the config the fixed entry gets and the state root whose owner is watched.
@@ -265,95 +215,49 @@ struct Located {
     state_root: PathBuf,
     /// #411 A66: the configuration's start window (`watchdog.start_window_ms`), in milliseconds.
     start_window_ms: u64,
-    /// An A/B root's selection, holding its slot pinned for the command as a watchdog tick does.
-    _installation: Option<observe::Installation>,
 }
 
 impl Located {
-    fn resolve(arguments: &Arguments) -> Result<Self, Failed> {
-        let root = fs::canonicalize(&arguments.root).map_err(|error| {
+    /// The root at `root` with its configuration file `config`. Since 0.12.200 an A/B root is refused
+    /// as the installer refuses it.
+    fn resolve(root: &Path, config: &Path) -> Result<Self, Failed> {
+        let root = fs::canonicalize(root).map_err(|error| {
             io_failure(
                 ActingctlCode::InstallRootUnresolved,
-                &arguments.root,
+                root,
                 &error,
                 IoOp::Canonicalize,
             )
         })?;
-        let (installation, config_plain, configured, start_window_ms) = match &arguments.config {
-            // The selected generation, exactly as the watchdog starts it.
-            None => {
-                let installation = ab_installation(&root)?;
-                let config = installation.config_plain.clone();
-                let state_root = installation.state_root.clone();
-                let start_window_ms = installation.start_window_ms;
-                (Some(installation), config, state_root, start_window_ms)
-            }
-            Some(config) => {
-                let unreadable = |path: &Path, error: &std::io::Error, op: IoOp| {
-                    io_failure(ActingctlCode::WatchdogConfigUnreadable, path, error, op)
-                };
-                let config = fs::canonicalize(config)
-                    .map_err(|error| unreadable(config, &error, IoOp::Canonicalize))?;
-                let mut bytes = Vec::new();
-                File::open(&config)
-                    .map_err(|error| unreadable(&config, &error, IoOp::Open))?
-                    .take(MAX_CONFIG_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|error| unreadable(&config, &error, IoOp::Read))?;
-                if bytes.len() as u64 > MAX_CONFIG_BYTES {
-                    return Err(Failed::new(
-                        Outcome::new(ActingctlCode::WatchdogConfigUnreadable)
-                            .path(&config)
-                            .limit_bytes(MAX_CONFIG_BYTES),
-                    ));
-                }
-                let config = observe::plain_path(&config);
-                let (state_root, start_window_ms) = observe::configured(&bytes, &config)?;
-                (None, config, state_root, start_window_ms)
-            }
+        let root_plain = observe::plain_path(&root);
+        locate::refuse_ab_root(InstallLocation::Start, &root_plain)?;
+        let unreadable = |path: &Path, error: &std::io::Error, op: IoOp| {
+            io_failure(ActingctlCode::WatchdogConfigUnreadable, path, error, op)
         };
-        let state_root = match &arguments.state_root {
-            None => configured,
-            Some(requested) => same_state_root(requested, configured)?,
-        };
+        let config = fs::canonicalize(config)
+            .map_err(|error| unreadable(config, &error, IoOp::Canonicalize))?;
+        let mut bytes = Vec::new();
+        File::open(&config)
+            .map_err(|error| unreadable(&config, &error, IoOp::Open))?
+            .take(MAX_CONFIG_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| unreadable(&config, &error, IoOp::Read))?;
+        if bytes.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(Failed::new(
+                Outcome::new(ActingctlCode::WatchdogConfigUnreadable)
+                    .path(&config)
+                    .limit_bytes(MAX_CONFIG_BYTES),
+            ));
+        }
+        let config_plain = observe::plain_path(&config);
+        let (state_root, start_window_ms) = observe::configured(&bytes, &config_plain)?;
         Ok(Self {
-            root_plain: observe::plain_path(&root),
             root,
+            root_plain,
             config_plain,
             state_root,
             start_window_ms,
-            _installation: installation,
         })
-    }
-}
-
-/// Without `--config`, the root's A/B selection. Workflow #390 WD-1: the watchdog also supervises
-/// a single-location root, but `start` and `restart` keep needing a selection here: a root
-/// without one is `watchdog_layout_unknown` with the hint to pass `--config`.
-pub(crate) fn ab_installation(root: &Path) -> Result<observe::Installation, Failed> {
-    observe::Installation::resolve_ab(root).map_err(|failure| {
-        let hint = failure.is(ActingctlCode::WatchdogLayoutUnknown);
-        let failed = Failed::new(failure);
-        if hint {
-            failed.after("pass --config <file> to start a root without one")
-        } else {
-            failed
-        }
-    })
-}
-
-/// `--state-root` only checks the config's state root: the same spelling, or the same
-/// directory once both resolve; otherwise `install_process_state_root_mismatch` with the
-/// requested `path` and the config's `state_root`.
-fn same_state_root(requested: &Path, configured: PathBuf) -> Result<PathBuf, Outcome> {
-    if requested == configured {
-        return Ok(configured);
-    }
-    match (fs::canonicalize(requested), fs::canonicalize(&configured)) {
-        (Ok(requested), Ok(resolved)) if requested == resolved => Ok(configured),
-        _ => Err(Outcome::new(ActingctlCode::InstallProcessStateRootMismatch)
-            .path(requested)
-            .state_root(&configured)),
     }
 }
 
@@ -395,18 +299,11 @@ fn refuse_installer_busy(root: &Path) -> Result<Option<File>, Failed> {
     Ok(guard)
 }
 
-/// Test-only (Workflow #421 INST-1, IT-10): `actingctl start --root <root> --config <config>` up
+/// Test-only (Workflow #421 INST-1, IT-10): the restart's start of `root` with `config` up
 /// to its first refusal, `None` when nothing refused it before the start itself.
 #[cfg(test)]
 pub(crate) fn start_refusal_for_test(root: &Path, config: &Path) -> Option<Outcome> {
-    let arguments = Arguments {
-        root: root.to_path_buf(),
-        config: Some(config.to_path_buf()),
-        state_root: None,
-        ready_timeout: None,
-        wait_idle: Duration::ZERO,
-    };
-    let located = match Located::resolve(&arguments) {
+    let located = match Located::resolve(root, config) {
         Ok(located) => located,
         Err(failed) => return Some(failed.outcome),
     };
@@ -540,8 +437,8 @@ fn restart_runtime(
     // 4. The start.
     let start = start_runtime(located, target, initiator)
         .map_err(|failed| failed.after("the Runtime was shut down"))?;
-    Ok(Report::Restart {
-        shutdown: Box::new(ShutdownReport { receipt, wait }),
+    Ok(Report {
+        shutdown: ShutdownReport { receipt, wait },
         start,
     })
 }

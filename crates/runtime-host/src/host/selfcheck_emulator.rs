@@ -38,7 +38,9 @@
 //! A check that ends here is recorded as a failed preparation step: one connection-preparation
 //! `runtime.failed` record with the code, its values and the step as its `stage`, then the
 //! preparation's own `instance_preparation_finished`, and the self-check reports the code as its
-//! `failure_code`. An instance without a discovery binding (an explicit HOST:PORT
+//! `failure_code`. Since 0.12.200 an instance whose emulator the start's discovery did not resolve
+//! ends `instance_not_running` at stage `require_bound_adb_endpoint` before any read, caused by
+//! that refusal. An instance without a discovery binding (an explicit HOST:PORT
 //! instance, a handset, a fixture) has no emulator status to read and is checked as before;
 //! every other preparation (the daemon start's, an emulator control's, a handset's restore)
 //! reads none either. No emulator is started or stopped, and the ladder and its configuration
@@ -107,6 +109,14 @@ impl HostShared {
             return Ok(None);
         }
         let record = self.selfcheck_instance_record(instance_id)?;
+        // Since 0.12.200: no emulator is known to read or to open for an instance whose emulator
+        // the start's discovery did not resolve (a resume's reconnect; a self-check is refused
+        // before its claim): the check ends here, that refusal the cause of its record.
+        if record.unresolved_emulator().is_some()
+            && let Err(refused) = super::lease::instance_not_running(&record)
+        {
+            return self.end_selfcheck((HostCode::InstanceNotRunning, refused), links);
+        }
         if record
             .adb_endpoint
             .as_ref()

@@ -67,6 +67,100 @@ fn actingwatch_tick_in_process() {
     assert_eq!(log, twin_log);
 }
 
+// Since 0.12.200 (contracts/install-cli.md, "A root of the A/B layout"): the task's tick in a root that
+// holds a selection file, whatever the file holds, ends 1 before it decides anything, its log line the
+// installer's refusal; no state is saved, so no start was made or recorded.
+#[test]
+fn actingwatch_refuses_a_root_that_holds_a_selection() {
+    let temp = TempDir::new().expect("tempdir");
+    for (name, held) in [("document", r#"{"slot":"A"}"#), ("empty", "")] {
+        let root = single_root(&temp, name);
+        fs::create_dir_all(root.join("install")).expect("the install folder");
+        fs::write(root.join("install").join("active.json"), held).expect("the selection file");
+        assert_eq!(tick(&place(&root), &root, &[]), Some(1), "{name}");
+        let lines = decision_lines(&root);
+        assert_eq!(lines.len(), 1, "{name}: {lines:?}");
+        assert!(
+            lines[0].starts_with("install_command_refused ")
+                && lines[0].contains("install_refusal=layout_ab_unsupported"),
+            "{name}: {lines:?}"
+        );
+        assert!(
+            !root.join("watchdog").join("state.json").exists(),
+            "{name}: nothing was decided"
+        );
+    }
+}
+
+// Since 0.12.200: the program started from a slot answers a subcommand with the installer's refusal,
+// the slot its path, though no selection file is there.
+#[test]
+fn actingwatch_started_from_a_slot_is_refused() {
+    let temp = TempDir::new().expect("tempdir");
+    let slot = temp.path().join("root").join("A");
+    fs::create_dir_all(slot.join("tools")).expect("the slot's tools folder");
+    let output = Command::new(place(&slot))
+        .arg("status")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run actingwatch.exe status");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let line = serde_json::from_slice::<Value>(&output.stdout).expect("one line of JSON");
+    assert_eq!(line["outcome"]["code"], "install_command_refused", "{line}");
+    assert_eq!(
+        line["outcome"]["values"]["install_refusal"], "layout_ab_unsupported",
+        "{line}"
+    );
+    assert!(
+        line["outcome"]["values"]["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("\\root\\A")),
+        "{line}"
+    );
+}
+
+// Since 0.12.200: the two variables an A/B installation's launcher handed its selection in are not read:
+// a tick with them set, to a root and a selection that are none, exits, decides and logs as one without.
+#[test]
+fn actingwatch_ticks_the_same_with_and_without_the_installation_variables() {
+    let temp = TempDir::new().expect("tempdir");
+    let (plain, named) = (single_root(&temp, "plain"), single_root(&temp, "named"));
+    let variables = [
+        ("ACTINGCOMMAND_INSTALL_ROOT", "no-such-root"),
+        ("ACTINGCOMMAND_INSTALL_SELECTION", "{no document"),
+    ];
+    assert_eq!(tick(&place(&plain), &plain, &[]), Some(0));
+    assert_eq!(tick(&place(&named), &named, &variables), Some(0));
+    assert_eq!(decision_lines(&named), ["INFO watchdog_never_started"]);
+    assert_eq!(decision_lines(&named), decision_lines(&plain));
+    let (state, plain_state) = (state(&named), state(&plain));
+    assert_eq!(state["last_decision"], plain_state["last_decision"]);
+    assert_eq!(state["starts"], plain_state["starts"]);
+}
+
+/// actingwatch.exe in the `tools\` of `root`.
+fn place(root: &Path) -> PathBuf {
+    let program = root.join("tools").join("actingwatch.exe");
+    fs::copy(env!("CARGO_BIN_EXE_actingwatch"), &program).expect("place actingwatch.exe");
+    program
+}
+
+/// The task's action, `program` without arguments in `root`, with `variables` set and neither of the
+/// installation's inherited; its exit code.
+fn tick(program: &Path, root: &Path, variables: &[(&str, &str)]) -> Option<i32> {
+    Command::new(program)
+        .current_dir(root)
+        .env_remove("ACTINGCOMMAND_INSTALL_ROOT")
+        .env_remove("ACTINGCOMMAND_INSTALL_SELECTION")
+        .envs(variables.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("run actingwatch.exe")
+        .code()
+}
+
 /// `<temp>\<name>`: `runtime\BUILD-MANIFEST.json`, `actingd.config.json` naming the absolute
 /// state root `<temp>\<name>-state`, which holds no owner journal, and empty `tools\` and
 /// `watchdog\` folders; no `runtime\actingctl.exe` and no `install\`.

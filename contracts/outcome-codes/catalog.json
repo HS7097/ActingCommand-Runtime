@@ -3442,6 +3442,10 @@
       "type": "boolean",
       "description": "True from the end of a pass of the ledger's background check, at rows_checked_at_unix_ms, until the check of the whole database file after it has ended; absent otherwise. An open that finds it reads only the records written since, which does not change rows_checked_at_unix_ms (contracts/ledger-observer.md §15, since 0.12.196)."
     },
+    "check_tables_left": {
+      "type": "list<name>",
+      "description": "The tables that the check of the whole database file has not found sound yet in this round of the ledger's background check, in the order it reads them: the next one, or the one it reads now, is the first, and one that the write-ahead log stopped goes to the end. After the end of a pass it names the tables that every try has failed at so far. Absent before the first table of a round and after its last (contracts/ledger-observer.md §15, since 0.12.200)."
+    },
     "check_missing": {
       "type": "vocab:ledger_check_part",
       "description": "Which part of a round of the ledger's background check has been missing for longer than limit_ms (contracts/ledger-observer.md §15, since 0.12.196)."
@@ -8001,10 +8005,10 @@
       },
       "tokens": {
         "log_over_limit": {
-          "description": "The write-ahead log passed ledger_observer.wal_limit_bytes, so the check gave its read snapshot back."
+          "description": "The write-ahead log passed ledger_observer.scrub_whole_file_check_wal_limit_bytes (until 0.12.200 ledger_observer.wal_limit_bytes), so the check gave the read snapshot of a table back, or the log was not copied back within ledger_observer.wal_over_limit_ms before the next table."
         },
         "runtime_ended": {
-          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger runs that check again, from its beginning, once the records written since are read and the ledger has been open for ten minutes."
+          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger goes on with that check once the records written since are read and the ledger has been open for ten minutes: with the tables of check_tables_left (since 0.12.200; until then, and without that list, from its beginning)."
         }
       }
     },
@@ -8282,7 +8286,8 @@
       }
     },
     "device_binding_problem": {
-      "description": "What is wrong with the private device-binding file (model-398 section 10.1).",
+      "description": "What is wrong with the private device-binding file, or with the change of it a command asked for (model-398 section 10.1).",
+      "review": "pending",
       "tokens": {
         "unreadable": {
           "description": "The file exists but cannot be read as a file."
@@ -8304,6 +8309,9 @@
         },
         "system_mismatch": {
           "description": "The row of a handset's alias is of another device system than the handset's configuration names: an iOS row for an Android handset, or the reverse (Workflow #479 F-2)."
+        },
+        "group_member_unbound": {
+          "description": "The Lab's devices unbind names one of the several applications of one phone (one device_group), which a start takes bound to it together or not at all; refused before anything is written, aliases naming them all. No reader of the file answers it (Workflow #513 hot slice 6, since 0.12.200)."
         }
       }
     },
@@ -10875,6 +10883,7 @@
     },
     "install_caveat": {
       "description": "What an installer command noted while its work went on (contracts/install-cli.md, \"Outcome codes\").",
+      "review": "pending",
       "tokens": {
         "release_unconfirmed": {
           "description": "A release folder was checked without a release-facts file: the files match SHA256SUMS and their manifests, but the tag and the published asset digests were not checked."
@@ -10953,6 +10962,9 @@
         },
         "prune_unprobed": {
           "description": "The step prune that ends an update that succeeded removed and set aside nothing because the running processes could not be read (contracts/install-cli.md, \"What an update keeps\"): count of the items it left, the probe's failure is the caused_by link. Entries whose folder is gone are dropped all the same. A note under install_command_done of install_update_apply; the next update tries again. (#503 INST-KEEP, since 0.12.133)"
+        },
+        "emulators_unresolved": {
+          "description": "The start of an installer operation came ready and left instances without an emulator, its discovery having refused their entries alone (contracts/provider-startup.md, \"An entry the discovery does not resolve\"; contracts/install-cli.md, \"An instance the start left without an emulator\"): count of them, names their aliases; the row emulators of the answer's post_check has each one's refusal. A note of the operation's outcome, done or refused: of config replace, config restore, instance add and instance device on their restart path, of an update, a rollback and up. Result: the Runtime runs, and nothing runs on these instances until a start, or a change of the entry the running Runtime takes, resolves their entries. Operation: correct the entry (instance_index, instance_name, or the declared value that disagrees) with config replace, or the emulator and restart. (Since 0.12.200)"
         },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"
@@ -12489,7 +12501,7 @@
     },
     "availability_source": {
       "description": "The availability_source on instance_unavailable attributes the placement hold using the configured seed and the active availability fact.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "AvailabilitySource"
@@ -12509,6 +12521,9 @@
         },
         "device_system": {
           "description": "The record attributes withdrawal to a missing device-system scheduling capability; this build provides all four required capabilities on Android and iOS."
+        },
+        "emulator_unresolved": {
+          "description": "The start's discovery answered and did not resolve the emulator the instance's entry names: none has its index or name, several have its name, or a declared value disagrees; failure_code is the code of which."
         },
         "other_publisher": {
           "description": "The active false record does not match the configured seed or a recognized withdrawal source."

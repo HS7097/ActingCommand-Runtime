@@ -15,9 +15,9 @@ use crate::ledger_observer::{
     OPEN_WARN_RATIO_MILLI, PROBE_INTERVAL_MS, PROBE_SAMPLE_KEYS, READ_BUDGET_MS,
     REQUEST_INDEX_RECORDS, SCRUB_CHUNK_ROWS, SCRUB_OVERDUE_DAYS, SCRUB_PASS_INTERVAL_MS,
     SCRUB_PROGRESS_INTERVAL_MS, SCRUB_ROWS_PER_SECOND, SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
-    SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS, TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS,
-    WAL_CHECKPOINT_INTERVAL_MS, WAL_LIMIT_BYTES, WAL_OVER_LIMIT_MS, WRITE_ATTEMPTS,
-    WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
+    SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES, SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS,
+    TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS, WAL_CHECKPOINT_INTERVAL_MS, WAL_LIMIT_BYTES,
+    WAL_OVER_LIMIT_MS, WRITE_ATTEMPTS, WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
 };
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, RuntimeConfigManifest,
@@ -171,13 +171,14 @@ fn ao1_keys_every_ledger_observer_key_has_its_contract_default() {
     // LN-WS's `read_check_vm_steps` and `history_scan_rows`, #422 LN-7c Q's
     // `frame_query_steps_per_second` and `frame_query_chunk_frames`, 0.12.193's
     // `scrub_whole_file_check_interval_ms`, `wal_checkpoint_interval_ms`, `wal_limit_bytes` and
-    // `wal_over_limit_ms`, and 0.12.196's `scrub_progress_interval_ms` and `scrub_overdue_days`.
+    // `wal_over_limit_ms`, 0.12.196's `scrub_progress_interval_ms` and `scrub_overdue_days`, and
+    // 0.12.200's `scrub_whole_file_check_wal_limit_bytes`.
     assert_eq!(
         parameters
             .iter()
             .filter(|parameter| parameter.key.starts_with("ledger_observer."))
             .count(),
-        41
+        42
     );
 
     let config = from_file(json!({}));
@@ -774,6 +775,77 @@ fn wal_c1_the_log_keys_default_take_explicit_values_and_refuse_out_of_range_valu
             );
         }
     }
+}
+
+// Since 0.12.200 (`actingd-config` revision 78): the write-ahead log's limit while the scrub's
+// whole-file check reads a table is read from the defaults file and from explicit values, is read when
+// the ledger opens (an instruction is refused), and is refused outside its range and below the log's
+// ordinary limit.
+#[test]
+fn scrub_c2_the_checks_own_log_limit_defaults_and_is_refused_out_of_range_and_below_the_ordinary_one()
+ {
+    const KEY: &str = SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES;
+    let defaulted = from_file(json!({}));
+    defaulted
+        .check(&context())
+        .expect("the defaults pass the check");
+    let section = defaulted.ledger_observer().expect("the section in effect");
+    assert_eq!(
+        section.scrub_whole_file_check_wal_limit_bytes,
+        17_179_869_184
+    );
+    let parameters = render(json!({})).expect("the defaults resolve");
+    let parameter = parameters
+        .iter()
+        .find(|parameter| parameter.key == KEY)
+        .expect("the key's parameter");
+    assert_eq!(parameter.value, FactScalar::Integer(17_179_869_184));
+    assert_eq!(parameter.source, ConfigParameterSource::Default);
+    assert!(!parameter.settable);
+    let refused = defaulted
+        .apply(
+            &[ConfigSettingChange {
+                key: KEY.to_owned(),
+                value: Some(json!(34_359_738_368_u64)),
+            }],
+            &InstructionStamp {
+                set_unix_ms: 1,
+                set_in_owner_epoch: "epoch".to_owned(),
+                request_id: "request".to_owned(),
+                channel: None,
+            },
+            &context(),
+        )
+        .expect_err("the key is read when the ledger opens");
+    assert_eq!(refused.failure_code(), ConfigCode::ConfigKeyNotSettable);
+
+    // As low as the ordinary limit, both at their least value, and as high as it goes.
+    for (limit, ordinary) in [
+        (16_777_216_u64, 16_777_216_u64),
+        (68_719_476_736, 1_073_741_824),
+    ] {
+        let configured = from_file(json!({
+            "wal_limit_bytes": ordinary,
+            "scrub_whole_file_check_wal_limit_bytes": limit
+        }));
+        configured.check(&context()).expect("a value in its range");
+        let section = configured.ledger_observer().expect("the section in effect");
+        assert_eq!(section.scrub_whole_file_check_wal_limit_bytes, limit);
+    }
+    for value in [16_777_215_u64, 68_719_476_737] {
+        let refused = render(json!({ "scrub_whole_file_check_wal_limit_bytes": value }))
+            .expect_err("a value out of range");
+        assert_eq!(refused.failure_code(), ConfigCode::ConfigValueInvalid);
+        assert_eq!(refused.config_key(), KEY);
+        assert_eq!(refused.problem(), Some(ConfigValueProblem::OutOfRange));
+    }
+    // Below the ordinary limit, here its default of 1 GiB.
+    let refused = from_file(json!({ "scrub_whole_file_check_wal_limit_bytes": 1_073_741_823 }))
+        .check(&context())
+        .expect_err("a value below the ordinary limit");
+    assert_eq!(refused.failure_code(), ConfigCode::ConfigValueInvalid);
+    assert_eq!(refused.config_key(), KEY);
+    assert_eq!(refused.problem(), Some(ConfigValueProblem::SectionCheck));
 }
 
 // Since 0.12.196 (`actingd-config` revision 73): how often the scrub records its progress and after

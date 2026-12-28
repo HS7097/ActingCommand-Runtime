@@ -476,7 +476,6 @@ impl Fixture {
     fn location_with(&self, config: PathBuf) -> Location {
         Location {
             root: self.root.clone(),
-            installation: None,
             config,
             state_root: self.temp.path().join("state-root"),
         }

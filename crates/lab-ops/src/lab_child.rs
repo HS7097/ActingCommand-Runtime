@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! actinglab as a child (Workflow #434 LAB-1b; register §1.287, L1b-6), moved from MCP's Lab
-//! tools (#338 §四 author, S3): the install's `actinglab.exe --json --via <counter> …`, pinned to
-//! its installation and talking to the Runtime of a state root, run to its end, and its envelope
+//! tools (#338 §四 author, S3): the install's `actinglab.exe --json --via <counter> …`,
+//! talking to the Runtime of a state root, run to its end, and its envelope
 //! read into a value. `app launch|restart|stop` run it so ([`crate::apps::run`]); MCP's other Lab
 //! tools run it the same way. Finding the install, the jobs, the call budget and the form of a tool
 //! error stay with the caller.
@@ -19,7 +19,6 @@
 
 use crate::child::{self, Captured, ChildFailure};
 use crate::codes::ActingctlCode;
-use actingcommand_contract::InstalledProcess;
 use actingcommand_contract::codes::{ContractCode, SharedCode};
 use actingcommand_contract::outcome::{Outcome, RawSource};
 use serde_json::Value;
@@ -38,8 +37,6 @@ const MAX_STDERR_TAIL: usize = 2048;
 pub struct Actinglab<'a> {
     /// `<install root>\tools\actinglab.exe`.
     pub program: &'a Path,
-    /// The installation the child is pinned to (`child::pin_child`), when the caller runs from one.
-    pub installation: Option<&'a InstalledProcess>,
     /// The state root of the Runtime the child talks to, when it is known.
     pub state_root: Option<&'a Path>,
     /// The counter that forwarded the work (`mcp` for MCP): `--via <via>` after `--json`, so the
@@ -69,7 +66,6 @@ impl Actinglab<'_> {
     /// is known.
     pub fn command(&self, arguments: &[String]) -> Command {
         let mut command = Command::new(self.program);
-        child::pin_child(&mut command, self.installation);
         command.arg("--json").args([VIA, self.via]).args(arguments);
         if let Some(state_root) = self.state_root {
             command.env(STATE_ROOT_ENV, state_root);

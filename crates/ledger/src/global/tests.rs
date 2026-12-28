@@ -3370,3 +3370,7 @@ mod gate_wal_1227;
 // missing for too long is said.
 #[path = "tests/gate_scrub_1227.rs"]
 mod gate_scrub_1227;
+// Since 0.12.200: the scrub's whole-file check reads the file table by table, under a log limit of its
+// own, waits for the log between two tables and goes on with the tables left.
+#[path = "tests/gate_scrub_tables_1228.rs"]
+mod gate_scrub_tables_1228;

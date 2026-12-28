@@ -47,10 +47,10 @@ use crate::codes::{
     ReportWriteStep, RunState,
 };
 use crate::run_evidence::{Evidence, StepEvidence};
-use crate::{material_export, overview, packs};
+use crate::{locate, material_export, overview, packs};
+use actingcommand_contract::STANDARD_PACK_BUNDLE_FILE;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Category, IoOp, Outcome};
-use actingcommand_contract::{InstalledProcess, STANDARD_PACK_BUNDLE_FILE};
 use archive::{END_BYTES, Entry};
 use scores::Scores;
 use serde_json::{Map, Value, json};
@@ -640,11 +640,8 @@ fn manifest(path: &Path, warnings: &mut Vec<Outcome>) -> Value {
 /// configuration's `standard_packs.root`; null without one. The configuration is read whole (at
 /// most 1 MiB) and only that member is used; nothing of it is written (fix round 1, item 6).
 fn bundles(root: &Path, warnings: &mut Vec<Outcome>) -> Result<Value, Outcome> {
-    let config = match InstalledProcess::read_active(root) {
-        Ok(Some(process)) => process.config_path(),
-        Ok(None) => root.join(packs::ROOT_CONFIG_FILE),
-        Err(error) => return Err(Outcome::new(error.code())),
-    };
+    locate::refuse_given_root(root)?;
+    let config = root.join(packs::ROOT_CONFIG_FILE);
     if !config.is_file() {
         return Ok(Value::Null);
     }

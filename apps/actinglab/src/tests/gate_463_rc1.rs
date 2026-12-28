@@ -270,7 +270,7 @@ fn verdict_on(package: &Path, case: &Value, scene: &[u8]) -> RegressionCaseVerdi
         package,
         &serde_json::to_vec(case).expect("the case serializes"),
         scene,
-        &LabOcr::from_installation(None),
+        &LabOcr::unconfigured(),
     )
 }
 

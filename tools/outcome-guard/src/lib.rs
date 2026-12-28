@@ -760,6 +760,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: a Lab read of the Runtime's facts that went whole because the Runtime's revisions could not be learnt says why beside the Runtime's refusal of that read past the frame, and only there (FACT-PREFIX fix round 1, the independent review's B2), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/binding_apply.rs",
+        item: Some("fence_behind"),
+        checks: &[Check::G5],
+        reason: "standing: devices bind and devices unbind tell a binding the Runtime refused for a fence, which its next start takes, from one refused while somebody has the phone (Workflow #513 hot slice 6; contracts/device-binding.md, \"Choosing a device\"), by a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],
@@ -776,6 +782,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         item: Some("host_said"),
         checks: &[Check::G5],
         reason: "standing: the rescue module tells apart why a resume's self-check says nothing of the backends a changed entry names, and that a change was refused for a fence, by codes of the runtime host and the device crate (Workflow #513 hot slice 4 fix round 1; contracts/install-cli.md, \"Replacing the configuration without a restart\"), neither of which lab-rescue depends on; this one function spells them",
+    },
+    AllowEntry {
+        path: "crates/lab-rescue/src/install/postcheck.rs",
+        item: Some("names_unresolved_emulator"),
+        checks: &[Check::G5],
+        reason: "standing: the installer's checks after a start read from its log which instances it left without an emulator, whose lines name them by three error codes of actingd (contracts/provider-startup.md, \"An entry the discovery does not resolve\"), which lab-rescue does not depend on; this one function spells them, until the Runtime's own start report names such instances",
     },
     AllowEntry {
         path: "crates/watchdog/src/observe.rs",

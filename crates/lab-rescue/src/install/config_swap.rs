@@ -567,12 +567,9 @@ pub(crate) fn instructions_refusal(
     if journal.kind != OperationKind::ConfigReplace || applied {
         return Ok(None);
     }
-    // The instance `instance add` added or `instance device` changed; Workflow #515
-    // CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files are checked
-    // over the instructions too.
-    let changed = [ADDED_INPUT, DEVICE_INPUT]
-        .iter()
-        .find_map(|input| journal.inputs.get(*input));
+    // Workflow #515 CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files
+    // are checked over the instructions too.
+    let changed = entry_record(journal);
     let command = journal.kind.location();
     let host = operation.host();
     let rows = host
@@ -1398,6 +1395,139 @@ pub(crate) fn stays_apart(
         json!({"resume": ["op", "resume", operation.id()]}),
     );
     StepEnd::Stays(refusal, members)
+}
+
+/// The record of the instance whose entry the command of the `config_replace` `journal` wrote and
+/// committed with a restart: the one `instance add` added or `instance device` changed. `None` for
+/// `config replace` and `config restore`, which record no instance.
+fn entry_record(journal: &journal::Journal) -> Option<&Value> {
+    [ADDED_INPUT, DEVICE_INPUT]
+        .iter()
+        .find_map(|input| journal.inputs.get(*input))
+}
+
+/// Since 0.12.200: the two configurations [`entries_changed`] compares, as the row `emulators` names
+/// the one it could not: the file the operation replaced, which its swap kept, and the one it put in
+/// place.
+const REPLACED_CONFIG: &str = "replaced_config";
+const CURRENT_CONFIG: &str = "current_config";
+
+/// Since 0.12.200: a configuration [`entries_changed`] could not compare the entries of.
+pub(crate) struct ConfigUnread {
+    /// Which of the two: [`REPLACED_CONFIG`] or [`CURRENT_CONFIG`].
+    pub(crate) config: &'static str,
+    /// Why: its read's failure, or `build_invalid` for a file that is no longer the version the
+    /// operation recorded.
+    pub(crate) outcome: Outcome,
+}
+
+/// Since 0.12.200: the members of an entry by which a start finds its emulator, all of them (actingd's
+/// `resolve_declared_instance`, which names this list): the index or the name it looks up in its
+/// discovery's answer, and the adb path, the host and the port the entry declares, which must be the
+/// discovered ones. An entry whose device a start finds another way (a handset, an address or a serial of
+/// its own) names neither index nor name, so one that becomes bound by discovery differs in them.
+const EMULATOR_LOOKUP: [&str; 5] = [
+    "instance_index",
+    "instance_name",
+    "adb_path",
+    "host",
+    "port",
+];
+
+/// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"; the
+/// coordinator's rulings of 12-28): those of `aliases` whose emulator the operation of the
+/// `config_replace` `journal` has a start look for anew. Of `instance add` and `instance device` the one
+/// they record ([`entry_record`]). Of `config replace` and `config restore` every one whose entry differs
+/// in a member of [`EMULATOR_LOOKUP`] between the file the operation replaced and the one it put in place,
+/// or that only the second has, under that alias and id; any other member may differ, as when a file moves
+/// every package. Both files are read here, each held to the SHA-256 the journal has of it, so that `op
+/// resume` finds the same. Nothing of an entry leaves this function: the files may hold a salt.
+pub(crate) fn entries_changed<'a>(
+    paths: &Paths,
+    journal: &journal::Journal,
+    aliases: Vec<&'a str>,
+) -> Result<Vec<&'a str>, ConfigUnread> {
+    if let Some(record) = entry_record(journal) {
+        let recorded = record.get("alias").and_then(Value::as_str);
+        return Ok(aliases
+            .into_iter()
+            .filter(|alias| recorded == Some(*alias))
+            .collect());
+    }
+    let kept = journal
+        .inputs
+        .get(BACKUP_INPUT)
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+    let replaced = recorded_config(paths, journal, REPLACED_CONFIG, kept, "replaced_sha256")?;
+    let current = recorded_config(
+        paths,
+        journal,
+        CURRENT_CONFIG,
+        Some(paths.config()),
+        "config_sha256",
+    )?;
+    Ok(aliases
+        .into_iter()
+        .filter(|alias| lookups_of(&replaced, alias) != lookups_of(&current, alias))
+        .collect())
+}
+
+/// The document of the configuration `config` of [`entries_changed`] at `path`, once its bytes have
+/// the SHA-256 the input `sha256` of `journal` records. A journal without the path or the SHA-256 is
+/// `state_invalid`.
+fn recorded_config(
+    paths: &Paths,
+    journal: &journal::Journal,
+    config: &'static str,
+    path: Option<PathBuf>,
+    sha256: &str,
+) -> Result<Value, ConfigUnread> {
+    let unread = |outcome: Outcome| ConfigUnread { config, outcome };
+    let command = journal.kind.location();
+    let recorded = journal.inputs.get(sha256).and_then(Value::as_str);
+    let (Some(path), Some(recorded)) = (path, recorded) else {
+        let record = paths.journal(&journal.operation_id);
+        return Err(unread(journal::state_invalid(command, record, None)));
+    };
+    let bytes = files::read_all(&path).map_err(unread)?;
+    let actual = format!("sha256:{}", files::sha256_bytes(&bytes));
+    if actual != recorded {
+        return Err(unread(
+            super::refusal(command, InstallRefusal::BuildInvalid)
+                .path(&path)
+                .expected_sha256(recorded)
+                .actual_sha256(actual),
+        ));
+    }
+    serde_json::from_slice(files::without_bom(&bytes))
+        .map_err(|error| unread(files::json_failure(&error).path(&path)))
+}
+
+/// Since 0.12.200: what [`entries_changed`] compares of an entry: which instance it is, since its alias
+/// given to another id is an instance taken out and added again, and what it says in the members of
+/// [`EMULATOR_LOOKUP`], in that order. A `null` is a member left out, as a start reads it.
+#[derive(PartialEq)]
+struct EmulatorLookup<'a> {
+    instance_id: Option<&'a Value>,
+    members: [Option<&'a Value>; EMULATOR_LOOKUP.len()],
+}
+
+/// The [`EmulatorLookup`] of each entry of `alias` in the `instances` of the configuration `document`
+/// (one in a file a start takes; none when it has no such instance).
+fn lookups_of<'a>(document: &'a Value, alias: &str) -> Vec<EmulatorLookup<'a>> {
+    document
+        .get("instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.get("alias").and_then(Value::as_str) == Some(alias))
+        .map(|entry| EmulatorLookup {
+            instance_id: entry.get("instance_id"),
+            members: EMULATOR_LOOKUP
+                .map(|member| entry.get(member).filter(|value| !value.is_null())),
+        })
+        .collect()
 }
 
 /// The aliases whose handset or row the `config_replace` `journal` put in or took out: the one its input

@@ -14,6 +14,8 @@
 //! changed (`instance_edit.rs`), in the members a running Runtime takes
 //! ([`actingcommand_contract::instance_member_change`]); a dry run answers it with the members that
 //! differ, or refuses it `unsupported_change` naming what only a restart takes, and judges no quiet.
+//! Hot slice 6 (since 0.12.200): and of one handset bound anew with the configuration as it was
+//! (`instance_rebind.rs`), which the reader names [`DEVICE_BINDING_MEMBER`].
 //!
 //! - **The file is the one source.** The host does not know the daemon's configuration format.
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
@@ -24,10 +26,7 @@
 //!   its `policy.facts.instances` row, must be equal ([`ReassembledCandidate`]); it refuses what is
 //!   not one instance's change ([`InstanceChangeRefusal`]). Workflow #513 B1-1b: of the resource
 //!   packages it admits the one instance's alone, so a package of another instance broken on disk
-//!   since the start is refused only by the next start of the file; and a Runtime started from an
-//!   installation's selection (its configuration a generation's file, pinned by its hash) refuses
-//!   both, `unsupported_change` naming that `generation`: a later slice sets how a change is
-//!   made there.
+//!   since the start is refused only by the next start of the file.
 //! - **The host's checks.** A `config_sha256` that is not `sha256:` and 64 lowercase hexadecimal
 //!   digits is refused before the reader is asked (`config_changed`). The candidate's file layer
 //!   passes the whole-section checks a start makes, and every check that asks which instances are
@@ -79,7 +78,9 @@
 
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
-use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{
+    DEVICE_BINDING_MEMBER, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
+};
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, EffectiveConfig, RECOGNITION_PACKAGE, RestoreNote,
 };
@@ -136,15 +137,27 @@ pub type DiscoveredPlace = (String, u16, Option<(String, u16)>);
 /// of the file hands the host (`host`: its policy inputs, the added instance's startup package,
 /// configured emulator start, stuck-recovery settings, admitted resource package, recognition
 /// binding, device key and group name, `start_paused`, its place in the file, the manifest with
-/// its recognition row and the configuration's selection), and, for an instance added, its
-/// registration.
+/// its recognition row and the configuration's selection), and, for an instance added or (since
+/// 0.12.200) one whose changed members say which emulator it is
+/// ([`actingcommand_contract::EMULATOR_MEMBERS`]), its registration.
 pub struct AppliedConfiguration {
     pub candidate: ReassembledCandidate,
     pub host: RuntimeHostConfig,
+    /// Hot slice 6: or that of a handset bound anew ([`DEVICE_BINDING_MEMBER`]), which takes the place of
+    /// the one the Runtime holds.
     pub added: Option<AddedInstance>,
     /// Workflow #513 B1-4: the application the file's entry of a changed instance names, when its
     /// `application_id` is among the members that differ; `None` for every other change.
     pub application_id: Option<String>,
+}
+
+/// What a client asks an apply to answer beside its change (`runtime-client` 40 and 46).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AskedBeside {
+    /// `with_paused_tasks`: a change of the external runners alone answers it.
+    pub(super) paused_tasks: bool,
+    /// `with_device`: a change that registers its instance anew alone answers it.
+    pub(super) device: bool,
 }
 
 /// Workflow #513 B1-1b: the registration of an instance an apply adds, as a start registers it.
@@ -156,7 +169,8 @@ pub enum AddedInstance {
     Deferred(Box<dyn DeferredInstanceRegistration>),
 }
 
-/// Workflow #513 B1-1b: an added entry bound by discovery, which the daemon completes from one
+/// Workflow #513 B1-1b: an added entry bound by discovery (since 0.12.200 a changed one too), which the
+/// daemon completes from one
 /// discovery report with the start's own resolution of a deferred entry, after the host's
 /// discovery (the backend table's own, `InstanceRegistry::discover_for_change`).
 pub trait DeferredInstanceRegistration: Send {
@@ -354,7 +368,8 @@ pub trait InstanceReassembler: Send + Sync {
     /// configuration in use with the same steps as [`Self::reassemble_candidate`]; for an instance
     /// added, hands over what a start of the file hands the host and the instance's registration
     /// ([`AppliedConfiguration`]); Workflow #513 B1-4: for one changed, what a start hands the host
-    /// and the application its entry names, when that differs. `discovered`: the instances the
+    /// and the application its entry names, when that differs, and since 0.12.200 its registration when
+    /// the entry says another emulator. `discovered`: the instances the
     /// Runtime holds bound by
     /// discovery. Reads only; the reader takes the file as the configuration in use at
     /// [`Self::adopt`]. A reader that applies nothing refuses (`unsupported_change`).
@@ -465,7 +480,8 @@ impl HostShared {
     /// every refusal is Denied `instance_change_refused` with no record, and a failure of the
     /// host's own fails the request as any request's own failure does. Workflow #513 B1-1b: an
     /// apply is `instance_add.rs`'s (Workflow #513 B1-3a: a removal's, `instance_remove.rs`'s).
-    /// External runners E4: `with_paused_tasks` is an apply's alone; a dry run answers no such task.
+    /// External runners E4: what is `asked` beside the change is an apply's alone; a dry run answers
+    /// neither a paused task nor (since 0.12.200) a device, which it does not look for.
     pub(super) fn apply_instance_change(
         &self,
         original: &RuntimeRequest,
@@ -473,7 +489,7 @@ impl HostShared {
         config_sha256: &str,
         part: Option<&str>,
         dry_run: bool,
-        with_paused_tasks: bool,
+        asked: AskedBeside,
     ) -> Result<OperationSuccess, RequestFailure> {
         if !dry_run {
             return self.apply_instance_change_live(
@@ -481,7 +497,7 @@ impl HostShared {
                 validated,
                 config_sha256,
                 part,
-                with_paused_tasks,
+                asked,
             );
         }
         let _gate = lock(
@@ -515,12 +531,19 @@ impl HostShared {
         {
             return Err(refused.denied());
         }
-        // Workflow #513 B1-4: a change this Runtime does not make in place, likewise.
+        // Workflow #513 B1-4: a change this Runtime does not make in place, likewise. Hot slice 6: of a
+        // handset bound anew, one it does not hold.
         if candidate.kind == InstanceChangeKind::Change
             && let Some((alias, instance_id)) = &candidate.instance
-            && let Some(refused) = self.edit_refusal(&candidate, alias, *instance_id)?
         {
-            return Err(refused.denied());
+            let refused = if candidate.changes(DEVICE_BINDING_MEMBER) {
+                self.rebind_refusal(alias, *instance_id)?
+            } else {
+                self.edit_refusal(&candidate, alias, *instance_id)?
+            };
+            if let Some(refused) = refused {
+                return Err(refused.denied());
+            }
         }
         let target = candidate
             .instance
@@ -682,7 +705,7 @@ impl HostShared {
 }
 
 /// The answer of a judged file: its hash, its kind, the instance and the members (External runners
-/// E4: no paused task; an apply of the runners that is asked for them adds them).
+/// E4: no paused task, and since 0.12.200 no device; an apply that is asked for either adds it).
 pub(super) fn instance_change(candidate: ReassembledCandidate, dry_run: bool) -> InstanceChange {
     let (instance_alias, instance_id) = match candidate.instance {
         Some((alias, instance_id)) => (Some(alias), Some(instance_id)),
@@ -696,5 +719,6 @@ pub(super) fn instance_change(candidate: ReassembledCandidate, dry_run: bool) ->
         instance_id,
         changed_members: candidate.changed_members,
         paused_tasks: Vec::new(),
+        device: None,
     }
 }

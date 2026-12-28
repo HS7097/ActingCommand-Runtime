@@ -1018,10 +1018,10 @@ jobs:
           RUNTIME_ARTIFACT_DIR: ${{ steps.stage.outputs.runtime_artifact_dir }}
           TOOLS_ARTIFACT_DIR: ${{ steps.stage.outputs.tools_artifact_dir }}
         run: |
-          # Workflow #374: this build's watchdog on an A/B root laid out from the staged
-          # artifacts. The fixed entries are this build's Runtime programs themselves (the
-          # forwarding entry is a UI program), without BUILD-MANIFEST.json, so they run as
-          # plain programs and the watchdog reads install\active.json. No task
+          # Workflow #374: this build's watchdog on a single-location root laid out from the staged
+          # artifacts, as an installation is: the Runtime artifact in runtime\ with its
+          # BUILD-MANIFEST.json, the Tools artifact in tools\ and the configuration in the root
+          # (until 0.12.200 an A/B root, which every program refuses since). No task
           # is registered here, so `status` names watchdog_task_missing in its attention
           # throughout; attention never changes the exit (Workflow #378 A5: report v2, exits
           # 0/1/2 by the top outcome's category). Workflow #434 LAB-7: `actingwatch.exe status`
@@ -1032,33 +1032,15 @@ jobs:
           $runtime = Join-Path $root 'runtime'
           $tools = Join-Path $root 'tools'
           $state = Join-Path $root 'state'
-          $generation = Join-Path $root 'install\generations\1'
-          New-Item -ItemType Directory -Path $runtime, $tools, $state, $generation, (Join-Path $root 'A') -Force | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNTIME_ARTIFACT_DIR 'actingcommand-actingd.exe') -Destination $runtime
+          New-Item -ItemType Directory -Path $runtime, $tools, $state, (Join-Path $root 'install') -Force | Out-Null
+          Copy-Item -Path (Join-Path $env:RUNTIME_ARTIFACT_DIR '*') -Destination $runtime -Recurse
           Copy-Item -Path (Join-Path $env:TOOLS_ARTIFACT_DIR '*') -Destination $tools -Recurse
-          $utf8 = [Text.UTF8Encoding]::new($false)
-          $members = $utf8.GetBytes('{"smoke":"watchdog"}')
-          [IO.File]::WriteAllBytes((Join-Path $root 'A\MEMBERS.json'), $members)
           $config = Get-Content -LiteralPath (Join-Path $env:RUNTIME_ARTIFACT_DIR 'actingd.config.example.json') -Raw | ConvertFrom-Json
           $config.state_root = $state
           $config.secret_fingerprint_salt = 'watchdog-smoke-salt-0123456789'
-          $configPath = Join-Path $generation 'actingd.config.json'
-          $configBytes = $utf8.GetBytes(($config | ConvertTo-Json -Depth 10))
-          [IO.File]::WriteAllBytes($configPath, $configBytes)
-          foreach ($lock in @('slot-A.lock', 'writer.lock')) {
-            [IO.File]::WriteAllBytes((Join-Path $root "install\$lock"), [byte[]]::new(0))
-          }
-          function Get-Sha256Hex([byte[]] $Bytes) {
-            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
-          }
-          $selection = [ordered]@{
-            schema_version = 'actingcommand.install-selection.v1'
-            slot = 'A'
-            generation = 1
-            members = [ordered]@{ path = 'A/MEMBERS.json'; sha256 = (Get-Sha256Hex $members) }
-            config = [ordered]@{ path = 'install/generations/1/actingd.config.json'; sha256 = (Get-Sha256Hex $configBytes) }
-          }
-          [IO.File]::WriteAllText((Join-Path $root 'install\active.json'), ($selection | ConvertTo-Json -Depth 4 -Compress), $utf8)
+          $configPath = Join-Path $root 'actingd.config.json'
+          [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllBytes((Join-Path $root 'install\writer.lock'), [byte[]]::new(0))
           $launcher = Join-Path $tools 'actingwatch.exe'
           if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
             throw 'watchdog_smoke_failed: the Tools artifact holds no actingwatch.exe'
@@ -1124,7 +1106,7 @@ jobs:
             }
             $log = Get-Content -LiteralPath (Join-Path $root 'watchdog\watchdog.log') -Raw
             Write-Host "watchdog.log:`n$log"
-            $started = @($log -split "`n" | Where-Object { $_ -cmatch ' WARN watchdog_started_runtime .* method=(breakaway|wmi) ' })
+            $started = @($log -split "`n" | Where-Object { $_ -cmatch ' WARN watchdog_started_runtime method=(breakaway|wmi) ' })
             if ($started.Count -ne 1) {
               throw 'watchdog_smoke_failed: no single watchdog_started_runtime line naming its method'
             }

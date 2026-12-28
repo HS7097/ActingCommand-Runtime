@@ -989,7 +989,6 @@ fn serve_and_the_via_child_hand_the_work_list_only_what_it_reads() {
     // <alias>`): its line parses by `session app`'s list, the action first.
     let lab = Actinglab {
         program: Path::new("actinglab"),
-        installation: None,
         state_root: None,
         via: "mcp",
     };

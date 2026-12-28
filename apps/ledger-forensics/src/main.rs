@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 fn main() {
-    if let Err(error) = actingcommand_contract::process_installation() {
+    // Since 0.12.200 a program of an A/B installation is refused.
+    if let Err(error) = actingcommand_contract::refuse_ab_process() {
         eprintln!("FATAL actingledger: {error}");
         std::process::exit(1);
     }

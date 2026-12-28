@@ -370,8 +370,8 @@ impl HostShared {
         }
     }
 
-    /// Workflow #513 B1-4 fix round 2: the recovery held with `instance_id`, whose application a
-    /// change of its entry replaced, is dropped with its record, as a pause drops it at the sweep's
+    /// Workflow #513 B1-4 fix round 2: the recovery held with `instance_id`, whose application (since
+    /// 0.12.200: or emulator) a change of its entry replaced, is dropped with its record, as a pause drops it at the sweep's
     /// next tick; the instance stays in the set.
     pub(super) fn drop_unavailable_recovery(
         &self,

@@ -8,7 +8,6 @@
 // and a value the mechanism does not take refuses it.
 
 use super::{ActingdError, config, ledger_maintenance};
-use actingcommand_contract::InstallConfigPurpose;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_config::EffectiveConfig;
 use actingcommand_runtime_host::{
@@ -101,7 +100,7 @@ fn ln_verify_t6_the_arguments_of_the_installer_give_the_bounded_check() {
 
 /// The tail in effect for the file at `path`.
 fn tail_of(path: &Path) -> u64 {
-    let file = match config::load_for(path, InstallConfigPurpose::CandidateCheck) {
+    let file = match config::load(path) {
         Ok(file) => file,
         Err(code) => panic!("the configuration file loads: {code}"),
     };

@@ -402,6 +402,39 @@ impl HostShared {
         }
     }
 
+    /// Workflow #513, an emulator renumbered (since 0.12.200; `instance_edit.rs`): the registration of an
+    /// instance the Runtime holds replaced by `instance`, the one a start of the applied file gives it,
+    /// in the backend table (`staged`, into `registry`) and here together, under the registered set's
+    /// lock, as an observed endpoint is bound (`HostShared::bind_observed_endpoint`): a reader that
+    /// checks an instance under that lock never has the one without the other. The caller holds the
+    /// instance's admission guard, and its session was closed before. An instance the registered set
+    /// or the backend table does not hold under that alias and id is the Runtime's own failure. Nothing
+    /// is recorded or opened.
+    pub(super) fn replace_instance_registration_live(
+        &self,
+        instance: RegisteredInstance,
+        staged: crate::StagedInstance,
+        registry: &dyn crate::InstanceRegistry,
+    ) -> RuntimeHostResult<()> {
+        let mut registered = lock(
+            &self.registered_instances,
+            HostLocation::ApplyInstanceChange,
+        )?;
+        let held = registered
+            .get_mut(&instance.instance_id())
+            .filter(|held| held.instance_alias == instance.instance_alias)
+            .ok_or_else(|| {
+                RuntimeHostError::fatal(
+                    HostCode::RuntimeInstanceIdentityMismatch,
+                    HostLocation::ApplyInstanceChange,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+            })?;
+        registry.replace_registered(staged)?;
+        *held = instance;
+        Ok(())
+    }
+
     /// Workflow #513 B1-3a: whether `instance_id` is a member of a device group: its entry names a
     /// `device_group`, its device key is another instance's id, or another instance keys its
     /// device.
@@ -587,6 +620,24 @@ impl HostShared {
                     )
                 })
                 .collect();
+        // Workflow #513, an emulator renumbered: which emulator each entry bound by discovery is on.
+        let emulators = lock(&self.registered_instances, AT)?
+            .values()
+            .filter_map(|instance| {
+                let binding = instance
+                    .adb_endpoint
+                    .as_ref()
+                    .and_then(ResolvedInstanceEndpoint::discovered_binding)?;
+                Some((
+                    instance.instance_alias.clone(),
+                    (
+                        binding.instance_index(),
+                        binding.instance_name().to_owned(),
+                        instance.bound_adb_endpoint().map(ResolvedAdbEndpoint::port),
+                    ),
+                ))
+            })
+            .collect();
         let pauses = lock(&self.scheduling_pause, AT)?.clone();
         let global_pause = pauses
             .global_state()
@@ -715,6 +766,7 @@ impl HostShared {
         let suspended_packages = self.pack_admission.suspended_ids_for_test()?;
         Ok(InstanceStateSummary {
             registered,
+            emulators,
             global_pause,
             instance_pauses,
             start_pause_applied,
@@ -743,7 +795,8 @@ impl HostShared {
 /// Workflow #513 B1-0, tests only: what a start leaves of the instances' state, which two starts
 /// of one state root with one configuration leave alike (and, in the slices after this one, a
 /// change of an instance while the Runtime runs and a restart after it): the registered instances
-/// (alias, id, provenance, endpoint); the scheduling pauses (scope, alias, reason, stage and
+/// (alias, id, provenance, endpoint) and which emulator each bound by discovery is on (index, name,
+/// port); the scheduling pauses (scope, alias, reason, stage and
 /// revision; Workflow #513 B1-1a: a restart restores a pause at revision 1, the revision of a
 /// scope's first pause, so a start that applies a pause a second time shows; never the time); the
 /// instance ids `host.start_pause_applied` names; the configuration's version token; the
@@ -761,6 +814,9 @@ impl HostShared {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceStateSummary {
     pub(crate) registered: BTreeMap<String, (InstanceId, ExecutionBackendProvenance, String)>,
+    /// Workflow #513, an emulator renumbered (0.12.200): each instance bound by discovery, by alias:
+    /// the index and the name of its emulator and the port it is bound to (none while pending).
+    pub(crate) emulators: BTreeMap<String, SummarizedEmulator>,
     /// The global pause's reason and revision.
     pub(crate) global_pause: Option<(String, u64)>,
     /// Each instance pause's reason, stage and revision, by alias.
@@ -798,6 +854,10 @@ pub(crate) struct InstanceStateSummary {
     /// `package_id`.
     pub(crate) suspended_packages: BTreeSet<String>,
 }
+
+/// Tests only: an emulator as the summary names it: its index, its name and the port bound to.
+#[cfg(test)]
+pub(crate) type SummarizedEmulator = (u16, String, Option<u16>);
 
 /// Workflow #513 B1-1b, tests only: an active record of the summary's seeded facts: its content,
 /// its detector and its snapshot.

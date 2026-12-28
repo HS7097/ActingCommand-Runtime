@@ -62,6 +62,20 @@ const PENDING_ADB_PORT: u16 = 0;
 /// `actingcommand_device::read_instance_state` in production, a fake in the registry's tests.
 type InstanceStateReader = Arc<dyn Fn(&Path, u16) -> DeviceResult<InstanceState> + Send + Sync>;
 
+/// The start or the stop of a discovery-bound instance's emulator, by the given `MuMuManager.exe` and
+/// MuMu index, with the given readiness wait: `actingcommand_device::control_instance` in production, a
+/// fake in the registry's tests.
+type EmulatorController = Arc<
+    dyn Fn(
+            &Path,
+            u16,
+            EmulatorInstanceAction,
+            Duration,
+        ) -> EmulatorControlResult<EmulatorControlOutcome>
+        + Send
+        + Sync,
+>;
+
 /// #402 HS-3 (design HS-M §4.1): the bounded `control -v <index> app info -pkg <package>` read a
 /// paired Nemu open makes when the configuration names no `nemu_app_index`, through the given
 /// `MuMuManager.exe` and MuMu index: `actingcommand_device::read_application_state` in
@@ -166,6 +180,22 @@ impl InstanceSpec {
     pub const fn mode(&self) -> &InstanceMode {
         &self.mode
     }
+
+    /// Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+    /// resolve"): the registration of an entry bound by discovery whose emulator the start's
+    /// discovery did not resolve, for `refusal`: its target is a stand-in the registry opens no
+    /// session on. A fixture has no emulator and is as it was.
+    pub fn with_unresolved_emulator(
+        mut self,
+        refusal: actingcommand_contract::outcome::Outcome,
+    ) -> Self {
+        match &mut self.mode {
+            InstanceMode::Real(registration) => registration.unresolved = Some(refusal),
+            #[cfg(feature = "fixture-backends")]
+            InstanceMode::Fixture(_) => {}
+        }
+        self
+    }
 }
 
 /// The vision provider injected into the registry, already constructed by provider startup.
@@ -242,6 +272,9 @@ pub struct ExecutionBackendRegistration {
     discovered: Option<DiscoveredInstanceBinding>,
     /// Discovery reported the instance stopped: the target carries no port yet.
     endpoint_pending: bool,
+    /// Since 0.12.200: why the start's discovery resolved no emulator for the entry
+    /// ([`InstanceSpec::with_unresolved_emulator`]).
+    unresolved: Option<actingcommand_contract::outcome::Outcome>,
     provider_profile: Option<EmulatorCapabilityProfile>,
     nemu_app_index: Option<NemuAppIndex>,
     /// Workflow #398 RD-1b: the handset behind the targets; `None` for an emulator.
@@ -305,6 +338,7 @@ impl ExecutionBackendRegistration {
             configuration,
             discovered: None,
             endpoint_pending: false,
+            unresolved: None,
             provider_profile: None,
             nemu_app_index: None,
             handset: None,
@@ -494,7 +528,8 @@ struct ExecutionBackendEntry {
     /// Workflow #515 S2b: what the ACIPB touch's answers tell of an Android handset's clock, in
     /// memory only; nothing reads it yet: the capture tells its frames' times by its own stream
     /// alone until both clocks are measured (S2d, `acipb_capture_backend`). Every entry has one, and
-    /// a handset's entry keeps the binding it was registered with, so it is always of one phone.
+    /// a handset's entry keeps the binding it was registered with (one bound anew gets an entry of its
+    /// own, [`InstanceRegistry::replace_registered`]), so it is always of one phone.
     acipb_clock: Arc<actingcommand_device::InputBridgePhoneClock>,
     /// Workflow #515 T3: an Android handset's application (its Android user and launch
     /// component), the registration's; read only while the endpoint is an Android handset's.
@@ -594,6 +629,22 @@ impl EntryEndpoint {
         if self.handset() == Some(&HandsetEndpoint::Unbound) {
             return Err(unbound_handset_refusal(operation));
         }
+        // Since 0.12.200: the host refuses such an instance at the front of its admission; this
+        // keeps every path of the registry off its stand-in target too.
+        if self.state.unresolved().is_some() {
+            return Err(DeviceError::fatal(
+                "adb endpoint unresolved: the start's discovery did not resolve the emulator this instance's entry names; correct the entry or the emulator and restart",
+            )
+            .with_diagnostic(
+                DeviceErrorCategory::Protocol,
+                HostLocation::AdbEndpointUnresolved,
+            )
+            .with_diagnostic_context(
+                "execution_backend_registry",
+                operation,
+                DeviceErrorSensitivity::Sensitive,
+            ));
+        }
         if self.state.is_pending() {
             return Err(DeviceError::fatal(
                 "adb endpoint pending: the discovered instance was stopped and has reported no ADB port; start it through emulator control first",
@@ -692,7 +743,7 @@ struct NemuOpenReads<'a> {
 /// unbound iOS handset's capture answers it too.
 fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     DeviceError::fatal(
-        "device binding missing: the private binding file binds no device to this handset instance; bind one and restart",
+        "device binding missing: the private binding file binds no device to this handset instance; bind one",
     )
     .with_diagnostic(
         DeviceErrorCategory::Protocol,
@@ -743,12 +794,16 @@ fn nemu_pair_open_report() -> actingcommand_contract::BackendOpenReport {
 
 impl ExecutionBackendEntry {
     fn new(registration: ExecutionBackendRegistration) -> RuntimeHostResult<Self> {
-        let state = match (registration.discovered, registration.endpoint_pending) {
-            (Some(discovered), true) => ResolvedInstanceEndpoint::Pending(PendingAdbEndpoint::new(
-                registration.input.target.host.clone(),
-                discovered,
-            )),
-            (discovered, _) => {
+        let state = match (
+            registration.unresolved,
+            registration.discovered,
+            registration.endpoint_pending,
+        ) {
+            (Some(refusal), _, _) => ResolvedInstanceEndpoint::Unresolved(refusal),
+            (None, Some(discovered), true) => ResolvedInstanceEndpoint::Pending(
+                PendingAdbEndpoint::new(registration.input.target.host.clone(), discovered),
+            ),
+            (None, discovered, _) => {
                 let mut adb_endpoint = ResolvedAdbEndpoint::new(
                     registration.input.target.host.clone(),
                     registration.input.target.port,
@@ -784,7 +839,7 @@ impl ExecutionBackendEntry {
             nemu_manager_version: None,
             acipb_idle_timeout: None,
         };
-        if endpoint.state.is_pending() {
+        if endpoint.state.bound().is_none() {
             let host = endpoint.application_target.host.clone();
             endpoint.set_target(&host, PENDING_ADB_PORT);
         }
@@ -898,6 +953,9 @@ impl ExecutionBackendEntry {
                 resolved.with_adb_endpoint(adb_endpoint)
             }
             ResolvedInstanceEndpoint::Pending(pending) => resolved.with_pending_endpoint(pending),
+            ResolvedInstanceEndpoint::Unresolved(refusal) => {
+                resolved.with_unresolved_endpoint(refusal)
+            }
         }
     }
 
@@ -1722,13 +1780,16 @@ impl DeviceLinkWatchStop for RegistryLinkWatchStop {
 /// lets it go before it uses one, so no device work, and no entry's own endpoint lock, is ever
 /// taken under it: the map's lock is a leaf. The registry's assembly (`&mut self`) changes the
 /// map, and (Workflow #513 B1-1b) [`InstanceRegistry::register_staged`] adds one entry built
-/// outside the lock.
+/// outside the lock; since 0.12.200 [`InstanceRegistry::replace_registered`] puts one in another's
+/// place.
 pub struct ExecutionBackendRegistry {
     entries: Mutex<BTreeMap<String, Arc<RegistryEntry>>>,
     vision_provider: Option<Arc<dyn RecognitionVisionProvider>>,
     discovery: Option<DiscoverySpec>,
     /// The bounded `info -v <index>` read: `read_instance_state` and the CAP-IDX port check.
     instance_state_reader: InstanceStateReader,
+    /// The start and the stop of an emulator (`control_instance`).
+    emulator_controller: EmulatorController,
     /// #402 HS-3: the bounded `app info -pkg` read of a paired open without a configured index.
     application_state_reader: ApplicationStateReader,
     /// #503 NEMU-VER: the bounded `version` read of a paired open of a binding that read none.
@@ -1743,6 +1804,11 @@ pub struct ExecutionBackendRegistry {
 /// The production `info -v <index>` read.
 fn mumu_instance_state_reader() -> InstanceStateReader {
     Arc::new(actingcommand_device::read_instance_state)
+}
+
+/// The production start and stop of an emulator.
+fn mumu_emulator_controller() -> EmulatorController {
+    Arc::new(actingcommand_device::control_instance)
 }
 
 /// #402 HS-3: the production `control -v <index> app info -pkg <package>` read.
@@ -1770,6 +1836,7 @@ impl ExecutionBackendRegistry {
             vision_provider: None,
             discovery: None,
             instance_state_reader: mumu_instance_state_reader(),
+            emulator_controller: mumu_emulator_controller(),
             application_state_reader: mumu_application_state_reader(),
             manager_version_reader: nemu_manager_version_reader(),
             clock: Arc::new(SystemRuntimeClock::new()),
@@ -1803,6 +1870,7 @@ impl ExecutionBackendRegistry {
             vision_provider: vision.map(|spec| spec.provider),
             discovery,
             instance_state_reader: mumu_instance_state_reader(),
+            emulator_controller: mumu_emulator_controller(),
             application_state_reader: mumu_application_state_reader(),
             manager_version_reader: nemu_manager_version_reader(),
             clock: Arc::new(SystemRuntimeClock::new()),
@@ -1931,6 +1999,25 @@ impl ExecutionBackendRegistry {
         self
     }
 
+    /// Tests of an emulator renumbered: replaces the vendor tool's start and stop with a fake, which
+    /// runs nothing.
+    #[cfg(test)]
+    pub(crate) fn with_emulator_controller(
+        mut self,
+        controller: impl Fn(
+            &Path,
+            u16,
+            EmulatorInstanceAction,
+            Duration,
+        ) -> EmulatorControlResult<EmulatorControlOutcome>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.emulator_controller = Arc::new(controller);
+        self
+    }
+
     /// #402 HS-3 tests: replaces the `control -v <index> app info -pkg <package>` read with a
     /// fake.
     #[cfg(test)]
@@ -2036,6 +2123,28 @@ pub trait InstanceRegistry: Send + Sync {
         let _ = (alias, instance_id, application_id);
         Err(entry_not_held())
     }
+
+    /// Workflow #513, an emulator renumbered and (hot slice 6) a handset bound anew (since 0.12.200):
+    /// [`Self::stage_instance`] of the entry a changed file, or a changed row of the private binding
+    /// file, gives an instance the table holds under `spec`'s alias and id: built under the
+    /// registration's own checks and resolved, nothing registered; the entry held stays the one in use
+    /// until [`Self::replace_registered`]. An instance the table does not hold so is an error, as is
+    /// every call on a table that takes no such change.
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        let _ = spec;
+        Err(entry_not_held())
+    }
+
+    /// Since 0.12.200: the entry [`Self::stage_replacement`] built takes the whole place of the one the
+    /// table holds under its alias and id, in one move: what a start of the file registers, nothing the
+    /// entry before had read or held in memory of its device (the clone index and the vendor tool's
+    /// version of its paired opens, the clock of its phone) kept. Its session was closed before and
+    /// nothing is opened. An instance the table does not hold so, and one staged by another table, are
+    /// the Runtime's own failures, as is every call on a table that takes no such change.
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let _ = staged;
+        Err(entry_not_held())
+    }
 }
 
 /// The failure of a change of an entry the table does not hold as the caller names it.
@@ -2131,34 +2240,50 @@ fn discovery_unsupported() -> Box<InstanceDiscoveryFailure> {
     })
 }
 
+/// The entry of `spec`, built under the registration's own checks and resolved, in no table yet.
+fn build_staged(spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+    let InstanceSpec {
+        alias,
+        instance_id,
+        mode,
+    } = spec;
+    let entry = match mode {
+        InstanceMode::Real(registration) => {
+            RegistryEntry::Real(Box::new(ExecutionBackendEntry::new(*registration)?))
+        }
+        #[cfg(feature = "fixture-backends")]
+        InstanceMode::Fixture(fixture) => {
+            RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
+        }
+    };
+    let resolved = match &entry {
+        RegistryEntry::Real(entry) => entry.resolve(),
+        #[cfg(feature = "fixture-backends")]
+        RegistryEntry::Fixture(fixture) => fixture.resolve(),
+    };
+    Ok(StagedInstance {
+        alias,
+        instance_id,
+        resolved,
+        entry: Some(Arc::new(entry)),
+    })
+}
+
+/// Whether `entries` hold the instance `instance_id` as `alias`.
+fn holds(
+    entries: &BTreeMap<String, Arc<RegistryEntry>>,
+    alias: &str,
+    instance_id: InstanceId,
+) -> bool {
+    entries
+        .get(alias)
+        .is_some_and(|entry| entry.instance_id() == instance_id)
+}
+
 impl InstanceRegistry for ExecutionBackendRegistry {
     fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
-        let InstanceSpec {
-            alias,
-            instance_id,
-            mode,
-        } = spec;
-        refuse_registered(&self.entries(), &alias, instance_id)?;
-        let entry = match mode {
-            InstanceMode::Real(registration) => {
-                RegistryEntry::Real(Box::new(ExecutionBackendEntry::new(*registration)?))
-            }
-            #[cfg(feature = "fixture-backends")]
-            InstanceMode::Fixture(fixture) => {
-                RegistryEntry::Fixture(fixtures::FixtureEntry::new(instance_id, fixture))
-            }
-        };
-        let resolved = match &entry {
-            RegistryEntry::Real(entry) => entry.resolve(),
-            #[cfg(feature = "fixture-backends")]
-            RegistryEntry::Fixture(fixture) => fixture.resolve(),
-        };
-        Ok(StagedInstance {
-            alias,
-            instance_id,
-            resolved,
-            entry: Some(Arc::new(entry)),
-        })
+        refuse_registered(&self.entries(), spec.alias(), spec.instance_id())?;
+        build_staged(spec)
     }
 
     fn register_staged(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
@@ -2169,13 +2294,7 @@ impl InstanceRegistry for ExecutionBackendRegistry {
             ..
         } = staged;
         // A staged instance of another table holds no entry of this one.
-        let entry = entry.ok_or_else(|| {
-            RuntimeHostError::fatal(
-                SharedCode::ExecutionBackendRegistryIncomplete,
-                HostLocation::BuildExecutionBackendRegistry,
-                RuntimeErrorCode::RuntimeHalted,
-            )
-        })?;
+        let entry = entry.ok_or_else(entry_not_held)?;
         let mut entries = self.entries();
         refuse_registered(&entries, &alias, instance_id)?;
         entries.insert(alias, entry);
@@ -2191,13 +2310,34 @@ impl InstanceRegistry for ExecutionBackendRegistry {
 
     fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let mut entries = self.entries();
-        if !entries
-            .get(alias)
-            .is_some_and(|entry| entry.instance_id() == instance_id)
-        {
+        if !holds(&entries, alias, instance_id) {
             return Err(entry_not_held());
         }
         entries.remove(alias);
+        Ok(())
+    }
+
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        if !holds(&self.entries(), spec.alias(), spec.instance_id()) {
+            return Err(entry_not_held());
+        }
+        build_staged(spec)
+    }
+
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let StagedInstance {
+            alias,
+            instance_id,
+            entry,
+            ..
+        } = staged;
+        // A staged instance of another table holds no entry of this one.
+        let entry = entry.ok_or_else(entry_not_held)?;
+        let mut entries = self.entries();
+        if !holds(&entries, &alias, instance_id) {
+            return Err(entry_not_held());
+        }
+        entries.insert(alias, entry);
         Ok(())
     }
 
@@ -2781,7 +2921,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 HostLocation::EmulatorControlBinding.location(),
             ));
         };
-        actingcommand_device::control_instance(
+        (self.emulator_controller)(
             discovered.mumu_manager_path(),
             discovered.instance_index(),
             action,

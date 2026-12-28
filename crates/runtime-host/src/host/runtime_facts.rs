@@ -600,10 +600,20 @@ impl HostShared {
             if self.handset_unbound(instance_id)? {
                 return self.withdraw_unbound_handset(&instance_alias, active.as_ref());
             }
+            // Since 0.12.200: an instance whose emulator the start did not resolve.
+            if let Some(refusal) = self.emulator_unresolved(instance_id)? {
+                return self.withdraw_unresolved_emulator(
+                    &instance_alias,
+                    &refusal,
+                    active.as_ref(),
+                );
+            }
             // Workflow #479 IOS-RUN: a device system's withdrawal an earlier build wrote gives way
             // to the withholding of an instance not checked yet; since 0.12.198 so does a hold of
-            // the handset's link or state that does not stand (at a start, the last Runtime's).
+            // the handset's link or state that does not stand (at a start, the last Runtime's), and
+            // since 0.12.200 the withdrawal of an emulator a start before this one did not resolve.
             if active_value != Some(false)
+                || Self::withdrawn_by_emulator_discovery(active.as_ref())
                 || Self::withdrawn_by_device_system(active.as_ref())
                 || self.withdrawn_by_past_hold(instance_id, active.as_ref())?
             {
@@ -718,6 +728,12 @@ impl HostShared {
         if self.handset_unbound(instance_id)? {
             return self.withdraw_unbound_handset(&instance_alias, active.as_ref());
         }
+        // Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+        // resolve"): an instance whose emulator the start did not resolve stays unavailable, under
+        // that refusal, whatever its self-check says.
+        if let Some(refusal) = self.emulator_unresolved(instance_id)? {
+            return self.withdraw_unresolved_emulator(&instance_alias, &refusal, active.as_ref());
+        }
         // Workflow #398 RD-2 (model-398 v1.1 §4.2): a handset whose device link is not
         // `device` stays unavailable, under its link's state, whatever its self-check says.
         if let Some(state) = self.device_link_hold(instance_id)? {
@@ -752,11 +768,13 @@ impl HostShared {
                     || Self::withdrawn_by_device_link(Some(record))
                     || Self::withdrawn_by_device_state(Some(record))
                     || Self::withdrawn_by_device_system(Some(record))
+                    || Self::withdrawn_by_emulator_discovery(Some(record))
             });
             if withdrawn_by_selfcheck && active_value != Some(true) {
                 self.restore_policy_instance_availability(&instance_alias, seed_available)?;
             }
         } else if active_value != Some(false)
+            || Self::withdrawn_by_emulator_discovery(active.as_ref())
             || Self::withdrawn_by_device_system(active.as_ref())
             || self.withdrawn_by_past_hold(instance_id, active.as_ref())?
         {
@@ -951,6 +969,33 @@ impl HostShared {
         .and_then(RegisteredInstance::bound_adb_endpoint)
         .and_then(ResolvedAdbEndpoint::handset)
         .is_some_and(|handset| !handset.is_bound()))
+    }
+
+    /// Since 0.12.200: why the start's discovery resolved no emulator for the registered
+    /// instance's entry; `None` for every other instance.
+    fn emulator_unresolved(&self, instance_id: InstanceId) -> RuntimeHostResult<Option<Outcome>> {
+        Ok(lock(
+            &self.registered_instances,
+            HostLocation::ReadBackendSelfcheckInstance,
+        )?
+        .get(&instance_id)
+        .and_then(RegisteredInstance::unresolved_emulator)
+        .cloned())
+    }
+
+    /// Since 0.12.200: such an instance is unavailable with the source
+    /// `emulator_discovery:<the refusal's code>`; published once, unless that withdrawal is in
+    /// effect.
+    fn withdraw_unresolved_emulator(
+        &self,
+        instance_alias: &str,
+        refusal: &Outcome,
+        active: Option<&FactRecord>,
+    ) -> RuntimeHostResult<()> {
+        if Self::withdrawn_for_emulator_discovery(active, refusal) {
+            return Ok(());
+        }
+        self.publish_emulator_unresolved_unavailable(instance_alias, refusal)
     }
 
     /// Workflow #479 F-2: the device system of the registered instance when it is a handset of a

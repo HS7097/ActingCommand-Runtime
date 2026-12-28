@@ -1028,6 +1028,7 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.wal_over_limit_ms` (0.12.193) | milliseconds `1000..=86400000` | `300000` | no |
 | `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
 | `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
+| `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (0.12.200) | integer `16777216..=68719476736` (bytes), not below `wal_limit_bytes` | `17179869184` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1117,11 +1118,11 @@ start (not settable). A value outside its range is `config_value_invalid` (`out_
 [ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
 `scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
 checks (until 0.12.196 also from each open of the ledger to the first; since then a restart does not
-start it again); a due check runs at the end of a pass, and on a busy Runtime it does not end
-(`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
+start it again); a due check runs at the end of a pass.
 `wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
-database file in the background; no commit copies it. `wal_limit_bytes` is the length above which
-the whole-file check gives its read snapshot back, and `wal_over_limit_ms` how long the log may
+database file in the background; no commit copies it. `wal_limit_bytes` is the length the log should
+not pass (until 0.12.200 also the one above which the whole-file check gave its read snapshot back,
+so that it did not end on a busy Runtime), and `wal_over_limit_ms` how long the log may
 stay longer than that before `ledger_wal_over_limit` says so (again each time it doubled). All four
 are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`).
@@ -1135,6 +1136,15 @@ whole-file check at its end, the warning `ledger_check_overdue` is written, then
 ends; it is written no earlier than a day after a whole-file check fell due
 (`scrub_whole_file_check_interval_ms`), whatever number of days is set. Both are read when the
 ledger opens (not settable); a value outside its range is `config_value_invalid` (`out_of_range`).
+
+0.12.200 (`actingd-config` revision 78;
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
+`scrub_whole_file_check_wal_limit_bytes` is the write-ahead log's limit while the scrub's whole-file
+check reads one table of the file, whose read snapshot keeps the log from being copied back. A longer
+log ends that table's read, which is tried again at the end of the next pass; and meanwhile
+`ledger_wal_over_limit` is judged by this limit. The disk needs that much room beside the database. It
+is read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
+(`out_of_range`), and so is one below `wal_limit_bytes` in effect (`section_check`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each
@@ -1512,8 +1522,8 @@ for a value of another type) at start, in `check-config` and in `ConfigureSettin
 ## The `watchdog` section (#411 A66)
 
 #411 A66 ([runtime-watchdog.md](runtime-watchdog.md), "Start window"; coordinator ruling 10-24):
-how long a start may take before the watchdog, or the manual start of the Lab's `restart` (and
-`up` on an A/B root), calls it `start_timeout`. The same window bounds which open watchdog start an
+how long a start may take before the watchdog, or the manual start of the Lab's `restart`, calls it
+`start_timeout`. The same window bounds which open watchdog start an
 answering owner belongs to, and a waiter for the watchdog's `run.lock` waits it plus 20 s. actingd
 parses and checks the section with the rest of the file (its row is that of
 `config.parameters.watchdog`) but never uses it. The watchdog and the Lab's rescue module read it from
@@ -3907,7 +3917,7 @@ to be there. `program` always has its digest from such a declaration, whichever 
 | Fact (scope `runtime`) | Rows | Recorded |
 |---|---|---|
 | `config.subsystems` | unchanged; Workflow #384 D2-S2 adds the row `recognition_packages` when the configuration binds a recognition package: enabled when the start kept one, with one `note` link of `fact_reader_binding_ignored` per binding it runs without; SCH-M CF-1 adds the always-on row `condition_edges` (the catalog edge members, [actingd-check-config.md](actingd-check-config.md)); SCH-M CF-2 adds the always-on row `resource_reading_time` (completion-time readings, [actingd-check-config.md](actingd-check-config.md)); #386 CF-4 adds the always-on row `fact_reference` (a `fact` predicate that compares with another fact plus an offset, [actingd-check-config.md](actingd-check-config.md)); #386 CF-5 adds the always-on row `pool_fact_reference` (a pool's capacity and a `resource_projection`'s value read from a fact, [actingd-check-config.md](actingd-check-config.md)); SS-2h adds the always-on row `pool_lines` (a pool's stop line and hard line, and the capped spending order, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1a adds the always-on row `benefit_fixed_value` (a task's fixed value, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1c adds the always-on row `pool_trigger_line` (a pool's trigger line, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1f1 adds the always-on row `consumption_fact` (a `consumes` entry's `amount` read from a fact with a fallback, [actingd-check-config.md](actingd-check-config.md)); Workflow #437 ORD-1a adds the always-on row `queue_wait` (a task's `max_queue_wait_ms`, [actingd-check-config.md](actingd-check-config.md)); Workflow #411 P19 adds the always-on row `reset_exclusions` (a timeline event's `excludes_fact_prefixes`, and a reset keeps a task's own last result, [actingd-check-config.md](actingd-check-config.md)); SCH-M ED-2 adds the always-on row `expected_runtime` (the run-duration samples and E, [actingd-check-config.md](actingd-check-config.md)); SS-5 adds the always-on row `fact_unknown_probe` (a `fact` predicate's `on_unknown: probe`, [actingd-check-config.md](actingd-check-config.md)); Workflow #501 S2 fix round 2 adds the row `external_runners` when the file names the member: enabled when at least one runner passed the start's look at its files, with one `note` link of `external_runner_unavailable` per runner set aside ("External runners" above) | at start |
-| `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text, installed Runtime only) | at start; Workflow #513 B1-1b: also at each applied change of one instance and (Workflow #501 E1) of the external runners alone, the applied file's (a Runtime started from an installation's selection applies none, so an applied change records no `config_generation`) |
+| `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text; only in the record of a Runtime of an A/B installation, which none is since 0.12.200, and still read there) | at start; Workflow #513 B1-1b: also at each applied change of one instance and (Workflow #501 E1) of the external runners alone, the applied file's |
 | `config.catalog` (Workflow #389 MCP-9a, register A5) | one, the active policy catalog generation: `catalog_id`, `catalog_version` (decimal text), `catalog_hash`, `activated_event_id` (the event id of the `catalog.activated` or `catalog.rolled_back` record that made it active), and when known `approval_id` and `approval_disposition` (the latest approval decision whose target is that generation), `previous_catalog_id` and `previous_catalog_version` (decimal text; the generation that record replaced); no fact while no generation is active | at start, after each committed catalog transition and after each approval decision, each time only when it changed |
 | `config.catalog_warnings` (#428 CW-1, register §1.290, since 0.12.47) | the compile warnings of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "The scheduler workbench"): one count row `{warning, game?, count}` per warning code and game (`count` an integer), then one place row `{warning, game?, pointer}` per warning, `pointer` its JSON pointer in that game's `schedule.json`; at most 256 rows, never cut silently (fix 1): past them the place rows are cut first, then the count rows, and the last row `{counts_omitted, places_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a warning | by the scheduler workbench after each composition the active generation holds, only when it changed; recorded empty once the active generation has none |
 | `config.catalog_provenance` (#428 SCHED-C1b, register §1.299, since 0.12.53) | who wrote the values of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): one count row `{game, kind, origin, count}` per game, kind (`fixed_value`: a judged rule's fixed value; `valuation`: a pool's declared valuation block) and origin (`pack`: no origin member; `model`: the origin member `"model"`) that has at least one value (`count` an integer), in the order game, kind, origin; then one id row `{game, kind, origin, id}` per rule or pool, `id` its id in that game's `schedule.json`, in the same order and each list in file order; at most 256 rows, never cut silently, as `config.catalog_warnings`: the id rows are cut first, then the count rows, and the last row `{counts_omitted, ids_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a fixed value or a declared valuation; no record of its own | by the scheduler workbench where and when it records `config.catalog_warnings` (also after a composition whose rules digest is the active one's, so when only an origin changed), only when it changed; recorded empty once the active generation has none |

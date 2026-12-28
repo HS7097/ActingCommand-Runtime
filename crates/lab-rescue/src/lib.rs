@@ -4,7 +4,7 @@
 //! §5 to §7; register §1.287, "Slice LAB-3").
 //!
 //! - **What moved in** (§7), unchanged: `actingctl install` ([`install`], with `mcp-entry plan|list`
-//!   that MCP's entry asks), `actingctl start` and `restart` ([`runtime_start`]) and `actingctl
+//!   that MCP's entry asks), `actingctl restart` ([`runtime_start`]) and `actingctl
 //!   agent-channel` ([`agent_channel`]). actingctl keeps answering them from here until LAB-7
 //!   deletes it, with its `install-cli` revision-1 face: the same words, lines, codes and exits.
 //! - **The rescue module** ([`rescue`]): the table's `rescue` rows on those commands, which
@@ -30,12 +30,8 @@ pub mod rescue;
 // Workflow #434 LAB-5B1b: the parameters the code of each rescue row reads, and the command line
 // each row that hands one on builds, one constant per row.
 pub mod rescue_reads;
-// Workflow #389 MCP-10: `actingctl start` and `restart`.
+// Workflow #389 MCP-10: `actingctl restart`, and the start in it.
 pub mod runtime_start;
-
-// Test-only: Workflow #390 WD-1, the gate of `start` without `--config`, moved with `start`.
-#[cfg(test)]
-mod gate_wd1_start;
 
 // actingctl's modules the moved code reads, from `crates/lab-ops` (LAB-1, LAB-1b) and
 // `crates/watchdog` (LAB-4), bound at the root so that every `crate::<module>` path of the moved

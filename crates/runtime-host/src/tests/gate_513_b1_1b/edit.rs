@@ -10,7 +10,8 @@
 // a file a Runtime takes, by their names in the file, is the daemon's reader's gate too
 // (`gate_513_b1_1a` and `gate_513_b1_4` of actingd). Pauses are compared without their revision (the
 // coordinator's shape). No test reaches a device or reads a clock. The entry of a handset changed is
-// `handset`, on this bench, and the two backends of an emulator's (hot slice 4) are `backends`.
+// `handset`, on this bench, the two backends of an emulator's (hot slice 4) are `backends`, and which
+// emulator it is (0.12.200) is `renumber`.
 
 use super::super::gate_369_s6c::pause;
 use super::super::gate_403::status_fence;
@@ -18,11 +19,11 @@ use super::super::gate_hs3::accepted_version;
 use super::super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use actingcommand_contract::{
-    APPLICATION_ID_MEMBER, InstanceResourcePackage, InstanceResourcePackageKind,
-    InstanceStuckRecovery, RecoveryLadderSuppression, RuntimeLifecyclePhase, SchedulingPauseMode,
-    SchedulingPauseReason, SchedulingResumeSelfCheck,
+    APPLICATION_ID_MEMBER, EmulatorInstanceAction, InstanceResourcePackage,
+    InstanceResourcePackageKind, InstanceStuckRecovery, RecoveryLadderSuppression,
+    RuntimeLifecyclePhase, SchedulingPauseMode, SchedulingPauseReason, SchedulingResumeSelfCheck,
 };
-use actingcommand_device::{MumuApplicationState, mumu_instance_port};
+use actingcommand_device::{EmulatorControlFailure, MumuApplicationState, mumu_instance_port};
 use actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI;
 use actingcommand_runtime_config::recovery_ladder::RULE_DIRECT_RUNS;
 use actingcommand_runtime_config::{
@@ -34,6 +35,8 @@ use actingcommand_scheduler::ClaimKind;
 mod backends;
 // Since 0.12.196: the entry of a handset changed, on a phone of two applications.
 mod handset;
+// Since 0.12.200: the entry of an emulator renumbered.
+mod renumber;
 
 /// The hash of the file that changes A's entry, and the candidate a dry run names.
 const CHANGED: &str = "sha256:6666666666666666666666666666666666666666666666666666666666666666";
@@ -351,19 +354,27 @@ impl InstanceReassembler for Editor {
 }
 
 /// What a paired Nemu open of the real registry was asked: the packages its `app info` reads named,
-/// and the application each open was handed, as its debug text.
+/// and the application each open was handed, as its debug text; and each start and stop the vendor's
+/// tool was asked for: the tool, the emulator's number and which of the two.
 #[derive(Default)]
 struct Asked {
     reads: Mutex<Vec<String>>,
     opens: Mutex<Vec<String>>,
+    controls: Mutex<Vec<(PathBuf, u16, EmulatorInstanceAction)>>,
 }
 
 /// The backend table: a changed application goes to the fake device and to a real registry that
-/// holds A alone, on a paired Nemu session; every other change is no part of these tests.
+/// holds A alone, on a paired Nemu session; so (`renumber`) does a new registration of A, where the
+/// test gave the fake the resolution of A it takes the place of. An instance added or removed is no
+/// part of these tests.
 struct Applications {
     provider: Arc<FakeProvider>,
     registry: ExecutionBackendRegistry,
     asked: Arc<Asked>,
+    /// How the fake resolves A, which a new registration of A replaces; none where no test makes one.
+    resolved: Option<Arc<Mutex<ResolvedExecutionInstance>>>,
+    /// What a discovery reports; none: it fails.
+    report: Mutex<Option<MumuDiscoveryReport>>,
 }
 
 impl Applications {
@@ -393,11 +404,32 @@ impl Applications {
                 "neutral-mumu-manager",
             ),
         );
+        Self::holding(provider, registration, None)
+    }
+
+    /// The table whose real registry holds A as `registration` says, and the fake as `resolved` says.
+    fn holding(
+        provider: Arc<FakeProvider>,
+        registration: ExecutionBackendRegistration,
+        resolved: Option<Arc<Mutex<ResolvedExecutionInstance>>>,
+    ) -> Self {
         let asked = Arc::new(Asked::default());
         let (reads, opens) = (Arc::clone(&asked), Arc::clone(&asked));
+        let controls = Arc::clone(&asked);
         let registry = ExecutionBackendRegistry::new([registration])
             .expect("the registry of A")
             .with_manager_version_reader(accepted_version)
+            .with_emulator_controller(move |manager, index, action, _| {
+                controls.controls.lock().expect("the controls").push((
+                    manager.to_path_buf(),
+                    index,
+                    action,
+                ));
+                Err(EmulatorControlFailure::without_output(
+                    DeviceError::fatal("fixture vendor tool: nothing runs in a test"),
+                    0,
+                ))
+            })
             .with_application_state_reader(move |_, _, package| {
                 reads
                     .reads
@@ -420,6 +452,8 @@ impl Applications {
             provider,
             registry,
             asked,
+            resolved,
+            report: Mutex::new(None),
         }
     }
 
@@ -450,7 +484,16 @@ impl InstanceRegistry for Applications {
     }
 
     fn discover_for_change(&self) -> Result<MumuDiscoveryReport, Box<InstanceDiscoveryFailure>> {
-        unreachable!("no discovery runs")
+        self.report
+            .lock()
+            .expect("the discovery")
+            .clone()
+            .ok_or_else(|| {
+                Box::new(InstanceDiscoveryFailure {
+                    code: "instance_discovery_unavailable",
+                    error: DeviceError::fatal("the vendor's tool answers nothing in this test"),
+                })
+            })
     }
 
     fn retire_registered(&self, _alias: &str, _instance_id: InstanceId) -> RuntimeHostResult<()> {
@@ -475,6 +518,33 @@ impl InstanceRegistry for Applications {
             .expect("fake application id") = Some(application_id.to_owned());
         self.registry
             .set_application(alias, instance_id, application_id)
+    }
+
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        self.registry.stage_replacement(spec)
+    }
+
+    // The fake resolves A as the new registration says, its backends among it: those of the file, as in
+    // the real registry, whatever an instruction set on the one before.
+    fn replace_registered(&self, staged: StagedInstance) -> RuntimeHostResult<()> {
+        let resolved = staged.resolved().clone();
+        let configuration = resolved.configuration().expect("a device's configuration");
+        let backends = (
+            configuration.input_backend.clone(),
+            configuration.capture_backend.clone(),
+        );
+        let entry = self
+            .provider
+            .entries
+            .get(staged.alias())
+            .expect("the fake holds the instance");
+        *entry.state.backends.lock().expect("fake backends") = Some(backends);
+        let held = self
+            .resolved
+            .as_ref()
+            .expect("a test that changes A's emulator");
+        *held.lock().expect("the fake's resolution of A") = resolved;
+        self.registry.replace_registered(staged)
     }
 }
 
@@ -502,12 +572,17 @@ fn start_edit(
 /// A start with `settings` on `provider`, which holds A as `a`, with a reader and a table of these
 /// tests.
 fn start_on(provider: FakeProvider, a: InstanceId, settings: RuntimeHostConfig) -> EditBench {
-    let provider = Arc::new(provider);
+    start_with_table(Applications::new(Arc::new(provider), a), settings)
+}
+
+/// [`start_on`] with the table given, on the fake it holds.
+fn start_with_table(table: Applications, settings: RuntimeHostConfig) -> EditBench {
+    let provider = Arc::clone(&table.provider);
     let reader = Arc::new(Editor {
         file: Mutex::new(None),
         adopted: Mutex::new(Vec::new()),
     });
-    let table = Arc::new(Applications::new(Arc::clone(&provider), a));
+    let table = Arc::new(table);
     let offered: Arc<dyn InstanceRegistry> = Arc::clone(&table) as Arc<dyn InstanceRegistry>;
     let provider: Arc<dyn ExecutionBackendProvider> = provider;
     let settings =
@@ -572,6 +647,7 @@ fn dry_run(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>, RequestId) {
             part: Some(PART.to_owned()),
             dry_run: true,
             with_paused_tasks: false,
+            with_device: false,
         },
     )
 }
@@ -1131,9 +1207,9 @@ fn b1_4_8_what_only_a_restart_takes_is_unsupported_and_names_its_keys() {
             &root,
             ids,
             &cooldown,
-            &["instance_index", STUCK_RECOVERY, TOUCH_BACKEND],
+            &["adb_path", STUCK_RECOVERY, TOUCH_BACKEND],
         ),
-        &[member("instance_index")],
+        &[member("adb_path")],
     );
     assert_takes_the_restart(
         &bench,

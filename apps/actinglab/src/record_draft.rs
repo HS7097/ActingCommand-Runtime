@@ -18,22 +18,22 @@
 //!   command prints it: no envelope, no job, no handle, no overflow rule. `package preflight`
 //!   runs in this process through the code its command runs; its failure, `preflight_error`, is
 //!   the line that command prints for it. check-config stays a child of the installation's daemon
-//!   program, started and pinned as the tool starts it, in the installation actinglab's own
+//!   program, started as the tool starts it, in the installation actinglab's own
 //!   commands locate (`lab_ops::locate`). The refusals of the arguments are the command line's:
 //!   `actingctl_usage_invalid` with `argument` and `argument_problem`, the flag's name as the
 //!   argument (a flag it does not read, a word or an option without its value as its read list
 //!   refuses them).
 //! - **Outside an installation** it answers what the tool answers where it locates none:
 //!   `lab_tool_unavailable` with `mcp_blocker` `install_root`, the location's failure in its
-//!   details; a selection or a configuration that does not read is that failure itself.
+//!   details; a configuration that does not read is that failure itself.
 
 use crate::cli_module::own_line;
 use crate::cli_result::CliResult;
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use crate::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
-use actingcommand_contract::InstalledProcess;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome};
 use actingcommand_lab_ops::codes::{ActingctlCode, ArgumentProblem};
+use actingcommand_lab_ops::locate::Location;
 use actingcommand_lab_ops::overview::read_bounded;
 use actingcommand_lab_ops::{
     child, cli_line, foreign_data_error, lab_child, locate, material_export,
@@ -269,35 +269,19 @@ fn failure_line(error: CliError) -> Value {
     })
 }
 
-/// Where check-config runs: the program root (the selected slot, or the root of a layout without
-/// slots), the configuration in force and the selection the child is pinned to.
-struct Installation {
-    program_root: PathBuf,
-    config: PathBuf,
-    selection: Option<InstalledProcess>,
-}
-
-/// The installation actinglab runs from, as its own commands locate it (`lab_ops::locate`), or
+/// The installation actinglab runs from, whose root holds the daemon program and whose configuration
+/// check-config reads, as actinglab's own commands locate it (`lab_ops::locate`), or
 /// the refusal [`unlocated`] gives.
-fn installation() -> CliOutcome<Installation> {
-    let location = located().map_err(|cause| unlocated(&cause))?;
-    let program_root = location
-        .installation
-        .as_ref()
-        .map_or_else(|| location.root.clone(), InstalledProcess::program_root);
-    Ok(Installation {
-        program_root,
-        config: location.config,
-        selection: location.installation,
-    })
+fn installation() -> CliOutcome<Location> {
+    located().map_err(|cause| unlocated(&cause))
 }
 
 /// This process's location; in test builds the place a test set
 /// (`cli_module::authoring::test_place`), as the authoring option reads it.
-fn located() -> Result<locate::Location, Outcome> {
+fn located() -> Result<Location, Outcome> {
     #[cfg(test)]
     if let Some(program) = crate::cli_module::authoring::test_place::program() {
-        return locate::locate_from(&program, None);
+        return locate::locate_from(&program);
     }
     locate::locate()
 }
@@ -305,7 +289,7 @@ fn located() -> Result<locate::Location, Outcome> {
 /// What the tool answers where it locates no installation, class usage, the location's failure
 /// `cause` in the details as `outcome`: outside any installation (`install_root_unresolved`)
 /// `lab_tool_unavailable` with `mcp_blocker` `install_root`; else that failure itself (a
-/// selection or a configuration that does not read).
+/// configuration that does not read, an A/B installation's refusal).
 fn unlocated(cause: &Outcome) -> CliError {
     let value = cli_line::outcome_value(cause, Detail::Full);
     if cause.is(ActingctlCode::InstallRootUnresolved) {
@@ -329,23 +313,22 @@ fn unlocated(cause: &Outcome) -> CliError {
     .with_details(json!({"outcome": value}))
 }
 
-/// `<program root>\runtime\actingcommand-actingd.exe check-config --config <configuration>` on the
-/// configuration in force, which it only reads, pinned to the selection as the tool pins it. Its
+/// `<root>\runtime\actingcommand-actingd.exe check-config --config <configuration>` on the
+/// configuration in force, which it only reads. Its
 /// whole stdout is exported ([`export_hashed`]); inline stay `{config, exit_code, outcome?,
 /// report_export}`, `outcome` copied from the report's top level. A failure is
 /// `check_config_failed {path, exit_code?}`, caused by the OS failure, or by the parser's
 /// rejection of the exported stdout (`foreign_data_error`) and actingd's stderr; or the export's
 /// own failure.
-fn check_config(installation: &Installation) -> Result<Value, Outcome> {
+fn check_config(installation: &Location) -> Result<Value, Outcome> {
     let config = &installation.config;
     let mut command = Command::new(
         installation
-            .program_root
+            .root
             .join(RUNTIME_DIRECTORY)
             .join(DAEMON_PROGRAM),
     );
     command.arg(CHECK_CONFIG).arg(CONFIG).arg(config);
-    child::pin_child(&mut command, installation.selection.as_ref());
     let failed = || Outcome::new(ActingctlCode::CheckConfigFailed).path(config);
     let captured = child::run_to_end(command).map_err(|failure| match failure.os_failure() {
         Some(cause) => failed().caused_by(cause),

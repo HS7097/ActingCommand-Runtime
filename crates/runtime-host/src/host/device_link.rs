@@ -98,6 +98,10 @@
 //!   ([`end_watch_without_handsets`]); the next one added opens it again. A running watch still names a
 //!   handset removed by the serial it had, so of an alias added again it is not read until a watch that
 //!   lists it runs ([`LinkMachine::on_links`]).
+//! - **A handset bound anew while the Runtime runs** (since 0.12.200; `instance_rebind.rs`). It leaves
+//!   the machine and, bound to a phone, joins it again, each as above: the running watch names it by the
+//!   phone before, so it is read once a watch that lists the phone it has now runs. It is under no
+//!   first-start pause: at `device`, and after its settle wait, its restore prepares it.
 //!
 //! No record names a device serial: a handset is its label `handset:<alias>`.
 

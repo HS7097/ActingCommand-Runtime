@@ -110,7 +110,7 @@ fn verdict(
         package.loaded_bundle(),
         &serde_json::to_vec(case).expect("the case serializes"),
         scene,
-        &LabOcr::from_installation(None),
+        &LabOcr::unconfigured(),
     )
 }
 

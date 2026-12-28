@@ -3135,7 +3135,7 @@
       "handling": "Read the current generation and any intent and outcome records. Rebuild the plan or reevaluate the candidate before further changes; do not replay the stale request."
     },
     "catalog_active_source_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -8970,11 +8970,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host observed a stopped emulator or found its endpoint still pending. Session admission, a monitor probe or a readiness check could not proceed.",
-      "common_causes": "Discovery had no bound endpoint, the status read failed with a pending binding, or the emulator was stopped, possibly by an idle action.",
+      "description": "The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, whose refusal is then the caused_by link. Session admission, a monitor probe or a readiness check could not proceed.",
+      "common_causes": "Discovery had no bound endpoint, the status read failed with a pending binding, the emulator was stopped, possibly by an idle action, or the instance's entry names an emulator the start did not find.",
       "handling": "Check actual process state, binding and any intended idle hold. Respect the hold; confirm a usable endpoint before session work. Do not start a second instance blindly."
     },
     "instance_worker_spawn_failed": {
@@ -20788,11 +20788,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The provider denied emulator control because it held no discovered emulator binding for the instance. It did not call the manager for that step.",
-      "common_causes": "The instance is registered without emulator discovery, for example by an explicit registration, so no manager executable is bound to it. An alias missing from the provider registry produces the same code, but instance resolution normally refuses it earlier as instance_unknown; seeing that case here would mean that the host and provider registrations disagree.",
+      "common_causes": "The instance is registered without emulator discovery, for example by an explicit registration, so no manager executable is bound to it; or (since 0.12.200) the start did not resolve the emulator its entry names, whose refusal is the caused_by link. An alias missing from the provider registry produces the same code, but instance resolution normally refuses it earlier as instance_unknown; seeing that case here would mean that the host and provider registrations disagree.",
       "handling": "Verify registration and discovery for the intended instance. Check prior restart steps and observed state before requesting control again."
     },
     "emulator_control_unsupported": {
@@ -34268,10 +34268,10 @@
     "adb_endpoint_unresolved": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking the reported ADB port during rebinding of a discovered emulator's endpoint."
+      "description": "Checking the reported ADB port during rebinding of a discovered emulator's endpoint and, since 0.12.200, that the start resolved the emulator an instance's entry names."
     },
     "device_endpoint_unbound": {
       "owner": "runtime-host",

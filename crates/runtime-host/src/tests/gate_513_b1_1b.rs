@@ -199,7 +199,7 @@ fn applied_host(state_root: &Path, ids: [InstanceId; 3], game_c: &str) -> Runtim
 }
 
 /// C's registration, a device instance on the default target.
-fn spec_of(alias: &str, id: InstanceId) -> InstanceSpec {
+pub(super) fn spec_of(alias: &str, id: InstanceId) -> InstanceSpec {
     let adb = AdbConfig {
         adb_path: "neutral-adb".to_owned(),
         ..AdbConfig::default()
@@ -473,6 +473,7 @@ fn apply(
             part: part.map(str::to_owned),
             dry_run: false,
             with_paused_tasks: false,
+            with_device: false,
         },
     )
 }
@@ -545,6 +546,7 @@ fn assert_c_added(receipt: &RuntimeReceipt, ids: [InstanceId; 3]) {
                 instance_id: Some(ids[2]),
                 changed_members: Vec::new(),
                 paused_tasks: Vec::new(),
+                device: None,
             },
         })
     );

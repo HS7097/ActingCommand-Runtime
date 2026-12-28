@@ -11,7 +11,7 @@ fn resource_production_refuses_before_installation_config_and_recording_effects(
     let state_dir = root.path().join("record");
     let repo = root.path().join("resource-repo");
     let output = root.path().join("output.zip");
-    // An installation reader or config loader would fail on these inputs before dispatch.
+    // A config loader would fail on this input before dispatch.
     fs::write(&config, b"{invalid-config").expect("config");
     let routes: &[&[&str]] = &[
         &["package", "build-task"],
@@ -29,8 +29,6 @@ fn resource_production_refuses_before_installation_config_and_recording_effects(
             let mut command = Command::new(env!("CARGO_BIN_EXE_actinglab"));
             command
                 .env("ACTINGLAB_CONFIG", &config)
-                .env("ACTINGCOMMAND_INSTALL_ROOT", root.path())
-                .env("ACTINGCOMMAND_INSTALL_SELECTION", "{invalid-selection")
                 .env("ACTINGCOMMAND_STATE_ROOT", root.path().join("runtime"))
                 .env("LOCALAPPDATA", root.path().join("local"))
                 .arg("--json")

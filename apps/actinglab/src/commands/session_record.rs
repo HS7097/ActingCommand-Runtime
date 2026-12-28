@@ -3144,11 +3144,9 @@ fn installed_identity(instance_id: &str) -> Option<InstalledIdentity> {
     let Some(Ok(location)) = crate::cli_module::place::installation_location() else {
         return None;
     };
-    let Ok(Some(binding)) = actingcommand_lab_ops::packs::instance_binding(
-        location.installation.as_ref(),
-        &location.config,
-        instance_id,
-    ) else {
+    let Ok(Some(binding)) =
+        actingcommand_lab_ops::packs::instance_binding(&location.config, instance_id)
+    else {
         return None;
     };
     Some(InstalledIdentity {

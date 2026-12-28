@@ -237,7 +237,7 @@ fn lab3_the_runtime_configuration_vision_section_names_the_vision_root() {
     );
     assert!(cause(&unconfigured).is(LabCode::LabOcrVisionUnconfigured));
     assert!(unconfigured.vision_root().is_none());
-    assert!(cause(&LabOcr::from_installation(None)).is(LabCode::LabOcrVisionUnconfigured));
+    assert!(cause(&LabOcr::unconfigured()).is(LabCode::LabOcrVisionUnconfigured));
     let malformed = LabOcr::from_runtime_configuration(b"{", &config_dir, Some(install.path()));
     assert!(cause(&malformed).is(SharedCode::ConfigDecodeFailed));
 }
@@ -292,7 +292,7 @@ fn detector(required: &str) -> PageDetector {
 #[test]
 fn lab3_an_ocr_target_without_a_model_is_refused_with_its_code_never_skipped() {
     let pack = pack();
-    let unavailable = LabOcr::from_installation(None);
+    let unavailable = LabOcr::unconfigured();
 
     unavailable
         .require(&pack, ["label/marker"])
@@ -357,7 +357,7 @@ fn rec6_a_value_test_without_a_model_is_refused_with_lab_ocr_unavailable() {
         .to_string(),
     )
     .expect("the neutral pack");
-    let unavailable = LabOcr::from_installation(None);
+    let unavailable = LabOcr::unconfigured();
 
     for requested in ["check/count", "check/ready"] {
         let error = unavailable
@@ -471,7 +471,7 @@ fn lab3_the_mark_self_test_evaluates_an_ocr_mark_on_every_frame() {
     assert_eq!(failure["text"], "Stop");
 
     // Without an OCR model the mark is not evaluated under the registered reason.
-    let unavailable = LabOcr::from_installation(None);
+    let unavailable = LabOcr::unconfigured();
     let (test, failure) =
         evaluate_mark(&mark, None, &both, &defaults, &unavailable).expect("self-test");
     assert_eq!(test.status, SelfTestStatus::NotEvaluated);

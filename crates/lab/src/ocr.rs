@@ -9,8 +9,8 @@
 //! the reason as its cause, and the offline tools report that code wherever they would
 //! evaluate an OCR target; they never skip one silently.
 //!
-//! Workflow #411 A12: a process outside an A/B installation that runs from a single-location
-//! root (`runtime\BUILD-MANIFEST.json` two levels above it, no install selection; register §1.96)
+//! Workflow #411 A12: a process that runs from a single-location root
+//! (`runtime\BUILD-MANIFEST.json` two levels above it; register §1.96)
 //! reads that root's `actingd.config.json`.
 //!
 //! #411 Lab L6: a vision root with NN models and no OCR model gives the offline tools a provider,
@@ -26,7 +26,7 @@ use crate::codes::LabCode;
 use actingcommand_contract::codes::{InstallationCode, SharedCode};
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    InstalledProcess, LabError, LabResult, VisionModelMemoryStatus, VisionModelTimingStatus,
+    LabError, LabResult, VisionModelMemoryStatus, VisionModelTimingStatus,
 };
 use actingcommand_execution_kernel::VisionFfiProvider;
 use actingcommand_page_detector::PageDetector;
@@ -53,8 +53,7 @@ const DEFAULT_VISION_ROOT: &str = "vision";
 /// §1.96).
 const ROOT_CONFIGURATION_FILE: &str = "actingd.config.json";
 
-/// The largest Runtime configuration read, as an installation's selected configuration
-/// (`InstalledProcess::config_bytes`) and mcp-serve's.
+/// The largest Runtime configuration read, as mcp-serve's.
 const MAX_CONFIGURATION_BYTES: u64 = 1024 * 1024;
 
 /// The vision provider of one offline tool process, and why OCR is unavailable to it.
@@ -91,19 +90,15 @@ struct UnavailableDetails {
 }
 
 impl LabOcr {
-    /// The provider of this process's installation (`process_installation`): the vision root
-    /// of its selected Runtime configuration. Outside an installation, a process that runs from
-    /// a single-location root reads that root's configuration (Workflow #411 A12); a process
-    /// outside both has no Runtime configuration to read.
+    /// The provider of this process's installation: a process that runs from a single-location
+    /// root reads that root's configuration (Workflow #411 A12); a process outside every root has no
+    /// Runtime configuration to read. Since 0.12.200 one that runs from an A/B installation has none
+    /// either, for that reason (`actingcommand_contract::refuse_ab_process`).
     pub fn from_process_installation() -> Self {
-        match actingcommand_contract::process_installation() {
-            Ok(Some(installation)) => Self::from_installation(Some(installation)),
-            Ok(None) => match process_single_location_root() {
-                Ok(Some(root)) => Self::from_single_location_root(&root),
-                Ok(None) => Self::from_installation(None),
-                Err(cause) => Self::unavailable(None, cause),
-            },
-            Err(error) => Self::unavailable(None, Outcome::new(error.code())),
+        match process_single_location_root() {
+            Ok(Some(root)) => Self::from_single_location_root(&root),
+            Ok(None) => Self::unconfigured(),
+            Err(cause) => Self::unavailable(None, cause),
         }
     }
 
@@ -119,18 +114,9 @@ impl LabOcr {
         }
     }
 
-    /// The provider of an installation's selected Runtime configuration; `None` has none.
-    pub fn from_installation(installation: Option<&InstalledProcess>) -> Self {
-        let Some(installation) = installation else {
-            return Self::unavailable(None, Outcome::new(LabCode::LabOcrVisionUnconfigured));
-        };
-        let configuration = match installation.config_bytes() {
-            Ok(bytes) => bytes,
-            Err(error) => return Self::unavailable(None, Outcome::new(error.code())),
-        };
-        let path = installation.config_path();
-        let directory = path.parent().unwrap_or_else(|| installation.root());
-        Self::from_runtime_configuration(&configuration, directory, Some(installation.root()))
+    /// The provider of a process outside every root, which has no Runtime configuration to read.
+    pub fn unconfigured() -> Self {
+        Self::unavailable(None, Outcome::new(LabCode::LabOcrVisionUnconfigured))
     }
 
     /// The provider a Runtime configuration names: `vision.root` (absolute, or relative to the
@@ -360,27 +346,22 @@ fn with_os_cause(outcome: Outcome, cause: Option<&Outcome>) -> Outcome {
 }
 
 /// Workflow #406 T4: the Runtime configuration of this process's root, read as the OCR loader
-/// reads it: an installation's selected configuration, else a single-location root's
-/// `actingd.config.json` (Workflow #411 A12); `None` outside both. A configuration that cannot be
-/// read is its failure (`config_read_failed` with its cause, or the installation's code).
+/// reads it: a single-location root's `actingd.config.json` (Workflow #411 A12); `None` outside
+/// every root. A configuration that cannot be read is its failure (`config_read_failed` with its
+/// cause), a process of an A/B installation its refusal.
 pub(crate) fn process_root_configuration() -> Result<Option<Vec<u8>>, Outcome> {
-    match actingcommand_contract::process_installation() {
-        Ok(Some(installation)) => installation
-            .config_bytes()
-            .map(Some)
-            .map_err(|error| Outcome::new(error.code())),
-        Ok(None) => match process_single_location_root()? {
-            Some(root) => read_root_configuration(&root.join(ROOT_CONFIGURATION_FILE)).map(Some),
-            None => Ok(None),
-        },
-        Err(error) => Err(Outcome::new(error.code())),
+    match process_single_location_root()? {
+        Some(root) => read_root_configuration(&root.join(ROOT_CONFIGURATION_FILE)).map(Some),
+        None => Ok(None),
     }
 }
 
 /// The single-location root this process runs from (Workflow #411 A12): [`single_location_root`]
 /// of the canonical executable. An executable that cannot be resolved is
-/// `install_executable_unavailable`, as `process_installation` answers it.
+/// `install_executable_unavailable`; since 0.12.200 one of an A/B installation is
+/// `install_process_slot_mismatch` (`actingcommand_contract::refuse_ab_process`).
 fn process_single_location_root() -> Result<Option<PathBuf>, Outcome> {
+    actingcommand_contract::refuse_ab_process().map_err(|error| Outcome::new(error.code()))?;
     let unresolved = |error: &std::io::Error, op: IoOp| {
         Outcome::new(InstallationCode::InstallExecutableUnavailable)
             .caused_by(Outcome::from_io_error(error, op))
@@ -393,8 +374,7 @@ fn process_single_location_root() -> Result<Option<PathBuf>, Outcome> {
 
 /// Workflow #411 A12: the single-location root of an executable at the canonical path
 /// `executable`: the folder two levels above it, when its `runtime\BUILD-MANIFEST.json` is a file
-/// and it is no `A`/`B` slot folder (the rule of `process_installation` and of actingctl's install
-/// root); otherwise none.
+/// and it is no `A`/`B` slot folder; otherwise none.
 fn single_location_root(executable: &Path) -> Option<PathBuf> {
     let root = executable.parent()?.parent()?;
     let slot_folder = matches!(

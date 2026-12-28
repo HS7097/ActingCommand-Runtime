@@ -1768,13 +1768,22 @@ impl HostShared {
                 instance.instance_alias.clone(),
                 instance.instance_id,
                 instance.device_system_not_schedulable().is_some(),
+                instance.unresolved_emulator().cloned(),
             )
         })
         .collect::<Vec<_>>();
         let mut cooling = Vec::new();
-        for (instance_alias, instance_id, inert) in instances {
+        for (instance_alias, instance_id, inert, unresolved) in instances {
             self.check_install_preparation()?;
             self.withhold_policy_instance_availability(instance_id)?;
+            // Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
+            // resolve"): an instance whose emulator the start's discovery did not resolve has
+            // nothing to open: its availability is withdrawn above under its own source, the
+            // refusal is its record of this start, an error, and nothing is attempted.
+            if let Some(refusal) = unresolved {
+                self.record_unresolved_emulator(instance_id, &refusal)?;
+                continue;
+            }
             // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
             // instance inert by design (a handset whose device system has no backend in this
             // build) is not attempted: its availability is withdrawn above under
@@ -1947,6 +1956,29 @@ impl HostShared {
                 self.queue_held_start_preparation(instance_id, &instance_alias)?;
             }
         }
+        Ok(())
+    }
+
+    /// Workflow #513 hot slice 6 (since 0.12.200, `instance_rebind.rs`): `instance_id`
+    /// (`instance_alias`), a handset bound anew that no device-link watch sees, is owed the preparation
+    /// a start of its files makes of it: the sweep's next tick queues it
+    /// ([`Self::queue_members_after_device_hold`]), and a preparation granted meanwhile settles it.
+    pub(super) fn owe_start_preparation(
+        &self,
+        instance_id: InstanceId,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<()> {
+        lock(
+            &self.start_preparations_held,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .insert(
+            instance_id,
+            HeldStartPreparation {
+                instance_alias: instance_alias.to_owned(),
+                queued: false,
+            },
+        );
         Ok(())
     }
 
@@ -3368,7 +3400,8 @@ pub(super) enum PreparationLease<'a> {
 /// Workflow #437 G1 fix rounds 1 and 2 (`contracts/device-group.md`, "A failure stays where it
 /// belongs"): a member of a device group of several whose start preparation the device's hold for
 /// another member's unconfirmed close refused, owed that preparation until one of it is granted
-/// its key or lease (memory only).
+/// its key or lease (memory only). Since 0.12.200 a handset bound anew that no watch sees too
+/// ([`HostShared::owe_start_preparation`]).
 pub(super) struct HeldStartPreparation {
     instance_alias: String,
     /// Its self-check claim waits in the device's queue or runs on the member's worker

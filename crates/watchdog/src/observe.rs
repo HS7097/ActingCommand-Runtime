@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Read-only observation for one tick: the installation (an A/B installation or, Workflow #390
-//! WD-1, a single-location root), its configuration's state root, the owner lock and journal,
-//! runtime-info, the logs' terminal outcomes, acsetup's writer lock and
+//! Read-only observation for one tick: the installation (a single-location root, Workflow #390
+//! WD-1), its configuration's state root, the owner lock and journal,
+//! runtime-info, the logs' terminal outcomes, the installer's writer lock and
 //! the Runtime processes under the root. Nothing here writes, and the owner journal is never
 //! locked.
 
@@ -11,17 +11,17 @@ use super::decide::{
 };
 use super::state::WatchdogState;
 use super::{io_failure, json_failure, powershell};
-use crate::codes::ActingctlCode;
+use crate::codes::{ActingctlCode, InstallLocation};
 use crate::packs::ROOT_CONFIG_FILE;
 use crate::process_probe::NamedProcess;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource};
 use actingcommand_contract::{
-    ChannelVia, EventActor, EventSource, InstalledProcess, OWNER_JOURNAL_LIMIT, RUNTIME_INFO_FILE,
-    RequestId, RuntimeChannel,
+    ChannelVia, EventActor, EventSource, OWNER_JOURNAL_LIMIT, RUNTIME_INFO_FILE, RequestId,
+    RuntimeChannel,
 };
-use actingcommand_lab_ops::front;
 use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_lab_ops::{front, locate};
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::adb_gate::AdbGateConfig;
 use serde_json::Value;
@@ -35,7 +35,7 @@ const OWNER_JOURNAL_FILE: &str = "owner.lock";
 const OWNER_SCHEMA_V1: &str = "actingcommand.runtime-owner.v1";
 const OWNER_SCHEMA_V2: &str = "actingcommand.runtime-owner.v2";
 const OWNER_CHECKPOINT_SCHEMA: &str = "actingcommand.runtime-owner-checkpoint.v1";
-/// acsetup holds this file exclusively for every installation or configuration write.
+/// The installer holds this file exclusively for every installation or configuration write.
 const WRITER_LOCK: &str = "install/writer.lock";
 /// The tail of a candidate log that is searched for its terminal outcome.
 const LOG_TAIL_BYTES: u64 = 64 * 1024;
@@ -46,33 +46,19 @@ const MAX_RUNTIME_INFO_BYTES: u64 = 64 * 1024;
 pub const RUNTIME_IMAGE: &str = "actingcommand-actingd.exe";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Workflow #390 WD-1: the file in `<root>\runtime` that marks an executable root
-/// (`packs::executable_install_root`, the contract's flat-root branch of `process_installation`).
+/// (`packs::executable_install_root`).
 const BUILD_MANIFEST: &str = "BUILD-MANIFEST.json";
-/// The bound of a single-location root's configuration (the bound of an installed selection's
-/// config).
+/// The bound of the root's configuration.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
-/// How the supervised root is laid out (Workflow #390 WD-1).
-pub enum Layout {
-    /// An A/B installation. Holding its selection keeps the selected slot pinned with a shared
-    /// slot lock for the tick, as every acforward launch does.
-    Ab {
-        generation: u64,
-        slot: &'static str,
-        selection_json: String,
-        _selection: Box<InstalledProcess>,
-    },
-    /// A single-location root: no `install\active.json`, `<root>\runtime\BUILD-MANIFEST.json` is
-    /// a file, and `<root>\actingd.config.json` is its configuration.
-    Single,
-}
-
-/// The installation this tick supervises.
+/// The installation this tick supervises: a single-location root, whose
+/// `<root>\runtime\BUILD-MANIFEST.json` is a file and whose configuration is
+/// `<root>\actingd.config.json` (Workflow #390 WD-1). Since 0.12.200 there is no other
+/// (`contracts/install-cli.md`, "A root of the A/B layout").
 pub struct Installation {
     pub root: PathBuf,
     /// The ordinary spelling handed to children, cmd, WMI and the task (review L7).
     pub root_plain: PathBuf,
-    pub layout: Layout,
     pub config_plain: PathBuf,
     pub state_root: PathBuf,
     /// #411 A66: the start window of the configuration (`watchdog.start_window_ms`).
@@ -84,51 +70,18 @@ pub struct Installation {
 }
 
 impl Installation {
-    /// Workflow #390 WD-1: an A/B installation when there is a selection (the one
-    /// `process_installation()` holds, the snapshot acforward handed this process, or, for a
-    /// direct run, `install\active.json`); otherwise a single-location root when
-    /// `<root>\runtime\BUILD-MANIFEST.json` is a file; otherwise `watchdog_layout_unknown`.
+    /// Workflow #390 WD-1: the single-location root at `root_argument`; a root without
+    /// `<root>\runtime\BUILD-MANIFEST.json` is `watchdog_layout_unknown`. Since 0.12.200 an A/B
+    /// installation, of this process or of the root (its `install\active.json` is there, whatever it
+    /// holds), is refused as the installer refuses it: `install_command_refused`,
+    /// `layout_ab_unsupported`.
     pub fn resolve(root_argument: &Path) -> Result<Self, Outcome> {
         let root = canonical_root(root_argument)?;
-        if let Some(selected) = selection(&root)? {
-            return Self::ab(root, selected);
+        locate::refuse_ab_process(InstallLocation::Start)?;
+        locate::refuse_ab_root(InstallLocation::Start, &plain_path(&root))?;
+        if !root.join("runtime").join(BUILD_MANIFEST).is_file() {
+            return Err(Outcome::new(ActingctlCode::WatchdogLayoutUnknown).path(plain_path(&root)));
         }
-        if root.join("runtime").join(BUILD_MANIFEST).is_file() {
-            return Self::single(root);
-        }
-        Err(layout_unknown(&root))
-    }
-
-    /// An A/B installation only (`actingctl start` and `restart` without `--config`): a root
-    /// without a selection, a single-location root among them, is `watchdog_layout_unknown`.
-    pub fn resolve_ab(root_argument: &Path) -> Result<Self, Outcome> {
-        let root = canonical_root(root_argument)?;
-        match selection(&root)? {
-            Some(selected) => Self::ab(root, selected),
-            None => Err(layout_unknown(&root)),
-        }
-    }
-
-    fn ab(root: PathBuf, selected: InstalledProcess) -> Result<Self, Outcome> {
-        let (state_root, start_window_ms, adb_gate) = selected_configuration(&selected)?;
-        Ok(Self {
-            state_root,
-            start_window_ms,
-            adb_gate,
-            root_plain: plain_path(&root),
-            config_plain: plain_path(&selected.config_path()),
-            layout: Layout::Ab {
-                generation: selected.selection().generation,
-                slot: selected.selection().slot.as_str(),
-                selection_json: selected.selection_json().to_owned(),
-                _selection: Box::new(selected),
-            },
-            root,
-        })
-    }
-
-    /// `<root>\actingd.config.json`, read with the bound and the codes of a selected config.
-    fn single(root: PathBuf) -> Result<Self, Outcome> {
         let config_plain = plain_path(&root.join(ROOT_CONFIG_FILE));
         let bytes = root_config_bytes(&root.join(ROOT_CONFIG_FILE), &config_plain)?;
         let (state_root, start_window_ms) = configured(&bytes, &config_plain)?;
@@ -138,51 +91,20 @@ impl Installation {
             adb_gate: adb_gate(&bytes, &config_plain)?,
             root_plain: plain_path(&root),
             config_plain,
-            layout: Layout::Single,
             root,
         })
     }
 
-    /// The report's `layout`: `ab` or `single`.
-    pub fn layout_name(&self) -> &'static str {
-        match self.layout {
-            Layout::Ab { .. } => "ab",
-            Layout::Single => "single",
-        }
-    }
-
-    /// The selected generation; a single-location root has none.
-    pub fn generation(&self) -> Option<u64> {
-        match &self.layout {
-            Layout::Ab { generation, .. } => Some(*generation),
-            Layout::Single => None,
-        }
-    }
-
-    /// The selected slot; a single-location root has none.
-    pub fn slot(&self) -> Option<&'static str> {
-        match &self.layout {
-            Layout::Ab { slot, .. } => Some(*slot),
-            Layout::Single => None,
-        }
-    }
-
     // Workflow #389 MCP-10: the fixed entry is `start::Target::entry`, shared with `actingctl start`.
 
-    /// Review M3: `install\active.json` read again under the shared writer lock, so it cannot
-    /// change before the fixed entry reads it once more. Workflow #390 WD-1: on a
-    /// single-location root, an `install\active.json` that appeared is a changed selection too.
+    /// Review M3: `install\active.json` looked for again under the shared writer lock, so it cannot
+    /// appear before the fixed entry starts. Workflow #390 WD-1: one that appeared, whatever it holds,
+    /// is a changed selection, for which the tick steps aside.
     pub fn selection_unchanged(&self) -> Result<bool, Outcome> {
-        // install\active.json is unreadable before the start.
-        let current = InstalledProcess::read_active(&self.root)
-            .map_err(|error| Outcome::new(error.code()))?;
-        Ok(match (&self.layout, current) {
-            (Layout::Ab { selection_json, .. }, Some(current)) => {
-                current.selection_json() == selection_json.as_str()
-            }
-            (Layout::Ab { .. }, None) => false,
-            (Layout::Single, current) => current.is_none(),
-        })
+        // Whether install\active.json is there cannot be told before the start.
+        actingcommand_contract::install_selection_file(&self.root)
+            .map(|selection| selection.is_none())
+            .map_err(|error| Outcome::new(error.code()))
     }
 }
 
@@ -195,27 +117,6 @@ fn canonical_root(root_argument: &Path) -> Result<PathBuf, Outcome> {
             IoOp::Canonicalize,
         )
     })
-}
-
-/// The root's selection: the process installation's, else `install\active.json`'s; `None`
-/// without either. Either unreadable is the installation contract's own code; a process
-/// installation of another root is `watchdog_root_mismatch`.
-fn selection(root: &Path) -> Result<Option<InstalledProcess>, Outcome> {
-    let inherited = actingcommand_contract::process_installation()
-        .map_err(|error| Outcome::new(error.code()))?;
-    match inherited {
-        Some(selected) if selected.root() == root => Ok(Some(selected.clone())),
-        // This actingctl belongs to another installation.
-        Some(selected) => Err(Outcome::new(ActingctlCode::WatchdogRootMismatch)
-            .path(plain_path(root))
-            .other_root(plain_path(selected.root()))),
-        None => InstalledProcess::read_active(root).map_err(|error| Outcome::new(error.code())),
-    }
-}
-
-/// Neither an A/B installation nor a single-location root.
-fn layout_unknown(root: &Path) -> Outcome {
-    Outcome::new(ActingctlCode::WatchdogLayoutUnknown).path(plain_path(root))
 }
 
 /// A single-location root's configuration: one that cannot be opened or read, or is larger than
@@ -241,17 +142,6 @@ fn root_config_bytes(path: &Path, config_plain: &Path) -> Result<Vec<u8>, Outcom
             .limit_bytes(MAX_CONFIG_BYTES));
     }
     Ok(bytes)
-}
-
-fn selected_configuration(
-    selected: &InstalledProcess,
-) -> Result<(PathBuf, u64, AdbGateConfig), Outcome> {
-    let config = plain_path(&selected.config_path());
-    let bytes = selected
-        .config_bytes()
-        .map_err(|error| Outcome::new(error.code()))?;
-    let (state_root, start_window_ms) = configured(&bytes, &config)?;
-    Ok((state_root, start_window_ms, adb_gate(&bytes, &config)?))
 }
 
 /// A configuration's `state_root` and its start window in milliseconds: a document that is not
