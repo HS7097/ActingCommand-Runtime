@@ -443,7 +443,21 @@ After them, the report of item 5: one `package_bundle_remedy_invalid` warning in
 with `package_id`, `remedy_problem` (`capability_unprovided`: no package of the root provides the
 capability; `cycle`: one entry per package on the cycle; `parameters_mismatch`: two providers of
 one capability declare different parameters) and `need`, `capability` and `outcome_key` where they
-apply; a root whose remedies are all provided reports nothing new. ROUT-L RL-1a
+apply; a root whose remedies are all provided reports nothing new. Since 0.12.200, after it, with or
+without `pages.json`, one `package_bundle_page_brightness_unchecked` (info) per package of the
+registry and page of its page set that has required targets and none that checks colour or
+brightness, with `package_id`, `page_id` without the game prefix and `count`, how many required
+targets the page has, its anchor among them. A template's score is a normalized correlation and a
+text is read by its shapes: both stay as they were when a popup darkens the whole screen, so such a
+page is recognised below the popup as if nothing covered it, unless one of its `forbidden` targets
+knows that popup. What notices the darker screen is a color probe (`expected`, `digest` or `share`),
+a template's `color_check` and a template's `luma_floor` that sets one of its floors; a check counts
+when it is `all_of` and one member does, or `any_of` and every member does. Only required targets
+count: an `any_of` group of the page and a `forbidden` target do not, and a page without a required
+target is not judged. To be rid of the hint, give one required template a `color_check` or a
+`luma_floor`, or add a required color probe. The hint changes neither admission nor the package
+revision, and a bundle written without any root file is not cross-checked, so it has none.
+ROUT-L RL-1a
 ([standard-pack-schedule.md](standard-pack-schedule.md)): with `--schedule`, every pack is admitted
 for real as with the other root files, and after the report the file is composed by the Runtime's
 composer with one bound instance per server of the registry: a refusal is
