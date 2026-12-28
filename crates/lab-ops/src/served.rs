@@ -112,7 +112,7 @@ pub const SERVED: &[Served] = &[
     served!("offset" => scheduling::offset),
     served!("facts publish" => fact_publish::publish),
     // LAB-1.
-    served!("evidence read" => evidence_read::confirm),
+    served!("evidence mark-seen" => evidence_read::confirm),
     // LAB-1b.
     served!("emu start" => emulators::control),
     served!("emu stop" => emulators::control),

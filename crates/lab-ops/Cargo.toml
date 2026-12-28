@@ -2,7 +2,7 @@
 
 [package]
 name = "actingcommand-lab-ops"
-# Workflow #434 LAB-1: actingctl's version, which `evidence confirm-read` records as its client's
+# Workflow #434 LAB-1: actingctl's version, which `evidence mark-seen` records as its client's
 # version (`CARGO_PKG_VERSION`), so that the moved module records what actingctl recorded.
 version = "0.1.0"
 edition.workspace = true
@@ -21,7 +21,7 @@ actingcommand-contract = { workspace = true }
 # Workflow #434 LAB-1b: `process_probe`, moved with the shutdown wait `shutdown --wait` reads,
 # asks the operating system for a process's creation time (`pid_created_at`).
 actingcommand-host-metrics = { workspace = true }
-# #422 LN-7c Q: `evidence confirm-read` counts the evidence frames a confirmation covers with the
+# #422 LN-7c Q: `evidence mark-seen` counts the evidence frames a confirmation covers with the
 # frame cleaner's statements, read-only (`evidence_covers`).
 actingcommand-ledger = { workspace = true }
 # The console's live view, the Lab's probe (since 0.12.183): `live-view probe` maps the surface of
@@ -34,7 +34,7 @@ actingcommand-live-view-surface = { workspace = true }
 actingcommand-policy = { workspace = true }
 actingcommand-runtime-client = { workspace = true }
 # `overview` and `perf-preset` read the configuration's sha256 and the key table, `evidence
-# confirm-read` the frame cleaner's defaults.
+# mark-seen` the frame cleaner's defaults.
 actingcommand-runtime-config = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

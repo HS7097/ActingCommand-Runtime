@@ -403,8 +403,8 @@ pub static HANDED: [Handed; 16] = [
         &[word("name"), Part::StateRoot],
     ),
     handed(
-        "evidence read",
-        &[evidence_read::COMMAND, evidence_read::CONFIRM_READ],
+        "evidence mark-seen",
+        &[evidence_read::COMMAND, evidence_read::MARK_SEEN],
         &[
             Part::StateRoot,
             flag("artifact", "--artifact"),

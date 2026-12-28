@@ -753,22 +753,22 @@
       "notes": "LAB-1b moved its code into lab-ops: `fact_publish` (the file of actingctl agent-publish-facts and its publication)"
     },
     {
-      "name": "evidence read",
+      "name": "evidence mark-seen",
       "module": "core",
       "params": [
         {"name": "artifact", "form": "option", "type": "string", "required": false, "note": "one of artifact, run"},
-        {"name": "run", "form": "option", "type": "string", "required": false, "note": "a run_id (run_<32 hex>); one of artifact and run; marks the whole run as read: its diagnostics are deleted at the next cleaning once it ended and cannot be brought back, a Lab run's diagnostics stay"}
+        {"name": "run", "form": "option", "type": "string", "required": false, "note": "a run_id (run_<32 hex>); one of artifact and run; marks the whole run as seen: its diagnostics are deleted at the next cleaning once it ended and cannot be brought back, a Lab run's diagnostics stay"}
       ],
-      "help": "Marks one evidence frame or one run as read, which cannot be undone: the next cleaning deletes its evidence frames and an ended run's diagnostics.",
+      "help": "Reads nothing: marks an evidence frame or a run as seen, which cannot be undone; the next cleaning deletes its evidence frames and an ended run's diagnostics.",
       "output": "the confirmation record",
       "writes": true,
-      "irreversible": false,
+      "irreversible": true,
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["RecordClientAction", "RuntimeFactSnapshot"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "LAB-6S1b: requests added DeclareGovernanceIdentity, the identity card the row declared before its confirmation (crates/lab-ops evidence_read), which the row's code sent since LAB-1 and the table left out; the kind therefore left not_exposed. Workflow #434 LAB-6S4a (0.12.63) deletes the kind and takes it off this row: the row sends no identity card, the confirmation is the first request of its interaction; run also lets the frame cleaner remove the run's diagnostic JSON objects written before the confirmation, once the run ended, without waiting for frame_retention_diagnostic_max_age_days, while that key is set, but never a Lab run's (contracts/ledger-store.md, Frame cleaner); it cannot be taken back, so the last one who needs the run records it; recorded from actinglab's command line as from MCP"
+      "notes": "LAB-6S1b: requests added DeclareGovernanceIdentity, the identity card the row declared before its confirmation (crates/lab-ops evidence_read), which the row's code sent since LAB-1 and the table left out; the kind therefore left not_exposed. Workflow #434 LAB-6S4a (0.12.63) deletes the kind and takes it off this row: the row sends no identity card, the confirmation is the first request of its interaction; run also lets the frame cleaner remove the run's diagnostic JSON objects written before the confirmation, once the run ended, without waiting for frame_retention_diagnostic_max_age_days, while that key is set, but never a Lab run's (contracts/ledger-store.md, Frame cleaner); it cannot be taken back, so the last one who needs the run records it; recorded from actinglab's command line as from MCP; 0.12.200: named evidence mark-seen, evidence read before, a name taken for one that reads evidence (material reads one), and irreversible, false before, since no confirmation can be taken back; what it does is unchanged, and the confirmation it records keeps its control evidence_read_frame or evidence_read_run"
     },
     {
       "name": "emu start",

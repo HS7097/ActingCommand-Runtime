@@ -1238,8 +1238,8 @@ mod gate_incident_1227;
 // #419 DIAG-RUN: a task diagnostic's read the writer does not answer in time fails only its run;
 // a fatal ledger failure of that read still stops the Runtime.
 mod gate_diag_run;
-// Viewed diagnostics: `evidence read` of a run is recorded from the command line as from the MCP
-// server, and the run's diagnostic no longer waits for its age.
+// Viewed diagnostics: `evidence mark-seen` of a run is recorded from the command line as from the
+// MCP server, and the run's diagnostic no longer waits for its age.
 mod gate_viewed_diag;
 // #419 LN-WS-F: the reconciliation's and the proposals' recurring ledger reads stay bounded, and
 // one the writer does not answer in time fails only its own settlement step or request; a live

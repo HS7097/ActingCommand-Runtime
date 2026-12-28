@@ -266,6 +266,15 @@ naming this file.
   `problem-report-<YYYYMMDD-HHMMSS>Z-<8 hex>.zip`, and answers its `path`, `sha256` and `size`
   (`contracts/problem-report.md`); with `view` `run` and `id` it holds that one run. None of them
   takes `out`: the server gives its own directory.
+- **To read a material call `ac_material`; `ac_evidence_mark_seen` reads nothing** (0.12.200).
+  `ac_material` (`ref`) answers the content of what a materials ref names, a frame, a diagnostic or
+  another output; it marks nothing and deletes nothing. `ac_evidence_mark_seen` (`artifact`, one
+  evidence frame, or `run`, a whole run) answers no content: it marks what it names as seen, and the
+  next cleaning may then delete it, the frame or the run's evidence frames and, once the run ended,
+  its diagnostics (`contracts/ledger-store.md`, "Frame cleaner"). It cannot be undone, so the tool
+  carries `destructiveHint`; the server asks nothing before it (section 10): call it only when
+  nobody needs them any more. Until 0.12.200 its row was named `evidence read`; no row and no tool
+  has that name now.
 - A file that cannot be written is `material_export_failed`; on a child's overflow, on a rescue
   tool's header (section 5; Workflow #434 PP-1) and on `ac_frames` it is the first warning
   instead, and the answer has no `export`: the header's parts are all of the answer there is, and

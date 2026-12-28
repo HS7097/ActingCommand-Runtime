@@ -337,7 +337,7 @@ The offline read below has no frame bound.
   (`config.parameters.`, `config.start`, `config.selection`,
   `host.config_overrides`, `host.scheduling_pause`, `device.link`), and so do
   the Lab's readers of the Runtime's facts (the overview, a diagnosis's
-  `not_run`, `perf-preset`, `wake-test`'s row, `evidence confirm-read`'s
+  `not_run`, `perf-preset`, `wake-test`'s row, `evidence mark-seen`'s
   `covers`, `config` and `facts --program --prefix`; the instance
   settings `do`, `ensure`, `wait` and `session recover --capture` read, and the
   instance listing's `runtime_backends`, by `config.parameters.`).
