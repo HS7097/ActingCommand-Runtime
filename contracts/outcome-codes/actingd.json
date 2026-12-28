@@ -2224,12 +2224,12 @@
         "program": "required",
         "state": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.194",
-      "description": "The configuration names external runners, and the adb guard the Runtime hands every external program in place of adb is missing at its place in the installed Tools, cannot be read or checked, or is not the file their manifest lists (state). The Runtime starts and everything else runs; a package with an external step is refused with external_run_spawn_failed at the stage adb_guard until the guard is back.",
-      "common_causes": "The Tools of an older build are still installed beside a newer Runtime, as in a check made before an update is applied, or the file was removed or replaced, for example by a virus scanner.",
-      "handling": "When it is noted by the plan of an update that brings the guard, go on: the update installs it. Otherwise install the Tools of this build again and look at what removed the file. No restart is needed once it is back: each run checks the guard anew."
+      "description": "The configuration names external runners, and the adb guard of the installed Tools, which the Runtime hands every external program in place of adb, did not pass its check at program; state says how. It is missing, it is not the file the Tools' manifest lists (sha256_mismatch), or it or that manifest cannot be read or does not list it (unreadable). A start writes this as a warning line of the daemon's log and goes on, and check-config notes it. Until the guard is back, a run of a package with an external step is refused with external_run_spawn_failed at the stage adb_guard before it touches the device.",
+      "common_causes": "The Tools of an older build, which had no guard, are still installed, as when an update's plan checks the configuration before anything is installed. Or the file was removed or replaced, for example by a virus scanner.",
+      "handling": "When the plan of an update that brings the guard notes it, go on: the update installs it. Otherwise look at the file at program, install the Tools of this build again and find out what removed or changed it. No restart is needed once it is back, since each run checks the guard anew. A scheduled task whose run was refused for it meanwhile was paused at that first failure: lift that pause by hand."
     },
     "start_emulator_requires_discovery_binding": {
       "category": "error",

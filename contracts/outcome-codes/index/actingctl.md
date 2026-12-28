@@ -76,7 +76,7 @@ column means. 218 codes.
 | `lab_process_failed` | error | none | 0.12.0 | active | settled | written | The Lab child could not be used to complete the call or supply a valid answer. |
 | `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | The caller did not obtain the Lab child's answer within the allowed wait. |
 | `lab_realtime_hold_borrowed` | error | none | 0.12.182 | active | settled | written | Lab refused realtime takeover because the named application already had an indefinite pause. |
-| `lab_realtime_press_not_sent` | error | none | 0.12.195 | active | pending | written | A press that was to resume its battle first (resume_first) was not sent, because the screen was no running battle when its turn came. |
+| `lab_realtime_press_not_sent` | error | none | 0.12.195 | active | settled | written | A press given with resume_first was not sent, because no running battle was on the screen when its turn came; realtime_screen says what was there instead. |
 | `lab_realtime_status_unread` | warning | none | 0.12.182 | active | settled | written | Lab could not read status before a press that was or may have been sent. |
 | `lab_realtime_takeover_missing` | error | none | 0.12.182 | active | settled | written | Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request, and, since 0.12.195, no press that was to resume… |
 | `lab_tool_failed` | error | none | 0.12.0 | active | settled | written | The Lab child returned an error envelope for the requested tool operation. |
