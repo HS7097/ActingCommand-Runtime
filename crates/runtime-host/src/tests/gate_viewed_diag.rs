@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Viewed diagnostics (contracts/ledger-store.md, "Frame cleaner"; contracts/runtime-interface.md,
-//! `evidence confirm-read`), the two entries of `evidence read` on a real host. A direct run of the
-//! neutral package ends with its diagnostic, which statement D keeps, younger than its age. The
-//! Lab's own code of the row (`lab_ops::evidence_read`), connected as `actinglab`'s command line
-//! connects, (Lab, Lab), and as the Lab's MCP server does, (Cli, Cli), each on a host of its own:
+//! `evidence confirm-read`), the two entries of `evidence mark-seen` on a real host. A direct run
+//! of the neutral package ends with its diagnostic, which statement D keeps, younger than its age.
+//! The Lab's own code of the row (`lab_ops::evidence_read`), connected as `actinglab`'s command
+//! line connects, (Lab, Lab), and as the Lab's MCP server does, (Cli, Cli), each on a host of its
+//! own:
 //! - a run this ledger does not hold is refused and nothing is recorded;
 //! - the run is confirmed by one `client.action` of the entry's origin, control
 //!   `evidence_read_run`, naming the run, and statement D then answers `remove` for the run's
@@ -27,11 +28,11 @@ const AGE_MS: u64 = 2 * 86_400_000;
 /// `ledger_observer.read_check_vm_steps` of the test's own reads.
 const CHECK_VM_STEPS: u32 = 1_000;
 
-/// `evidence read --run <run>` through `front`, as the row's own code serves it.
-fn read_run(root: &TempDir, front: Front, run: &RunId) -> Exit {
+/// `evidence mark-seen --run <run>` through `front`, as the row's own code serves it.
+fn mark_run(root: &TempDir, front: Front, run: &RunId) -> Exit {
     let arguments = [
         OsString::from(evidence_read::COMMAND),
-        OsString::from(evidence_read::CONFIRM_READ),
+        OsString::from(evidence_read::MARK_SEEN),
         OsString::from("--state-root"),
         root.path().as_os_str().to_owned(),
         OsString::from("--run"),
@@ -138,14 +139,14 @@ fn viewed_diag_both_entries_record_the_confirmation_that_ends_a_runs_diagnostics
         );
 
         let unknown = *ids.mint_run_id().expect("run").transport();
-        let refused = read_run(&root, front, &unknown);
+        let refused = mark_run(&root, front, &unknown);
         assert_ne!(refused.code, 0, "{front:?}: {refused:?}");
         assert!(
             confirmations(&host).is_empty(),
             "{front:?}: nothing is recorded of a refused confirmation"
         );
 
-        let answered = read_run(&root, front, &run);
+        let answered = mark_run(&root, front, &run);
         assert_eq!(answered.code, 0, "{front:?}: {answered:?}");
         let recorded = confirmations(&host);
         let [record] = recorded.as_slice() else {

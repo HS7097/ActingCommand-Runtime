@@ -792,7 +792,7 @@ fn dispatched_with_state_root(
         // file to write, or MCP's export directory ([`frame_export`]).
         "frame" => observe_export::dispatch_to(&argv, connection, frame_export(budget)),
         "preset" | "preset set" => perf_preset::dispatch_on(&argv, detail, connection),
-        "evidence read" => evidence_read::dispatch_on(&argv, detail, connection),
+        "evidence mark-seen" => evidence_read::dispatch_on(&argv, detail, connection),
         // Reads no Runtime: the state root's binding file and adb.
         "devices" | "devices bind" | "devices unbind" => devices::dispatch(&argv),
         _ => return None,
