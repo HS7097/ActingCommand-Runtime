@@ -996,7 +996,10 @@ emulator of an entry its discovery refuses for itself alone ([provider-startup.m
 "An entry the discovery does not resolve"). Such an instance is registered, so `bindings` passes it,
 and nothing runs on it until a start, or a change of its entry applied without a restart
 ("Replacing the configuration without a restart"), resolves it. The row `emulators` names each, from
-the start's own log: `unresolved: [{alias, outcome}]`, `outcome` that start's refusal of the entry.
+the start's own log: `unresolved: [{alias, outcome}]`, `outcome` that start's refusal of the entry. An
+instance held because another emulator is under its number ("The emulator under a number" there;
+`emulator_name_mismatch`) is named and judged alike, and one held at any time while the closed start's
+Runtime ran counts as one that start had left out.
 
 - **Judged** only of the start of a file the operation put in place: `config replace`, `config
   restore`, `instance add` and `instance device` on their restart path. Against the log of the

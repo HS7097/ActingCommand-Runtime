@@ -359,7 +359,9 @@ It reads the instance's active record of scope `instance { instance_id:
   `source_detector` `runtime.emulator-discovery` and `source_snapshot_id`
   `emulator_discovery:<code>`, the code its entry was refused with, unless that
   record is already in effect. What resolves the entry replaces the
-  record with `backend_selfcheck:unchecked`.
+  record with `backend_selfcheck:unchecked`. So is one under whose number
+  another emulator than its own is ("The emulator under a number"), the code
+  `emulator_name_mismatch`, until that hold ends.
 
 **Lifecycle.** At startup every device self-checked policy instance starts
 unavailable (`backend_selfcheck:unchecked`, published right before its

@@ -310,19 +310,30 @@ fn logged_open(log: &Path) -> Option<LoggedOpen> {
     open
 }
 
-/// Since 0.12.200: whether `outcome`, a daemon line of a start's log, is that start's discovery
+/// Since 0.12.200: whether `outcome`, a daemon line of a Runtime's log, is its start's discovery
 /// refusing one entry, whose instance alone it leaves without an emulator
-/// (`contracts/provider-startup.md`, "An entry the discovery does not resolve"). The three codes are
-/// actingd's, which this crate does not depend on, so this one function spells them (the outcome
-/// guard's standing entry of it); a later form of the Runtime's own start report that names such
-/// instances takes its place.
+/// (`contracts/provider-startup.md`, "An entry the discovery does not resolve"), or the Runtime holding
+/// one because another emulator is under its number ("The emulator under a number"). The three codes of
+/// the first are actingd's and the one of the second is the Runtime host's, neither of which this crate
+/// depends on, so this one function spells them (the outcome guard's standing entry of it); a later form
+/// of the Runtime's own start report that names such instances takes its place.
 fn names_unresolved_emulator(outcome: &Outcome) -> bool {
     matches!(
         outcome.code().as_str(),
         "instance_discovery_no_match"
             | "instance_discovery_ambiguous"
             | "instance_discovery_conflict"
+            | "emulator_name_mismatch"
     )
+}
+
+/// Since 0.12.200: how much of a Runtime's log [`logged_discovery`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LogRead {
+    /// Its start, up to the open's line: what the log says after it is no part of the start.
+    Start,
+    /// All of it: an instance held while the Runtime ran was so before the operation closed it.
+    Run,
 }
 
 /// Since 0.12.200: what a start's log says of the entries its discovery refused.
@@ -334,16 +345,15 @@ struct LoggedDiscovery {
     complete: bool,
 }
 
-/// Since 0.12.200: [`LoggedDiscovery`] of the start whose log is `log`, read up to the open's line:
-/// what the log says after it is no part of the start.
-fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
+/// Since 0.12.200: [`LoggedDiscovery`] of the start whose log is `log`, of which `read` is read.
+fn logged_discovery(log: &Path, read: LogRead) -> std::io::Result<LoggedDiscovery> {
     let mut reader = BufReader::new(std::fs::File::open(log)?.take(LOG_HEAD_BYTES));
     let mut discovery = LoggedDiscovery {
         unresolved: BTreeMap::new(),
         complete: false,
     };
     let mut bytes = Vec::new();
-    while !discovery.complete {
+    while read == LogRead::Run || !discovery.complete {
         bytes.clear();
         if reader.read_until(b'\n', &mut bytes)? == 0 {
             break;
@@ -351,7 +361,7 @@ fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
         let Some(outcome) = daemon_outcome(&bytes) else {
             continue;
         };
-        discovery.complete = PHASES[..4]
+        discovery.complete |= PHASES[..4]
             .iter()
             .all(|key| outcome.value(key).is_some_and(Value::is_u64));
         if names_unresolved_emulator(&outcome)
@@ -366,7 +376,9 @@ fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
 
 /// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"; the
 /// coordinator's ruling of 12-28): the row `emulators`, from the start's own log: every instance the
-/// start left without an emulator, each with the refusal of its entry (`unresolved`). Of the start of
+/// start left without an emulator, each with the refusal of its entry (`unresolved`), one held because
+/// another emulator is under its number among them (the closed start's Runtime may have held it only
+/// while it ran, so of that one the whole log is read). Of the start of
 /// a file the operation put in place, one the start it closed had not left so (`new`) is the
 /// operation's fault and fails the row, and so does one that start had left so already whose entry
 /// the operation added or changed in a member a start finds the emulator by (`changed`,
@@ -379,7 +391,7 @@ fn logged_discovery(log: &Path) -> std::io::Result<LoggedDiscovery> {
 /// which. An instance in `new` fails the row all the same without those configurations, which say
 /// nothing of it.
 fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
-    let started = match logged_discovery(inputs.log) {
+    let started = match logged_discovery(inputs.log, LogRead::Start) {
         Ok(started) => started,
         Err(error) => {
             let unread = files::os_failure(inputs.log, &error, IoOp::Read);
@@ -408,7 +420,7 @@ fn emulators_row(inputs: &CheckInputs<'_>) -> CheckRow {
             log,
             paths,
             journal,
-        } => match log.map(logged_discovery) {
+        } => match log.map(|log| logged_discovery(log, LogRead::Run)) {
             Some(Ok(before)) if before.complete => {
                 let (known, new) = started
                     .unresolved

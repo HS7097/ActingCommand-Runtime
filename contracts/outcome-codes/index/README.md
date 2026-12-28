@@ -14,16 +14,16 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1838
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1839
 locations are not in it, and 13 of the header's 43 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4152 |
+| active | 4156 |
 | retired | 174 |
-| all | 4326 |
+| all | 4330 |
 
 ## Active codes by category
 
@@ -31,20 +31,20 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 |---|---:|
 | success | 127 |
 | info | 296 |
-| warning | 276 |
-| error | 3381 |
+| warning | 278 |
+| error | 3383 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4136 |
+| `common_causes` and `handling` both written | 4140 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 16 |
-| `settled` | 4060 |
-| `pending` | 92 |
-| all active codes | 4152 |
+| `settled` | 4059 |
+| `pending` | 97 |
+| all active codes | 4156 |
 
 ## By owner
 
@@ -75,9 +75,9 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 51 | 51 |
-| [runtime-host](runtime-host.md) | 1327 | 1240 | 1227 | 1203 |
+| [runtime-host](runtime-host.md) | 1331 | 1244 | 1231 | 1202 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 176 | 175 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4326 | 4152 | 4136 | 4060 |
+| all | 4330 | 4156 | 4140 | 4059 |

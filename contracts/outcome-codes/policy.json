@@ -587,7 +587,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance was marked unavailable for placement or strategic planning. This reason alone does not identify the underlying fault. Since 0.12.200 failure_code beside availability_source emulator_unresolved is the code the start refused the instance's emulator entry with.",
+      "description": "The instance was marked unavailable for placement or strategic planning. This reason alone does not identify the underlying fault. Since 0.12.200 failure_code beside availability_source emulator_unresolved is the code the start refused the instance's emulator entry with, or emulator_name_mismatch while another emulator than the instance's own is under its number.",
       "common_causes": "The instance snapshot or strategic assessment withheld availability. The host may supply a device link or hold reason.",
       "handling": "Check the instance's current availability and any supplied availability_source, device_link_state, device_hold or failure_code. Resolve the actual condition before reassessing placement."
     },

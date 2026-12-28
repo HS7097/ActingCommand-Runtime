@@ -325,6 +325,13 @@ no emulator is known for it, and every control of it is refused `emulator_contro
 until a later start, or a change of the entry the running Runtime takes, resolves the entry
 (`contracts/provider-startup.md`, "An entry the discovery does not resolve", since 0.12.200).
 
+Every command to the vendor's tool goes by the number, so just before one is sent the Runtime reads the
+name of the emulator under it (since 0.12.200; `contracts/provider-startup.md`, "The emulator under a
+number"). Where that is another than the instance's own, nothing is sent, a stop neither: a control ends
+`emulator_control_unavailable` with `emulator_name_mismatch` as its cause (a configured start as held, below),
+a restart whose old emulator did not exit ends no process, and an emulator a start found to be another only
+once it ran is left running, bound to nothing.
+
 While the binding is pending, every path that would open the instance's device session refuses
 typed before any backend is touched, host code `instance_not_running` (`invalid_request`,
 receipt state `denied`):
@@ -2239,7 +2246,10 @@ shutdown, whatever is in the way, answers Completed with it as the cause) and ad
 `scheduling_pause_standing` (info): a person's pause that answered before its instance was quiet,
 the automatic start among what is in the way (`automatic_start`) when its claim holds the key, its
 Start or bind past its last question included ([scheduling-pause.md](scheduling-pause.md), "Two
-modes", "An automatic start past its last question"; fix round 2 withdrew the commit mark).
+modes", "An automatic start past its last question"; fix round 2 withdrew the commit mark). Since 0.12.200
+the token `emulator_name_mismatch` of `skip_reason` marks a start another emulator under the instance's
+number held, once per hold and start: every automatic start asks it after the two pauses and before a
+person's wait, a wake owed stays owed, and the watch, which reads such an instance on, requests none.
 
 ## Client and CLI
 

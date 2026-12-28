@@ -1501,8 +1501,9 @@ under: `instance_not_quiet` caused by `execution_endpoint_rebind_session_open`.
 code is new). A changed `instance_index`, `instance_name` or `nemu_app_index` puts the instance on the
 emulator the file names, for one renumbered in the vendor's tool; the emulator may be stopped. The Runtime
 follows the file alone: an emulator that got another number with the file unchanged, one an entry names by
-its name too, is met at the next start only, and two emulators that exchanged their numbers are two
-entries changed (`not_single_instance`). An apply completes an entry bound by discovery as a start does,
+its name too, is not followed; what is under its old number then holds the instance
+([provider-startup.md](provider-startup.md), "The emulator under a number"), which this change ends. Two
+emulators that exchanged their numbers are two entries changed (`not_single_instance`). An apply completes an entry bound by discovery as a start does,
 from one discovery of the Runtime's own (a dry run looks for nothing): a number or a name it does not
 find, a name several emulators have and a tool that does not answer are `discovery_failed`
 (`instance_discovery_no_match`, `instance_discovery_ambiguous`, `instance_discovery_unavailable` the
