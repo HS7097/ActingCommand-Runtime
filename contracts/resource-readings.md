@@ -1126,9 +1126,20 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   16).
 - **The Lab's checks** (Workflow #522 BOOK-B6, since 0.12.190). `actinglab standard-pack check` and
   `package bundle --schedule` answer `resource_bookings`, every booking the packages declare, each
-  entry as written beside its `package_id`: `{package_id, id, fact_key, direction, amount, per,
-  on_outcomes, max_runs}`, in the registry's order and then the package's; the member is absent when
-  no package books. Among their `warnings`, refusing nothing:
+  entry as written beside its `package_id`, in the registry's order and then the package's; the
+  member is absent when no package books. Since 0.12.202 each entry also says `turn_counting`.
+  The check has no dispatch. It applies the run's own rule ("Counting" above) twice to the admitted
+  task, once without a one-turn limit and once with it:
+
+  - `countable`: this `per` counts the turns in either case;
+  - `policy_one_turn_only`: only when a policy dispatch tells the run to make one turn
+    (`run_cap` 1, or no `run_cap` and `spend_bounded` not false). A direct run has no such limit;
+  - `uncountable`: neither case lets this `per` count the turns.
+
+  This says nothing of an actual run's confirmations or outcome. Each declaration is judged
+  separately; if even one cannot count the turns of a successful run on a listed outcome, the
+  run books nothing on **that key**, including its other declarations. Among the checks'
+  `warnings`, in order, refusing nothing:
   - `standard_pack_booking_key_unread`, once per package and booked key (`game`, `package_id`,
     `server`, `fact_key`, `json_pointer` its first booking in the entry task): no reading mark writes
     the key, neither one of the package itself nor one of the recognition maintenance package
@@ -1142,7 +1153,12 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
     a rule that takes its business part from `pack-catalog.json` is told there. Not compared: a key
     the package also books per confirmation of an operation on that side, an amount that is
     `"pending"`, read from a fact or in thousandths (`expected_amount_milli`), and a pool the rule
-    does not name on that side.
+    does not name on that side;
+  - `standard_pack_booking_turns_uncounted` (since 0.12.202), once per `uncountable` entry
+    (`game`, `package_id`, `server`, `fact_key`, `json_pointer` its `/resource_bookings/<index>/per`
+    in the package's entry task, counting from zero). The conditional case gives no warning.
+    Like the first warning this needs no `schedule.json` in a root check. The bundle lists and
+    warns only with `--schedule`; when it defers to a root check only that check warns.
 
   `actinglab package dry-run` books nothing and adds nothing up: its answer, its result file's
   `simulation` and the details of a refused decision carry `resource_bookings` `{executed: false,

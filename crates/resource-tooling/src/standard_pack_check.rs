@@ -75,7 +75,8 @@
 //! "Bookings"): then, with or without `schedule.json`, the bookings the packages declare are held to
 //! the marks that read their keys and, with the file, to the amounts its rules write
 //! (`standard_pack_bookings`): one `standard_pack_booking_key_unread` per package and key, one
-//! `standard_pack_booking_amount_differs` per rule, side and pool; nothing is refused, and the answer
+//! `standard_pack_booking_amount_differs` per rule, side and pool, then one
+//! `standard_pack_booking_turns_uncounted` per uncountable booking. Nothing is refused, and the answer
 //! lists every booking (`resource_bookings`). A root whose packages book nothing answers as before.
 //!
 //! Workflow #522: with or without `pages.json`, after the preprocessing warnings,
@@ -747,7 +748,7 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &admitted,
         )?);
     }
-    let resource_bookings = declared_bookings(&checked, &admitted)?;
+    let resource_bookings = declared_bookings(&checked, &admitted, Some(&mut warnings))?;
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
     // `standard_pack_root_invalid` naming the package's `control.json`, and no variable of that

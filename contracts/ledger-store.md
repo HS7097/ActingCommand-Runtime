@@ -193,8 +193,11 @@ back from there, in chunks that are forward reads of the same index (the first o
 first record of that owner, and keeps the owner record right before it. A retained owner
 whose records precede that point (the owner it ended, when a start still closes its
 scopes, or when it is the owner before the latest) is read back the same way, from its
-last record to its first. So is an owner further back whose closes a failed start began and
-the start after it went on with. Each retained owner then has its epochs, end, reopening, import, the closes of its scopes
+last record to its first. So is an owner further back whose closes a later start resumed.
+Between published starts, an intervening owner placed by capture number 1 may have stopped
+before it wrote any such close. The read follows a resumed import or close across that
+gap only as far as the preceding start's block, then the same placement rules apply.
+Each retained owner then has its epochs, end, reopening, import, the closes of its scopes
 and their writer, its quiescences, scope sources and releases as the read of every owner
 record gives them. An owner change older than that read is not resident (#422 LN-7c Q:
 the open reads no frame record, which until then could bring an older one), so `owner_at`
@@ -207,9 +210,9 @@ Two things show it: the owner's first block in the read holds its start record, 
 0.12.193, the owner's first record in the read is the first its writer captured (capture
 number 1, [ledger-observer.md §8.1](ledger-observer.md#81-order-and-sync)). The second is how
 the owner of a start that stopped before its start record is told: its first record is its
-capacity sample. Such an owner is retained by the opens after it until neither of the two
-latest owners is it or wrote its closes, as any owner is, and costs them nothing more; until
-0.12.192 each of those opens read every owner record. When neither shows it (records of an
+capacity sample. The open and the writer's trim keep the two latest owners and their direct
+subjects, and the interrupted tail needed for the next reconcile (below). Until 0.12.192
+the opens after an interrupted start read every owner record. When neither shows it (records of an
 owner a later start imported from a dump after another start's, or a first record without a
 capture number), or no owner record follows the start before the latest one, the open reads
 every owner record, and actingd prints
@@ -464,10 +467,15 @@ inside. A scope close references
 its exact import and original scope source. Replay checks each fact against only
 its preceding authenticated prefix. Errors or an exhausted deadline stop startup;
 uncertain commits are recovered from Ledger, never blindly resent.
-#422 LN-7 (LEAN-L §3.5): the writer visits only the scopes of the owner epoch that
-ended right before its own, and of each owner whose import or scope close that
-epoch wrote (a start that stopped before it closed every scope is resumed by the
-next start); an older epoch was closed by the start that followed it. A sealed
+#422 LN-7 (LEAN-L §3.5), #394: the writer visits the previous owner's scopes.
+When the last `runtime.started` or `runtime.takeover` places an owner, it also visits
+that owner's scopes and those of the intervening starts: each may have stopped after
+its capacity sample but before it closed even one scope. It resumes the direct subjects
+of imports and closes written by the previous owner or those intervening starts,
+including subjects whose latest close is now on an earlier page of this reconcile.
+It never visits its own scopes. A published start cuts off the interrupted tail: its
+own earlier subjects are not followed recursively. Without a placed start the previous
+owner and direct continuations alone apply. A sealed
 import is checked against the native read once per owner and command, not once
 per scope. The scopes of those owners, with their first record and last sequence,
 are grouped from the link index over their epochs' sequence ranges when the ledger

@@ -311,26 +311,11 @@ impl RetentionIndex {
         self.known_runs.retain(|run| runs.contains(run));
     }
 
-    /// LN-7: the owners whose scopes a start may still close (`prior_epoch_owners`): the latest
-    /// owner and the one before it, and each owner whose import or a scope close of it one of
-    /// those two wrote.
+    /// LN-7: the same owners as at reconcile, keeping the latest owner's own scopes too.
     pub(super) fn retained_owners(&self) -> BTreeSet<OwnerEpoch> {
-        let mut changes = self.owner_epochs.values().rev().copied();
-        let mut owners = BTreeSet::new();
-        if let Some(latest) = changes.next() {
-            owners.insert(latest);
-            if let Some(previous) = changes.find(|epoch| *epoch != latest) {
-                owners.insert(previous);
-            }
-        }
-        let writers = owners.clone();
-        owners.extend(
-            self.prior_epoch_writers
-                .iter()
-                .filter(|(_, writer)| writers.contains(*writer))
-                .map(|(subject, _)| *subject),
-        );
-        owners
+        self.owner_epochs
+            .last_key_value()
+            .map_or_else(BTreeSet::new, |(_, latest)| self.closing_owners(*latest))
     }
 }
 

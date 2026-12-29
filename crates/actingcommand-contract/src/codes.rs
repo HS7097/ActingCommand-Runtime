@@ -624,6 +624,11 @@ crate::outcome_codes! {
         // `package_id` its package, `pool_id`, `fact_key`, `booked_amount`, `effect_amount`).
         // `standard-pack check` and `package bundle --schedule` warn, nothing is refused.
         StandardPackBookingAmountDiffers => "standard_pack_booking_amount_differs": warning / declaration_error,
+        // Workflow #522 BOOK-B6 (since 0.12.202): this booking cannot count its package's turns
+        // even on a policy dispatch limited to one (keys `game`, `package_id`, `server`, `fact_key`,
+        // `json_pointer` the booking's `per` in the entry task). Once per declaration in
+        // `standard-pack check` and `package bundle --schedule`; neither refuses the package.
+        StandardPackBookingTurnsUncounted => "standard_pack_booking_turns_uncounted": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare

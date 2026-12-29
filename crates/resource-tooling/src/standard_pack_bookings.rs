@@ -5,7 +5,8 @@
 //! bookings (`resource_bookings`) the packages of a game root declare, read from the packages the
 //! cross-check admitted; nothing is admitted or read again.
 //!
-//! - [`declared_bookings`]: every booking, as its package declares it;
+//! - [`declared_bookings`]: every booking with its turn count, and one
+//!   `standard_pack_booking_turns_uncounted` warning per declaration that cannot count the turns;
 //! - [`unread_booking_keys`]: one `standard_pack_booking_key_unread` warning per package and booked
 //!   key that no reading mark reads, neither one of the package itself nor one of the recognition
 //!   maintenance package the bundle declares for the package's server, the two whose runs read the
@@ -16,10 +17,10 @@
 //!
 //! Nothing is refused: a booking is held to its own rules at admission, before this runs.
 
-use crate::StandardPackBooking;
 use crate::package_directory::recognition_entries;
 use crate::standard_pack_check::{Admitted, root_invalid};
 use crate::standard_pack_schedule::{issue_path, switched_catalog};
+use crate::{BookingTurnCounting, StandardPackBooking};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -27,7 +28,7 @@ use actingcommand_contract::{
     ResourceBookingDeclaration, STANDARD_PACK_CATALOG_FILE, ScheduleItem, ScheduleRule,
     StandardPackRoot, parse_standard_pack_schedule, take_catalog_business,
 };
-use actingcommand_execution_kernel::NavigationPackageDescriptor;
+use actingcommand_execution_kernel::{CountedTurns, NavigationPackageDescriptor};
 use actingcommand_policy::standard_pack_schedule_takes_catalog;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -39,23 +40,46 @@ const SIDES: [(&str, ResourceAdjustmentDirection); 2] = [
     ("produces", ResourceAdjustmentDirection::Gain),
 ];
 
-/// Every booking the packages of `root` declare, in the registry's order, then each package's own.
+/// Every booking in registry and declaration order. No dispatch is known here, so judge both
+/// limits with the host's rule. A deferred bundle leaves warnings to its caller's root check.
 pub(crate) fn declared_bookings(
     root: &StandardPackRoot,
     admitted: &Admitted,
+    mut warnings: Option<&mut Vec<Outcome>>,
 ) -> LabResult<Vec<StandardPackBooking>> {
-    Ok(packages(root, admitted)?
-        .into_iter()
-        .flat_map(|(package_id, package)| {
-            package
-                .resource_bookings()
-                .iter()
-                .map(move |booking| StandardPackBooking {
-                    package_id: package_id.to_owned(),
-                    booking: booking.clone(),
-                })
-        })
-        .collect())
+    let mut listed = Vec::new();
+    for (package_id, package) in packages(root, admitted)? {
+        let Some((bookings, turns)) = package.bookings_with_turns() else {
+            continue;
+        };
+        let unrestricted = CountedTurns::of(turns, false);
+        let one_turn = CountedTurns::of(turns, true);
+        for (index, booking) in bookings.iter().enumerate() {
+            let turn_counting = if unrestricted.counts(booking) {
+                BookingTurnCounting::Countable
+            } else if one_turn.counts(booking) {
+                BookingTurnCounting::PolicyOneTurnOnly
+            } else {
+                if let Some(warnings) = warnings.as_deref_mut() {
+                    warnings.push(
+                        Outcome::new(SharedCode::StandardPackBookingTurnsUncounted)
+                            .game(package.descriptor().game())
+                            .package_id(package_id)
+                            .server(package.descriptor().server())
+                            .fact_key(booking.fact_key.as_str())
+                            .json_pointer(format!("/resource_bookings/{index}/per")),
+                    );
+                }
+                BookingTurnCounting::Uncountable
+            };
+            listed.push(StandardPackBooking {
+                package_id: package_id.to_owned(),
+                booking: booking.clone(),
+                turn_counting,
+            });
+        }
+    }
+    Ok(listed)
 }
 
 /// One `standard_pack_booking_key_unread` per package of `root` and key it books that neither its
