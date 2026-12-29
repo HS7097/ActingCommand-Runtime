@@ -392,7 +392,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             ActingdLocation::PolicyState,
         )
     })?;
-    report["policy_plan"] = policy_plan_report(&preview);
+    report["policy_plan"] = policy_plan_report(&preview, checked.policy_configured);
     // ROUT-L RL-1b (frozen model v1.0 §6.4 step 1, §7.2): the composition the scheduler
     // workbench would make for the configured instances, in either mode; each problem is a note.
     if policy.is_some() {
@@ -789,7 +789,8 @@ struct CheckedAssembly {
 }
 
 /// Workflow #361 C3: `policy_plan`, startup's catalog plan as previewed from the ledger.
-fn policy_plan_report(preview: &CatalogPreview) -> serde_json::Value {
+/// In composer mode the driver is on without an explicit catalog to preview.
+fn policy_plan_report(preview: &CatalogPreview, policy_configured: bool) -> serde_json::Value {
     let phases = preview.phases();
     let generation = |generation: Option<&CatalogGeneration>| {
         generation.map_or(serde_json::Value::Null, |generation| {
@@ -809,7 +810,7 @@ fn policy_plan_report(preview: &CatalogPreview) -> serde_json::Value {
     json!({
         "state": if preview.state_root_present() { "read" } else { "state_root_absent" },
         "active": generation(preview.active()),
-        "driver": if preview.configured().is_some() { "on" } else { "off" },
+        "driver": if policy_configured { "on" } else { "off" },
         "configured": generation(preview.configured()),
         "plan": preview.plan().map(|plan| plan.as_str()),
         "approvals": preview.approvals().map(|approvals| json!({
