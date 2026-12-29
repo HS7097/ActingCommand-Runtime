@@ -92,7 +92,14 @@ use crate::test_observation::{
 const DEFAULT_RUNTIME_IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// One vendor status read. The client does not link the provider; gate_c1 checks its bound.
 const EMULATOR_READ_TIMEOUT: Duration = Duration::from_secs(10);
-const EMULATOR_NAME_CHECK: Duration = Duration::from_secs(2 * EMULATOR_READ_TIMEOUT.as_secs());
+/// The client has no copy of the instance configuration. Use actingd's maximum
+/// command_timeout_ms per ADB process and the device runner's 500 ms child-stop and
+/// shared 500 ms pipe-close allowances for every command, including vendor reads.
+const APPLICATION_ADB_MAX_MS: u64 = 120_000;
+const COMMAND_CLEANUP_MS: u64 = 500 + 500;
+const APPLICATION_ADB_WAIT_MS: u64 = APPLICATION_ADB_MAX_MS + COMMAND_CLEANUP_MS;
+const EMULATOR_NAME_CHECK: Duration =
+    Duration::from_millis(2 * (EMULATOR_READ_TIMEOUT.as_secs() * 1_000 + COMMAND_CLEANUP_MS));
 /// One 5 s claim wait and a 10 s transport margin, including for a two-phase restart.
 const CONTROL_MARGIN_SECS: u64 = 15;
 /// Stop: process inventory, name check, 60 s control, 120 s readiness, last poll and
@@ -7915,23 +7922,24 @@ pub(super) fn receipt_response_timeout(
                     )
                 })
         }
-        // A command may need the two name reads, the current session closed and its
-        // resources settled. Allow the existing 60 s application bound per command;
-        // a restart is stop, a half-second pause, then launch.
+        // The synchronous provider performs get-state, at most one connect and a second
+        // get-state, then one write or two around the restart pause. USB handsets skip the
+        // connect sequence and may resolve an activity instead. No backend opens here:
+        // independent backends close before the command or a retained pair at the lease end.
         RuntimeOperation::ApplicationLifecycle { action, .. } => io_timeout
             .checked_add(Duration::from_millis(
                 actingcommand_contract::INPUT_LIFECYCLE_CLAIM_WAIT_MS,
             ))
             .and_then(|wait| wait.checked_add(EMULATOR_NAME_CHECK))
             .and_then(|wait| wait.checked_add(backend_open_timeout))
-            .and_then(|wait| wait.checked_add(backend_open_timeout))
             .and_then(|wait| {
-                wait.checked_add(match action {
-                    ApplicationLifecycleAction::Stop | ApplicationLifecycleAction::Launch => {
-                        Duration::from_secs(60)
-                    }
-                    ApplicationLifecycleAction::Restart => Duration::from_millis(120_500),
-                })
+                let (writes, pause_ms) = match action {
+                    ApplicationLifecycleAction::Stop | ApplicationLifecycleAction::Launch => (1, 0),
+                    ApplicationLifecycleAction::Restart => (2, 500),
+                };
+                wait.checked_add(Duration::from_millis(
+                    (3 + writes) * APPLICATION_ADB_WAIT_MS + pause_ms,
+                ))
             })
             .ok_or_else(|| {
                 RuntimeClientError::fatal(

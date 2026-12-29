@@ -325,7 +325,17 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             },
             io,
         ),
-        // The two status reads, a complete command, both backend allowances and the claim.
+        // At the maximum legal ADB timeout: three transport calls and one or two
+        // writes. Each vendor or ADB process also has 1 s for child and pipe cleanup.
+        (
+            "application_stop",
+            RuntimeOperation::ApplicationLifecycle {
+                instance_alias: "node-01".to_owned(),
+                holder_id,
+                action: ApplicationLifecycleAction::Stop,
+            },
+            io + backend_open + Duration::from_secs(3 + 22 + 4 * 121),
+        ),
         (
             "application_lifecycle",
             RuntimeOperation::ApplicationLifecycle {
@@ -333,9 +343,9 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
                 holder_id,
                 action: ApplicationLifecycleAction::Launch,
             },
-            io + 2 * backend_open
+            io + backend_open
                 + 2 * actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT
-                + Duration::from_secs(63),
+                + Duration::from_secs(3 + 2 + 4 * 121),
         ),
         (
             "application_restart",
@@ -344,9 +354,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
                 holder_id,
                 action: ApplicationLifecycleAction::Restart,
             },
-            io + 2 * backend_open
-                + 2 * actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT
-                + Duration::from_millis(123_500),
+            io + backend_open + Duration::from_secs(3 + 22 + 5 * 121) + Duration::from_millis(500),
         ),
         // No budget of their own: the IPC read/write timeout.
         ("status", RuntimeOperation::status(), io),
