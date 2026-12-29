@@ -461,7 +461,7 @@ impl Frame {
         let (width, height) = parse_png_dimensions(&png)?;
         let image = image::load_from_memory(&png)
             .map_err(|err| DeviceError::fatal(format!("failed to decode PNG frame: {err}")))?
-            .to_rgba8();
+            .into_rgba8();
         Ok(Self {
             width,
             height,
@@ -4891,6 +4891,10 @@ mod tests {
     fn parses_png_dimensions_from_valid_header() {
         let png = png_header(1280, 720);
         assert_eq!(parse_png_dimensions(&png).expect("valid png"), (1280, 720));
+        let error = Frame::from_png(png, CaptureBackendName::AdbScreencap)
+            .expect_err("a header alone is not a frame");
+        assert_eq!(error.severity(), crate::DeviceErrorSeverity::Fatal);
+        assert!(error.message().starts_with("failed to decode PNG frame:"));
     }
 
     #[test]
@@ -5134,6 +5138,7 @@ mod tests {
 
         assert_eq!(frame.original_png.as_deref(), Some(png.as_slice()));
         assert_eq!((frame.width, frame.height), (1, 1));
+        assert_eq!(frame.pixels, [1, 2, 3, 255]);
         assert_eq!(frame.artifact_png_workspace_bytes().expect("workspace"), 0);
         assert!(matches!(
             frame.png_for_artifact_with_budget(0).expect("original PNG"),
@@ -5143,12 +5148,18 @@ mod tests {
 
     #[test]
     fn adb_png_channel_contract_preserves_rgb_channels() {
-        let pixels = rgba_contract_pixels();
-        let png = encode_png_fast(2, 2, &pixels, PixelFormat::Rgba8).expect("encode png");
-        let frame = Frame::from_png(png, CaptureBackendName::AdbScreencap).expect("decode png");
-
-        assert_eq!(frame.pixel_format, PixelFormat::Rgba8);
-        assert_eq!(frame.pixels, pixels);
+        let mut mixed = rgba_contract_pixels();
+        mixed[3] = 0;
+        mixed[7] = 128;
+        for pixels in [rgba_contract_pixels(), mixed] {
+            let png = encode_png_fast(2, 2, &pixels, PixelFormat::Rgba8).expect("encode png");
+            let frame =
+                Frame::from_png(png.clone(), CaptureBackendName::AdbScreencap).expect("decode png");
+            assert_eq!((frame.width, frame.height), (2, 2));
+            assert_eq!(frame.pixel_format, PixelFormat::Rgba8);
+            assert_eq!(frame.pixels, pixels);
+            assert_eq!(frame.original_png, Some(png));
+        }
     }
 
     #[test]

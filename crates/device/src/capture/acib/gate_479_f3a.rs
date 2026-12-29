@@ -444,6 +444,15 @@ fn f3a_t1_p3_colours_come_back_as_srgb_and_outside_ones_clip() {
         [30, 180, 220],
         [128, 64, 192],
     ];
+    // The same P3 samples at both depths must give identical bytes, including at row edges.
+    let codes = colours.map(|colour| colour.map(u16::from));
+    let expanded = codes.map(|pixel| pixel.map(|k| k * 257));
+    let eight = picture::to_srgb8(&png(3, 2, 8, codes.as_flattened(), P3)).expect("8-bit P3");
+    let sixteen =
+        picture::to_srgb8(&png(3, 2, 16, expanded.as_flattened(), P3)).expect("16-bit P3");
+    assert_eq!((eight.width, eight.height), (3, 2));
+    assert_eq!(eight.pixels, sixteen.pixels);
+
     let forward = picture::inverse(&picture::p3_d65_to_bt709());
     let samples = colours
         .iter()
@@ -581,11 +590,12 @@ fn f3a_t2_an_all_black_picture_is_no_frame_and_the_next_capture_succeeds() {
             answer(&png(2, 1, 8, &[0; 6], Space::SrgbChunk)),
             true,
         )),
+        Ok(Script::answering(answer(&png(2, 1, 8, &[0; 6], P3)), true)),
         Ok(Script::answering(answer(&png(2, 1, 16, &[0; 6], P3)), true)),
         Ok(Script::answering(answer(&small_picture()), true)),
     ]);
     let mut backend = backend(&launcher);
-    for _ in 0..2 {
+    for _ in 0..3 {
         let black = backend.capture().expect_err("a black picture is no frame");
         assert_eq!(black.frame_refused(), Some(FrameRefusal::AllBlack));
         assert_eq!(black.ios_capture_failure(), None);
