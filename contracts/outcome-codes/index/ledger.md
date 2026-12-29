@@ -72,7 +72,7 @@ means. 301 codes.
 | `deferred_replies_poisoned` | error | none | 0.12.0 | active | settled | written | The ledger could not access deferred append replies because their mutex was poisoned. |
 | `duplicate_event_id` | error | none | 0.12.0 | active | settled | written | The ledger met an event identifier that another record already has: it either refused a new record and did not write it, or stopped reading at a repeat in… |
 | `event_serialization_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not encode a record, its index fields or a query value as JSON, so the write or read that needed it stopped. |
-| `ingress_full` | error | none | 0.12.0 | active | pending | written | The ledger writer's command queue was full, so it did not take this command and the command never ran. |
+| `ingress_full` | error | none | 0.12.0 | active | settled | written | The ledger writer's command queue was full, so the writer did not take this command and never ran it. |
 | `invalid_artifact_record` | error | none | 0.12.0 | active | settled | written | The SQLite projection found no artifact array. |
 | `invalid_artifact_retention_fact` | error | none | 0.12.0 | active | settled | written | The ledger's retention check refused a pin, pin release or eviction record whose own fields are not valid together. |
 | `invalid_artifact_selection` | error | none | 0.12.0 | active | settled | written | The ledger refused a material selection with event sequence 0, a sequence after its snapshot position, or a byte count of 0. |
@@ -107,7 +107,7 @@ means. 301 codes.
 | `ledger_check_overdue` | warning | none | 0.12.196 | active | pending | written | No round of the ledger's background check has ended for elapsed_ms, longer than limit_ms (ledger_observer.scrub_overdue_days, or a day more than the interval of… |
 | `ledger_check_progress` | info | none | 0.12.196 | active | pending | written | How far the ledger's background check is. |
 | `ledger_check_round_ended` | info | none | 0.12.196 | active | pending | written | A round of the ledger's background check ended with the ledger found sound: every record was read and authenticated, and after them the whole database file was… |
-| `ledger_close_timeout` | error | none | 0.12.9 | active | pending | written | Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit, or (since 0.12.193) while a… |
+| `ledger_close_timeout` | error | none | 0.12.9 | active | settled | written | The Runtime's ledger did not finish closing within timeout_ms (ledger_observer.close_timeout_ms) and left behind what was still running, so that the process can… |
 | `ledger_database_root_mismatch` | error | none | 0.12.0 | active | settled | written | A start or an offline ledger command refused its next ledger step because the open database's real folder is not the state root whose writer lock it holds. |
 | `ledger_dump_failed` | fatal | none | 0.12.0 | active | settled | written | The ledger stopped accepting writes and could not finish its recovery dump. |
 | `ledger_dump_imported` | info | none | 0.12.0 | active | settled | written | The ledger recorded a dump import with count newly appended events and duplicate_count existing identifiers skipped. |
@@ -148,18 +148,18 @@ means. 301 codes.
 | `ledger_store_revision_skipped` | error | none | 0.12.0 | active | settled | written | The ledger's finding that a store's record arrived with source_revision above expected_revision and no gap record covered the revisions between. |
 | `ledger_tag_index_mismatch` | fatal | none | 0.12.0 | active | settled | written | A start found a row of the ledger's index table that does not agree with the record it names, and the Runtime refuses to start. |
 | `ledger_tag_key_unclassified` | warning | none | 0.12.0 | active | settled | written | Configuration checking found a start pause whose application fact was not covered by the workbench tag patterns. |
-| `ledger_tagged_entries_dropped` | info | none | 0.12.0 | active | pending | written | At start count tagged entries of instances that are no longer in the configuration were not loaded (Workflow #383 AO-6). |
+| `ledger_tagged_entries_dropped` | info | none | 0.12.0 | active | settled | written | Meant as a start's count of stored entries it did not load because their instances are no longer in the configuration. |
 | `ledger_tagged_state_loaded` | info | none | 0.12.0 | active | settled | written | Meant as a start's report that it restored its memory stores from the records the ledger index names, with the keys loaded (count) and the time taken… |
 | `ledger_tagged_state_seeded` | info | none | 0.12.0 | active | settled | written | Startup recorded the tagged-state enablement marker after seeding policy and monitor values for a ledger with prior startup history. |
 | `ledger_tail_unconfirmed` | warning | none | 0.12.0 | active | settled | written | Startup marked an unconfirmed interval after a stale writer owner because dump recovery did not establish a complete ending. |
 | `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger refused to check an event or a release source because the transaction it was given belongs to another open database. |
 | `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
-| `ledger_wal_checkpoint_failed` | error | none | 0.12.193 | active | pending | written | The background copy of the database's write-ahead log into the database file failed (segment_edge started, its cause linked), or goes through again (ended,… |
+| `ledger_wal_checkpoint_failed` | error | none | 0.12.193 | active | settled | written | The ledger could not copy the database's write-ahead log into the database file in the background (segment_edge started, its cause linked), or a copy went… |
 | `ledger_wal_over_limit` | error | none | 0.12.193 | active | pending | written | The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms… |
 | `ledger_whole_file_check_stopped` | info | none | 0.12.193 | active | pending | written | The background scrub's check of the whole database file put one table off because of the write-ahead log. |
-| `ledger_write_failed` | fatal | none | 0.12.0 | active | pending | written | The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. |
+| `ledger_write_failed` | fatal | none | 0.12.0 | active | settled | written | The Runtime's ledger writer gave up and takes no further record: its write attempts ran out, an attempt stalled, an integrity check failed on the write path, or… |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | settled | written | The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write. |
-| `ledger_writer_stuck` | error | none | 0.12.193 | active | pending | written | The Runtime's ledger writer was stuck in something other than a write and takes no further record. |
+| `ledger_writer_stuck` | error | none | 0.12.193 | active | settled | written | The Runtime's ledger writer was stuck while no write attempt was running, and takes no further record. |
 | `malformed_owner_metadata` | error | none | 0.12.0 | active | settled | written | The ledger was not opened because its writer file does not read as owner records. |
 | `migration_binding_mismatch` | error | none | 0.12.0 | active | settled | written | The migration record given to a segment import differs from the one recomputed from the same frozen source. |
 | `migration_canonical_mismatch` | error | none | 0.12.0 | active | settled | written | The events read back inside a segment import's uncommitted transaction differ from the source events plus the completion record. |
@@ -188,7 +188,7 @@ means. 301 codes.
 | `owner_compaction_incomplete_tail` | error | none | 0.12.0 | active | settled | written | Owner compaction found an incomplete last line and stopped before preparing a replacement. |
 | `owner_compaction_mismatch` | error | none | 0.12.0 | active | settled | written | While folding the owner journal, the ledger built a replacement that did not reproduce the journal's own state, so it was discarded. |
 | `owner_compaction_repair_failed` | error | none | 0.12.0 | active | settled | written | Repair of an interrupted owner compaction failed while using the sealed side file. |
-| `owner_journal_too_large` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner journal too large. |
+| `owner_journal_too_large` | error | none | 0.12.0 | active | settled | written | The owner journal (owner.lock in the state root), or the folded replacement the Runtime built for it, is over 4 MiB. |
 | `owner_metadata_failed` | error | none | 0.12.0 | active | settled | written | The operating system did not return the size of the open, locked owner journal, so the journal was not read. |
 | `owner_metadata_serialization_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not encode the writer ownership record for opening or closing the writer. |
 | `owner_read_failed` | error | none | 0.12.0 | active | settled | written | The owner journal passed its size check, but reading its content to the end failed, so no owner history was taken from it. |
@@ -201,18 +201,18 @@ means. 301 codes.
 | `planning_recovery_interval_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused a page of planning recovery whose bounds, checkpoint or event count did not fit its interval. |
 | `planning_recovery_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The planning page check could not increment its expected sequence. |
 | `planning_recovery_upper_missing` | error | none | 0.12.0 | active | settled | written | Planning recovery during a start found no single event at the ledger head it was to recover up to. |
-| `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | pending | written | A start refused a ledger dump an earlier run left: it holds a record closing a prior owner that this start cannot admit. |
+| `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | settled | written | A start refused a ledger dump that an earlier run left, because the dump holds a record closing a prior owner that this start cannot admit; the Runtime did not… |
 | `prior_epoch_close_deadline` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation reached its deadline before the operation could finish. |
 | `prior_epoch_close_invalid` | error | none | 0.12.0 | active | settled | written | A prior-owner closure fact failed validation against its writer. |
 | `prior_epoch_cursor_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner recovery received a cursor that did not advance. |
 | `prior_epoch_identifier_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not obtain identifiers for a prior-owner import or scope closure event. |
-| `prior_epoch_import_missing` | error | none | 0.12.0 | active | pending | written | A record closing a scope of a prior owner has no evidence import for that owner before it. |
-| `prior_epoch_import_prefix_conflict` | error | none | 0.12.0 | active | pending | written | An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import. |
+| `prior_epoch_import_missing` | error | none | 0.12.0 | active | settled | written | A record closing a scope of a prior owner was refused because the ledger holds no evidence import for that owner before it. |
+| `prior_epoch_import_prefix_conflict` | error | none | 0.12.0 | active | settled | written | An evidence import for a prior owner was refused because it did not match the ledger position it names or the end of that owner's epoch, or because that owner… |
 | `prior_epoch_import_source_conflict` | error | none | 0.12.0 | active | settled | written | The cited proof event differed from the indexed owner import. |
 | `prior_epoch_native_proof_conflict` | error | none | 0.12.0 | active | settled | written | The ledger could not reconcile a sealed prior-owner import with the journal evidence or scope boundary. |
 | `prior_epoch_native_proof_missing` | error | none | 0.12.0 | active | settled | written | The ledger had a proven prior-owner import but the owner journal supplied no corresponding closure proof. |
 | `prior_epoch_sanitize_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not sanitize the prior-owner import or scope close it had just built, so that record was not written. |
-| `prior_epoch_scope_prefix_conflict` | error | none | 0.12.0 | active | pending | written | A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. |
+| `prior_epoch_scope_prefix_conflict` | error | none | 0.12.0 | active | settled | written | A record closing a scope of a prior owner did not fit that owner's import or the scope's records in this ledger, or the scope was closed already. |
 | `prior_epoch_scope_range_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation found a scope beyond its closure boundary and stopped startup. |
 | `prior_epoch_scope_source_conflict` | error | none | 0.12.0 | active | settled | written | The cited event did not reproduce the owner and scope recorded for a prior closure. |
 | `prior_epoch_startup_barrier_conflict` | error | none | 0.12.0 | active | settled | written | A start began closing prior owners' scopes before eviction recovery was finished or its own owner epoch stood last in the ledger. |
@@ -303,7 +303,7 @@ means. 301 codes.
 | `writer_metadata_changed` | error | none | 0.12.0 | active | settled | written | The locked writer file did not yield its measured byte count. |
 | `writer_metadata_too_large` | error | none | 0.12.0 | active | settled | written | Writer metadata exceeded the 4 MiB read limit during lock acquisition or backup. |
 | `writer_panicked` | error | none | 0.12.0 | active | settled | written | A ledger worker ended abnormally or a reader lost its reply. |
-| `writer_response_timeout` | error | none | 0.12.0 | active | pending | written | The ledger did not answer a read within the reply policy. |
+| `writer_response_timeout` | error | none | 0.12.0 | active | settled | written | The ledger did not answer a command within the time its caller waits, and the caller went on without the answer. |
 | `writer_spawn_failed` | error | none | 0.12.0 | active | settled | written | The operating system could not start a ledger thread. |
 | `writer_start_cancelled` | error | none | 0.12.0 | active | settled | written | The new ledger writer lost its store handoff before entering the command loop. |
 | `writer_unavailable` | error | none | 0.12.0 | active | settled | written | The ledger service or communication path was unavailable. |

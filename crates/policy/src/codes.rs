@@ -45,10 +45,9 @@ actingcommand_contract::outcome_codes! {
         /// value) and found it unknown: the candidate is deferred with no wake, until the facts
         /// or the catalog change (keys `instance_id`, `rule_id`, `unknown_reason`).
         SelectionInputUnknown => "selection_input_unknown": warning / none,
-        /// Warning. A scheduling-layer selection document declares a `drop_candidate` or a
-        /// substitute clause, which the scheduling layer does not apply (keys `rule_id`,
-        /// `unknown_clause`).
-        SelectionUnknownClauseIgnored => "selection_unknown_clause_ignored": warning / declaration_error,
+        // `selection_unknown_clause_ignored`, the warning of a scheduling-layer selection document
+        // whose `drop_candidate` or substitute clause that layer does not apply, is retired in
+        // 0.12.200 (Workflow #378, the coordinator's ruling of 12-28): nothing emitted it.
         // Catalog compile diagnostics (`CatalogDiagnosticCode`); the spellings other owners also
         // use are the contract's `SharedCode`s.
         CatalogTooLarge => "catalog_too_large": error / none,

@@ -3404,7 +3404,7 @@
     },
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
-      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number, state what is wrong with a file of the Tools and, since 0.12.200, return_value and timeout_ms of a start WMI was asked for (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
     },
     "adb_gate_refusal": {
       "type": "vocab:adb_gate_refusal",
@@ -4815,14 +4815,14 @@
       }
     },
     "pool_amount_source": {
-      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record (book), or that a gain only booked is all the held candidate lacks (book_gain_unread), a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a basis reading of policy_no_progress (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\"). The record's reading carries none.",
-      "review": "pending",
+      "description": "The pool_amount_source value says that a pool amount in a scheduling reason involves the instance's resource book (the instance fact session.book), which follows what runs booked since the last reading, and how. It is a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a reading in basis_readings of policy_no_progress. An amount without it comes from the recorded reading alone. Both words need scheduling.resource_book.enabled on for the instance (off by default).",
+      "review": "settled",
       "tokens": {
         "book": {
-          "description": "The row in force of the pool's key in the instance's resource book (session.book): what the runs that succeeded since the reading booked is counted. On a spending gate it is the reading without the gains no page showed, taken where it leaves less than the reading of the pool's record does; in a basis reading, the booked value."
+          "description": "The amount is the one the book's row for the pool's key gives. In a reason of a spending check it leaves out gains that no reading has shown yet, and it was used because, once the consumption dispatched since is taken off, it is lower than what the pool's record gives. In basis_readings of policy_no_progress it is the key's booked value as the admission of that run read it, such gains included."
         },
         "book_gain_unread": {
-          "description": "The lower of the reading of the pool's record and the row's amount, both without a gain the row booked and no reading showed yet: with that gain the candidate would pass, so its reading is asked for (fact_refresh_requested, fact_stale), and until it is read the candidate stays held. Only on a hold: pool_line_held would_cross_hard_line, resource_reserve_insufficient, and spend_line_pressed of a candidate held as not positive (Workflow #522 BOOK-B4b-3, contracts/scheduling/README.md \"Fact Refresh\")."
+          "description": "Only on a held task, in place of book: the row booked a gain that no reading has shown yet, the row without that gain is too low, and with it the task would pass this check, the pools' other lines and its own reserves, unknown amounts aside. The amount in the reason is still the one the check used, the lower of the recorded reading and the row without the gain. The task stays held and asks for a new reading of the key. It occurs on pool_line_held with would_cross_hard_line, on resource_reserve_insufficient, and on spend_line_pressed of a task held with policy_benefit_nonpositive or benefit_within_tolerance, and only where scheduling.resource_book.spending is on too (off by default)."
         }
       }
     },
@@ -10159,41 +10159,41 @@
       }
     },
     "remedy_problem": {
-      "description": "Why a remedy cannot be used, or why a blocked task stopped for a person (Workflow #411 B15).",
-      "review": "pending",
+      "description": "The remedy_problem value says why a declared remedy cannot help a blocked task. On policy_remedy_unchosen, policy_remedy_unavailable and policy_remedy_exhausted it is why the remedy round stopped; on policy_remedy_declaration_unusable and package_bundle_remedy_invalid it is a finding of a configuration or package check, which stops nothing.",
+      "review": "settled",
       "tokens": {
         "no_choice": {
-          "description": "No target record, configuration row or package default names the need."
+          "description": "No target record or configuration row names the need and the package declares no default, so nothing allows a remedy."
         },
         "choice_none": {
-          "description": "The deciding source says no remedy for the need (a none row)."
+          "description": "The first source that names the need, the target record before the configuration, has a none row for it, so remedies for it are refused on purpose."
         },
         "choice_invalid": {
-          "description": "A choice names a capability the remedy does not list or leaves nothing allowed, or a configuration row names a need or capability no bound package declares."
+          "description": "In a round, a source's choice rows cannot be read, or the deciding source allows a capability the remedy does not declare. In a configuration check, an allow or none row names a need no bound package declares, or an allow row names a capability not listed for that need."
         },
         "parameter_invalid": {
-          "description": "A chosen parameter is not declared by the provider, or its value is not one of the provider's options."
+          "description": "In a round, no provider is left to request or to wait for and one failed on its parameters: a source's rows are unreadable or give two values for one parameter, or a row names an undeclared parameter, or a value is outside the options. In a configuration check, a parameter row names a capability, parameter or value that no bound package declares."
         },
         "capability_unbound": {
-          "description": "No catalog task on the instance is bound to a package that provides the capability."
+          "description": "No catalog task that covers the instance has a readable package providing the capability, even if an unbound package offers it. A round stops when this holds for every allowed capability; a configuration check notes each such capability, over the whole catalog when it knows no instance."
         },
         "cycle": {
-          "description": "The remedy's providers lie on a cycle of blocked and provider tasks or packages, or are already in the chain."
+          "description": "Providers exist, but in a round each one is already a blocked task of the chain or was refused because its own remedies lead back to the blocked task. In a configuration or package check, the declared remedies form such a loop."
         },
         "parameters_mismatch": {
-          "description": "Providers of one capability declare different parameters."
+          "description": "Providers of one capability that cover the same instance declare different parameter names, options or defaults. A round then requests none of them for that capability, and stops with this only when nothing else can be requested. A configuration check reports it per known instance, for the capabilities remedies name; a package check compares all providers in the game root, even for different servers."
         },
         "provider_unavailable": {
-          "description": "Every provider is paused, its package suspended, or it is disabled for the instance by an override or a placement refusal."
+          "description": "Every requested provider met a persistent gate: its task is paused, its package is suspended, an instance override disables it, the instance lacks the task's entry operation, or no activity profile matches the instance. Only a round gives this; a temporary gate makes it wait instead."
         },
         "round_limit": {
-          "description": "A layer used scheduling.remedy.max_per_round requests and the block remained."
+          "description": "One layer of the round used all its requests, scheduling.remedy.max_per_round, and its block remained: its task was blocked again after a retry, or the requested provider runs failed."
         },
         "depth_limit": {
-          "description": "A provider at the third layer of the chain ended blocked again."
+          "description": "The provider requested by the third layer also ended blocked. Going on would need a fourth layer, which the fixed chain limit does not allow."
         },
         "capability_unprovided": {
-          "description": "No package of the game root provides the capability (package bundle and standard-pack check)."
+          "description": "A check of a whole game root, for example standard-pack check or a package bundle made with root files, found no package in it that provides a capability a remedy names. It says nothing about catalog bindings, which is capability_unbound."
         }
       }
     },
@@ -10450,20 +10450,20 @@
       }
     },
     "decision_state": {
-      "description": "The state of a scheduling decision, as a dispatch decision record gives it for each candidate it lists (Workflow #411 A26).",
-      "review": "pending",
+      "description": "The decision_state on decision_candidate_not_selected says how the evaluation left another task of the instance whose winner the record describes. Read it with why, the last reason recorded for that task; it does not report a run.",
+      "review": "settled",
       "tokens": {
         "eligible": {
-          "description": "Nothing deferred or blocked the candidate this round."
+          "description": "The evaluation neither deferred nor blocked it. It did not run because another task took the instance, another task of its capped pool goes first, or a shared run limit was full; why says which. Its admission checks were not asked."
         },
         "deferred": {
-          "description": "Something holds the candidate back for now; a later round may run it."
+          "description": "The evaluation set it aside for now; why says what held it. Examples are an undecided trigger or feedback stop, a cooldown, a no-progress wait, a score, benefit, reserve or pool-line gate, an instance hold, a chain step, a remedy hold, a stored remedy parameter that no longer resolves, an admission check, or the fact-refresh task's own limits. A full shared run limit leaves it eligible instead."
         },
         "blocked": {
-          "description": "The candidate cannot run until its inputs change."
+          "description": "Its trigger is false, its feedback stop fired, or a placement check refused it, for example a disabled instance override or no free heavy-task slot. The Runtime's own fact-refresh task is deferred, not blocked, when it cannot be placed. A task whose scope matches no instance is not listed in this record."
         },
         "selected": {
-          "description": "The candidate was dispatched this round."
+          "description": "The evaluation chose the task and made a dispatch intent for it. This version never carries this word here: an instance has one winner per round, and the record leaves the winner out."
         }
       }
     },
@@ -10483,98 +10483,98 @@
       }
     },
     "program_problem": {
-      "description": "Which rule of a contained task's program refused it at admission (Workflow #411 A39).",
-      "review": "pending",
+      "description": "Which admission rule a contained task's program broke. Carried by contained_task_program_invalid when the refusal names its rule, beside path (the task declaration, or control.json for the three store words) and json_pointer (the refused member). The same code without this value reports a fault that has no word here, for example a program that does not parse or an operation id declared twice.",
+      "review": "settled",
       "tokens": {
         "operations_empty": {
-          "description": "The task declares no operation, which only a zero-input fields task of task schema 0.8 or 0.9 without recovery may (contracts/ocr-fields.md)."
+          "description": "The page-graph task declares no operation. Only a task of schema 0.8 or 0.9 that reads OCR fields (post_admission_ocr) and declares no recovery may leave them out."
         },
         "wait_member_refused": {
-          "description": "A wait step (#411 B36/B19, A35-S3) declares a member it never takes: click, application, select, guard, unguarded_trusted_coordinate, retryable, max_attempts, retry_interval_ms, post_delay_ms, on_error, input_recheck, observation_window, on_guard_refused, or a wait page of its own (expect_after.wait_page)."
+          "description": "A wait step declares a member it never takes: click, application, select, guard, unguarded_trusted_coordinate, retryable, max_attempts, retry_interval_ms, post_delay_ms, on_error, input_recheck, observation_window, on_guard_refused or expect_after.wait_page. json_pointer names the first one found."
         },
         "wait_from_invalid": {
-          "description": "A wait step's from is not one page of the package (any, or a page that resolves to none or to several), or is a target page or an error page."
+          "description": "The from page of a wait step is any, is not exactly one page of the package, or is a target page or an error page of the task."
         },
         "wait_destination_missing": {
-          "description": "A wait step declares no destination (to or expect_after)."
+          "description": "A wait step names no page to wait for: it declares neither to nor expect_after."
         },
         "wait_max_invalid": {
-          "description": "A wait step's max_ms or a wait page's max_ms is outside 1..=1800000; Workflow #407 LOAD-2 (since 0.12.37): or an expect_after.loading.max_ms."
+          "description": "A max_ms lies outside 1 through 1800000 milliseconds: that of a wait step, of a confirmation's wait page or of expect_after.loading. json_pointer tells which."
         },
         "wait_designated": {
-          "description": "A wait step is a designated operation or a member of a designated effect set."
+          "description": "The task's scheduling outcome names the wait step as its designated operation or as a member of its designated effect set; a wait step makes no input and can be neither."
         },
         "wait_timeout_unmapped": {
-          "description": "A wait step's on_timeout names no mapping of the task's scheduling outcome that lists the step's from page."
+          "description": "The on_timeout key of a wait step has no mapping in the task's scheduling outcome that also lists the step's from page as a terminal page. A task without a scheduling outcome gets this word too."
         },
         "wait_timeout_not_busy": {
-          "description": "The mapping a wait step's on_timeout names does not declare busy (#411 B37)."
+          "description": "The mapping for the on_timeout key of a wait step exists and lists the step's from page, but does not declare busy."
         },
         "wait_page_invalid": {
-          "description": "A confirmation's wait page (expect_after.wait_page.page_id) is not one page of the package, or is a destination of its operation or an error page. Workflow #407 LOAD-2 (since 0.12.37): a step plan, which admits a wait page, refuses one that is not one page of the package with it."
+          "description": "The wait page of a confirmation (expect_after.wait_page) is not exactly one page of the package or, in a page graph only, is a destination of its operation or an error page."
         },
         "store_operation_invalid": {
-          "description": "STORE-FG-1 (since 0.12.29): a store operation of control.json store_update names no operation of the task, one whose effect is no click that draws a tap (point, rect, specific_rect, target, target_center, offset), one whose from is not one page of the package, or one without a guard on its from page (no guard, or unguarded_trusted_coordinate), whose tap could land on a frame where the page and its proof were not checked; json_pointer /store_update/store_operations/<i>/operation."
+          "description": "A store operation of control.json names no operation of the task, or one that cannot stand for a store tap: its effect is no click that taps once (point, rect, specific_rect, target, target_center or offset), its from is any or not exactly one page, it has no guard on that page, or it sets unguarded_trusted_coordinate."
         },
         "store_proof_invalid": {
-          "description": "STORE-FG-1 (since 0.12.29): a proof target of a store operation is no OCR target of the pack with an expected text, or does not stand directly in the required list of the operation's from page; json_pointer /store_update/store_operations/<i>/proof/<j>."
+          "description": "A proof entry of a store operation is not an OCR target with an expected text, or does not stand directly in the required list of the operation's from page; being a member of a check listed there is not enough."
         },
         "store_way_back_missing": {
-          "description": "STORE-FG-1 (since 0.12.29): a package that declares store_update declares no application operation that launches or restarts the assigned application; json_pointer /store_update."
+          "description": "The control declaration has a store update (store_update in control.json), but the task has no application operation that launches or restarts the application, so nothing would bring it back from the store."
         },
         "expect_targets_overlap": {
-          "description": "ACT-4 (since 0.12.37): a target of an operation's expect_after stands in both target_present and target_gone, or twice in one of them; json_pointer /operations/<i>/expect_after/<list>/<j>, the later entry."
+          "description": "One operation lists the same target twice in its confirmation: in both target_present and target_gone, or two times in one of them. json_pointer is the later entry."
         },
         "expect_target_unknown": {
-          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names no target of the package's recognition pack; json_pointer /operations/<i>/expect_after/<list>/<j>."
+          "description": "An entry of target_present or target_gone names no target of the package's recognition pack."
         },
         "expect_target_kind": {
-          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that is not judged on one frame: no template, colour or colour share target (located text, a value test, a check, an OCR, model or digest target), or one under target consensus; json_pointer /operations/<i>/expect_after/<list>/<j>."
+          "description": "The listed target exists but is not judged on a single frame: it is no template, color or color share target (for example located text, a check or an OCR target), or it is under target consensus."
         },
         "expect_target_unreachable": {
-          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that stands in the rules (required, any_of, optional, forbidden) of neither the operation's from page nor one of its destinations, directly or as a member of a check there; json_pointer /operations/<i>/expect_after/<list>/<j>."
+          "description": "The listed target exists and is of an allowed kind, but stands in the rules (required, any_of, optional, forbidden) of neither the operation's from page nor one of its destinations, directly or as a member of a check there."
         },
         "loading_conflict": {
-          "description": "Workflow #407 LOAD-2 (since 0.12.37): an operation's expect_after.loading is \"off\" beside a wait page (json_pointer /operations/<i>/expect_after/loading), or names max_ms beside a wait page's max_ms, which is the confirmation's allowance already (json_pointer /operations/<i>/expect_after/loading/max_ms)."
+          "description": "expect_after.loading is off, or sets its own max_ms, while the same confirmation declares a wait page, whose max_ms is already the limit for its loading pages."
         },
         "loading_except_unknown": {
-          "description": "Workflow #407 LOAD-2 (since 0.12.37): an entry of an operation's expect_after.loading.except names no loading page the package compiled from its loading copy, or one an earlier entry names; json_pointer /operations/<i>/expect_after/loading/except/<j>."
+          "description": "An entry of loading.except does not match exactly one loading page of the package's loading copy, or repeats an earlier entry."
         },
         "loading_page_invalid": {
-          "description": "Workflow #407 LOAD-2 (since 0.12.37): an entry of an operation's expect_after.loading.add is not one page of the package or repeats an earlier one, or, in a page graph, is the operation's from page, one of its destinations or an error page (a step plan refuses its own pages with contained_task_linear_invalid, reason=loading_page); json_pointer /operations/<i>/expect_after/loading/add/<j>."
+          "description": "An entry of loading.add is not exactly one page of the package or repeats an earlier one. In a page graph also one that is the operation's from page, one of its destinations or an error page; a step plan refuses its own pages with contained_task_linear_invalid instead."
         },
         "loading_max_missing": {
-          "description": "Workflow #407 LOAD-4 (since 0.12.38): an operation's confirmation has loading pages (expect_after.loading.add) and no limit is named for them: no expect_after.loading.max_ms, no wait page and no loading copy in the package, in a page graph and in a step plan; json_pointer /operations/<i>/expect_after/loading."
+          "description": "The confirmation adds loading pages (loading.add), but nothing gives them a limit: no loading.max_ms, no wait page and no loading copy in the package."
         },
         "schema_version_unknown": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's schema_version is none this Runtime reads; json_pointer /schema_version."
+          "description": "The task declaration's schema_version is none this Runtime reads. This build never gives this word: the declaration check before it refuses such a task with resource_declaration_invalid at /schema_version."
         },
         "post_admission_ocr_invalid": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's post_admission_ocr is absent where its schema requires it (0.7, 0.8), declared where its schema has none (0.3 to 0.6), or not of its schema's form (0.7 a comparison, 0.8 and 0.9 fields); json_pointer /post_admission_ocr."
+          "description": "post_admission_ocr is missing where task schema 0.7 or 0.8 requires it, present before 0.7, or not of its schema's form (a comparison in 0.7, fields in 0.8 and 0.9). This build never gives this word: the declaration check before it refuses the same declarations with resource_declaration_invalid."
         },
         "entry_page_set_unsupported": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's entry_page names a set of pages, which only task schema 0.9 takes; json_pointer /entry_page."
+          "description": "entry_page is a list of pages in a task schema before 0.9; only schema 0.9 takes a set of entry pages."
         },
         "task_id_mismatch": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's task_id is not the control declaration's entry_task_id; json_pointer /task_id."
+          "description": "The task declaration's task_id differs from entry_task_id of the control declaration."
         },
         "game_mismatch": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's game is not the control declaration's game; json_pointer /game."
+          "description": "The task declaration's game differs from the control declaration's game."
         },
         "server_out_of_scope": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's server_scope lists servers and not the control declaration's server; json_pointer /server_scope."
+          "description": "The task declaration's server_scope lists servers, and the control declaration's server is not among them. An empty or absent scope allows every server."
         },
         "coordinate_space_mismatch": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's coordinate_space is not the control declaration's resolution; json_pointer /coordinate_space/width, or /coordinate_space/height when only the height differs."
+          "description": "The task declaration's coordinate_space differs from the control declaration's resolution; json_pointer names the width, or the height when only the height differs."
         },
         "error_page_blank": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): an entry of the task declaration's error_pages is empty or blank; json_pointer /error_pages/<i>, the first such entry."
+          "description": "An entry of error_pages is empty or only whitespace. This build never gives this word: loading the package refuses such an entry first, and the task's admission then reports contained_task_admission_failed."
         },
         "timeout_mismatch": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's timeout_ms is declared in a task schema before 0.7, or is not the control declaration's timeout_ms (a task of 0.7 or later may leave it out); json_pointer /timeout_ms."
+          "description": "The task declaration sets a timeout_ms that differs from the control declaration's, or sets one where the control declares none. Before task schema 0.7 the member itself is refused earlier, with resource_declaration_invalid."
         },
         "max_steps_mismatch": {
-          "description": "MARK-LOUD ML8 (since 0.12.161): the task declaration's max_steps is declared in a task schema before 0.7, is outside 1..=1000, or is not the control declaration's max_steps (a task of 0.7 or later may leave it out); json_pointer /max_steps."
+          "description": "The task declaration sets a max_steps that differs from the control declaration's, or sets one where the control declares none. The control's own must lie in 1 through 1000, so a value outside that range never matches. Before task schema 0.7 the member itself is refused earlier, with resource_declaration_invalid."
         }
       }
     },
@@ -11238,81 +11238,81 @@
       }
     },
     "display_problem": {
-      "description": "Why the display adapter cannot map a frame, a region or an input box: the value of display_map_unresolved (Workflow #392 DA-1, model 392 v1.2 §9.1).",
-      "review": "pending",
+      "description": "Why a frame, a region or an input could not be mapped between a package's base size and a display, or why the display rule, safe area or calibration this needs could not be used. Carried by display_map_unresolved, whose stage says where, by lab_scene_size_unsupported for a saved scene, and by contained_task_geometry_unavailable, there only as safe_area_unavailable. On display_calibration_refinement_refused it is one of calibration_unmatched, calibration_misplaced and calibration_unverified and says only why a refined factor was not taken, not that the calibration failed.",
+      "review": "settled",
       "source": {
         "file": "crates/display-adapter/src/codes.rs",
         "enum": "DisplayProblem"
       },
       "tokens": {
         "layout_undeclared": {
-          "description": "The frame is not a pure scale of the package's base, or insets are in use, and the game declares no display layout."
+          "description": "No display layout rule is in effect for the frame (neither the game nor the instance declares one, or none was given for a saved scene), and the frame does not have the base's shape to within a pixel, or it comes with safe-area insets. Without a rule only a frame of the base's shape is mapped."
         },
         "scale_below_base": {
-          "description": "The scale factor would be below 1: the device is smaller than the package's base."
+          "description": "The frame, or the side or safe area its layout rule measures, is smaller than the package's base, so the factor from base to frame would be below 1. A frame is only ever reduced to the base, never enlarged."
         },
         "collapsed": {
-          "description": "The mapped region, input box or area has no width or no height left. Workflow #392 DA-2b-B fix round 1 (0.12.123; the coordinator's ruling of 2026-12-03, replacing DA-NEAREST's): an input box at least one pixel wide and high is never refused with it on the device side; along an axis where it keeps no whole device pixel inward it takes the device pixel holding the centre of its exact device range (contracts/display-adapter.md sections 5 and 10). Workflow #522 S1: a search hint is the envelope of its two landings and never smaller than itself, also where the anchor area is smaller than the base, so a region is collapsed only when it has no width or no height (contracts/display-adapter.md section 3)."
+          "description": "Nothing is left to map: the safe-area insets leave the display or its anchor area no width or height, or a region or input box has none itself. An input box at least one pixel wide and high is never refused with this word."
         },
         "outside_frame": {
-          "description": "The mapped region or point lies wholly outside the frame."
+          "description": "After mapping, a region or an input point lies entirely outside the frame, or a box placed by its declared display_anchor (a positional region, an input box or a scan's box) does not lie wholly inside it. Everything else that is only partly outside is cut to the frame."
         },
         "straddles_zones": {
-          "description": "A positional box crosses a third line, names no anchor, and the map is a translation. No longer given from Workflow #392 DA-2b-A (0.12.123; the owner's ruling of 2026-12-03): such a box moves whole with the zone of its centre and keeps its size (contracts/display-adapter.md sections 3 and 4); the word stays registered for the records of the builds before it."
+          "description": "A positional box without an anchor crossed a third line of the base on a frame whose zones move apart. Kept for records of builds before 0.12.123; this build never gives it, because such a box moves whole with the zone of its centre."
         },
         "orientation_mismatch": {
-          "description": "The frame disagrees with the package's orientation, and its display does too or no rotation says it is a turned frame of an agreeing display: the application is not in its orientation yet. Until Workflow #392 DA-2b the run ends with it (as it ended with the retired contained_task_frame_resolution_mismatch); DA-2b makes it only the cause under the run's own end."
+          "description": "The frame is portrait where the package's base is landscape, or the reverse; the application may not have turned yet. A frame that the display's rotation could bring upright gets this word too, because this build neither reads nor presses a turned frame."
         },
         "translation_unsupported": {
-          "description": "The map moves regions (a translation, or a frame cropped from its display), which this Runtime does not map yet: translations and crops come with Workflow #392 DA-2b. The kernel's frame gate refuses the frame and the run ends with no input. From Workflow #392 DA-2b-A (0.12.123) the gate maps a translation of an uncropped frame whose anchor area is at least the base along both axes and names a cropped frame, or a translation whose anchor area is smaller than the base along either axis, so (stage display_map_build); under a translation it names an input, the host's and the kernel's before it draws one (stage display_input_map), and a scan's or a list reading's viewports, which move the list by input (stage display_region_map). Each ends the run with no input. From Workflow #392 DA-2b-B (0.12.123) the input side sends under the translations the gate admits, so at stage display_input_map it names an input only under a cropped frame or a translation whose anchor area is smaller than the base; a scan's or a list reading's viewports on a translated frame still. From Workflow #392 DA-2b-S (0.12.124) a scan and a list reading run on such a translated frame, their tracking area and readable band placed by the frame's map, so it no longer names their viewports (stage display_region_map). Its fix round 2 (the coordinator's ruling of 2026-12-03; contracts/display-adapter.md section 8, \"Scans\"): at stage display_input_map it also names such a scan with a drag the session makes one of whose boxes lies wholly in zones the map moves otherwise than the scan's tracking area, beyond its position tolerance, which this Runtime does not do yet: the scan is refused when its session starts, before it sends anything, and the failure's detail names the drag and its box (advance.from, advance.to, reposition.from or reposition.to). From Workflow #522 S1 (the coordinator's ruling of 12-14, item 3) a translation whose anchor area is smaller than the base along either axis is no longer refused, at the gate or at the input side: at stage display_map_build it names only a cropped frame, and at display_input_map a cropped frame and the scan's drag above."
+          "description": "This path does not take a frame that is not simply the base scaled. A run refuses every frame cropped from its display; a Lab request reads its frame back from the picture, which no longer says that it was cropped, so it never gives this word for the crop. Where a layout rule moves the zones of the base, apart or together, runs are mapped, and only these are refused: a Lab press by coordinates, a Lab recording, a Lab capture form that judges frames on its own side, and a scan without a display_anchor one of whose drag boxes lies wholly where the map moves things unlike the scan's tracking area."
         },
         "input_scale_unsupported": {
-          "description": "The frame's map is not the plain identity (a pure scale) and the input side does not map the input to the device frame: the host sends nothing and the run ends. Until Workflow #392 DA-3 every input under a pure scale; from DA-3 every input under a pure scale whose double is not a whole number (a point on a box's edge could map outside the box's device box); from DA-3 until Workflow #392 DA-5ab also every input of a Lab declared operation on a frame of another size than its package, which DA-5ab sends under the frame's map as a run's input, so that a Lab operation's input too is refused only under such a scale. From DA-3 until Workflow #392 DA-3b also a vertical-brake drag under any scale, whose brake the contract holds at exactly 100 pixels while the map would change it; DA-3b sends that drag as a drag with a pause and a brake. From Workflow #392 DA-NEAREST (0.12.111) no input is refused with it: the input side sends under every pure scale, and a point that rounds outside its device box goes to the box's nearest pixel, at most one device pixel along each axis (contracts/display-adapter.md section 10)."
+          "description": "The frame was a scaled copy of the base and the input side could not send under that scale. Kept for records of builds before 0.12.111; this build never gives it: it sends under every such scale and moves a point that rounds outside its box to the box's nearest pixel."
         },
         "safe_area_unavailable": {
-          "description": "The game's display declaration measures on the safe area and the frame's geometry has no insets: a handset that declares no device model (Workflow #392 DA-4b-D: no capture backend reads a cutout; an emulator's insets are 0): the value of contained_task_geometry_unavailable, and of display_map_unresolved where a frame reaches the kernel's gate without the host's check."
+          "description": "The layout rule measures on the safe area and the frame has no insets to measure with: a handset whose instance declares no device model; on any instance, a run's frame with which the capture source recorded no geometry, as with an ADB screenshot; on an instance that declares a model, a Lab request's frame whose source recorded no geometry or that is not its whole display upright; on any instance, a frame a recovery ladder compares, which is read back from its picture without insets; or a Lab capture form that cannot read insets. Apart from these, the Runtime gives an emulator that declares no model insets of 0."
         },
         "safe_area_declaration_invalid": {
-          "description": "Workflow #392 DA-4b-D: the safe-area declaration directory (display_safe_area.directory) or one of its files cannot be read, or a file breaks actingcommand.display-safe-area.v1; path names it, json_pointer the first member that breaks the schema (empty for the whole document)."
+          "description": "The safe-area declaration directory or a declaration file in it could not be read, or a file breaks its schema; path names it and json_pointer the first member at fault, empty for the whole document. One such file refuses every device model until it is corrected."
         },
         "safe_area_model_repeated": {
-          "description": "Workflow #392 DA-4b-D: two safe-area declaration files declare one device model; path and other_path name them."
+          "description": "Two declaration files, path and other_path, declare the same device model. This refuses every device model of the directory, not only the repeated one. A model listed twice within one file is safe_area_declaration_invalid."
         },
         "safe_area_model_undeclared": {
-          "description": "Workflow #392 DA-4b-D: no safe-area declaration file declares the device model the instance declares; config_key names the setting the model was read from, path the directory."
+          "description": "The declaration files are readable and valid, but none declares the device model that the setting config_key gives the instance. path is the directory; one that does not exist counts as empty."
         },
         "safe_area_form_undeclared": {
-          "description": "Workflow #392 DA-4b-D: the declaration file of the instance's device model (path) covers no display size and rotation the frame shows."
+          "description": "The file at path declares the device model, but none of its forms has the display's size at its rotation; when the capture source gives no rotation, not exactly one form has that size."
         },
         "ratio_below_base": {
-          "description": "Workflow #392 DA-L0: the frame's width over its height is below the base's (a frame taller than the base's ratio), so that, brought to the base's height, it is narrower than the base. No map refuses with it: the Lab's layout probe, which measures the room a frame of the base's ratio or wider has across, refuses such a scene with it (lab_scene_size_unsupported)."
+          "description": "Given only by the Lab's layout probe, in lab_scene_size_unsupported: the scene has the base's orientation and at least its height, but is narrower for its height than the base, so there is no spare width to probe. No display map refuses a frame with it."
         },
         "between_zones": {
-          "description": "Workflow #392 DA-2b-B (0.12.123): under a translation, a box or a point the kernel found on the scale frame (a template's match, a located text, a candidate's click placed from its anchor's match), which an input follows, lies in the room between two zones' stretches, where the nine-grid places no base box or point (contracts/display-adapter.md section 10, \"Found boxes\"): the input cannot be made in base coordinates, nothing is sent and the run ends (stage display_input_map). Fix round 1 (the coordinator's ruling of 2026-12-03): only a box or a point lying wholly in that room along an axis; a box with a part outside it is clicked in its longest part that has a base box, and a target_center tap at the point of its placed box nearest the centre that has a base point."
+          "description": "On a frame whose zones a layout rule moves apart, a box or point that recognition found and an input should follow lies, along one axis, wholly in the gap between two zones, where the map places no base position; that input is not sent. A box with a part outside the gap is pressed in that part, and a target with a declared display_anchor never gets this word."
         },
         "base_undeclared": {
-          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05): a DisplayRuleView names no base (base_width, base_height) and the task package registry holds no admitted package of its game (none admitted yet, the admission after the start included): there is no base to judge the frame by, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size, without a base's size. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
+          "description": "Given only by the display rule view: the request named no base size, and the Runtime holds no admitted package of that game to take one from, for example before the admission after a start. It does not say that a run would be refused."
         },
         "base_not_unique": {
-          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05): a DisplayRuleView names no base and the admitted packages of its game the task package registry holds have more than one coordinate space: there is no one base to judge the frame by, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size, without a base's size. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
+          "description": "Given only by the display rule view: the request named no base size, and the admitted packages of that game have more than one coordinate space, so none can be taken as the base. It does not say that a run would be refused."
         },
         "rotation_unknown": {
-          "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05, item 19): a DisplayRuleView states no known rotation of the frame's display (no rotation, or not_provided_by_source) and the instance declares a device model under a display layout rule that measures on the safe area, whose declaration gives insets by the display's size and rotation: the Runtime cannot judge the frame without it, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size. It does not say a run would be refused: a run's frame records its rotation. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
+          "description": "Given only by the display rule view, whose answer some Lab forms pass on: the rule measures on the safe area, the instance declares a device model, and no rotation is known to choose that model's insets by: the request stated none, or named a frame whose rotation the Runtime does not hold or its source did not give. A handset is then always answered so; another instance only when its declarations do not yield exactly one form of the frame's size, also when a declaration is broken. It does not say that a run would be refused."
         },
         "calibration_missing": {
-          "description": "Workflow #522 C2b: a calibrated instance has no factor to map this frame by. Since C3 only the run's own capture calibrates a display; a Lab request, a recovery comparison and DisplayRuleView cannot start a sweep."
+          "description": "The instance's layout rule takes its factor from calibration, and an entry that only reads stored factors (a Lab request, the display rule view, or a recovery ladder comparing a frame) found none for the frame's size, rotation and insets under the calibration as it is declared now, or could not look: caused_by then names why, the calibration being undeclared or the stored record unreadable. A run measures its own factor and is never refused with this word."
         },
         "calibration_unmatched": {
-          "description": "Workflow #522 C3: on no declared page did every mark match exactly once at a qualifying factor. Since 0.12.197 page_id names the declared page that came nearest, factor_milli its candidate of the highest score and score_milli that score, the lowest of the marks'; one that reaches their thresholds usually means a mark found more than once."
+          "description": "As the end of a calibration, by a run or by the Lab on a saved frame: the search for the factor ended, on every declared page, without one at which each mark of the page was found exactly once. page_id is the page that came nearest, factor_milli its best factor and score_milli the lowest mark score there; a score that reaches the marks' thresholds usually means a mark found more than once. On display_calibration_refinement_refused: under refined_factor_milli a mark was not found, or one whose place in the base is known on one axis only or on none was found more than once; at its own place a mark may score a little below its threshold."
         },
         "calibration_misplaced": {
-          "description": "Workflow #522 C3: qualifying matches fall outside the tolerance of their mapped places. Since 0.12.197 page_id names the declared page, factor_milli the candidate chosen, score_milli its lowest mark score, misplaced_px how far its farthest mark lies and target_id that mark."
+          "description": "As the end of a calibration: each mark of page_id was found exactly once, but even at factor_milli, the factor that put them nearest their places, the farthest one (target_id, misplaced_px away) lay beyond the pixel tolerance. It is also given when the search boxes of the page's marks tell none of their places in the base, so that no distance can be measured; misplaced_px and target_id are then absent. If another declared page got as far as calibration_unverified, that word is given instead. On display_calibration_refinement_refused: under refined_factor_milli the farthest mark lay beyond the tolerance, or farther from its place than under factor_milli."
         },
         "calibration_unverified": {
-          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape. Since 0.12.197 the same values as calibration_misplaced describe the candidate, and page_ids lists every page recognised, empty when none was; it is absent when the second frame had another shape and no page was judged. Since 0.12.198, where the declared page is not among them, unmet_target_id names the first target that kept it from being recognised, unmet_target_problem why and unmet_target_score_milli its score or confidence; where it is, another whole page of page_ids was recognised too."
+          "description": "As the end of a calibration: factor_milli placed the marks of page_id, but under it the feature package did not recognise that page, or recognised another whole page beside it, on the measured frame or on the second frame a run takes; or that second frame had another size, rotation or insets. page_ids lists the pages recognised and is absent when no page was judged; unmet_target_id names the first target that kept page_id from being recognised. On display_calibration_refinement_refused: the same page check failed under refined_factor_milli on the measured frame."
         },
         "calibration_undeclared": {
-          "description": "Workflow #522 C3: no usable calibration declaration, page list or feature package of the run's server."
+          "description": "Something needed to calibrate the instance's display, or to find its stored factor, is missing or unusable: the calibration declaration, the page table, the feature package of the server, a mark in it that can be measured, or, for an entry that only reads, a known server. When the declaration itself breaks, path and json_pointer say where. A run is refused with this word itself; elsewhere it is the caused_by of calibration_missing."
         }
       }
     },
@@ -11353,20 +11353,20 @@
       }
     },
     "instance_gate": {
-      "description": "One control gate of an instance, in the one order of R-7a section 2.6 (registered in that order) (Workflow #429 R-7a, contracts/player-hold.md).",
-      "review": "pending",
+      "description": "One control gate that holds an instance back, in the fixed order player_hold, instance_pause, global_pause, resource_fence; the first active one decides the dispatch code (control_gate_code). The words belong to control.dispatch and control.device of an instance's status, which this build's Runtime never fills in, and to effective of policy.not_run_changed, which it never writes. A status without control therefore does not mean that no gate is active: read pause and resource_fence of the instance and scheduling_pause of the status.",
+      "review": "settled",
       "tokens": {
         "player_hold": {
-          "description": "1: the instance's player hold, any phase."
+          "description": "First: a player holds the instance. It would be the only gate that also stops device operations (control.device). In this build it is never active: a request to acquire or release a player hold is answered not_implemented, and nothing else sets one."
         },
         "instance_pause": {
-          "description": "2: the instance's own scheduling pause, any stage."
+          "description": "Second: the instance has its own scheduling pause, in any of its stages, so also while the runs it stops are still ending."
         },
         "global_pause": {
-          "description": "3: the global scheduling pause."
+          "description": "Third: the global scheduling pause is in force. It holds every instance, but decides the code only for an instance without a pause of its own."
         },
         "resource_fence": {
-          "description": "4: the instance's #403 resource fence, any state."
+          "description": "Fourth: the instance's resources are fenced, in any stage of the fence, because closing them was not confirmed or because another failure of the instance's own fenced it; resource_fence of the instance's status names the cause. A preparation whose self-check passes lifts it. It decides the code only when no pause is active."
         }
       }
     },
@@ -11877,75 +11877,75 @@
       }
     },
     "adopt_problem": {
-      "description": "Which check of actinglab standard-pack adopt refused, the value adopt_problem of adopt_refused (Workflow #464 P1, contracts/standard-pack-authoring.md \"The checks\", since 0.12.61).",
-      "review": "pending",
+      "description": "Which check of actinglab standard-pack adopt refused an adoption or a replacement, given by adopt_problem on adopt_refused. Every one of these checks comes before the first write in the checkout. A composition refused under a code of its own and a failed write carry none of these words.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "AdoptProblem"
       },
       "tokens": {
         "repository_invalid": {
-          "description": "--repo holds no applications.json, maintenance.json or packs directory, one of them or its schedule.json does not read, or a .part of a root file an interrupted adoption left is there (the message names every leftover and what to do), or, without a decision and with --replace, schedule.json gives the package a held entry beside its maintenance.json entry (two roles, which only an adoption interrupted between its two renames leaves; a rule beside that entry is the package's one maintenance role, never a second one)."
+          "description": "The checkout cannot be used as it stands: a file or directory adopt reads there (for example applications.json, maintenance.json, packs/, an existing schedule.json or, where that names catalog_business, pack-catalog.json) is missing where it is required, unreadable or invalid; a root file's .part of an interrupted adoption is left; the package has both a held and a maintenance entry and no decision is given; or another package's directory below packs/ holds a link."
         },
         "recording_not_current": {
-          "description": "The recording --record-id names is not as its last record stop left it: no recording.json, not stopped, marked again since, or without its package. Workflow #463 S3-17 (since 0.12.71): judged by record ready's one function, a status other than packaged (the details' record_ready, that function's answer with its missing); where that function cannot read the recording, its status and amended_at_unix_ms checked as before (its refusal the cause); its artifact and its package's file checked as before; and a cases directory beside the package that cannot be listed (Workflow #463 AC-1)."
+          "description": "The recording named by --record-id is not as its last record stop left it: recording.json is unreadable, of another schema or of another record_id; record ready does not find it packaged; its artifact member names no package of that stop, or that package's file is missing; or its cases directory cannot be listed as a stop writes it. Where record ready cannot decode the recording, adopt judges its status and amended_at_unix_ms members instead."
         },
         "package_invalid": {
-          "description": "The package is not admitted as package preflight admits it, or its package_id names no directory packs/<package_id>."
+          "description": "The package, or another of the checkout whose outcome its rule reads, is not admitted as package preflight admits it or holds a .json file that is not JSON; or the package's package_id cannot name a directory below packs/, being no single path segment or a reserved name."
         },
         "package_mismatch": {
-          "description": "The package's game is not applications.json's, or its server is none of that file's servers."
+          "description": "The package declares another game than applications.json, or a server that file does not list; member says which of the two, game or server."
         },
         "pack_exists": {
-          "description": "The package was adopted before (its directory, its rule, its held entry or its maintenance entry is there; the message names which, and with its directory alone either the root file adopt does not write that gives it a role and what the call accepts for it, or that an adoption was interrupted before it wrote the root files) and --replace is not given, its .part an interrupted adoption left is there (the message names every leftover and what to do), or the kept copy's place is taken. Workflow #463 AC-1 (since 0.12.71), when the adoption takes cases: a case of the package an earlier adoption took from a recording is in regression/<game>/ and --replace is not given; the .part of a case of the package an interrupted adoption left is there; or the kept place of the earlier cases is taken."
+          "description": "Something already there is in the way. Without --replace: the package's directory, rule, held entry or maintenance entry, or a case an earlier adoption took from a recording. With or without it: the .part of the package or of one of its cases that an interrupted adoption left. With --replace: the place the old directory or cases would be moved to is taken. Cases count only when this adoption takes cases."
         },
         "pack_dirty": {
-          "description": "With --replace, the version control shows a change not committed below packs/<package_id>, or cannot tell."
+          "description": "With --replace on an existing pack directory, the version control reports changes not committed below it, or cannot tell whether there are any."
         },
         "recording_unreviewed": {
-          "description": "The package is not run through (its provenance is no recording's, its cross-check did not pass, its first decision was not evaluated, or a step needs review) and the class is not held."
+          "description": "The class is not held and the package's provenance does not show a recording checked offline: its source is no recording, its cross-check did not pass, its first decision counts as not evaluated (always so for a package with an application operation), or a step still needs review. A held adoption is not refused for this."
         },
         "local_path": {
-          "description": "A text file of the package holds an absolute local path or the state directory."
+          "description": "A text of the package, JSON member names included, holds a drive or network path, or the path of the state directory, the checkout or the recordings' directory. entry and json_pointer say where."
         },
         "decision_invalid": {
-          "description": "The decision document breaks its schema, misses a member the class or a first adoption needs (a business rule's value, which only a follower of a chain may leave out), names a pool the file does not declare, names a derived member that cannot be derived without it, says pending for a follower of a chain, gives the class business beside a maintenance role a root file adopt does not write gives the package; or a key the schedule as compiled reads of the rule's own outcome (a rule's trigger or feedback_stop, a pool's observation, an activity target's measure), or a key the rule reads of another task's outcome, is one the package of the task read does not declare."
+          "description": "The decision is missing where the root files give the package no class to keep, as on a first adoption; is unreadable, breaks its schema, lacks a member it needs or gives one it must not; names a pool schedule.json does not declare; or gives the class business to a package that pages.json, navigation.json or interrupts.json gives a maintenance role. It also covers an outcome key of the adopted rule, or of a task that rule reads, which the package concerned does not declare, and a task it reads that no rule of schedule.json composes. Such a key may stand in an existing rule, pool or activity target; entry is then schedule.json, not the decision."
         },
         "value_origin_model": {
-          "description": "The decision's value names the origin model, which only the model's export writes; the number is given with the origin pack, or the value is pending."
+          "description": "The decision's value names the origin model, which only the model's export writes. Any other fault in the value is decision_invalid."
         },
         "rule_refused": {
-          "description": "The composer refuses schedule.json as it would be written, or the adopted package comes out unclassified."
+          "description": "The composer refuses schedule.json or, where that file names catalog_business, pack-catalog.json as this adoption would write it, at entry and json_pointer; or it accepts them and the package still comes out with no rule, held entry or maintenance role. A refusal under another code, or of another file or package, is answered as itself."
         },
         "root_file_not_canonical": {
-          "description": "schedule.json or maintenance.json must change and is not in the canonical form package fmt writes."
+          "description": "A root file this adoption must change (schedule.json, maintenance.json or, where schedule.json names catalog_business, pack-catalog.json) is not in the canonical form package fmt writes. entry names it."
         },
         "replace_across_volumes": {
-          "description": "With --replace, the replaced pack directory's kept place under the state directory lies on another volume than the checkout, where it cannot be moved, or the volume cannot be told; a --state-dir on the checkout's volume is given instead (and a recording's own directory by --session-state-dir, which adopt only reads, Workflow #463 AD-1 since 0.12.72, or its package by --package). Workflow #463 AC-1 (since 0.12.71): so does the kept place of the earlier cases of the package (entry the first of them)."
+          "description": "With --replace, the old pack directory or an earlier recorded case lies on another volume than its kept place below the state directory, or a volume cannot be told. Adopt moves them by a rename, which needs one volume."
         },
         "check_tree_unmarked": {
-          "description": "The place of the checkout's check tree under the state directory holds no marker the tool wrote, so it is not the tool's own scratch and nothing in it is touched."
+          "description": "The place of the checkout's check tree below the state directory exists, is no link, and holds no marker file of the tool, so adopt does not take it for its own scratch and touches nothing in it."
         },
         "check_tree_busy": {
-          "description": "Another adoption of the same checkout with the same state directory holds the checkout's check tree."
+          "description": "Another adoption of the same checkout with the same state directory holds the lock on the check tree's marker. It says nothing about the package."
         },
         "check_tree_link": {
-          "description": "The place of the checkout's check tree under the state directory, or a directory beside it named as one a call makes the tree whole in, is a link (a symbolic link or a junction), so nothing is cleared through it or where it points."
+          "description": "The place of the checkout's check tree below the state directory, or a directory beside it named as one the tool makes the tree in, is a symbolic link or a junction; adopt clears nothing through a link. At the tree's own place this is checked before the marker."
         },
         "business_rule_in_the_way": {
-          "description": "A decision of the class maintenance by its uses alone, without a trigger, meets the package's business rule in schedule.json (a rule the composer judges by its value), which adopt does not turn into a maintenance rule unasked; the refusal names the rule."
+          "description": "The decision gives the package a maintenance role by its uses alone, without a trigger, while schedule.json holds a rule of the package that the composer judges by its value, even one whose value is missing or pending. Adopt does not turn that rule into a maintenance rule unasked."
         },
         "case_name_invalid": {
-          "description": "Workflow #463 AC-1 (since 0.12.71): the name of a case of the recording's set (out/<package_id>.cases/<case>/) gives no directory <package_id>.<case> of regression/<game>/: the name holds a dot, the whole is not one path segment, or with its .part it is longer than a file name takes (255 bytes). path names the case in the recording."
+          "description": "A case of the recording gives no directory <package_id>.<case> for the checkout: the case's name holds a dot, the joined name is not one path segment, or with .part it is longer than 255 bytes. path names the case in the recording."
         },
         "case_place_taken": {
-          "description": "Workflow #463 AC-1 (since 0.12.71): the directory regression/<game>/<package_id>.<case> a case of the recording would be written to is there (names compared in ASCII lower case) and is no case an adoption took from a recording of this package (a case.json naming the package with a recording's source); adopt neither moves nor overwrites it. entry names it."
+          "description": "The place regression/<game>/<package_id>.<case> of a case is already taken, names compared without ASCII case, by something that is no case an adoption took from a recording of this package. --replace does not move it; entry names it."
         },
         "case_failed": {
-          "description": "Workflow #463 AC-1 (since 0.12.71): a regression case of the recording, run by the one runner on the package as this adoption writes it, has the verdict failed; count their number, path the recording's cases directory. Fix round 1: the details list the cases that did not pass as resource regression lists them, by its one rule: failed_total how many did not pass, cases the rows of the first of them, the failed ones first, at most resource regression's bound, without a check's detail, listed how many rows are given."
+          "description": "At least one regression case of the recording has the verdict failed on the package as this adoption would write it; count is how many. A case that is only partial or not run does not refuse the adoption."
         },
         "recording_not_judged": {
-          "description": "Workflow #463 AC-1 fix round 1 (since 0.12.71): record ready's one function refused the recording otherwise than as one the Lab cannot read whole (the state not read, the recording's identity not its own, its answer not serialized), so the recording is not judged and adoption takes none it did not judge; the Lab's refusal is the cause, path the recording's recording.json."
+          "description": "The recording named by --record-id could not be judged, because record ready failed for another reason than a recording.json it cannot decode. It does not say the recording is out of date; that is recording_not_current."
         }
       }
     },
@@ -12403,84 +12403,84 @@
       }
     },
     "confirmation_problem": {
-      "description": "What the program saw where the confirmation of the page a step awaits ended, or the declared error page a run stood on, the value confirmation_problem of page_confirmation_failed, contained_task_step_unconfirmed, contained_task_error_page_reached, contained_task_linear_unrecorded_screen and contained_task_requires_scheduler: one word per situation the kernel already tells apart there. It stands beside the code in the outcome's values and never in its detail text, so the failure identity, the streak and the frame rules stay as they are; for one code the program does the same next whichever word it carries (Workflow #469 V0, the owner's option A on board #469, since 0.12.62; the kernel slices set it).",
-      "review": "pending",
+      "description": "What the kernel saw when a step's page was not confirmed or the run stood on an error page, or why it did not look once more. confirmation_problem carries it on page_confirmation_failed, contained_task_step_unconfirmed, contained_task_error_page_reached, contained_task_linear_unrecorded_screen and contained_task_requires_scheduler. A page-graph step is judged by how its wait ended and by its last frame; a linear step mostly by a closing check, which watches the screen again after the failed wait and sends no input. No word proves whether an input arrived.",
+      "review": "settled",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
         "enum": "ConfirmationProblem"
       },
       "tokens": {
         "input_not_taken": {
-          "description": "The program saw the step's own page at the end of the confirmation after the input and had seen no other page since the input (a linear step judges the frames in between, a page-graph step only the last frame): the input did not take; check its target and the gap before it."
+          "description": "The step's own page matched at the end. In a linear step the closing check saw it and no other page had been seen since the input; a page-graph step is judged by its last frame alone, so an earlier frame may have shown another page. An input that took effect can also leave that page up, as on a linear step that stays on its page."
         },
         "returned_to_own_page": {
-          "description": "After the input the screen showed something else and was the step's own page again at the end: the input took and the screen came back; open the run's frames to see what was shown in between."
+          "description": "The step's own page matched at the end after another page had been seen since the input: in a linear step the intermediate page, a skip target or a page the retry decision saw late; in a page graph only when an observation window, which opens on a destination, ran out."
         },
         "awaited_page_late": {
-          "description": "The awaited page appeared only after the confirmation wait: raise the step's timeout or check what slows the page."
+          "description": "Linear steps only: the closing check matched a page the failed wait had awaited, other than the step's own page. The wait had already ended without it, so the run still fails."
         },
         "other_page_shown": {
-          "description": "The screen settled on another page the package declares: declare that page as a destination or an interrupt."
+          "description": "Another page of the package matched than the step's own page and the pages its last wait awaited. In a page graph it was on the wait's last frame, which need not be still; in a linear step it was on the closing check's last frame, on a still screen and with no loading page matching beside it, and it can be the step's own intermediate page, still up after it was seen."
         },
         "loading_page_shown": {
-          "description": "The screen settled on a declared loading page: give the step more time or turn loading handling on."
+          "description": "Linear steps only: a loading page of the package's loading copy matched on the closing check's last frame, on a still screen, alone or beside another page. A page of the page set that only the step adds to its loading pages gives other_page_shown there instead. A frame handled as a loading transition ends the check earlier, as transition_shown."
         },
         "transition_shown": {
-          "description": "The screen was still a loading transition when the wait ended."
+          "description": "Linear steps only: with loading handling on, a frame of the closing check was a loading transition on which neither an awaited page nor the step's own page matched."
         },
         "interrupt_shown": {
-          "description": "A shared interrupt page was on screen and was not handled: check the interrupt's handling."
+          "description": "Linear steps only: a frame of the closing check showed a shared interrupt page. The check recognises such a page and does not handle it; one that ends the run by its recognition alone ends it with that result instead of this word."
         },
         "screen_moving": {
-          "description": "No declared page appeared and the screen kept changing: the step's timeout may be too short."
+          "description": "Linear steps only: the closing check ran its full time without an awaited page, the step's own page or a shared interrupt page, and its first and last frames or its last two differed, or it had too few frames to compare, so the screen was not shown to be still. The package's other pages are not looked for then."
         },
         "unrecorded_screen": {
-          "description": "The screen settled on a page the package never recorded: record that page in the package."
+          "description": "Linear steps only: the closing check ended on a still screen that matched no page of the package and no shared interrupt page. contained_task_linear_unrecorded_screen always carries it; page_confirmation_failed carries it in a scheduled run past its package's break-in."
         },
         "nothing_recognised": {
-          "description": "The last frame matched no declared page; open the run's frames to see what it showed."
+          "description": "Page graph only: the wait ran out and its last frame matched no page of the package's page set, or its last capture gave no frame to judge, such as a black picture. The loading pages of the package's loading copy are not in that set, so the word is also given when the time ran out on one of them and loading handling did not pause it: with handling off or in shadow, for a page the step leaves out of its loading pages, or in an observation window. The word does not say whether the screen moved; an unrecognised screen that stayed unchanged for the still limit, where one is set, gives screen_still instead."
         },
         "screen_still": {
-          "description": "The screen stayed unchanged until the still limit: the input most likely did nothing."
+          "description": "Page graph only: the wait ended early because its frames stayed unchanged for the still limit without a frame it accepts. Frames of a wait step's own page, of a wait page within its max_ms and of a handled loading transition do not count towards it. It takes precedence over the words that name the page of the last frame."
         },
         "final_state_unmet": {
-          "description": "The awaited page was on screen at the end but the state the step declares for it did not hold: check the step's final-state target and what the page showed."
+          "description": "Page graph only: the wait's last frame matched one of the step's destinations but not as the step's final state. Its final-state targets did not hold, or a loading page over it kept them from being checked."
         },
         "wait_max_reached": {
-          "description": "The wait step's own page stayed on screen until its max_ms ran out and the awaited page did not come: raise max_ms or declare on_timeout."
+          "description": "Page graph only: a wait step's own page was on screen once its max_ms, counted from the step's start, had run out, and the step declares no on_timeout. With on_timeout the run ends there with that outcome key and without a failure."
         },
         "loading_limit": {
-          "description": "The wait ended on its loading allowance while the screen was still loading."
+          "description": "With loading handling on, the wait, or a linear step's decision after it, ended on a loading transition after the step's loading allowance was spent. In a linear step no closing check follows."
         },
         "error_page": {
-          "description": "The step reached a page the package declares as an error page."
+          "description": "Page graph only: a page the package declares as an error page matched while a step's destination was awaited or its observation window ran, after an input or in a wait step."
         },
         "error_page_no_exit": {
-          "description": "The run stood on a declared error page and no operation of the page leads away from it."
+          "description": "Page graph only: the run stood on a declared error page when its next step was chosen, and no operation of its current stage leaves that page. No input was sent from it."
         },
         "deadline_reached": {
-          "description": "The task's time ran out before the screen could be judged."
+          "description": "Linear steps only: the task's deadline passed during the closing check, so the screen was not judged. A deadline met in a wait ends the run as contained_task_timeout instead."
         },
         "check_failed": {
-          "description": "The final look at the screen failed (capture or recognition); read the run's records."
+          "description": "Linear steps only: the closing check itself failed, in a capture, a recognition, the look for shared interrupt pages or the comparison with the package's other pages, so what was on screen is not known."
         },
         "neither_page": {
-          "description": "On the retry, neither the awaited page nor the step's own page appeared."
+          "description": "Linear steps only: the decision after the failed wait, whether to retry the input or to go through a repeated block again, saw neither the page it awaited (the intermediate page when that was missed) nor the step's own page, and no closing check was made after it. It stands there for every reason that would otherwise give an unjudged word."
         },
         "unjudged_layer_run": {
-          "description": "The screen was not judged after the wait: the run is a layer's (a prerequisite, return-home, navigation or recovery run) or one the host started, not the task's own; open the run's frames."
+          "description": "Linear steps only, no closing check made: the run is not the task's own but a layer's, such as a prerequisite or return home, a recovery run, or one the host started itself, such as a startup package."
         },
         "unjudged_restart_segment": {
-          "description": "The screen was not judged after the wait: the step ran inside an application restart; open the run's frames."
+          "description": "Linear steps only, no closing check made: the run had launched or restarted the application and no step had arrived on the main interface since."
         },
         "unjudged_consensus": {
-          "description": "The screen was not judged after the wait: the package declares sample consensus; open the run's frames."
+          "description": "Linear steps only, no closing check made: the recognition pack declares target consensus over several samples, so one frame alone gives no result."
         },
         "unjudged_application_entry": {
-          "description": "The screen was not judged after the wait: the step is an application entry; open the run's frames."
+          "description": "Reserved for a linear step that starts from any screen and so has no page of its own. Not given in this build: only an application step may start so, and it ends as contained_task_linear_application_unconfirmed before the closing check."
         },
         "unjudged_time_short": {
-          "description": "The screen was not judged after the wait: too little of the task's time was left (under twice the step timeout); open the run's frames."
+          "description": "Linear steps only, no closing check made: less than twice the paced step timeout was left before the run's deadline or the end of its runtime budget."
         }
       }
     },
@@ -12762,21 +12762,21 @@
       }
     },
     "pairs_unread": {
-      "description": "Why standard-pack status --installation answers no pairs: each pack's pairs in place of its list, and the root's installation.pairs_unread beside the outcome that says why (Workflow #463 S3-15a, contracts/standard-pack-schedule.md \"Where a pack stands\", since 0.12.69).",
-      "review": "pending",
+      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. The first two words hold for the whole answer and appear both in installation.pairs_unread, beside pairs_unread_outcome with the cause, and in every package's pairs; no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report that was read names no pair of that package, and when installation.report_warnings holds ledger_read_incomplete, that report may lack rows.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PairsUnread"
       },
       "tokens": {
         "suspension_report_not_read": {
-          "description": "The installation's actingd suspended gave no report: it could not be started, it failed or printed no report, it read another state root, or it was ended at its deadline; the outcome beside it is the one a diagnosis gives the same child."
+          "description": "The installation's actingd suspended could not be run, failed, passed its deadline or printed no usable report, or its report does not name the installation's own state root. This word is given even if the bindings could not be read either."
         },
         "bindings_not_read": {
-          "description": "The report was read, but the composed bindings that name the package each catalog task runs could not be read (actinglab packs' reading of the installation's configuration); its refusal is the outcome beside it."
+          "description": "The suspension report was read, but the bindings from tasks to packages were not, for example because the installation's configuration could not be read or decoded. A refused schedule does not cause this word; the packages it leaves without a task get no_task_bound."
         },
         "no_task_bound": {
-          "description": "Fix round 1 (0.12.69): the report and the composed bindings were read, and the bindings hold no task that runs this pack (a configuration that binds its procedures itself, whose rows name no task; a game the composition left out, its warnings in the answer's warnings; a pack no composed rule runs), so no row of the report can be the pack's. A pack's own word in its pairs, never the root's installation.pairs_unread."
+          "description": "The report and the bindings were read, but no bound task runs this package, so no report row can be matched to it. Examples are a package no composed rule runs, a game the composition left out, a composition refused as a whole and a configuration that binds its procedures itself."
         }
       }
     },
@@ -12880,45 +12880,45 @@
       }
     },
     "privacy_rect_kind": {
-      "description": "The library uses privacy_rect_kind to identify a package read region or regression scene rectangle. No command in this build reports these privacy findings.",
-      "review": "pending",
+      "description": "The privacy_rect_kind value says which kind of rectangle a privacy finding is about: a region that a recognition target or a candidate layout of the package reads, or a rectangle of a regression case's scene. It belongs to privacy_zone_met, privacy_whole_frame and privacy_region_unbounded. No path of this build emits these codes, because only tests run the comparison that finds them, so none of these words appears in an answer. Whether the region is read as a number is privacy_reading, and what the zone holds is privacy_zone_kind.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PrivacyRectKind"
       },
       "tokens": {
         "template_search": {
-          "description": "The region is a template target's search area, not an auxiliary color check."
+          "description": "The area a template target is searched in (its region), or that area placed where a candidate layout reads the template at an offset. The color checked beside the template is color_check."
         },
         "color_check": {
-          "description": "The region is a color check associated with a template target."
+          "description": "The region of the color check that a template target declares (color_check.region), not the area the template is searched in."
         },
         "color": {
-          "description": "The region belongs to a standalone color probe."
+          "description": "The region of a color target, a color probe without a share, in its own place or where a candidate layout reads it at an offset."
         },
         "color_digest": {
-          "description": "The region supplies a color digest."
+          "description": "The region of a color_digest target, in its own place or where a candidate layout reads it at an offset."
         },
         "color_share": {
-          "description": "The region is the area of a color probe that asks for a share of near pixels (since package 58)."
+          "description": "The region of a color_share target, a color probe that asks how large a share of the region's pixels is near one of its colors. It is always the target's own place, since no layout reads one at an offset."
         },
         "ocr": {
-          "description": "The region belongs to an OCR target not used as a layout feature."
+          "description": "The region of an OCR target that no candidate layout reads as a feature. One that a layout does read is select_name or select_quantity."
         },
         "nn": {
-          "description": "The region belongs to a neural-network target."
+          "description": "The region of a neural-network (nn) target."
         },
         "shared_ocr": {
-          "description": "The layout declares this shared OCR region for its features."
+          "description": "The region a candidate layout reads once by OCR to give the text to its own OCR targets (shared_ocr.region). It is named by the layout's id, not by a target's."
         },
         "select_name": {
-          "description": "A candidate layout uses this OCR target as a feature but not as an integer."
+          "description": "The region of an OCR target that a candidate layout reads as a feature and that no layout reads as an integer, in its own place or at an offset."
         },
         "select_quantity": {
-          "description": "At least one layout uses this OCR target as an integer feature, even if another use reads a name."
+          "description": "The region of an OCR target that at least one candidate layout reads as an integer feature (ocr_integer), even if another feature reads it as text, in its own place or at an offset."
         },
         "scene_rect": {
-          "description": "The rectangle comes from a regression case's scene rather than a package read."
+          "description": "A rectangle of a regression case's scene (scene_construction.rects), whose pixels the case keeps. It is no region the package reads."
         }
       }
     },
@@ -13106,127 +13106,127 @@
       }
     },
     "relief_cause": {
-      "description": "Why relief chose the instance whose emulator it stopped, the value relief_cause of emulator_stopped_commit_short (since 0.12.195 also of instance_idle_stop_withheld, for an instance relief would have chosen), in the order relief chooses: an instance blocked at its entry first, the longest-blocked first, then an idle one, the one whose next wake is farthest first, and last one whose idle action keeps its emulator on (#503 MEM-R, contracts/emulator-control.md \"Relief below the start gate\", since 0.12.105).",
-      "review": "pending",
+      "description": "Why memory relief picked an instance's emulator: the value relief_cause of emulator_stopped_commit_short for the emulator it stopped and, since 0.12.195, of instance_idle_stop_withheld for one that only an unanswered wake kept it from. Under every word the emulator was running, nothing ran on the instance, and no scheduling pause, blackout or fence held it. A person's wait does not keep relief from an instance; its emulator then stays off until that wait ends. Relief picks an entry_blocked instance before an idle one and an always_on one last.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "ReliefCause"
       },
       "tokens": {
         "entry_blocked": {
-          "description": "A scheduled run's failure at its entry blocked the instance (instance_entry_blocked), so nothing could be dispatched to it while its emulator held its memory."
+          "description": "The instance's idle action may stop its emulator, and the instance was blocked at its entry when relief judged it: a scheduled run had failed at its entry and the scheduler defers the instance's tasks (instance_entry_blocked), all but a store update. Among such instances the one blocked longest is picked."
         },
         "idle": {
-          "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself. Its idle action may already have closed its application and left the emulator on (since 0.12.195)."
+          "description": "The instance's idle action may stop its emulator, and no entry block was on the instance. Its next task may be close or already due, because relief does not ask for the gap that the idle action needs before it stops an emulator by itself; since 0.12.195 it may also be asleep already with its application closed and its emulator left on. Among such instances one with no next task planned is picked first, then the one whose next task is due latest."
         },
         "always_on": {
-          "description": "The last resort (since 0.12.195): the instance's idle action (none, return_home or close_app) keeps its emulator on, so no idle check ever stops it, but no emulator an idle action may stop was free to stop and commit was still short a further confirm time later. The instance ran nothing, was blocked at its entry or idle; its next due task starts the emulator again, and its idle action stays as configured."
+          "description": "The last resort, since 0.12.195: the instance's idle action in effect (none, return_home or close_app) never stops its emulator, and no emulator that an idle action may stop was free to stop. The instance may be blocked at its entry or idle, and the order of those two words applies among several. Before such a stop, commit also stays short for one more confirm time (emulator_control.relief_confirm_ms); instance_idle_stop_withheld can come before that time is over. The idle action stays as configured, and the wake for the next planned task starts the emulator again."
         }
       }
     },
     "standby_problem": {
-      "description": "Why a package may not be an instance's standby package, or was set aside as one, the value standby_problem of config_value_invalid (config_value_problem standby_package_unfit) and of instance_idle_standby_set_aside: the first rule it breaks, in the order the one judgement asks them, which the host makes as an instruction names the package and before each run of it (Workflow #526 standby, contracts/runtime-config.md \"The standby package\", since 0.12.192).",
-      "review": "pending",
+      "description": "The standby_problem value says why a package may not be an instance's standby package (instance.<instance id>.idle.standby_package), or why a rest on it did not complete: the first rule broken, in the order they are asked. It belongs to config_value_invalid (config_value_problem standby_package_unfit), when an instruction names the package, and to instance_idle_standby_set_aside, when the package was to run for a rest. The Lab's standby list uses the same words, in standby_problem of a package and, when it can list none, in packages_problem. The words from store_update to business_rule also apply to each package that the prerequisite chain runs before it, except the return-home package. blocking_package_id names the package the problem was found on when it is not the standby package itself.",
+      "review": "settled",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
         "enum": "StandbyProblem"
       },
       "tokens": {
         "game_unknown": {
-          "description": "The policy names no game and server for the instance, so no game root is its."
+          "description": "No game and server are known for the instance, so there is no game root to look in: the scheduling policy's inputs name none, or, for the Lab's list, the selected configuration binds none."
         },
         "root_unreadable": {
-          "description": "The instance's game has no root below standard_packs.root, or a file of it does not read (the cause beneath an instruction's refusal, or the standard_pack_read record beside a run's, says which)."
+          "description": "The instance's game has no root below standard_packs.root, no such root is configured, or a file of the game root does not read or is not valid. The failure of a file is the cause beneath an instruction's refusal, a standard_pack_read record beside a set-aside package, or a warning of the Lab's list; without one there is no root."
         },
         "not_installed": {
-          "description": "The game root's bundle.json lists no such package."
+          "description": "The game root's bundle.json lists no package of this id."
         },
         "other_server": {
-          "description": "The package is another server's than the instance's."
+          "description": "The game root's bundle.json lists the package for another server than the instance's, or the package itself declares another server."
         },
         "not_registered": {
-          "description": "The game root does not register the package as a standby package: its bundle.json maintenance names it for the server without the use standby, or not at all."
+          "description": "bundle.json lists the package for the instance's server but does not register it as a standby package: its maintenance has no entry with the use standby for the package on that server."
         },
         "package_unreadable": {
-          "description": "The package, a package its prerequisite chain runs before it, or the game's return-home package does not read or is not admitted; the cause beneath an instruction's refusal says why."
+          "description": "A package that the judgement needs does not read or is not admitted, or the prerequisite chain does not resolve: the package itself, one that runs before it, or the game's return-home package. The cause beneath an instruction's refusal, or a warning of the Lab's list, says why. On instance_idle_standby_set_aside it is only the return-home package; when the standby package or one before it does not read there, the word is run_failed."
         },
         "store_update": {
-          "description": "It is a store update package (store_update)."
+          "description": "The package declares store_update: it updates the application in a store."
         },
         "resource_readings": {
-          "description": "It writes readings as instance facts (resource_readings)."
+          "description": "The package declares resource_readings: it writes what it reads on the screen as instance facts."
         },
         "resource_adjustments": {
-          "description": "It adjusts instance facts by what it did (resource_adjustments)."
+          "description": "The package declares resource_adjustments: it changes instance facts by what it did."
         },
         "resource_bookings": {
-          "description": "It books what it spends or gains (resource_bookings)."
+          "description": "The package declares resource_bookings: it books what it spends or gains in the instance's resource book."
         },
         "read_list": {
-          "description": "It reads a list as an instance fact (read_list)."
+          "description": "A step of the package is a read_list step, which reads a list from the screen as an instance fact."
         },
         "linear_loop": {
-          "description": "Its step plan holds a bounded loop, which buys round after round."
+          "description": "The package's step plan has a bounded loop (loop), which goes through a block of steps for several rounds. A block repeated by again is linear_again."
         },
         "linear_again": {
-          "description": "Its step plan goes through a block of its steps again."
+          "description": "The package's step plan has a block that is gone through again when the screen comes back to the block's first page (again). A bounded loop is linear_loop."
         },
         "presses_maximum": {
-          "description": "A step of it presses a dialog's maximum."
+          "description": "A step presses the control that sets a dialog's quantity to its maximum (presses with maximum true). Any other form of presses is the word presses."
         },
         "external_step": {
-          "description": "A step of it lends the instance to an external runner."
+          "description": "A step lends the instance to the program of an external runner (external)."
         },
         "field_lists": {
-          "description": "It groups fields into a list fact (field_lists)."
+          "description": "The package declares field_lists: it groups fields it reads into a list fact."
         },
         "host_run_refused": {
-          "description": "It declares something else that no run the Runtime starts itself may do."
+          "description": "Kept for a declaration that no run the Runtime starts itself may have and for which this table has no word. No path of this build gives it, because every such declaration has its own word here."
         },
         "post_admission_ocr": {
-          "description": "It reads fields after its admission (post_admission_ocr)."
+          "description": "The package declares post_admission_ocr: it reads text from the screen after its admission."
         },
         "designated_operation": {
-          "description": "Its scheduling_outcome names a designated operation or effect set: it does something, it does not only walk."
+          "description": "The package's scheduling_outcome names a designated operation or a set of designated effects, so it is meant to do something and not only to walk."
         },
         "application_effect": {
-          "description": "A step of it starts, restarts or stops the application."
+          "description": "A step of the package launches, restarts or stops the application."
         },
         "irreversible": {
-          "description": "It marks a capability it provides irreversible."
+          "description": "The package marks a capability it provides as irreversible."
         },
         "presses": {
-          "description": "A step of it presses one control a declared number of times (presses), whether the count is a number or is read from a fact or a variable: that is how a quantity is set. A plain click walks."
+          "description": "A step declares how many times it presses one control (presses), as a number or as a value read from a fact, which is how a quantity is set. A plain click without presses is allowed; a press of the maximum is presses_maximum."
         },
         "select_step": {
-          "description": "A step of it chooses a candidate by a policy and presses it (select). A plain click walks."
+          "description": "A step chooses a candidate by a policy and presses it (select). A plain click is allowed."
         },
         "consumes_pool": {
-          "description": "The game root registers that a run of it consumes a pool (pool_id): a rule of schedule.json that runs it, or its entry of pack-catalog.json."
+          "description": "The game root registers that a run of the package consumes a pool (pool_id): a rule of schedule.json for the package names one, or else its entry in pack-catalog.json does."
         },
         "produces_pool": {
-          "description": "The game root registers that a run of it produces a pool (pool_id), so it claims something: a rule of schedule.json that runs it, or its entry of pack-catalog.json."
+          "description": "The game root registers that a run of the package produces a pool (pool_id), so it would claim something: a rule of schedule.json for the package names one, or else its entry in pack-catalog.json does. It is asked after consumes_pool."
         },
         "business_rule": {
-          "description": "The game root runs it as business: a rule of schedule.json that does not declare itself maintenance names it (a later step of a chain too, whose consumption is written on the chain's head alone), or its entry of pack-catalog.json gives a run of it a value or a mark. A standby package is a package of its own."
+          "description": "The game root runs the package as business, though it registers no pool for it: a rule of schedule.json for the package does not declare itself maintenance (a later step of a chain counts too), or its entry in pack-catalog.json gives a run of it a value or a mark."
         },
         "return_home_undeclared": {
-          "description": "The game root registers no return-home package for the server, so no page is known to lead home."
+          "description": "bundle.json registers no return-home package for the instance's server, so no page is known to lead home."
         },
         "end_page_unknown": {
-          "description": "The pages its run may end on cannot be told: it declares none, or it ends wherever its screen stays the same."
+          "description": "The pages a run of the package may end on cannot be told: it declares none, one of them stands for any page, or it ends wherever its screen stays the same (stability_termination)."
         },
         "end_page_unlisted": {
-          "description": "A page it may end on (page_id) is no page the return-home package knows, and pages.json does not list it either."
+          "description": "The return-home package does not know a page the package may end on (page_id), or knows it only as an error page, and pages.json of the game root does not list it either or does not exist."
         },
         "navigation_missing": {
-          "description": "The return-home package does not know a page it may end on (page_id), and the game root has no navigation.json to lead home from it."
+          "description": "The return-home package does not know a page the package may end on (page_id), or knows it only as an error page. pages.json lists it, but the game root has no navigation.json that could lead home from it."
         },
         "route_missing": {
-          "description": "The return-home package does not know a page it may end on (page_id), and no route of navigation.json over the server's packages leads from it to the home page."
+          "description": "The return-home package does not know a page the package may end on (page_id), or knows it only as an error page. pages.json lists it, but no route of navigation.json over the server's packages leads from it to a page the return-home package ends on."
         },
         "run_failed": {
-          "description": "It qualified, and its run did not complete; the run's own records say why."
+          "description": "Only on instance_idle_standby_set_aside: no broken rule was found, but the rest on the package did not complete. Its run failed, or it never began, for example because the package or one before it could not be read or prepared before it was judged. The records of that failure say why. A run that a person's pause stopped is not reported so."
         }
       }
     },
@@ -13410,30 +13410,30 @@
       }
     },
     "adb_refusal": {
-      "description": "Why the adb guard refused a command of an external step's program, the value adb_refusal of external_adb_command_refused, one word per class; none of these commands reached adb (contracts/linear-steps.md \"The adb guard\", since 0.12.194). Since 0.12.198 the adb gate refuses what such a program asks past the guard by the same table and the same words (\"The adb gate\" there); there option_not_allowed is a device adb would choose by how it is connected or by a number, and server_not_found is the guard's alone.",
-      "review": "pending",
+      "description": "The adb_refusal value says what in an adb command or request of an external step's program goes beyond what the step lends it. On external_adb_command_refused the adb guard refused a command line, and that command was not run (since 0.12.194). Since 0.12.198 it is also the word for a request that such a program makes to the adb gate past the guard, beside adb_gate_refusal external_step: on adb_gate_program_refused and adb_gate_refusals_counted the request was refused, on adb_gate_refusals_observed it was let through, because adb_gate.mode is observe. Rows of the runtime fact provider.adb_gate carry it too. Every other reason of the gate is told by adb_gate_refusal alone.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/external_adb.rs",
         "enum": "AdbRefusal"
       },
       "tokens": {
         "command_not_allowed": {
-          "description": "The subcommand is not on the guard's list, whatever device it is for: kill-server, start-server, reconnect, disconnect, install and every one the guard does not know."
+          "description": "At the guard: the subcommand is not on its list, whatever device the line names, for example kill-server, start-server, reconnect, disconnect or install, or the line ends without a subcommand and no option in it is refused. At the gate: the request asks the adb server for something no step's program may ask or that is not known, or it restarts the device or its adb in another mode, as root, tcpip and reboot do."
         },
         "option_not_allowed": {
-          "description": "A global option before the subcommand that is not on the list, or one that points at another adb server."
+          "description": "At the guard: a global option of the line is not allowed, and its subcommand is on the list or the line has none, as in adb --version. Allowed are only -s with the lent device, and -H, -P and -L where they spell out the Runtime's own adb server. Every other one is refused so: those by which adb would choose the device (-d, -e, -t), -H, -P or -L for another adb server, and any further option, for example -a. At the gate: the request leaves the device to be chosen by how it is connected or by a number. Another device named after -s is device_not_lent."
         },
         "form_not_allowed": {
-          "description": "The subcommand is on the list, but not in this form, such as forward --remove-all, or a forward or reverse that names the adb server's own port."
+          "description": "The subcommand or request is allowed, but not in this form: it removes all port forwards at once; an end of a forward or reverse is no plain word, names a port of the adb server itself, or is a tcp: end that adb might read as that port, since its port is no plain decimal port number (tcp:+1718, tcp:localhost) or what stands before the port does not read as a host; the guard does not take these arguments for the subcommand; or, at the gate, a forward lacks its second end, a reverse request is not known, or a request to the whole server stands behind another colon of the request."
         },
         "device_not_named": {
-          "description": "A command for a device without -s, so which device it would reach is adb's to choose."
+          "description": "The subcommand or request is allowed and is for a device, but it names none, so adb would choose one. At the guard -s is missing; at the gate the connection did not choose the lent device before, or it asked for any device."
         },
         "device_not_lent": {
-          "description": "It names another device than the one the step lends, a port forward another device holds or whose holder could not be read, or the removal of a port forward the step's program did not make."
+          "description": "It names another device than the one the step lends, or another address to connect to; it makes a port forward whose local end another device holds; or it removes one that the step's program is not known to have made or that the lent device does not hold alone. A list of port forwards that cannot be read counts the same. At the gate it is also the word for every request of a program whose step lends it no device for adb."
         },
         "server_not_found": {
-          "description": "The command is on the list, but no adb server listens on the Runtime's port, or the system did not say: adb would have started a server that ends with the guard."
+          "description": "At the guard only: the command is allowed, but no adb server listens on the Runtime's port, or the system did not say whether one does. adb would have started a server, and that one would end with the guard. The subcommand version asks no server and is never refused for this."
         }
       }
     },
@@ -13576,21 +13576,21 @@
       }
     },
     "realtime_press": {
-      "description": "The click of a set a realtime judgement is about, the value realtime_press of realtime_not_pressed and realtime_unconfirmed and a judgement's press in the answer (Realtime S3; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
-      "review": "pending",
+      "description": "Which press of a realtime takeover an outcome or a judgement is about: the value realtime_press of realtime_not_pressed and realtime_unconfirmed, and the member press of a judgement in the answer, which is only pause or resume, one of the battle set's two declared clicks. It names what was judged, not that it was pressed; presses, where it is given, counts that.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
         "enum": "RealtimePress"
       },
       "tokens": {
         "pause": {
-          "description": "The set's pause click: after a press, at a realtime declaration and at a step's end."
+          "description": "The set's pause click, which leads to the paused battle. It is judged when a takeover is declared realtime, after an input sent under a realtime takeover, on an explicit realtime pause command, which sends no input before it, at the end of a step and, since 0.12.195, at the end of a press in one action. A step or such a press comes to it only when it pressed its resume or found the battle running already, even where that resume did not take."
         },
         "resume": {
-          "description": "The set's resume click: a resume and a step's start."
+          "description": "The set's resume click, which leads back to the running battle. It is judged on an explicit resume, at the start of a step, at the start of a press in one action (since 0.12.195), when a realtime takeover is handed over (since 0.12.196) and when its deadline comes before that (since 0.12.197). A step that pressed it also reports it when the game still shows the paused page at the step's end, or when the step fails before its pause is pressed."
         },
         "agent": {
-          "description": "The agent's own input of a press, sent between the resume and the pause (since 0.12.195). It is no click of a set, and no judgement is about it."
+          "description": "The agent's own input of a press in one action, sent between that press's resume and its pause (since 0.12.195); it is no click of a set, and no judgement's press is this word. realtime_not_pressed gives it when the battle was seen running but the input was refused before anything was sent; realtime_unconfirmed when the input was sent and the answer holds no judgement of the pause after it, or when its sending failed at the device and it may have been sent."
         }
       }
     },
@@ -13639,18 +13639,18 @@
       }
     },
     "realtime_screen": {
-      "description": "What the screen was when a press that was to resume its battle first was not sent, the value realtime_screen of lab_realtime_press_not_sent; it says how to send the press (contracts/lab-two-entries.md section 9.3 \"A press that resumes its battle first\", since 0.12.195).",
-      "review": "pending",
+      "description": "What the Runtime's judgements last found on the screen when a press that was to resume its battle first (resume_first) was not sent for want of a running battle: the value realtime_screen of lab_realtime_press_not_sent (since 0.12.195). It says how the press can be sent. A resume that was not pressed or not confirmed, and a press that was refused or may have been sent, are not told here but by realtime_not_pressed and realtime_unconfirmed.",
+      "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
         "enum": "RealtimeScreen"
       },
       "tokens": {
         "out_of_battle": {
-          "description": "A page of the declaration's package that is no battle's: from the start, or after the resume was pressed and still there when the judging ended. Send the press without resume_first."
+          "description": "The judging ended on a page of the package that belongs to no battle the realtime declaration knows: seen at the start, before anything was pressed; or, after the resume was pressed, still there when the time to look was over, or seen after the pause of a battle that had shown was pressed. Send the press without resume_first."
         },
         "paused_again": {
-          "description": "The resume was pressed, another page came, and the battle that showed after it was paused again before the press could be sent. Send the press with resume_first."
+          "description": "The resume was pressed and led to a page outside the battle, and the judging then ended on the battle's paused page: the Runtime pressed the pause on the battle that showed, or found that page there without pressing the pause. Send the press with resume_first."
         }
       }
     },
@@ -13757,109 +13757,109 @@
       }
     },
     "config_in_effect": {
-      "description": "Whether the configuration file a row of the Lab's rescue module read is the one the running Runtime uses, the member in_effect of the answers of external-runner and external-runner check, and of external-runner add, remove and update (External runners E2, contracts/install-cli.md \"The external runners of a configuration\", since 0.12.190).",
-      "review": "pending",
+      "description": "Whether the configuration file a row of the Lab's rescue module read is, byte for byte, the one the running Runtime uses: the file's SHA-256 now against the config_sha256 of the Runtime's fact config.selection. It is the member in_effect of config in the answers of external-runner and external-runner check (since 0.12.190, there on each runner's row too), external-runner inspect (since 0.12.196) and external-runner host list (since 0.12.198), and of external-runner add, remove and update (since 0.12.191) with --plan, with --config or where nothing had to change; a change committed to the root's own file answers applied instead. It is no value of an outcome.",
+      "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
         "enum": "ConfigInEffect"
       },
       "tokens": {
         "yes": {
-          "description": "The running Runtime uses this file as it is now."
+          "description": "A Runtime runs on the root's state root, and the SHA-256 it recorded is the one this file has now: it started with these bytes or applied them since."
         },
         "no": {
-          "description": "The running Runtime uses another file, or this one as it was before a change."
+          "description": "A Runtime runs there, and it recorded another SHA-256 than this file has now: the file was changed after the Runtime read or applied it, be it in its layout alone, or the Runtime uses another file."
         },
         "runtime_stopped": {
-          "description": "No Runtime runs; its next start reads the root's file. A word of this vocabulary, not actingd's code of that spelling."
+          "description": "Nothing holds the owner lock of the root's state root, so no Runtime runs there; its next start reads the root's file. It is a word of this vocabulary, not actingd's code runtime_stopped."
         },
         "unknown": {
-          "description": "A Runtime runs and what it uses could not be read (the answer's warnings say why), or it records none."
+          "description": "It could not be told. Either the read of whether a Runtime runs, of its status or of its configuration facts failed, and the answer's warnings say why; or the Runtime answered and has no config_sha256 recorded, which adds no warning."
         },
         "not_applicable": {
-          "description": "The file is a candidate named by --config; no Runtime was asked."
+          "description": "The file is the one --config names, a candidate that is not compared with anything: no Runtime was asked, whether or not one runs."
         }
       }
     },
     "adb_gate_refusal": {
-      "description": "Why the adb gate refuses a request, or would if its mode did not let everyone through, the value adb_gate_refusal of adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197).",
-      "review": "pending",
+      "description": "Why the adb gate refused a request, or under adb_gate.mode observe would have: the value adb_gate_refusal of adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed, and the member refusal of the refused programs' rows in the runtime fact provider.adb_gate (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197). whole_server and no_request are about the request and are refused in every mode; the other words are about who asks, refused under enforce, let through and counted under observe and not judged under off, but for external_step on a request to the whole server. What was asked is adb_request; what an external step does not lend is adb_refusal.",
+      "review": "settled",
       "source": {
         "file": "crates/adb-gate-link/src/codes.rs",
         "enum": "AdbGateRefusal"
       },
       "tokens": {
         "whole_server": {
-          "description": "The request touches the server every device is reached through: it ends it, clears every forward or connection, or names the server's own port in a forward. Nobody may, the protected adb included, in every mode."
+          "description": "The request is of the class whole_server of adb_request: it would end the server every device is reached through, clear every forward or connection, or touch the server's own port or the gate's in a forward or a reverse. Refused in every mode, whoever asks, the protected adb included; only for a program of an external step whose loan the gate knows the word is external_step instead."
         },
         "no_request": {
-          "description": "What came is no request of adb's protocol, so nobody can say what it asks; refused in every mode."
+          "description": "What came is no request of adb's protocol: its first four bytes are not a length above zero in hexadecimal digits, so nobody can say what it asks. Refused in every mode, whoever asks; adb_request is unrecognised then. A well-formed request the gate does not know is not this word."
         },
         "other_adb": {
-          "description": "An adb asks that is not the protected one: at another path, or of another version."
+          "description": "The program that asks is an adb at another place than the protected adb, of whatever version, while the protected adb's file is there as expected. An adb is told by its file's name or by having the protected adb's bytes; one under another name with other bytes counts as not_listed."
         },
         "no_protected_adb": {
-          "description": "An adb asks while the file at the protected adb's place is gone or has other bytes than the Tools list, so that no adb passes."
+          "description": "An adb asks, the one at the protected adb's place included, while the file at that place is missing, cannot be read or has another SHA-256 than the gate was started to expect, which is the one the installed Tools listed. No adb passes until that is put right."
         },
         "the_server": {
-          "description": "The adb server itself asks, which it does for a device that has a way back to the gate's port."
+          "description": "The process that asks is itself the one that listens on the adb server's port. The server connects to the gate only for a device that has a way back to the gate's port. It is refused though it runs the protected adb."
         },
         "not_listed": {
-          "description": "A program that is no adb speaks to the adb server's port itself and is not on the list adb_gate.allow."
+          "description": "The program that asks is no adb and speaks to adb's port itself, and adb_gate.allow does not name its path with the SHA-256 its file has now. A listed program whose file was updated is refused with this word too."
         },
         "untold": {
-          "description": "Nobody can say which program asks: its process ended or cannot be opened, is younger than the connection, its file cannot be read, or the system does not say who the adb server is or (since 0.12.198) whether an external step started it."
+          "description": "The gate cannot tell who asks: the system's table of connections could not be read, no process or another one than a moment ago holds the connection, the process is gone, cannot be opened or is younger than the connection, or its file cannot be read. Also for a program that would pass by its file, where the system does not say which single process listens on the adb server's port or, since 0.12.198, whether an external step started the program."
         },
         "external_step": {
-          "description": "A program that an external step of the Runtime's started, whatever file it runs, asks for something else than the one device the step lends it; adb_refusal says what in the adb guard's words (contracts/linear-steps.md \"The adb gate\", since 0.12.198)."
+          "description": "A program that an external step of the Runtime's started, whatever file it runs, asks for something the step does not lend it: another device or none, a restart or disconnection of the lent device, a request to the whole server or any other that is not among those a step lends, or anything at all where the step lends no device. adb_refusal beside it says what, in the adb guard's words. Since 0.12.198."
         },
         "external_step_untold": {
-          "description": "A program that an external step of the Runtime's started asks, and no Runtime says now which device that step lends: the gate was started anew or could not be told, or the step is just over. It reaches no device then, rather than another one than its own (since 0.12.198)."
+          "description": "A program that an external step of the Runtime's started asks, and the gate has no one loan for that step: the Runtime has not told it, as after the gate was started anew or did not answer, the step is just over, or the loans of two steps stand for one job for a moment. Under enforce it reaches no device then, not the step's own either. A request to the whole server is whole_server here. Since 0.12.198."
         }
       }
     },
     "adb_request": {
-      "description": "What a request to the adb server asks, by its class; the adb guard and the adb gate judge by the same classes (contracts/runtime-config.md \"The adb gate\"). The value adb_request of adb_gate_program_refused (since 0.12.197).",
-      "review": "pending",
+      "description": "What a request to the adb server asks, by its class, told from the request's text alone: the value adb_request of adb_gate_program_refused, the class of the first request the gate refused that program for that reason, and the member request of the refused programs' rows in the runtime fact provider.adb_gate, the class of the last one (contracts/runtime-config.md \"The adb gate\", since 0.12.197). It says neither which device was meant nor why the request was refused, which is adb_gate_refusal. The adb guard judges by the same classes and reports none of them.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/adb_request.rs",
         "enum": "AdbRequestClass"
       },
       "tokens": {
         "asks_the_server": {
-          "description": "It asks the server about itself, its version among it, which is every adb's first question."
+          "description": "It asks the server for its version, its status or a list of features, its own or a named device's, or for something by mDNS. The version is an adb client's first question."
         },
         "looks_at_devices": {
-          "description": "It looks at the devices, at one device's state or at the port forwards."
+          "description": "It reads what the server knows of the devices and changes nothing: their list, once or as it changes, the state, serial number or path of one, or the list of port forwards; or it waits for a device to reach a state."
         },
         "chooses_a_device": {
-          "description": "It chooses the device of the next request."
+          "description": "It chooses the device that the next request on the same connection is for (transport or tport), by its name, by a number or by how it is connected, or leaves the choice to adb."
         },
         "device_service": {
-          "description": "It asks a device for a service: a shell, a file transfer, a port of the device."
+          "description": "It asks the chosen device for a service: a shell, a file transfer, a port of the device or its own list of reverse forwards. Every text without one of the prefixes of a request to the server counts here unless it is device_mode or whole_server, a service nobody knows too, and so does a reboot run inside a shell."
         },
         "device_mode": {
-          "description": "It restarts a device or its adb in another mode."
+          "description": "It asks the chosen device for one of the services that restart it or change how it or its adb runs: root, unroot, remount, tcpip, usb, reboot, disable-verity, enable-verity."
         },
         "device_connection": {
-          "description": "It makes, ends or renews the connection of one device."
+          "description": "It makes, ends or renews the connection of one device: connect, disconnect with an address, pair, reconnect, attach or detach. disconnect without an address and reconnect-offline are about every device and are whole_server."
         },
         "port_forward": {
-          "description": "It makes or removes one port forward."
+          "description": "It makes one port forward or removes one, and none of its ends is, or may be read by adb as, the server's own port or the gate's; with such an end it is whole_server. The list of forwards is looks_at_devices, and a reverse is device_service."
         },
         "whole_server": {
-          "description": "It touches the server every device is reached through."
+          "description": "It touches the server every device is reached through: it ends it, removes every port forward or every connection, renews all offline ones, or makes or removes a forward or a reverse with an end that is, or may be read by adb as, the server's own port or the gate's. A request whose device name cannot be parted from what it asks, or hides one of these, counts here too."
         },
         "emulator_report": {
-          "description": "An emulator says that it started."
+          "description": "An emulator tells the server that it started, by the request emulator with its port."
         },
         "unrecognised": {
-          "description": "It is none of these."
+          "description": "It is a request to the server, by its prefix, that is none of these. The gate also gives this class to bytes that are no request of adb's protocol at all; adb_gate_refusal is no_request then."
         }
       }
     },
     "adb_gate_trouble": {
-      "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.196), and why another program's adb server on another port was left, of adb_gate_server_left (since 0.12.198); since 0.12.198 also what keeps the gate from knowing the program of an external step, on adb_gate_step_untold.",
+      "description": "What keeps the adb gate from its place (adb_gate_not_standing) or the adb server from the port configured for it (adb_gate_server_unready), both since 0.12.196; and since 0.12.198 why the gate left what is or may be another program's adb server on another port (adb_gate_server_left) and why it may not hold the program of an external step to its one device (adb_gate_step_untold). It is the value adb_gate_trouble of these four codes (contracts/runtime-config.md \"The adb gate\"); the runtime fact provider.adb_gate repeats the word as stand_trouble, server_trouble and left_server_trouble. Why the gate refused a program that asked is another table, adb_gate_refusal.",
       "review": "pending",
       "source": {
         "file": "crates/adb-gate-link/src/codes.rs",
@@ -13867,175 +13867,184 @@
       },
       "tokens": {
         "absent": {
-          "description": "No gate answers on its control channel, as a read-only look found it."
+          "description": "No process holds the gate's control channel, so no gate stands. Whoever only asks says it: the watchdog's status, whether or not a Runtime runs, its tick while one runs, the Runtime's own watch, and an external step about to start; a starter that finds none starts one instead, and says it only of a gate that ended before it could be told its rules."
         },
         "gate_unready": {
-          "description": "The gate's program is missing in the installed Tools, cannot be read or is not the file their manifest lists (state); none was started."
+          "description": "The gate's program in the installed Tools (program) is missing, cannot be read or is not the file the Tools' manifest lists (state; unreadable also when that manifest does not read or does not list it). No gate was started; one that stands goes on."
         },
         "adb_unready": {
-          "description": "The protected adb is missing in the installed Tools, cannot be read or is not the file their manifest lists (state where the starter says it); no gate was started, or the gate that stands started no server with it."
+          "description": "The protected adb in the installed Tools (program) is missing, cannot be read or is not the expected file. On adb_gate_not_standing a starter found it by the Tools' manifest (state) and started no gate; one that stands goes on. On adb_gate_server_unready the gate that stands found it by the SHA-256 it was started with: with pid, that process runs the file and listens on the configured port; without pid, nobody listens there and no server was started."
         },
         "start_refused": {
-          "description": "The system did not start the gate (os_error)."
+          "description": "The system did not start the gate (program, os_error). Up to 0.12.199 also where the gate's log in the installation's watchdog folder could not be opened for it, which since 0.12.200 is log_refused, and with os_error 5 where the job of whoever starts it, as a task's of the task scheduler, lets no process leave it: since 0.12.200 WMI is asked to start the gate then, and wmi_start_refused or wmi_unanswered says what came of that. Without program it is the thread by which a starting Runtime looks after the gate that was not started; that Runtime then starts no gate."
+        },
+        "log_refused": {
+          "description": "The log the gate is started with, adb-gate.log in the watchdog folder of the installation, cannot be opened (os_error); none was started (since 0.12.200)."
+        },
+        "wmi_start_refused": {
+          "description": "The system refused the first way of starting the gate with error 5, usually because the job of whoever starts it lets no process leave it, and WMI, asked to start it instead, did not: return_value is what Win32_Process.Create returned, 2 access denied, 3 insufficient privilege, 8 unknown failure, 9 path not found, 21 invalid parameter (since 0.12.200)."
+        },
+        "wmi_unanswered": {
+          "description": "The system refused the first way of starting the gate with error 5, usually because the job of whoever starts it lets no process leave it, and WMI, asked to start it instead, gave no answer: not within timeout_ms, or the caused_by link says why, PowerShell's own failure or the system's where PowerShell did not run; a start WMI had taken may still come after that (since 0.12.200)."
         },
         "silent": {
-          "description": "The gate that was started, or the one that stands, did not answer in time."
+          "description": "No usable answer came. Without pid it is the gate that stands: it did not answer within two seconds, went away while it was asked, or gave an answer this build cannot use, as an earlier build's gate may. With pid and program that gate was just started and none answered within ten seconds, for example since it ended by itself."
         },
         "channel_refused": {
-          "description": "The system does not open the gate's control channel to this user (os_error): another account, or a process with more rights, holds it. Nothing was started."
+          "description": "The system does not open the gate's control channel to this process (os_error), for example since another account or a process with more rights holds it. Nothing was started, and that gate was told nothing."
         },
         "other_installation": {
-          "description": "The gate that stands was started from another installation of this machine (program); it was left alone."
+          "description": "The gate that stands (pid, program) was started from another place than this installation's own gate, as the gate of another installation of this machine is. It was left alone and told nothing."
         },
         "not_replaced": {
-          "description": "The gate that stands is an earlier one, or has other settings, and still stood after another was started in its place."
+          "description": "Another gate was started, and after ten seconds the one that answers (pid) is still not the one that was asked for: it is of another build, or has another port for the adb server or another protected adb."
         },
         "port_other_program": {
-          "description": "A program that is no adb listens on adb's own port (pid, program). It is never ended."
+          "description": "The process that listens on adb's own port (pid, program) runs neither the protected adb nor a file that goes by adb's name. The gate never ends it."
         },
         "port_the_server": {
-          "description": "The process that listens on adb's own port (pid, program) is the one that listens on the port configured for the adb server too: the real server itself, which was given a forward of adb's own port while no gate stood there. It is never ended."
+          "description": "One process, an adb, listens on adb's own port and on the port configured for the adb server too (pid, program): it is taken for the real server, which was given a forward of adb's own port while no gate stood there. It is never ended."
         },
         "port_server_untold": {
-          "description": "An adb server listens on adb's own port (pid, program), and nobody can say whether it is the real one: who listens on the port configured for the adb server cannot be told, or is a program that is not the protected adb. Nothing was ended."
+          "description": "An adb listens on adb's own port (pid, program), and nobody can say whether it is the server in use: on the port configured for the adb server listens another process that does not run the protected adb, or who listens there cannot be told. Nothing was ended."
         },
         "port_other_installation": {
-          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb is the installation's own, tools\\platform-tools\\adb.exe with the bytes that installation's Tools manifest lists. It is never ended. An adb that only has the protected one's bytes, or lies anywhere else in an installation, is another program's and ended."
+          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb lies at that installation's tools\\platform-tools\\adb.exe and has the bytes that installation's Tools manifest lists. It is never ended. An adb that only has the protected one's bytes, or lies anywhere else in an installation, counts as another program's."
         },
         "port_keeps_coming": {
           "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
         },
         "port_mode_off": {
-          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and was left, since adb_gate.mode is off (since 0.12.197): under enforce and under observe the gate ends it and takes the port."
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and was left, since adb_gate.mode is off (since 0.12.197): under enforce and under observe the gate would end it to take the port."
         },
         "port_untold": {
-          "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."
+          "description": "Nobody can say for sure who listens on adb's own port or whether it may be ended: the system does not say (os_error) or several processes listen there; the process (pid), its file or the protected adb's own file cannot be read; whether its adb is another installation's cannot be told; or what it was to be ended for no longer held at the second look. Nothing was ended."
         },
         "port_close_refused": {
-          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and the system did not let the gate end it (os_error), as one that runs with more rights."
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and the gate could not end it (os_error): the system did not let it, as with one that runs with more rights, or the process had not ended five seconds later (258). The gate tries again at its next look."
         },
         "port_refused": {
-          "description": "The system does not give adb's own port to the gate (os_error), though no process is found to listen on it."
+          "description": "The system does not give adb's own port to the gate (os_error): nobody is found to listen on it, or the server that did was ended and the port could not be had within two seconds after that, or the gate got no thread to take its connections. The gate tries again at its next look."
         },
         "server_other_program": {
-          "description": "Another program than the protected adb listens on the port configured for the adb server (pid, program), so no server was started there."
+          "description": "A process that does not run the protected adb, another adb among them, listens on the port configured for the adb server (pid, program). The gate starts no server then and ends nothing there."
         },
         "server_untold": {
-          "description": "Nobody can say for sure which program listens on the port configured for the adb server, so no server was started there."
+          "description": "Nobody can say for sure who listens on the port configured for the adb server: the system does not say (os_error), several processes listen there, or the process (pid), its file or the protected adb's own file cannot be read. The gate starts no server then."
         },
         "server_not_started": {
-          "description": "The protected adb was told to start its server and none listens on the configured port afterwards."
+          "description": "The gate went to have the protected adb (program) start its server, and nobody listens on the configured port afterwards: the command could not be run (os_error), took longer than thirty seconds, or ended and left no server there. The gate tries again, a minute after that start at the earliest."
         },
         "server_withheld": {
-          "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
+          "description": "Nobody listens on the port configured for the adb server, and the gate, which does not have adb's own port, started no server: an adb stands on adb's own port (pid, program), or a process nobody can tell (pid, os_error where known), and two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
         },
         "job_unnamed": {
-          "description": "The system gave an external step's job no name that every session of the machine sees (os_error), since 0.12.198. Where it gave one of the Runtime's own session instead, a gate in that session knows the step all the same and holds it to its device; for a gate in another session, and where the system gave no name at all, its program is as any other one."
+          "description": "The system gave the job of an external step no name that every session of the machine sees (os_error, for example 183 when all of them are in use), since 0.12.198. Either the job has a name of the Runtime's own session, and the gate that stands took the loan by it and holds the step's program to its device, which a gate of another session in its place could not. Or no such job could be made: the gate was told nothing, and the step's program is to it as any other one."
         },
         "job_unseen": {
-          "description": "The gate that stands cannot open the job of an external step (os_error), since 0.12.198. With 2 it does not find it: the job has a name of the Runtime's session alone and the gate is in another one; it takes the step's program for any other one. With 5 the job is there and closed to the gate: as long as it is, the gate lets nobody pass, neither the step's program nor any other one."
+          "description": "The gate that stands cannot open the job of an external step (os_error) and keeps no loan for it, since 0.12.198. With 2 it finds no such job, for example since the job has a name of the Runtime's session alone and the gate is in another one; it judges the step's program by its file, as any other one. With 5 the job is there and closed to the gate: as long as it is, no program that would pass by its file can be told from the step's, and under adb_gate.mode enforce every such program is refused (adb_gate_refusal untold)."
         },
         "elsewhere_close_refused": {
-          "description": "Another program's adb server listens on another port than adb's own (pid, program, adb_port) and the system did not let the gate end it (os_error), as one that runs with more rights. The gate tries that process again after a minute, then after twice as long each time, up to an hour, and takes no more rights than it has (since 0.12.198)."
+          "description": "Another program's adb server listens on another port than adb's own (pid, program, adb_port) and the gate could not end it (os_error): the system did not let it, as with one that runs with more rights, or the process had not ended five seconds later (258). The gate tries that process again after a minute, then after twice as long each time, up to an hour, and takes no more rights than it has (since 0.12.198)."
         },
         "elsewhere_untold": {
-          "description": "What listens on another port than adb's own (pid, program, adb_port, as far as they are known) may be another program's adb server, and nobody can say for sure: an adb whose process, file or command line cannot be read, or a program of another name that was started with an adb server's words. Without a pid the system did not say which processes listen (os_error) or which go by adb's name. Nothing was ended (since 0.12.198)."
+          "description": "What listens on a port that is neither adb's own nor the adb server's (pid, program, adb_port, as far as they are known) may be another program's adb server, and nobody can say for sure: a process named as adb that cannot be opened; an adb whose command line or file cannot be read, or that cannot be told from the protected one or another installation's; or a program of another name that was started with an adb server's words. With pid, that process was left. Without pid the system did not say which processes listen (os_error), and nothing was ended at that look; or it did not say which go by adb's name, and the gate went on with the processes it can open, so it may have ended another program's adb server at the same look (since 0.12.198)."
         }
       }
     },
     "prior_epoch_refusal": {
-      "description": "Why the ledger refused a record closing a prior owner before it read what the record says, the value prior_epoch_refusal of prior_epoch_close_admission_conflict (contracts/ledger-observer.md section 9.4, since 0.12.195). The first two are about the record's line in a ledger dump, so only a start that imports one gives them; a full read of the ledger can give the other two as well.",
-      "review": "pending",
+      "description": "Why the ledger refused a record that closes a prior owner before it looked at what the record says: the value prior_epoch_refusal of prior_epoch_close_admission_conflict (contracts/ledger-observer.md section 9.4, since 0.12.195). not_marked_own and dump_owner_differs are about the record's line in a ledger dump, so only a start that imports one gives them; writer_not_latest and record_form_differs can also come of a read that checks every stored record, such as an evidence opening or ledger-maintenance verify --full. A record whose content does not fit the ledger has codes of its own, such as prior_epoch_import_prefix_conflict.",
+      "review": "settled",
       "source": {
         "file": "crates/ledger/src/codes.rs",
         "enum": "PriorEpochRefusal"
       },
       "tokens": {
         "not_marked_own": {
-          "description": "The dump does not mark the record as the one its writer was writing itself. A build before 0.12.195 marks none; in a dump of a later build it is a record another part of the program drafted, which no part of this build does."
+          "description": "The record's line in the dump is not marked as the one the dump's writer was writing itself. A build before 0.12.195 marks none; in a dump of a later build it is a record another part of the program drafted, which no part of this build does, or the mark was taken out."
         },
         "dump_owner_differs": {
-          "description": "The record is marked, but the dump's first line names another owner than the record names as its writer, or none. The Runtime writes no such dump: the file was changed."
+          "description": "The record is marked as the writer's own, but the dump's first line names another owner than the record names as its writer, or none that can be read. The Runtime writes no such dump: the file was changed."
         },
         "writer_not_latest": {
-          "description": "The record's writer is not the ledger's latest owner where the record would stand: another start wrote records after the writer's, or the ledger does not hold the writer's records at all. A record ahead of it in the dump that names the writer makes it the latest again, and the record goes in."
+          "description": "The owner the record names as its writer is not the ledger's latest owner right before the record's place: another start wrote records after the writer's, or the ledger does not hold the writer's records at all. In a dump, a record ahead of it that names the writer makes that one the latest again, and this refusal does not come. A dump's owner import gets prior_epoch_import_prefix_conflict instead when the prefix it states goes beyond the ledger's head right before its place, or ends before that head but not among its writer's records; one that states just that head does not, and gets this word where its writer is not the latest owner."
         },
         "record_form_differs": {
-          "description": "The record's origin is not the ledger's own, or it names an instance, a run, a lease or a frame, or it lacks its request, correlation or action identifier. The ledger writes no such record: the dump, or the stored record, was changed."
+          "description": "The record's writer is the latest owner, but its origin is not the ledger's own, or it names an instance, a run, a lease or a frame, or it lacks its request, correlation or action identifier. The ledger writes no such record: the dump, or the stored record, was changed."
         }
       }
     },
     "capacity_purpose": {
-      "description": "What the Runtime uses a volume for, whose free space the disk capacity gate watches (contracts/capacity-admission.md). One volume can have several uses.",
-      "review": "pending",
+      "description": "What the Runtime uses a volume for, of the volumes whose free space the disk capacity gate watches (contracts/capacity-admission.md): the words of the value capacity_purposes of capacity_gate_closed (since 0.12.198), there of the one volume it names, and of purposes of each volume in the capacity sample of a perf.summary record. A sample has each of the four words once, and one volume can have several. The word says nothing of how much space is free.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/performance/capacity.rs",
         "enum": "CapacityPurpose"
       },
       "tokens": {
         "installation": {
-          "description": "The folder of the Runtime's own program."
+          "description": "The folder the running Runtime's own program file lies in."
         },
         "state": {
-          "description": "The state root: the ledger and the Runtime's database."
+          "description": "The state root, which holds the Runtime's state database with the ledger in it."
         },
         "artifact": {
-          "description": "The stored artifacts: frames, diagnostics and evidence."
+          "description": "The folder of the stored artifacts, such as frames and diagnostic records."
         },
         "artifact_staging": {
-          "description": "Where an artifact is written before it is stored."
+          "description": "The root of the artifact store, where an artifact written piece by piece, such as a run's diagnostic record, lies until it is sealed and moved to the stored ones. In this build that is the state root, so its volume is the one of state; an artifact written in one go is staged beside its place under artifact."
         }
       }
     },
     "runner_host_problem": {
-      "description": "What is wrong with the attachment a host of external runners is placed from, the value runner_host_problem of install_command_refused with install_refusal runner_host_attachment_invalid; path names what of it (External runners L3, contracts/external-runner-declaration.md \"The attachment of a host\", since 0.12.198).",
-      "review": "pending",
+      "description": "What is wrong with the attachment, a zip and the SHA256SUMS that lists it, a host of external runners is placed from: the value runner_host_problem of install_command_refused with install_refusal runner_host_attachment_invalid, whose path names the zip, the SHA256SUMS or a place below the zip (contracts/external-runner-declaration.md \"The attachment of a host\", since 0.12.198). external-runner host place finds all of them but written_differs before it writes anything; op resume can meet them when it has to unpack again, and all but written_differs are then a cause of install_operation_interrupted. A declaration that does not read as one at all is install_refusal runner_declaration_invalid instead.",
+      "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
         "enum": "RunnerHostProblem"
       },
       "tokens": {
         "zip_unreadable": {
-          "description": "The zip does not open as one, or a file in it does not unpack to the bytes it was packed from (path the zip or that file); the reader's failure is the caused_by link."
+          "description": "The zip cannot be read, does not open as a zip or has an entry its reader cannot open (path the zip), or a file in it does not unpack to the bytes it was packed from (path that file's place below the zip). The reader's failure is the caused_by link."
         },
         "sums_missing": {
-          "description": "The SHA256SUMS given (path) is not text, or does not list the zip by its file name with a SHA-256."
+          "description": "The SHA256SUMS given (path) does not say the zip's digest: it cannot be read (the failure is the caused_by link), is not UTF-8 text, or does not list the zip by its file name with a SHA-256 of 64 hexadecimal digits."
         },
         "sums_mismatch": {
           "description": "The zip (path) is another file than the one meant: its SHA-256 (actual_sha256) is not the one the SHA256SUMS lists for it or, for op resume, the one the placement began with (expected_sha256)."
         },
         "member_path": {
-          "description": "An entry of the zip (path) has a name that is not a plain relative path: absolute, with a drive, a backslash, an empty, . or .. component, a character or an ending no file name of this system has, or a device's reserved name."
+          "description": "An entry of the zip (path) has a name that is not a plain relative path of this system: absolute, with a drive or a backslash, with an empty, . or .. component or one that begins with -, with a character or an ending no file name of this system has, with a device's reserved name, or longer than 1024 bytes or 64 components."
         },
         "member_link": {
-          "description": "An entry of the zip (path) is a link, or another thing than a file or a folder."
+          "description": "An entry of the zip (path) is marked as a link, or as another thing than a file or a folder."
         },
         "member_repeated": {
-          "description": "Two entries of the zip lead to one place (path), whatever their case, one is a file where another needs a folder, or one writes a folder in another case than an entry before it: this system would make one folder of the two."
+          "description": "Two entries of the zip lead to one place, whatever their case (path the later one): two files, or a file where another entry has or needs a folder. Or an entry writes a folder in another case than an entry before it, of which this system would make one folder; a folder that comes again as it was written is no fault."
         },
         "files_too_many": {
-          "description": "The zip (path) has more files (count) than a host may (limit_count), the most a runner registers."
+          "description": "The zip (path) has more files (count, its folders not counted) than a host may have (limit_count)."
         },
         "bytes_too_many": {
-          "description": "The zip (path) is larger than an attachment may be, or its files unpack to more (limit_bytes)."
+          "description": "The zip (path) is larger than an attachment may be, or its files together unpack to more, by the sizes the zip gives or by what comes out (limit_bytes, the bound of both)."
         },
         "file_missing": {
-          "description": "A file every attachment has, or one its declaration names (json_pointer the item), is not in the zip; path is the place it would be at."
+          "description": "A file is not in the zip; path is the place it would be at below the zip. Without json_pointer it is one every attachment has, external-runner.json or THIRD-PARTY-NOTICES.txt; with it, what the declaration's program, its describe.file or an item of its files (json_pointer that member or item) names in the host's folder and nothing in the zip matches."
         },
         "declaration_unfit": {
-          "description": "The declaration (path) reads and is not one of a host in an attachment: it is of the first version, or its program or its describe names no file of the folder the declaration is in, or an item names no declared folder; json_pointer is the member at fault."
+          "description": "The declaration (path) reads and is not one of a host in an attachment; json_pointer is the member at fault. It is of the first version; or program or describe.file does not name one place in the folder the declaration is in; or files or exclude is no list, or an item of one is no valid place or names a folder that is not declared; or describe.file is not among the files the declaration registers; or describe lacks its name or version."
         },
         "about_unread": {
-          "description": "The file the declaration's describe names (path) does not say the host's name or its version: it is not JSON (the reader's failure the caused_by link), or nothing to show is where json_pointer, a member of describe, leads in it."
+          "description": "The file the declaration's describe.file names (path) does not say the host's name or version: it is not JSON (the reader's failure is the caused_by link), or where the member at json_pointer (/describe/name or /describe/version) leads in it is no text or number that can be shown, 1 to 256 bytes without a control character."
         },
         "name_invalid": {
-          "description": "The declaration's identifier (json_pointer /id) or the host's version (/describe/version) names no folder: 1 to 64 of a-z, 0-9 and ._-, begun with none of . and -, not ended with a . and no device's reserved name. path is the file that says it."
+          "description": "The host's version (json_pointer /describe/version, path the file that says it) or the declaration's identifier (json_pointer /id, path the declaration) cannot be a folder's name: 1 to 64 of a-z, 0-9 and ._-, begun with none of . and -, not ended with a . and no device's reserved name. An identifier only fails here as a device's name; one of another form is runner_declaration_invalid before."
         },
         "executable_unnamed": {
-          "description": "A program, a library, a script, a .pth file or a zip in the zip (path the first, count how many) is named neither by the declaration's program nor by its files, less exclude: no digest of it would be registered."
+          "description": "A file of the zip that this system or a host runs or loads is named neither by the declaration's program nor by its files, less exclude (path the first, count how many), so no digest of it would be registered: a program, a library, a script, a .pth file or a zip, told by its ending or its first bytes."
         },
         "written_differs": {
-          "description": "What was unpacked into the root is not what the zip holds: the file at path is missing, another one, or one too many. Something else on the machine changed it, a virus scanner for one. No version folder was made; the folder unpacked into is kept aside and named (abandoned)."
+          "description": "What was unpacked into the root is not what the zip holds: the file at path, its place below the zip, is missing on the disk, another one, or one too many. Something else on the machine may have changed it, for example a virus scanner. No version folder was made, the operation ended, and the folder unpacked into is kept aside and named in the answer (abandoned)."
         }
       }
     }

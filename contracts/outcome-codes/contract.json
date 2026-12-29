@@ -8487,11 +8487,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The slot lock file was opened and locked, but its metadata cannot be read.",
-      "common_causes": "An OS or file system error on the install volume.",
-      "handling": "Retry; check the install volume when it repeats."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: the slot's lock file was opened and locked, but its metadata could not be read.",
+      "common_causes": "An operating system or file system error on the install volume.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_slot_lock_not_empty": {
       "category": "error",
@@ -8507,11 +8508,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The slot locator install\\slot-<A|B>.lock exists and was locked, but it is not an empty regular file. Nothing ever writes to the locator, so content in it means the installation was changed outside acsetup. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "The locator written to or replaced by hand or by another program.",
-      "handling": "Reinstall or repair the installation with acsetup; never write to the locator."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: install\\slot-<A|B>.lock existed and was locked, but it was not an empty regular file. Nothing ever wrote to it, so content in it meant that the installation had been changed outside acsetup.",
+      "common_causes": "The lock file had been written to or replaced by hand or by another program.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_slot_unlock_failed": {
       "category": "error",
@@ -8527,11 +8529,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Releasing a held slot lock explicitly failed; the handle closes anyway, so the slot is free once the process exits.",
-      "common_causes": "An OS error on unlock.",
-      "handling": "None is needed beyond letting the process end; report it when it repeats."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: releasing a held slot lock explicitly failed; the handle closed anyway, so the slot was free once the process ended.",
+      "common_causes": "An operating system error on unlock.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_environment_root_unavailable": {
       "category": "error",
@@ -8547,11 +8550,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The install root inherited through ACTINGCOMMAND_INSTALL_ROOT cannot be resolved.",
-      "common_causes": "A launcher that passes a root that was moved or does not exist.",
-      "handling": "Start the program through the installation's launcher, or unset the variables to read the active selection."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads ACTINGCOMMAND_INSTALL_ROOT or ACTINGCOMMAND_INSTALL_SELECTION any more. Was: the install root a launcher handed on in ACTINGCOMMAND_INSTALL_ROOT could not be resolved.",
+      "common_causes": "A launcher passed a root that had been moved or did not exist.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. The two variables have no effect."
     },
     "install_environment_root_mismatch": {
       "category": "error",
@@ -8567,11 +8571,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The install root inherited through ACTINGCOMMAND_INSTALL_ROOT is not the root the program resolves for itself.",
-      "common_causes": "A program started with the environment of another installation.",
-      "handling": "Start the program from the installation the environment names, or clear the inherited variables."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads ACTINGCOMMAND_INSTALL_ROOT or ACTINGCOMMAND_INSTALL_SELECTION any more. Was: the install root a launcher handed on in ACTINGCOMMAND_INSTALL_ROOT was not the root the program resolved for itself.",
+      "common_causes": "A program was started with the environment of another installation.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. The two variables have no effect."
     },
     "install_environment_selection_invalid": {
       "category": "error",
@@ -8587,11 +8592,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection inherited through ACTINGCOMMAND_INSTALL_SELECTION is not valid Unicode text.",
-      "common_causes": "A launcher that passes a mangled selection.",
-      "handling": "Start the program through the installation's launcher, or clear the inherited variables."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads ACTINGCOMMAND_INSTALL_ROOT or ACTINGCOMMAND_INSTALL_SELECTION any more. Was: the selection a launcher handed on in ACTINGCOMMAND_INSTALL_SELECTION was not valid Unicode text.",
+      "common_causes": "A launcher passed a mangled selection.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. The two variables have no effect."
     },
     "install_environment_incomplete": {
       "category": "error",
@@ -8607,11 +8613,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Only one of ACTINGCOMMAND_INSTALL_ROOT and ACTINGCOMMAND_INSTALL_SELECTION is set; a program inherits both or neither.",
-      "common_causes": "A launcher or a shell that sets one variable, or a variable left over in the environment.",
-      "handling": "Set both variables (the installation's launcher does) or neither."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads ACTINGCOMMAND_INSTALL_ROOT or ACTINGCOMMAND_INSTALL_SELECTION any more. Was: only one of the two was set; a program inherited both or neither.",
+      "common_causes": "A launcher or a shell set one variable, or one was left over in the environment.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. The two variables have no effect."
     },
     "install_selection_json_invalid": {
       "category": "error",
@@ -8627,11 +8634,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection (install\\active.json, or the one a launcher hands through ACTINGCOMMAND_INSTALL_SELECTION) is not UTF-8 JSON of the install-selection shape: it does not parse, or a member is unknown, missing or of the wrong type. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "install\\active.json edited by hand or damaged on disk, or a launcher that passes a mangled selection.",
-      "handling": "Do not edit install\\active.json; reinstall or repair the installation with acsetup, or start the program through the installation's launcher."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection (install\\active.json, or the one a launcher handed on in ACTINGCOMMAND_INSTALL_SELECTION) was not UTF-8 JSON of the selection's shape: it did not parse, or a member was unknown, missing or of the wrong type.",
+      "common_causes": "install\\active.json had been edited by hand or damaged on disk, or a launcher passed a mangled selection.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_config_path_invalid": {
       "category": "error",
@@ -8647,11 +8655,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The --config path a running installed program was given cannot be made absolute.",
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program runs under a selection any more, so none compares its --config with one. Was: the --config path a program of an installation was given could not be made absolute.",
       "common_causes": "An empty or malformed path argument.",
-      "handling": "Pass the path of the configuration the installation selects."
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_config_unavailable": {
       "category": "error",
@@ -8667,11 +8676,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "actingd, running under an install selection (a start, or an unlock-owner, suspended or ledger-maintenance run other than verify), cannot resolve the path of the configuration file the selection names while it checks the --config it was given. The selection's inputs were read moments before, so the file went away in between; the start or the subcommand refuses.",
-      "common_causes": "The generation folder of the selected configuration deleted or moved while the program started.",
-      "handling": "Reinstall or repair the installation with acsetup, then start again."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program runs under a selection any more, so none compares its --config with one. Was: actingd could not resolve the path of the configuration file the selection named while it checked the --config it was given. The selection's files had been read moments before, so the file had gone away in between.",
+      "common_causes": "The generation folder of the selected configuration was deleted or moved while the program started.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_config_selection_mismatch": {
       "category": "error",
@@ -8687,11 +8697,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A program running under an install selection was given a --config that is neither the configuration the selection names nor <install root>\\actingd.config.json, so it refuses rather than run another configuration than the installed one.",
-      "common_causes": "A start or a check that names a copy of the configuration or a configuration of another installation.",
-      "handling": "Pass the selected configuration's path (or <install root>\\actingd.config.json); change the configuration with acsetup --commit-config."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program runs under a selection any more, so none compares its --config with one. Was: a program that ran under a selection was given a --config that was neither the configuration the selection named nor <install root>\\actingd.config.json, and refused rather than run another configuration than the installed one.",
+      "common_causes": "A start or a check that named a copy of the configuration or a configuration of another installation.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_input_unavailable": {
       "category": "error",
@@ -8707,11 +8718,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An installation input the selection names (the slot's MEMBERS.json, the selected configuration or provider file) cannot be resolved or opened: it is missing, or the OS refuses to open it. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "The file or its generation folder deleted, moved or quarantined by antivirus, or access to it denied.",
-      "handling": "Reinstall or repair the installation with acsetup to restore the file; check the install folder's permissions and antivirus exclusions."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads the files a selection names any more. Was: a file the selection named (the slot's MEMBERS.json, the selected configuration or provider file) could not be resolved or opened: it was missing, or the operating system refused to open it.",
+      "common_causes": "The file or its generation folder had been deleted, moved or quarantined by antivirus, or access to it was denied.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_input_outside_root": {
       "category": "error",
@@ -8727,11 +8739,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An installation input the selection names resolves to a path outside the install root, through a junction, a symbolic link or another reparse point, so the program does not read it. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "A folder of the installation replaced by a link to another place.",
-      "handling": "Replace the link with the real folder, or reinstall or repair the installation with acsetup; keep the whole installation under one root."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads the files a selection names any more. Was: a file the selection named resolved to a path outside the install root, through a junction, a symbolic link or another reparse point, so the program did not read it.",
+      "common_causes": "A folder of the installation had been replaced by a link to another place.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_input_hash_mismatch": {
       "category": "error",
@@ -8747,11 +8760,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The bytes of an installation input (the slot's MEMBERS.json, the selected configuration or provider file) differ from the SHA-256 the selection pins for it. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "The selected configuration edited by hand instead of through acsetup --commit-config, or a file changed or damaged after installation.",
-      "handling": "Undo the hand edit, or reinstall or repair the installation with acsetup; change the configuration only with acsetup --commit-config."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads the files a selection names any more. Was: the bytes of a file the selection named (the slot's MEMBERS.json, the selected configuration or provider file) differed from the SHA-256 the selection pinned for it.",
+      "common_causes": "The selected configuration had been edited by hand instead of through acsetup --commit-config, or a file had been changed or damaged after installation.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_input_read_failed": {
       "category": "error",
@@ -8767,11 +8781,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Reading an installation input (the selection, MEMBERS.json, the selected configuration or provider file) failed after it was opened.",
-      "common_causes": "The file is locked by another program, or an I/O error on the install volume.",
-      "handling": "Close the program holding the file and retry; check the volume when it repeats."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads the files a selection names any more. Was: reading the selection or a file it named (MEMBERS.json, the selected configuration or provider file) failed after it was opened.",
+      "common_causes": "Another program had locked the file, or an I/O error on the install volume.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_input_size_invalid": {
       "category": "error",
@@ -8787,11 +8802,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An installation input is empty or larger than its bound: 16 KiB for install\\active.json, 4 MiB for the slot's MEMBERS.json, 1 MiB for the selected configuration and the provider file. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "A file cut to zero bytes, or replaced by another file.",
-      "handling": "Reinstall or repair the installation with acsetup."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads the files a selection names any more. Was: the selection or a file it named was empty or larger than its bound: 16 KiB for install\\active.json, 4 MiB for the slot's MEMBERS.json, 1 MiB for the selected configuration and the provider file.",
+      "common_causes": "A file had been cut to zero bytes, or replaced by another file.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "invalid_install_file_reference": {
       "category": "error",
@@ -8807,11 +8823,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A file reference of the selection (members, config or provider) is not a portable path relative to the install root (empty, over 1024 bytes, or with a backslash, a colon, a NUL, or an empty, . or .. segment), or its sha256 is not 64 lowercase hex digits. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "install\\active.json edited by hand, for example with a Windows path or an uppercase hash.",
-      "handling": "Reinstall or repair the installation with acsetup; do not edit install\\active.json."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: a file the selection named (members, config or provider) had no portable path relative to the install root (it was empty, over 1024 bytes, or held a backslash, a colon, a NUL, or an empty, . or .. segment), or its sha256 was not 64 lowercase hex digits.",
+      "common_causes": "install\\active.json had been edited by hand, for example with a Windows path or an uppercase hash.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "invalid_install_selection": {
       "category": "error",
@@ -8827,11 +8844,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection parses but is not one this build reads: its schema_version is not actingcommand.install-selection.v1, or its generation is 0. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "A selection written by an acsetup of another release, or edited by hand.",
-      "handling": "Reinstall or repair the installation with the acsetup of this release; do not edit install\\active.json."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection parsed but was not one the build read: its schema_version was not actingcommand.install-selection.v1, or its generation was 0.",
+      "common_causes": "The selection had been written by an acsetup of another release, or edited by hand.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_members_slot_mismatch": {
       "category": "error",
@@ -8847,11 +8865,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection's members reference is not <slot>/MEMBERS.json of the slot it selects. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "install\\active.json edited by hand, or put together from two installations.",
-      "handling": "Reinstall or repair the installation with acsetup; do not edit install\\active.json."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection's members file was not <slot>/MEMBERS.json of the slot it selected.",
+      "common_causes": "install\\active.json had been edited by hand, or put together from two installations.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_config_generation_mismatch": {
       "category": "error",
@@ -8867,11 +8886,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection's configuration reference does not lie under install/generations/<generation>/ of the generation the selection names. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "install\\active.json edited by hand, for example to point at a configuration of another generation or outside the generations folder.",
-      "handling": "Reinstall or repair the installation with acsetup; change the configuration only with acsetup --commit-config."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection's configuration did not lie under install/generations/<generation>/ of the generation the selection named.",
+      "common_causes": "install\\active.json had been edited by hand, for example to point at a configuration of another generation or outside the generations folder.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_provider_generation_mismatch": {
       "category": "error",
@@ -8887,11 +8907,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection names a provider file that does not lie under install/generations/<generation>/ of its generation, or that is the configuration file itself. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "install\\active.json edited by hand.",
-      "handling": "Reinstall or repair the installation with acsetup; do not edit install\\active.json."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection named a provider file that did not lie under install/generations/<generation>/ of its generation, or that was the configuration file itself.",
+      "common_causes": "install\\active.json had been edited by hand.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_selection_size_invalid": {
       "category": "error",
@@ -8907,11 +8928,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selection a launcher hands through ACTINGCOMMAND_INSTALL_SELECTION (or one acsetup checks before it commits it) is empty or larger than 16 KiB. An install\\active.json of that size read from disk is install_input_size_invalid instead. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "A launcher that passes an empty or cut variable, or the variable set by hand.",
-      "handling": "Start the program through the installation's launcher, or clear ACTINGCOMMAND_INSTALL_ROOT and ACTINGCOMMAND_INSTALL_SELECTION so that it reads install\\active.json."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. Was: the selection a launcher handed on in ACTINGCOMMAND_INSTALL_SELECTION, or one acsetup checked before it committed it, was empty or larger than 16 KiB. An install\\active.json of that size on disk was install_input_size_invalid.",
+      "common_causes": "A launcher passed an empty or cut variable, or the variable had been set by hand.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_previous_transition_mismatch": {
       "category": "error",
@@ -15471,11 +15493,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The slot locator install\\slot-<A|B>.lock of the slot a program runs from, or of the slot the selection names, does not exist. Every installed program takes this permanently empty file as its slot occupancy before it reads slot material, so the installation is incomplete. The program that reads it refuses; a Runtime already running keeps the selection it started with.",
-      "common_causes": "The locator deleted by hand, by a cleanup tool or by antivirus, or an installation copied without its install folder.",
-      "handling": "Reinstall or repair the installation with acsetup, which creates the locator; then start the program again."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: the lock file install\\slot-<A|B>.lock of the slot a program ran from, or of the slot the selection named, did not exist; every installed program took that permanently empty file before it read anything of the slot, and refused without it.",
+      "common_causes": "The lock file had been deleted by hand, by a cleanup tool or by antivirus, or the installation had been copied without its install folder.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_slot_lock_open_failed": {
       "category": "error",
@@ -15491,11 +15514,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The slot lock file install/slot-<A|B>.lock exists but cannot be opened.",
-      "common_causes": "Access denied to the install folder, or a program that holds the lock file open exclusively.",
-      "handling": "Close the program holding the file, check the install folder's permissions, then retry."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: the lock file install\\slot-<A|B>.lock existed but could not be opened.",
+      "common_causes": "Access to the install folder was denied, or a program held the lock file open exclusively.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_slot_in_use": {
       "category": "error",
@@ -15511,11 +15535,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The slot lock is held by another process in a way that excludes this one: the installer holds the slot exclusively while it writes it, or programs run from the slot while the installer wants it.",
-      "common_causes": "acsetup preparing or replacing that slot, or a Runtime, console or tool still running from it.",
-      "handling": "Wait for the installer to finish, or stop the programs running from the slot, then retry."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: another process held the slot's lock in a way that excluded this one: the installer held the slot exclusively while it wrote it, or programs ran from the slot while the installer wanted it.",
+      "common_causes": "acsetup was preparing or replacing that slot, or a Runtime, console or tool still ran from it.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_slot_lock_failed": {
       "category": "error",
@@ -15531,11 +15556,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The OS refused to lock the slot lock file install/slot-<A|B>.lock for a reason other than another holder.",
-      "common_causes": "A file system without lock support, or an OS error.",
-      "handling": "Keep the installation on a local NTFS volume; retry, and report the OS error when it repeats."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program takes a slot's lock any more. Was: the operating system refused to lock install\\slot-<A|B>.lock for a reason other than another holder.",
+      "common_causes": "A file system without lock support, or an operating system error.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "application_effect_requires_assigned_application": {
       "category": "error",
@@ -18836,12 +18862,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.190",
-      "description": "The result: the package package_id of server in a standard-pack game root books the key fact_key (resource_bookings; json_pointer the first booking of the key in its entry task's task.json), and no reading mark reads that key, neither one of the package itself nor one of the recognition maintenance package bundle.json declares for the server. A book opens on a real reading and stops after the runs a booking allows (max_runs), at a failed run and at every start; only a new real reading opens it again, and neither the package's own runs nor the reading run the scheduler sends for a key takes one, so a candidate that needs the key waits without end (contracts/resource-readings.md \"Bookings\"). The operation: the check of each package's bookings against the reading marks of the two packages, a mark's fact_key or capacity_fact_key alike. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list one per package and key among their warnings and check or write as before.",
-      "common_causes": "The key is spelt otherwise in the booking than in the mark; the reading mark was never written; the server's recognition maintenance package is not declared in maintenance.json, or another package that reads the key is taken for it.",
-      "handling": "Give the server's recognition maintenance package, or the package itself, a reading mark of the key, or correct the booking's fact_key; then check the root again. A key the screen never shows is not to be booked."
+      "description": "The package package_id of server books the resource key fact_key (resource_bookings), but no reading mark reads that key: none of the package itself and none of the recognition maintenance package that bundle.json declares for the server. json_pointer is the first booking of the key in the task.json of the package's entry task. The check of the game root goes on and refuses nothing; it gives one such warning for each package and key.",
+      "common_causes": "The booking spells the key otherwise than the reading mark; the reading mark was never written; the server's recognition maintenance package is not declared (maintenance.json), or only some other package reads the key.",
+      "handling": "Correct the booking's fact_key, or give the package or the server's recognition maintenance package a reading mark of the key and declare that package for the server; then run the check again. A key that no page shows is not to be booked. Until it is corrected and where scheduling.resource_book.enabled is on, the key's book opens only on a real reading and stops after max_runs runs, a failed run or a restart; tasks that need the key then wait until another package happens to read it, since neither this package nor the reading run the scheduler sends reads it."
     },
     "standard_pack_booking_amount_differs": {
       "category": "warning",
@@ -18865,12 +18891,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.190",
-      "description": "The result: the rule task_id of a standard-pack game root, held or not, writes that one run changes the pool pool_id by effect_amount (json_pointer the amount in its consumes or produces, in the file path), and its package package_id books booked_amount of the pool's key fact_key once per run on the same side (resource_bookings, per run): one of the two is wrong, since both say what one run changes (contracts/resource-readings.md \"Bookings\"). The operation: the comparison of each rule's whole amounts with the bookings of its package, the pool a ledger_fact pool whose observation is the key. An amount that is pending, read from a fact or written in thousandths, a pool the rule does not name on that side, and a key the package also books per confirmation of an operation on that side are not compared. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before.",
-      "common_causes": "One of the two declarations was changed and the other was not; the rule writes an average over several ends of the package while the booking names one end's amount; a price was read wrongly in one of them.",
-      "handling": "Establish from the screen what one run changes and write that number in both places: the booking's amount in the package's task.json, and the rule's amount at json_pointer in path. An amount that varies from run to run is not to be booked per run."
+      "description": "The rule task_id writes that one run changes the pool pool_id by effect_amount, while its package package_id books booked_amount of the pool's key fact_key once per run on the same side, consumed or produced. Both say what one run changes, so they cannot both be right. path and json_pointer are the rule's amount, in schedule.json or, where the rule takes its business part from there, in pack-catalog.json; where the rule names the pool more than once on that side, effect_amount is the sum and json_pointer the first entry. A held rule is compared too. The check refuses nothing.",
+      "common_causes": "One of the two was changed and the other was not; the rule writes an average over several ends of the package while the booking names one end's amount; an amount was read wrongly from the game in one of them.",
+      "handling": "Find out from what the game shows before and after a run what one run changes, and write that number in both places: the booking's amount in the task.json of the package's entry task, and the rule's amount at json_pointer in path. An average belongs in expected_amount_milli, which is not compared. An amount that varies from run to run is not to be booked per run. Then run the check again; until then the scheduler or the resource book may count a wrong amount. Also not compared are an amount that is pending or read from a fact, and a key the package books per confirmed operation on that side."
     },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",

@@ -554,7 +554,9 @@ actingcommand_contract::outcome_locations! {
         ParseRepairJournalTail => "parse_repair_journal_tail",
         ParseSqliteRecord => "parse_sqlite_record",
         ParseWriterMetadata => "parse_writer_metadata",
-        PrepareLedgerViewQuery => "prepare_ledger_view_query",
+        // `prepare_ledger_view_query`, `read_ledger_view_sequence` and `verify_ledger_prefix` are
+        // retired in 0.12.200 (Workflow #378, the coordinator's ruling of 12-28): a view page reads
+        // whole rows through the shared row reader and checks the stored head, and no prefix is kept.
         PrepareMigration => "prepare_migration",
         PrepareSqliteRead => "prepare_sqlite_read",
         ProjectEventPage => "project_event_page",
@@ -579,7 +581,6 @@ actingcommand_contract::outcome_locations! {
         ReadDatabaseFormat => "read_database_format",
         ReadJointCommit => "read_joint_commit",
         ReadLedgerView => "read_ledger_view",
-        ReadLedgerViewSequence => "read_ledger_view_sequence",
         /// Workflow #383 AO-1: reading the ledger back before a failed write is tried again.
         ReadBackLedgerWrite => "read_back_ledger_write",
         ReadLockedWriterMetadata => "read_locked_writer_metadata",
@@ -679,7 +680,6 @@ actingcommand_contract::outcome_locations! {
         VerifyImportTransaction => "verify_import_transaction",
         /// #422 LN-7c R: the scrub's and `ledger-maintenance verify`'s check of the frame index.
         VerifyLedgerFrameRefs => "verify_ledger_frame_refs",
-        VerifyLedgerPrefix => "verify_ledger_prefix",
         /// Workflow #468 S1: the check of the run index's extent.
         VerifyLedgerRunFacts => "verify_ledger_run_facts",
         VerifyLedgerViews => "verify_ledger_views",

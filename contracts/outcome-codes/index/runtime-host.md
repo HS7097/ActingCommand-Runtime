@@ -87,10 +87,10 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `blackout_active` | info | none | 0.12.0 | active | settled | written | A blackout covers the instance at evaluation or admission time. |
 | `blackout_approaching` | info | none | 0.12.0 | active | settled | written | An upcoming blackout leaves too little quiet time for this candidate. |
 | `blackout_run_stopped` | error | planned_stop | 0.12.0 | active | settled | written | A run that the Runtime had started itself was still active when a blackout began and was stopped at its next checkpoint. |
-| `c4_client_source_unsupported` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports c4 client source unsupported. |
+| `c4_client_source_unsupported` | error | none | 0.12.0 | active | settled | written | The host refused a client command because its request named the source adapter; the commands that the host records under the client that sent them are taken… |
 | `candidate_requires_explicit_disposition` | error | none | 0.12.0 | active | settled | written | Maintenance found a candidate ledger that needs an explicit disposition before ordinary processing can proceed. |
-| `capacity_gate_closed` | error | none | 0.12.198 | active | pending | written | The disk capacity gate closed: the free space of a volume the Runtime writes to fell below the hard line, or cannot be read. |
-| `capacity_gate_opened` | info | none | 0.12.198 | active | pending | written | The disk capacity gate opened again: every volume the Runtime writes to has at least limit_bytes free, the hard line. |
+| `capacity_gate_closed` | error | none | 0.12.198 | active | settled | written | The disk capacity gate closed: a volume the Runtime uses has less free space than the hard line, or its free space is not known. |
+| `capacity_gate_opened` | info | none | 0.12.198 | active | settled | written | The disk capacity gate opened again: every volume the Runtime uses has at least limit_bytes free, the hard line in effect. |
 | `capacity_installation_path_failed` | error | none | 0.12.0 | active | settled | written | Startup could not locate the installation directory needed for the host capacity check. |
 | `capacity_projection_poisoned` | error | none | 0.12.0 | active | settled | written | A poisoned lock prevented access to the host capacity projection or its resampling callback. |
 | `capacity_recorded_fact_missing` | error | none | 0.12.0 | active | settled | written | Capacity refresh requires an existing summary reference. |
@@ -231,7 +231,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `contained_task_navigation_route_missing` | warning | none | 0.12.0 | active | settled | written | Navigation located a page but found no eligible route from it to an entry page. |
 | `contained_task_outcome_comparison_conflict` | error | none | 0.12.0 | active | settled | written | The task selected an outcome key different from the only matching scheduling rule. |
 | `contained_task_outcome_declaration_missing` | error | declaration_error | 0.12.0 | active | settled | written | Settlement rejects a selected outcome key without a scheduling declaration. |
-| `contained_task_outcome_designated_effect_duplicate` | error | none | 0.12.0 | active | pending | written | The run's own package completed its designated effect more often than it may. |
+| `contained_task_outcome_designated_effect_duplicate` | error | none | 0.12.0 | active | settled | written | A run that succeeded was recorded as failed at its settlement, because its own package completed its designated effect more often than a run may: the one… |
 | `contained_task_outcome_designated_step_not_unique` | error | none | 0.12.0 | active | settled | written | A designated effect could not be tied to exactly one matching step finish for its latest attempt. |
 | `contained_task_outcome_disposition_invalid` | error | none | 0.12.0 | active | settled | written | The host could not build valid scheduling evidence or a disposition. |
 | `contained_task_outcome_effect_outside_executed_steps` | error | none | 0.12.0 | active | settled | written | A designated effect referred to a step outside the task's reported execution count. |
@@ -240,7 +240,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `contained_task_outcome_final_step_not_unique` | error | none | 0.12.0 | active | settled | written | The task history did not contain exactly one finish for the final step's latest attempt. |
 | `contained_task_outcome_mapping_conflict` | error | none | 0.12.0 | active | settled | written | Settlement rejects multiple scheduling rules matching the same terminal page, effect and uncertainty class. |
 | `contained_task_outcome_mapping_missing` | error | none | 0.12.0 | active | settled | written | No scheduling rule covered the final page and recorded effects in the required outcome class. |
-| `contained_task_outcome_progress_missing` | error | none | 0.12.0 | active | pending | written | Settlement requires a step count, matching grouped effect limits and an end for each layer the run opened. |
+| `contained_task_outcome_progress_missing` | error | none | 0.12.0 | active | settled | written | Settlement could not account for a run that succeeded: its step count, the repeat limits of its designated effect set, or the end of a layer it opened was… |
 | `contained_task_outcome_requires_success` | error | none | 0.12.0 | active | settled | written | A task that did not succeed reached scheduling settlement with a declaration. |
 | `contained_task_outcome_terminal_page_missing` | error | none | 0.12.0 | active | settled | written | A successful task reported its step count but no final page for the declared scheduling outcome. |
 | `contained_task_package_state_invalid` | error | none | 0.12.0 | active | settled | written | The run control already held a package identity. |
@@ -360,9 +360,9 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `emulator_autostart_host_split` | warning | none | 0.12.114 | active | settled | written | The shared start gate detected emulators on multiple desktops or a duplicated host service. |
 | `emulator_autostart_instance_unknown` | error | none | 0.12.0 | active | settled | written | The host could not resolve an automatic start target in its registered instances or current candidate list. |
 | `emulator_autostart_interrupted` | info | none | 0.12.0 | active | settled | written | Shutdown or draining interrupted a waiting automatic start or recognition claim before it proceeded. |
-| `emulator_autostart_memory_ready` | info | none | 0.12.191 | active | pending | written | The result (#503 MEM-5): the host's available physical memory (memory_available_bytes, of memory_total_bytes) is back at or above what an automatic emulator… |
-| `emulator_autostart_memory_short` | warning | none | 0.12.191 | active | pending | written | The result (#503 MEM-5): automatic emulator starts are put off because the host's available physical memory (memory_available_bytes, of memory_total_bytes) is… |
-| `emulator_autostart_memory_waited_out` | warning | none | 0.12.191 | active | pending | written | The result (#503 MEM-5): an automatic emulator start put off for want of physical memory has waited its longest time (emulator_control.start_memory_wait_ms) and… |
+| `emulator_autostart_memory_ready` | info | none | 0.12.191 | active | settled | written | The host's available physical memory is back at or above the line, and the automatic emulator start whose turn it is passes the start gate. |
+| `emulator_autostart_memory_short` | warning | none | 0.12.191 | active | settled | written | The start gate put off an automatic emulator start because the host's available physical memory is below what such a start asks for; nothing was started. |
+| `emulator_autostart_memory_waited_out` | warning | none | 0.12.191 | active | settled | written | An automatic emulator start that waited for physical memory has waited its longest time (emulator_control.start_memory_wait_ms) and passes the start gate… |
 | `emulator_autostart_network_ready` | info | none | 0.12.0 | active | settled | written | The host reported internet access and cleared the automatic start's network wait. |
 | `emulator_autostart_network_status_unknown` | warning | none | 0.12.0 | active | settled | written | The host could not determine internet connectivity and let the automatic start proceed to its remaining checks. |
 | `emulator_autostart_network_unready` | error | environment_fault | 0.12.0 | active | settled | written | The automatic start was refused because the host still reported no internet access at the wait limit. |
@@ -424,9 +424,9 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `execution_capability_profile_merge_invalid` | error | none | 0.12.0 | active | settled | written | The provider and local capability rows failed to form a valid combined profile. |
 | `execution_configuration_timeout_overflow` | error | none | 0.12.0 | active | settled | written | Backend registration could not represent a timeout in unsigned 64-bit milliseconds. |
 | `expired_queue_context_missing` | error | none | 0.12.0 | active | settled | written | The scheduler removed an expired queue entry, but the host lacked its context to record expiry. |
-| `external_adb_command_refused` | warning | none | 0.12.194 | active | pending | written | The program of an external step ran an adb command the Runtime's adb guard does not pass on, so the command never reached adb. |
-| `external_adb_server_changed` | error | none | 0.12.194 | active | pending | written | After an external step the machine's adb server was not the process it was before the step (replaced_pid): another one listens on its port (pid), or none does… |
-| `external_adb_server_unknown` | warning | none | 0.12.194 | active | pending | written | The Runtime cannot tell which process is this computer's adb server: nothing listens on its port (adb_port), or the system did not say (os_error). |
+| `external_adb_command_refused` | warning | none | 0.12.194 | active | settled | written | The program of an external step ran an adb command that the Runtime's adb guard refuses, so the command never reached adb. |
+| `external_adb_server_changed` | error | none | 0.12.194 | active | settled | written | Once the program of an external step had ended, this computer's adb server was not the process it was before the step, or could no longer be told to be. |
+| `external_adb_server_unknown` | warning | none | 0.12.194 | active | settled | written | The Runtime cannot tell which process is this computer's adb server: nothing listens on its port (adb_port), or, on a port other than 5037, more than one… |
 | `external_probe_cap_reached` | warning | none | 0.12.165 | active | settled | written | An external probe stopped retaining events at its count or byte limit. |
 | `external_probe_level_lowered` | warning | none | 0.12.165 | active | settled | written | The host requested event probing instead of the configured frame probing for an external step. |
 | `external_run_tree_unconfirmed` | error | environment_fault | 0.12.165 | active | settled | written | The Runtime ended an external program that a package step had started, but could not confirm that all its processes are gone. |
@@ -512,7 +512,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `host_test_observation_sink_lock_poisoned` | error | none | 0.12.0 | active | settled | written | A test could not install its observer of the host's request handling because an earlier panic had poisoned the lock around the place where the observer is kept. |
 | `input_acipb_frame_required` | error | none | 0.12.171 | active | settled | written | The ACIPB touch path refused a coordinate gesture because no usable frame reference was supplied. |
 | `input_acipb_unsupported` | error | none | 0.12.171 | active | settled | written | The ACIPB input path rejected an unsupported action or unusable gesture plan before sending that input. |
-| `input_action_unsupported` | error | none | 0.12.0 | active | settled | written | The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. |
+| `input_action_unsupported` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `input_execution_plan_invalid` | error | none | 0.12.0 | active | settled | written | The converted vertical-brake drag failed the event plan check. |
 | `input_frame_unavailable` | error | none | 0.12.0 | active | settled | written | The host denied input because it could not resolve the supplied frame reference in the target's execution session. |
 | `input_ios_failed` | error | environment_fault | 0.12.116 | active | settled | written | An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. |
@@ -551,7 +551,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `install_ticket_mismatch` | error | none | 0.12.0 | retired | settled | written | The Runtime refused the installer's abort, shutdown commit or release because the request's ticket differed from the live transition ticket. |
 | `install_transition_conflict` | error | none | 0.12.0 | retired | settled | written | The Runtime refused the installer's request to begin a drain because admission was closed or the transition identity was already in use. |
 | `install_transition_unknown` | error | none | 0.12.0 | retired | settled | written | The Runtime had no live install transition matching a query, or none at all for a ticketed action, and refused the installer's request. |
-| `instance_change_refused` | error | none | 0.12.131 | active | pending | written | An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem… |
+| `instance_change_refused` | error | none | 0.12.131 | active | settled | written | The Runtime refused an ApplyInstanceChange, the request that changes one instance or the external runners while it runs; instance_change_problem says why. |
 | `instance_entry_blocked` | info | none | 0.12.77 | active | settled | written | An earlier entry failure is blocking policy work on the instance. |
 | `instance_entry_blocked_awaiting_person` | warning | none | 0.12.77 | active | settled | written | An instance has spent at least the attention interval in an entry-blocked stretch without a run being let in. |
 | `instance_entry_blocked_recovery_failed` | warning | none | 0.12.77 | active | settled | written | Entry recovery ended without clearing the instance's entry problem. |
@@ -563,11 +563,11 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `instance_idle_action` | info | none | 0.12.13 | active | settled | written | The host recorded an idle action or its wake or scheduling state. |
 | `instance_idle_action_unsupported` | warning | none | 0.12.13 | active | settled | written | The idle planner could not use an action because a required wake path was missing, or a return-home declaration was missing or could not be read. |
 | `instance_idle_held_after_failed_stop` | warning | none | 0.12.139 | active | settled | written | The idle planner withheld an action during the backoff after a failed emulator stop. |
-| `instance_idle_rest_here_not_back` | warning | none | 0.12.193 | active | pending | written | Workflow #526 rest here (contracts/device-group.md "The member the device rests on"): the result: a move of an idle device shared by several applications had… |
-| `instance_idle_rest_here_set_aside` | warning | none | 0.12.193 | active | pending | written | Workflow #526 rest here (contracts/device-group.md "The member the device rests on"): the result: an idle device shared by several applications was to move to… |
-| `instance_idle_rest_here_taken_meanwhile` | info | none | 0.12.193 | active | pending | written | Workflow #526 rest here (contracts/device-group.md "The member the device rests on"): right before the Runtime started alias on an idle device shared by several… |
+| `instance_idle_rest_here_not_back` | warning | none | 0.12.193 | active | settled | written | A move of an idle device had asked to stop alias, the application in front, and then failed; alias was to be started again once, and that was not tried or did… |
+| `instance_idle_rest_here_set_aside` | warning | none | 0.12.193 | active | settled | written | An idle device shared by several applications was to move to alias, the member it is told to rest on (idle.rest_device_here), and the move failed, so it is set… |
+| `instance_idle_rest_here_taken_meanwhile` | info | none | 0.12.193 | active | settled | written | Right before the Runtime started alias on an idle device shared by several applications, another application showed in front: application_id, neither the home… |
 | `instance_idle_rest_withheld` | warning | none | 0.12.181 | active | settled | written | An instance whose idle action rests it has been free for at least idle.return_home_min_gap_ms and has still not rested; idle_hold names what held it. |
-| `instance_idle_standby_set_aside` | warning | none | 0.12.192 | active | pending | written | Workflow #526 standby (contracts/runtime-config.md "The standby package"): the result: a rest of the instance on its standby package (package_id,… |
+| `instance_idle_standby_set_aside` | warning | none | 0.12.192 | active | settled | written | A rest of an idle instance on its standby package (package_id, the key idle.standby_package) did not leave it on that package's screen, so the package is set… |
 | `instance_idle_stop_withheld` | warning | none | 0.12.77 | active | settled | written | The idle planner withheld another close or stop after a wake that had not led to a qualifying task admission. |
 | `instance_lock_poisoned` | error | none | 0.12.12 | active | settled | written | The host found a poisoned per-instance guard, cleared its poison and reported an instance fault for containment. |
 | `instance_not_running` | error | none | 0.12.0 | active | pending | written | The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, or another… |
@@ -652,7 +652,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `live_view_unsupported` | error | none | 0.12.182 | active | settled | written | The host could not identify a supported capture backend for this live view. |
 | `maintenance_arguments_invalid` | error | none | 0.12.0 | active | settled | written | Ledger maintenance rejected an invalid operation and argument combination or a frame query against a nonformal root. |
 | `maintenance_artifact_material_unavailable` | error | none | 0.11.5 | active | settled | written | Ledger maintenance refused to verify a root over its recorded artifact evictions: a segment source had an eviction or a formal root had an eviction intent… |
-| `maintenance_check_interrupted` | error | none | 0.12.195 | active | pending | written | ledger-maintenance verify --structure was stopped before it reached the end of the database file. |
+| `maintenance_check_interrupted` | error | none | 0.12.195 | active | settled | written | actingd ledger-maintenance verify --structure was stopped before it reached the end of the state database file. |
 | `maintenance_evidence_capacity_exceeded` | error | none | 0.12.0 | active | settled | written | Predictive maintenance exceeded the evidence limit for duration or confidence samples. |
 | `maintenance_evidence_timestamp_missing` | error | none | 0.12.0 | active | settled | written | A suggested maintenance recheck lacked an evidence timestamp. |
 | `maintenance_io_failed` | error | none | 0.12.0 | active | settled | written | The operating system refused to create the ledger restore target directory. |
@@ -683,7 +683,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `monitor_probe_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted because it could not issue the identities for a monitor probe. |
 | `monitor_record_dropped` | info | none | 0.12.137 | active | settled | written | Startup omitted a configured monitor for an alias absent from the active registry and recorded a clear for it. |
 | `monitor_record_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor record invalid. |
-| `monitor_recovery_fencing_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor recovery fencing state invalid. |
+| `monitor_recovery_fencing_state_invalid` | error | none | 0.12.0 | active | settled | written | An active lease named the wrong owner or instance during monitor recovery coordination or emulator control. |
 | `monitor_revision_overflow` | error | none | 0.12.0 | active | settled | written | The monitor registry could not advance its revision for a change. |
 | `monitor_source_changed` | error | none | 0.12.0 | active | settled | written | The legacy monitor journal yielded a different byte count than its metadata reported. |
 | `monitor_state_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct a monitor schedule or attach its next state to a probe result. |
@@ -706,7 +706,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `observation_package_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent the deadline for admitting a contained page observation. |
 | `observation_path_not_absolute` | error | none | 0.12.0 | active | settled | written | The host rejected a page observation or Lab operation because its package path was not absolute. |
 | `observation_recognition_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted after reading the captured frames because it could not allocate a page recognition identifier. |
-| `observation_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports observation result invalid. |
+| `observation_result_invalid` | error | none | 0.12.0 | active | settled | written | A page observation was evaluated and recorded, but the host's last check refused the assembled result. |
 | `observation_samples_interrupted` | error | none | 0.12.4 | active | settled | written | An input intent for the same instance fell within the capture sequence, so the host or Lab client rejected the frame set. |
 | `observation_verified_artifact_mismatch` | error | none | 0.12.0 | active | settled | written | A verification event did not name exactly the returned evidence artifact. |
 | `observation_verified_event_missing` | error | none | 0.12.0 | active | settled | written | The host lacked a required verification event after publishing evidence. |
@@ -797,12 +797,12 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `person_required_pending` | info | none | 0.12.116 | active | settled | written | Policy held work on an instance with an outstanding request for human intervention. |
 | `planning_document_invalid` | error | none | 0.12.0 | active | settled | written | The host denied a planning request because an input document could not be decoded as the required kind. |
 | `planning_fact_unknown` | info | none | 0.12.0 | active | settled | written | A policy predicate lacked a usable fact and generated a detection planning signal. |
-| `player_hold_acquiring` | error | none | 0.12.35 | active | pending | written | The hold is still being acquired (requesting, draining or handing_back): the same acquire again, or a release, is refused. |
+| `player_hold_acquiring` | error | none | 0.12.35 | active | settled | written | A player hold request was refused because that hold was still being set up (hold_phase requesting, draining or handing_back): the same acquire had been sent… |
 | `player_hold_active` | error | none | 0.12.35 | active | settled | written | A player hold would block a backend switch before the session closes. |
-| `player_hold_already_held` | error | none | 0.12.35 | active | pending | written | AcquirePlayerHold refused: the instance already has another player hold. |
+| `player_hold_already_held` | error | none | 0.12.35 | active | settled | written | A request to take an instance for a person to play (AcquirePlayerHold) was refused because that instance, or another one on the same device, was already held… |
 | `player_hold_drain_incomplete` | error | none | 0.12.35 | active | settled | written | Reserved for an acquire of a player hold that failed because a run had not reached a checkpoint by the grace deadline, 30 s after the drain timeout. |
 | `player_hold_dropped` | warning | none | 0.12.35 | active | settled | written | Reserved for the start line that a stored player hold was dropped because its instance (alias) is no longer registered. |
-| `player_hold_expectation_mismatch` | error | none | 0.12.35 | active | pending | written | ReleasePlayerHold refused: expected owner_epoch, hold_id or revision is not the current one; the values carry the current ones (the last three absent without a… |
+| `player_hold_expectation_mismatch` | error | none | 0.12.35 | active | settled | written | Reserved for a ReleasePlayerHold refused because the owner epoch, hold identity or revision it expected is not the current one. |
 | `player_hold_fact_invalid` | error | none | 0.12.35 | active | settled | written | Reserved for a start refused because the stored record of the player holds, the runtime fact host.player_hold, is damaged. |
 | `player_hold_fact_untagged` | error | none | 0.12.35 | active | settled | written | Reserved for a start refused because stored player holds would be lost: ledger_observer.tag.workbench_patterns does not cover host.player_hold. |
 | `player_hold_handback_busy` | error | none | 0.12.35 | active | settled | written | Reserved for an acquire of a player hold that failed because the instance was still busy, or the close of its session had not started, at the grace deadline. |
@@ -837,7 +837,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `policy_decision_identity_conflict` | error | none | 0.12.0 | active | settled | written | A policy decision identity was reused inconsistently or appeared twice in recovered dispatch history. |
 | `policy_decision_not_host_evaluated` | error | none | 0.12.0 | active | settled | written | The host found no retained trusted evaluation for the proposed dispatch decision. |
 | `policy_detection_budget_overflow` | error | none | 0.12.0 | active | settled | written | The detection planner could not add a dispatch or reserved duration to the window's usage counters. |
-| `policy_detection_budget_profile_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection budget profile mismatch. |
+| `policy_detection_budget_profile_mismatch` | error | none | 0.12.0 | active | settled | written | The detection budget did not match its catalog profile, instance scope or resolved window terms. |
 | `policy_detection_budget_receipt_mismatch` | error | none | 0.12.0 | active | settled | written | The detection signal's usage figures did not support the reservation or quota exhaustion it claimed. |
 | `policy_detection_budget_window_mismatch` | error | none | 0.12.0 | active | settled | written | The host could not resolve an active profile window at the detection signal's timestamp. |
 | `policy_detection_instance_missing` | error | none | 0.12.0 | active | settled | written | A detection suggestion named an instance absent from the evaluation facts. |
@@ -854,7 +854,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `policy_dispatch_intent_missing` | error | none | 0.12.0 | active | settled | written | The host could not associate a policy record with exactly one matching dispatch intent. |
 | `policy_dispatch_intent_not_unique` | error | none | 0.12.0 | active | settled | written | The host halted online settlement selection because a pending decision did not have exactly one matching intent. |
 | `policy_dispatch_lifecycle_invalid` | error | none | 0.12.0 | active | settled | written | A policy dispatch transition contradicted the original intent, expected prior state or ledger order. |
-| `policy_dispatch_not_admitted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch not admitted. |
+| `policy_dispatch_not_admitted` | error | none | 0.12.0 | active | settled | written | The current dispatch state cannot support the requested execution or completion check. |
 | `policy_dispatch_not_pinned` | error | none | 0.12.0 | active | settled | written | The host could not complete a policy dispatch because its catalog generation was not pinned for that decision. |
 | `policy_dispatch_order_corrupt` | error | none | 0.12.0 | active | settled | written | The rebuilt dispatch order referenced a missing decision. |
 | `policy_dispatch_sequence_conflict` | error | none | 0.12.0 | active | settled | written | A new dispatch intent would reuse an occupied ledger sequence in the dispatch order index. |
@@ -916,7 +916,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `policy_rerun_waiting` | info | none | 0.12.0 | active | settled | written | The rerun pacing gate deferred a task and instance while the stage was high or still settling. |
 | `policy_resource_metadata_untrusted` | error | none | 0.12.0 | active | settled | written | Policy input validation found an instance assigned to a host missing from the resource snapshot. |
 | `policy_retry_backoff_active` | error | none | 0.12.0 | active | settled | written | The policy host held back a task because its previous failure's retry delay had not elapsed. |
-| `policy_retry_round_ended` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy retry round ended. |
+| `policy_retry_round_ended` | error | none | 0.12.0 | active | settled | written | The host rejected an immediate retry because the dispatch no longer qualified for its original retry round. |
 | `policy_retry_time_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent the next retry time while classifying a policy failure. |
 | `policy_run_admission_conflict` | error | none | 0.12.0 | active | settled | written | The scheduling outcome could not be tied to one matching admission for the run. |
 | `policy_run_admission_invalid` | error | none | 0.12.0 | active | settled | written | The selected admission lacked a dispatch-admitted payload. |
@@ -926,12 +926,12 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `policy_run_decision_mismatch` | error | none | 0.12.0 | active | settled | written | The Runtime would halt if settlement named a different decision from its run context. |
 | `policy_run_dispatch_unknown` | error | none | 0.12.0 | active | settled | written | The host could not find the dispatch named by a policy run context. |
 | `policy_run_execution_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The instance validated for execution differed from the instance or backend provenance resolved earlier for the scheduled run. |
-| `policy_run_failure_severity_ambiguous` | error | none | 0.12.0 | active | settled | written | The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or… |
+| `policy_run_failure_severity_ambiguous` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `policy_run_failure_state_invalid` | error | none | 0.12.0 | active | settled | written | Scheduled failure settlement received an unexpected receipt state. |
 | `policy_run_failure_terminal_conflict` | error | none | 0.12.0 | active | settled | written | Failure settlement found conflicting task terminals or an unsupported cancellation terminal for the scheduled run. |
 | `policy_run_failure_terminal_invalid` | error | none | 0.12.0 | active | settled | written | The sole failed-task event did not contain the committed semantic failure needed to settle the scheduled run. |
 | `policy_run_failure_terminal_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduled request failure did not reference the unique recorded task failure correctly. |
-| `policy_run_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run identity mismatch. |
+| `policy_run_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduled run's package path differed from its procedure's binding, or its decision, catalog, owner or request identity disagreed with its admission… |
 | `policy_run_identity_missing` | error | none | 0.12.0 | active | settled | written | The host lacked a required run, request, correlation, instance or lease link in scheduling history. |
 | `policy_run_lease_fact_not_unique` | error | none | 0.12.0 | active | settled | written | The host could not establish a unique lease grant for the scheduled run from the matching ledger events. |
 | `policy_run_lease_instance_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduled instance resolved to a different identifier from the instance covered by the lease. |
@@ -957,7 +957,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `policy_seed_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not encode the policy seed inputs. |
 | `policy_settlement_dispatch_closed` | info | none | 0.12.51 | active | settled | written | Startup closed a dispatch whose settlement an earlier startup had refused. |
 | `policy_settlement_dispatch_left_open` | warning | none | 0.11.6 | active | settled | written | Startup still found a scheduled dispatch open after reconciliation or recognized a repeat settlement refusal. |
-| `policy_settlement_dispatch_unsettled` | error | none | 0.11.6 | active | pending | written | A start could not settle a scheduled run: the host's recovery or the ledger refused its settlement (failure_code is the refusal's code). |
+| `policy_settlement_dispatch_unsettled` | error | none | 0.11.6 | active | settled | written | A Runtime start could not settle a scheduled run left open by an earlier start: the host's recovery or the ledger refused its settlement, and failure_code is… |
 | `policy_settlement_fact_overflow` | error | none | 0.12.0 | active | settled | written | A settled duration, failure count or completion time would not fit in a signed 64-bit runtime fact. |
 | `policy_settlement_facts_skipped` | warning | none | 0.12.52 | active | settled | written | Startup stopped writing settlement facts for one task and instance after a record could not be formed or accepted. |
 | `policy_settlement_instance_unknown` | error | none | 0.12.0 | active | settled | written | The host halted because the settled task's instance alias could not be resolved for live fact publication. |
@@ -1074,7 +1074,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `recovery_ladder_adb_not_ready` | error | environment_fault | 0.12.0 | active | settled | written | An ADB entry check failed before recovery could proceed with an application stop or return-home package. |
 | `recovery_ladder_claim_request_invalid` | error | none | 0.12.0 | active | settled | written | A bad recovery claim would block lease transfer and could halt the host at construction or fence the instance at handoff. |
 | `recovery_ladder_continuation_granted_early` | error | none | 0.12.0 | active | settled | written | Recovery expected a queued continuation but received an immediate lease grant. |
-| `recovery_ladder_drain_requested` | error | planned_stop | 0.12.0 | active | pending | TBD | A stuck-recovery rung ended because the Runtime's admission was stopping at the ladder's holding check while the ladder held its instance: a Runtime shutdown… |
+| `recovery_ladder_drain_requested` | error | planned_stop | 0.12.0 | active | settled | written | A recovery holding check found the Runtime's admission stopping, and recovery yielded before the next guarded step. |
 | `recovery_ladder_drill_already_running` | error | none | 0.12.0 | active | settled | written | The host denied a recovery drill because a ladder was already running or queued on the instance's device and the rules suppress overlapping requests. |
 | `recovery_ladder_drill_cooling_down` | error | none | 0.12.0 | active | settled | written | The host denied the drill while the recovery cooldown was still active. |
 | `recovery_ladder_drill_disabled` | error | none | 0.12.0 | active | settled | written | The host denied a recovery drill because recovery was disabled for the instance. |
@@ -1165,7 +1165,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `runtime_debug_context_missing` | error | none | 0.12.0 | active | settled | written | The host found no debug run for the supplied correlation when recording a lab run event or exporting evidence. |
 | `runtime_debug_context_missing_after_terminal` | error | none | 0.12.0 | active | settled | written | The host would halt if the debug context disappeared after the lab run terminal was recorded. |
 | `runtime_evidence_export_conflict` | error | none | 0.12.0 | active | settled | written | The debug run already has a completed evidence export with a different requested destination or task outcome. |
-| `runtime_fact_capacity_exceeded` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime fact capacity exceeded. |
+| `runtime_fact_capacity_exceeded` | error | none | 0.12.0 | active | settled | written | The Runtime fact store refused a new scoped key at capacity. |
 | `runtime_fact_instance_unknown` | error | none | 0.12.0 | active | settled | written | The host could not link a Runtime fact change to a registered instance. |
 | `runtime_fact_missing` | error | none | 0.12.0 | active | settled | written | Invalidation found no Runtime fact for the selected scope and key. |
 | `runtime_fact_refresh_status_too_large_for_frame` | error | none | 0.12.0 | active | settled | written | The host denied the fact refresh status read because its complete reply exceeded one frame. |
@@ -1219,7 +1219,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `safe_reset_request_identity_reused` | error | none | 0.12.0 | active | settled | written | Safe reset found records under the request identifier with a different correlation or linked instance. |
 | `saved_ocr_deadline_exceeded` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR reached its time limit at a processing checkpoint. |
 | `saved_ocr_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The host could not compute the end time of a saved-frame OCR request. |
-| `saved_ocr_evaluation_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports saved ocr evaluation failed. |
+| `saved_ocr_evaluation_failed` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR evaluation failed for the selected target. |
 | `saved_ocr_package_invalid` | error | none | 0.12.0 | active | settled | written | The host could not load the recognition package for saved-frame OCR. |
 | `saved_ocr_provider_unavailable` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR read the verified image but found no vision provider on the execution kernel. |
 | `saved_ocr_serialization_failed` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR completed evaluation but could not encode the diagnostic report as JSON. |
@@ -1228,7 +1228,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `saved_source_artifact_evicted` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR found a recorded eviction for the requested artifact. |
 | `saved_source_artifact_eviction_failed` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR found that an earlier attempt to delete the requested image had failed, so it did not use the image. |
 | `saved_source_artifact_mismatch` | error | none | 0.12.0 | active | settled | written | The saved artifact does not match its creation or verification record, or those events do not belong to the cited capture. |
-| `saved_source_artifact_pending_eviction` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports saved source artifact pending eviction. |
+| `saved_source_artifact_pending_eviction` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR found a recorded intent to delete the requested image without an outcome, so it did not use the image. |
 | `saved_source_artifact_unverified` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR would reject an artifact without availability evidence in a material-checked snapshot. |
 | `saved_source_capture_invalid` | error | none | 0.12.0 | active | settled | written | The host would refuse saved-frame OCR if a capture completion lacked its completed capture payload. |
 | `saved_source_event_mismatch` | error | none | 0.12.0 | active | settled | written | At least one saved creation, verification or capture event did not match the requested event and frame. |
@@ -1248,7 +1248,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `scheduling_pause_displaced` | info | none | 0.12.169 | active | settled | written | A standing pause displaced an existing timed instance pause. |
 | `scheduling_pause_drain_count_overflow` | error | none | 0.12.0 | active | settled | written | The host could not count all finished or cancelled runs during a scheduling pause. |
 | `scheduling_pause_drain_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The host could not calculate the instance pause drain deadline or its grace limit. |
-| `scheduling_pause_drain_incomplete` | error | none | 0.12.0 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) failed because runs of the instance were still in… |
+| `scheduling_pause_drain_incomplete` | error | none | 0.12.0 | active | settled | written | A tool's hold on an instance, for an install operation, a recording or a takeover, failed because runs of the instance were still in flight when its waiting… |
 | `scheduling_pause_drain_interrupted` | error | none | 0.12.0 | active | settled | written | Runtime shutdown interrupted the contained-run drain for a quiet-or-lift pause. |
 | `scheduling_pause_draining` | error | none | 0.12.0 | active | settled | written | Resume was denied while a non-standing instance pause was still draining runs. |
 | `scheduling_pause_dropped` | info | none | 0.12.0 | active | settled | written | The start dropped an instance's scheduling pause because the instance (alias) is not registered in the new configuration. |
@@ -1322,7 +1322,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `stuck_recovery_instance_unknown` | error | none | 0.12.0 | active | settled | written | Startup stopped because a stuck-recovery setting named an unregistered instance. |
 | `suspended_frame_missing` | info | none | 0.12.0 | active | settled | written | The suspension report could not compare two runs because at least one lacked a recorded error frame reference. |
 | `suspended_frame_unreadable` | warning | none | 0.12.0 | active | settled | written | The suspension report found both frame references but could not read and verify at least one artifact. |
-| `suspended_ledger_incomplete` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports suspended ledger incomplete. |
+| `suspended_ledger_incomplete` | error | none | 0.12.0 | active | settled | written | The read-only suspension report (actingd suspended) could not read the state root's ledger to its end and gave no report. |
 | `suspended_ledger_unavailable` | error | none | 0.12.0 | active | settled | written | The suspension reporter could not access the state directory or read the ledger evidence it needed. |
 | `synthetic_request_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected an internal request for lease event links or a recovery observation. |
 | `system_clock_overflow` | error | none | 0.12.0 | active | settled | written | A system or capture timestamp exceeded the unsigned 64-bit Unix millisecond range. |

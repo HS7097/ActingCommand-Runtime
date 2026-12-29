@@ -8,7 +8,8 @@
 //! - `words`: what is said over it, a line of JSON each way; `asked`: a gate as the Runtime's host asks
 //!   the one it keeps. These two and the codes are on every platform, since the host is.
 //! - `start`: what a gate of an installation is started with, and its start; and which adb an
-//!   installation has, by which the gate tells another one's.
+//!   installation has, by which the gate tells another one's. `wmi`: the start where the job of whoever
+//!   starts it lets no process leave it.
 //! - `keep`: whether the gate that stands is the installation's, and what is done where it is not. The
 //!   watchdog's tick and the Runtime both go by it.
 //!
@@ -27,6 +28,8 @@ mod owner;
 mod pipe;
 #[cfg(windows)]
 mod start;
+#[cfg(windows)]
+mod wmi;
 mod words;
 
 pub use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules, is_adb};
