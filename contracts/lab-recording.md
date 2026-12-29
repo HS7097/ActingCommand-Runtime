@@ -2822,6 +2822,9 @@ recording persistence. The global parser handles the flag at any position.
 - `capture --record` takes the frame through the Runtime as `capture` does; `--out` becomes
   optional. Output adds `record{status:"frame_recorded", record_id, record_started_at_unix_ms,
   step, step_opened, frame, closed_step}`.
+  The Lab admits the frame before it creates the output directory or writes `--out`. A refusal
+  leaves an existing file untouched. When requested, the file receives the admitted PNG before
+  the recording is saved; an output error is a device error and appends no frame or step.
 - Workflow #449 REC-ARCH: every action performed with `--record` names in its answer's `record` the
   recording it entered and the step it became: `record_id`, `record_started_at_unix_ms` (when that
   recording started, its session header's `started_at_unix_ms`) and `step`, added beside the
@@ -3812,7 +3815,11 @@ smaller instance.
     first asks the Runtime how its frame gate maps the instance's frame to the base for that
     game under the display layout rule in effect
     (`DisplayRuleView`, [display-adapter.md](display-adapter.md) section 11, "The rule in effect"):
-    the start on its connection, the first frame on a connection of its own. A pure scale goes on;
+    the start on its connection, the first frame on a connection of its own. For `capture --record`
+    the question names the verified observation's `frame_id` when the Runtime declares
+    `runtime-client` 45 or later, otherwise neither frame nor rotation. With `--require-fresh`
+    the comparison must pass first: only the second observation supplies both ID and picture.
+    A pure scale goes on;
     a translation (a safe area's insets, a factor, a display within a pixel by height) is refused
     `display_map_unresolved` (`translation_unsupported`) at `display_map_build`; the gate's
     refusal with its own outcome; a question that cannot be answered (a Runtime that does not serve

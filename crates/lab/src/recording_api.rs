@@ -2667,7 +2667,7 @@ pub fn record_attach_frame(
     lock: &RecordingLock,
     request: AttachFrameRequest,
 ) -> LabResult<AttachFrameOutcome> {
-    attach_device_frame(lock, request, &mut |question: &DisplayQuestion| {
+    record_attach_frame_judged(lock, request, &mut |question: &DisplayQuestion| {
         Err(display_unasked(question))
     })
 }
@@ -2675,21 +2675,24 @@ pub fn record_attach_frame(
 /// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
 /// display, items 3 to 5): [`record_attach_frame`] whose caller asks the Runtime, through `judge`,
 /// how its frame gate maps the first frame of a display that is a pure scale of the recording's
-/// base (`DisplayRuleView`); `capture --record` and `observe --capture --record` record so.
+/// base (`DisplayRuleView`). A capture that can name an output file uses
+/// [`record_attach_frame_with_output`] directly.
 pub fn record_attach_frame_judged(
     lock: &RecordingLock,
     request: AttachFrameRequest,
     judge: &mut dyn FnMut(&DisplayQuestion) -> LabResult<()>,
 ) -> LabResult<AttachFrameOutcome> {
-    attach_device_frame(lock, request, judge)
+    record_attach_frame_with_output(lock, request, judge, None)
 }
 
-/// A device frame arrived on the open recording of `lock` ([`DeviceFrame::decode`] with `judge`),
-/// saved, and the answer of its arrival.
-fn attach_device_frame(
+/// `capture --record`: admit the frame in memory before touching `--out`. Write the same PNG
+/// the recording admitted (already reduced, if needed) before committing the recording, so a
+/// refusal leaves the output alone and an output error leaves the recording alone.
+pub fn record_attach_frame_with_output(
     lock: &RecordingLock,
     request: AttachFrameRequest,
     judge: &mut dyn FnMut(&DisplayQuestion) -> LabResult<()>,
+    out: Option<&Path>,
 ) -> LabResult<AttachFrameOutcome> {
     let mut session = open_session(lock)?;
     let device = DeviceFrame::decode(request, &session.recording, judge)?;
@@ -2700,6 +2703,12 @@ fn attach_device_frame(
         &device.meta,
         &device.label,
     )?;
+    if let Some(path) = out {
+        let admitted = session.cache.get(&arrival.frame.sha256).ok_or_else(|| {
+            LabError::device("the admitted frame is missing from the recording cache")
+        })?;
+        write_next_frame(path, &admitted.png)?;
+    }
     save(&mut session)?;
     Ok(frame_recorded(
         &session.recording,
@@ -2712,10 +2721,9 @@ fn attach_device_frame(
 
 /// The owner's direction of 12-20 (the coordinator's rulings of 12-20, item 8;
 /// `contracts/lab-recording.md`, "`--record` on device commands"): the bytes a device frame `png`
-/// is stored as in the recording of `lock`, which a file a command writes of the frame holds
-/// (`capture --record --out`, `do --capture --record --next-frame-out`): the frame reduced to the
-/// recording's base ([`recorded_png`]) on a display that is a pure scale of the base its header
-/// names, `Some`; `None` on every other display, the PNG itself written as before: a frame of the
+/// is stored as in the recording of `lock`, for `do --capture --record --next-frame-out`:
+/// `Some` for a pure scale of the base its header names, the frame reduced to that base
+/// ([`recorded_png`]); `None` on every other display, the PNG itself written as before: a frame of the
 /// base size is read no further than its header, byte for byte as before, and a frame whose size
 /// cannot be read is left to the recording's own refusal.
 pub fn record_stored_png(lock: &RecordingLock, png: &[u8]) -> LabResult<Option<Vec<u8>>> {
@@ -3319,7 +3327,7 @@ fn next_frame(
             write_next_frame(path, stored.as_deref().unwrap_or(&frame.png))
         })
         .transpose()?;
-    let attached = attach_device_frame(lock, frame, &mut |question: &DisplayQuestion| {
+    let attached = record_attach_frame_judged(lock, frame, &mut |question: &DisplayQuestion| {
         ports.judge_display(question)
     })?;
     Ok((attached, written))
@@ -3497,7 +3505,7 @@ pub fn record_before_frame(
             admit_pressed_first_frame(recording, stored_size(recording, first.size()))?;
         }
         let arrived =
-            attach_device_frame(lock, captured.frame, &mut |question: &DisplayQuestion| {
+            record_attach_frame_judged(lock, captured.frame, &mut |question: &DisplayQuestion| {
                 ports.judge_display(question)
             })?;
         return Ok(BeforeCapture {

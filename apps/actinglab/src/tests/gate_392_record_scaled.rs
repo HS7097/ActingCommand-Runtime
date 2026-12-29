@@ -24,7 +24,8 @@
 // - `record_scaled_the_question_names_its_frame_where_the_runtime_takes_it` (since 0.12.198;
 //   `contracts/display-adapter.md` section 11): the question about a frame whose identity the
 //   caller has names it (`frame_id`, no rotation) to a Runtime whose installation declares
-//   `runtime-client` 45, and is the question of before to one that declares 44.
+//   `runtime-client` 45, and is the question of before to one that declares 44. On a fresh
+//   capture both the question and the recorded picture must be of the second observation.
 // Synthetic neutral answers, temporary roots, a scripted Runtime on loopback; no device, no clock,
 // no sleep.
 
@@ -33,8 +34,9 @@ use super::gate_463_s17::{INSTANCE, Place, RECORD_ID, instance, operations, paus
 use super::*;
 use crate::cli_module::authoring;
 use actingcommand_contract::{
-    DisplayMapKind, DisplayRuleSource, DisplayRuleView, FrameId, RuntimeErrorCode,
-    RuntimeErrorProjection, RuntimeOperation, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
+    CaptureSequence, CaptureSequenceSpec, DisplayMapKind, DisplayRuleSource, DisplayRuleView,
+    ReadonlyObservation, RuntimeErrorCode, RuntimeErrorProjection, RuntimeOperation,
+    RuntimeReceiptState, RuntimeRequest, RuntimeResult,
 };
 use actingcommand_runtime_client::test_support::{
     ScriptedAnswer, ScriptedConnection, ScriptedConnectionRecord, ScriptedRuntime,
@@ -266,17 +268,41 @@ fn record_scaled_a_recorded_observation_on_a_translation_is_refused() {
 #[test]
 fn record_scaled_the_question_names_its_frame_where_the_runtime_takes_it() {
     let _guard = env_lock();
-    let frame =
-        FrameId::from_text("frame_0000000000000001000000000000002a").expect("a frame's identity");
-    let question = actingcommand_lab::DisplayQuestion {
-        instance: INSTANCE.to_owned(),
-        game: GAME.to_owned(),
-        base: (1280, 720),
-        frame: (1920, 1080),
-    };
-    for (client, named) in [(45, Some(frame)), (44, None)] {
+    let _base = crate::commands::session_record::recording_base_for_tests::set(
+        actingcommand_lab::RecordSize {
+            width: 16,
+            height: 9,
+        },
+    );
+    for (client, fresh, map) in [
+        (45, false, DisplayMapKind::Scale),
+        (44, false, DisplayMapKind::Scale),
+        (45, true, DisplayMapKind::Scale),
+        (45, true, DisplayMapKind::Translate),
+    ] {
         let place = Place::new();
         let state_root = place.runtime();
+        let app = set_isolated_app_env();
+        unsafe {
+            env::remove_var(SESSION_STATE_ENV);
+        }
+        let (_adb, config) = user_config_with_test_adb();
+        set_config_env(app.path().join("config.json"));
+        write_user_config(&config).expect("the Lab configuration");
+        let started = run_cli(
+            [
+                "--instance",
+                INSTANCE,
+                "record",
+                "start",
+                "--task-id",
+                "neutral_task",
+                "--game",
+                GAME,
+            ],
+            true,
+        );
+        assert_eq!(started.exit_code(), 0, "{}", started.envelope_json());
         // A made-up installation the program runs from: its Runtime manifest and its configuration.
         let files = TempDir::new().expect("the installation's folder");
         let program = files.path().join("runtime");
@@ -289,17 +315,75 @@ fn record_scaled_the_question_names_its_frame_where_the_runtime_takes_it() {
             .expect("write the configuration");
         let _installed = authoring::test_place::set(program.join("actinglab.exe"));
 
-        let runtime = ScriptedRuntime::start(&state_root, |_| {
-            vec![ScriptedConnection::new().request(ruled(DisplayMapKind::Scale))]
-        });
-        let judged = crate::commands::judge_recorded_display(&question, Some(frame));
-        let record = runtime.finish();
-        if let Err(error) = judged {
-            panic!("{client}: {}", error.message);
-        }
-        let [connection] = record.connections.as_slice() else {
-            panic!("{client}: one connection");
+        // Give the existing scripted frame a real, verifiable PNG for the Lab to read.
+        let picture = |shade| {
+            let sample = super::gate_realtime_s4::frame(&[], 0).frame.observation;
+            let mut artifact = sample.artifact().clone();
+            let png = super::gate_392_v5b::png(32, 18, vec![shade; 32 * 18 * 3]);
+            let digest = crate::sha256::hex_sha256(&png);
+            let id = json!(artifact.artifact_id);
+            let key = format!(
+                "artifacts/{}/{}.png",
+                &digest[..2],
+                id.as_str().expect("artifact id")
+            );
+            let path = state_root.join(&key);
+            fs::create_dir_all(path.parent().expect("shard")).expect("artifact directory");
+            fs::write(path, &png).expect("write verified frame");
+            artifact.byte_count = png.len() as u64;
+            artifact.sha256 = format!("sha256:{digest}");
+            artifact.object_key = Some(key);
+            ReadonlyObservation::new(32, 18, sample.verdict(), sample.capture_backend(), artifact)
+                .expect("observation")
         };
+        let selected = picture(120);
+        let frame = *selected.artifact().frame_id().expect("the selected frame");
+        let named = (client >= 45).then_some(frame);
+        let capture = if fresh {
+            RuntimeResult::CaptureSequenceCompleted {
+                sequence: CaptureSequence::new(
+                    CaptureSequenceSpec::new(2, 0).expect("fresh pair"),
+                    vec![picture(30), selected],
+                )
+                .expect("capture sequence"),
+            }
+        } else {
+            RuntimeResult::ReadonlyObservationCompleted {
+                observation: selected,
+            }
+        };
+        let runtime = ScriptedRuntime::start(&state_root, move |_| {
+            vec![
+                ScriptedConnection::new()
+                    .request(move |request| ScriptedAnswer::completed(request, capture))
+                    .ledger(Vec::new()),
+                ScriptedConnection::new().request(ruled(map)),
+            ]
+        });
+        let output = files.path().join("images").join("out.png");
+        let mut line = vec![
+            "--instance",
+            INSTANCE,
+            "capture",
+            "--record",
+            "--out",
+            output.to_str().expect("path"),
+        ];
+        if fresh {
+            line.extend(["--require-fresh", "--fresh-delay-ms", "0"]);
+        }
+        let result = run_cli(line, true);
+        let record = runtime.finish();
+        assert!(record.unscripted.is_empty());
+        let [read, connection] = record.connections.as_slice() else {
+            panic!("{client}: one capture and one judgement");
+        };
+        let operation = if fresh {
+            "capture_sequence"
+        } else {
+            "observe_readonly"
+        };
+        assert_eq!(operations(read), wire(&[operation, "query_events"]));
         assert_eq!(operations(connection), wire(&[RULE_VIEW]), "{client}");
         let asked = connection
             .requests
@@ -311,5 +395,26 @@ fn record_scaled_the_question_names_its_frame_where_the_runtime_takes_it() {
                 _ => None,
             });
         assert_eq!(asked, Some((None, named)), "{client}");
+        if map == DisplayMapKind::Translate {
+            let error = result.envelope.error.expect("a translation was refused");
+            assert_eq!(error.code, "display_map_unresolved");
+            assert_eq!(
+                error.details.expect("details")["display_problem"],
+                "translation_unsupported"
+            );
+            assert!(!output.parent().expect("output directory").exists());
+            continue;
+        }
+        assert_eq!(result.exit_code(), 0, "{}", result.envelope_json());
+        let answer = result.envelope.data.expect("capture answer");
+        let stored = answer["record"]["frame"]["path"]
+            .as_str()
+            .expect("stored path");
+        let bytes = fs::read(output).expect("written output");
+        assert_eq!(bytes, fs::read(stored).expect("recorded picture"));
+        assert_eq!(
+            bytes,
+            super::gate_392_v5b::png(16, 9, vec![120; 16 * 9 * 3])
+        );
     }
 }

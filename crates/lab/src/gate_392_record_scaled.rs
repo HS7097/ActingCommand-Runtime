@@ -53,9 +53,10 @@ use crate::{
     MarkSpec, OpaqueJson, PlanClickRequest, PlannedSwipe, PointPress, RECORDING_BASE_SIZE,
     RecordFramePorts, RecordPoint, RecordPressOutcome, RecordPressRequest, RecordRect, RecordSize,
     RecordStartOptions, RecordStopOptions, RecordingLock, client_translation_refused,
-    lab_scene_on_base, record_attach_frame, record_attach_frame_judged, record_display_question,
-    record_frame_check, record_mark, record_press, record_press_input, record_size_check,
-    record_start, record_stop, record_stored_png, recordable_display,
+    lab_scene_on_base, record_attach_frame, record_attach_frame_judged,
+    record_attach_frame_with_output, record_display_question, record_frame_check, record_mark,
+    record_press, record_press_input, record_size_check, record_start, record_stop,
+    record_stored_png, recordable_display,
 };
 use actingcommand_contract::{
     InputAction, InputFrameReference, LabError, LabErrorClass, LabResult,
@@ -794,6 +795,23 @@ fn record_scaled_g4_the_captures_after_a_press_and_a_frame_file_hold_the_stored_
         record_stored_png(&bench.lock, &pattern_png(1280, 720)).expect("the bytes a file holds"),
         None
     );
+
+    // A directory cannot be written as a file. A failed output must not commit the arrival.
+    let before = bench.files();
+    let failed = record_attach_frame_with_output(
+        &bench.lock,
+        captured(device),
+        &mut pure_scale,
+        Some(bench.temp.path()),
+    )
+    .expect_err("writing --out");
+    assert_eq!(failed.code, "device_error", "{}", failed.message);
+    assert!(
+        failed.message.contains("failed to write"),
+        "{}",
+        failed.message
+    );
+    assert_eq!(bench.files(), before, "no frame or step appended");
 }
 
 #[test]
@@ -873,9 +891,15 @@ fn record_scaled_g7_a_scaled_display_needs_the_recordings_game() {
     let bench = Bench::new(Some(RECORDING_BASE_SIZE), None);
     let asked = RefCell::new(Vec::new());
     let before = bench.files();
-    let refused = bench
-        .attach(pattern_png(1920, 1080), &asked, pure_scale)
-        .expect_err("a scaled display and no game");
+    let parent = bench.temp.path().join("unwritten");
+    let refused = record_attach_frame_with_output(
+        &bench.lock,
+        captured(pattern_png(1920, 1080)),
+        &mut |_| panic!("a game is required before asking"),
+        Some(&parent.join("out.png")),
+    )
+    .expect_err("a scaled display and no game");
+    assert!(!parent.exists(), "not even the output directory was made");
     assert_eq!(refused.code, "record_game_missing", "{}", refused.message);
     assert_eq!(values(&refused), display_values(1920, 1080));
     let checked = record_frame_check(&bench.lock, (1920, 1080), LABEL)
@@ -907,9 +931,19 @@ fn record_scaled_g8_a_translation_or_an_unanswered_rule_refuses_the_first_frame(
         let bench = Bench::new(Some(RECORDING_BASE_SIZE), Some(GAME));
         let asked = RefCell::new(Vec::new());
         let before = bench.files();
-        let refused = bench
-            .attach(pattern_png(1920, 1080), &asked, rule)
-            .expect_err("a first frame the rule does not take");
+        let out = bench.temp.path().join("existing.png");
+        fs::write(&out, b"original").expect("existing file");
+        let refused = record_attach_frame_with_output(
+            &bench.lock,
+            captured(pattern_png(1920, 1080)),
+            &mut |question| {
+                asked.borrow_mut().push(question.clone());
+                rule(question)
+            },
+            Some(&out),
+        )
+        .expect_err("a first frame the rule does not take");
+        assert_eq!(fs::read(out).expect("existing file"), b"original");
         assert_eq!(refused.code, code, "{}", refused.message);
         assert_eq!(*asked.borrow(), [question(1920, 1080)], "{code}");
         if code == "display_map_unresolved" {
