@@ -1847,7 +1847,10 @@ fn change_released(
 /// paused with the reason, each one of the step's intent) and the instances they were to pause.
 /// No owner epoch and no revision is read (fix 2: the Runtime's restore numbers the pauses anew).
 /// A journal that cannot be read counts for nothing, as for every reader that goes through the
-/// journals; the operations folder that cannot be listed is the OS's failure.
+/// journals; the operations folder that cannot be listed is the OS's failure. Since 0.12.201: nor does
+/// an `instance device`'s without a restart but `current`: its pause waits for a person's resume of its
+/// one instance, and several instances may wait so under the one reason, so another change that takes no
+/// effect hands back its own alone, and `release-hold` of that reason stays `hold_not_owned`.
 pub(crate) fn owned_hold(
     host: &dyn Host,
     paths: &Paths,
@@ -1873,9 +1876,16 @@ pub(crate) fn owned_hold(
         journals.push(current.clone());
     }
     let mut owned = None::<hold::OwnedHold>;
+    let own = |journal: &journal::Journal| {
+        current.is_some_and(|current| current.operation_id == journal.operation_id)
+    };
+    let moving = current.is_some_and(super::instance_change::moves_device);
     for journal in journals
         .iter()
         .filter(|journal| journal.initiator.is_some())
+        .filter(|journal| {
+            own(journal) || (!moving && !super::instance_change::moves_device(journal))
+        })
     {
         for step in journal
             .steps
@@ -1902,6 +1912,13 @@ pub(crate) fn owned_hold(
             let found = owned.get_or_insert_with(hold::OwnedHold::default);
             found.paused.extend(paused);
             found.intended.extend(intent.instances);
+            if moving {
+                // A pause with the same reason from a previous move is still there, not ours.
+                // Let release_own report it as left, never as a pause this move set.
+                found
+                    .intended
+                    .extend(super::instance_change::held_target(journal));
+            }
             if global.is_some() {
                 found.global = global;
             }
@@ -1942,6 +1959,7 @@ pub(crate) fn hand_back_own_at(
     notes: &mut Vec<Outcome>,
     runtime_down: bool,
 ) -> Result<Map<String, Value>, Outcome> {
+    super::config_swap::fixed_bindings(operation.journal(), state_root)?;
     let command = operation.journal().kind.location();
     let paths = operation.paths().clone();
     let Some(reason) = hold_of(operation.journal()) else {
@@ -1955,18 +1973,24 @@ pub(crate) fn hand_back_own_at(
         command,
         &reason,
         &owned,
+        super::instance_change::moves_device(operation.journal()).then_some(operation.journal()),
     ) {
         Ok(released) => {
             if !released.left.is_empty() {
                 notes.push(hold::not_owned(command, &reason, released.left.clone()));
             }
             let mut members = hold_kept(&paths, None, runtime_down);
+            let kept = !released.left.is_empty()
+                && super::instance_change::moves_device(operation.journal());
+            if kept {
+                super::instance_change::resume_for_release(operation.journal(), &mut members);
+            }
             let release = json!(released);
             members.insert(
                 "hold".to_owned(),
                 HoldReport {
                     reason: &reason,
-                    kept: false,
+                    kept,
                     release: Some(&release),
                 }
                 .value(),
@@ -1974,7 +1998,8 @@ pub(crate) fn hand_back_own_at(
             Ok(members)
         }
         Err(failed) => {
-            let members = release_kept(&paths, &reason, runtime_down, &failed);
+            let mut members = release_kept(&paths, &reason, runtime_down, &failed);
+            super::instance_change::resume_for_release(operation.journal(), &mut members);
             notes.push(failed.refusal);
             Ok(members)
         }
@@ -2086,7 +2111,7 @@ fn release_hold(
             super::place::release_waiting(operation, n, loaded, &reason, &owned)?
                 .map_err(hold::ReleaseFailed::before_any)
         } else {
-            hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
+            hold::release_own(runtime, &loaded.state_root, command, &reason, &owned, None)
         }
     } else {
         hold::release(runtime, &loaded.state_root, command, &reason)
@@ -2633,9 +2658,12 @@ pub(crate) fn finish(
     // Workflow #513 B1-3b (the coordinator's ruling 93): the hold of `instance remove` went with the
     // instance its apply removed (or that the next start of its file does not hold): none stays.
     let hold_gone = super::instance_change::removes(&journal);
+    // Since 0.12.201: that of `instance device` without a restart is said by its own end, below.
+    let hold_said = super::instance_change::moves_device(&journal);
     if let Some(reason) = &reason
         && !released
         && !hold_gone
+        && !hold_said
         && matches!(
             journal.kind,
             OperationKind::Update
@@ -2665,6 +2693,7 @@ pub(crate) fn finish(
             said.answer(hold_kept),
         );
     }
+    super::instance_change::say_moved(&journal, &mut members);
     say_unresolved(&journal, &mut members, &mut notes);
     let outcome = plan::with_notes(outcome, &notes);
     operation.finish(&outcome)?;
@@ -2783,9 +2812,14 @@ pub(crate) fn hold_start(
             );
         }
     };
+    // Since 0.12.201: `instance device` without a restart holds its one instance with the reason an
+    // earlier change of this or another instance shows while it waits for a person's resume. Such a
+    // pause refuses nothing: it is another command's, listed as a known one and never taken.
+    let shared = hold.only.is_some()
+        && hold.reason.as_str() == super::instance_device::DEVICE_CHANGED_PAUSE_REASON;
     // Workflow #434 LAB-3 fix 1: the rescue module's hold never takes a pause it did not set: a
     // reason an instance shows already (`down --reason`) refuses before anything is paused.
-    if face.rescue() {
+    if face.rescue() && !shared {
         let showing = seen
             .instances
             .iter()
@@ -2805,11 +2839,14 @@ pub(crate) fn hold_start(
         .config(&loaded.state_root, &paths.root)
         .map_err(|cause| hold::stop_failed(operation, cause))?;
     let plan_seen = runtime.plan(&loaded.state_root);
-    let hold = if face.rescue() {
+    let mut hold = if face.rescue() {
         known_from(&seen, hold)
     } else {
         hold.clone()
     };
+    if shared {
+        hold.known = pauses_seen(&seen, None);
+    }
     // PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"): a
     // pause with a deadline ends by itself. Fix round 2 (the coordinator's rule): a hold that
     // stops or restarts the Runtime anyway borrows it as another party's pause without a deadline
@@ -2836,6 +2873,9 @@ pub(crate) fn hold_start(
     let mut held = hold::held_instances(&seen, &hold.reason);
     if let Some(only) = &hold.only {
         held.retain(|alias| only.contains(alias));
+    }
+    if shared {
+        held.retain(|alias| !hold.known.contains_key(alias));
     }
     let now = host.now_unix_ms();
     let mut rows = vec![

@@ -16,9 +16,8 @@
 //!   iOS handset): to it the discovery keys, the endpoint, `start_emulator` and the backends go,
 //!   the members of a device reached through adb stay, and its two backends and `device` (and,
 //!   with a group, `device_group` and `idle: {action: "none"}`) are put at the place of the first.
-//!   Workflow #437 AG-2 (the coordinator's rulings of 12-05): this command always takes the
-//!   restart path (`crate::rescue`), and is the one way an Android handset that runs alone joins a
-//!   group.
+//!   Workflow #437 AG-2 (the coordinator's rulings of 12-05): this command is the one way an Android
+//!   handset that runs alone joins a group, which takes the restart path (`crate::rescue`).
 //! - **What is refused before anything is written**, each `instance_invalid` of
 //!   `install_instance_device`: an alias no entry of `instances` has (`alias`); an entry without its
 //!   row of `policy.facts.instances`, which gives its game and server (`alias`, `config_key`); an
@@ -50,6 +49,12 @@
 //!   `device_change_unrecorded`; a copy that cannot be read or holds no entry of the alias
 //!   `device_change_backup_unusable`. When the entry was not changed in between, a change there and
 //!   back by this form gives the file's bytes again.
+//! - **Without a restart** (Workflow #513, since 0.12.201; `contracts/install-cli.md`, "Between an
+//!   emulator and a handset without a restart"): a running Runtime that takes the change is asked to
+//!   apply it (`super::instance_change`), the instance held with [`DEVICE_CHANGED_PAUSE_REASON`]
+//!   before a file is moved and held on after it; its journal records what drove the instance before
+//!   too ([`Changed::moved_value`]). On either path the answer names the members that say how the
+//!   screen of the device before is read, which this command leaves as they are ([`kept_answer`]).
 
 use super::files;
 use super::host::Host;
@@ -129,7 +134,24 @@ const APPLICATION_MEMBER: &str = "application_id";
 /// The id member, after which an application id an entry lacks is written.
 const INSTANCE_ID_MEMBER: &str = "instance_id";
 /// The `device.kind` of a handset.
-const HANDSET_KIND: &str = "handset";
+pub(crate) const HANDSET_KIND: &str = "handset";
+/// The record's word of an emulator.
+pub(crate) const EMULATOR_KIND: &str = "emulator";
+/// Since 0.12.201 (the coordinator's ruling of 12-28: the rules of a screen are not changed for a
+/// person): the members of an entry that say how its device's screen is read, which a change of the
+/// device leaves as they are.
+const SCREEN_MEMBERS: [&str; 3] = [
+    actingcommand_runtime_config::display_layout::MEMBER,
+    actingcommand_runtime_config::display_safe_area::SECTION,
+    actingcommand_runtime_config::execution::SECTION,
+];
+/// Since 0.12.201: the member of an answer, and of the journal's record of a change without a restart,
+/// that names those of [`SCREEN_MEMBERS`] the entry has ([`kept_answer`]).
+pub(crate) const KEPT_MEMBERS: &str = "kept_members";
+const KEPT_NOTE: &str = "these members of the entry were left as they are, and may have been written for \
+                         the device before: a fixed scale or a safe area of one screen has things \
+                         looked for in the wrong place on another. Look at each before the \
+                         application's pause ends; config replace of a file changes them";
 /// Workflow #479 INST-H fix round 1: the switch of the form that puts the emulator's entry back.
 const RESTORE: &str = "restore";
 /// Workflow #479 INST-H fix round 1: the parameters `--restore` is never given beside, by name and
@@ -199,7 +221,8 @@ impl Asked {
 /// What the command changed: the instance, its game and server by its row, the entry the candidate
 /// writes, the members it took out and those it wrote, where the application id came from (none
 /// for the restore form), the operation whose copy the restore form read, and the reason the
-/// instance is paused with after the start.
+/// instance is paused with after the start. Since 0.12.201: whether a handset drove it before, and
+/// those of [`SCREEN_MEMBERS`] the entry had and has as they were.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changed {
     pub(crate) asked: Asked,
@@ -212,6 +235,8 @@ pub(crate) struct Changed {
     pub(crate) application_id_from: Option<ApplicationIdFrom>,
     pub(crate) restored_from: Option<String>,
     pub(crate) pause_reason: SchedulingPauseReason,
+    pub(crate) from_handset: bool,
+    pub(crate) screen_kept: Vec<&'static str>,
 }
 
 /// [`Changed`] as a record: the device it is driven by now (`to`, `handset` or `emulator`), with a
@@ -259,7 +284,7 @@ impl Changed {
             instance_id: &self.instance_id,
             game: &self.game,
             server: &self.server,
-            to: if handset { "handset" } else { "emulator" },
+            to: kind_word(handset),
             instance_index: emulator_member("instance_index"),
             // Workflow #479 INST-HA: an Android handset's backends too, as its entry writes them
             // (an iOS handset's entry names none).
@@ -275,6 +300,33 @@ impl Changed {
             application_id_from: self.application_id_from,
         })
     }
+
+    /// Since 0.12.201: [`Self::value`] as the journal of the change without a restart records it, with
+    /// what drove the instance before (`from`, `handset` or `emulator`) and, when there are any, the
+    /// members of [`KEPT_MEMBERS`]. The restart path's journal, and the answer of both, have neither.
+    pub(crate) fn moved_value(&self) -> Value {
+        let mut record = self.value();
+        record["from"] = json!(kind_word(self.from_handset));
+        if !self.screen_kept.is_empty() {
+            record[KEPT_MEMBERS] = json!(self.screen_kept);
+        }
+        record
+    }
+
+    /// Since 0.12.201: whether a handset drove the instance and one drives it now.
+    pub(crate) fn between_handsets(&self) -> bool {
+        self.from_handset && is_handset(&self.entry)
+    }
+}
+
+/// The record's word of what drives an instance.
+fn kind_word(handset: bool) -> &'static str {
+    if handset { HANDSET_KIND } else { EMULATOR_KIND }
+}
+
+/// Since 0.12.201: the answer's member [`KEPT_MEMBERS`], `{members, note}`, of the names `members`.
+pub(crate) fn kept_answer(members: &Value) -> Value {
+    json!({"members": members, "note": KEPT_NOTE})
 }
 
 /// The candidate: what it changes and its bytes.
@@ -314,19 +366,15 @@ fn emulator_idle(entry: &Map<String, Value>) -> bool {
 }
 
 /// The run-time instruction of `instructions` (`(config_key, value_json)`, the running Runtime's)
-/// that the entry of `instance_id` cannot carry once it is driven by `device`, by its key: for a
+/// that the entry of `instance_id` cannot carry once it is driven by a handset, by its key: for a
 /// handset, its `start_emulator`, whatever its value. Workflow #479 INST-H fix round 1: every other
 /// instruction is judged in the hold by the start's own restore over the candidate
 /// (`super::config_swap::instructions_refusal`), which check-config cannot run for this one: which
 /// instances a start binds by discovery is known only to a start.
 pub(crate) fn conflicting_instruction(
     instance_id: &str,
-    device: &DeviceAsked,
     instructions: &[(String, String)],
 ) -> Option<String> {
-    let DeviceAsked::Handset(_) = device else {
-        return None;
-    };
     let key = actingcommand_runtime_config::instance_key(instance_id, START_EMULATOR);
     instructions
         .iter()
@@ -593,7 +641,9 @@ pub(crate) fn compose(
                 refuse_index(emulator.mumu_index)?;
             }
             // An instruction the new entry cannot carry: the person clears it first.
-            if let Some(key) = conflicting_instruction(&instance_id, device, instructions) {
+            if matches!(device, DeviceAsked::Handset(_))
+                && let Some(key) = conflicting_instruction(&instance_id, instructions)
+            {
                 return Err(
                     super::refusal(DEVICE, InstallRefusal::InstanceInstructionConflict)
                         .alias(asked.alias.clone())
@@ -634,6 +684,12 @@ pub(crate) fn compose(
         }
     };
     let (removed, written) = member_changes(entry, &members);
+    let screen_kept = SCREEN_MEMBERS
+        .into_iter()
+        .filter(|member| {
+            members.contains_key(*member) && members.get(*member) == entry.get(*member)
+        })
+        .collect();
     let mut document = config.clone();
     if let Some(Value::Array(items)) = document.pointer_mut("/instances")
         && let Some(item) = items.get_mut(at)
@@ -657,6 +713,8 @@ pub(crate) fn compose(
             application_id_from,
             restored_from,
             pause_reason: pause_reason()?,
+            from_handset: is_handset(entry),
+            screen_kept,
         },
         bytes: instance_add::encoded(&document, live.windows(2).any(|pair| pair == b"\r\n"))?,
     })

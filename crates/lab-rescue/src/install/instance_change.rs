@@ -68,7 +68,7 @@
 //!   three checks are the alias no longer registered (`bindings`), no pause row of it, neither in the
 //!   status nor in the fact snapshot's pauses (`pauses`), and the new file in use (`config`); a
 //!   refused apply puts the file back, then hands back the pause the operation set (ruling 91,
-//!   [`hand_back`]), naming `config replace` of the candidate for a problem the restart path
+//!   [`end_hold`]), naming `config replace` of the candidate for a problem the restart path
 //!   answers; `op resume` of the old file in use holds the target again when nothing holds it any
 //!   more (ruling 94, [`hold_target`]); its undo is refused `change_applied` once the apply was
 //!   sent, whether a Runtime runs or not, naming `instance add` again (ruling 95, [`way_back`]), and
@@ -122,12 +122,29 @@
 //!   whether it is the emulator meant, then ends it with `release-hold`, or takes the change back. So too
 //!   where `op resume` finds no Runtime running: the release step then ends refused as the release of any
 //!   hold does, and its answer says what to look at once a Runtime runs on the file.
+//! - **An application moved to another device** (Workflow #513, since 0.12.201; the coordinator's
+//!   rulings of 12-28; `contracts/install-cli.md`, "Between an emulator and a handset without a
+//!   restart"): `instance device` asks a Runtime that answers devices ([`DEVICE_REVISION`]) for its dry
+//!   run ([`dry_run_device`]); one that takes the change applies it ([`moves_device`]), any other answer
+//!   takes the restart path as before. Its operation holds the instance with
+//!   `instance.device_changed` before a file is moved and never releases it: a person's resume does,
+//!   which opens the new device for the first time. To a handset the binding file goes in before the
+//!   configuration, back to an emulator after it, and a refused apply puts them back the other way
+//!   round ([`ApplyIntent::put_back_order`]), so that a stop between the two leaves a row no handset has.
+//!   A fourth check says that the instance is still held. The pause goes back with a refused apply only
+//!   while the configuration in place is certain to name the device from before ([`end_hold`]): another
+//!   hand's file that has the change is what the next start reads. On resume the Runtime's selection
+//!   must identify one of the two versions. Without a Runtime there is no proof that the pause
+//!   survives: reverse the swaps before a start, even if the apply was never sent ([`resume_device`]).
 
 use super::config_swap::{self, BY_HAND, Candidate, PAIR, PairSaid};
 use super::deploy::StepEnd;
 use super::files;
-use super::hold::OwnRelease;
+use super::hold::{HoldReport, OwnRelease};
 use super::host::Host;
+use super::instance_device::{
+    DEVICE_CHANGED_PAUSE_REASON, EMULATOR_KIND, HANDSET_KIND, KEPT_MEMBERS, kept_answer,
+};
 use super::journal::{Journal, Operation, PlannedStep, StepKind, StepState};
 use super::manifest::{self, Half};
 use super::plan::{self, Loaded};
@@ -234,6 +251,8 @@ const FENCED_NOTE: &str = "a close of these applications' session is not confirm
 const CHANGED_WAIT_NOTE: &str = "these applications have the phone now. Both files have the change \
                                  already, so there is nothing to run again: the Runtime takes it at its \
                                  next start; restart it only once they are free";
+const RESUME_WAIT_NOTE: &str = "the move is unfinished. Leave both files in place and run op resume \
+                                 after the pause with a deadline ends";
 /// Workflow #513 hot slice 5 fix round 1: the members of an addition's record that name its device group
 /// and the applications given that group with it (`super::instance_add`).
 const DEVICE_GROUP: &str = "device_group";
@@ -293,6 +312,41 @@ const DEVICE_UNREAD_NOTE: &str = "the instance's emulator number was changed in 
                                   change_back takes the change back";
 /// Since 0.12.200: what a release step that hands nothing back says for it ([`DeviceSaid::kept`]).
 pub(crate) const DEVICE_TO_CHECK: &str = "device_to_check";
+/// Since 0.12.201: what the member [`DEVICE`] of `instance device` without a restart says of itself
+/// ([`say_moved`]): held by the pause its reason names; by another party's; by none, which fails the
+/// checks; and refused with another hand's
+/// configuration in place that may have the change ([`held_on`]).
+const MOVED_NOTE: &str = "the application stays paused: its new device is opened for the first time when \
+                          that pause ends, which next.resume does. Look at that device first; change_back \
+                          is the way back to the one before";
+const MOVED_THEIRS_NOTE: &str = "the application stays under the pause it had, which this change did not \
+                                 set: its new device is opened for the first time when that pause ends. \
+                                 Look at that device first; change_back is the way back to the one before";
+const MOVED_DEADLINE_NOTE: &str = "the pause now on the application expires at due_at_unix_ms. It cannot \
+                                   keep the application stopped for inspection of its new device";
+const MOVED_UNPAUSED_NOTE: &str = "the application is on its new device and is not paused: somebody ended \
+                                   its pause meanwhile. next.pause_changed pauses it again; change_back is \
+                                   the way back to the device before";
+const MOVED_OFFLINE_NOTE: &str = "the move could not be confirmed with the Runtime stopped. The previous \
+                                  files are in place. Check the application and its pause after startup \
+                                  before moving it again";
+const LEFT_RUNNING_NOTE: &str = "The emulator was running. The Runtime leaves it running and no longer \
+                                 manages it.";
+const HELD_ON_NOTE: &str = "the application stays paused though the Runtime refused the change: another \
+                            hand's configuration is in place, which may name the new device, and the \
+                            Runtime's next start takes it. Look at the file and at both devices before \
+                            the application is resumed";
+/// Since 0.12.201: the `next` forms of `instance device`, and of the pause of an instance it moved.
+const INSTANCE_DEVICE: &str = "instance_device";
+const PAUSE_CHANGED: &str = "pause_changed";
+const RESUME: &str = "resume";
+/// Since 0.12.201: [`BUSY_NOTE`] and [`WAY_OUT_NOTE`] of `instance device`.
+const DEVICE_BUSY_NOTE: &str = "these applications are not quiet: something of theirs runs, waits or holds \
+                                the device. Run the command again once it is over; both files are as \
+                                before and the Runtime was not restarted";
+const DEVICE_WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that passes ends that \
+                                   while the Runtime runs; when its device cannot pass one, or is gone, \
+                                   a restart ends it: run these in order";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
 /// Runtime takes only with a restart, and the member that holds a change it answered.
 const RESTART_KEYS: &str = "restart_keys";
@@ -309,6 +363,8 @@ pub(crate) enum ApplyKind {
     Remove,
     /// `config replace` and `config restore`: one instance's entry changed.
     Change,
+    /// Since 0.12.201: `instance device`: a changed entry whose instance is held and stays so.
+    Device,
 }
 
 impl ApplyKind {
@@ -319,6 +375,7 @@ impl ApplyKind {
         match input {
             Some(config_swap::REMOVED_INPUT) => Self::Remove,
             Some(config_swap::CHANGED_INPUT) => Self::Change,
+            Some(config_swap::DEVICE_INPUT) => Self::Device,
             _ => Self::Add,
         }
     }
@@ -549,13 +606,47 @@ pub(crate) fn dry_run_replace(
     }
 }
 
+/// Since 0.12.201 (`contracts/install-cli.md`, "Between an emulator and a handset without a restart"):
+/// the dry run of `candidate`, staged as `part` beside the configuration file, for `instance device` of
+/// the instance `record` records: [`dry_run_replace`]'s, whose every answer but the change of that one
+/// instance's entry takes the restart path as before the dry run was asked. A Runtime that declares less
+/// than [`DEVICE_REVISION`] never took such a change and is not asked: `None`. Nothing is written.
+pub(crate) fn dry_run_device(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    candidate: &Candidate,
+    part: &str,
+    record: &Value,
+) -> Option<ReplaceDryRun> {
+    if !declares(paths, DEVICE_REVISION) {
+        return None;
+    }
+    Some(match dry_run_replace(host, loaded, candidate, part) {
+        ReplaceDryRun::Applies(change) if !names(&change, record, InstanceChangeKind::Change) => {
+            ReplaceDryRun::Restart(None, json!(change))
+        }
+        judged => judged,
+    })
+}
+
+/// Since 0.12.201: whether `change` is of which device drives its instance. `config replace` and `config
+/// restore` of such a file restart as before: they release their hold, and only `instance device` swaps
+/// the private binding file with the configuration and leaves the instance paused.
+pub(crate) fn names_the_device(change: &InstanceChange) -> bool {
+    change
+        .changed_members
+        .iter()
+        .any(|member| member == DEVICE_MEMBER)
+}
+
 /// The step `apply_change` of the operation that swaps `candidate` in for the instance `added`
 /// records, the configuration's swap its step `swap`. Workflow #513 B1-H2: the binding file's swap
 /// its step `bindings_swap`, when the operation has one (an Android handset's; the member is
 /// absent otherwise). Workflow #513 B1-3b: of [`ApplyKind::Remove`], the instance `added` records is
 /// removed (`remove: true`; absent for an addition, whose intent is the one of before). Workflow
 /// #513 B1-4: of [`ApplyKind::Change`], its entry is changed (`change: true`), the instance held
-/// first when the record says so (`quiet: true`).
+/// first when the record says so (`quiet: true`). Since 0.12.201: of [`ApplyKind::Device`] both, always.
 pub(crate) fn planned(
     candidate: &Candidate,
     added: &Value,
@@ -582,17 +673,22 @@ pub(crate) fn planned(
                 intent[QUIET_MEMBER] = Value::Bool(true);
             }
         }
+        ApplyKind::Device => {
+            intent[CHANGE_MEMBER] = Value::Bool(true);
+            intent[QUIET_MEMBER] = Value::Bool(true);
+        }
     }
     (StepKind::ApplyChange, "runtime".to_owned(), intent)
 }
 
-/// The intent members the step reads; the other (`replaced_sha256`) is the record's. Workflow
+/// The intent members the step reads. Workflow
 /// #513 B1-H2: `instance_id`, whose link the checks read, and `bindings_swap`, the binding file's
 /// swap put back after the configuration's. Workflow #513 B1-3b: `remove`, the instance removed.
 /// Workflow #513 B1-4: `change`, its entry changed, and `quiet`, the instance held first.
 #[derive(Debug, Deserialize)]
 struct ApplyIntent {
     config_sha256: String,
+    replaced_sha256: Option<String>,
     alias: String,
     swap: usize,
     #[serde(default)]
@@ -622,13 +718,21 @@ impl ApplyIntent {
             .collect()
     }
 
+    /// Whether the operation takes a handset's row out of the binding file, the last of its swaps: a
+    /// removal's, and since 0.12.201 that of an application moved back to an emulator. One that puts a
+    /// row in has that swap first.
+    fn takes_row_out(&self) -> bool {
+        self.bindings_swap
+            .is_some_and(|bindings| bindings > self.swap)
+    }
+
     /// Workflow #513 B1-H2 (ruling 51): the swaps in the order a refused apply puts them back, the
-    /// reverse of the one they went in: the configuration's first. Hot slice 5: a removal's the other way
-    /// round, its binding file having gone in last: a stop between the two leaves a row of an alias no
-    /// handset has, never a handset the file does not bind.
+    /// reverse of the one they went in: the configuration's first. Hot slice 5: where a row is taken out
+    /// the other way round, the binding file having gone in last: a stop between the two leaves a row of
+    /// an alias no handset has, never a handset the file does not bind.
     fn put_back_order(&self) -> Vec<usize> {
         let mut swaps = self.swaps();
-        if self.remove {
+        if self.takes_row_out() {
             swaps.reverse();
         }
         swaps
@@ -679,6 +783,210 @@ pub(crate) fn holds_target(journal: &Journal) -> bool {
 /// Whether the Runtime uses the file the step applies.
 fn selected(config: &ConfigSeen, intent: &ApplyIntent) -> bool {
     config.selection.as_deref() == Some(intent.config_sha256.as_str())
+}
+
+/// Only these two selections identify the files of a move. A missing or unrelated selection
+/// must never turn an unanswered apply (or a refusal of its replay) into permission to undo it.
+fn device_selected(
+    operation: &Operation<'_>,
+    config: &ConfigSeen,
+    intent: &ApplyIntent,
+) -> Result<bool, Outcome> {
+    if selected(config, intent) {
+        return Ok(true);
+    }
+    if config.selection.is_some() && config.selection == intent.replaced_sha256 {
+        return Ok(false);
+    }
+    Err(super::refusal(
+        operation.journal().kind.location(),
+        InstallRefusal::ConfigBaseChanged,
+    )
+    .path(operation.paths().config()))
+}
+
+/// A move that stopped during a put-back can have one file of each version. Check both sources
+/// before moving either. For a proven new selection recover only our parts in the original order;
+/// to return to the old pair reverse the swaps that began. Never overwrite another writer's file.
+fn recover_device_files(
+    operation: &mut Operation<'_>,
+    intent: &ApplyIntent,
+    new: bool,
+) -> Result<(), Outcome> {
+    let mut swaps = intent.put_back_order();
+    if new {
+        swaps.reverse();
+    }
+    let command = operation.journal().kind.location();
+    for &swap in &swaps {
+        if let Some(other) = config_swap::replaced(operation, swap)? {
+            return Err(other);
+        }
+        let file: super::update::SwapIntent = operation.intent(swap)?;
+        let (source, hash) = if new {
+            (Some(file.part.as_str()), Some(file.sha256.as_str()))
+        } else {
+            (file.old.as_deref(), file.old_sha256.as_deref())
+        };
+        let paths = operation.paths();
+        if !config_swap::file_is(&paths.step(&file.dst), hash)
+            && hash.is_some()
+            && !source.is_some_and(|source| config_swap::file_is(&paths.step(source), hash))
+        {
+            return Err(super::refusal(command, InstallRefusal::SwapNotReversed)
+                .files(config_swap::swap_files(operation, swap)?));
+        }
+    }
+    for swap in swaps {
+        if new {
+            config_swap::keep_own(operation, swap)?;
+        } else if operation.journal().steps[swap - 1].state != StepState::Planned {
+            put_one_back(operation, swap, None)?;
+        }
+        let file: super::update::SwapIntent = operation.intent(swap)?;
+        let hash = if new {
+            Some(file.sha256.as_str())
+        } else {
+            file.old_sha256.as_deref()
+        };
+        if !config_swap::file_is(&operation.paths().step(&file.dst), hash) {
+            return Err(super::refusal(command, InstallRefusal::SwapNotReversed)
+                .files(config_swap::swap_files(operation, swap)?));
+        }
+    }
+    Ok(())
+}
+
+/// Under the writer lock, before continuing any step of an unfinished device move. With no
+/// Runtime even the pause may have been lifted since the stop. Record the direction before
+/// reversing the first file, so another stop never turns the put-back into a fresh apply.
+pub(crate) fn resume_device(
+    operation: &mut Operation<'_>,
+    loaded: &Loaded,
+) -> Result<Option<super::Answer>, Outcome> {
+    config_swap::fixed_bindings(operation.journal(), &loaded.state_root)?;
+    let step = operation
+        .journal()
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::ApplyChange)
+        .ok_or_else(|| {
+            super::journal::state_invalid(
+                InstallLocation::Resume,
+                operation.paths().journal(operation.id()),
+                None,
+            )
+        })?;
+    let done = step.state == StepState::Done;
+    let before_apply = step.state == StepState::Planned;
+    if done
+        && step
+            .evidence
+            .as_ref()
+            .is_some_and(|e| e.get(VERIFIED).is_some())
+    {
+        return Ok(None);
+    }
+    let n = step.n;
+    let intent: ApplyIntent = operation.intent(n)?;
+    let mut evidence = step.evidence.clone().unwrap_or_else(|| json!({}));
+    let returning = evidence
+        .get(RESUMED)
+        .and_then(Value::as_array)
+        .is_some_and(|runs| {
+            runs.iter()
+                .any(|run| run.get("runtime_running") == Some(&Value::Bool(false)))
+        });
+    let host = operation.host();
+    let runtime = host.runtime();
+    let state_root = &loaded.state_root;
+    let running = runtime.status(state_root)?.is_some();
+    if running {
+        let config = runtime.config(state_root, &operation.paths().root)?;
+        if device_selected(operation, &config, &intent)? {
+            recover_device_files(operation, &intent, true)?;
+            if done {
+                operation.started_again(n, evidence)?;
+            }
+            return Ok(None);
+        }
+        if !returning {
+            if refusal_record(&evidence).is_some() {
+                return Ok(None);
+            }
+            if let Some(changed) = changed_since(operation, &intent)? {
+                return Err(changed);
+            }
+            // A completed pause is not a live lease on the instance. Before continuing even
+            // the first staged file, recover a lifted hold or refuse another party's takeover.
+            let paused = operation
+                .journal()
+                .steps
+                .iter()
+                .any(|step| step.kind == StepKind::Pause && step.state == StepState::Done);
+            if before_apply
+                && paused
+                && intent.swaps().into_iter().any(|swap| {
+                    matches!(
+                        operation.journal().steps[swap - 1].state,
+                        StepState::Planned | StepState::Started
+                    )
+                })
+            {
+                hold_target(operation, n, loaded, &intent, evidence)?;
+                let now = runtime.config(state_root, &operation.paths().root)?;
+                config_swap::fixed_bindings(operation.journal(), state_root)?;
+                if device_selected(operation, &now, &intent)? {
+                    recover_device_files(operation, &intent, true)?;
+                    return Ok(None);
+                }
+                if let Some(changed) = changed_since(operation, &intent)? {
+                    return Err(changed);
+                }
+                if let Some(refusal) = device_instructions(operation, loaded, &intent, &now)? {
+                    return Err(refusal);
+                }
+            }
+            return Ok(None);
+        }
+    } else {
+        super::launch::refuse_running(
+            host,
+            operation.paths(),
+            state_root,
+            InstallLocation::Resume,
+        )?;
+    }
+    let command = operation.journal().kind.location();
+    let mut refusal = super::refusal(command, InstallRefusal::RuntimeNotRunning).path(state_root);
+    if let Some(record) = refusal_record(&evidence) {
+        let refused = serde_json::from_value::<OutcomeEnvelope>(record.clone())
+            .map_err(|error| files::json_failure(&error))?
+            .into_outcome();
+        refusal = refusal.joined(CauseRelation::Related, refused);
+    }
+    if !returning {
+        evidence = resumed(evidence, json!({"sent": false, "runtime_running": false}));
+        operation.progress(n, evidence.clone())?;
+    }
+    recover_device_files(operation, &intent, false)?;
+    evidence[PUT_BACK] = Value::Bool(true);
+    operation.close_with_end(n, evidence);
+    let mut members = Map::new();
+    members.insert(
+        DEVICE.to_owned(),
+        json!({"alias": intent.alias, "note": MOVED_OFFLINE_NOTE}),
+    );
+    if !running {
+        next_form(&mut members, "up", json!(["up"]));
+    }
+    let (name, words) = again_words(operation.journal(), &intent);
+    next_form(&mut members, name, words);
+    Ok(Some(super::Answer {
+        outcome: refusal,
+        members,
+        text: None,
+    }))
 }
 
 /// An outcome as a step's evidence keeps it: its full envelope.
@@ -736,7 +1044,9 @@ pub(crate) fn apply_step(
     let intent: ApplyIntent = operation.intent(n)?;
     let state_root = loaded.state_root.as_path();
     let step = &operation.journal().steps[n - 1];
-    if step.state != StepState::Started {
+    let first = step.state != StepState::Started;
+    let moving = moves_device(operation.journal());
+    if first && !moving {
         if intent.change {
             let root = &operation.paths().root;
             let config = operation.host().runtime().config(state_root, root)?;
@@ -746,11 +1056,12 @@ pub(crate) fn apply_step(
         operation.start(n)?;
         return send(operation, n, loaded, &intent, None, notes);
     }
-    // Ruling 29 (as rulings 35, 36 and 38 change it): begun before, so sent or perhaps sent. What
-    // the first run recorded stays; this run adds its own record.
+    // A device move checks the actual selection even before the first send: a Runtime might
+    // already have started on the candidate. Keep the first run's record on every later run.
     let evidence = step.evidence.clone().unwrap_or_else(|| json!({}));
     if let Some(record) = refusal_record(&evidence) {
-        // Ruling 36: refused, and recorded so before the file was put back: nothing took effect.
+        // A recorded refusal is never sent again. A prior unanswered request may have succeeded:
+        // `refused_apply` resolves the selection before touching either file.
         let refused = serde_json::from_value::<OutcomeEnvelope>(record.clone())
             .map_err(|error| files::json_failure(&error))?
             .into_outcome();
@@ -761,6 +1072,15 @@ pub(crate) fn apply_step(
     let host = operation.host();
     let runtime = host.runtime();
     if runtime.status(state_root)?.is_none() {
+        if moving {
+            // It went away during the operation. The next resume checks the stopped rule before
+            // putting anything back; this is never the unchecked success of an addition.
+            return Err(super::refusal(
+                operation.journal().kind.location(),
+                InstallRefusal::RuntimeNotRunning,
+            )
+            .path(state_root));
+        }
         // Ruling 35: no Runtime answers: its next start reads the new file, whose entry starts
         // paused. Nothing is checked; the answer says so and how to go on (`finished`). Workflow
         // #513 B1-3b (ruling 94): a removal's alike: its next start holds no such instance.
@@ -781,24 +1101,153 @@ pub(crate) fn apply_step(
         };
     }
     let config = runtime.config(state_root, &operation.paths().root)?;
-    if selected(&config, &intent) {
+    let in_use = if moving {
+        device_selected(operation, &config, &intent)?
+    } else {
+        selected(&config, &intent)
+    };
+    if in_use {
         let evidence = resumed(evidence, json!({"sent": false}));
         return verify(operation, n, state_root, &intent, evidence);
     }
-    // Workflow #513 B1-4 fix round 1: nothing was applied yet, so the instructions the apply must
-    // keep are those of now: the same read that shows the old file in use, since an apply still being
-    // made may drop one right after it.
-    if intent.change {
+    if intent.change && !moving {
         record_instructions(operation, &config)?;
     }
     // Workflow #513 B1-3b (ruling 94): the old file in use: a removal's target is held again
     // first when nothing holds it any more, recorded before the apply is sent again.
-    let evidence = hold_target(operation, n, loaded, &intent, evidence)?;
-    send(operation, n, loaded, &intent, Some(evidence), notes)
+    let evidence = match hold_target(operation, n, loaded, &intent, evidence) {
+        Err(refusal) if moving && in_the_way(&refusal).is_some() => {
+            return Ok(device_wait(operation, refusal));
+        }
+        result => result?,
+    };
+    if moving {
+        // The drain can outlive a change of instructions or even the original apply. Only
+        // this post-drain snapshot can authorize the send and serve as its comparison point.
+        let now = runtime.config(state_root, &operation.paths().root)?;
+        config_swap::fixed_bindings(operation.journal(), state_root)?;
+        if device_selected(operation, &now, &intent)? {
+            return verify(
+                operation,
+                n,
+                state_root,
+                &intent,
+                resumed(evidence, json!({"sent": false})),
+            );
+        }
+        if (!first || evidence.get(RESUMED).is_some())
+            && let Some(changed) = changed_since(operation, &intent)?
+        {
+            return Err(changed);
+        }
+        if let Some(refusal) = device_instructions(operation, loaded, &intent, &now)? {
+            return Ok(device_wait(operation, refusal));
+        }
+        record_instructions(operation, &now)?;
+        // A refusal here is still before the first send. Do not mark it started and
+        // thereby change the undo boundary for a request never issued.
+        check_device_hold(operation, loaded)?;
+        if let Some(bindings) = intent.bindings_swap
+            && let Some(file) = config_swap::not_in_place(operation, bindings)?
+        {
+            return Err(super::refusal(
+                operation.journal().kind.location(),
+                InstallRefusal::BindingsChanged,
+            )
+            .path(file));
+        }
+    }
+    if first {
+        operation.start(n)?;
+    }
+    let earlier = (!first || evidence.get(RESUMED).is_some()).then_some(evidence);
+    send(operation, n, loaded, &intent, earlier, notes)
 }
 
-/// Workflow #513 hot slice 1 fix round 1: with no Runtime running, whether the live files are still the
-/// ones the operation swapped in, which its next start would read. `None` while they are; else the
+/// An instruction set after the pause is still the person's to clear. Reuse the restart check
+/// on the exact current rows before sending, including the discovery-only instruction it cannot see.
+fn device_instructions(
+    operation: &Operation<'_>,
+    loaded: &Loaded,
+    intent: &ApplyIntent,
+    config: &ConfigSeen,
+) -> Result<Option<Outcome>, Outcome> {
+    if device_record(operation.journal())
+        .and_then(|record| record.get("to"))
+        .and_then(Value::as_str)
+        == Some(HANDSET_KIND)
+        && let Some(id) = intent.instance_id.as_deref()
+        && let Some(key) = super::instance_device::conflicting_instruction(id, &config.instructions)
+    {
+        return Ok(Some(
+            super::refusal(
+                operation.journal().kind.location(),
+                InstallRefusal::InstanceInstructionConflict,
+            )
+            .alias(intent.alias.clone())
+            .config_key(key),
+        ));
+    }
+    if config.instruction_rows.is_empty() {
+        return Ok(None);
+    }
+    // At a stop between swaps one input may be live and the other still staged. Check
+    // the candidate versions, not a mixture assembled from whichever paths happen to exist.
+    let candidate = |n| -> Result<std::path::PathBuf, Outcome> {
+        let file: super::update::SwapIntent = operation.intent(n)?;
+        let paths = operation.paths();
+        let live = paths.step(&file.dst);
+        let part = paths.step(&file.part);
+        let digest = Some(file.sha256.as_str());
+        if config_swap::file_is(&live, digest) {
+            return Ok(live);
+        }
+        if matches!(
+            operation.journal().steps[n - 1].state,
+            StepState::Planned | StepState::Started
+        ) && config_swap::file_is(&part, digest)
+        {
+            return Ok(part);
+        }
+        let changed = if n == intent.swap {
+            InstallRefusal::ConfigBaseChanged
+        } else {
+            InstallRefusal::BindingsChanged
+        };
+        Err(super::refusal(operation.journal().kind.location(), changed).path(live))
+    };
+    let file = candidate(intent.swap)?;
+    let bindings = intent.bindings_swap.map(candidate).transpose()?;
+    config_swap::check_instructions(
+        operation,
+        loaded,
+        &config.instruction_rows,
+        &file,
+        bindings.as_deref(),
+    )
+}
+
+/// A refusal before a replay says nothing about the first attempt. Keep both files and the
+/// pause, and name this operation, never another move.
+fn device_wait(operation: &Operation<'_>, refusal: Outcome) -> StepEnd {
+    let members = device_wait_members(operation, &refusal);
+    StepEnd::Stays(refusal, members)
+}
+
+pub(crate) fn device_wait_members(
+    operation: &Operation<'_>,
+    refusal: &Outcome,
+) -> Map<String, Value> {
+    let mut members = Map::new();
+    let resume = json!(["op", "resume", operation.id()]);
+    if !waits_for(&mut members, refusal, Some((RESUME, resume.clone()))) {
+        next_form(&mut members, RESUME, resume);
+    }
+    members
+}
+
+/// Workflow #513 hot slice 1 fix round 1: whether the live files are still the ones the operation
+/// swapped in. Before completing a device move only completed swaps count. `None` while they are; else the
 /// refusal the operation ends with, naming the first file another hand changed since: the
 /// configuration (`config_base_changed`), else an Android handset's binding file
 /// (`bindings_changed`), whichever version is there now.
@@ -808,6 +1257,14 @@ fn changed_since(
 ) -> Result<Option<Outcome>, Outcome> {
     let command = operation.journal().kind.location();
     for swap in intent.swaps() {
+        if moves_device(operation.journal())
+            && matches!(
+                operation.journal().steps[swap - 1].state,
+                StepState::Planned | StepState::Started
+            )
+        {
+            continue;
+        }
         if let Some(file) = config_swap::not_in_place(operation, swap)? {
             let changed = if swap == intent.swap {
                 InstallRefusal::ConfigBaseChanged
@@ -824,9 +1281,9 @@ fn changed_since(
 /// end of an operation whose apply got no answer, found by `op resume` with no Runtime running and
 /// another hand's file in place of one it swapped in (`changed`, [`changed_since`]): the next start
 /// reads that hand's, so nothing of the change is in place and it is refused, never done. Its files
-/// end as a refused apply's do ([`files_back`]). A pause its operation set on its instance waits for
-/// the next start, which restores it: the answer says so (`hold` kept) and `next` names the start,
-/// then its `release-hold`.
+/// end as a refused apply's do ([`files_back`]), and so does its hold ([`end_hold`]): a pause its
+/// operation set on its instance waits for the next start, which restores it: the answer says so (`hold`
+/// kept) and `next` names the start, then its `release-hold`.
 fn ended_by_hand(
     operation: &mut Operation<'_>,
     n: usize,
@@ -837,7 +1294,7 @@ fn ended_by_hand(
     notes: &mut Vec<Outcome>,
 ) -> Result<StepEnd, Outcome> {
     let back = files_back(operation, intent, None)?;
-    let members = super::deploy::hand_back_own_at(operation, state_root, notes, true)?;
+    let members = end_hold(operation, state_root, intent, &back, notes, true)?;
     evidence[PUT_BACK] = Value::Bool(back.replaced.is_empty());
     if back.by_hand {
         evidence[BY_HAND] = Value::Bool(true);
@@ -860,6 +1317,59 @@ struct FilesBack {
     /// Hot slice 5 fix round 1: of a handset's two files, one of which another hand replaced: how the
     /// two stand now, and what each has of the instance ([`fitted`]).
     stands: Option<(Stands, PairSaid)>,
+}
+
+impl FilesBack {
+    /// Since 0.12.201: whether the configuration in place is certain to name the device `instance device`
+    /// was to change (`takes_row_out`, a handset it moved to an emulator): every file put back, or another
+    /// hand's that has a handset of the alias exactly where the one from before had. Another hand's
+    /// configuration of an operation without a binding file is compared with nothing, so it is not.
+    fn names_the_device_before(&self, takes_row_out: bool) -> bool {
+        match &self.stands {
+            Some((_, said)) => said.config == Some(takes_row_out),
+            None => self.replaced.is_empty(),
+        }
+    }
+}
+
+/// Workflow #513 B1-3b (the coordinator's ruling 91): the end of the hold of an operation whose apply took
+/// no effect, its files left as `back` says: the pause of its reason it set on its target, by its hold's
+/// pause step or (ruling 103) by a resumed run ([`hold_target`]), as the module's journals record them
+/// (`super::deploy::owned_hold`, which reads both), handed back; `super::deploy::hand_back_own_at` lifts
+/// such a pause only while it shows that reason, so another party's pause of the target is left as it is.
+/// The answer's members it gives: `hold`, and `next` naming the way out of a hold no Runtime took back
+/// and, with `runtime_down`, the start. Since
+/// 0.12.201 `instance device`'s pause goes back only while the configuration in place names the device
+/// from before ([`FilesBack::names_the_device_before`]): any other is what the Runtime's next start
+/// reads, and that pause is all that keeps the application from running on its new device then, so it
+/// stays and the answer says so ([`held_on`]).
+fn end_hold(
+    operation: &Operation<'_>,
+    state_root: &Path,
+    intent: &ApplyIntent,
+    back: &FilesBack,
+    notes: &mut Vec<Outcome>,
+    runtime_down: bool,
+) -> Result<Map<String, Value>, Outcome> {
+    if moves_device(operation.journal()) && !back.names_the_device_before(intent.takes_row_out()) {
+        return Ok(held_on(operation, runtime_down));
+    }
+    super::deploy::hand_back_own_at(operation, state_root, notes, runtime_down)
+}
+
+/// Since 0.12.201: the members of the answer of an `instance device` whose pause stays with a refused
+/// apply ([`end_hold`]): the hold kept, when the pause is this command's kind, and the note of
+/// [`DEVICE`]. No form of `next` resumes the instance: a person looks at the file first.
+fn held_on(operation: &Operation<'_>, runtime_down: bool) -> Map<String, Value> {
+    let journal = operation.journal();
+    let mut members = super::deploy::hold_kept(operation.paths(), None, runtime_down);
+    keep_hold(journal, &mut members);
+    let alias = device_record(journal).and_then(|record| record.get("alias"));
+    members.insert(
+        DEVICE.to_owned(),
+        json!({"alias": alias, "note": HELD_ON_NOTE}),
+    );
+    members
 }
 
 /// Workflow #513 hot slice 5 fix round 1 (`contracts/install-cli.md`, "The applications of one phone"):
@@ -890,7 +1400,7 @@ const ROW_LEFT_NOTE: &str = "another hand replaced the binding file meanwhile, w
                              phone, so a start notes it and binds nothing by it";
 
 impl Stands {
-    /// What `said` means of an operation that takes its instance out (`remove`) or puts it in.
+    /// What `said` means of an operation that takes its handset out (`remove`) or puts it in.
     fn of(said: PairSaid, remove: bool) -> Self {
         match said.agreed() {
             Some(has) if has != remove => Self::Changed,
@@ -992,9 +1502,10 @@ fn fitted(
         } else {
             said.config
         };
-        let row_alone = configuration && !intent.remove && said.row == Some(AliasRow::Alone);
+        let takes_out = intent.takes_row_out();
+        let row_alone = configuration && !takes_out && said.row == Some(AliasRow::Alone);
         match has {
-            Some(has) if has != intent.remove && !row_alone => {
+            Some(has) if has != takes_out && !row_alone => {
                 config_swap::keep_own(operation, own)?;
             }
             Some(_) => put_one_back(operation, own, refused)?,
@@ -1002,7 +1513,7 @@ fn fitted(
         }
     }
     let said = PairSaid::live(operation, intent.swap, bindings, &intent.alias)?;
-    Ok((Stands::of(said, intent.remove), said))
+    Ok((Stands::of(said, intent.takes_row_out()), said))
 }
 
 /// Rulings 37 and 62: the end of an apply that took no effect with a file another hand replaced left in
@@ -1065,9 +1576,10 @@ fn end_replaced(
     members.insert(PAIR.to_owned(), pair);
     if let Some(refused) = refused {
         // The row left alone is an addition's file without the change; of a removal it is one with it.
-        let without = stands == Stands::Before || (stands == Stands::RowLeft && !intent.remove);
+        let row_put_in = stands == Stands::RowLeft && !intent.takes_row_out();
+        let without = stands == Stands::Before || row_put_in;
         let again = without.then(|| again_words(operation.journal(), intent));
-        if stands == Stands::RowLeft && !intent.remove {
+        if row_put_in {
             next_form(
                 &mut members,
                 "undo",
@@ -1089,6 +1601,107 @@ fn end_replaced(
 /// before it asks the Runtime to stop.
 fn record_instructions(operation: &mut Operation<'_>, config: &ConfigSeen) -> Result<(), Outcome> {
     operation.record_s0_instructions(super::hold::instructions_value(&config.instructions))
+}
+
+/// A move shares its pause reason with other moves. Only the pause this operation observed
+/// taking, in the same owner epoch and revision, can be handed back automatically.
+pub(crate) fn owns_device_pause(journal: &Journal, seen: &RuntimeSeen, alias: &str) -> bool {
+    let Some(held) = seen
+        .instance(alias)
+        .and_then(|instance| instance.pause.as_ref())
+    else {
+        return false;
+    };
+    let evidence = journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::Pause)
+        .and_then(|step| step.evidence.as_ref());
+    let latest = evidence.and_then(|e| e.get(REPAUSED)).or(evidence);
+    super::hold::OwnPauses::of(latest).is_some_and(|own| {
+        own.reason == held.reason
+            && own.owner_epoch == seen.owner_epoch
+            && own.revisions.get(alias) == Some(&held.revision)
+    })
+}
+
+/// A previously held instance may stay under the pause it had at S0. A new holder, an
+/// incomplete drain or ambiguous occupancy is never permission to advance a swap.
+fn device_quiet(
+    journal: &Journal,
+    seen: &RuntimeSeen,
+    alias: &str,
+    may_pause: bool,
+) -> Result<(), Outcome> {
+    let command = journal.kind.location();
+    if let Some(refusal) = super::hold::held_until_deadline(
+        seen,
+        [alias],
+        &super::instance_device::pause_reason()?,
+        command,
+    ) {
+        return Err(refusal);
+    }
+    let busy = || {
+        super::refusal(command, InstallRefusal::InstancesNotIdle).aliases(vec![alias.to_owned()])
+    };
+    let instance = seen.instance(alias).ok_or_else(busy)?;
+    // Status counts queued requests without their kinds. A startup package or ladder can
+    // wait behind this very pause. The Runtime checks each kind under its queue-order lock.
+    if instance.lease_active || instance.device_withheld {
+        return Err(busy());
+    }
+    let Some(pause) = &instance.pause else {
+        return if may_pause { Ok(()) } else { Err(busy()) };
+    };
+    if !pause.released {
+        return Err(busy());
+    }
+    let known = journal
+        .s0
+        .as_ref()
+        .filter(|s0| s0.epoch.as_deref() == Some(seen.owner_epoch.as_str()))
+        .and_then(|s0| s0.pauses.as_ref()?.get("instances")?.as_array())
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["alias"] == alias
+                    && row["reason"] == pause.reason.as_str()
+                    && row["revision"].as_u64() == Some(pause.revision)
+            })
+        });
+    if !known && !owns_device_pause(journal, seen, alias) {
+        return Err(super::hold::not_owned(
+            command,
+            &pause.reason,
+            vec![alias.to_owned()],
+        ));
+    }
+    Ok(())
+}
+
+/// Recheck immediately before each file exchange and the send. No pause is acquired here.
+pub(crate) fn check_device_hold(operation: &Operation<'_>, loaded: &Loaded) -> Result<(), Outcome> {
+    let journal = operation.journal();
+    if !moves_device(journal) {
+        return Ok(());
+    }
+    let alias = held_target(journal).ok_or_else(|| {
+        super::journal::state_invalid(
+            journal.kind.location(),
+            operation.paths().journal(operation.id()),
+            None,
+        )
+    })?;
+    let seen = operation
+        .host()
+        .runtime()
+        .status(&loaded.state_root)?
+        .ok_or_else(|| {
+            super::refusal(journal.kind.location(), InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root)
+        })?;
+    device_quiet(journal, &seen, &alias, false)?;
+    config_swap::fixed_bindings(journal, &loaded.state_root)
 }
 
 /// Workflow #513 B1-3b (the coordinator's ruling 94): before `op resume` sends a removal's apply
@@ -1115,8 +1728,19 @@ fn hold_target(
     let runtime = operation.host().runtime();
     let state_root = loaded.state_root.as_path();
     let Some(seen) = runtime.status(state_root)? else {
+        if moves_device(operation.journal()) {
+            return Err(super::refusal(
+                operation.journal().kind.location(),
+                InstallRefusal::RuntimeNotRunning,
+            )
+            .path(state_root));
+        }
         return Ok(evidence);
     };
+    let moving = moves_device(operation.journal());
+    if moving {
+        device_quiet(operation.journal(), &seen, &intent.alias, true)?;
+    }
     let unpaused = seen
         .instance(&intent.alias)
         .is_some_and(|instance| instance.pause.is_none());
@@ -1137,6 +1761,47 @@ fn hold_target(
             loaded.settings.stop_drain_timeout_ms,
         )
         .map_err(PauseFailed::into_outcome)?;
+    if moving {
+        // Keep the proof on the pause step: undo may reverse the apply step before it
+        // reaches this pause. An unanswered pause request by itself proves no ownership.
+        let journal = operation.journal();
+        let after = runtime.status(state_root)?.ok_or_else(|| {
+            super::refusal(journal.kind.location(), InstallRefusal::RuntimeNotRunning)
+                .path(state_root)
+        })?;
+        if seen.owner_epoch != after.owner_epoch
+            || !after
+                .instance(&intent.alias)
+                .and_then(|instance| instance.pause.as_ref())
+                .is_some_and(|pause| {
+                    pause.reason == reason && pause.expires_at_unix_ms.is_none() && pause.released
+                })
+        {
+            return Err(
+                super::refusal(journal.kind.location(), InstallRefusal::RuntimeStopFailed)
+                    .alias(intent.alias.clone()),
+            );
+        }
+        let step = journal
+            .steps
+            .iter()
+            .find(|step| step.kind == StepKind::Pause)
+            .ok_or_else(|| {
+                super::journal::state_invalid(
+                    journal.kind.location(),
+                    operation.paths().journal(operation.id()),
+                    None,
+                )
+            })?;
+        let mut pause_record = step.evidence.clone().unwrap_or_else(|| json!({}));
+        let own =
+            super::hold::OwnPauses::seen(&after, &reason, std::slice::from_ref(&intent.alias));
+        let pause_n = step.n;
+        pause_record[REPAUSED] = json!({});
+        pause_record[REPAUSED][super::hold::OWN_PAUSES] = own.value();
+        operation.progress(pause_n, pause_record)?;
+        device_quiet(operation.journal(), &after, &intent.alias, false)?;
+    }
     if let Some(run) = evidence
         .get_mut(RESUMED)
         .and_then(Value::as_array_mut)
@@ -1153,7 +1818,8 @@ fn hold_target(
 /// it). An answered change is recorded and checked ([`verify`]); a refusal is recorded before
 /// anything else (ruling 36), then ended ([`refused_apply`]); no answer that settles it is the
 /// caller's failure, the step left `started`. Since 0.12.200 the apply of a changed emulator asks for
-/// both emulators too, of a Runtime that declares [`DEVICE_REVISION`].
+/// both emulators too, of a Runtime that declares [`DEVICE_REVISION`], and since 0.12.201 that of an
+/// application moved to another device for both devices.
 fn send(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1169,7 +1835,8 @@ fn send(
         Some(evidence) => resumed(evidence.clone(), answer),
     };
     let runtime = operation.host().runtime();
-    let asks_for_the_device = emulator_record(operation.journal()).is_some()
+    let journal = operation.journal();
+    let asks_for_the_device = (emulator_record(journal).is_some() || moves_device(journal))
         && declares(operation.paths(), DEVICE_REVISION);
     let answered = if asks_for_the_device {
         runtime.apply_instance_change_with_device(state_root, &intent.config_sha256)
@@ -1205,7 +1872,9 @@ fn send(
 /// round 1) the instance's instructions recorded before the apply still in effect as they were, what
 /// the comparison read in `instructions` of the step's record and, when it failed, of the answer;
 /// one with nothing recorded fails. A pause it is held with is the release step's, and kept, the
-/// answer naming its release, when a check failed.
+/// answer naming its release, when a check failed. Since 0.12.201 an application moved to another
+/// device has a fourth, `pauses`: a pause without a deadline, this operation's or the one it found, holds the
+/// instance ([`say_moved`] says which, and how to go on, when a check failed too).
 fn verify(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1219,10 +1888,20 @@ fn verify(
         super::refusal(command, InstallRefusal::RuntimeNotRunning).path(state_root)
     })?;
     let config = runtime.config(state_root, &operation.paths().root)?;
+    let moving = moves_device(operation.journal());
+    if moving {
+        config_swap::fixed_bindings(operation.journal(), state_root)?;
+        if !selected(&config, intent) {
+            return Err(super::refusal(command, InstallRefusal::ConfigBaseChanged)
+                .path(operation.paths().config()));
+        }
+        if let Some(changed) = changed_since(operation, intent)? {
+            return Err(changed);
+        }
+    }
     let instance = seen.instance(&intent.alias);
-    let pause = instance
-        .and_then(|instance| instance.pause.as_ref())
-        .map(|pause| pause.reason.as_str().to_owned());
+    let held = instance.and_then(|instance| instance.pause.as_ref());
+    let pause = held.map(|pause| pause.reason.as_str().to_owned());
     // Fix round 1 (ruling 102): `None` when the held pauses' fact does not read, which fails the
     // removal's check `pauses` as unread.
     let pause_row = config
@@ -1249,14 +1928,21 @@ fn verify(
             (CONFIG, selected(&config, intent)),
         ]
     } else if intent.change {
-        vec![
+        let mut checks = vec![
             (BINDINGS, instance.is_some()),
             (CONFIG, selected(&config, intent)),
             (
                 INSTRUCTIONS,
                 instructions.as_ref().is_some_and(|row| !row.fails_class()),
             ),
-        ]
+        ];
+        if moving {
+            checks.push((
+                PAUSES,
+                instance.is_none() || held.is_some_and(|pause| pause.expires_at_unix_ms.is_none()),
+            ));
+        }
+        checks
     } else {
         vec![
             (BINDINGS, instance.is_some()),
@@ -1278,6 +1964,9 @@ fn verify(
         "selection": config.selection,
         "failed": failed,
     });
+    if moving && let Some(due) = held.and_then(|pause| pause.expires_at_unix_ms) {
+        evidence[VERIFIED]["due_at_unix_ms"] = json!(due);
+    }
     if intent.remove {
         evidence[VERIFIED][PAUSE_ROW] = json!(pause_row);
         if pause_row.is_none() {
@@ -1306,7 +1995,11 @@ fn verify(
         .count(failed.len());
     // Workflow #513 B1-4 fix round 1: the hold of a changed entry's operation stays, as after a
     // restart whose checks failed, and the answer says so and how to release it.
-    let mut members = if intent.change && intent.quiet {
+    let mut members = if moves_device(operation.journal()) {
+        let mut members = Map::new();
+        say_moved(operation.journal(), &mut members);
+        members
+    } else if intent.change && intent.quiet {
         let reason = super::deploy::hold_of(operation.journal());
         super::deploy::hold_kept(operation.paths(), reason.as_ref(), false)
     } else {
@@ -1317,7 +2010,7 @@ fn verify(
     {
         // Workflow #513 hot slice 1: and how to have an instruction again, for who still wants it; fix
         // round 1: beside `next`, never in it: it is no step of this change.
-        if let Some(mut revert) = set_again(&compared) {
+        if !moving && let Some(mut revert) = set_again(&compared) {
             revert.insert("note".to_owned(), json!(OPTIONAL_REVERT_NOTE));
             members.insert(OPTIONAL_REVERT.to_owned(), Value::Object(revert));
         }
@@ -1455,6 +2148,249 @@ fn emulator_record(journal: &Journal) -> Option<&Value> {
         })
 }
 
+/// What the step `apply_change` of `journal` recorded.
+fn apply_evidence(journal: &Journal) -> Option<&Value> {
+    journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::ApplyChange)?
+        .evidence
+        .as_ref()
+}
+
+/// Both devices as the newest run of an apply that was answered with them recorded them in `evidence`.
+fn answered_device(evidence: &Value) -> Option<&Value> {
+    let runs = evidence.get(RESUMED).and_then(Value::as_array);
+    runs.into_iter()
+        .flatten()
+        .rev()
+        .chain(std::iter::once(evidence))
+        .find_map(|run| run.get("change")?.get(DEVICE))
+}
+
+/// Whether both devices have one name, as the Runtime answered it.
+fn same_name(answered: Option<&Value>) -> Option<bool> {
+    answered?.get(SAME_NAME)?.as_bool()
+}
+
+/// The answer's member [`DEVICE`] of the instance `record` names, with each device the Runtime answered.
+fn both_sides(record: &Value, answered: Option<&Value>) -> Value {
+    let mut value = json!({"alias": record.get("alias")});
+    for side in ["from", "to"] {
+        if let Some(device) = answered.and_then(|device| device.get(side)) {
+            value[side] = device.clone();
+        }
+    }
+    value
+}
+
+/// Since 0.12.201: the journal's record of an `instance device` applied without a restart
+/// (`super::instance_device::Changed::moved_value`); `None` for any other operation, that command's on
+/// its restart path among them.
+fn device_record(journal: &Journal) -> Option<&Value> {
+    journal
+        .inputs
+        .get(config_swap::DEVICE_INPUT)
+        .filter(|_| is_hot(journal))
+}
+
+/// Since 0.12.201: whether a journal is an `instance device`'s applied without a restart.
+pub(crate) fn moves_device(journal: &Journal) -> bool {
+    device_record(journal).is_some()
+}
+
+/// Since 0.12.201: the reason of the pause the instance of `journal`, an `instance device`'s without a
+/// restart, is held by: the one the checks after its apply saw (`None`: they saw none); before them the
+/// one the operation found there, or its own, set then or by `op resume` since.
+fn moved_pause<'a>(journal: &'a Journal, record: &Value) -> Option<&'a str> {
+    if let Some(verified) = apply_evidence(journal).and_then(|evidence| evidence.get(VERIFIED)) {
+        return verified.get("pause").and_then(Value::as_str);
+    }
+    let alias = record.get("alias").and_then(Value::as_str)?;
+    let found = journal
+        .inputs
+        .get("known_pauses")
+        .and_then(|known| known.get(alias))
+        .filter(|_| repaused_target(journal).is_none());
+    found.or_else(|| journal.inputs.get("hold"))?.as_str()
+}
+
+/// Since 0.12.201: `members` with the hold an `instance device` without a restart keeps, when what holds
+/// its instance is `instance.device_changed`, this command's or an earlier one's that a person has not
+/// ended; whether it is. Another party's pause is not said to be the command's.
+fn keep_hold(journal: &Journal, members: &mut Map<String, Value>) -> bool {
+    if apply_evidence(journal)
+        .and_then(|evidence| evidence.get(VERIFIED))
+        .is_some_and(|verified| verified.get("due_at_unix_ms").is_some())
+    {
+        return false;
+    }
+    let reason = super::deploy::hold_of(journal);
+    let held = device_record(journal).and_then(|record| moved_pause(journal, record));
+    let Some(reason) = reason.filter(|reason| held == Some(reason.as_str())) else {
+        return false;
+    };
+    let report = HoldReport {
+        reason: &reason,
+        kept: true,
+        release: None,
+    };
+    members.insert("hold".to_owned(), report.value());
+    true
+}
+
+/// Since 0.12.201: `next` of `members` naming the resume of the instance `alias`: the pause of a changed
+/// device is ended by a person's resume of that instance, as an added one's is, never by a
+/// `release-hold`, which would hand back every instance that waits under the same reason.
+fn name_resume(alias: Option<&Value>, members: &mut Map<String, Value>) {
+    next_form(members, RESUME, json!([[RESUME, alias]]));
+}
+
+/// Since 0.12.201: `members`, whose hold could not be handed back, with the way out of the pause of an
+/// `instance device` without a restart in place of a `release-hold` ([`name_resume`]); any other
+/// operation's as they are.
+pub(crate) fn resume_for_release(journal: &Journal, members: &mut Map<String, Value>) {
+    let Some(record) = device_record(journal) else {
+        return;
+    };
+    if let Some(Value::Object(next)) = members.get_mut("next") {
+        next.remove("release_hold");
+    }
+    name_resume(record.get("alias"), members);
+}
+
+/// Since 0.12.201 (`contracts/install-cli.md`, "Between an emulator and a handset without a restart"):
+/// what the end of the `instance device` `journal` without a restart, its change in place, says in the
+/// answer's `members`: [`DEVICE`], both devices as the Runtime answered them, a note and the way back;
+/// the hold it keeps, or the pause it found, and in `next` the resume a person ends it with, or the pause
+/// again when nothing holds the instance; and the members of the entry left as they were
+/// ([`KEPT_MEMBERS`]). `same_name` is said of two emulators alone: no name of a
+/// handset is known. Nothing for any other operation.
+pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
+    let Some(record) = device_record(journal) else {
+        return;
+    };
+    let alias = record.get("alias");
+    let evidence = apply_evidence(journal);
+    let answered = evidence.and_then(answered_device);
+    let Some(verified) = evidence.and_then(|evidence| evidence.get(VERIFIED)) else {
+        return;
+    };
+    let mut said = both_sides(record, answered);
+    let of_emulators =
+        |member: &str| record.get(member).and_then(Value::as_str) == Some(EMULATOR_KIND);
+    if of_emulators("from") && of_emulators("to") {
+        said[SAME_NAME] = json!(same_name(answered));
+    }
+    let registered = verified.get("registered").and_then(Value::as_bool);
+    let own = keep_hold(journal, members);
+    let note = if registered != Some(true) {
+        None
+    } else if own {
+        Some(MOVED_NOTE)
+    } else if let Some(reason) = moved_pause(journal, record) {
+        said["pause_reason"] = json!(reason);
+        if let Some(due) = verified.get("due_at_unix_ms") {
+            said["due_at_unix_ms"] = due.clone();
+            Some(MOVED_DEADLINE_NOTE)
+        } else {
+            Some(MOVED_THEIRS_NOTE)
+        }
+    } else {
+        let words = json!(["pause", alias, "--reason", DEVICE_CHANGED_PAUSE_REASON]);
+        next_form(members, PAUSE_CHANGED, words);
+        Some(MOVED_UNPAUSED_NOTE)
+    };
+    if own {
+        name_resume(alias, members);
+    }
+    if let Some(note) = note {
+        said["note"] = if of_emulators("from")
+            && !of_emulators("to")
+            && said["from"]["running"].as_bool() == Some(true)
+        {
+            json!(format!("{note}. {LEFT_RUNNING_NOTE}"))
+        } else {
+            json!(note)
+        };
+    }
+    if let Some(words) = device_back(journal, record) {
+        said["change_back"] = words;
+    }
+    members.insert(DEVICE.to_owned(), said);
+    if let Some(kept) = record.get(KEPT_MEMBERS) {
+        members.insert(KEPT_MEMBERS.to_owned(), kept_answer(kept));
+    }
+}
+
+/// Since 0.12.201: the way back from the change of the `instance device` `journal` records in `record`:
+/// to the emulator the instance was on its restore form; to a handset the command and the alias alone,
+/// since no journal keeps a device key; between two of one kind `config restore` of the file replaced,
+/// whose binding file did not change.
+fn device_back(journal: &Journal, record: &Value) -> Option<Value> {
+    let kind = |member: &str| record.get(member).and_then(Value::as_str);
+    let alias = record.get("alias")?;
+    match (kind("from")?, kind("to")?) {
+        (EMULATOR_KIND, HANDSET_KIND) => Some(json!(["instance", "device", alias, "--restore"])),
+        (HANDSET_KIND, EMULATOR_KIND) => Some(json!(["instance", "device", alias])),
+        _ => restore_words(journal),
+    }
+}
+
+/// Since 0.12.201: `instance device` that made the change `record` records again, as the rescue row's
+/// words: the restore form, or an emulator by its index and backends; of a handset the command and the
+/// alias alone, as [`device_back`] names one.
+pub(crate) fn device_again(record: &Value) -> Value {
+    let mut words = vec![
+        json!("instance"),
+        json!("device"),
+        record.get("alias").cloned().unwrap_or(Value::Null),
+    ];
+    if record.get("restored_from").is_some() {
+        words.push(json!("--restore"));
+    } else if record.get(DEVICE_MEMBER).is_none() {
+        push_flags(
+            &mut words,
+            record,
+            &[
+                ("--mumu-index", "instance_index"),
+                ("--touch-backend", "touch_backend"),
+                ("--capture-backend", "capture_backend"),
+                ("--application-id", "application_id"),
+            ],
+        );
+    }
+    Value::Array(words)
+}
+
+/// Since 0.12.201: the ways on of an `instance device` refused with `refusal` that `again`, its words,
+/// answers later, in the answer's `members`: who has the instance and until when ([`waits_for`]), and
+/// for a fence the way out of one no self-check ends ([`WAY_OUT`]); a refusal that names nobody, and one
+/// only a restart answers (found by `op resume`), the command again alone. Whether there is such a way.
+pub(crate) fn device_way_on(
+    members: &mut Map<String, Value>,
+    refusal: &Outcome,
+    again: Value,
+) -> bool {
+    if fenced(refusal) {
+        members.insert(
+            WAY_OUT.to_owned(),
+            json!({"steps": [["restart"], again], "note": DEVICE_WAY_OUT_NOTE}),
+        );
+    }
+    if waits_for(members, refusal, Some((INSTANCE_DEVICE, again.clone()))) {
+        return true;
+    }
+    let later = matches!(
+        problem(refusal),
+        Some(NOT_QUIET_PROBLEM | APPLY_RESTART_PROBLEM)
+    );
+    if later {
+        next_form(members, INSTANCE_DEVICE, again);
+    }
+    later
+}
+
 /// Since 0.12.200 (`contracts/install-cli.md`, "Replacing the configuration without a restart"): what
 /// the Runtime answered of the emulator a changed entry was on and the one it is on now, the answer's
 /// [`DEVICE`]: `{alias, from?, to?, same_name, note?, change_back?}`. `same_name` as the Runtime
@@ -1475,28 +2411,10 @@ impl DeviceSaid {
     /// any other operation.
     pub(crate) fn of(journal: &Journal) -> Option<Self> {
         let record = emulator_record(journal).filter(|_| took_effect(journal))?;
-        let evidence = journal
-            .steps
-            .iter()
-            .find(|step| step.kind == StepKind::ApplyChange)?
-            .evidence
-            .as_ref()?;
-        let runs = evidence.get(RESUMED).and_then(Value::as_array);
-        let answered = runs
-            .into_iter()
-            .flatten()
-            .rev()
-            .chain(std::iter::once(evidence))
-            .find_map(|run| run.get("change")?.get(DEVICE));
-        let same_name = answered
-            .and_then(|device| device.get(SAME_NAME))
-            .and_then(Value::as_bool);
-        let mut value = json!({"alias": record.get("alias")});
-        for side in ["from", "to"] {
-            if let Some(device) = answered.and_then(|device| device.get(side)) {
-                value[side] = device.clone();
-            }
-        }
+        let evidence = apply_evidence(journal)?;
+        let answered = answered_device(evidence);
+        let same_name = same_name(answered);
+        let mut value = both_sides(record, answered);
         value[SAME_NAME] = json!(same_name);
         Some(Self {
             value,
@@ -1644,7 +2562,7 @@ pub(crate) fn say_backends(
 /// ([`end_replaced`]). Each swap put back and recorded undone lets the host stop there
 /// (`Host::after_undone`, a test's crash). Workflow #513 B1-3b (the coordinator's ruling 91): a
 /// removal's file put back (or left as another hand replaced it), the pause its operation set on
-/// the target is handed back, and that alone ([`hand_back`]: another party's pause stays); its
+/// the target is handed back, and that alone ([`end_hold`]: another party's pause stays); its
 /// answer carries the hand-back (`hold`) and, for a problem of [`RESTART_PROBLEMS`] with the file
 /// put back, `next` names `config replace` of the candidate, which is its part again. Workflow #513
 /// B1-4: a changed entry's the same where its operation held the instance; found by `op resume` with
@@ -1666,14 +2584,23 @@ fn refused_apply(
     let runtime = host.runtime();
     match runtime.status(state_root)? {
         Some(_) => {
-            if selected(
-                &runtime.config(state_root, &operation.paths().root)?,
-                intent,
-            ) {
+            let config = runtime.config(state_root, &operation.paths().root)?;
+            let in_use = if moves_device(operation.journal()) {
+                device_selected(operation, &config, intent)?
+            } else {
+                selected(&config, intent)
+            };
+            if in_use {
                 return verify(operation, n, state_root, intent, evidence);
             }
         }
         None => {
+            if moves_device(operation.journal()) {
+                // The refusal could be of a replay. Settle it under the stopped rule on resume.
+                return Err(super::refusal(command, InstallRefusal::RuntimeNotRunning)
+                    .path(state_root)
+                    .joined(CauseRelation::Related, refused));
+            }
             let location = if resuming {
                 InstallLocation::Resume
             } else {
@@ -1682,14 +2609,15 @@ fn refused_apply(
             super::launch::refuse_running(host, operation.paths(), state_root, location)?;
         }
     }
+    config_swap::fixed_bindings(operation.journal(), state_root)?;
     let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
         .path(operation.paths().config())
         .joined(CauseRelation::CausedBy, refused.clone());
     let back = files_back(operation, intent, Some(&refused))?;
     // Workflow #513 B1-3b (ruling 91): then a removal's own pause handed back (Workflow #513 B1-4:
-    // and a change's).
+    // and a change's), where the files left allow it.
     let mut members = if intent.holds_target() {
-        hand_back(operation, state_root, notes)?
+        end_hold(operation, state_root, intent, &back, notes, false)?
     } else {
         Map::new()
     };
@@ -1709,6 +2637,14 @@ fn refused_apply(
     }
     let again = resuming || by_hand;
     operation.close_with_end(n, evidence);
+    // Since 0.12.201: `instance device`'s own ways on; none where its command goes on to the restart path
+    // in the same call ([`restarts`]).
+    if let Some(record) = device_record(operation.journal()) {
+        if again || problem(&refused) != Some(APPLY_RESTART_PROBLEM) {
+            device_way_on(&mut members, &refused, device_again(record));
+        }
+        return Ok(StepEnd::Ends(refusal, members));
+    }
     if again
         && problem(&refused) == Some(APPLY_RESTART_PROBLEM)
         && let Some(record) = operation.journal().inputs.get(config_swap::ADDED_INPUT)
@@ -1770,8 +2706,11 @@ fn refused_apply(
 }
 
 /// Workflow #513 hot slice 5: the command of an addition's or a removal's `journal` again, as a `next`
-/// form's name and its words.
+/// form's name and its words. Since 0.12.201: or of an `instance device` without a restart.
 fn again_words(journal: &Journal, intent: &ApplyIntent) -> (&'static str, Value) {
+    if let Some(record) = device_record(journal) {
+        return (INSTANCE_DEVICE, device_again(record));
+    }
     match journal.inputs.get(config_swap::ADDED_INPUT) {
         Some(record) => (INSTANCE_ADD, add_again(record)),
         None => remove_again(&intent.alias),
@@ -1843,9 +2782,16 @@ pub(crate) fn waits_for(
     waiting.insert("aliases".to_owned(), Value::Array(aliases));
     let note = match hold {
         _ if again.is_none() => CHANGED_WAIT_NOTE,
+        _ if matches!(again, Some((RESUME, _))) => RESUME_WAIT_NOTE,
         Some(TAKEOVER_RUNNING_OUT_PAUSE_REASON) => RUNNING_OUT_NOTE,
         Some(_) => HELD_NOTE,
         None if fenced(refused) => FENCED_NOTE,
+        None if again
+            .as_ref()
+            .is_some_and(|(name, _)| *name == INSTANCE_DEVICE) =>
+        {
+            DEVICE_BUSY_NOTE
+        }
         None => BUSY_NOTE,
     };
     if let Some(hold) = hold {
@@ -1920,6 +2866,9 @@ pub(crate) fn instead_of_undo(operation: &Operation<'_>) -> Option<Value> {
     let journal = operation.journal();
     if !journal.finished() {
         return Some(json!({"resume": ["op", "resume", operation.id()]}));
+    }
+    if let Some(record) = device_record(journal) {
+        return Some(json!({ INSTANCE_DEVICE: device_back(journal, record)? }));
     }
     let (name, words) = match journal.inputs.get(config_swap::ADDED_INPUT) {
         Some(record) => remove_again(record.get("alias")?.as_str()?),
@@ -1997,21 +2946,6 @@ pub(crate) fn next_form(members: &mut Map<String, Value>, name: &str, form: Valu
     }
 }
 
-/// Workflow #513 B1-3b (the coordinator's ruling 91): the hand-back of a removal whose apply took
-/// no effect: the pause of the removal's reason its operation set on the target, by its hold's
-/// pause step or (ruling 103) by a resumed run ([`hold_target`]), as the module's journals record
-/// them (`super::deploy::owned_hold`, which reads both); `super::deploy::hand_back_own_at` lifts
-/// such a pause only while it shows that reason, so another party's pause of the target is left as
-/// it is. The answer's members it gives (`hold`, and `next` naming `release-hold` when no Runtime
-/// takes the hand-back).
-fn hand_back(
-    operation: &Operation<'_>,
-    state_root: &Path,
-    notes: &mut Vec<Outcome>,
-) -> Result<Map<String, Value>, Outcome> {
-    super::deploy::hand_back_own_at(operation, state_root, notes, false)
-}
-
 /// Workflow #513 B1-3b (the coordinator's ruling 103): the target a removal's `op resume` held
 /// again with the removal's reason ([`hold_target`]: recorded in its step `apply_change` before it
 /// pauses), which `release-hold` of that reason hands back as the module's own; `None` for any
@@ -2057,16 +2991,27 @@ fn add_again(record: &Value) -> Value {
     if record.get(DEVICE_MEMBER).is_some() {
         return Value::Array(words);
     }
-    for (flag, member) in [
-        ("--game", "game"),
-        ("--server", "server"),
-        ("--mumu-index", "instance_index"),
-        ("--touch-backend", "touch_backend"),
-        ("--capture-backend", "capture_backend"),
-        ("--application-id", "application_id"),
-        ("--like", "like"),
-    ] {
-        let value = match record.get(member) {
+    push_flags(
+        &mut words,
+        record,
+        &[
+            ("--game", "game"),
+            ("--server", "server"),
+            ("--mumu-index", "instance_index"),
+            ("--touch-backend", "touch_backend"),
+            ("--capture-backend", "capture_backend"),
+            ("--application-id", "application_id"),
+            ("--like", "like"),
+        ],
+    );
+    Value::Array(words)
+}
+
+/// The value of each member of `record` that `flags` names, a text or a number, added to `words` after
+/// its flag, in that order.
+fn push_flags(words: &mut Vec<Value>, record: &Value, flags: &[(&str, &str)]) {
+    for (flag, member) in flags {
+        let value = match record.get(*member) {
             Some(Value::String(text)) => text.clone(),
             Some(Value::Number(number)) => number.to_string(),
             _ => continue,
@@ -2074,7 +3019,6 @@ fn add_again(record: &Value) -> Value {
         words.push(json!(flag));
         words.push(json!(value));
     }
-    Value::Array(words)
 }
 
 /// The undo of `operation` judged under the writer lock (rulings 29, 35 and 36): allowed for an
@@ -2095,6 +3039,7 @@ fn add_again(record: &Value) -> Value {
 /// Runtime uses though its apply was not sent (it started on it) is refused `change_applied` alike:
 /// what takes a change back is the other change, `config restore` of the kept file ([`way_back`]).
 pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Result<(), Outcome> {
+    config_swap::fixed_bindings(operation.journal(), state_root)?;
     let Some(step) = operation
         .journal()
         .steps
@@ -2104,6 +3049,8 @@ pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Resu
         return Ok(());
     };
     let sent = match step.state {
+        // A refusal during a replay cannot clear the uncertainty of an earlier apply.
+        StepState::Started if moves_device(operation.journal()) => true,
         StepState::Started | StepState::Done => !step.evidence.as_ref().is_some_and(not_applied),
         StepState::Planned | StepState::Undone => false,
     };
@@ -2123,6 +3070,23 @@ pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Resu
     };
     let removal = removes(operation.journal());
     if !sent {
+        if moves_device(operation.journal()) {
+            let host = operation.host();
+            let runtime = host.runtime();
+            if runtime.status(state_root)?.is_none() {
+                return super::launch::refuse_running(
+                    host,
+                    operation.paths(),
+                    state_root,
+                    InstallLocation::Undo,
+                );
+            }
+            let config = runtime.config(state_root, &operation.paths().root)?;
+            if device_selected(operation, &config, &operation.intent(step.n)?)? {
+                return Err(applied());
+            }
+            return Ok(());
+        }
         // Workflow #513 B1-3b fix round 1 (ruling 104): a removal whose new file the answering
         // Runtime uses already took effect (that Runtime started on it): refused alike.
         let new = step.intent.get("config_sha256").and_then(Value::as_str);
@@ -2172,7 +3136,8 @@ fn runs_file(
 /// resume` of it (`resume`), which checks and ends it; ended, the way back: `instance add` of the
 /// alias again from the journal's record of the instance removed (a new instance; what the fact
 /// store keeps by its alias stays). `None` for any other operation and any other refusal. Workflow
-/// #513 B1-4: a changed entry's, ended, `config restore` of the file it replaced.
+/// #513 B1-4: a changed entry's, ended, `config restore` of the file it replaced. Since 0.12.201: an
+/// `instance device`'s the change back, which moves the binding file too ([`device_back`]).
 pub(crate) fn way_back(operation: &Operation<'_>, refusal: &Outcome) -> Option<Value> {
     let journal = operation.journal();
     let applied = refusal.value("install_refusal").and_then(Value::as_str)
@@ -2183,6 +3148,10 @@ pub(crate) fn way_back(operation: &Operation<'_>, refusal: &Outcome) -> Option<V
     }
     if !journal.finished() {
         return Some(json!({"resume": ["op", "resume", operation.id()]}));
+    }
+    if let Some(record) = device_record(journal) {
+        let words = device_back(journal, record)?;
+        return Some(json!({ INSTANCE_DEVICE: words }));
     }
     if change {
         let words = restore_words(journal)?;

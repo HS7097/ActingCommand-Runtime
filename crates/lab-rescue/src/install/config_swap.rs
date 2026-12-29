@@ -34,6 +34,11 @@
 //! Workflow #513 hot slice 1: an operation of `instance add`, `instance remove` or one changed entry
 //! looks at the live file again before each step until its configuration is swapped in, whoever runs
 //! it ([`base_changed`]), and ends there when another hand changed it since ([`end_on_changed_base`]).
+//!
+//! Since 0.12.201 (`contracts/install-cli.md`, "Between an emulator and a handset without a restart"):
+//! `instance device` to a Runtime that takes the change: the hold of its one instance, which no step
+//! releases, then both files and the apply, the binding file first where a row goes in and last where
+//! one goes out ([`BindingsSwap`]), so that a stop between the two leaves a row no handset has.
 
 use super::deploy::{HoldStart, StepEnd};
 use super::files;
@@ -290,6 +295,8 @@ pub(crate) struct Staged {
 /// configuration first, then the file without its row. Such a row beside another alias's of the same
 /// phone is one no start takes (`duplicate_serial`), as the other order's unbound member of a group is:
 /// neither order leaves a phone of several startable in between, and the operation is unfinished then.
+/// Since 0.12.201: `instance device` without a restart takes both the way round they have there, the
+/// reverse of its restart path's.
 #[derive(Clone)]
 pub(crate) struct BindingsSwap {
     pub(crate) live: PathBuf,
@@ -311,6 +318,47 @@ pub(crate) fn bindings_as_staged(
     } else {
         Err(super::refusal(command, InstallRefusal::BindingsChanged).path(&swap.live))
     }
+}
+
+/// An unchanged binding file has no swap step to identify it. The operation records its
+/// original SHA-256, or an explicit null when no file existed. A missing field proves neither.
+pub(crate) const FIXED_BINDINGS: &str = "unchanged_bindings_sha256";
+
+pub(crate) fn binding_version(
+    state_root: &Path,
+    expected: Option<&Value>,
+    command: InstallLocation,
+) -> Result<(), Outcome> {
+    let changed = || super::refusal(command, InstallRefusal::BindingsChanged);
+    let Some(expected) = expected else {
+        return Err(changed());
+    };
+    let actual = devices::live_sha256(state_root)
+        .map_err(|cause| changed().joined(CauseRelation::CausedBy, cause))?;
+    if expected != &json!(actual) {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+/// A device operation without a binding swap depends on that file even if the required row
+/// was absent. Never take a new baseline from a resumed operation's current files.
+pub(crate) fn fixed_bindings(journal: &journal::Journal, state_root: &Path) -> Result<(), Outcome> {
+    let Some(record) = journal.inputs.get(DEVICE_INPUT) else {
+        return Ok(());
+    };
+    if journal
+        .steps
+        .iter()
+        .any(|step| step.kind == StepKind::SwapFile && step.target != CONFIG_FILE)
+    {
+        return Ok(());
+    }
+    binding_version(
+        state_root,
+        record.get(FIXED_BINDINGS),
+        journal.kind.location(),
+    )
 }
 
 /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 34; `contracts/install-cli.md`,
@@ -369,12 +417,15 @@ pub(crate) fn base_moved(operation: &Operation<'_>) -> Option<Outcome> {
 /// Workflow #513 hot slice 5: of a handset's removal, whose binding file is swapped in after the
 /// configuration, that file is looked at with it: one that is no longer the version its part was staged
 /// against is `bindings_changed` naming it, before the first of the two is swapped, so that nothing is
-/// to be put back.
+/// to be put back. Since 0.12.201: of an `instance device` without a restart both files alike, whichever
+/// of them goes in first; its restart path looks at neither here, as before.
 pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>, Outcome> {
     let journal = operation.journal();
-    let composed = [ADDED_INPUT, REMOVED_INPUT, CHANGED_INPUT]
-        .iter()
-        .any(|input| journal.inputs.get(*input).is_some());
+    let moves_device = super::instance_change::moves_device(journal);
+    let composed = moves_device
+        || [ADDED_INPUT, REMOVED_INPUT, CHANGED_INPUT]
+            .iter()
+            .any(|input| journal.inputs.get(*input).is_some());
     if journal.kind != OperationKind::ConfigReplace || !composed {
         return Ok(None);
     }
@@ -405,7 +456,7 @@ pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>,
         ));
     }
     // Hot slice 5: a handset removed, whose binding file goes in after the configuration.
-    if journal.inputs.get(REMOVED_INPUT).is_none() {
+    if journal.inputs.get(REMOVED_INPUT).is_none() && !moves_device {
         return Ok(None);
     }
     let Some(bindings) = journal.steps.iter().find(|step| {
@@ -416,6 +467,14 @@ pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>,
         return Ok(None);
     };
     let intent = operation.intent::<SwapIntent>(bindings.n)?;
+    // The operation's own version, its part gone in with it: a stop right after the swap, before it was
+    // recorded done, of a file that goes in first.
+    let own = moves_device
+        && !paths.step(&intent.part).exists()
+        && file_is(&paths.step(&intent.dst), Some(intent.sha256.as_str()));
+    if own {
+        return Ok(None);
+    }
     Ok(bindings_changed(operation, &intent, command))
 }
 
@@ -567,9 +626,6 @@ pub(crate) fn instructions_refusal(
     if journal.kind != OperationKind::ConfigReplace || applied {
         return Ok(None);
     }
-    // Workflow #515 CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files
-    // are checked over the instructions too.
-    let changed = entry_record(journal);
     let command = journal.kind.location();
     let host = operation.host();
     let rows = host
@@ -639,6 +695,22 @@ pub(crate) fn instructions_refusal(
         }
         source
     };
+    check_instructions(operation, loaded, &rows, &config, bindings.as_deref())
+}
+
+/// Use the same restore check on staged parts at the pause and on the live pair just before a
+/// device apply. Instructions may have changed since the pause, especially across `op resume`.
+pub(crate) fn check_instructions(
+    operation: &Operation<'_>,
+    loaded: &Loaded,
+    rows: &[Value],
+    config: &Path,
+    bindings: Option<&Path>,
+) -> Result<Option<Outcome>, Outcome> {
+    let journal = operation.journal();
+    let command = journal.kind.location();
+    let host = operation.host();
+    let paths = operation.paths();
     // The rows whole, values included, in the private folder alone.
     let private = actingcommand_lab_ops::devices::private_folder(&loaded.state_root);
     files::create_dir_all(&private)?;
@@ -657,9 +729,9 @@ pub(crate) fn instructions_refusal(
     let checked = programs::check_config_candidate(
         host,
         &paths.root.join(Half::Runtime.dir()),
-        &config,
+        config,
         &paths.root,
-        bindings.as_deref(),
+        bindings,
         Some(&file),
         Deadline::check_config(&loaded.settings),
     )
@@ -671,7 +743,7 @@ pub(crate) fn instructions_refusal(
     })?;
     let refused_by_target = |received: Outcome| {
         super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
-            .path(&config)
+            .path(config)
             .joined(CauseRelation::CausedBy, received)
     };
     if !checked.passed() {
@@ -687,7 +759,7 @@ pub(crate) fn instructions_refusal(
     // the person's: an instruction it supersedes or that no longer fits is the start's to drop (the
     // post-start check's `instructions` row names it), so only check-config's refusal above refuses
     // it.
-    let Some(record) = changed else {
+    let Some(record) = entry_record(journal) else {
         return Ok(None);
     };
     if count == 0 {
@@ -856,7 +928,8 @@ pub(crate) fn stopped_target(
 /// and its swap before or after the configuration's by the plan's order. Workflow #513 B1-3b: an
 /// apply with a hold (`instance remove`'s, [`REMOVED_INPUT`]) has the pause step first, then the
 /// files and the apply, and no close, start or checks after a start. Workflow #513 B1-4: a changed
-/// entry's ([`CHANGED_INPUT`]) alike, and with a hold its release after the apply.
+/// entry's ([`CHANGED_INPUT`]) alike, and with a hold its release after the apply. Since 0.12.201: an
+/// `instance device`'s ([`DEVICE_INPUT`]) without that release: a person ends its hold.
 fn steps(
     candidate: &Candidate,
     commit: Option<&str>,
@@ -949,7 +1022,7 @@ fn steps(
     }
     // The hold stays after the checks: the module reads `alive` first, then releases it. Workflow
     // #513 B1-3b: a removal's hold goes with the instance its apply removes. Workflow #513 B1-4: a
-    // change's is handed back once its apply is checked.
+    // change's is handed back once its apply is checked; since 0.12.201 a changed device's stays.
     match (hold, applies) {
         (Some(_), None) => {
             let commit = json!({"commit": commit});

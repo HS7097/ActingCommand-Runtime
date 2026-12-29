@@ -315,7 +315,7 @@ request set ("Status" below).
   hold's pause step of `stop` (`down`), of the composite update and rollback with `--stop`
   (`deploy`, `rollback`), of `place` and of the configuration swaps that hold (`config replace`,
   `config restore`, `instance add` and `instance device` on their restart path, `instance
-  remove`), the global pause of `instance add`'s hold, the pause of the instance `instance add`
+  remove`; since 0.12.201 `instance device` without a restart, whose pause stays), the global pause of `instance add`'s hold, the pause of the instance `instance add`
   added, and the pause of an `instance remove`'s target that `op resume` sets again; and the
   recording's hold (`record start`, [lab-recording.md](lab-recording.md)). Nothing else sends it:
   the instance quiet within the caller's time,
@@ -1203,6 +1203,7 @@ that has a deadline on an application it would hold depends on its operation:
 | a deploy or a rollback to a build whose Runtime declares `runtime-client` below 28 | refused |
 | a placement (only the applications bound to the bundle's game count) | refused |
 | `instance remove` (only the application removed counts) | refused |
+| `instance device` without a restart (only the application moved counts) | refused, never borrowed or restarted instead; on `op resume` a deadline prevents a new apply, and cannot pass the pause check after an apply |
 | `config replace` and `config restore` of a file the running Runtime applies as one application's change, when a changed member needs it quiet (Workflow #513 B1-4, since 0.12.192; [install-cli.md](install-cli.md), "Replacing the configuration without a restart"; only that application counts) | refused, and not restarted instead: until 0.12.190 the command restarted the Runtime and borrowed the pause (the row of a configuration commit above). `next` names the takeover's `handback` when it is a takeover's, and the command again for after it |
 | a recording's start (`record start`) | refused |
 | an agent's takeover (`takeover`, #517 TAKEOVER, since 0.12.170; [lab-two-entries.md](lab-two-entries.md) §9.3, "Taking an application over") | refused, another takeover's pause and the same agent's own earlier one among them (fix round 1: every takeover has its own reason, `lab-takeover-` and its deadline; no takeover renews another); since 0.12.197 but for the Runtime's own `takeover.running_out` ("A battle that runs out" below), which is no party's: the Lab asks for the takeover's hold in its place |

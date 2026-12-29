@@ -487,12 +487,15 @@ fn names_of(value: &Value) -> Vec<String> {
 }
 
 /// The live binding file of the root's state root: the one `.json` file of its private folder.
-fn binding_file(root: &Path) -> Option<PathBuf> {
+pub(super) fn binding_file(root: &Path) -> Option<PathBuf> {
     let private = actingcommand_lab_ops::devices::private_folder(&state_of(root));
-    let entries = fs::read_dir(private).ok()?;
+    let entries = match fs::read_dir(private) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => panic!("the private folder: {error}"),
+    };
     let files = entries
-        .flatten()
-        .map(|entry| entry.path())
+        .map(|entry| entry.expect("a private file").path())
         .filter(|path| {
             path.extension()
                 .is_some_and(|extension| extension == "json")
@@ -914,7 +917,8 @@ fn ag2_t5_instance_device_joins_a_group_on_the_restart_path_and_leaves_it_as_an_
     );
     assert!(binding_rows(&root).is_empty());
 
-    // Never a dry run or an apply: `instance device` always restarts.
+    // Never a dry run or an apply: a Runtime that declares less than `runtime-client` 46 takes no change of
+    // a device and is not asked (`gate_513_swap` has the one that is).
     assert!(
         request_words(&host)
             .iter()

@@ -70,6 +70,11 @@
 //!   changed in members it takes is swapped in and applied ([`hot_change`]), that instance alone
 //!   held first when a member needs it quiet; everything else restarts as before, the step
 //!   `dry_run` naming the keys that need it.
+//! - **`instance device` without a restart** (Workflow #513, since 0.12.201;
+//!   `contracts/install-cli.md`, "Between an emulator and a handset without a restart"): a running
+//!   Runtime that takes an application moved between an emulator and a handset is asked to apply it
+//!   ([`hot_device`]): that application held before a file is moved and left held, for a person to
+//!   resume; what the Runtime takes only with a restart is committed as before.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -1643,7 +1648,8 @@ struct Commit<'a> {
 /// hold's own pause of it is handed over to that reason, [`pause_own`]), and the private binding
 /// file put in place with the configuration. Workflow #513 B1-2: `hot`, the candidate was composed
 /// for a running Runtime that applies an added instance (its entry starting paused too): the dry
-/// run picks the path ([`commit`]).
+/// run picks the path ([`commit`]). Since 0.12.201: `moved`, what `instance device` says and records
+/// beyond that ([`Moved`]); none for `instance add`.
 struct Adding {
     part: String,
     command: InstallLocation,
@@ -1657,7 +1663,21 @@ struct Adding {
     reason: SchedulingPauseReason,
     registered: bool,
     binding: Option<BindingChange>,
+    moved: Option<Moved>,
 }
+
+/// Since 0.12.201: what an `instance device` has beyond the [`Adding`] of its restart path: the record its
+/// journal has without a restart, whether a handset drove the instance and one drives it now, and the
+/// answer's member that names what of the entry was left as it is (none when there is nothing).
+struct Moved {
+    record: Value,
+    between_handsets: bool,
+    kept: Option<Value>,
+}
+
+/// Since 0.12.201: the member of `instance device`'s answer that says which path it took: whether the
+/// Runtime was stopped and started for the change.
+const RUNTIME_RESTARTED: &str = "runtime_restarted";
 
 /// Workflow #479 INST-H: the change of the private binding file a commit makes with the
 /// configuration.
@@ -1694,10 +1714,12 @@ impl Adding {
             reason: added.pause_reason.clone(),
             registered: false,
             binding,
+            moved: None,
         }
     }
 
-    /// Workflow #479 INST-H: what `instance device` composed, staged as `part`.
+    /// Workflow #479 INST-H: what `instance device` composed, staged as `part`. Since 0.12.201 its path
+    /// without a restart is asked by [`commit`] of its own, `hot` being `instance add`'s.
     fn changed(part: String, changed: &instance_device::Changed) -> Self {
         let binding = match &changed.asked.change {
             instance_device::Change::To(instance_add::DeviceAsked::Handset(handset)) => {
@@ -1719,6 +1741,12 @@ impl Adding {
             reason: changed.pause_reason.clone(),
             registered: true,
             binding: Some(binding),
+            moved: Some(Moved {
+                record: changed.moved_value(),
+                between_handsets: changed.between_handsets(),
+                kept: (!changed.screen_kept.is_empty())
+                    .then(|| instance_device::kept_answer(&json!(changed.screen_kept))),
+            }),
         }
     }
 
@@ -1744,14 +1772,14 @@ fn stage_binding(
     paths: &Paths,
     file: &Path,
     adding: &Adding,
-) -> Result<Option<config_swap::BindingsSwap>, Outcome> {
+) -> Result<Option<devices::StagedBindings>, Outcome> {
     let host = context.host;
     let ms = host.now_unix_ms();
     match &adding.binding {
         None => Ok(None),
         Some(BindingChange::Bind(handset)) => {
             let salt = handset.salt()?;
-            // Fix round 1: none when the file binds the alias to that phone already.
+            // No part when the file binds the alias to that phone already, but its version matters.
             let staged = match &handset.system {
                 instance_add::HandsetSystem::Ios => devices::stage_ios_binding(
                     &devices::IosBinding {
@@ -1784,22 +1812,24 @@ fn stage_binding(
                     ms,
                 )?,
             };
-            Ok(staged.map(|staged| bindings_swap(staged, false)))
+            Ok(Some(staged))
         }
-        Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?
-            .map(|staged| bindings_swap(staged, true))),
+        Some(BindingChange::Unbind) => devices::stage_unbinding(file, &adding.alias, ms).map(Some),
     }
 }
 
 /// Workflow #479 INST-H: the swap of the binding file `staged`, before the configuration's when
 /// `first`; fix round 1: held to the file as it was read when it was staged (`read_sha256`).
-fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::BindingsSwap {
-    config_swap::BindingsSwap {
+fn bindings_swap(
+    staged: devices::StagedBindings,
+    first: bool,
+) -> Option<config_swap::BindingsSwap> {
+    Some(config_swap::BindingsSwap {
         live: staged.live,
-        part: staged.part,
+        part: staged.part?,
         read_sha256: staged.read_sha256,
         first,
-    }
+    })
 }
 
 /// The commit of `config replace`, `config restore` and `instance add`: the file checked with the
@@ -1844,7 +1874,10 @@ fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::B
 /// names is this one. Fix round 1: the answer names those rows' aliases (`unbound`); and an addition that
 /// gives an application of the phone its group, which only a restart takes, is refused before anything is
 /// held while somebody has that phone (`install::instance_change::phone_in_use`), `waiting_for` saying
-/// who and until when.
+/// who and until when. Since 0.12.201: `instance device`'s candidate takes the dry run of a Runtime that
+/// answers devices (`install::instance_change::dry_run_device`) and, where it is taken, the path without a
+/// restart ([`hot_device`]); the answer says which path it was (`runtime_restarted`) and what of the entry
+/// was left as it is (`kept_members`).
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1869,12 +1902,34 @@ fn commit(
     } else {
         None
     };
-    let bindings = match commit.adding {
+    let binding = match commit.adding {
         Some(adding) => stage_binding(context, paths, commit.file, adding)?,
         None if left.is_empty() => None,
-        None => devices::stage_unbinding_all(commit.file, &left, context.host.now_unix_ms())?
-            .map(|staged| bindings_swap(staged, true)),
+        None => Some(devices::stage_unbinding_all(
+            commit.file,
+            &left,
+            context.host.now_unix_ms(),
+        )?),
     };
+    // A move that needs no write still depends on the exact binding read by the staging
+    // decision. Keep only its digest (null for absence) in the existing operation input.
+    let fixed = binding
+        .as_ref()
+        .filter(|read| {
+            read.part.is_none() && commit.adding.is_some_and(|adding| adding.moved.is_some())
+        })
+        .map(|read| json!(read.read_sha256));
+    let recorded = |record: &Value| {
+        let mut record = record.clone();
+        if let Some(fixed) = &fixed {
+            record[config_swap::FIXED_BINDINGS] = fixed.clone();
+        }
+        record
+    };
+    let unbinding = commit
+        .adding
+        .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
+    let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
     let candidate = config_swap::candidate(
         context.host,
         paths,
@@ -1897,6 +1952,9 @@ fn commit(
         &install::done(InstallLocation::CheckConfig),
         checked,
     )];
+    if let Some(fixed) = &fixed {
+        config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
+    }
     if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);
         let mut members = Map::new();
@@ -1938,6 +1996,51 @@ fn commit(
             }
         }
     }
+    // Since 0.12.201 (`contracts/install-cli.md`, "Between an emulator and a handset without a restart"):
+    // `instance device`'s candidate is asked of the Runtime too. One that takes it applies it
+    // ([`hot_device`]); every other answer takes the restart below as if it had not been asked. An
+    // application moved from one phone to another is not asked: the dry run reads the binding file as it
+    // stands, so it would judge the phone before.
+    let asked = commit
+        .adding
+        .and_then(|adding| Some((adding, adding.moved.as_ref()?)))
+        .filter(|(_, moved)| !(moved.between_handsets && bindings.is_some()));
+    if let Some((adding, moved)) = asked
+        && let Some(judged) = instance_change::dry_run_device(
+            context.host,
+            paths,
+            loaded,
+            &candidate,
+            &adding.part,
+            &adding.record,
+        )
+    {
+        match judged {
+            instance_change::ReplaceDryRun::Applies(change) => {
+                steps.push(step("dry_run", &install::done(command), json!(change)));
+                let inputs = HotInputs {
+                    candidate: &candidate,
+                    bindings: bindings.as_ref(),
+                    held: early_lock.as_ref(),
+                };
+                if let Some(exit) = hot_device(
+                    context,
+                    paths,
+                    loaded,
+                    adding,
+                    recorded(&moved.record),
+                    &inputs,
+                    &mut steps,
+                )? {
+                    return Ok(exit);
+                }
+            }
+            instance_change::ReplaceDryRun::Restart(outcome, result) => {
+                let outcome = outcome.unwrap_or_else(|| install::done(command));
+                steps.push(step("dry_run", &outcome, result));
+            }
+        }
+    }
     // Workflow #513 B1-4: the file of `config replace` or `config restore`, staged beside the live one
     // for its dry run. A Runtime that declares less is not asked, and one not running has nothing to
     // apply.
@@ -1948,8 +2051,12 @@ fn commit(
     {
         let part = instance_add::stage(context.host, paths, &files::read_all(&candidate.path)?)?;
         match instance_change::dry_run_replace(context.host, loaded, &candidate, &part) {
-            // Hot slice 5: with a binding file to change too, the file is no one entry's change.
-            instance_change::ReplaceDryRun::Applies(change) if bindings.is_some() => {
+            // Hot slice 5: with a binding file to change too, the file is no one entry's change. Since
+            // 0.12.201: nor is one that changes which device drives the instance, which `instance device`
+            // alone applies without a restart: here the hold would end with the change.
+            instance_change::ReplaceDryRun::Applies(change)
+                if bindings.is_some() || instance_change::names_the_device(&change) =>
+            {
                 steps.push(step("dry_run", &install::done(command), json!(change)));
             }
             instance_change::ReplaceDryRun::Applies(change) => {
@@ -2092,12 +2199,14 @@ fn commit(
     // was staged against; another hand's change refuses before the operation opens.
     if let Some(swap) = &bindings {
         config_swap::bindings_as_staged(swap, command)?;
+    } else if let Some(fixed) = &fixed {
+        config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
     }
     let staged = match commit.adding {
         Some(adding) => Some(config_swap::Staged {
             part: adding.part.clone(),
             input: Some(adding.input),
-            added: adding.record.clone(),
+            added: recorded(&adding.record),
             bindings,
             apply: false,
         }),
@@ -2226,6 +2335,12 @@ fn commit(
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     if let Some(adding) = commit.adding {
         members.insert(adding.member.to_owned(), adding.record.clone());
+        if let Some(moved) = &adding.moved {
+            members.insert(RUNTIME_RESTARTED.to_owned(), Value::Bool(true));
+            if let Some(kept) = &moved.kept {
+                members.insert(instance_device::KEPT_MEMBERS.to_owned(), kept.clone());
+            }
+        }
     }
     if !left.is_empty() {
         members.insert(
@@ -2379,7 +2494,8 @@ fn hot(
 
 /// Workflow #513 B1-H2: what the hot path ([`hot`]) commits beside the adding: the candidate, the
 /// private binding file's part an Android handset's commit staged (`None` for an emulator), and the
-/// writer lock that commit took first for it, which the hot path holds as its own (ruling 53).
+/// writer lock that commit took first for it, which the hot path holds as its own (ruling 53). Since
+/// 0.12.201: of [`hot_device`] alike.
 struct HotInputs<'a> {
     candidate: &'a config_swap::Candidate,
     bindings: Option<&'a config_swap::BindingsSwap>,
@@ -2465,13 +2581,15 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// [--application-id <id>]`, or (fix round 1) `instance device <alias> --restore` (Workflow #479
 /// INST-H; `crate::install::instance_device`; Workflow #479 INST-HA: or `--handset android
 /// --device-key <key> --touch-backend <b> --capture-backend <b>`; Workflow #437 AG-2: with
-/// `[--device-group <name>]`, always on the restart path): what device
+/// `[--device-group <name>]`): what device
 /// drives an instance of the root's configuration, changed while the Runtime runs. No Runtime
 /// answering is `runtime_not_running` before anything is written: the run-time instructions it
 /// holds cannot be read, and one the new entry cannot carry would refuse its next start. Then the
 /// candidate (an instruction in the way `instance_instruction_conflict`), staged beside the live
 /// file and committed by [`commit`] with the private binding file: the handset's row written, or
-/// the emulator's taken out; after the start the instance is paused with its own reason.
+/// the emulator's taken out; after the start the instance is paused with its own reason. Since 0.12.201
+/// a running Runtime that takes the change applies it without a restart ([`hot_device`]), the instance
+/// paused with that reason before a file is moved.
 fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
     const DEVICE: InstallLocation = instance_device::DEVICE;
     let run = || -> Result<Exit, Outcome> {
@@ -2668,8 +2786,10 @@ fn remove_commit(
         None
     };
     let bindings = if removed.handset {
-        devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?
-            .map(|staged| bindings_swap(staged, false))
+        bindings_swap(
+            devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?,
+            false,
+        )
     } else {
         None
     };
@@ -3041,6 +3161,187 @@ fn hot_change(
         done,
         members,
     )))
+}
+
+/// Since 0.12.201 (Workflow #513; the coordinator's rulings of 12-28; `contracts/install-cli.md`, "Between
+/// an emulator and a handset without a restart"): the path of `instance device` without a restart, once
+/// the running Runtime's dry run took the candidate as the change of `adding`'s one entry. Under the writer
+/// lock the commit took for the binding file, while both live files are the ones the command read
+/// (`config_base_changed`, `bindings_changed` otherwise, nothing held or swapped), one `config_replace`
+/// operation with no close and no start: the hold of that one instance with `instance.device_changed`,
+/// drained to `released` before a file is moved (another party's pause of it, and one an earlier change
+/// left, is kept and none set; one with a deadline refuses the command, `waiting_for` saying whose);
+/// then both files, the binding file first where its row goes in and last where it goes out, the reverse of
+/// the restart path's order; then the apply with its checks (`install::instance_change`). Nothing ends the
+/// hold: the answer keeps it and `next` names the resume a person ends it with
+/// (`install::instance_change::say_moved`). The steps so far gain `pause` and `apply` ([`applied_steps`]).
+/// `None` when the Runtime refused the apply `unsupported_change`, both files are put back and nothing of
+/// the hold stays: the caller's restart path follows with the same pair of parts; every other end is the
+/// command's answer, which says that the Runtime was not restarted; an apply with no answer names `op
+/// resume`.
+fn hot_device(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    adding: &Adding,
+    record: Value,
+    inputs: &HotInputs<'_>,
+    steps: &mut Vec<Value>,
+) -> Result<Option<Exit>, Outcome> {
+    let command = adding.command;
+    let candidate = inputs.candidate;
+    let ends = |steps: &mut Vec<Value>, top: Outcome, mut members: Map<String, Value>| {
+        members.insert(RUNTIME_RESTARTED.to_owned(), Value::Bool(false));
+        Ok(Some(composite_exit(
+            context,
+            std::mem::take(steps),
+            top,
+            members,
+        )))
+    };
+    let _own_lock = match inputs.held {
+        Some(_) => None,
+        None => Some(WriterLock::take(
+            paths,
+            loaded.settings.lock_wait_ms,
+            command,
+        )?),
+    };
+    journal::refuse_unfinished(command, paths)?;
+    if let Err(refusal) = config_swap::base_unchanged(paths, candidate, command) {
+        return ends(steps, refusal, Map::new());
+    }
+    let again = || instance_change::device_again(&adding.record);
+    let hold = HoldInputs {
+        reason: adding.reason.clone(),
+        known: BTreeMap::new(),
+        only: Some(vec![adding.alias.clone()]),
+        global: false,
+    };
+    let begun = match deploy::hold_start(
+        context.host,
+        paths,
+        loaded,
+        command,
+        &hold,
+        false,
+        &[],
+        context.face(),
+        DeadlinePauses::Refuse,
+    ) {
+        Ok(Ok(begun)) => begun,
+        Ok(Err(answer)) => {
+            let answer = module_answer(context, answer);
+            return ends(steps, answer.outcome, answer.members);
+        }
+        Err(refusal) => {
+            let mut members = Map::new();
+            if !instance_change::device_way_on(&mut members, &refusal, again()) {
+                return Err(refusal);
+            }
+            return ends(steps, refusal, members);
+        }
+    };
+    let checked = match inputs.bindings {
+        Some(swap) => config_swap::bindings_as_staged(swap, command),
+        None => config_swap::binding_version(
+            &loaded.state_root,
+            record.get(config_swap::FIXED_BINDINGS),
+            command,
+        ),
+    };
+    if let Err(refusal) = checked {
+        return ends(steps, refusal, Map::new());
+    }
+    let staged = config_swap::Staged {
+        part: adding.part.clone(),
+        input: Some(adding.input),
+        added: record,
+        bindings: inputs.bindings.map(|swap| config_swap::BindingsSwap {
+            first: !swap.first,
+            ..swap.clone()
+        }),
+        apply: true,
+    };
+    let operation = config_swap::open(
+        context.host,
+        paths,
+        loaded,
+        candidate,
+        Some(&begun),
+        Some(context.initiator),
+        Some(&staged),
+    )?;
+    let operation_id = operation.id().to_owned();
+    let mut applied = match update::run(operation, loaded, update::Entered::Continued) {
+        Ok(applied) => applied,
+        // No answer settles the apply (or the operation stopped elsewhere): the files and the pause stay
+        // as they are, the journal unfinished, for `op resume`.
+        Err(failure) => {
+            applied_steps(
+                context,
+                paths,
+                command,
+                &operation_id,
+                (&failure, None),
+                steps,
+            );
+            let mut members = Map::new();
+            add_next(
+                &mut members,
+                "resume",
+                json!(["op", "resume", operation_id]),
+            );
+            return ends(steps, failure, members);
+        }
+    };
+    applied_steps(
+        context,
+        paths,
+        command,
+        &operation_id,
+        (&applied.outcome, Some(&applied)),
+        steps,
+    );
+    if stops(&applied) {
+        let evidence = instance_change::applied(context.host, paths, &operation_id);
+        // The restart path holds every instance itself: nothing of this hold may stay under it.
+        let nothing_held = begun.held.is_empty() || deploy::handed_back(&applied.members);
+        if nothing_held && instance_change::restarts(&applied.outcome, &evidence) {
+            return Ok(None);
+        }
+        // Another party's hold set between the hold's reads and its pause step refuses the operation
+        // there, with no way on of its own; an answer that names one, or says how two files stand, has it.
+        let said = ["next", config_swap::PAIR]
+            .iter()
+            .any(|member| applied.members.contains_key(*member));
+        if !said {
+            instance_change::device_way_on(&mut applied.members, &applied.outcome, again());
+        }
+        let applied = module_answer(context, applied);
+        return ends(steps, applied.outcome, applied.members);
+    }
+    let done = install::done(command)
+        .install_operation_id(operation_id)
+        .installation_changed(true)
+        .alias(adding.alias.clone())
+        .game(adding.game.clone())
+        .link(CauseRelation::Related, applied.outcome.clone());
+    let mut members = Map::new();
+    members.insert("runtime_running".to_owned(), Value::Bool(true));
+    members.insert(adding.member.to_owned(), adding.record.clone());
+    for member in [
+        "backup",
+        "hold",
+        "next",
+        instance_change::DEVICE,
+        instance_device::KEPT_MEMBERS,
+    ] {
+        if let Some(value) = applied.members.get(member) {
+            members.insert(member.to_owned(), value.clone());
+        }
+    }
+    ends(steps, done, members)
 }
 
 /// Workflow #513 B1-3b (ruling 96): the steps of `instance remove`'s operation `operation_id` its

@@ -96,9 +96,10 @@ use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem, DeviceBindings, DeviceBindingsFile,
-    DeviceBoundVia, DeviceLinkState, DeviceSystem, InstanceDeviceKind, RuntimeErrorCode,
-    SecretField, SecretFingerprinter, device_bindings_path, device_bindings_schema,
-    device_key_valid, parse_device_bindings, read_device_bindings,
+    DeviceBoundVia, DeviceLinkState, DeviceSystem, InstanceDeviceKind,
+    MAX_DEVICE_BINDINGS_FILE_BYTES, RuntimeErrorCode, SecretField, SecretFingerprinter,
+    device_bindings_path, device_bindings_schema, device_key_valid, parse_device_bindings,
+    read_device_bindings,
 };
 use actingcommand_ledger::Sha256SecretFingerprinter;
 use serde::Deserialize;
@@ -1604,8 +1605,9 @@ fn bound(
     if instance.ios_handset() {
         return bound_ios(state_root, devices, instances, request, secret);
     }
-    let (mut kept, listed) =
-        android_binding_rows(state_root, devices, instances, request, declared, secret)?;
+    let (mut kept, listed) = android_binding_rows(
+        state_root, devices, instances, request, declared, secret, None,
+    )?;
     let changed = with_group(instances, request.alias, &mut kept);
     write(state_root, kept)?;
     let mut answer = Map::new();
@@ -1692,6 +1694,7 @@ fn android_binding_rows(
     request: &Request<'_>,
     declared: &str,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
+    staged_from: Option<&DeviceBindings>,
 ) -> Result<(Vec<DeviceBinding>, Listed), Outcome> {
     let finder = match request.chosen {
         Chosen::Handle(handle) => Finder::Handle(handle),
@@ -1704,8 +1707,15 @@ fn android_binding_rows(
             }
         }
     };
-    let bindings = bindings(state_root)?;
-    let rows = listing(devices.tools, &bindings, devices.run)?;
+    let live;
+    let bindings = match staged_from {
+        Some(read) => read,
+        None => {
+            live = bindings(state_root)?;
+            &live
+        }
+    };
+    let rows = listing(devices.tools, bindings, devices.run)?;
     let listed = match &finder {
         Finder::Handle(handle) => rows
             .into_iter()
@@ -1733,7 +1743,7 @@ fn android_binding_rows(
         },
     };
     bindable(&listed, declared, request.alias)?;
-    within_group(state_root, &bindings, instances, request.alias, |binding| {
+    within_group(state_root, bindings, instances, request.alias, |binding| {
         binding.serial() == Some(listed.serial.as_str())
     })?;
     let mut kept = bindings
@@ -1804,7 +1814,14 @@ fn bound_ios(
     request: &Request<'_>,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
 ) -> Result<Map<String, Value>, Outcome> {
-    let (mut kept, device_key) = ios_binding_rows(state_root, devices, instances, request, secret)?;
+    let (mut kept, device_key) = ios_binding_rows(
+        state_root,
+        devices,
+        instances,
+        request,
+        secret,
+        &bindings(state_root)?,
+    )?;
     let changed = with_group(instances, request.alias, &mut kept);
     write(state_root, kept)?;
     let mut answer = Map::new();
@@ -1825,8 +1842,8 @@ fn ios_binding_rows(
     instances: &[ConfigInstance],
     request: &Request<'_>,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
+    bindings: &DeviceBindings,
 ) -> Result<(Vec<DeviceBinding>, String), Outcome> {
-    let bindings = bindings(state_root)?;
     let mismatch = |handle: Option<String>| {
         let refused = Outcome::new(ActingctlCode::DeviceRowUnbindable)
             .alias(request.alias)
@@ -1839,7 +1856,7 @@ fn ios_binding_rows(
     let (device_key, salt) = match request.chosen {
         // A handle is adb's: an Android device's, never an iOS phone's.
         Chosen::Handle(handle) => {
-            let listed = listing(devices.tools, &bindings, devices.run)?
+            let listed = listing(devices.tools, bindings, devices.run)?
                 .into_iter()
                 .find(|listed| listed.handle().as_deref() == Some(handle))
                 .ok_or_else(|| Outcome::new(ActingctlCode::DeviceHandleUnknown).handle(handle))?;
@@ -1868,7 +1885,7 @@ fn ios_binding_rows(
     else {
         // A key of an Android device under the same salt is the other system's.
         let android = Keyer::new(&key_salt).ok().and_then(|keyer| {
-            listing(devices.tools, &bindings, devices.run)
+            listing(devices.tools, bindings, devices.run)
                 .ok()
                 .and_then(|rows| keyed(rows, &keyer, device_key).ok().flatten())
         });
@@ -1880,7 +1897,7 @@ fn ios_binding_rows(
     let binding_key = phone
         .binding_key
         .ok_or_else(|| list_failed(IosListProblem::AnswerUnreadable))?;
-    within_group(state_root, &bindings, instances, request.alias, |binding| {
+    within_group(state_root, bindings, instances, request.alias, |binding| {
         binding.device_key() == Some(binding_key.as_str())
     })?;
     let mut kept = bindings
@@ -2205,14 +2222,24 @@ fn checked_bytes(path: &Path, bindings: Vec<DeviceBinding>) -> Result<Vec<u8>, O
 /// the private binding file a Lab command puts in place with its candidate configuration, written
 /// beside the live file as `<file>.new-<ms>.part` and never swapped in here: `live`, the file of
 /// the candidate's state root (there or not), and `part`. The Lab checks both with check-config
-/// (`--device-bindings <part>`) and swaps them in by its own journalled operation. Workflow #479
-/// INST-H fix round 1: `read_sha256`, the SHA-256 (lowercase hex) of the live file as it was read
-/// before its rows were (none: it was not there), which the Lab's swap holds the live file to.
+/// (`--device-bindings <part>`) and swaps them in by its own journalled operation.
+/// `read_sha256` identifies the exact bytes used to choose the rows (none: no file). Even when
+/// there is no change and thus no part, a move needs this version through its last check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedBindings {
     pub live: PathBuf,
-    pub part: PathBuf,
+    pub part: Option<PathBuf>,
     pub read_sha256: Option<String>,
+}
+
+impl StagedBindings {
+    fn unchanged(state_root: &Path, read_sha256: Option<String>) -> Self {
+        Self {
+            live: device_bindings_path(state_root),
+            part: None,
+            read_sha256,
+        }
+    }
 }
 
 /// Workflow #479 INST-H fix round 1: the folder of the private binding file of `state_root`, where
@@ -2227,9 +2254,31 @@ pub fn private_folder(state_root: &Path) -> PathBuf {
 /// Workflow #479 INST-H fix round 1: the SHA-256 (lowercase hex) of the private binding file of
 /// `state_root`, none when it is not there; `device_bindings_write_failed` naming it when it is
 /// there and cannot be read.
-fn live_sha256(state_root: &Path) -> Result<Option<String>, Outcome> {
-    Ok(private_bytes(state_root)?
-        .map(|bytes| format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes))))
+pub fn live_sha256(state_root: &Path) -> Result<Option<String>, Outcome> {
+    Ok(private_bytes(state_root)?.as_deref().map(binding_digest))
+}
+
+fn binding_digest(bytes: &[u8]) -> String {
+    format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes))
+}
+
+/// Parse and fingerprint one read. A later read, even just to decide whether the row already
+/// matches, could describe a different phone than the one the candidate was composed against.
+fn staging_bindings(state_root: &Path) -> Result<(DeviceBindings, Option<String>), Outcome> {
+    let Some(bytes) = private_bytes(state_root)? else {
+        return Ok((DeviceBindings::default(), None));
+    };
+    let rows = if bytes.len() as u64 > MAX_DEVICE_BINDINGS_FILE_BYTES {
+        Err(DeviceBindingProblem::Malformed)
+    } else {
+        parse_device_bindings(&bytes)
+    }
+    .map_err(|problem| {
+        Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+            .path(device_bindings_path(state_root))
+            .device_binding_problem(problem)
+    })?;
+    Ok((rows, Some(binding_digest(&bytes))))
 }
 
 /// The private binding file of `state_root` as it is, by the rule of [`live_sha256`].
@@ -2263,13 +2312,10 @@ pub struct IosBinding<'a> {
 /// `asked.alias` bound as `devices bind <alias> --device-key <key> --config <candidate>` binds it
 /// (its rules and refusals; `bound_via` `cli`; the alias's own row replaced), staged as a part
 /// ([`stage`]); the live file is not touched, so a refusal leaves it as it was. Workflow #479
-/// INST-H fix round 1: `None` when the live file binds the alias to that phone already (its row
+/// INST-H fix round 1: no part when the live file binds the alias to that phone already (its row
 /// compared by its alias, its system and its key, never its time or channel): nothing is staged and
 /// nothing is to be put in place.
-pub fn stage_ios_binding(
-    asked: &IosBinding<'_>,
-    ms: u64,
-) -> Result<Option<StagedBindings>, Outcome> {
+pub fn stage_ios_binding(asked: &IosBinding<'_>, ms: u64) -> Result<StagedBindings, Outcome> {
     let candidate = read_candidate(asked.config)?;
     let tools = tools_of(asked.install_root).on(candidate.server_port);
     let devices = Devices {
@@ -2296,24 +2342,26 @@ pub fn stage_ios_binding(
         via: DeviceBoundVia::Cli,
     };
     let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
-    // Fix round 1: the file as read before its rows, which the swap holds it to.
-    let read_sha256 = live_sha256(&candidate.state_root)?;
+    let (live, read_sha256) = staging_bindings(&candidate.state_root)?;
     let (rows, _) = ios_binding_rows(
         &candidate.state_root,
         &devices,
         &candidate.instances,
         &request,
         &secret,
+        &live,
     )?;
     // Fix round 1: the alias bound to that phone already is no change (the new row is the last).
-    let live = bindings(&candidate.state_root)?;
     let bound_already = rows.last().is_some_and(|row| {
         live.get(asked.alias).and_then(DeviceBinding::device_key) == row.device_key()
     });
     if bound_already {
-        return Ok(None);
+        return Ok(StagedBindings::unchanged(
+            &candidate.state_root,
+            read_sha256,
+        ));
     }
-    stage(&candidate.state_root, rows, ms, read_sha256).map(Some)
+    stage(&candidate.state_root, rows, ms, read_sha256)
 }
 
 /// Workflow #479 INST-HA: one Android handset the Lab binds with its candidate configuration, as
@@ -2338,13 +2386,13 @@ pub struct AndroidBinding<'a> {
 /// a row that cannot be its device `device_row_unbindable`, an iOS phone's key `system_mismatch`, a
 /// key no row carries `device_key_unknown`, a device bound outside its group `duplicate_serial`;
 /// `bound_via` `cli`; the alias's own row replaced), staged as a part ([`stage`]); the live file is
-/// not touched, so a refusal leaves it as it was. `None` when the live file binds the alias to that
+/// not touched, so a refusal leaves it as it was. No part when the live file binds the alias to that
 /// device already (its row compared by its alias and its serial, never its time or channel):
 /// nothing is staged and nothing is to be put in place.
 pub fn stage_android_binding(
     asked: &AndroidBinding<'_>,
     ms: u64,
-) -> Result<Option<StagedBindings>, Outcome> {
+) -> Result<StagedBindings, Outcome> {
     let candidate = read_candidate(asked.config)?;
     let tools = tools_of(asked.install_root).on(candidate.server_port);
     let devices = Devices {
@@ -2374,8 +2422,7 @@ pub fn stage_android_binding(
         via: DeviceBoundVia::Cli,
     };
     let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
-    // The file as read before its rows, which the swap holds it to.
-    let read_sha256 = live_sha256(&candidate.state_root)?;
+    let (live, read_sha256) = staging_bindings(&candidate.state_root)?;
     let (rows, _) = android_binding_rows(
         &candidate.state_root,
         &devices,
@@ -2383,48 +2430,48 @@ pub fn stage_android_binding(
         &request,
         declared,
         &secret,
+        Some(&live),
     )?;
     // The alias bound to that device already is no change (the new row is the last).
-    let live = bindings(&candidate.state_root)?;
     let bound_already = rows
         .last()
         .is_some_and(|row| live.get(asked.alias).and_then(DeviceBinding::serial) == row.serial());
     if bound_already {
-        return Ok(None);
+        return Ok(StagedBindings::unchanged(
+            &candidate.state_root,
+            read_sha256,
+        ));
     }
-    stage(&candidate.state_root, rows, ms, read_sha256).map(Some)
+    stage(&candidate.state_root, rows, ms, read_sha256)
 }
 
 /// Workflow #479 INST-H: the private file of the candidate `config`'s state root without the row
-/// of `alias`, staged as a part ([`stage`]); `None` when the file holds no row of it, so nothing is
+/// of `alias`, staged as a part ([`stage`]); no part when the file holds no row of it, so nothing is
 /// to be put in place. The live file is not touched.
-pub fn stage_unbinding(
-    config: &Path,
-    alias: &str,
-    ms: u64,
-) -> Result<Option<StagedBindings>, Outcome> {
+pub fn stage_unbinding(config: &Path, alias: &str, ms: u64) -> Result<StagedBindings, Outcome> {
     stage_unbinding_all(config, &[alias.to_owned()], ms)
 }
 
 /// Workflow #513 hot slice 5 (since 0.12.198): [`stage_unbinding`] of every alias of `aliases`, in one
-/// part; `None` when the file holds a row of none of them.
+/// part; no part when the file holds a row of none of them.
 pub fn stage_unbinding_all(
     config: &Path,
     aliases: &[String],
     ms: u64,
-) -> Result<Option<StagedBindings>, Outcome> {
+) -> Result<StagedBindings, Outcome> {
     let candidate = read_candidate(config)?;
-    // Fix round 1: the file as read before its rows, which the swap holds it to.
-    let read_sha256 = live_sha256(&candidate.state_root)?;
-    let bindings = bindings(&candidate.state_root)?;
+    let (bindings, read_sha256) = staging_bindings(&candidate.state_root)?;
     let (gone, kept): (Vec<_>, Vec<_>) = bindings
         .iter()
         .cloned()
         .partition(|binding| aliases.contains(&binding.alias));
     if gone.is_empty() {
-        return Ok(None);
+        return Ok(StagedBindings::unchanged(
+            &candidate.state_root,
+            read_sha256,
+        ));
     }
-    stage(&candidate.state_root, kept, ms, read_sha256).map(Some)
+    stage(&candidate.state_root, kept, ms, read_sha256)
 }
 
 /// Workflow #513 hot slice 5 (since 0.12.198; `contracts/install-cli.md`, "The applications of one
@@ -2565,7 +2612,7 @@ fn stage(
                     .map_err(|error| write_failed(&error, IoOp::Sync, &part))?;
                 return Ok(StagedBindings {
                     live: live.clone(),
-                    part,
+                    part: Some(part),
                     read_sha256,
                 });
             }

@@ -1753,11 +1753,12 @@ restore` ([lab-operations.json](lab-operations.json)).
     (`instance add`'s) are put at the place of the first; `changed` names the backends beside
     `device`; its binding as for `instance add`. Workflow #437 AG-2 (since 0.12.135; the
     coordinator's rulings of 12-05): `[--device-group <name>]` beside it as for an iOS handset,
-    `device_group` and `idle: {action: "none"}` put after `device`; this command asks no dry run,
-    so it always takes the restart path; since 0.12.198 an application added beside an Android handset
+    `device_group` and `idle: {action: "none"}` put after `device`, on the restart path wherever the
+    Runtime takes no such change ("Between an emulator and a handset without a restart", below); since 0.12.198
+    an application added beside an Android handset
     that runs alone puts that one in the group too ("The applications of one phone"). Back to an emulator, by `--restore` or by the explicit form, `device`,
-    `device_group` and the group's `idle` are taken out as above. **A known gap**
-    (not closed in this slice): the operation is recorded finished before the instance's own
+    `device_group` and the group's `idle` are taken out as above. **A known gap** of the restart path
+    (there is none without a restart, below): the operation is recorded finished before the instance's own
     pause is set; a process that ends between the two leaves the instance with the hold's pause
     alone, which `release-hold` lifts, so the instance runs unpaused on its new device. `instance
     add` has the same gap since INST-5 (its new instance then held by the hold's global pause
@@ -1766,6 +1767,70 @@ restore` ([lab-operations.json](lab-operations.json)).
     Runtime holds the new instance before any record of it, and there is no gap, nor on the
     restart path a dry run or an apply sends it back to (fix round 1: its entry starts paused, so
     the new Runtime holds the instance at its start).
+  - **Between an emulator and a handset without a restart** (Workflow #513, since 0.12.201; the
+    coordinator's rulings of 12-28, not the owner's words). `instance device`, `--restore` included, asks a
+    running Runtime whose manifest declares `runtime-client` 46 or later for a dry run once check-config
+    passed. Answered as the change of that one entry, it is applied without a restart; every other answer (a
+    refusal, `unsupported_change` and `subsystems_changed` among them, a Runtime that does not know the
+    request, none at all) takes the restart path above, unchanged, the step `dry_run` saying why
+    (`restart_keys`). A Runtime that declares less is not asked, nor is an application moved from one phone to
+    another. **The order.** The instance alone is held first, `instance.device_changed`, drained to `released`
+    (a pause that is there already, another party's or that of an earlier change, stays and none is set; one
+    with a deadline refuses the command with `waiting_for`, as "Not free now" says it); in that step the
+    run-time instructions are checked as on the restart path. Then one `config_replace` journal (input
+    `instance_device`) moves the two files, **the binding file first to a handset and last to an emulator**, the
+    reverse of the restart path's order, so that a stop between the two leaves only a row no handset has,
+    which check-config notes. Both swaps precede `apply_change`; the binding being removed is already gone
+    when the Runtime reads the configuration. Each live file must still be the one read (`config_base_changed`,
+    `bindings_changed`). When the phone was already bound or there was no row to remove, there is no
+    binding swap. The journal's `instance_device.unchanged_bindings_sha256` then identifies the same
+    bytes used to choose the row, or is explicitly null for a missing file. No key or serial is
+    recorded. That version is checked before moving a file, on resume, before sending and at
+    verification. A changed version or a missing reference in an older operation refuses
+    `bindings_changed`; an interrupted move stays interrupted, with no write to the binding file
+    and no release of the pause. The run-time instructions are checked again against the live pair
+    before sending an apply, including on resume. **The pause stays**: nothing of the command ends it, a person's `resume <alias>` does,
+    and opens the new device for the first time. It is no hold for `release-hold`, which would end every
+    application's that waits so (`hold_not_owned`). The checks after the apply are those of a changed entry
+    and `pauses`: an instance pause without a deadline still holds it (else `post_check_failed`;
+    `next.pause_changed` if none, `device.due_at_unix_ms` if the pause expires).
+    **The answer**: on success `runtime_restarted` says which path was taken; its absence does not
+    establish a restart. `device` gives the alias, `from` and `to` when the Runtime answered them,
+    `same_name` between two emulators alone, a note and the change back. When moving to a handset leaves
+    an emulator running, the note says so: the Runtime no longer manages it. The pause
+    `instance.device_changed` has `hold` `{reason, kept: true}` with `next.resume`; a different pause has
+    `device.pause_reason`. On either path, `kept_members`
+    `{members, note}`, those of `display_layout`, `display_safe_area` and `execution` the entry has: they may
+    have been written for the screen before, the command changes none, and a person is to look at each.
+    **Refused, stopped, undone.** A refused apply puts both files back, the last one swapped first, then hands
+    back the pause this command set and no other; `next` names the command again (`instance_device`, a handset
+    without its key), a takeover's `handback` or a fence's `selfcheck`, and `way_out` the restart that ends a
+    fence no self-check can. `unsupported_change` goes on to the restart in the same call. Where another
+    hand's configuration is in place that has the change, or may have it, the pause stays instead, `device.note`
+    saying so: the next start reads that file. **Recovery.** Before continuing a move, `op resume` reads
+    `config.selection`. With the new file in use it restores the selected pair from the operation's parts
+    if a put-back was interrupted, then checks it without resending. Only the exact old selection permits
+    resending an unanswered apply. Before continuing the file swaps, even between them, a completed
+    pause step is checked against live status. A takeover, an active lease, a withheld device or a
+    pause not yet at `released` prevents the move. Status counts queued requests without their
+    kinds. The Runtime judges them under the device's queue-order lock on apply: a startup package
+    or ladder waiting behind the pause does not block it. Other requests for the instance refuse
+    `instance_not_quiet`; the Lab returns the files and hands back only its own pause as above.
+    A lifted pause is set again and drained first;
+    only then are the selection, files and current instructions checked against the complete
+    candidate. A device move can hand back only the pause it recorded taking, with its owner
+    epoch and revision still current. A deadline or conflicting instruction prevents the send.
+    A replay refusal is not proof the original
+    failed: the selection is read again before any put-back. An absent or unrelated selection leaves the
+    operation interrupted. With **no Runtime**, once the owner lock and process check prove it stopped,
+    an unconfirmed move is never advanced: put the files back in reverse order, including before the first
+    send, and refuse `runtime_not_running`. Another writer's version is never overwritten. No pause is
+    lifted or asserted; `next` names `up` and `instance_device` for after a person checks the instance and
+    its pause. A second stop during this return resumes the return unless a Runtime proves the new selection.
+    `undo`
+    puts both files back until the apply is sent, or once no Runtime runs; after that it is `change_applied`,
+    `next` naming `op resume`, or of an ended operation the change back. `config replace` and `config restore` of
+    a file that changes a `device` restart as before: they end their hold with the change.
 - **Packs** (INST-4). Plan with the contract crate's own readers (`BundleIndex::validate`,
   `read_standard_pack_root`), the package interface edge, the delta per item and the
   Runtime-semantic rules (`pack_binding_broken`, `pack_maintenance_drift`, the caveat

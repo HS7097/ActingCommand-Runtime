@@ -574,7 +574,12 @@ pub(crate) fn held_until_deadline<'a>(
         .into_iter()
         .filter_map(|alias| {
             let pause = seen.instance(alias)?.pause.as_ref()?;
-            let deadline = pause.expires_at_unix_ms.filter(|_| &pause.reason != own)?;
+            // A device move shares its reason with all previous moves. A pause under that
+            // reason with a deadline is not the move's own indefinite hold either.
+            let deadline = pause.expires_at_unix_ms.filter(|_| {
+                &pause.reason != own
+                    || own.as_str() == super::instance_device::DEVICE_CHANGED_PAUSE_REASON
+            })?;
             Some((alias, &pause.reason, deadline))
         })
         .collect::<Vec<_>>();
@@ -1261,13 +1266,15 @@ pub(crate) struct OwnRelease {
 /// instance the Runtime holds again at its resume ([`Resumed::HeldAgain`]) is recorded in
 /// `held_again` with `instance.added` and the revision it answered, not in `resumed`. A failure as
 /// [`release`]'s: INSTALL-BUSY (HR1, HR2), the global pause and every instance are asked, whatever
-/// became of the ones before.
+/// became of the ones before. A device move uses a shared reason: only the pause recorded
+/// at that epoch and revision is its own.
 pub(crate) fn release_own(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
     operation: InstallLocation,
     reason: &SchedulingPauseReason,
     owned: &OwnedHold,
+    device_move: Option<&super::journal::Journal>,
 ) -> Result<OwnRelease, ReleaseFailed> {
     let seen = release_status(runtime, state_root, operation)?;
     let mut released = OwnRelease::default();
@@ -1286,7 +1293,13 @@ pub(crate) fn release_own(
         else {
             continue;
         };
-        if !owned.paused.contains(&instance.alias) {
+        if !owned.paused.contains(&instance.alias)
+            || device_move.is_some_and(|journal| {
+                !super::instance_change::owns_device_pause(journal, &seen, &instance.alias)
+            })
+            || (reason.as_str() == super::instance_device::DEVICE_CHANGED_PAUSE_REASON
+                && pause.expires_at_unix_ms.is_some())
+        {
             if owned.intended.contains(&instance.alias) {
                 released.left.push(instance.alias.clone());
             }
