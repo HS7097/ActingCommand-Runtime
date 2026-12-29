@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use image::{DynamicImage, GrayImage, ImageError, ImageFormat, RgbImage, RgbaImage, imageops};
+use image::buffer::ConvertBuffer;
+use image::{
+    DynamicImage, GrayImage, ImageBuffer, ImageError, ImageFormat, RgbImage, Rgba, imageops,
+};
 use imageproc::template_matching::{
     MatchTemplateMethod, find_extremes, match_template as match_template_map,
 };
@@ -378,13 +381,19 @@ impl Scene {
     pub fn from_png(png: &[u8]) -> RecognitionResult<Scene> {
         let image = image::load_from_memory_with_format(png, ImageFormat::Png)
             .map_err(|err| decode_error("scene PNG", err))?;
-        Ok(Scene {
-            rgb: image.to_rgb8(),
-            gray: image.to_luma8(),
+        Ok(Self::from_image(image))
+    }
+
+    fn from_image(image: DynamicImage) -> Self {
+        // Derive gray at the source depth before moving an existing RGB8 plane into the scene.
+        let gray = image.to_luma8();
+        Self {
+            rgb: image.into_rgb8(),
+            gray,
             layout: None,
             resampled_from: None,
             smoothed: None,
-        })
+        }
     }
 
     pub fn from_pixels(
@@ -403,29 +412,18 @@ impl Scene {
         validate_pixels(width, height, pixels.len(), 3, "RGB8")?;
         let rgb = RgbImage::from_raw(width, height, pixels.to_vec())
             .ok_or_else(|| RecognitionError::fatal("failed to build RGB8 scene from raw pixels"))?;
-        let gray = DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
-        Ok(Scene {
-            rgb,
-            gray,
-            layout: None,
-            resampled_from: None,
-            smoothed: None,
-        })
+        Ok(Self::from_image(DynamicImage::ImageRgb8(rgb)))
     }
 
     pub fn from_rgba8(width: u32, height: u32, pixels: &[u8]) -> RecognitionResult<Scene> {
         validate_pixels(width, height, pixels.len(), 4, "RGBA8")?;
-        let rgba = RgbaImage::from_raw(width, height, pixels.to_vec()).ok_or_else(|| {
-            RecognitionError::fatal("failed to build RGBA8 scene from raw pixels")
-        })?;
-        let image = DynamicImage::ImageRgba8(rgba);
-        Ok(Scene {
-            rgb: image.to_rgb8(),
-            gray: image.to_luma8(),
-            layout: None,
-            resampled_from: None,
-            smoothed: None,
-        })
+        let rgba =
+            ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels).ok_or_else(|| {
+                RecognitionError::fatal("failed to build RGBA8 scene from raw pixels")
+            })?;
+        // image 0.25.10 drops alpha before applying the same RGB luma transform. ConvertBuffer
+        // only drops alpha here; keep DynamicImage's color-space-aware conversion for gray.
+        Ok(Self::from_image(DynamicImage::ImageRgb8(rgba.convert())))
     }
 
     /// Workflow #392 DA-2b-A: this scene, brought by the display adapter from a translated
@@ -1781,22 +1779,36 @@ mod tests {
         assert_eq!(scene.width(), 2);
         assert_eq!(scene.height(), 1);
         assert_eq!(scene.rgb8_pixels(), pixels);
+        let rgb = RgbImage::from_raw(2, 1, pixels.to_vec()).expect("source");
+        let png = Scene::from_png(&encode_png(&rgb)).expect("PNG scene");
+        assert_eq!(scene.gray, DynamicImage::ImageRgb8(rgb).to_luma8());
+        assert_eq!(png.rgb, scene.rgb);
+        assert_eq!(png.gray, scene.gray);
     }
 
     #[test]
     fn scene_from_rgba8_uses_raw_pixels() {
-        let scene = Scene::from_rgba8(1, 2, &[255, 0, 0, 255, 0, 255, 0, 128]).expect("rgba scene");
-
-        assert_eq!(scene.width(), 1);
-        assert_eq!(scene.height(), 2);
+        for pixels in [
+            [255, 0, 0, 255, 0, 255, 0, 128],
+            [13, 95, 243, 0, 240, 171, 76, 31],
+        ] {
+            let scene = Scene::from_rgba8(1, 2, &pixels).expect("rgba scene");
+            let source = DynamicImage::ImageRgba8(
+                image::RgbaImage::from_raw(1, 2, pixels.to_vec()).expect("source"),
+            );
+            assert_eq!(scene.width(), 1);
+            assert_eq!(scene.height(), 2);
+            assert_eq!(scene.rgb, source.to_rgb8());
+            assert_eq!(scene.gray, source.to_luma8());
+        }
     }
 
     #[test]
     fn scene_from_pixels_rejects_bad_length() {
-        let err =
-            Scene::from_pixels(2, 2, &[0, 1, 2], ScenePixelFormat::Rgb8).expect_err("bad length");
-
-        assert_eq!(err.severity(), RecognitionErrorSeverity::Fatal);
+        for format in [ScenePixelFormat::Rgb8, ScenePixelFormat::Rgba8] {
+            let err = Scene::from_pixels(2, 2, &[0, 1, 2], format).expect_err("bad length");
+            assert_eq!(err.severity(), RecognitionErrorSeverity::Fatal);
+        }
     }
 
     #[test]

@@ -151,13 +151,10 @@ pub(super) fn to_srgb8(png: &[u8]) -> Result<Rgb8Picture, PictureProblem> {
         (image::DynamicImage::ImageRgb8(buffer), ColorSpace::DisplayP3) => {
             let (width, height) = buffer.dimensions();
             let conversion = conversion();
-            let pixels: Vec<u8> = buffer
-                .into_raw()
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .flat_map(|pixel| conversion.p3_pixel(pixel.map(widened)))
-                .collect();
+            let mut pixels = buffer.into_raw();
+            for pixel in pixels.as_chunks_mut::<3>().0 {
+                *pixel = conversion.p3_pixel(pixel.map(widened));
+            }
             (width, height, pixels)
         }
         (image::DynamicImage::ImageRgb16(buffer), ColorSpace::Srgb) => {
