@@ -102,6 +102,11 @@
 //!   the machine and, bound to a phone, joins it again, each as above: the running watch names it by the
 //!   phone before, so it is read once a watch that lists the phone it has now runs. It is under no
 //!   first-start pause: at `device`, and after its settle wait, its restore prepares it.
+//! - **An application moved between an emulator and a phone** (since 0.12.201; `instance_swap.rs`). One that
+//!   gives its phone up leaves as a removed handset does, one that takes a phone joins as an added one
+//!   does, held by the pause its change needs as by a first-start one. A step belongs to the membership
+//!   that decided it. Its work pins that membership through its last record, including a preparation's
+//!   report after it released its key. A swap refuses a pinned member instead of waiting for the reader.
 //!
 //! No record names a device serial: a handset is its label `handset:<alias>`.
 
@@ -135,6 +140,8 @@ pub(super) const DEVICE_BOUND_FACT_KEY: &str = "device.bound";
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HandsetLink {
     alias: String,
+    /// The machine's addition that brought this member in (0 for a member at startup).
+    joined: u64,
     /// The last state the watch reported (or `unwatched`); `None` before its first list.
     state: Option<DeviceLinkState>,
     /// The state `device_link_waiting` was last recorded for, until the link is restored.
@@ -152,6 +159,7 @@ impl HandsetLink {
     const fn new(alias: String) -> Self {
         Self {
             alias,
+            joined: 0,
             state: None,
             waiting: None,
             restore: Restore::Idle,
@@ -363,6 +371,8 @@ fn lost_link_explains(error: &RuntimeHostError) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct LinkMachine {
     handsets: BTreeMap<InstanceId, HandsetLink>,
+    /// A batch of actions can reach only memberships present when the batch was made.
+    additions: u64,
     watch: Option<WatchState>,
     first_list: FirstList,
     /// The monotonic times of the watch's restarts that are still within the window.
@@ -386,6 +396,7 @@ impl LinkMachine {
                 .into_iter()
                 .map(|(instance_id, alias)| (instance_id, HandsetLink::new(alias)))
                 .collect(),
+            additions: 0,
             watch: Some(WatchState::Idle),
             first_list: FirstList::Settled,
             restarts: VecDeque::new(),
@@ -414,6 +425,8 @@ impl LinkMachine {
     /// watch does not list it until one that does runs.
     pub(super) fn add(&mut self, instance_id: InstanceId, alias: String) -> Joined {
         let mut handset = HandsetLink::new(alias);
+        self.additions = self.additions.saturating_add(1);
+        handset.joined = self.additions;
         let joined = match self.watch {
             None | Some(WatchState::Idle) => Joined::Open,
             Some(WatchState::Running) => {
@@ -862,6 +875,7 @@ fn unwatch(instance_id: InstanceId, handset: &mut HandsetLink, links: &mut Vec<L
 #[derive(Default)]
 pub(super) struct DeviceLinks {
     machine: LinkMachine,
+    pub(super) working: super::instance_swap::PhoneWork,
     /// The generation of the running watch; events of an older one are dropped.
     generation: u64,
     stopper: Option<Arc<dyn DeviceLinkWatchStop>>,
@@ -873,6 +887,10 @@ pub(super) struct DeviceLinks {
 }
 
 impl DeviceLinks {
+    pub(super) fn leave_for_swap(&mut self, instance_id: InstanceId) {
+        self.machine.forget(instance_id);
+    }
+
     /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has (the
     /// coordinator's ruling 49: the members, not their link states, which are observed).
     #[cfg(test)]
@@ -885,6 +903,8 @@ impl DeviceLinks {
 pub(super) struct PendingLinkRestore {
     pub(super) instance_alias: String,
     pub(super) instance_id: InstanceId,
+    /// Keep the membership pinned through the callback after release, not just through enqueue.
+    _working: Arc<()>,
     /// The instance and the restore's causation: what a worker failure is recorded under.
     pub(super) links: EventLinksDraft,
 }
@@ -968,16 +988,17 @@ pub(super) fn add_handset(
     let gate = watch_gate(shared)?;
     let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
     let device = shared.device_key(instance_id);
-    let joined = {
+    let (joined, listed) = {
         let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
         links.machine.on_device(instance_id, device);
-        links.machine.add(instance_id, alias.to_owned())
+        let joined = links.machine.add(instance_id, alias.to_owned());
+        (joined, links.machine.additions)
     };
     match joined {
         Joined::Open => open_watch_held(shared, None),
         Joined::Relist => relist_held(shared),
         Joined::Waits => Ok(()),
-        Joined::Unwatched(actions) => shared.apply_link_actions(&actions.links),
+        Joined::Unwatched(actions) => shared.apply_link_actions(&actions.links, listed),
     }
 }
 
@@ -1054,14 +1075,15 @@ fn open_watch_held(
         // The provider has no bound handset after all: nothing to watch.
         Ok(None) => return Ok(()),
         Err(error) => {
-            let actions = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
-                .machine
-                .watch_spawn_failed();
+            let (actions, listed) = {
+                let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
+                (links.machine.watch_spawn_failed(), links.machine.additions)
+            };
             shared.record_device_watch_failed(
                 DeviceWatchProblem::SpawnFailed,
                 Some(spawn_cause(&error)),
             )?;
-            return shared.apply_link_actions(&actions.links);
+            return shared.apply_link_actions(&actions.links, listed);
         }
     };
     run_watch(shared, watch, opened_ms, restart)
@@ -1096,9 +1118,10 @@ fn relist_held(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
         // machine has a handset the running one does not list, fails as one that cannot start.
         opened => {
             let error = opened.err();
-            let (actions, unwatched) = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
-                .machine
-                .relist_failed();
+            let ((actions, unwatched), listed) = {
+                let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
+                (links.machine.relist_failed(), links.machine.additions)
+            };
             for (instance_id, alias) in &unwatched {
                 shared.record_relist_failed(
                     *instance_id,
@@ -1106,7 +1129,7 @@ fn relist_held(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
                     error.as_ref().map(spawn_cause),
                 )?;
             }
-            return shared.apply_link_actions(&actions.links);
+            return shared.apply_link_actions(&actions.links, listed);
         }
     };
     if let Err(error) = stop_watch(shared) {
@@ -1247,28 +1270,40 @@ pub(super) fn tick(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     let now_ms = shared.monotonic_ms()?;
     let config = shared.device_link_config()?;
     // Since 0.12.198: what keeps a restore's preparation back, or already made it, before its timer.
-    let waiting = lock(&shared.device_links, HostLocation::DeviceLinkApply)?
-        .machine
-        .waiting_restores(now_ms, &config);
+    let (waiting, listed) = {
+        let links = lock(&shared.device_links, HostLocation::DeviceLinkApply)?;
+        (
+            links.machine.waiting_restores(now_ms, &config),
+            links.machine.additions,
+        )
+    };
     let mut found = Vec::new();
     for restore in waiting {
         let looked = shared.look_at_restore(&restore)?;
-        found.extend(
-            lock(&shared.device_links, HostLocation::DeviceLinkApply)?
-                .machine
-                .on_restore_found(restore.instance_id, &looked),
-        );
+        let mut links = lock(&shared.device_links, HostLocation::DeviceLinkApply)?;
+        if links
+            .machine
+            .handsets
+            .get(&restore.instance_id)
+            .is_some_and(|member| member.joined <= listed)
+        {
+            found.extend(links.machine.on_restore_found(restore.instance_id, &looked));
+        }
     }
-    shared.apply_link_actions(&found)?;
-    let actions = lock(&shared.device_links, HostLocation::DeviceLinkApply)?
-        .machine
-        .on_tick(now_ms, &config);
-    apply(shared, actions)
+    shared.apply_link_actions(&found, listed)?;
+    let (actions, listed) = {
+        let mut links = lock(&shared.device_links, HostLocation::DeviceLinkApply)?;
+        (
+            links.machine.on_tick(now_ms, &config),
+            links.machine.additions,
+        )
+    };
+    apply(shared, actions, listed)
 }
 
 /// Carries out one step's actions: the watch's first (a restart opens it again), then each
 /// handset's.
-fn apply(shared: &Arc<HostShared>, actions: LinkActions) -> RuntimeHostResult<()> {
+fn apply(shared: &Arc<HostShared>, actions: LinkActions, listed: u64) -> RuntimeHostResult<()> {
     match actions.watch {
         Some(WatchAction::Restart { problem }) => open_watch(shared, Some(problem))?,
         Some(WatchAction::Relist) => relist_watch(shared)?,
@@ -1277,7 +1312,7 @@ fn apply(shared: &Arc<HostShared>, actions: LinkActions) -> RuntimeHostResult<()
         }
         None => {}
     }
-    shared.apply_link_actions(&actions.links)
+    shared.apply_link_actions(&actions.links, listed)
 }
 
 impl HostShared {
@@ -1306,12 +1341,12 @@ impl HostShared {
                 }
             }
         }
-        let actions = {
+        let (actions, listed) = {
             let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
             if links.generation != generation {
                 return Ok(());
             }
-            match &event {
+            let actions = match &event {
                 DeviceLinkWatchEvent::Links(states) => {
                     links.machine.on_links(now_ms, &config, states, &prepared)
                 }
@@ -1326,7 +1361,8 @@ impl HostShared {
                     &config,
                     DeviceWatchProblem::ProtocolInvalid,
                 ),
-            }
+            };
+            (actions, links.machine.additions)
         };
         if let DeviceLinkWatchEvent::LinesSkipped(lines) = event {
             self.record_device_link_observed(
@@ -1338,7 +1374,13 @@ impl HostShared {
         if let Some(told) = actions.watch {
             self.record_watch_action(told)?;
         }
-        self.apply_link_actions(&actions.links)
+        #[cfg(test)]
+        if !actions.links.is_empty() {
+            self.run_membership_hook_for_test(
+                super::device_membership::MembershipPoint::LinksListed,
+            )?;
+        }
+        self.apply_link_actions(&actions.links, listed)
     }
 
     /// The record of a watch that failed or whose overdue first list came. A restart and a relist
@@ -1513,10 +1555,16 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let now_ms = self.monotonic_ms()?;
         let config = self.device_link_config()?;
-        let actions = lock(&self.device_links, HostLocation::DeviceLinkApply)?
-            .machine
-            .on_prepared(now_ms, &config, instance_id, passed);
-        self.apply_link_actions(&actions.links)
+        let (actions, listed) = {
+            let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
+            (
+                links
+                    .machine
+                    .on_prepared(now_ms, &config, instance_id, passed),
+                links.machine.additions,
+            )
+        };
+        self.apply_link_actions(&actions.links, listed)
     }
 
     /// Carries out the handsets' actions in order. A failure that leaves the Runtime running
@@ -1526,7 +1574,7 @@ impl HostShared {
     /// anything else of it went. Any other failure of such a step goes its usual way. A step to a state
     /// the handset left meanwhile is moot too: a tick told the first list overdue as the reader brought
     /// it, whose own step says the state it is in.
-    fn apply_link_actions(&self, actions: &[LinkAction]) -> RuntimeHostResult<()> {
+    fn apply_link_actions(&self, actions: &[LinkAction], listed: u64) -> RuntimeHostResult<()> {
         for action in actions {
             let instance_id = match *action {
                 LinkAction::Waiting { instance_id, .. }
@@ -1537,14 +1585,26 @@ impl HostShared {
                 | LinkAction::Restored { instance_id }
                 | LinkAction::DeviceHeld { instance_id } => instance_id,
             };
-            let Some(alias) = lock(&self.device_links, HostLocation::DeviceLinkApply)?
-                .machine
-                .alias_for(instance_id, action)
-                .map(str::to_owned)
-            else {
-                continue;
+            // Only this member is busy. A swap can remove it before this point or after the
+            // last fact, never between taking the old registration and sending its command.
+            let (alias, working) = {
+                let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
+                let Some(alias) = links.machine.alias_for(instance_id, action) else {
+                    continue;
+                };
+                let member = &links.machine.handsets[&instance_id];
+                if member.joined > listed {
+                    continue;
+                }
+                (alias.to_owned(), links.working.enter(instance_id))
             };
             let links = self.device_link_links(instance_id)?;
+            #[cfg(test)]
+            if matches!(action, LinkAction::Reconnect { .. }) {
+                self.run_membership_hook_for_test(
+                    super::device_membership::MembershipPoint::Reconnecting,
+                )?;
+            }
             let result = match *action {
                 LinkAction::Waiting { state, .. } => {
                     self.device_link_waiting(instance_id, &alias, state, &links)
@@ -1555,7 +1615,9 @@ impl HostShared {
                 LinkAction::Linked { .. } => self
                     .record_link_facts(instance_id, DeviceLinkState::Device)
                     .and_then(|()| self.record_link_connected(instance_id, true)),
-                LinkAction::Prepare { .. } => self.queue_link_restore(instance_id, &alias),
+                LinkAction::Prepare { .. } => {
+                    self.queue_link_restore(instance_id, &alias, &working)
+                }
                 LinkAction::Reconnect { .. } => self.execution().and_then(|execution| {
                     execution.reconnect_handset(&alias).map_err(|error| {
                         RuntimeHostError::request(
@@ -1844,7 +1906,12 @@ impl HostShared {
     /// refusal for another member's unconfirmed close, whose hold of the device came after the tick
     /// looked, is recorded and is no failed preparation either, as for a start's preparation of a
     /// member (`queue_held_start_preparation`).
-    fn queue_link_restore(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
+    fn queue_link_restore(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        working: &Arc<()>,
+    ) -> RuntimeHostResult<()> {
         let resolved = self
             .resolve_instance(alias)
             .map_err(|failure| *failure.error)?;
@@ -1903,6 +1970,7 @@ impl HostShared {
             HostClaimWork::LinkRestore(PendingLinkRestore {
                 instance_alias: alias.to_owned(),
                 instance_id,
+                _working: Arc::clone(working),
                 links: links.clone(),
             }),
         );

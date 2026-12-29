@@ -838,6 +838,6 @@ fn b1_h1_14_an_old_watch_whose_stop_fails_has_the_new_one_stopped_and_halts() {
 }
 
 // Workflow #513 (since 0.12.197): the applications of one phone come and go, on this module's handsets.
-mod members;
+pub(super) mod members;
 // Workflow #513 hot slice 6 (since 0.12.200): a handset bound to a phone, another one or none.
 mod binding;

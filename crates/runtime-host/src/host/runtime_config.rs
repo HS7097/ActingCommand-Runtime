@@ -8,7 +8,9 @@
 //!   prepared, by the later-change-wins rule (§12 question 3), records each value not restored
 //!   as it was, and records `config.subsystems`, `config.selection`, the restored
 //!   `host.config_overrides` and one `config.parameters.<fact section>` per fact section
-//!   (Workflow #515 INSTANCE-FACTS: a section, or one instance's `instance.<instance id>`).
+//!   (Workflow #515 INSTANCE-FACTS: a section, or one instance's `instance.<instance id>`). Since 0.12.201
+//!   it first drops the facts of the device before of each instance those stored rows declare on another
+//!   kind of device than this manifest (`instance_swap.rs`).
 //! - `ConfigureSettings` (a general instruction): the command record, then, all changes or
 //!   none, the new `host.config_overrides` and each changed `config.parameters.<fact section>`
 //!   (§5.7), then the values take effect at once. A refusal leaves everything as it was and
@@ -153,6 +155,8 @@ impl HostShared {
                 .map(|note| note.config_key.clone())
                 .collect(),
         )?;
+        // Since 0.12.201: before the rows below say the device each instance has now (`instance_swap.rs`).
+        self.drop_facts_of_exchanged_devices(manifest)?;
         let observed_at_unix_ms = self.clock.sample()?.unix_ms;
         self.record_config_fact(
             manifest.subsystems_fact_record(observed_at_unix_ms, OriginModule::Runtime),

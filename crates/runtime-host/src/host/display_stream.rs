@@ -177,6 +177,20 @@ pub(super) struct DisplayHold {
     device: Arc<DeviceStream>,
 }
 
+impl DisplayHold {
+    /// A stop may outlast the bounded wait. A swap cannot carry that stream to another device.
+    pub(super) fn closed(&self) -> bool {
+        matches!(self.device.state().phase, StreamPhase::Closed)
+    }
+
+    /// The registration has changed under this hold. The next open gets a fresh attempt.
+    pub(super) fn forget_failure(&self) {
+        let mut state = self.device.state();
+        state.next_try = None;
+        state.told = None;
+    }
+}
+
 impl Drop for DisplayHold {
     fn drop(&mut self) {
         let mut state = self.device.state();
