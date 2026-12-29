@@ -709,7 +709,7 @@ pub(crate) fn check_instance(
     value: impl Fn(&str) -> Option<FactScalar>,
 ) -> Result<(), ConfigFailure> {
     let read = |key: &str| value(key);
-    scheduling::instance_blackouts(&read, instance, index)?;
+    scheduling::instance_blackouts(&read, instance, || index)?;
     // STILL-1: the instance's own still limit is 0 or within the on range.
     let still_limit_key = instance_key(instance, execution::CAPTURE_STILL_LIMIT_MS);
     if value(&still_limit_key).is_some() {

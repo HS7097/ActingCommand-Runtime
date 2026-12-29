@@ -177,6 +177,12 @@ fn sr1_c1_every_scheduling_key_has_its_model_default() {
     let section = config.scheduling().expect("the section in effect");
     assert_eq!(section.sample_timeout_retries, 2);
     assert!(section.blackout.host.is_empty());
+    let cold = config.clone();
+    assert_eq!(config.scheduling_blackout(), Ok(section.blackout.clone()));
+    assert_eq!(config.scheduling_blackout(), Ok(section.blackout));
+    assert_eq!(config, cold);
+    assert_eq!(config.version(), cold.version());
+    assert_eq!(config.manifest(), cold.manifest());
     assert_eq!(
         from_file(
             json!({"recognition": {"sample_timeout_retries": 0}}),
@@ -333,13 +339,23 @@ fn sr1_c2_scheduling_values_that_break_a_rule_are_refused() {
     for row in refusals() {
         let refused = match render(row.scheduling.clone(), json!({})) {
             Err(refused) => refused,
-            Ok(parameters) => EffectiveConfig::from_manifest(&RuntimeConfigManifest {
-                subsystems: Vec::new(),
-                parameters,
-            })
-            .expect("every key is in the key table")
-            .check(&context())
-            .expect_err(row.case),
+            Ok(parameters) => {
+                let config = EffectiveConfig::from_manifest(&RuntimeConfigManifest {
+                    subsystems: Vec::new(),
+                    parameters,
+                })
+                .expect("every key is in the key table");
+                let refused = config.check(&context()).expect_err(row.case);
+                for _ in 0..2 {
+                    assert_eq!(
+                        config.scheduling_blackout(),
+                        Err(refused.clone()),
+                        "{}",
+                        row.case
+                    );
+                }
+                refused
+            }
         };
         assert_eq!(refused.failure_code(), row.code, "{}", row.case);
         assert_eq!(refused.config_key(), row.config_key, "{}", row.case);
@@ -353,7 +369,9 @@ fn sr1_c2_scheduling_values_that_break_a_rule_are_refused() {
     }
 
     // Through an instruction: a broken host blackout entry and a reversed pair.
-    let running = from_file(json!({}), json!({}));
+    let mut running = from_file(json!({}), json!({}));
+    let initial = running.scheduling().map(|section| section.blackout);
+    assert_eq!(running.scheduling_blackout(), initial);
     for (changes, config_key) in [
         (
             vec![set(BLACKOUT_HOST, json!([night(json!([0]))]))],
@@ -376,6 +394,57 @@ fn sr1_c2_scheduling_values_that_break_a_rule_are_refused() {
         running.scheduling(),
         from_file(json!({}), json!({})).scheduling()
     );
+
+    // A change to a warm snapshot is visible only on the new one.
+    let changed = running
+        .apply(
+            &[set(BLACKOUT_HOST, json!([night(json!([1]))]))],
+            &stamp(),
+            &context(),
+        )
+        .expect("a valid weekday")
+        .config;
+    let updated = changed.scheduling().map(|section| section.blackout);
+    assert_ne!(updated, initial);
+    assert_eq!(changed.scheduling_blackout(), updated);
+    assert_eq!(running.scheduling_blackout(), initial);
+
+    let mut row = changed.override_rows().pop().expect("the host list");
+    let clear = ConfigSettingChange {
+        key: BLACKOUT_HOST.to_owned(),
+        value: None,
+    };
+    let mut cleared = changed
+        .apply(&[clear], &stamp(), &context())
+        .expect("clear")
+        .config;
+    assert_eq!(cleared.scheduling_blackout(), initial);
+    assert_eq!(
+        cleared.restore(std::slice::from_ref(&row), &context()),
+        Ok(Vec::new())
+    );
+    assert_eq!(cleared.scheduling_blackout(), updated);
+
+    // A duplicate row refuses the restore after the first row took effect. A later recheck
+    // drops the invalid list and leaves the file's value, not the last restored list.
+    assert_eq!(
+        running.restore(&[row.clone(), row.clone()], &context()),
+        Err(OverridesInvalid)
+    );
+    assert_eq!(running.scheduling_blackout(), updated);
+    row.insert(
+        OVERRIDE_VALUE_JSON.to_owned(),
+        FactScalar::String(json!([night(json!([0]))]).to_string()),
+    );
+    assert_eq!(
+        running.restore(&[row], &context()),
+        Ok(vec![RestoreNote {
+            note: ConfigCode::ConfigOverrideDropped,
+            config_key: BLACKOUT_HOST.to_owned(),
+        }])
+    );
+    assert_eq!(running.scheduling_blackout(), initial);
+    assert_eq!(changed.scheduling_blackout(), updated);
 }
 
 // The #405 order: an instance's random delay is its own `min_ms`, `max_ms` and `enabled`, or the

@@ -29,7 +29,7 @@ use crate::ledger_observer::LedgerObserverConfig;
 use crate::live_view::LiveViewConfig;
 use crate::recovery_ladder::LadderConfig;
 use crate::scheduling::{
-    BlackoutEntry, ExpectedRuntimeConfig, FactRefreshConfig, InstancePoolLineSet,
+    BlackoutConfig, BlackoutEntry, ExpectedRuntimeConfig, FactRefreshConfig, InstancePoolLineSet,
     PackAdmissionConfig, RandomDelay, RemedyConfig, SchedulingConfig, TaskHeldConfig,
 };
 use crate::startup_discovery::StartupDiscoveryConfig;
@@ -54,6 +54,7 @@ use actingcommand_contract::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 /// The `host.config_overrides` row field naming the overridden key.
 pub const OVERRIDE_CONFIG_KEY: &str = "config_key";
@@ -489,13 +490,35 @@ impl RestoreNote {
 pub struct OverridesInvalid;
 
 /// The configuration in effect.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Eq)]
 pub struct EffectiveConfig {
     subsystems: Vec<ConfigSubsystem>,
     settings: Vec<Setting>,
     /// First positions in `settings`, sorted by key. The settings themselves stay in manifest
     /// order and remain the only source of values, including instructions and section defaults.
     first_by_key: Vec<usize>,
+    /// Derived only from this snapshot. Keep the result out of cold snapshots and their identity.
+    blackout: OnceLock<Box<Result<BlackoutConfig, ConfigFailure>>>,
+}
+
+impl PartialEq for EffectiveConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.subsystems == other.subsystems
+            && self.settings == other.settings
+            && self.first_by_key == other.first_by_key
+    }
+}
+
+impl Clone for EffectiveConfig {
+    fn clone(&self) -> Self {
+        // `apply` edits the clone. Never carry a projection across that boundary.
+        Self {
+            subsystems: self.subsystems.clone(),
+            settings: self.settings.clone(),
+            first_by_key: self.first_by_key.clone(),
+            blackout: OnceLock::new(),
+        }
+    }
 }
 
 impl EffectiveConfig {
@@ -523,6 +546,7 @@ impl EffectiveConfig {
             subsystems: manifest.subsystems.clone(),
             first_by_key: Self::index_settings(&settings),
             settings,
+            blackout: OnceLock::new(),
         })
     }
 
@@ -723,6 +747,15 @@ impl EffectiveConfig {
     /// Workflow #386 SR-1: the `scheduling` section in effect, read and checked whole.
     pub fn scheduling(&self) -> Result<SchedulingConfig, ConfigFailure> {
         SchedulingConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// The host's blackout keys for repeated silence checks. The first read checks the whole
+    /// section, including rules outside `blackout`; later reads yield the same values or failure.
+    pub fn scheduling_blackout(&self) -> Result<BlackoutConfig, ConfigFailure> {
+        self.blackout
+            .get_or_init(|| Box::new(self.scheduling().map(|section| section.blackout)))
+            .as_ref()
+            .clone()
     }
 
     /// Workflow #383 AO-1: the `ledger_observer` section in effect, read and checked whole
@@ -990,11 +1023,9 @@ impl EffectiveConfig {
         &self,
         instance_id: &str,
     ) -> Result<Vec<BlackoutEntry>, ConfigFailure> {
-        scheduling::instance_blackouts(
-            &|key: &str| self.value(key).cloned(),
-            instance_id,
-            self.instance_index(instance_id),
-        )
+        scheduling::instance_blackouts(&|key: &str| self.value(key).cloned(), instance_id, || {
+            self.instance_index(instance_id)
+        })
     }
 
     /// Workflow #386 SR-4a1 (SCH-M §3.2 D-6): the day-boundary switch in effect for the instance
@@ -1752,6 +1783,9 @@ impl EffectiveConfig {
         rows: &[BTreeMap<String, FactScalar>],
         context: &CheckContext,
     ) -> Result<Vec<RestoreNote>, OverridesInvalid> {
+        // A later malformed row can stop restoration after earlier rows have taken effect.
+        // Section rechecks below use the full readers, never the silence projection.
+        self.blackout = OnceLock::new();
         let mut seen = BTreeSet::new();
         let mut notes = Vec::new();
         let mut restored_sections = BTreeSet::new();
