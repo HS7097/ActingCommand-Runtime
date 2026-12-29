@@ -2760,6 +2760,7 @@ fn check_config_previews_the_catalog_plan_read_only() {
     assert!(passed, "{checked}");
     let report = &checked["report"];
     assert_eq!(report["policy_plan"]["state"], "read");
+    assert_eq!(report["policy_configured"], true);
     assert_eq!(report["policy_plan"]["driver"], "on");
     assert_eq!(report["policy_plan"]["active"], Value::Null);
     assert_eq!(report["policy_plan"]["plan"], "first");
@@ -3474,6 +3475,8 @@ fn rd1b_t9_check_config_of_an_emulator_only_configuration_is_unchanged() {
     let (succeeded, checked) = rd1b_check_config(&config_path);
     assert!(succeeded, "{checked}");
     let report = &checked["report"];
+    assert_eq!(report["policy_configured"], false);
+    assert_eq!(report["policy_plan"]["driver"], "off");
     assert_eq!(
         report["instances"],
         json!([{
@@ -4039,9 +4042,16 @@ fn write_mapped_composed_config(
 
 /// A passed check-config read the rules from the game root and composed its one rule.
 fn assert_one_composed_rule(checked: &Value) {
-    let composed = &checked["report"]["standard_pack_schedule"];
+    let report = &checked["report"];
+    let composed = &report["standard_pack_schedule"];
     assert_eq!(composed["composer_mode"], true, "{checked}");
     assert_eq!(composed["rules"], 1, "{checked}");
+    assert_eq!(report["policy_configured"], true);
+    let plan = &report["policy_plan"];
+    assert_eq!(plan["driver"], "on");
+    for field in ["configured", "plan", "approvals"] {
+        assert_eq!(plan.get(field), Some(&Value::Null), "{field}: {plan}");
+    }
 }
 
 /// The composed rule due once, at `at_ms`, instead of from the start.

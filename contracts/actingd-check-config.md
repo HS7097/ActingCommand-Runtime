@@ -842,8 +842,11 @@ without any state material (`runtime-state.sqlite`, `runtime-state.key`,
 - `state` is `read` or `state_root_absent`.
 - `active` is the generation the ledger projects as active (also the last
   active one while the driver is off), or `null`.
-- `driver` is `off` without a `policy` section; `configured`, `plan` and
-  `approvals` are then `null`.
+- `driver` is `on` when `policy_configured` is true, in both catalog and
+  composer mode, and `off` without a `policy` section.
+- `configured` is the generation compiled from `policy.catalog`. Without an
+  explicit catalog, `configured`, `plan` and `approvals` are `null`, even in
+  composer mode. The composition is reported under `standard_pack_schedule`.
 - `plan` is `unchanged`, `first`, `forward`, `switch` or `rollback`.
 - `approvals` lists the approval ids startup would record, approve again and
   revoke.
