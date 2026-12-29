@@ -18,8 +18,8 @@ use actingcommand_lab::{
     AfterCapture, AttachFrameRequest, CapturedFrame, ClickEffect, ClickPlan, CommitClickRequest,
     DisplayQuestion, LAB_RECORDING_MAX_NEXT_FRAME_MS, LabInputPort, OpaqueJson, PlanClickRequest,
     PlannedSwipe, PointPress, RecordFramePorts, RecordPoint, RecordPressRequest, UserConfig,
-    record_attach_frame_judged, record_frame_preflight, record_press,
-    record_press_frame_unavailable, record_press_input, record_stored_png,
+    record_attach_frame_with_output, record_frame_preflight, record_press,
+    record_press_frame_unavailable, record_press_input,
 };
 use actingcommand_lab_ops::cli_line;
 use actingcommand_runtime_client::{
@@ -245,7 +245,9 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
         fresh_delay,
     )?;
     let frame = captured.frame;
-    if let Some(parent) = out.as_ref().and_then(|out| out.parent())
+    // A recording owns its output too: even its directory waits for the frame's admission.
+    let plain_out = out.as_ref().filter(|_| !record);
+    if let Some(parent) = plain_out.and_then(|out| out.parent())
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(|err| {
@@ -255,16 +257,8 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
     let png = frame
         .png_for_artifact()
         .map_err(|err| CliError::device(err.to_string()))?;
-    if let Some(out) = &out {
-        // The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a
-        // scaled display, item 8): with `--record`, the bytes the recording stores, the frame
-        // reduced to its base on a display that is a pure scale of it; the PNG as before on every
-        // other display.
-        let stored = match &record_lock {
-            Some(lock) => record_stored_png(lock, &png)?,
-            None => None,
-        };
-        fs::write(out, stored.as_deref().unwrap_or(&png))
+    if let Some(out) = plain_out {
+        fs::write(out, &png)
             .map_err(|err| CliError::device(format!("failed to write {}: {err}", out.display())))?;
     }
     let mut data = json!({
@@ -280,7 +274,8 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
     if let Some(lock) = &record_lock {
         // The owner's direction of 12-20: the recording's first frame of a display that is a pure
         // scale of its base asks the Runtime its display layout rule first.
-        let attached = record_attach_frame_judged(
+        let frame_id = captured.input_frame.map(|reference| reference.frame_id);
+        let attached = record_attach_frame_with_output(
             lock,
             AttachFrameRequest {
                 png,
@@ -290,8 +285,9 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
                 freshness: Some(OpaqueJson::from_serializable(&captured.freshness)?),
             },
             &mut |question: &DisplayQuestion| {
-                super::record_display::judge_recorded_display(question, None)
+                super::record_display::judge_recorded_display(question, frame_id)
             },
+            out.as_deref(),
         )?;
         data["record"] = serde_json::to_value(attached)
             .map_err(|error| CliError::usage(format!("failed to encode the record: {error}")))?;
@@ -351,15 +347,14 @@ pub(crate) struct CaptureCommandResult {
     pub(crate) frame: Frame,
     pub(crate) attempts: Vec<Value>,
     pub(crate) freshness: Value,
-    /// #463 S1-1 fix round 2: the reference of the frame the Runtime committed for the one
-    /// observation (`runtime_capture_backend::input_frame_reference`), which an input planned on
-    /// the frame names; `None` for a fresh capture's sequence, on which nothing is pressed.
+    /// The selected observation's own reference. For a fresh capture the recording names the
+    /// second frame in its display question; nothing is pressed on a sequence.
     pub(crate) input_frame: Option<InputFrameReference>,
 }
 
 pub(crate) struct CaptureFreshProbeReport {
     pub(crate) status: CaptureFreshProbeStatus,
-    pub(crate) frame: Option<Frame>,
+    pub(crate) frame: Option<runtime_capture_backend::ReferencedFrame>,
     pub(crate) attempts: Vec<Value>,
     pub(crate) freshness: Value,
 }
@@ -442,12 +437,12 @@ fn capture_require_fresh(
         fresh_delay,
         CaptureFreshnessExpectation::ExpectedChange,
     )?;
-    if let Some(frame) = report.frame {
+    if let Some((frame, input_frame)) = report.frame {
         return Ok(CaptureCommandResult {
             frame,
             attempts: report.attempts,
             freshness: report.freshness,
-            input_frame: None,
+            input_frame,
         });
     }
 
@@ -469,12 +464,13 @@ pub(crate) fn capture_fresh_probe_report(
         fresh_delay,
     )
     .map_err(|err| CliError::device(err.to_string()))?;
-    let [first, second]: [Frame; 2] = frames.try_into().map_err(|frames: Vec<Frame>| {
-        CliError::device(format!(
-            "Runtime fresh capture returned {} frames instead of 2",
-            frames.len()
-        ))
-    })?;
+    let [(first, _), (second, reference)]: [_; 2] =
+        frames.try_into().map_err(|frames: Vec<_>| {
+            CliError::device(format!(
+                "Runtime fresh capture returned {} frames instead of 2",
+                frames.len()
+            ))
+        })?;
     let backend_used = second.backend_name.as_str();
     let first_hash = frame_digest(&first);
     let second_hash = frame_digest(&second);
@@ -493,7 +489,7 @@ pub(crate) fn capture_fresh_probe_report(
     })];
     Ok(CaptureFreshProbeReport {
         status: decision.status,
-        frame: decision.ok.then_some(second),
+        frame: decision.ok.then_some((second, reference)),
         attempts,
         freshness: json!({
             "required": true,
@@ -556,7 +552,7 @@ fn frame_digest(frame: &Frame) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-fn capture_frame_summary_json(frame: &Frame) -> Value {
+fn capture_frame_summary_json((frame, _): &runtime_capture_backend::ReferencedFrame) -> Value {
     json!({
         "width": frame.width,
         "height": frame.height,

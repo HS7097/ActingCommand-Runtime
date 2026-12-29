@@ -1478,8 +1478,10 @@ translation", below).
   frames of each instance ([runtime-interface.md](runtime-interface.md), "The rotation of an observed
   frame"): so the three forms, `observe --capture --record`, `do --capture --record` before its
   press, and `tap`, `swipe`, `long-tap` and `session app` with `--record` ask of a Runtime that
-  declares it. `capture --record`, the next frame of `do --capture --record` and `record start` ask
-  without it, as before: they have no identity of the frame. A package whose control names no game
+  declares it. `capture --record` names the same verified observation whose picture it records:
+  the single capture, or the second of the pair only after `--require-fresh` found a change.
+  It asks without the identity on revisions below 45. The next frame of `do --capture --record`
+  and `record start` still ask without it. A package whose control names no game
   is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
   unchanged.
 - **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.141; section 8). The Lab's

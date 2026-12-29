@@ -36,7 +36,7 @@ use super::remedies::RUN_PARAMETERS_KEY_PREFIX;
 use super::scan::ScanDeclaration;
 use super::selection::TaskSelect;
 use super::{PreparedContainedTask, TaskOperation, TaskProgram};
-use actingcommand_contract::DesignatedEffectRepeats;
+use actingcommand_contract::{DesignatedEffectRepeats, ResourceBookingDeclaration};
 use std::collections::BTreeSet;
 
 /// How a package makes the turns of its run.
@@ -63,6 +63,53 @@ pub struct PackageTurns {
     /// designated effect's `max_repeats`, an operation's `max_runs`). Each time is confirmed, but how
     /// often one run did it is not known from the package.
     pub repeats: bool,
+}
+
+/// Workflow #522 BOOK-B4b-1 (`contracts/resource-readings.md`, "Bookings", *Counting*):
+/// what a booking can count. The host supplies the actual dispatch's limit; the Lab checks
+/// both possibilities on the same admitted package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CountedTurns {
+    /// The run made one turn: every booking counts it.
+    #[default]
+    Every,
+    /// It made one turn, in which it may have done an operation several times, up to a constant
+    /// cap ([`PackageTurns::repeats`]): each confirmation counts, but the run itself does not.
+    Confirmed,
+    /// It may have made several, one after another: a booking counted on one of these operations,
+    /// which each turn finishes once, counts them; no other does.
+    By(BTreeSet<String>),
+    /// How many it made cannot be told.
+    Unknown,
+}
+
+impl CountedTurns {
+    /// `one_turn` is true only for a policy dispatch that tells the run to make one turn.
+    pub fn of(package: &PackageTurns, one_turn: bool) -> Self {
+        let one_run = if package.repeats {
+            Self::Confirmed
+        } else {
+            Self::Every
+        };
+        match &package.turns {
+            TurnUse::OneRun => one_run,
+            _ if one_turn && !package.told_elsewhere => one_run,
+            TurnUse::OneByOne { operations } => Self::By(operations.clone()),
+            TurnUse::OnOnePage => Self::Unknown,
+        }
+    }
+
+    /// Whether `booking` counts every turn the run made.
+    pub fn counts(&self, booking: &ResourceBookingDeclaration) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Confirmed => booking.operation_id().is_some(),
+            Self::By(operations) => booking
+                .operation_id()
+                .is_some_and(|counted| operations.contains(counted)),
+            Self::Unknown => false,
+        }
+    }
 }
 
 impl PreparedContainedTask {

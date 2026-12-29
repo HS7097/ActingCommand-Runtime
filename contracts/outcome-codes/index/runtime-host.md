@@ -110,7 +110,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `capture_summary_state_inconsistent` | error | none | 0.12.0 | active | settled | written | Task settlement found duplicate capture summaries or a summary with the wrong payload. |
 | `catalog_activation_not_newer` | error | none | 0.12.0 | active | settled | written | Ordinary activation refused a different catalog that was not a higher version of the active catalog ID. |
 | `catalog_active_generation_changed` | error | none | 0.12.0 | active | settled | written | The active catalog no longer matched the generation expected by a transition or dispatch. |
-| `catalog_active_source_mismatch` | fatal | none | 0.12.0 | active | pending | written | The active policy catalog generation the Runtime's State holds (its reserved policy.catalog.active document) is not the generation the ledger's catalog records… |
+| `catalog_active_source_mismatch` | fatal | none | 0.12.0 | active | settled | written | The active policy catalog generation in Runtime State differs from the generation projected from the ledger, including when only one exists. |
 | `catalog_compile_failed` | error | none | 0.12.0 | active | settled | written | The supplied policy sources did not compile for preview or staging. |
 | `catalog_directory_sync_failed` | error | none | 0.12.0 | active | settled | written | Unix startup removed the legacy catalog pointer but failed to sync its directory. |
 | `catalog_failure_fact_undurable` | error | none | 0.12.0 | active | settled | written | The host halted because it could not build or validate the failure record for a rolled-back catalog transition. |
@@ -384,7 +384,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `emulator_control_host_split` | error | none | 0.12.114 | active | settled | written | The host denied a start or restart before control because emulator placement was split or the host service was duplicated. |
 | `emulator_control_instance_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | Defensive check: an emulator control answered success, but the state it returned is not the requested one or it names another instance index than the instance's… |
 | `emulator_control_timeout_settled` | warning | stability_warning | 0.12.9 | active | settled | written | The emulator manager command timed out, but a follow-up status read showed the requested state and the host accepted that phase. |
-| `emulator_control_unavailable` | error | none | 0.12.0 | active | pending | written | Emulator control was denied because no emulator of the instance's own is known: the provider held no discovered emulator binding for it, or (since 0.12.200)… |
+| `emulator_control_unavailable` | error | none | 0.12.0 | active | settled | written | The host could not identify an emulator it could control for this instance. |
 | `emulator_control_unsupported` | error | none | 0.12.0 | active | settled | written | The selected execution provider does not implement emulator control. |
 | `emulator_control_wait_timeout` | error | environment_fault | 0.12.0 | active | settled | written | MuMuManager accepted a start or stop of an emulator instance, but the instance did not read running or stopped within the readiness wait. |
 | `emulator_device_unrecognized` | error | environment_fault | 0.12.9 | active | settled | written | A running emulator process could not be recognized as a usable device during self-check. |
@@ -398,16 +398,16 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `emulator_host_updater_running` | info | none | 0.12.115 | active | settled | written | Placement found an emulator updater running and did not attempt a host change on this pass. |
 | `emulator_instance_process_ended` | warning | none | 0.12.128 | active | settled | written | The host ended one emulator instance process after the normal stop wait did not confirm exit. |
 | `emulator_instance_processes_read` | info | none | 0.12.128 | active | settled | written | The host recorded an instance process inspection before issuing emulator stop control. |
-| `emulator_name_changed_with_number` | warning | none | 0.12.200 | active | pending | written | At this start the instance's entry names another number than the one the instance was last bound to, and the emulator there has another name too: instance_index… |
-| `emulator_name_mismatch` | error | none | 0.12.200 | active | pending | written | Another emulator than the one the instance was last bound to is under the number its entry names, by its name: instance_name is the name of its own, instances… |
-| `emulator_name_not_accepted` | error | none | 0.12.200 | active | pending | written | A self-check was to accept instance_name as the present name of the instance's emulator, and the emulator under its number does not have that name now, or its… |
-| `emulator_names_shared` | warning | none | 0.12.200 | active | pending | written | Several emulators that entries name by number have the same name. |
+| `emulator_name_changed_with_number` | warning | none | 0.12.200 | active | settled | written | At startup both the emulator number and name for alias differed from the previous discovery binding. |
+| `emulator_name_mismatch` | error | none | 0.12.200 | active | settled | written | The emulator at instance_index has a different name from the one bound to alias. |
+| `emulator_name_not_accepted` | error | none | 0.12.200 | active | settled | written | The host refused to accept instance_name for alias before running the self-check. |
+| `emulator_names_shared` | warning | none | 0.12.200 | active | settled | written | At startup, aliases referred to at least two distinct emulator numbers with the same instance_name. |
 | `emulator_relief_ended` | info | none | 0.12.105 | active | settled | written | Commit headroom reached the relief threshold and the host closed a previously reported shortage episode. |
 | `emulator_relief_unavailable` | warning | none | 0.12.105 | active | settled | written | Commit remained below the relief threshold, but the host could not arrange an eligible emulator stop. |
 | `emulator_restart_previous_instance_running` | error | environment_fault | 0.12.9 | active | settled | written | The restart could not confirm that the previous emulator exited after a stop timeout. |
 | `emulator_restart_start_failed` | error | environment_fault | 0.12.0 | active | settled | written | An operator's emulator restart confirmed its Stop phase, but MuMuManager's launch in the Start phase failed or its readiness wait expired. |
 | `emulator_restart_stop_failed` | error | environment_fault | 0.12.0 | active | settled | written | An operator's emulator restart failed because its Stop phase was not confirmed, whatever its Start phase did. |
-| `emulator_state_read_failed` | warning | none | 0.12.9 | active | pending | written | The host could not read emulator state during a check or watch operation. |
+| `emulator_state_read_failed` | warning | none | 0.12.9 | active | settled | written | An emulator status or name read failed or was inconclusive. |
 | `emulator_stop_process_unverified` | warning | none | 0.12.0 | active | settled | written | The host accepted Stop without verifying that the instance's device process had exited. |
 | `emulator_stopped_commit_short` | warning | none | 0.12.105 | active | settled | written | The host stopped an emulator to relieve low commit headroom. |
 | `emulator_watch_restart_exhausted` | warning | none | 0.12.12 | active | settled | written | The emulator watch withheld another restart or recognition request because its rolling attempt limit was reached. |
@@ -570,7 +570,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `instance_idle_standby_set_aside` | warning | none | 0.12.192 | active | settled | written | A rest of an idle instance on its standby package (package_id, the key idle.standby_package) did not leave it on that package's screen, so the package is set… |
 | `instance_idle_stop_withheld` | warning | none | 0.12.77 | active | settled | written | The idle planner withheld another close or stop after a wake that had not led to a qualifying task admission. |
 | `instance_lock_poisoned` | error | none | 0.12.12 | active | settled | written | The host found a poisoned per-instance guard, cleared its poison and reported an instance fault for containment. |
-| `instance_not_running` | error | none | 0.12.0 | active | pending | written | The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, or another… |
+| `instance_not_running` | error | none | 0.12.0 | active | settled | written | The host could not use the instance's emulator. |
 | `instance_resources_fence_awaiting_person` | warning | none | 0.12.9 | active | settled | written | An instance resource fence now needs operator attention. |
 | `instance_resources_fence_lifted` | info | none | 0.12.0 | active | settled | written | A passing preparation cleared the instance resource fence outside the fence's own recheck. |
 | `instance_resources_fence_recheck_failed` | warning | none | 0.12.9 | active | settled | written | The fence recheck could not secure its claim or pass the instance self-check. |
@@ -682,7 +682,7 @@ hand. The [summary](README.md) says what each column means. 1331 codes.
 | `monitor_policy_invalid` | error | none | 0.12.0 | active | settled | written | Monitor configuration would halt the host if a policy failed registry validation. |
 | `monitor_probe_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted because it could not issue the identities for a monitor probe. |
 | `monitor_record_dropped` | info | none | 0.12.137 | active | settled | written | Startup omitted a configured monitor for an alias absent from the active registry and recorded a clear for it. |
-| `monitor_record_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor record invalid. |
+| `monitor_record_invalid` | error | none | 0.12.0 | active | settled | written | The host could not build, validate or replay a monitor registry record or status. |
 | `monitor_recovery_fencing_state_invalid` | error | none | 0.12.0 | active | settled | written | An active lease named the wrong owner or instance during monitor recovery coordination or emulator control. |
 | `monitor_revision_overflow` | error | none | 0.12.0 | active | settled | written | The monitor registry could not advance its revision for a change. |
 | `monitor_source_changed` | error | none | 0.12.0 | active | settled | written | The legacy monitor journal yielded a different byte count than its metadata reported. |

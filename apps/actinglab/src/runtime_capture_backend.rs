@@ -32,13 +32,16 @@ impl RuntimeCaptureEndpoint {
     }
 }
 
+/// A verified frame and the reference from that same observation.
+pub(super) type ReferencedFrame = (Frame, Option<InputFrameReference>);
+
 /// Captures a bounded frame sequence through the resident Runtime without opening a client-side
-/// device backend.
+/// device backend. Keep the reference with each picture until the freshness check picks one.
 pub(super) fn capture_runtime_sequence(
     endpoint: &RuntimeCaptureEndpoint,
     frame_count: u16,
     interval: Duration,
-) -> DeviceResult<Vec<Frame>> {
+) -> DeviceResult<Vec<ReferencedFrame>> {
     let interval_ms = u64::try_from(interval.as_millis())
         .map_err(|_| DeviceError::fatal("Runtime capture interval exceeds u64 milliseconds"))?;
     let client = RuntimeClient::connect(crate::lab_client_config(&endpoint.state_root))
@@ -64,7 +67,7 @@ pub(super) fn capture_runtime_sequence(
     };
     observations
         .iter()
-        .map(|observation| frame_from_observation(&endpoint.state_root, observation))
+        .map(|observation| referenced_frame(endpoint, observation))
         .collect()
 }
 
@@ -74,12 +77,19 @@ pub(super) fn capture_runtime_sequence(
 /// input planned on that frame names.
 pub(super) fn capture_runtime_observation(
     endpoint: &RuntimeCaptureEndpoint,
-) -> DeviceResult<(Frame, Option<InputFrameReference>)> {
+) -> DeviceResult<ReferencedFrame> {
     let client = RuntimeClient::connect(crate::lab_client_config(&endpoint.state_root))
         .map_err(|error| DeviceError::fatal(error.to_string()))?;
     let observation = readonly_observation(&client, &endpoint.instance_alias)?;
-    let frame = frame_from_observation(&endpoint.state_root, &observation)?;
-    Ok((frame, input_frame_reference(&observation)))
+    referenced_frame(endpoint, &observation)
+}
+
+fn referenced_frame(
+    endpoint: &RuntimeCaptureEndpoint,
+    observation: &ReadonlyObservation,
+) -> DeviceResult<ReferencedFrame> {
+    let frame = frame_from_observation(&endpoint.state_root, observation)?;
+    Ok((frame, input_frame_reference(observation)))
 }
 
 /// #517 LOOK: one capture of a look (`crate::look`): its verified frame and the reference of the
@@ -760,11 +770,15 @@ mod tests {
             .expect("Runtime-owned sequence");
 
         assert_eq!(frames.len(), 2);
-        assert!(
-            frames
-                .iter()
-                .all(|frame| frame.backend_name == CaptureBackendName::NemuIpc)
-        );
+        for (frame, reference) in &frames {
+            assert_eq!(frame.backend_name, CaptureBackendName::NemuIpc);
+            let reference = reference.expect("the verified frame's reference");
+            assert_eq!(
+                (reference.width, reference.height),
+                (frame.width, frame.height)
+            );
+        }
+        assert_ne!(frames[0].1, frames[1].1);
         host.close().expect("close Runtime host");
     }
 
