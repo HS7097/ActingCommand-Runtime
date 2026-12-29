@@ -320,6 +320,47 @@ pub(crate) fn bindings_as_staged(
     }
 }
 
+/// An unchanged binding file has no swap step to identify it. The operation records its
+/// original SHA-256, or an explicit null when no file existed. A missing field proves neither.
+pub(crate) const FIXED_BINDINGS: &str = "unchanged_bindings_sha256";
+
+pub(crate) fn binding_version(
+    state_root: &Path,
+    expected: Option<&Value>,
+    command: InstallLocation,
+) -> Result<(), Outcome> {
+    let changed = || super::refusal(command, InstallRefusal::BindingsChanged);
+    let Some(expected) = expected else {
+        return Err(changed());
+    };
+    let actual = devices::live_sha256(state_root)
+        .map_err(|cause| changed().joined(CauseRelation::CausedBy, cause))?;
+    if expected != &json!(actual) {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+/// A device operation without a binding swap depends on that file even if the required row
+/// was absent. Never take a new baseline from a resumed operation's current files.
+pub(crate) fn fixed_bindings(journal: &journal::Journal, state_root: &Path) -> Result<(), Outcome> {
+    let Some(record) = journal.inputs.get(DEVICE_INPUT) else {
+        return Ok(());
+    };
+    if journal
+        .steps
+        .iter()
+        .any(|step| step.kind == StepKind::SwapFile && step.target != CONFIG_FILE)
+    {
+        return Ok(());
+    }
+    binding_version(
+        state_root,
+        record.get(FIXED_BINDINGS),
+        journal.kind.location(),
+    )
+}
+
 /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 34; `contracts/install-cli.md`,
 /// "Without a restart"): under the writer lock and before any `config_replace` of `instance add`
 /// opens (without a restart, on its way back to the restart path, or on the restart path itself),

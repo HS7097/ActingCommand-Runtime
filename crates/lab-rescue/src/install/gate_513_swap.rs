@@ -708,6 +708,80 @@ fn swap_t3_every_stop_goes_on_and_goes_back() {
         }
     }
 
+    // The pause the operation recorded is not proof of quiet on resume. Before the first
+    // swap and between the two, a takeover or lease keeps both files exactly where they are.
+    for way in [Way::ToPhone, Way::Back] {
+        for stop in [1, FIRST_SWAP] {
+            let (host, root) = ready(temp.path(), &format!("hold-{way:?}-{stop}"), way);
+            let before = journals(&root);
+            let old = files(&root);
+            host.crash_after.set(Some(stop));
+            answers(
+                &host,
+                [FakeChange::Moved(TARGET), FakeChange::Moved(TARGET)],
+            );
+            let (line, exit) = change(&host, &root, way);
+            assert_ne!(exit, 0, "{line}");
+            let (id, _) = the_operation(&root, &before);
+            let at_stop = files(&root);
+            let asked = request_words(&host).len();
+            resumed_by_hand(&host, TARGET);
+            host.runtime.pause_until(TARGET, TAKEOVER, DUE);
+            let resume = || rescue_line(&host, &root, "op resume", json!({"op": id}));
+            let (line, exit) = resume();
+            assert_ne!(exit, 0, "{line}");
+            assert_eq!(line["waiting_for"]["hold_reason"], TAKEOVER, "{line}");
+            assert_eq!(line["waiting_for"]["due_at_unix_ms"], json!(DUE), "{line}");
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(TAKEOVER));
+            assert_eq!(files(&root), at_stop);
+            resumed_by_hand(&host, TARGET);
+            host.runtime
+                .leased_until
+                .borrow_mut()
+                .insert(TARGET.to_owned(), DUE);
+            let (line, exit) = resume();
+            assert_ne!(exit, 0, "{line}");
+            assert!(since(&host, asked).is_empty());
+            assert_eq!(files(&root), at_stop);
+            host.runtime.leased_until.borrow_mut().clear();
+
+            // Only after holding it again is the current instruction checked, over the
+            // complete candidate, before either remaining live file can be moved.
+            let key = format!("instance.{ID_A}.touch_backend");
+            *host.runtime.instructions.borrow_mut() =
+                vec![(key.clone(), "\"neutral-touch\"".to_owned())];
+            host.programs
+                .instruction_drops
+                .borrow_mut()
+                .insert(key, "config_override_superseded".to_owned());
+            let (line, exit) = resume();
+            assert_ne!(exit, 0, "{line}");
+            assert_eq!(
+                link_of(&line["outcome"], "install_command_refused")
+                    .expect("the instruction refusal")["values"]["install_refusal"],
+                "instance_instruction_conflict",
+                "{line}"
+            );
+            assert_eq!(since(&host, asked), [format!("pause {TARGET} {HELD}")]);
+            assert_eq!(files(&root), at_stop);
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+            assert!(unfinished(&root));
+            host.runtime.instructions.borrow_mut().clear();
+            host.programs.instruction_drops.borrow_mut().clear();
+            if stop == 1 {
+                let (line, exit) = resume();
+                assert_eq!(exit, 0, "{line}");
+                assert_moved(&host, &root, way, &line, "held again before the first swap");
+            } else {
+                let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+                assert_eq!(exit, 0, "{line}");
+                assert_eq!(files(&root), old);
+                assert_eq!(host.runtime.pause_of(TARGET), None);
+                assert!(!unfinished(&root));
+            }
+        }
+    }
+
     // The first binding file of a root, in place and its swap not recorded so.
     let host = FakeHost::new(&temp.path().join("work-first"));
     let root = phone_root(temp.path(), "first", &host, ASKED);
@@ -1320,6 +1394,103 @@ fn swap_t8_what_is_refused_before_a_file_is_moved_leaves_everything_as_it_was() 
         assert!(new_journals(&root, &before).is_empty(), "{name}");
         assert_eq!(host.runtime.pause_of(TARGET), None, "{name}");
     }
+
+    // A prebound phone needs no binding swap. Its file must still be the one that chose it,
+    // before the first swap and before replay or verification, even with the new selection.
+    for case in ["unchanged", "before", "after", "selected", "legacy"] {
+        let (host, root) = ready(temp.path(), &format!("bound-{case}"), Way::Back);
+        let path = binding_file(&root).expect("the binding file");
+        let bound = fs::read_to_string(&path).expect("the first phone's binding");
+        moved(&host, &root, Way::Back);
+        resumed_by_hand(&host, TARGET);
+        fs::write(&path, &bound).expect("prebind the first phone");
+        let before = journals(&root);
+        let key = phone_key(&root, LISTING);
+        host.crash_after
+            .set(Some(if case == "before" { 1 } else { 3 }));
+        answers(
+            &host,
+            [FakeChange::Moved(TARGET), FakeChange::Moved(TARGET)],
+        );
+        let (line, exit) = change(&host, &root, Way::ToPhone);
+        assert_ne!(exit, 0, "{case}: {line}");
+        let (id, mut journal) = the_operation(&root, &before);
+        assert_eq!(swapped(&journal), ["configuration"]);
+        assert!(!journal.to_string().contains(&key));
+        assert!(!journal.to_string().contains("NEUTRALSERIAL0201"));
+        assert_eq!(
+            fs::read_to_string(&path).expect("the original binding"),
+            bound
+        );
+        if case == "legacy" {
+            let record = journal["inputs"]["instance_device"]
+                .as_object_mut()
+                .expect("the move");
+            assert!(record.remove("unchanged_bindings_sha256").is_some());
+            write_json(
+                &root
+                    .join("install")
+                    .join("operations")
+                    .join(format!("{id}.json")),
+                &journal,
+            );
+        } else if case != "unchanged" {
+            let replaced = bound.replace("NEUTRALSERIAL0201", "NEUTRALSERIAL0202");
+            assert_ne!(replaced, bound);
+            fs::write(&path, replaced).expect("bind the second phone");
+        }
+        if case == "selected" {
+            *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+        }
+        let stopped = files(&root);
+        let asked = request_words(&host).len();
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_eq!(files(&root), stopped, "{case}");
+        assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+        if case == "unchanged" {
+            assert_eq!(exit, 0, "{case}: {line}");
+            assert_eq!(since(&host, asked), ["apply"]);
+            assert_moved(&host, &root, Way::ToPhone, &line, case);
+        } else {
+            assert_ne!(exit, 0, "{case}: {line}");
+            assert_eq!(
+                link_of(&line["outcome"], "install_command_refused").expect("the version refusal")
+                    ["values"]["install_refusal"],
+                "bindings_changed",
+                "{case}: {line}"
+            );
+            assert!(since(&host, asked).is_empty());
+            assert!(unfinished(&root));
+        }
+    }
+
+    // A move between emulators leaves a missing file missing. Null is evidence of absence,
+    // not a legacy operation with no evidence.
+    let host = FakeHost::new(&temp.path().join("absent-work"));
+    let root = phone_root(temp.path(), "absent", &host, ASKED);
+    let before = journals(&root);
+    assert!(binding_file(&root).is_none());
+    answers(
+        &host,
+        [FakeChange::Moved(TARGET), FakeChange::Moved(TARGET)],
+    );
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({
+            "alias": TARGET, "mumu_index": 2, "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+        }),
+    );
+    assert_eq!(exit, 0, "{line}");
+    let (_, journal) = the_operation(&root, &before);
+    assert_eq!(
+        journal["inputs"]["instance_device"].get("unchanged_bindings_sha256"),
+        Some(&Value::Null)
+    );
+    assert_eq!(swapped(&journal), ["configuration"]);
+    assert!(binding_file(&root).is_none());
 
     // In the hold, before a file is moved: an instruction the entry supersedes, as on the restart path; and
     // a run that goes on past the hold's time.

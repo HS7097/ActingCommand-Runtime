@@ -967,6 +967,8 @@ pub(crate) fn resume(mut operation: Operation<'_>) -> Result<Answer, Outcome> {
             InstallLocation::Resume,
         )?;
     }
+    super::config_swap::fixed_bindings(operation.journal(), &loaded.state_root)
+        .map_err(|cause| operation.interrupted(cause))?;
     // A device move may have stopped before either swap. Settle it under the writer lock
     // before running even a stage step: no forward progress on an unconfirmed offline move.
     if super::instance_change::moves_device(operation.journal()) {
@@ -991,12 +993,23 @@ pub(crate) fn resume(mut operation: Operation<'_>) -> Result<Answer, Outcome> {
             }
             _ => return Err(super::unusable("--operation")),
         }
-        if let Some(answer) = super::instance_change::resume_device(&mut operation, &loaded)
-            .map_err(|cause| operation.interrupted(cause))?
-        {
-            let notes =
-                plan::retired_caveats(operation.journal().kind.location(), &loaded.settings);
-            return super::deploy::end(operation, answer.outcome, answer.members, notes, &loaded);
+        match super::instance_change::resume_device(&mut operation, &loaded) {
+            Ok(Some(answer)) => {
+                let notes =
+                    plan::retired_caveats(operation.journal().kind.location(), &loaded.settings);
+                return super::deploy::end(
+                    operation,
+                    answer.outcome,
+                    answer.members,
+                    notes,
+                    &loaded,
+                );
+            }
+            Err(cause) => {
+                let members = super::instance_change::device_wait_members(&operation, &cause);
+                return Ok(stays(&operation, cause, members, &[]));
+            }
+            Ok(None) => {}
         }
     }
     run(operation, &loaded, Entered::Continued)
@@ -1099,6 +1112,10 @@ pub(crate) fn run(
             n += 1;
             continue;
         }
+        // A binding that required no write is still one of the two inputs of a device move.
+        // Drift must leave the hold and the operation in place, not hand a pause back.
+        super::config_swap::fixed_bindings(operation.journal(), &loaded.state_root)
+            .map_err(|cause| operation.interrupted(cause))?;
         // Workflow #513 hot slice 1: a `config_replace` whose candidate was composed from the live
         // configuration goes on only while that file is still there, looked at again before its close
         // and each file step until the configuration is swapped in, so that neither `op resume` nor a
@@ -1229,6 +1246,13 @@ pub(crate) fn run(
                 let dst = paths.step(&intent.dst);
                 let part = paths.step(&intent.part);
                 if unstarted || !holds(&dst, &intent.sha256) {
+                    if let Err(cause) =
+                        super::instance_change::check_device_hold(&operation, loaded)
+                    {
+                        let members =
+                            super::instance_change::device_wait_members(&operation, &cause);
+                        return Ok(stays(&operation, cause, members, &notes));
+                    }
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
@@ -1304,6 +1328,8 @@ pub(crate) fn run(
             .map_err(|cause| operation.interrupted(cause))?;
         n += 1;
     }
+    super::config_swap::fixed_bindings(operation.journal(), &loaded.state_root)
+        .map_err(|cause| operation.interrupted(cause))?;
     super::deploy::finish(
         operation,
         notes,

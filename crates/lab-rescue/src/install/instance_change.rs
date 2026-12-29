@@ -864,6 +864,7 @@ pub(crate) fn resume_device(
     operation: &mut Operation<'_>,
     loaded: &Loaded,
 ) -> Result<Option<super::Answer>, Outcome> {
+    config_swap::fixed_bindings(operation.journal(), &loaded.state_root)?;
     let step = operation
         .journal()
         .steps
@@ -877,6 +878,7 @@ pub(crate) fn resume_device(
             )
         })?;
     let done = step.state == StepState::Done;
+    let before_apply = step.state == StepState::Planned;
     if done
         && step
             .evidence
@@ -909,10 +911,41 @@ pub(crate) fn resume_device(
             return Ok(None);
         }
         if !returning {
-            if refusal_record(&evidence).is_none()
-                && let Some(changed) = changed_since(operation, &intent)?
-            {
+            if refusal_record(&evidence).is_some() {
+                return Ok(None);
+            }
+            if let Some(changed) = changed_since(operation, &intent)? {
                 return Err(changed);
+            }
+            // A completed pause is not a live lease on the instance. Before continuing even
+            // the first staged file, recover a lifted hold or refuse another party's takeover.
+            let paused = operation
+                .journal()
+                .steps
+                .iter()
+                .any(|step| step.kind == StepKind::Pause && step.state == StepState::Done);
+            if before_apply
+                && paused
+                && intent.swaps().into_iter().any(|swap| {
+                    matches!(
+                        operation.journal().steps[swap - 1].state,
+                        StepState::Planned | StepState::Started
+                    )
+                })
+            {
+                hold_target(operation, n, loaded, &intent, evidence)?;
+                let now = runtime.config(state_root, &operation.paths().root)?;
+                config_swap::fixed_bindings(operation.journal(), state_root)?;
+                if device_selected(operation, &now, &intent)? {
+                    recover_device_files(operation, &intent, true)?;
+                    return Ok(None);
+                }
+                if let Some(changed) = changed_since(operation, &intent)? {
+                    return Err(changed);
+                }
+                if let Some(refusal) = device_instructions(operation, loaded, &intent, &now)? {
+                    return Err(refusal);
+                }
             }
             return Ok(None);
         }
@@ -1077,18 +1110,7 @@ pub(crate) fn apply_step(
         let evidence = resumed(evidence, json!({"sent": false}));
         return verify(operation, n, state_root, &intent, evidence);
     }
-    if moving {
-        if !first && let Some(changed) = changed_since(operation, &intent)? {
-            return Err(changed);
-        }
-        if let Some(refusal) = device_instructions(operation, loaded, &intent, &config)? {
-            return Ok(device_wait(operation, refusal));
-        }
-    }
-    // Workflow #513 B1-4 fix round 1: nothing was applied yet, so the instructions the apply must
-    // keep are those of now: the same read that shows the old file in use, since an apply still being
-    // made may drop one right after it.
-    if intent.change {
+    if intent.change && !moving {
         record_instructions(operation, &config)?;
     }
     // Workflow #513 B1-3b (ruling 94): the old file in use: a removal's target is held again
@@ -1099,6 +1121,42 @@ pub(crate) fn apply_step(
         }
         result => result?,
     };
+    if moving {
+        // The drain can outlive a change of instructions or even the original apply. Only
+        // this post-drain snapshot can authorize the send and serve as its comparison point.
+        let now = runtime.config(state_root, &operation.paths().root)?;
+        config_swap::fixed_bindings(operation.journal(), state_root)?;
+        if device_selected(operation, &now, &intent)? {
+            return verify(
+                operation,
+                n,
+                state_root,
+                &intent,
+                resumed(evidence, json!({"sent": false})),
+            );
+        }
+        if (!first || evidence.get(RESUMED).is_some())
+            && let Some(changed) = changed_since(operation, &intent)?
+        {
+            return Err(changed);
+        }
+        if let Some(refusal) = device_instructions(operation, loaded, &intent, &now)? {
+            return Ok(device_wait(operation, refusal));
+        }
+        record_instructions(operation, &now)?;
+        // A refusal here is still before the first send. Do not mark it started and
+        // thereby change the undo boundary for a request never issued.
+        check_device_hold(operation, loaded)?;
+        if let Some(bindings) = intent.bindings_swap
+            && let Some(file) = config_swap::not_in_place(operation, bindings)?
+        {
+            return Err(super::refusal(
+                operation.journal().kind.location(),
+                InstallRefusal::BindingsChanged,
+            )
+            .path(file));
+        }
+    }
     if first {
         operation.start(n)?;
     }
@@ -1133,24 +1191,59 @@ fn device_instructions(
     if config.instruction_rows.is_empty() {
         return Ok(None);
     }
+    // At a stop between swaps one input may be live and the other still staged. Check
+    // the candidate versions, not a mixture assembled from whichever paths happen to exist.
+    let candidate = |n| -> Result<std::path::PathBuf, Outcome> {
+        let file: super::update::SwapIntent = operation.intent(n)?;
+        let paths = operation.paths();
+        let live = paths.step(&file.dst);
+        let part = paths.step(&file.part);
+        let digest = Some(file.sha256.as_str());
+        if config_swap::file_is(&live, digest) {
+            return Ok(live);
+        }
+        if matches!(
+            operation.journal().steps[n - 1].state,
+            StepState::Planned | StepState::Started
+        ) && config_swap::file_is(&part, digest)
+        {
+            return Ok(part);
+        }
+        let changed = if n == intent.swap {
+            InstallRefusal::ConfigBaseChanged
+        } else {
+            InstallRefusal::BindingsChanged
+        };
+        Err(super::refusal(operation.journal().kind.location(), changed).path(live))
+    };
+    let file = candidate(intent.swap)?;
+    let bindings = intent.bindings_swap.map(candidate).transpose()?;
     config_swap::check_instructions(
         operation,
         loaded,
         &config.instruction_rows,
-        &operation.paths().config(),
-        None,
+        &file,
+        bindings.as_deref(),
     )
 }
 
 /// A refusal before a replay says nothing about the first attempt. Keep both files and the
 /// pause, and name this operation, never another move.
 fn device_wait(operation: &Operation<'_>, refusal: Outcome) -> StepEnd {
+    let members = device_wait_members(operation, &refusal);
+    StepEnd::Stays(refusal, members)
+}
+
+pub(crate) fn device_wait_members(
+    operation: &Operation<'_>,
+    refusal: &Outcome,
+) -> Map<String, Value> {
     let mut members = Map::new();
     let resume = json!(["op", "resume", operation.id()]);
-    if !waits_for(&mut members, &refusal, Some((RESUME, resume.clone()))) {
+    if !waits_for(&mut members, refusal, Some((RESUME, resume.clone()))) {
         next_form(&mut members, RESUME, resume);
     }
-    StepEnd::Stays(refusal, members)
+    members
 }
 
 /// Workflow #513 hot slice 1 fix round 1: whether the live files are still the ones the operation
@@ -1510,6 +1603,105 @@ fn record_instructions(operation: &mut Operation<'_>, config: &ConfigSeen) -> Re
     operation.record_s0_instructions(super::hold::instructions_value(&config.instructions))
 }
 
+/// A move shares its pause reason with other moves. Only the pause this operation observed
+/// taking, in the same owner epoch and revision, can be handed back automatically.
+pub(crate) fn owns_device_pause(journal: &Journal, seen: &RuntimeSeen, alias: &str) -> bool {
+    let Some(held) = seen
+        .instance(alias)
+        .and_then(|instance| instance.pause.as_ref())
+    else {
+        return false;
+    };
+    let evidence = journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::Pause)
+        .and_then(|step| step.evidence.as_ref());
+    let latest = evidence.and_then(|e| e.get(REPAUSED)).or(evidence);
+    super::hold::OwnPauses::of(latest).is_some_and(|own| {
+        own.reason == held.reason
+            && own.owner_epoch == seen.owner_epoch
+            && own.revisions.get(alias) == Some(&held.revision)
+    })
+}
+
+/// A previously held instance may stay under the pause it had at S0. A new holder, an
+/// incomplete drain or ambiguous occupancy is never permission to advance a swap.
+fn device_quiet(
+    journal: &Journal,
+    seen: &RuntimeSeen,
+    alias: &str,
+    may_pause: bool,
+) -> Result<(), Outcome> {
+    let command = journal.kind.location();
+    if let Some(refusal) = super::hold::held_until_deadline(
+        seen,
+        [alias],
+        &super::instance_device::pause_reason()?,
+        command,
+    ) {
+        return Err(refusal);
+    }
+    let busy = || {
+        super::refusal(command, InstallRefusal::InstancesNotIdle).aliases(vec![alias.to_owned()])
+    };
+    let instance = seen.instance(alias).ok_or_else(busy)?;
+    if instance.lease_active || instance.device_withheld || instance.queued_requests != 0 {
+        return Err(busy());
+    }
+    let Some(pause) = &instance.pause else {
+        return if may_pause { Ok(()) } else { Err(busy()) };
+    };
+    if !pause.released {
+        return Err(busy());
+    }
+    let known = journal
+        .s0
+        .as_ref()
+        .filter(|s0| s0.epoch.as_deref() == Some(seen.owner_epoch.as_str()))
+        .and_then(|s0| s0.pauses.as_ref()?.get("instances")?.as_array())
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["alias"] == alias
+                    && row["reason"] == pause.reason.as_str()
+                    && row["revision"].as_u64() == Some(pause.revision)
+            })
+        });
+    if !known && !owns_device_pause(journal, seen, alias) {
+        return Err(super::hold::not_owned(
+            command,
+            &pause.reason,
+            vec![alias.to_owned()],
+        ));
+    }
+    Ok(())
+}
+
+/// Recheck immediately before each file exchange and the send. No pause is acquired here.
+pub(crate) fn check_device_hold(operation: &Operation<'_>, loaded: &Loaded) -> Result<(), Outcome> {
+    let journal = operation.journal();
+    if !moves_device(journal) {
+        return Ok(());
+    }
+    let alias = held_target(journal).ok_or_else(|| {
+        super::journal::state_invalid(
+            journal.kind.location(),
+            operation.paths().journal(operation.id()),
+            None,
+        )
+    })?;
+    let seen = operation
+        .host()
+        .runtime()
+        .status(&loaded.state_root)?
+        .ok_or_else(|| {
+            super::refusal(journal.kind.location(), InstallRefusal::RuntimeNotRunning)
+                .path(&loaded.state_root)
+        })?;
+    device_quiet(journal, &seen, &alias, false)?;
+    config_swap::fixed_bindings(journal, &loaded.state_root)
+}
+
 /// Workflow #513 B1-3b (the coordinator's ruling 94): before `op resume` sends a removal's apply
 /// again, its target must still be held: one the running Runtime shows registered and unpaused
 /// (its pause lifted since) is paused again with the removal's reason and drained as the hold's
@@ -1543,15 +1735,9 @@ fn hold_target(
         }
         return Ok(evidence);
     };
-    if moves_device(operation.journal())
-        && let Some(refusal) = super::hold::held_until_deadline(
-            &seen,
-            [intent.alias.as_str()],
-            &super::instance_device::pause_reason()?,
-            operation.journal().kind.location(),
-        )
-    {
-        return Err(refusal);
+    let moving = moves_device(operation.journal());
+    if moving {
+        device_quiet(operation.journal(), &seen, &intent.alias, true)?;
     }
     let unpaused = seen
         .instance(&intent.alias)
@@ -1573,6 +1759,47 @@ fn hold_target(
             loaded.settings.stop_drain_timeout_ms,
         )
         .map_err(PauseFailed::into_outcome)?;
+    if moving {
+        // Keep the proof on the pause step: undo may reverse the apply step before it
+        // reaches this pause. An unanswered pause request by itself proves no ownership.
+        let journal = operation.journal();
+        let after = runtime.status(state_root)?.ok_or_else(|| {
+            super::refusal(journal.kind.location(), InstallRefusal::RuntimeNotRunning)
+                .path(state_root)
+        })?;
+        if seen.owner_epoch != after.owner_epoch
+            || !after
+                .instance(&intent.alias)
+                .and_then(|instance| instance.pause.as_ref())
+                .is_some_and(|pause| {
+                    pause.reason == reason && pause.expires_at_unix_ms.is_none() && pause.released
+                })
+        {
+            return Err(
+                super::refusal(journal.kind.location(), InstallRefusal::RuntimeStopFailed)
+                    .alias(intent.alias.clone()),
+            );
+        }
+        let step = journal
+            .steps
+            .iter()
+            .find(|step| step.kind == StepKind::Pause)
+            .ok_or_else(|| {
+                super::journal::state_invalid(
+                    journal.kind.location(),
+                    operation.paths().journal(operation.id()),
+                    None,
+                )
+            })?;
+        let mut pause_record = step.evidence.clone().unwrap_or_else(|| json!({}));
+        let own =
+            super::hold::OwnPauses::seen(&after, &reason, std::slice::from_ref(&intent.alias));
+        let pause_n = step.n;
+        pause_record[REPAUSED] = json!({});
+        pause_record[REPAUSED][super::hold::OWN_PAUSES] = own.value();
+        operation.progress(pause_n, pause_record)?;
+        device_quiet(operation.journal(), &after, &intent.alias, false)?;
+    }
     if let Some(run) = evidence
         .get_mut(RESUMED)
         .and_then(Value::as_array_mut)
@@ -1661,6 +1888,7 @@ fn verify(
     let config = runtime.config(state_root, &operation.paths().root)?;
     let moving = moves_device(operation.journal());
     if moving {
+        config_swap::fixed_bindings(operation.journal(), state_root)?;
         if !selected(&config, intent) {
             return Err(super::refusal(command, InstallRefusal::ConfigBaseChanged)
                 .path(operation.paths().config()));
@@ -2379,6 +2607,7 @@ fn refused_apply(
             super::launch::refuse_running(host, operation.paths(), state_root, location)?;
         }
     }
+    config_swap::fixed_bindings(operation.journal(), state_root)?;
     let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
         .path(operation.paths().config())
         .joined(CauseRelation::CausedBy, refused.clone());
@@ -2808,6 +3037,7 @@ fn push_flags(words: &mut Vec<Value>, record: &Value, flags: &[(&str, &str)]) {
 /// Runtime uses though its apply was not sent (it started on it) is refused `change_applied` alike:
 /// what takes a change back is the other change, `config restore` of the kept file ([`way_back`]).
 pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Result<(), Outcome> {
+    config_swap::fixed_bindings(operation.journal(), state_root)?;
     let Some(step) = operation
         .journal()
         .steps

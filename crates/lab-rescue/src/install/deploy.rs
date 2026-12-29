@@ -1959,6 +1959,7 @@ pub(crate) fn hand_back_own_at(
     notes: &mut Vec<Outcome>,
     runtime_down: bool,
 ) -> Result<Map<String, Value>, Outcome> {
+    super::config_swap::fixed_bindings(operation.journal(), state_root)?;
     let command = operation.journal().kind.location();
     let paths = operation.paths().clone();
     let Some(reason) = hold_of(operation.journal()) else {
@@ -1972,6 +1973,7 @@ pub(crate) fn hand_back_own_at(
         command,
         &reason,
         &owned,
+        super::instance_change::moves_device(operation.journal()).then_some(operation.journal()),
     ) {
         Ok(released) => {
             if !released.left.is_empty() {
@@ -2109,7 +2111,7 @@ fn release_hold(
             super::place::release_waiting(operation, n, loaded, &reason, &owned)?
                 .map_err(hold::ReleaseFailed::before_any)
         } else {
-            hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
+            hold::release_own(runtime, &loaded.state_root, command, &reason, &owned, None)
         }
     } else {
         hold::release(runtime, &loaded.state_root, command, &reason)

@@ -1782,8 +1782,14 @@ restore` ([lab-operations.json](lab-operations.json)).
     reverse of the restart path's order, so that a stop between the two leaves only a row no handset has,
     which check-config notes. Both swaps precede `apply_change`; the binding being removed is already gone
     when the Runtime reads the configuration. Each live file must still be the one read (`config_base_changed`,
-    `bindings_changed`). The run-time instructions are checked again against the live pair before sending an
-    apply, including on resume. **The pause stays**: nothing of the command ends it, a person's `resume <alias>` does,
+    `bindings_changed`). When the phone was already bound or there was no row to remove, there is no
+    binding swap. The journal's `instance_device.unchanged_bindings_sha256` then identifies the same
+    bytes used to choose the row, or is explicitly null for a missing file. No key or serial is
+    recorded. That version is checked before moving a file, on resume, before sending and at
+    verification. A changed version or a missing reference in an older operation refuses
+    `bindings_changed`; an interrupted move stays interrupted, with no write to the binding file
+    and no release of the pause. The run-time instructions are checked again against the live pair
+    before sending an apply, including on resume. **The pause stays**: nothing of the command ends it, a person's `resume <alias>` does,
     and opens the new device for the first time. It is no hold for `release-hold`, which would end every
     application's that waits so (`hold_not_owned`). The checks after the apply are those of a changed entry
     and `pauses`: an instance pause without a deadline still holds it (else `post_check_failed`;
@@ -1804,8 +1810,13 @@ restore` ([lab-operations.json](lab-operations.json)).
     saying so: the next start reads that file. **Recovery.** Before continuing a move, `op resume` reads
     `config.selection`. With the new file in use it restores the selected pair from the operation's parts
     if a put-back was interrupted, then checks it without resending. Only the exact old selection permits
-    resending an unanswered apply, with both files in place and the instance held again if necessary.
-    A deadline or conflicting instruction prevents the send. A replay refusal is not proof the original
+    resending an unanswered apply. Before continuing the file swaps, even between them, a completed
+    pause step is checked against live status. A takeover, an active lease, a waiting request or a
+    pause not yet at `released` prevents the move. A lifted pause is set again and drained first;
+    only then are the selection, files and current instructions checked against the complete
+    candidate. A device move can hand back only the pause it recorded taking, with its owner
+    epoch and revision still current. A deadline or conflicting instruction prevents the send.
+    A replay refusal is not proof the original
     failed: the selection is read again before any put-back. An absent or unrelated selection leaves the
     operation interrupted. With **no Runtime**, once the owner lock and process check prove it stopped,
     an unconfirmed move is never advanced: put the files back in reverse order, including before the first

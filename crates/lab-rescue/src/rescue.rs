@@ -1772,14 +1772,14 @@ fn stage_binding(
     paths: &Paths,
     file: &Path,
     adding: &Adding,
-) -> Result<Option<config_swap::BindingsSwap>, Outcome> {
+) -> Result<Option<devices::StagedBindings>, Outcome> {
     let host = context.host;
     let ms = host.now_unix_ms();
     match &adding.binding {
         None => Ok(None),
         Some(BindingChange::Bind(handset)) => {
             let salt = handset.salt()?;
-            // Fix round 1: none when the file binds the alias to that phone already.
+            // No part when the file binds the alias to that phone already, but its version matters.
             let staged = match &handset.system {
                 instance_add::HandsetSystem::Ios => devices::stage_ios_binding(
                     &devices::IosBinding {
@@ -1812,22 +1812,24 @@ fn stage_binding(
                     ms,
                 )?,
             };
-            Ok(staged.map(|staged| bindings_swap(staged, false)))
+            Ok(Some(staged))
         }
-        Some(BindingChange::Unbind) => Ok(devices::stage_unbinding(file, &adding.alias, ms)?
-            .map(|staged| bindings_swap(staged, true))),
+        Some(BindingChange::Unbind) => devices::stage_unbinding(file, &adding.alias, ms).map(Some),
     }
 }
 
 /// Workflow #479 INST-H: the swap of the binding file `staged`, before the configuration's when
 /// `first`; fix round 1: held to the file as it was read when it was staged (`read_sha256`).
-fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::BindingsSwap {
-    config_swap::BindingsSwap {
+fn bindings_swap(
+    staged: devices::StagedBindings,
+    first: bool,
+) -> Option<config_swap::BindingsSwap> {
+    Some(config_swap::BindingsSwap {
         live: staged.live,
-        part: staged.part,
+        part: staged.part?,
         read_sha256: staged.read_sha256,
         first,
-    }
+    })
 }
 
 /// The commit of `config replace`, `config restore` and `instance add`: the file checked with the
@@ -1900,12 +1902,34 @@ fn commit(
     } else {
         None
     };
-    let bindings = match commit.adding {
+    let binding = match commit.adding {
         Some(adding) => stage_binding(context, paths, commit.file, adding)?,
         None if left.is_empty() => None,
-        None => devices::stage_unbinding_all(commit.file, &left, context.host.now_unix_ms())?
-            .map(|staged| bindings_swap(staged, true)),
+        None => Some(devices::stage_unbinding_all(
+            commit.file,
+            &left,
+            context.host.now_unix_ms(),
+        )?),
     };
+    // A move that needs no write still depends on the exact binding read by the staging
+    // decision. Keep only its digest (null for absence) in the existing operation input.
+    let fixed = binding
+        .as_ref()
+        .filter(|read| {
+            read.part.is_none() && commit.adding.is_some_and(|adding| adding.moved.is_some())
+        })
+        .map(|read| json!(read.read_sha256));
+    let recorded = |record: &Value| {
+        let mut record = record.clone();
+        if let Some(fixed) = &fixed {
+            record[config_swap::FIXED_BINDINGS] = fixed.clone();
+        }
+        record
+    };
+    let unbinding = commit
+        .adding
+        .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
+    let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
     let candidate = config_swap::candidate(
         context.host,
         paths,
@@ -1928,6 +1952,9 @@ fn commit(
         &install::done(InstallLocation::CheckConfig),
         checked,
     )];
+    if let Some(fixed) = &fixed {
+        config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
+    }
     if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);
         let mut members = Map::new();
@@ -1996,9 +2023,15 @@ fn commit(
                     bindings: bindings.as_ref(),
                     held: early_lock.as_ref(),
                 };
-                if let Some(exit) =
-                    hot_device(context, paths, loaded, adding, moved, &inputs, &mut steps)?
-                {
+                if let Some(exit) = hot_device(
+                    context,
+                    paths,
+                    loaded,
+                    adding,
+                    recorded(&moved.record),
+                    &inputs,
+                    &mut steps,
+                )? {
                     return Ok(exit);
                 }
             }
@@ -2166,12 +2199,14 @@ fn commit(
     // was staged against; another hand's change refuses before the operation opens.
     if let Some(swap) = &bindings {
         config_swap::bindings_as_staged(swap, command)?;
+    } else if let Some(fixed) = &fixed {
+        config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
     }
     let staged = match commit.adding {
         Some(adding) => Some(config_swap::Staged {
             part: adding.part.clone(),
             input: Some(adding.input),
-            added: adding.record.clone(),
+            added: recorded(&adding.record),
             bindings,
             apply: false,
         }),
@@ -2751,8 +2786,10 @@ fn remove_commit(
         None
     };
     let bindings = if removed.handset {
-        devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?
-            .map(|staged| bindings_swap(staged, false))
+        bindings_swap(
+            devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?,
+            false,
+        )
     } else {
         None
     };
@@ -3147,7 +3184,7 @@ fn hot_device(
     paths: &Paths,
     loaded: &Loaded,
     adding: &Adding,
-    moved: &Moved,
+    record: Value,
     inputs: &HotInputs<'_>,
     steps: &mut Vec<Value>,
 ) -> Result<Option<Exit>, Outcome> {
@@ -3205,15 +3242,21 @@ fn hot_device(
             return ends(steps, refusal, members);
         }
     };
-    if let Some(swap) = inputs.bindings
-        && let Err(refusal) = config_swap::bindings_as_staged(swap, command)
-    {
+    let checked = match inputs.bindings {
+        Some(swap) => config_swap::bindings_as_staged(swap, command),
+        None => config_swap::binding_version(
+            &loaded.state_root,
+            record.get(config_swap::FIXED_BINDINGS),
+            command,
+        ),
+    };
+    if let Err(refusal) = checked {
         return ends(steps, refusal, Map::new());
     }
     let staged = config_swap::Staged {
         part: adding.part.clone(),
         input: Some(adding.input),
-        added: moved.record.clone(),
+        added: record,
         bindings: inputs.bindings.map(|swap| config_swap::BindingsSwap {
             first: !swap.first,
             ..swap.clone()
