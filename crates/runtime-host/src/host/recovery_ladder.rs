@@ -3301,12 +3301,18 @@ impl HostShared {
                     // MAINT-HOLD (H8): so does a page of a game closed for maintenance
                     // (`contained_task_maintenance`): no restart opens the game before the
                     // maintenance ends (`ClimbEnd::Maintenance`).
+                    // A different emulator name not confirmed by a second read refuses this
+                    // attempt, not the instance. Do not escalate from an unattempted
+                    // application stop to a restart of the emulator.
                     RungAttempt::Failed { run_id, reason }
                         if reason == ApplicationUpdateCode::RunEnded.as_str()
                             || reason == PersonRequiredCode::RunEnded.as_str()
+                            || reason == HostCode::EmulatorStateReadFailed.as_str()
                             || reason == MaintenanceCode::RunEnded.as_str() =>
                     {
-                        let climb = if reason == PersonRequiredCode::RunEnded.as_str() {
+                        let climb = if reason == HostCode::EmulatorStateReadFailed.as_str() {
+                            ClimbEnd::Interrupted
+                        } else if reason == PersonRequiredCode::RunEnded.as_str() {
                             ClimbEnd::PersonRequired
                         } else if reason == MaintenanceCode::RunEnded.as_str() {
                             ClimbEnd::Maintenance

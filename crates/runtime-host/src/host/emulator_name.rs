@@ -30,12 +30,14 @@
 //! - **Judged** ([`HostShared::judge_emulator_name`]) at each status read the Runtime made before
 //!   (the watch, a self-check, a watch claim before its Start, after a failed control, the wait for an
 //!   old emulator to exit), and read for it alone just before each start or stop of an emulator and
-//!   before each run, ahead of the switch of its application
+//!   before each run, ahead of the switch of its application, and before an application command
+//!   outside a run
 //!   ([`HostShared::check_emulator_name`]). Another name holds only when a second read at once gives
 //!   the same one.
 //! - **Not known.** No answer, an answer without a name and two answers that disagree say nothing:
 //!   what was concluded last stands, held or not, and one warning per streak says so
-//!   (`emulator_state_read_failed`). Weak evidence neither stops an account nor lets it go.
+//!   (`emulator_state_read_failed`). An unconfirmed different name refuses this attempt only.
+//!   A watch claim needs a name even when the tool otherwise answered.
 //! - **Ended** by the name coming back, at any of those reads; by a change of the entry's emulator,
 //!   whose registration replaces this one whole; or by a person who says that this emulator is the one
 //!   under its new name ([`HostShared::accept_emulator_name`], `emu selfcheck --accept-name`), which
@@ -85,6 +87,9 @@ pub(super) enum EmulatorNameVerdict {
     Other(Box<Outcome>),
     /// Nothing can be concluded from this read, and the instance is not held: why.
     Unread(String),
+    /// The first name was different and the next read confirmed neither name. No hold, but do
+    /// not act on this reading.
+    Unsettled(String),
 }
 
 /// A warning of the start's comparison, recorded once the start itself is.
@@ -109,6 +114,30 @@ impl RegisteredInstance {
             .and_then(ResolvedInstanceEndpoint::discovered_binding)
     }
 
+    /// A fresh registration for the same numbered emulator (e.g. a change of nemu_app_index)
+    /// cannot take another name or end a hold. Only an actual change of emulator supersedes it.
+    pub(super) fn same_number_refusal(&self, replacement: &Self) -> Option<Outcome> {
+        let before = self.discovered_binding()?;
+        let after = replacement.discovered_binding()?;
+        if before.is_declared_by_name()
+            || after.is_declared_by_name()
+            || before.instance_index() != after.instance_index()
+        {
+            return None;
+        }
+        if let Some(held) = &self.other_emulator {
+            return Some(held.refusal.clone());
+        }
+        (before.instance_name() != after.instance_name()).then(|| {
+            name_mismatch(
+                &self.instance_alias,
+                before.instance_index(),
+                before.instance_name(),
+                after.instance_name(),
+            )
+        })
+    }
+
     /// The instance from now on held for `other`: nothing is known of its own emulator.
     fn hold_for(&mut self, other: OtherEmulator) {
         self.other_emulator = Some(other);
@@ -124,6 +153,23 @@ fn name_mismatch(alias: &str, index: u16, expected: &str, read_name: &str) -> Ou
         .instance_index(index)
         .instance_name(expected)
         .instances([Record::new().instance_index(index).instance_name(read_name)])
+}
+
+/// A different name without confirmation is a refusal of this attempt only.
+pub(super) fn name_read_refusal(
+    instance_id: InstanceId,
+    alias: &str,
+    detail: String,
+) -> RuntimeHostError {
+    let mut error = RuntimeHostError::request(
+        HostCode::EmulatorStateReadFailed,
+        AT,
+        RuntimeErrorCode::BackendOperationFailed,
+    )
+    .with_outcome_values(|outcome| outcome.alias(alias))
+    .with_native_detail(detail);
+    error.lifecycle.instance_id = Some(instance_id);
+    error
 }
 
 /// One `emulator_names_shared` per name that several emulators of `numbered` have: exchanged, they
@@ -256,41 +302,39 @@ impl HostShared {
         &self,
         wanted: &[Numbered],
     ) -> RuntimeHostResult<BTreeMap<InstanceId, (u16, String)>> {
-        let page_events = self.ledger.history_page_events();
-        let failed = |_| ledger_error(AT);
+        let failed = |error| ledger_error_caused_by(AT, &error);
         let head = self.ledger.latest_sequence().map_err(failed)?;
         let last_start = crate::tagged_state::last_start_sequence(&self.ledger)?
             .unwrap_or_default()
             .min(head);
-        let types = [EventType::RuntimeInstanceBound];
-        let mut latest = BTreeMap::new();
-        note_bindings(
-            &mut latest,
-            crate::recovery_read::read_event_types_after(
+        let bindings = |after, through| {
+            crate::recovery_read::LedgerPages::new(
                 &self.ledger,
-                &types,
-                last_start,
-                head,
-                page_events,
+                EventQuery {
+                    event_type: Some(EventType::RuntimeInstanceBound),
+                    to_sequence: Some(through),
+                    ..EventQuery::default()
+                },
+                after,
+                through,
+                self.ledger.history_page_events(),
             )
-            .map_err(failed)?,
-        );
+        };
+        let mut latest = BTreeMap::new();
+        let mut recent = bindings(last_start, head);
+        while let Some(page) = recent.next_page().map_err(failed)? {
+            note_bindings(&mut latest, page);
+        }
         if last_start > 0
             && wanted
                 .iter()
                 .any(|instance| !latest.contains_key(&instance.instance_id))
         {
             let mut earlier = BTreeMap::new();
-            note_bindings(
-                &mut earlier,
-                crate::recovery_read::read_event_types(
-                    &self.ledger,
-                    &types,
-                    last_start,
-                    page_events,
-                )
-                .map_err(failed)?,
-            );
+            let mut old = bindings(0, last_start);
+            while let Some(page) = old.next_page().map_err(failed)? {
+                note_bindings(&mut earlier, page);
+            }
             earlier.append(&mut latest);
             latest = earlier;
         }
@@ -379,6 +423,18 @@ impl HostShared {
             .is_some_and(|instance| instance.other_emulator.is_some()))
     }
 
+    /// A lent runner no longer goes through the host's capture and input gates. Check the
+    /// same live registration before starting it, when lending and at each stop check.
+    pub(super) fn check_external_emulator(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        let registry = lock(&self.registered_instances, AT)?;
+        if let Some(instance) = registry.get(&instance_id)
+            && instance.other_emulator.is_some()
+        {
+            return instance_not_running(instance);
+        }
+        Ok(())
+    }
+
     /// Since when the instance `alias` is held for another emulator under its number.
     pub(super) fn other_emulator_holding_alias(
         &self,
@@ -406,9 +462,10 @@ impl HostShared {
         };
         let Some(read_name) = read_name else {
             self.note_emulator_unnamed(instance_id, alias, UNNAMED)?;
-            return Ok(held.map_or(EmulatorNameVerdict::Its, |held| {
-                EmulatorNameVerdict::Other(Box::new(held.refusal))
-            }));
+            return Ok(match held {
+                Some(held) => EmulatorNameVerdict::Other(Box::new(held.refusal)),
+                None => EmulatorNameVerdict::Unread(UNNAMED.to_owned()),
+            });
         };
         if read_name == expected {
             return self.take_emulator_for_its(instance_id);
@@ -434,7 +491,7 @@ impl HostShared {
         self.note_emulator_unnamed(instance_id, alias, &unsettled)?;
         Ok(match held {
             Some(held) => EmulatorNameVerdict::Other(Box::new(held.refusal)),
-            None => EmulatorNameVerdict::Unread(unsettled),
+            None => EmulatorNameVerdict::Unsettled(unsettled),
         })
     }
 
@@ -470,6 +527,30 @@ impl HostShared {
         }
     }
 
+    /// An unknown reading alone permits a run or an application command. A different name
+    /// whose confirmation failed refuses it without holding the instance. The caller holds the
+    /// admission guard.
+    pub(super) fn emulator_action_refusal(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<RuntimeHostError>> {
+        let mut error = match self.check_emulator_name(instance_id, alias)? {
+            EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => return Ok(None),
+            EmulatorNameVerdict::Unsettled(detail) => {
+                return Ok(Some(name_read_refusal(instance_id, alias, detail)));
+            }
+            EmulatorNameVerdict::Other(refusal) => RuntimeHostError::request(
+                HostCode::InstanceNotRunning,
+                HostLocation::RequireBoundAdbEndpoint,
+                RuntimeErrorCode::InvalidRequest,
+            )
+            .with_caused_by(*refusal),
+        };
+        error.lifecycle.instance_id = Some(instance_id);
+        Ok(Some(error))
+    }
+
     /// Module documentation ("Judged"): the read before a run of `instance_id`, ahead of the switch of
     /// its application: nothing of the run touches a device on which another emulator is under the
     /// number. Refused, the run ends as one whose instance has no emulator does
@@ -479,32 +560,22 @@ impl HostShared {
         &self,
         instance_id: InstanceId,
     ) -> Result<(), RequestFailure> {
-        let registered = |shared: &Self| -> RuntimeHostResult<Option<RegisteredInstance>> {
-            Ok(lock(&shared.registered_instances, AT)?
-                .get(&instance_id)
-                .cloned())
-        };
-        let Some(alias) = registered(self)?
+        let Some(alias) = lock(&self.registered_instances, AT)?
+            .get(&instance_id)
             .filter(|instance| instance.discovered_binding().is_some())
-            .map(|instance| instance.instance_alias)
+            .map(|instance| instance.instance_alias.clone())
         else {
             return Ok(());
         };
-        {
-            let instance_guard = self.instance_guard(instance_id)?;
-            let _admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
-            match self.check_emulator_name(instance_id, &alias)? {
-                EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => return Ok(()),
-                EmulatorNameVerdict::Other(_) => {}
-            }
-        }
-        match registered(self)?.as_ref().map(instance_not_running) {
-            Some(Err(refused)) => Err(RequestFailure::request(
+        let instance_guard = self.instance_guard(instance_id)?;
+        let _admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
+        match self.emulator_action_refusal(instance_id, &alias)? {
+            Some(refused) => Err(RequestFailure::request(
                 refused,
                 RuntimeReceiptState::Failed,
                 None,
             )),
-            Some(Ok(())) | None => Ok(()),
+            None => Ok(()),
         }
     }
 

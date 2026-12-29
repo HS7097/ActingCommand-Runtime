@@ -297,6 +297,14 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             Duration::from_millis(33_000) + io,
         ),
         (
+            "self_check_instance_accept_name",
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: "node-01".to_owned(),
+                accept_name: Some("neutral-one".to_owned()),
+            },
+            Duration::from_millis(33_000) + actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT + io,
+        ),
+        (
             "instance resume",
             RuntimeOperation::ResumeScheduling {
                 scope: SchedulingPauseScope::Instance {

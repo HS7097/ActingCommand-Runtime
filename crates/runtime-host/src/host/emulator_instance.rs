@@ -343,6 +343,7 @@ enum ControlMode<'key> {
     Configured {
         key: &'key mut HostKey,
         intent_recorded: bool,
+        watch: bool,
     },
     /// EMU-HANG H1: the idle action's `stop_emulator` (relief's stop among them) on its claim's
     /// key, as an operator `stop` in every step, except that a Stop whose readiness wait expired
@@ -923,8 +924,9 @@ impl HostShared {
         resolved: &RegisteredInstance,
         links: EventLinksDraft,
         mut key: HostKey,
+        watch: bool,
     ) -> Result<KeyedStart, RequestFailure> {
-        let drive = self.drive_configured_control(resolved, links, &mut key);
+        let drive = self.drive_configured_control(resolved, links, &mut key, watch);
         // #480 PG-1, tests: the Start was driven and the claim still holds its key.
         #[cfg(test)]
         self.configured_start_driven_for_test()?;
@@ -1112,6 +1114,7 @@ impl HostShared {
         resolved: &RegisteredInstance,
         links: EventLinksDraft,
         key: &mut HostKey,
+        watch: bool,
     ) -> Result<Result<EmulatorControlDriven, AutomaticStartHold>, FailedControl> {
         let action = EmulatorInstanceAction::Start;
         let control_request_id = key.request.request_id();
@@ -1138,6 +1141,7 @@ impl HostShared {
             &mut ControlMode::Configured {
                 key: &mut *key,
                 intent_recorded: false,
+                watch,
             },
         );
         match readied {
@@ -1163,6 +1167,7 @@ impl HostShared {
         let mut mode = ControlMode::Configured {
             key,
             intent_recorded: true,
+            watch,
         };
         match self.perform_control_phase(
             resolved,
@@ -1560,17 +1565,31 @@ impl HostShared {
         // that stood stopped may have been deleted or renumbered meanwhile, so the name under it is
         // read first, before the renewal, whose bound it is no part of. With another emulator there
         // nothing is sent, a Stop neither, which would end what somebody else's emulator runs; a
-        // configured start is held instead, by its last question (`drive_configured_control`). A read
-        // that tells nothing lets the control go on.
-        if let EmulatorNameVerdict::Other(refusal) =
-            self.check_emulator_name(instance_id, &resolved.instance_alias)?
-            && !mode.configured()
-        {
+        // configured start is held instead, by its last question (`drive_configured_control`).
+        // A watch start needs a name; no control may use an unconfirmed different one.
+        let refusal = match self.check_emulator_name(instance_id, &resolved.instance_alias)? {
+            EmulatorNameVerdict::Other(_) if mode.configured() => None,
+            EmulatorNameVerdict::Other(refusal) => Some(no_own_emulator(instance_id, *refusal)),
+            EmulatorNameVerdict::Unread(_)
+                if !matches!(mode, ControlMode::Configured { watch: true, .. }) =>
+            {
+                None
+            }
+            EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
+                Some(super::emulator_name::name_read_refusal(
+                    instance_id,
+                    &resolved.instance_alias,
+                    detail,
+                ))
+            }
+            EmulatorNameVerdict::Its => None,
+        };
+        if let Some(refusal) = refusal {
             return Err(self.control_failed(
                 mode,
                 links,
                 record_action,
-                no_own_emulator(instance_id, *refusal),
+                refusal,
                 RuntimeReceiptState::Denied,
                 EffectDisposition::NotPerformed,
                 None,
@@ -1768,18 +1787,33 @@ impl HostShared {
         // runs is not the instance's to end.
         if action != EmulatorInstanceAction::Stop
             && let Some(read_name) = outcome.instance_name.as_deref()
-            && let EmulatorNameVerdict::Other(refusal) =
-                self.judge_emulator_name(instance_id, &resolved.instance_alias, Some(read_name))?
         {
-            return Err(self.control_failed(
-                mode,
-                links,
-                record_action,
-                no_own_emulator(instance_id, *refusal),
-                RuntimeReceiptState::Failed,
-                EffectDisposition::Indeterminate,
-                None,
-            ));
+            let refusal = match self.judge_emulator_name(
+                instance_id,
+                &resolved.instance_alias,
+                Some(read_name),
+            )? {
+                EmulatorNameVerdict::Other(refusal) => Some(no_own_emulator(instance_id, *refusal)),
+                EmulatorNameVerdict::Unsettled(detail) => {
+                    Some(super::emulator_name::name_read_refusal(
+                        instance_id,
+                        &resolved.instance_alias,
+                        detail,
+                    ))
+                }
+                EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => None,
+            };
+            if let Some(refusal) = refusal {
+                return Err(self.control_failed(
+                    mode,
+                    links,
+                    record_action,
+                    refusal,
+                    RuntimeReceiptState::Failed,
+                    EffectDisposition::Indeterminate,
+                    None,
+                ));
+            }
         }
         // #503 MEM-4 (the coordinator's ruling of 12-02): every Stop of any kind that did not fail
         // comes here, and one that returned its emulator stopped (no process in its outcome; a
@@ -2234,7 +2268,9 @@ impl HostShared {
                 state.instance_name.as_deref(),
             )? {
                 EmulatorNameVerdict::Its => Some(state),
-                EmulatorNameVerdict::Other(_) | EmulatorNameVerdict::Unread(_) => None,
+                EmulatorNameVerdict::Other(_)
+                | EmulatorNameVerdict::Unread(_)
+                | EmulatorNameVerdict::Unsettled(_) => None,
             },
         )
     }

@@ -16,8 +16,8 @@
 //!   changes them while the Runtime runs. While it is on, a poll is due one interval after the
 //!   last one (the first one interval after the start). A poll reads the emulator status of every
 //!   discovery-bound instance (`MuMuManager info` through the execution kernel, bounded; the read
-//!   that never starts anything; never `api`) under the instance's admission guard when that guard
-//!   is free; an instance that a control, a preparation or a run holds is read at a later poll.
+//!   that never starts anything; never `api`) under the instance's admission guard. With a key
+//!   in use the poll allows one tick for the guard to come free, otherwise it moves on at once.
 //!   The reading replaces the instance's `emulator_state` (`on` when the emulator runs with
 //!   Android and an ADB port, as a discovery reads it). When it differs from the reading the
 //!   Runtime held, one `device_state_observed` record `emulator_watch_state_changed` (info) under
@@ -710,7 +710,8 @@ impl HostShared {
         )
     }
 
-    /// The status read of one instance under its admission guard, when the guard is free: the
+    /// The status read of one instance under its admission guard. Allow one tick for a busy
+    /// instance's capture to finish, so a stream of captures need not hide every poll. The
     /// reading replaces `emulator_state`, recorded when it changed. The reading, or `None` when
     /// the guard was taken, the read failed or (since 0.12.200) it is not known to be the
     /// instance's own emulator's.
@@ -724,7 +725,17 @@ impl HostShared {
             .map_err(|failure| *failure.error)?;
         let admission = match instance_guard.try_lock() {
             Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::WouldBlock) => {
+                if self.instance_key_idle(instance_id)? {
+                    return Ok(None);
+                }
+                let Some(guard) =
+                    self.admission_within(&instance_guard, Instant::now() + WATCH_TICK, None)?
+                else {
+                    return Ok(None);
+                };
+                guard
+            }
             Err(TryLockError::Poisoned(_)) => {
                 return Err(lock_poison_error(EmulatorWatchLocation::Watch));
             }
@@ -754,7 +765,7 @@ impl HostShared {
         // instance is held, and what it still has open is closed once it is free.
         match self.judge_emulator_name(instance_id, alias, state.instance_name.as_deref())? {
             EmulatorNameVerdict::Its => {}
-            EmulatorNameVerdict::Unread(_) => return Ok(None),
+            EmulatorNameVerdict::Unread(_) | EmulatorNameVerdict::Unsettled(_) => return Ok(None),
             EmulatorNameVerdict::Other(_) => {
                 self.settle_other_emulator(instance_id, &admission)?;
                 return Ok(None);

@@ -7660,6 +7660,8 @@ impl RuntimeContainedTask<'_> {
         }
         let instance_id = self.control.instance_id;
         let links = self.links();
+        host.check_external_emulator(instance_id)
+            .map_err(external::run_failure)?;
         // E5: the instance's own application in front. The read is the Runtime's own command, run
         // before the program starts and outside its job, so an adb server it starts is never the
         // program's.
@@ -7857,14 +7859,23 @@ impl RuntimeContainedTask<'_> {
         );
         let control = Arc::clone(&self.control);
         let run_key = self.token.clone();
-        let stop = move || {
+        // Preserve the actual refusal across tree cleanup, even if the name comes back in
+        // the meantime. It is not a shutdown of the Runtime.
+        let held = std::sync::OnceLock::new();
+        let stop = || {
             let stopped = match host.monotonic_ms() {
                 Ok(now) => control.cancellation_reason(now).is_some(),
                 Err(_) => true,
             };
             // Fix round 1 (the review's first finding): the run's key is still its own; a key
             // handed on or lapsed (or a scheduler that cannot be read) ends the tree at once.
-            let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
+            let key_lost = match host.external_key_refusal(&run_key) {
+                Ok(lost) => lost.is_some(),
+                Err(refused) => {
+                    held.get_or_init(|| refused);
+                    true
+                }
+            };
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
         let system: &dyn actingcommand_device::ProcessTreeSystem = at_gate
@@ -8153,13 +8164,13 @@ impl RuntimeContainedTask<'_> {
             }
             StepDisposition::Stopped | StepDisposition::TreeUnconfirmed => {
                 self.external_terminal_result = Some(result);
-                Err(self.external_stop_failure())
+                Err(self.external_stop_failure(held.into_inner()))
             }
             StepDisposition::LendRefused => {
                 self.external_terminal_result = Some(result);
                 Err(match run.lend_failure {
                     Some(failure) => failure,
-                    None => self.external_stop_failure(),
+                    None => self.external_stop_failure(held.into_inner()),
                 })
             }
             // Workflow #501 P2: a gate of the run refused one of the proxy program's requests:
@@ -8168,7 +8179,7 @@ impl RuntimeContainedTask<'_> {
                 self.external_terminal_result = Some(result);
                 Err(match run.gate_failure {
                     Some(failure) => failure,
-                    None => self.external_stop_failure(),
+                    None => self.external_stop_failure(held.into_inner()),
                 })
             }
             // Since 0.12.194: whatever the program answered, every connection through the adb
@@ -8250,7 +8261,10 @@ impl RuntimeContainedTask<'_> {
     /// fix round 1: a key no longer the run's (handed on, gone or lapsed), the scheduler's refusal
     /// of it; the host's shutdown, which asks no stop of the run, ends it as a halted Runtime
     /// answers (`runtime_halted`, the latched condition when there is one).
-    fn external_stop_failure(&self) -> RequestFailure {
+    fn external_stop_failure(&self, held: Option<RuntimeHostError>) -> RequestFailure {
+        if let Some(refused) = held {
+            return super::external_step::run_failure(refused);
+        }
         if let Err(stopped) = self.ensure_active() {
             return stopped;
         }
@@ -11729,7 +11743,6 @@ impl HostShared {
                 HostLocation::RunPreparedPackage,
             )));
         }
-        let borrowed = borrowed_need.is_some();
         let deadline = match borrowed_need {
             None => self.contained_task_deadline(&task_request, &token),
             Some(need) => self.borrowed_key_deadline(&task_request, &token, need),
@@ -11749,9 +11762,8 @@ impl HostShared {
                 told(failure),
             ));
         }
-        // Since 0.12.200 (`emulator_name.rs`): as before every run; one on a borrowed key runs inside a
-        // switch, whose run asked just before.
-        if !borrowed && let Err(failure) = self.confirm_emulator_before_run(instance_id) {
+        // A switch may have borrowed the key for an idle move with no outer run.
+        if let Err(failure) = self.confirm_emulator_before_run(instance_id) {
             return Err(self.cleanup_composite_failure_with_run_links(
                 &validated,
                 token,

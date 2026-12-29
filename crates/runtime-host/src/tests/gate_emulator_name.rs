@@ -165,6 +165,33 @@ impl Bench {
         self.start_with(a, b, |config| config, |provider| provider)
     }
 
+    fn with_startup(&self, port: Option<u16>) -> Started {
+        let a = device(A_EMULATOR, port);
+        let package = direct_run_package(&self.root, &a);
+        let request = ContainedTaskRequest::new(package).expect("startup package");
+        self.start_with(
+            a,
+            b_device(),
+            |config| config.with_startup_packages(BTreeMap::from([(A.to_owned(), request)])),
+            |provider| provider,
+        )
+    }
+
+    /// The pending endpoint's failed open also makes a probe due at 60 s by default. Keep
+    /// it out of this poll so only the watch and its claim take the scripted status reads.
+    fn stopped_for_watch(&self) -> Started {
+        self.start_with(
+            device(A_EMULATOR, None),
+            b_device(),
+            |config| {
+                config.with_config_manifest(super::gate_store_fg2::manifest(&json!({
+                    "scheduling": {"unavailable_probe": {"first_interval_ms": 120_000}}
+                })))
+            },
+            |provider| provider,
+        )
+    }
+
     fn start_with(
         &self,
         a: Arc<FakeState>,
@@ -315,6 +342,7 @@ impl Started {
     }
 
     /// The report line of an automatic start of A that the hold ended or withheld.
+    #[track_caller]
     fn await_skip(&self) -> Outcome {
         let skipped = |line: &Outcome| {
             line.is(HostCode::EmulatorAutostartSkipped)
@@ -324,7 +352,14 @@ impl Started {
         self.host
             .emulator_autostart_reports()
             .await_lines_for_test(|lines| lines.iter().any(skipped), GATE_WAIT)
-            .expect("the skip is reported")
+            .unwrap_or_else(|| {
+                panic!(
+                    "the skip is reported; reports: {:?}; calls: {:?}; claims: {:?}",
+                    self.host.emulator_autostart_reports().take(),
+                    self.a.emulator.calls(),
+                    self.host.instance_claims_for_test(A),
+                )
+            })
             .into_iter()
             .find(skipped)
             .expect("the reported skip")
@@ -667,12 +702,24 @@ fn emulator_name_6_no_command_is_sent_to_an_emulator_that_took_the_number() {
         started.host.enqueue_emulator_autostart().expect("enqueue"),
         1
     );
-    started.await_skip();
+    assert_eq!(started.await_skip().value("watch_kind"), None);
     assert!(commands(&started.a).is_empty(), "the daemon start's");
+    assert_eq!(started.a.emulator.name_reads(), 2);
+    assert_eq!(
+        started
+            .observed_of_a(HostCode::EmulatorAutostartSkipped)
+            .len(),
+        1
+    );
     started.assert_only_a_is_held(STRANGER);
     started.close();
 
-    let started = replaced(None);
+    let started = bench.stopped_for_watch();
+    assert!(started.names_told().is_empty());
+    started
+        .a
+        .emulator
+        .answer_names(ScriptedName::Named(STRANGER));
     started.host.start_emulator_watch().expect("the watch");
     // The poll reads A's own, and the claim's last read, before its start, the other one.
     started.a.emulator.script_read(stopped(A_EMULATOR.1));
@@ -682,6 +729,97 @@ fn emulator_name_6_no_command_is_sent_to_an_emulator_that_took_the_number() {
         Some(&json!("restart"))
     );
     assert!(commands(&started.a).is_empty(), "the watch's restart");
+    assert_eq!(started.a.emulator.name_reads(), 1);
+    assert_eq!(
+        started
+            .observed_of_a(HostCode::EmulatorAutostartSkipped)
+            .len(),
+        1
+    );
+    started.assert_only_a_is_held(STRANGER);
+    started.close();
+}
+
+// The watch does not start from an unnamed status, nor on a name lost on the last read.
+#[test]
+fn emulator_name_6b_a_watch_start_needs_a_name() {
+    for last in [false, true] {
+        let bench = Bench::bound();
+        let started = bench.stopped_for_watch();
+        started.host.start_emulator_watch().expect("the watch");
+        started.a.emulator.script_read(stopped(A_EMULATOR.1));
+        started.a.emulator.answer_names(ScriptedName::Unnamed);
+        let mut claimed = stopped(A_EMULATOR.1);
+        if !last {
+            claimed.instance_name = None;
+        }
+        started.poll(1, Some(claimed));
+        started
+            .host
+            .emulator_autostart_reports()
+            .await_lines_for_test(
+                |lines| {
+                    lines.iter().any(|line| {
+                        line.is(HostCode::EmulatorAutostartFailed)
+                            && line.value("alias") == Some(&json!(A))
+                    })
+                },
+                GATE_WAIT,
+            )
+            .expect("the watch reports the unread claim");
+        assert!(commands(&started.a).is_empty());
+        assert_eq!(started.a.emulator.name_reads(), usize::from(last));
+        assert!(started.names_told().is_empty());
+        assert_eq!(
+            started
+                .observed_of_a(HostCode::EmulatorStateReadFailed)
+                .len(),
+            1
+        );
+        started.close();
+    }
+}
+
+// A launch changed owner at readiness. The reported port must never be bound and the host
+// must not open a backend, run a startup package or stop what the other emulator runs.
+#[test]
+fn emulator_name_6c_ready_under_another_name_binds_nothing() {
+    let bench = Bench::bound();
+    let started = bench.with_startup(None);
+    let before = touched(&started.a);
+    let bindings = started.bound(A);
+    started
+        .a
+        .emulator
+        .script_name(ScriptedName::Named(A_EMULATOR.1));
+    started.a.emulator.script_ready_name(STRANGER);
+    started
+        .a
+        .emulator
+        .answer_names(ScriptedName::Named(STRANGER));
+    let receipt = control(&started.host, A, EmulatorInstanceAction::Start, 6_603);
+    assert_refused(
+        &receipt,
+        RuntimeReceiptState::Failed,
+        HostCode::EmulatorControlUnavailable.as_str(),
+    );
+    assert_eq!(
+        commands(&started.a),
+        [EmulatorCall::Control(EmulatorInstanceAction::Start)]
+    );
+    assert_eq!(started.a.emulator.name_reads(), 2);
+    assert_eq!(started.bound(A), bindings);
+    assert_eq!(touched(&started.a), before);
+    assert!(
+        !phases(&started.events()).iter().any(|(_, phase)| matches!(
+            phase,
+            RuntimeLifecyclePhase::StartupPackageScheduled { .. }
+        ))
+    );
+    assert_eq!(
+        started.host.instance_claims_for_test(A).expect("claims"),
+        (None, Vec::new())
+    );
     started.assert_only_a_is_held(STRANGER);
     started.close();
 }
@@ -720,6 +858,126 @@ fn emulator_name_7_a_run_asks_for_the_name_before_it_touches_the_device() {
         (None, Vec::new())
     );
     assert_eq!(started.names_told(), [(Some(bench.a), mismatch(STRANGER))]);
+    started.close();
+}
+
+// A startup claim, and a ladder whose first device action would stop the application.
+#[test]
+fn emulator_name_7b_a_startup_package_and_a_recovery_stop_check_first() {
+    for recovery in [false, true] {
+        let bench = Bench::bound();
+        let started = bench.with_startup(Some(A_PORT));
+        let before = touched(&started.a);
+        started
+            .a
+            .emulator
+            .answer_names(ScriptedName::Named(STRANGER));
+        if recovery {
+            let ladder = super::gate_503_mem3::drill(&started.host, A, 6_703);
+            assert!(
+                phases(&ladder).iter().any(|(_, phase)| matches!(
+                    phase,
+                    RuntimeLifecyclePhase::RecoveryRungFinished {
+                        rung: actingcommand_contract::RecoveryRung::ApplicationRestart,
+                        rung_result: actingcommand_contract::RecoveryRungOutcome::Failed,
+                        run_id: None,
+                        ..
+                    }
+                )),
+                "stopped before the application or the rung's package: {ladder:?}"
+            );
+        } else {
+            let ids = IdentifierIssuer::new().expect("issuer");
+            let acquire = runtime_request(
+                &ids,
+                RuntimeOperation::acquire_lease(A, ids.mint_holder_id().expect("holder")),
+            );
+            let connection = ConnectionId::new(6_702).expect("connection");
+            let granted = started
+                .host
+                .process_request_for_test(&acquire, connection)
+                .expect("the key");
+            let Some(RuntimeResult::LeaseGranted { token }) = granted.result() else {
+                panic!("the key: {granted:?}");
+            };
+            let result = started
+                .host
+                .run_startup_package_on_key_for_test(A, acquire, token.clone(), connection)
+                .expect("the Runtime survives");
+            assert_eq!(result, Err(HostCode::InstanceNotRunning.as_str()));
+        }
+        assert_eq!(started.names_told(), [(Some(bench.a), mismatch(STRANGER))]);
+        assert_eq!(touched(&started.a), before);
+        assert!(commands(&started.a).is_empty());
+        assert_eq!(
+            started.host.instance_claims_for_test(A).expect("claims"),
+            (None, Vec::new())
+        );
+        started.close();
+    }
+}
+
+// The stop check run by a lent process notices the hold even with the key still valid.
+// Its tree ends; a second lend is refused before its program could start.
+#[test]
+fn emulator_name_7c_an_external_lend_is_cut_short_and_cannot_restart() {
+    let bench = Bench::bound();
+    let started = bench.start_with(
+        a_device(A_EMULATOR.1),
+        b_device(),
+        |config| {
+            config.with_scheduler(SchedulerConfig {
+                maximum_client_heartbeat_interval_ms: 20,
+                takeover_cooldown_ms: 40,
+                lease_ttl_ms: 10 * WATCH_INTERVAL_MS,
+                ..SchedulerConfig::default()
+            })
+        },
+        |provider| provider,
+    );
+    let host = &started.host;
+    let mut client = TestClient::connect(host);
+    let (_, token) = client.acquire(A);
+    host.start_emulator_watch().expect("the watch");
+    host.lend_and_end_for_test(&token, false, || {
+        assert_eq!(
+            host.external_key_refusal_for_test(&token)
+                .expect("valid key"),
+            None
+        );
+        super::gate_501_s4::assert_lent_program_ends(|| {
+            assert!(host.instance_lent_for_test(A).expect("still lent"));
+            started
+                .a
+                .emulator
+                .answer_names(ScriptedName::Named(STRANGER));
+            started.poll(1, Some(running(Some(STRANGER), A_PORT)));
+            let refusal = host
+                .external_key_refusal_for_test(&token)
+                .expect_err("the hold ends the tree");
+            assert_eq!(refusal.code(), HostCode::InstanceNotRunning.as_str());
+            assert!(
+                refusal
+                    .outcome()
+                    .codes()
+                    .iter()
+                    .any(|code| code.as_str() == HostCode::EmulatorNameMismatch.as_str())
+            );
+            true
+        });
+    })
+    .expect("lend ends");
+    assert!(!host.instance_lent_for_test(A).expect("given back"));
+    let refusal = host
+        .lend_and_end_for_test(&token, false, || panic!("no new lend"))
+        .expect_err("held");
+    assert_eq!(refusal.code(), HostCode::InstanceNotRunning.as_str());
+    let release = client.request(RuntimeOperation::ReleaseLease { token });
+    assert_eq!(
+        client.send(&release).state(),
+        RuntimeReceiptState::Completed
+    );
+    drop(client);
     started.close();
 }
 
@@ -895,6 +1153,26 @@ fn emulator_name_10_a_person_takes_the_emulator_under_its_present_name() {
     assert!(started.names_told().is_empty());
     assert!(started.availability(A).0);
     started.close();
+
+    // A stopped emulator cannot pass the self-check, but its accepted name is durable.
+    let renamed = (A_EMULATOR.0, ANOTHER);
+    let started = bench.start(device(renamed, None), b_device());
+    started.a.emulator.script_read(stopped(ANOTHER));
+    let taken = self_check(&started.host, Some(ANOTHER), 7_004);
+    let Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) = taken.result() else {
+        panic!("the name was accepted: {taken:?}");
+    };
+    assert_eq!(
+        selfcheck.failure_code.as_deref(),
+        Some(HostCode::InstanceNotRunning.as_str())
+    );
+    assert_eq!(started.bound(A), [binding(renamed)]);
+    assert!(commands(&started.a).is_empty());
+    started.close();
+    let started = bench.start(a_device(ANOTHER), b_device());
+    assert!(started.names_told().is_empty());
+    assert!(started.availability(A).0);
+    started.close();
 }
 
 // (12) Every number has the emulator it had: a start records each binding once and nothing of this, asks
@@ -910,6 +1188,11 @@ fn emulator_name_12_nothing_is_new_while_every_name_is_the_one_it_was() {
     assert_eq!(started.bound(A), [binding(A_EMULATOR)]);
     assert_eq!(started.bound(B), [binding(B_EMULATOR)]);
     assert!(started.availability(A).0 && started.availability(B).0);
+    assert!(
+        started
+            .observed_of_a(HostCode::EmulatorStateReadFailed)
+            .is_empty()
+    );
     assert_eq!(started.a.emulator.name_reads(), 0);
     assert_eq!(started.b.emulator.name_reads(), 0);
     started.close();

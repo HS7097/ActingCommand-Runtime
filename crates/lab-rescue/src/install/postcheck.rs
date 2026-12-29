@@ -347,7 +347,14 @@ struct LoggedDiscovery {
 
 /// Since 0.12.200: [`LoggedDiscovery`] of the start whose log is `log`, of which `read` is read.
 fn logged_discovery(log: &Path, read: LogRead) -> std::io::Result<LoggedDiscovery> {
-    let mut reader = BufReader::new(std::fs::File::open(log)?.take(LOG_HEAD_BYTES));
+    let file = std::fs::File::open(log)?;
+    // A hold in the stopped Runtime may be hours after its open. Stream to the captured
+    // end of that file, keeping the same bound on any one line.
+    let limit = match read {
+        LogRead::Start => LOG_HEAD_BYTES,
+        LogRead::Run => file.metadata()?.len(),
+    };
+    let mut reader = BufReader::new(file.take(limit));
     let mut discovery = LoggedDiscovery {
         unresolved: BTreeMap::new(),
         complete: false,
@@ -355,8 +362,19 @@ fn logged_discovery(log: &Path, read: LogRead) -> std::io::Result<LoggedDiscover
     let mut bytes = Vec::new();
     while read == LogRead::Run || !discovery.complete {
         bytes.clear();
-        if reader.read_until(b'\n', &mut bytes)? == 0 {
+        if reader
+            .by_ref()
+            .take(LOG_HEAD_BYTES + 1)
+            .read_until(b'\n', &mut bytes)?
+            == 0
+        {
             break;
+        }
+        if bytes.len() as u64 > LOG_HEAD_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "daemon log line exceeds the discovery read bound",
+            ));
         }
         let Some(outcome) = daemon_outcome(&bytes) else {
             continue;

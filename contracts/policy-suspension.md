@@ -1958,6 +1958,13 @@ is recorded, and the owed rerun is kept in `condition_reruns` (below). Slice SR-
 the stage gate `policy_rerun_waiting`, the expiry `policy_rerun_expired`, hiding the terminal
 from the snapshot, and `actingd suspended`'s `reruns`.
 
+**Emulator name unconfirmed** (since 0.12.200). A different name whose second read confirmed
+neither name refuses this dispatch before any task step (`emulator_state_read_failed` at
+`check_emulator_name`). This is a retryable condition even for a sensitive task. Counts are
+refunded, the record's condition count is 1, and it never advances a failure streak or exhausts
+the configured rerun limit. The switch's startup package passes this refusal through without a
+failed switch or its cooldown. The prior binding and availability stand.
+
 **Which runs.** A policy run ends by a condition, not by a failure of the task, when its failure
 code is listed in `scheduling.rerun.condition_codes`. The default list is
 `recognition_sample_budget_insufficient`, `candidate_sample_budget_insufficient`,

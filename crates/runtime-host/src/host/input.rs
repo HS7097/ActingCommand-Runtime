@@ -1081,7 +1081,22 @@ impl HostShared {
             let holder = self.validated_instance(request, token, connection_id)?;
             let transferred =
                 self.transfer_preempted_while_guarded(token, connection_id, &admission)?;
-            (member.cloned().unwrap_or(holder), transferred)
+            let resolved = member.cloned().unwrap_or(holder);
+            // The ladder's first action can be a force-stop. No run has checked the name for
+            // this command. Do so on the admitted key and before any session is prepared.
+            if !transferred
+                && run_links.is_none()
+                && resolved.unresolved_emulator().is_none()
+                && let Some(refused) =
+                    self.emulator_action_refusal(target, &resolved.instance_alias)?
+            {
+                return Err(RequestFailure::request(
+                    refused,
+                    RuntimeReceiptState::Denied,
+                    None,
+                ));
+            }
+            (resolved, transferred)
         };
         if transferred {
             return Err(self.scheduler_denied_error(

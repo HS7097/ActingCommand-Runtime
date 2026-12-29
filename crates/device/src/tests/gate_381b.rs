@@ -288,6 +288,34 @@ fn gate_a_stop_whose_process_listing_fails_is_confirmed_by_info_with_the_presenc
 /// which is not an envelope.
 #[test]
 fn gate_the_info_document_is_read_in_both_shapes_with_its_required_and_optional_fields() {
+    // Both vendor replies carry the same string. Discovery and a by-number read must
+    // agree after JSON decoding, including spaces, non-ASCII and an escaped quote.
+    let both: serde_json::Value = serde_json::from_str(
+        r#"{"0":{"index":"0","name":"  雪 \"A\"  ","is_process_started":false,"is_android_started":false}}"#,
+    ).expect("the vendor document");
+    let manager = crate::mumu_manager::ResolvedMumuManager {
+        install_root: PathBuf::from("C:/fixture"),
+        mumu_manager_path: PathBuf::from("C:/fixture/MuMuManager.exe"),
+        adb_path: PathBuf::from("C:/fixture/adb.exe"),
+        source: MumuManagerSource::ExplicitRoot,
+        registry_display_version: None,
+    };
+    let discovered = crate::mumu_manager::parse_instance(
+        Some("0"),
+        both["0"].as_object().expect("entry"),
+        &manager,
+        MumuManagerVersion::parse("6.5.7.0").expect("version"),
+        &["info", "-v", "all"],
+    )
+    .expect("discovery");
+    assert_eq!(discovered.instance_name, "  雪 \"A\"  ");
+    for document in [&both, &both["0"]] {
+        let status = parse_instance_document(document, 0).expect("status");
+        assert_eq!(
+            status.instance_name.as_deref(),
+            Some(discovered.instance_name.as_str())
+        );
+    }
     let running = json!({
         "index": "0",
         "name": "fixture",

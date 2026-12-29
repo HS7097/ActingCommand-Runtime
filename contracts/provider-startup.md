@@ -233,20 +233,27 @@ held, for `emulator_name_mismatch` (the `alias`, the number, the name of its own
   (`aliases`): exchanged, they could not be told apart; nothing is held for it.
 - **While the Runtime runs** the name is judged at each status read it makes (the emulator watch, a
   self-check, a watch claim before its start, the reads after a control), and read for it alone just before
-  an emulator is started or stopped and before a run, ahead of the switch of its application. Another
-  name counts only when a second read at once gives the same one. An answer that fails, that names no
-  emulator, or that disagrees with the second read says nothing: what was known stands, held or not, runs go
-  on, and one `emulator_state_read_failed` per streak says so.
+  an emulator is started or stopped, before each run (including a package on a borrowed key), ahead
+  of the application switch, and before an application command outside a run. A different name holds
+  the instance only when the immediate second read agrees. A second read of the expected name ends
+  the doubt. Otherwise a different name followed by a failed, unnamed or third answer refuses this
+  attempt alone: no new hold, and no task failure streak. With no name at all, a run may proceed
+  unless already held; a watch start needs a name. One `emulator_state_read_failed` per streak
+  records the read problem.
 - **Held** is recorded and shown as "Recorded", "Shown" and "Untouched" above say of an entry not
   resolved, once per hold and once at each start under it, but the number is read on. No automatic start,
   ladder or probe acts on the instance (`skip_reason` `emulator_name_mismatch`,
   [emulator-control.md](emulator-control.md)); a run under way fails at its next capture or input, and the
-  watch then closes the session and returns the endpoint to pending. Its pauses, its goals, its readings
+  watch then closes the session and returns the endpoint to pending. A held instance cannot be lent
+  to an external program; a program under way is stopped with its whole tree even while its lease
+  is valid. Its pauses, its goals, its readings
   and a wake its idle action owes stay.
 - **It ends** by itself at the first read that finds the name again; by a change of the entry to another
   emulator, applied or at a restart; or by a person's self-check with `accept_name`
   ([runtime-interface.md](runtime-interface.md)), which records `runtime.instance_bound` with the name the
-  emulator has now. The instance is then recognized, or started, and prepared as any other.
+  emulator has now. Changing only `nemu_app_index` cannot take another name for the same number
+  or end a hold: the live change is refused before replacing the registration or writing a binding.
+  The instance is then recognized, or started, and prepared as any other.
 
 A Runtime before 0.12.200 compares nothing: started while an instance is held, it binds the other emulator
 and records its name, and does not lift the withdrawal. Settle a held instance before a rollback.

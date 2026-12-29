@@ -1649,7 +1649,8 @@ impl HostShared {
     /// The last status read of a claim (`recognition_unneeded`, `watch_start_unneeded`), on its key.
     /// Since 0.12.200 (`emulator_name.rs`) with whose status it is: another emulator under the
     /// instance's number holds the instance, which the claim's next question
-    /// (`automatic_start_hold`) answers, and a read that does not tell counts as one that failed.
+    /// (`automatic_start_hold`) answers. No name, even in an otherwise successful status read,
+    /// cannot authorize a watch start or recognition.
     fn read_claimed_emulator(&self, pending: &PendingAutostart) -> RuntimeHostResult<ClaimedRead> {
         let detail = match self
             .execution()?
@@ -1662,7 +1663,9 @@ impl HostShared {
             )? {
                 EmulatorNameVerdict::Its => return Ok(ClaimedRead::Its(state)),
                 EmulatorNameVerdict::Other(_) => return Ok(ClaimedRead::Other),
-                EmulatorNameVerdict::Unread(detail) => detail,
+                EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
+                    detail
+                }
             },
             Err(error) => error.to_string(),
         };
@@ -2085,7 +2088,7 @@ impl HostShared {
                 );
             }
         };
-        let started = self.drive_configured_start(&validated, &resolved, links, key);
+        let started = self.drive_configured_start(&validated, &resolved, links, key, pending.watch);
         // #486 ASLEEP-1 (register §1.497, ruling 6): an idle wake's start drove the emulator's
         // Start, so the wake is one the idle check must see answered by a scheduled run admitted
         // on the instance before it stops that emulator again.

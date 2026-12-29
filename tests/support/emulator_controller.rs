@@ -71,6 +71,7 @@ struct Script {
     names: VecDeque<ScriptedName>,
     name: Option<ScriptedName>,
     name_reads: usize,
+    ready_name: Option<&'static str>,
     stop: VecDeque<ScriptedControl>,
     start: VecDeque<ScriptedControl>,
     restart: VecDeque<ScriptedControl>,
@@ -159,6 +160,7 @@ impl FakeEmulatorController {
                 names: VecDeque::new(),
                 name: None,
                 name_reads: 0,
+                ready_name: None,
                 stop: VecDeque::new(),
                 start: VecDeque::new(),
                 restart: VecDeque::new(),
@@ -214,6 +216,12 @@ impl FakeEmulatorController {
     /// Since 0.12.200: the name reads made so far.
     pub fn name_reads(&self) -> usize {
         self.lock().name_reads
+    }
+
+    /// The name the next successful Start reports at readiness, independently of the
+    /// pre-command and confirmation reads.
+    pub fn script_ready_name(&self, name: &'static str) {
+        self.lock().ready_name = Some(name);
     }
 
     /// Since 0.12.200: one read of the name under the instance's number.
@@ -316,7 +324,7 @@ impl FakeEmulatorController {
                 player_state: None,
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: None,
-                instance_name: None,
+                instance_name: self.lock().ready_name.take().map(str::to_owned),
             }),
             ScriptedControl::Failed {
                 stage,

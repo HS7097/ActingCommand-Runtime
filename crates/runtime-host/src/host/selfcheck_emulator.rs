@@ -134,18 +134,25 @@ impl HostShared {
             .execution()?
             .read_emulator_instance_state(&record.instance_alias)
         {
-            // Since 0.12.200 (`emulator_name.rs`): whose status it is. A read that does not tell counts
-            // as one that failed.
+            // An unnamed status alone changes no hold. A different name with an inconclusive
+            // confirmation must end this check before any backend opens, even on a bound port.
             Ok(state) => match self.judge_emulator_name(
                 instance_id,
                 &record.instance_alias,
                 state.instance_name.as_deref(),
             )? {
-                EmulatorNameVerdict::Its => Ok(state),
+                EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => Ok(state),
                 EmulatorNameVerdict::Other(_) => {
                     return self.end_selfcheck_of_other_emulator(instance_id, links);
                 }
-                EmulatorNameVerdict::Unread(detail) => Err(detail),
+                EmulatorNameVerdict::Unsettled(detail) => {
+                    let refusal = super::emulator_name::name_read_refusal(
+                        instance_id,
+                        &record.instance_alias,
+                        detail,
+                    );
+                    return self.end_selfcheck((HostCode::EmulatorStateReadFailed, refusal), links);
+                }
             },
             Err(error) => Err(error.to_string()),
         };

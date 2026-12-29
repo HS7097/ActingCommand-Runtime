@@ -854,8 +854,8 @@
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
         {"name": "accept_name", "form": "option", "type": "string", "required": false, "note": "a person's word that the emulator under the instance's number is its own under this name, given to the letter as the vendor's tool shows it now; for an instance held for emulator_name_mismatch after its emulator was renamed"}
       ],
-      "help": "Reconnects one instance and runs its self-check through the Runtime now; a check that does not pass answers as a failure.",
-      "output": "the receipt",
+      "help": "Reconnects one instance and runs its self-check. With --accept-name, name_accepted confirms the name was taken even if the subsequent check fails, for example while the emulator is stopped.",
+      "output": "the receipt; with accept_name and a returned check, name_accepted: true even if the check failed",
       "writes": true,
       "irreversible": false,
       "runtime": "required",

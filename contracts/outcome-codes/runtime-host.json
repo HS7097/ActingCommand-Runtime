@@ -24925,7 +24925,7 @@
       "since": "0.12.200",
       "description": "Another emulator than the one the instance was last bound to is under the number its entry names, by its name: instance_name is the name of its own, instances the emulator there now. The instance is held: the host starts, stops, presses and runs nothing on it, and every other instance goes on. Its account is untouched.",
       "common_causes": "The instance's emulator was deleted and another one got its number, emulators were put in another order in the vendor's tool, or the emulator was renamed there.",
-      "handling": "Look in the vendor's tool where the emulator named instance_name is now. If it has another number, change instance_index in the instance's entry. If it was only renamed, run a self-check of the instance that accepts its present name. If its number was given away by mistake, put the emulator back under it: the hold then ends by itself."
+      "handling": "Find the emulator named instance_name in the vendor's tool. If it moved, correct instance_index in the entry or put it back under its original number. If it was only renamed, run actinglab emu selfcheck <instance> --accept-name \"<name>\" for each application using it. Resolve every hold before rolling back to a build that does not check names."
     },
     "emulator_name_changed_with_number": {
       "category": "warning",

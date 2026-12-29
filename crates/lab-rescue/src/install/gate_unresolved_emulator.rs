@@ -602,6 +602,7 @@ fn unresolved_emulator_t10_one_held_for_another_emulator_is_judged_alike() {
         host.runtime.booted_with(&log, &[]);
         if held_before {
             let mut lines = fs::read_to_string(&log).expect("the booted start's log");
+            lines.push_str(&"ordinary daemon output\n".repeat(200_000));
             let envelope = serde_json::to_string(&hold.envelope(Detail::Full)).expect("the hold");
             lines.push_str(&format!("OUTCOME actingd: {envelope}\n"));
             fs::write(&log, lines).expect("the hold after the start");

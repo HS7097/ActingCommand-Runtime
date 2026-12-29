@@ -1085,6 +1085,23 @@ fn renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator() {
     assert_eq!(bound_records(host, A), [own(BEFORE)]);
 
     pause_released(host, A, 5780);
+    // A different application index alone must never take the stranger as the new binding.
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[taken]));
+    answer_as(
+        &bench,
+        &root,
+        ids,
+        &renumbered(&["nemu_app_index"]),
+        (ids[0], taken),
+    );
+    let refused = assert_answer_refused(
+        &bench,
+        InstanceChangeProblem::CandidateInvalid,
+        "an application index cannot accept a new name",
+    );
+    assert_eq!(causes(&refused), ["emulator_name_mismatch"]);
+    assert_eq!(withdrawn(host), (false, HELD.to_owned()));
+    assert_eq!(bound_records(host, A), [own(BEFORE)]);
     answer_on(&bench, &root, ids, AFTER);
     let (receipt, outcome, _) = apply(host, CHANGED, None);
     assert!(outcome.is_none(), "{outcome:?}");

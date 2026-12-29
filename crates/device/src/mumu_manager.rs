@@ -703,7 +703,7 @@ pub(crate) fn errcode_envelope(
     Some(format!("errcode={errcode} errmsg={errmsg}"))
 }
 
-fn parse_instance(
+pub(crate) fn parse_instance(
     key: Option<&str>,
     entry: &serde_json::Map<String, serde_json::Value>,
     manager: &ResolvedMumuManager,

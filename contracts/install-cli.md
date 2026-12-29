@@ -467,6 +467,10 @@ failed interface edge refuses `interface_edge` whatever the ledger holds; `--acc
 governs only the upgrade direction, and once the build has started `undo` cannot go around the
 edges or the gate ("Undo and resume", below).
 
+Resolve every `emulator_name_mismatch` before rolling back to a build before 0.12.200. That
+build does not check the name and can record another emulator as the intended one. For a verified
+rename, run `actinglab emu selfcheck <instance> --accept-name "<name>"` on each affected application.
+
 **Undo and resume.**
 
 - `undo` reverses an unfinished operation, or the last finished one when no operation followed
@@ -999,7 +1003,8 @@ and nothing runs on it until a start, or a change of its entry applied without a
 the start's own log: `unresolved: [{alias, outcome}]`, `outcome` that start's refusal of the entry. An
 instance held because another emulator is under its number ("The emulator under a number" there;
 `emulator_name_mismatch`) is named and judged alike, and one held at any time while the closed start's
-Runtime ran counts as one that start had left out.
+Runtime ran counts as one that start had left out. The closed log is scanned to its captured end,
+not just the 4 MiB used to find the new start's open. A line over 4 MiB makes that log unreadable.
 
 - **Judged** only of the start of a file the operation put in place: `config replace`, `config
   restore`, `instance add` and `instance device` on their restart path. Against the log of the

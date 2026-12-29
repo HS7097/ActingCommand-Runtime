@@ -330,7 +330,9 @@ name of the emulator under it (since 0.12.200; `contracts/provider-startup.md`, 
 number"). Where that is another than the instance's own, nothing is sent, a stop neither: a control ends
 `emulator_control_unavailable` with `emulator_name_mismatch` as its cause (a configured start as held, below),
 a restart whose old emulator did not exit ends no process, and an emulator a start found to be another only
-once it ran is left running, bound to nothing.
+once it ran is left running, bound to nothing. If a different name cannot be confirmed or refuted
+by the next read, the attempt alone is refused. A watch claim must also obtain a name on its status
+read and its last check before Start; an unnamed answer is a failed read, not authority to start.
 
 While the binding is pending, every path that would open the instance's device session refuses
 typed before any backend is touched, host code `instance_not_running` (`invalid_request`,
@@ -2045,8 +2047,8 @@ the configured starts; the watch ends with the host.
   watch started); the watch reads both keys at every 250 ms tick, so an instruction changes
   them while the Runtime runs. A poll reads the emulator status of every discovery-bound
   instance through the existing read (`MuMuManager info`, bounded; it never starts anything; no
-  `api`), under the instance's admission guard when that guard is free; an instance that a
-  control, a preparation or a run holds is read at a later poll. The reading replaces the
+  `api`), under the instance's admission guard. A busy instance with a lease or queued request gets
+  one tick for that guard to come free; if still busy it is read at a later poll. The reading replaces the
   instance's `emulator_state` (`on` when the emulator runs with Android and an ADB port, as a
   discovery reads it, `off` otherwise). When it differs from the reading the Runtime held, a
   `runtime.lifecycle_observed` record (phase `device_state_observed`) under the instance carries

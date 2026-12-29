@@ -124,6 +124,9 @@ pub(crate) fn emulator_control_response_timeout(action: EmulatorInstanceAction) 
 /// then `info -v all`), each bounded at 10 s (`MUMU_MANAGER_COMMAND_TIMEOUT`); 25 s covers
 /// both plus the IO margin.
 pub(crate) const INSTANCE_DISCOVERY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(25);
+/// The extra by-number read before a self-check that accepts a name. The device crate's
+/// MUMU_MANAGER_COMMAND_TIMEOUT, checked by gate_c1 without linking the provider here.
+const ACCEPT_NAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_BACKEND_OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RUNTIME_IO_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BACKEND_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
@@ -3110,7 +3113,8 @@ impl RuntimeClient {
     /// claim's wait in the instance's queue, `CONNECTION_PREPARATION_CLAIM_WAIT_MS` (Workflow
     /// #369 W-3), plus the IO margin: 33 000 ms + IO. Since 0.12.200 `accept_name`, when given, is
     /// a person's word that the emulator under the instance's number is its own under this name
-    /// (`runtime-client` 46): refused `emulator_name_not_accepted`, nothing is checked.
+    /// (`runtime-client` 46): the client allows another 10 seconds for that read. Refused
+    /// `emulator_name_not_accepted`, nothing is checked.
     pub fn self_check_instance(
         &self,
         instance_alias: &str,
@@ -7950,7 +7954,20 @@ pub(super) fn receipt_response_timeout(
             actingcommand_contract::CONNECTION_PREPARATION_WAIT_MS
                 + actingcommand_contract::CONNECTION_PREPARATION_CLAIM_WAIT_MS,
         )
-        .checked_add(io_timeout)
+        .checked_add(
+            if matches!(
+                operation,
+                RuntimeOperation::SelfCheckInstance {
+                    accept_name: Some(_),
+                    ..
+                }
+            ) {
+                ACCEPT_NAME_READ_TIMEOUT
+            } else {
+                Duration::ZERO
+            },
+        )
+        .and_then(|wait| wait.checked_add(io_timeout))
         .ok_or_else(|| {
             RuntimeClientError::fatal(
                 ClientCode::RuntimeReceiptTimeoutOverflow,
