@@ -523,11 +523,11 @@ fn assert_wound_down(capacity_refusal: bool) {
         "{occupied:?}"
     );
     if capacity_refusal {
-        // The highest valid pair: no volume with an allocated state root can have this much
-        // space free. Only this attempt uses it.
+        // The highest pair the configuration manifest and outcome keys can represent: both
+        // use signed 64-bit integers. Only this attempt uses it.
         let thresholds = CapacityThresholds {
-            hard_bytes: u64::MAX - 1,
-            soft_bytes: u64::MAX,
+            hard_bytes: i64::MAX as u64 - 1,
+            soft_bytes: i64::MAX as u64,
         };
         let result = RuntimeHost::start_with_provider(
             epoch_config(crashed.root.path()).with_capacity_thresholds(thresholds),
