@@ -381,6 +381,7 @@ fn unresolved_emulator_every_request_on_its_instance_is_refused_with_the_cause()
         host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: UNRESOLVED.to_owned(),
+            accept_name: None,
         },
         5_204,
     );

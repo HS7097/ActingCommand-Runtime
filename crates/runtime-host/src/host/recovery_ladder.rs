@@ -556,6 +556,8 @@ enum RestartEntry {
     /// The entry's ADB probe left its cleanup unconfirmed and fenced the instance (Workflow
     /// #387 D1c-G): the rung fails with `fence`, the fence's code, without touching the game.
     Fenced { fence: &'static str },
+    /// The emulator under the configured number was not the one this rung may probe.
+    NameRefused(&'static str),
     /// Stop the assigned application, then run the startup package.
     Stop,
     /// The startup package cannot be admitted, its prerequisite chain is refused, or it is
@@ -1704,11 +1706,15 @@ impl HostShared {
     /// (`contracts/emulator-control.md`, "A page for a person"), a person's wait holds it (its own
     /// `health.application.person_required` names a page, or another member's of its device does):
     /// a waiting instance is left to the person as a paused one is, so no ladder is admitted, none
-    /// climbs on, and nothing restarts the application or the emulator, whatever started it.
+    /// climbs on, and nothing restarts the application or the emulator, whatever started it. Since
+    /// 0.12.200 (`emulator_name.rs`) so is one under whose number another emulator is: what failed was
+    /// no failure of its own, and a rung would restart somebody else's emulator.
     fn ladder_paused(&self, pending: &PendingRecoveryLadder) -> RuntimeHostResult<bool> {
         let paused = lock(&self.scheduling_pause, HostLocation::GateRecoveryPause)?
             .pauses(&pending.instance_alias);
-        Ok(paused || self.person_wait_holds(pending.instance_id)?)
+        Ok(paused
+            || self.person_wait_holds(pending.instance_id)?
+            || self.other_emulator_holds(pending.instance_id)?)
     }
 
     /// A ladder's admission (A3 shutdown, A6 the scheduling pause, A5 business capacity, A7 a
@@ -3297,12 +3303,18 @@ impl HostShared {
                     // MAINT-HOLD (H8): so does a page of a game closed for maintenance
                     // (`contained_task_maintenance`): no restart opens the game before the
                     // maintenance ends (`ClimbEnd::Maintenance`).
+                    // A different emulator name not confirmed by a second read refuses this
+                    // attempt, not the instance. Do not escalate from an unattempted
+                    // application stop to a restart of the emulator.
                     RungAttempt::Failed { run_id, reason }
                         if reason == ApplicationUpdateCode::RunEnded.as_str()
                             || reason == PersonRequiredCode::RunEnded.as_str()
+                            || reason == HostCode::EmulatorStateReadFailed.as_str()
                             || reason == MaintenanceCode::RunEnded.as_str() =>
                     {
-                        let climb = if reason == PersonRequiredCode::RunEnded.as_str() {
+                        let climb = if reason == HostCode::EmulatorStateReadFailed.as_str() {
+                            ClimbEnd::Interrupted
+                        } else if reason == PersonRequiredCode::RunEnded.as_str() {
                             ClimbEnd::PersonRequired
                         } else if reason == MaintenanceCode::RunEnded.as_str() {
                             ClimbEnd::Maintenance
@@ -4357,16 +4369,19 @@ impl HostShared {
             .startup_package(pending.instance_id)?
             .ok_or_else(|| ladder_invariant(HostCode::RecoveryLadderStartupPackageMissing))?;
         // Workflow #369 Q-5 (B1): the entry's ADB probe and the stop run on the key.
-        if let Some(failed) =
-            self.ladder_step_renewal(key, entry_hold_ms.saturating_add(margin_ms))?
-        {
+        if let Some(failed) = self.ladder_step_renewal(
+            key,
+            entry_hold_ms
+                .saturating_add(margin_ms)
+                .saturating_add(super::emulator_name::NAME_CHECK_MS),
+        )? {
             return Ok(failed);
         }
         let stops = match self.recovery_restart_entry(pending, &request, adb_probe_ms)? {
             RestartEntry::Unavailable { skip, refused } => {
                 return Ok(unavailable_entry(&pending.config.rules, skip, refused));
             }
-            RestartEntry::Fenced { fence } => {
+            RestartEntry::Fenced { fence } | RestartEntry::NameRefused(fence) => {
                 return Ok(RungAttempt::Failed {
                     run_id: None,
                     reason: fence,
@@ -4522,6 +4537,14 @@ impl HostShared {
                 return Ok(RestartEntry::Unavailable { skip, refused });
             }
         }
+        // The baseline can connect to the reported endpoint. This is the rung's first
+        // device access; its subsequent stop is made on the same key.
+        if let Err(failure) = self.confirm_emulator_before_access(pending.instance_id) {
+            if failure.poison_runtime || failure.error.is_fatal() {
+                return Err(*failure.error);
+            }
+            return Ok(RestartEntry::NameRefused(failure.error.code()));
+        }
         if let Err(error) = self.execution()?.probe_adb_baseline_until(
             &pending.instance_alias,
             Instant::now() + Duration::from_millis(adb_probe_ms),
@@ -4625,7 +4648,7 @@ impl HostShared {
             action,
             key.connection_id,
             None,
-            super::input::ApplicationKey::Ladder,
+            super::input::ApplicationKey::CheckedStop(None),
         ) {
             Ok(_) => Ok(Ok(())),
             Err(mut failure) => {
@@ -4769,8 +4792,13 @@ impl HostShared {
             } else {
                 bounds.start_bound_ms
             };
+            // A larger configured bound is kept. The same command and its name checks
+            // must also fit on a ladder key when the configured bound is the minimum.
+            let step_ms = bound_ms
+                .saturating_add(super::emulator_name::NAME_CHECK_MS)
+                .max(super::emulator_instance::control_step_ms(action));
             if let Some(failed) =
-                self.ladder_step_renewal(key, bound_ms.saturating_add(margin_ms))?
+                self.ladder_step_renewal(key, step_ms.saturating_add(margin_ms))?
             {
                 return Ok(failed);
             }

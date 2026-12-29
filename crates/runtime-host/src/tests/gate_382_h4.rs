@@ -142,6 +142,7 @@ fn self_check_passes(host: &RuntimeHost, connection: u64) {
                 &ids,
                 RuntimeOperation::SelfCheckInstance {
                     instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+                    accept_name: None,
                 },
             ),
             ConnectionId::new(connection).expect("connection"),

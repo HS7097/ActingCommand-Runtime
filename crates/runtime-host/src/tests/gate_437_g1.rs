@@ -593,6 +593,7 @@ fn g1_once_the_fence_is_lifted_the_claim_that_waited_is_granted_in_its_place() {
         .store(true, Ordering::Release);
     let checked = device.process(RuntimeOperation::SelfCheckInstance {
         instance_alias: A.to_owned(),
+        accept_name: None,
     });
     assert_eq!(
         checked.state(),
@@ -1054,6 +1055,7 @@ fn g1_a_member_whose_start_preparation_the_hold_refused_is_prepared_again_once_t
     }
     let checked = device.process(RuntimeOperation::SelfCheckInstance {
         instance_alias: A.to_owned(),
+        accept_name: None,
     });
     assert_eq!(
         checked.state(),
@@ -1142,6 +1144,7 @@ fn g1_another_members_claim_parked_behind_its_own_pause_leaves_the_held_preparat
     );
     let checked = device.process(RuntimeOperation::SelfCheckInstance {
         instance_alias: A.to_owned(),
+        accept_name: None,
     });
     assert_eq!(
         checked.state(),
@@ -1399,6 +1402,7 @@ fn b_self_check_waits_out_its_bound(device: &Device, meanwhile: impl FnOnce()) -
         let checking = scope.spawn(|| {
             device.process(RuntimeOperation::SelfCheckInstance {
                 instance_alias: B.to_owned(),
+                accept_name: None,
             })
         });
         wait_until("B's self-check waits for the device", || {

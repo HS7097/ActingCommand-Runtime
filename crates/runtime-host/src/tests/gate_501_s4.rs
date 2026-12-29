@@ -366,13 +366,20 @@ fn run_in(
     level: ProbeLevel,
     max_events: u64,
 ) -> Ran {
-    run_handshake(world, stop_at, refuse_lend, level, max_events, HANDSHAKE)
+    run_handshake(
+        world,
+        |now| stop_at.is_some_and(|at| now >= at),
+        refuse_lend,
+        level,
+        max_events,
+        HANDSHAKE,
+    )
 }
 
 /// [`run_in`] with the runner's handshake time `handshake`.
 fn run_handshake(
     world: World,
-    stop_at: Option<Duration>,
+    stopped: impl Fn(Duration) -> bool,
     refuse_lend: bool,
     level: ProbeLevel,
     max_events: u64,
@@ -404,7 +411,7 @@ fn run_handshake(
         &now_unix_ms,
         Some(LAST_FRAME.to_owned()),
     );
-    let stop = || stop_at.is_some_and(|at| fake.0.borrow().now >= at);
+    let stop = || stopped(fake.0.borrow().now);
     let run = run_lent_step(
         &fake,
         LentStep {
@@ -438,6 +445,21 @@ fn run_handshake(
 
 fn run_world(world: World) -> Ran {
     run_in(world, None, false, ProbeLevel::Events, 100)
+}
+
+/// Use the same process tree and handshake as S4, with a real host's stop check after begin.
+pub(super) fn assert_lent_program_ends(stopped: impl Fn() -> bool) {
+    let ran = run_handshake(
+        World::new().writes(ms(100), ready(NONCE)),
+        |now| now >= ms(500) && stopped(),
+        false,
+        ProbeLevel::Events,
+        100,
+        HANDSHAKE,
+    );
+    assert!(ran.run.lent);
+    assert_eq!(ran.run.end, LentEnd::Stopped);
+    assert_tree_ended(&ran);
 }
 
 /// The step's result as the host writes it, the output and the hash check fixed.
@@ -1191,7 +1213,7 @@ fn s4_fix1_each_failed_handshake_names_how_it_failed() {
 fn s4_fix1_the_handshake_waits_the_runners_own_time() {
     let ran = run_handshake(
         World::new(),
-        None,
+        |_| false,
         false,
         ProbeLevel::Events,
         100,

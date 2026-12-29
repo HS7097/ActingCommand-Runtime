@@ -162,6 +162,7 @@ fn operations(ids: &IdentifierIssuer) -> Vec<(&'static str, RuntimeOperation)> {
             "invalid_emulator_control_origin",
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: ALIAS.to_owned(),
+                accept_name: None,
             },
         ),
         (

@@ -203,6 +203,8 @@ mod emulator_host;
 // kept in memory, and the move the setting asks for while it is not met, shown in the status.
 mod emulator_host_move;
 mod emulator_instance;
+// Since 0.12.200: whether the emulator under an instance's number is still the instance's, by its name.
+mod emulator_name;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.
 mod emulator_relief;
@@ -3025,7 +3027,7 @@ impl RuntimeHost {
             shared.check_install_preparation()?;
             // Workflow #390 九处-1: the start's discovery ended inside `assemble`.
             let discovered_at_unix_ms = shared.clock.sample()?.unix_ms;
-            let registered_instances =
+            let mut registered_instances =
                 initial_registered_instances(provider.as_ref(), discovered_at_unix_ms)?;
             // #503 NOISE-A (register §1.552): from here on the process sampler counts the
             // processes the registered instances run as owned. No rebinding changes an
@@ -3038,6 +3040,10 @@ impl RuntimeHost {
             lock(&shared.performance, HostLocation::StartRuntimeHost)?
                 .hand_over_owned_images(crate::performance::owned_process_images(&resolved));
             drop(provider);
+            // Since 0.12.200 (`emulator_name.rs`): the emulator each entry's number names now against the
+            // one it was last bound to, before this start records its own bindings.
+            let name_warnings =
+                shared.compare_emulator_names_on_start(&mut registered_instances)?;
             stages.end(StartStage::Provider);
             let startup_packages = startup_package::resolve_startup_packages(
                 &config.startup_packages,
@@ -3271,6 +3277,7 @@ impl RuntimeHost {
                 actingcommand_contract::DeviceDiagnosticMode::Shadow,
             )?;
             append_instance_binding_events(&shared.ledger, &shared.events, &registered_instances)?;
+            shared.record_start_name_warnings(name_warnings)?;
             stages.end(StartStage::StartEvent);
             #[cfg(test)]
             let _around = around_read_for_test(&AROUND_START_CONFIGURE);
@@ -8091,6 +8098,9 @@ struct RegisteredInstance {
     /// confirmed start or stop and state read after a failed control, and at each on-demand
     /// discovery; `Unknown` without a reading.
     emulator_state: actingcommand_contract::EmulatorRunningState,
+    /// Since 0.12.200 (`emulator_name.rs`): another emulator than the instance's is under its number,
+    /// so the instance is held; its endpoint's binding keeps the name its own emulator is to have.
+    other_emulator: Option<emulator_name::OtherEmulator>,
 }
 
 #[cfg(test)]
@@ -8276,9 +8286,20 @@ impl RegisteredInstance {
     }
 
     /// Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
-    /// resolve"): why the start's discovery resolved no emulator for this instance's entry; `None`
-    /// for every other instance.
+    /// resolve" and "The emulator under a number"): why this instance has no emulator to act on: the
+    /// start's discovery resolved none for its entry, or another emulator than its own is under its
+    /// number; `None` for every other instance.
     fn unresolved_emulator(&self) -> Option<&Outcome> {
+        self.entry_unresolved().or_else(|| {
+            self.other_emulator
+                .as_ref()
+                .map(emulator_name::OtherEmulator::refusal)
+        })
+    }
+
+    /// Since 0.12.200: why the start's discovery resolved no emulator for this instance's entry, which
+    /// leaves no number to read; `None` for every other instance.
+    fn entry_unresolved(&self) -> Option<&Outcome> {
         self.adb_endpoint
             .as_ref()
             .and_then(ResolvedInstanceEndpoint::unresolved)
@@ -8401,6 +8422,7 @@ fn registered_instance_of(
         provenance: resolved.provenance(),
         adb_endpoint: resolved.adb_endpoint().cloned(),
         emulator_state,
+        other_emulator: None,
     }
 }
 

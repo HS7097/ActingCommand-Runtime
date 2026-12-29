@@ -214,11 +214,60 @@ other refusal fail it as before too.
 
 A start that resolves every entry records and stores what it did before.
 
+### The emulator under a number
+
+Since 0.12.200. An entry names its emulator by number, and the vendor's tool may give that number to
+another emulator. The Runtime knows the instance's own again by its name, which the tool gives with every
+status it answers: the name it is to have is the one of the instance's latest `runtime.instance_bound`
+(one an earlier version recorded counts alike). While another emulator is under the number the instance is
+held, for `emulator_name_mismatch` (the `alias`, the number, the name of its own emulator, and in
+`instances` what is there now); no other instance is touched.
+
+- **At a start** each emulator the discovery found by number is compared, before anything is recorded or
+  opened. The same number and another name: held, and no `runtime.instance_bound` is recorded, so the
+  name it was bound with stays the latest at every later start. Another number than then: the file was
+  changed, and it is taken at its word, with the warning `emulator_name_changed_with_number` when the
+  name is another too. No such record, or a latest one that is not a discovery's: the emulator is seen
+  for the first time and taken. An entry that names its emulator by `instance_name` is not compared
+  here. Several emulators bound by number that have one name are one warning, `emulator_names_shared`
+  (`aliases`): exchanged, they could not be told apart; nothing is held for it.
+- **While the Runtime runs** the name is judged at each status read it makes (the emulator watch, a
+  self-check, a watch claim before its start, the reads after a control), and read for it alone just before
+  an emulator is started or stopped, before each run (including a package on a borrowed key), ahead
+  of the application switch, and before an application command outside a run. A different name holds
+  the instance only when the immediate second read agrees. A second read of the expected name ends
+  the doubt. Otherwise a different name followed by a failed, unnamed or third answer refuses this
+  attempt alone: no new hold, and no task failure streak. With no name at all, a run may proceed
+  unless already held; a watch start needs a name. One `emulator_state_read_failed` per streak
+  records the read problem. A confirmation of a state read replaces the entire first state: a
+  port, running indication or readiness from an answer naming another emulator is never reused.
+  The startup package, application-restart rung and idle close check before any foreground or ADB
+  query, including one that may connect. Each uses that check on its key and still observes a
+  new hold before acting. A refusal before dispatch creates no idle wake or failed-stop cooldown.
+- **Held** is recorded and shown as "Recorded", "Shown" and "Untouched" above say of an entry not
+  resolved, once per hold and once at each start under it, but the number is read on. No automatic start,
+  ladder or probe acts on the instance (`skip_reason` `emulator_name_mismatch`,
+  [emulator-control.md](emulator-control.md)); a run under way fails at its next capture or input, and the
+  watch then closes the session and returns the endpoint to pending. A held instance cannot be lent
+  to an external program; a program under way is stopped with its whole tree even while its lease
+  is valid. Its pauses, its goals, its readings
+  and a wake its idle action owes stay.
+- **It ends** by itself at the first read that finds the name again; by a change of the entry to another
+  emulator, applied or at a restart; or by a person's self-check with `accept_name`
+  ([runtime-interface.md](runtime-interface.md)), which records `runtime.instance_bound` with the name the
+  emulator has now. Changing only `nemu_app_index` cannot take another name for the same number
+  or end a hold: the live change is refused before replacing the registration or writing a binding.
+  The instance is then recognized, or started, and prepared as any other.
+
+A Runtime before 0.12.200 compares nothing: started while an instance is held, it binds the other emulator
+and records its name, and does not lift the withdrawal. Settle a held instance before a rollback.
+
 ## Instance binding
 
 Immediately after `runtime.started` or `runtime.takeover`, the Host records one
 `runtime.instance_bound` event per registered instance, ordered by instance id (since 0.12.200
-none for an instance without an emulator, "An entry the discovery does not resolve" above).
+none for an instance without an emulator, "An entry the discovery does not resolve" and "The emulator
+under a number" above).
 A registry with no configured instance records `runtime.started` and zero
 `runtime.instance_bound` events; the daemon runs control-plane-only until the
 configuration lists instances and it is restarted.
@@ -249,7 +298,7 @@ and provider version with `binding_source` `discovered` and no host or port.
 Emulator control appends one more `runtime.instance_bound` for that instance,
 with host and port, once a successful `start` / `restart` resolved them
 (`emulator-control.md`, "Cold start"); the newest event's port represents the
-instance from then on. A serial-configured instance, like one without a port,
+instance from then on. Its name is the one the emulator is to have ("The emulator under a number"). A serial-configured instance, like one without a port,
 is excluded from port grouping: its port never identifies it in the ledger port
 map or in the `status` `adb_port` field. A failed append is fatal, as for
 `runtime.started`.

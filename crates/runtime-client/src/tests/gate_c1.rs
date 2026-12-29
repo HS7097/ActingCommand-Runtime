@@ -292,8 +292,17 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             "self_check_instance",
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: "node-01".to_owned(),
+                accept_name: None,
             },
             Duration::from_millis(33_000) + io,
+        ),
+        (
+            "self_check_instance_accept_name",
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: "node-01".to_owned(),
+                accept_name: Some("neutral-one".to_owned()),
+            },
+            Duration::from_millis(33_000) + actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT + io,
         ),
         (
             "instance resume",
@@ -316,7 +325,17 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             },
             io,
         ),
-        // input-receipt-wait.md: an ApplicationLifecycle request waits `I` plus 3 s.
+        // At the maximum legal ADB timeout: three transport calls and one or two
+        // writes. Each vendor or ADB process also has 1 s for child and pipe cleanup.
+        (
+            "application_stop",
+            RuntimeOperation::ApplicationLifecycle {
+                instance_alias: "node-01".to_owned(),
+                holder_id,
+                action: ApplicationLifecycleAction::Stop,
+            },
+            io + backend_open + Duration::from_secs(3 + 22 + 4 * 121),
+        ),
         (
             "application_lifecycle",
             RuntimeOperation::ApplicationLifecycle {
@@ -324,7 +343,18 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
                 holder_id,
                 action: ApplicationLifecycleAction::Launch,
             },
-            io + Duration::from_millis(3_000),
+            io + backend_open
+                + 2 * actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT
+                + Duration::from_secs(3 + 2 + 4 * 121),
+        ),
+        (
+            "application_restart",
+            RuntimeOperation::ApplicationLifecycle {
+                instance_alias: "node-01".to_owned(),
+                holder_id,
+                action: ApplicationLifecycleAction::Restart,
+            },
+            io + backend_open + Duration::from_secs(3 + 22 + 5 * 121) + Duration::from_millis(500),
         ),
         // No budget of their own: the IPC read/write timeout.
         ("status", RuntimeOperation::status(), io),

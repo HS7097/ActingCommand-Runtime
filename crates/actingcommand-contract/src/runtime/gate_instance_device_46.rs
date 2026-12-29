@@ -10,7 +10,9 @@
 // - k3: which answers with a device hold together: an apply of a change, each side's members those of
 //   its kind, `same_name` what the two kinds and names say.
 // - k4: which members of an entry need the instance quiet, and that no handset's do for the emulator's.
-// - k5 (since 0.12.201): which members a change between an emulator and a phone takes.
+// - k5: the name a self-check takes (`SelfCheckInstance.accept_name`, the same revision): without it the
+//   request is byte for byte revision 45's; a name no emulator can have is refused.
+// - k5 (swap, since 0.12.201): which members a change between an emulator and a phone takes.
 // Every value is made up; no Runtime, no clock.
 
 use super::*;
@@ -321,4 +323,34 @@ fn instance_device_k5_a_swap_takes_every_member_but_the_id_and_the_group() {
     assert!(unnamed.is_well_formed());
     unnamed.device.as_mut().expect("a swap").same_name = true;
     assert!(!unnamed.is_well_formed());
+}
+
+#[test]
+fn instance_device_k5_a_self_check_without_a_name_is_revision_45s() {
+    let check = |accept_name: Option<&str>| RuntimeOperation::SelfCheckInstance {
+        instance_alias: ALIAS.to_owned(),
+        accept_name: accept_name.map(str::to_owned),
+    };
+    let before = r#"{"operation":"self_check_instance","instance_alias":"neutral.instance"}"#;
+    let asked = before.replace('}', r#","accept_name":"neutral one"}"#);
+    for (written, name) in [(before, None), (asked.as_str(), Some("neutral one"))] {
+        assert_eq!(
+            serde_json::to_string(&check(name)).expect("the request's text"),
+            written
+        );
+        let read: RuntimeOperation = serde_json::from_str(written).expect("it reads back");
+        assert!(read == check(name), "{written}");
+        read.validate().expect("a request of either form");
+    }
+    let longest = "n".repeat(crate::MAX_DISCOVERED_INSTANCE_NAME_BYTES);
+    check(Some(&longest))
+        .validate()
+        .expect("the longest name a binding records");
+    for name in ["", "neutral\u{7}one", &format!("{longest}n")] {
+        let refused = check(Some(name)).validate().expect_err("no such name");
+        assert_eq!(
+            refused.code().as_str(),
+            RuntimeContractCode::InvalidAcceptedEmulatorName.as_str()
+        );
+    }
 }

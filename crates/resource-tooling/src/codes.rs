@@ -73,7 +73,9 @@ actingcommand_contract::outcome_codes! {
         AuthoringTreeRemoveFailed => "authoring_tree_remove_failed": error / none,
         AuthoringTreeTypeMismatch => "authoring_tree_type_mismatch": error / none,
         AuthoringValidationEmpty => "authoring_validation_empty": error / none,
-        AuthoringValidationFailed => "authoring_validation_failed": error / none,
+        // `authoring_validation_failed` is retired in 0.12.200 (Workflow #378, the coordinator's
+        // ruling of 12-28): the publisher returns the code its validator gives, and only a unit
+        // test's validator gave this one.
         RecordPromoteTargetExists => "record_promote_target_exists": error / none,
         // Package bundle directories (`package_directory`).
         PackageBundleOutExists => "package_bundle_out_exists": error / none,

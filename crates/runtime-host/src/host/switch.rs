@@ -1560,6 +1560,14 @@ impl HostShared {
                     started: true,
                 }))
             }
+            // No startup step ran. Keep this one-attempt refusal as itself: wrapping it
+            // would start a switch cooldown and count it as a failing switch.
+            Err(cause)
+                if cause.code() == HostCode::EmulatorStateReadFailed.as_str()
+                    && cause.operation() == HostLocation::CheckEmulatorName.as_str() =>
+            {
+                Ok(Err(cause))
+            }
             Err(cause) => Ok(Err(switch_failed(
                 alias,
                 ApplicationSwitchStep::StartupPackage,

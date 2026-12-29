@@ -91,8 +91,15 @@ actingcommand_contract::outcome_vocabulary! {
         GateUnready => "gate_unready",
         /// The protected adb is not the one the installed Tools list.
         AdbUnready => "adb_unready",
-        /// The system did not start the gate.
+        /// The system did not start the gate, for another reason than the job of whoever starts it.
         StartRefused => "start_refused",
+        /// Since 0.12.200: the log every gate of the installation writes cannot be opened.
+        LogRefused => "log_refused",
+        /// Since 0.12.200: that job lets no process leave it, and WMI, asked to start the gate instead,
+        /// did not (`return_value`).
+        WmiStartRefused => "wmi_start_refused",
+        /// Since 0.12.200: the same, and WMI gave no answer (`timeout_ms`, or the link that says why).
+        WmiUnanswered => "wmi_unanswered",
         /// The gate that was started, or the one that stands, does not answer.
         Silent => "silent",
         /// The system does not open the gate's channel to this user.

@@ -374,6 +374,7 @@ fn b1_h1_4_a_new_watch_that_cannot_start_leaves_the_old_one_and_unwatches_the_ad
         host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: C.to_owned(),
+            accept_name: None,
         },
     );
     host.device_link_tick_for_test().expect("tick");
@@ -770,6 +771,7 @@ fn b1_h1_12_a_self_check_of_the_added_handset_after_its_relist_relists_nothing()
         host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: C.to_owned(),
+            accept_name: None,
         },
     );
     host.device_link_tick_for_test().expect("tick");

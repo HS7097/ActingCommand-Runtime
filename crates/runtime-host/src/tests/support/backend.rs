@@ -96,6 +96,8 @@ pub(super) struct FakeState {
     // Workflow #387 D1c-G: the error every ADB baseline probe of the instance returns while it
     // is set (`probe_adb_baseline`); unset, adbd answers.
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
+    // Includes the initial baseline query that may try to connect a pending endpoint.
+    adb_probe_count: AtomicUsize,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
     // 0.12.185: how many foreground queries of the instance were asked, whatever each answered.
@@ -993,9 +995,22 @@ fn fake_discovered_instance(
     instance_id: InstanceId,
     adb_port: Option<u16>,
 ) -> ResolvedExecutionInstance {
+    fake_placed_instance(
+        instance_id,
+        (FAKE_EMULATOR_INDEX, emulator_controller::FAKE_EMULATOR_NAME),
+        adb_port,
+    )
+}
+
+/// Since 0.12.200: [`fake_discovered_instance`] bound to the emulator of this number and name.
+fn fake_placed_instance(
+    instance_id: InstanceId,
+    (index, name): (u16, &str),
+    adb_port: Option<u16>,
+) -> ResolvedExecutionInstance {
     let binding = actingcommand_execution_kernel::DiscoveredInstanceBinding::new(
-        FAKE_EMULATOR_INDEX,
-        "fixture",
+        index,
+        name,
         "1.0.0",
         "C:/fixture/MuMuManager.exe",
     );
@@ -1877,8 +1892,9 @@ impl FakeProvider {
     fn resolve_registered(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
         let entry = self.entries.get(instance_alias)?;
         if entry.state.emulator_control.load(Ordering::Acquire) {
-            return Some(fake_discovered_instance(
+            return Some(fake_placed_instance(
                 entry.instance_id,
+                entry.state.emulator.placed(),
                 entry.state.emulator.bound_port(),
             ));
         }
@@ -2283,6 +2299,7 @@ impl ExecutionBackendProvider for FakeProvider {
     // set. FG-LOST: nor while its guest is lost (`adb_lost_until_emulator_stop`).
     fn probe_adb_baseline(&self, instance_alias: &str) -> DeviceResult<()> {
         let error = self.entries.get(instance_alias).and_then(|entry| {
+            entry.state.adb_probe_count.fetch_add(1, Ordering::AcqRel);
             let lost = entry
                 .state
                 .adb_lost_until_emulator_stop
@@ -2536,7 +2553,8 @@ impl ExecutionBackendProvider for FakeProvider {
                 thread::sleep(Duration::from_millis(5));
             }
         }
-        let outcome = entry.state.emulator.control(FAKE_EMULATOR_INDEX, action)?;
+        let number = entry.state.emulator.placed().0;
+        let outcome = entry.state.emulator.control(number, action)?;
         entry.state.android_down.store(
             !outcome.running || entry.state.hold_android_boot.load(Ordering::Acquire),
             Ordering::Release,
@@ -2572,6 +2590,25 @@ impl ExecutionBackendProvider for FakeProvider {
             .and_then(|entry| entry.state.emulator.read_state());
         self.count_state_read(false);
         read
+    }
+
+    /// Since 0.12.200: the name the test scripted under the instance's number; for a fake the
+    /// controller does not place, the name its registration's binding has.
+    fn read_instance_name(&self, instance_alias: &str) -> DeviceResult<Option<String>> {
+        let Some(entry) = self.entries.get(instance_alias) else {
+            return Err(DeviceError::fatal("fake instance is not registered"));
+        };
+        if entry.state.emulator_control.load(Ordering::Acquire) {
+            return entry.state.emulator.read_name();
+        }
+        Ok(self
+            .resolve_registered(instance_alias)
+            .and_then(|resolved| {
+                resolved
+                    .adb_endpoint()?
+                    .discovered_binding()
+                    .map(|binding| binding.instance_name().to_owned())
+            }))
     }
 
     /// Workflow #383 AO-4q: the scripted discovery answer, else the typed refusal of a provider

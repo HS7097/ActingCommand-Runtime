@@ -89,7 +89,8 @@ actingcommand_contract::outcome_codes! {
         FrameStoreBudgetFloorApplied => "frame_store_budget_floor_applied": warning / none,
         FrameStoreDevice => "frame_store_device": error / none,
         FrameStoreFlushReserveInvalid => "frame_store_flush_reserve_invalid": error / none,
-        FrameStoreInvalid => "frame_store_invalid": error / none,
+        // `frame_store_invalid` is retired in 0.12.200 (Workflow #378, the coordinator's ruling of
+        // 12-28): the one constructor that built it had no caller.
         FrameStoreMemoryLimitInvalid => "frame_store_memory_limit_invalid": error / none,
         FrameStoreRatioInvalid => "frame_store_ratio_invalid": error / none,
         FrameStoreUsage => "frame_store_usage": error / none,

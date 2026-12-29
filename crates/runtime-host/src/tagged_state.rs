@@ -53,6 +53,17 @@ pub(crate) fn earlier_start(ledger: &GlobalLedger) -> RuntimeHostResult<bool> {
     )
 }
 
+/// Since 0.12.200: the sequence of the ledger's latest start record, read before this start writes
+/// its own; `None` at the root's first start.
+pub(crate) fn last_start_sequence(ledger: &GlobalLedger) -> RuntimeHostResult<Option<u64>> {
+    Ok(
+        index_records(ledger, LedgerIndexRole::Lifecycle, &[LAST_START])?
+            .records
+            .last()
+            .map(|record| record.event.sequence()),
+    )
+}
+
 /// [`GlobalLedger::index_records`] with the host's error: the ledger's own code and operation,
 /// relayed fatal (an index row that disagrees with its record is `ledger_tag_index_mismatch`).
 pub(crate) fn index_records(

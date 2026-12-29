@@ -120,6 +120,7 @@ fn self_check_fails_its_capture_open(host: &RuntimeHost) -> RequestId {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
     );
     let receipt = host

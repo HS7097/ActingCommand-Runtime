@@ -796,6 +796,7 @@ fn hs2_restore_failure_fences_only_that_instance() {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: A.to_owned(),
+            accept_name: None,
         },
     );
     let checked_a = send(&host, &check_a, 4212);
@@ -810,6 +811,7 @@ fn hs2_restore_failure_fences_only_that_instance() {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: B.to_owned(),
+            accept_name: None,
         },
     );
     let checked_b = send(&host, &check_b, 4213);
@@ -1065,6 +1067,7 @@ fn hs2_restored_backend_failing_open_stays_unavailable() {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: A.to_owned(),
+            accept_name: None,
         },
     );
     let checked = send(&host, &check, 4221);

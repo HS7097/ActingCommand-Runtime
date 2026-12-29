@@ -163,7 +163,8 @@ pub static READ_HERE: [Reads; 46] = [
     reads("emu start", &["instance", "wait"]),
     reads("emu stop", &["instance", "wait"]),
     reads("emu restart", &["instance", "wait"]),
-    reads("emu selfcheck", &["instance"]),
+    // Since 0.12.200: and the name a person says the instance's emulator has now.
+    reads("emu selfcheck", &["instance", "accept_name"]),
     reads("shutdown", &["wait"]),
     reads("wake-test", &["channel", "instance"]),
     reads("task stop", &["instance", "request", "wait"]),

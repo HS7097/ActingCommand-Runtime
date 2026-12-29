@@ -129,6 +129,7 @@ fn stopped_state() -> InstanceState {
         player_state: None,
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some("fixture".to_owned()),
     }
 }
 
@@ -287,6 +288,34 @@ fn gate_a_stop_whose_process_listing_fails_is_confirmed_by_info_with_the_presenc
 /// which is not an envelope.
 #[test]
 fn gate_the_info_document_is_read_in_both_shapes_with_its_required_and_optional_fields() {
+    // Both vendor replies carry the same string. Discovery and a by-number read must
+    // agree after JSON decoding, including spaces, non-ASCII and an escaped quote.
+    let both: serde_json::Value = serde_json::from_str(
+        r#"{"0":{"index":"0","name":"  雪 \"A\"  ","is_process_started":false,"is_android_started":false}}"#,
+    ).expect("the vendor document");
+    let manager = crate::mumu_manager::ResolvedMumuManager {
+        install_root: PathBuf::from("C:/fixture"),
+        mumu_manager_path: PathBuf::from("C:/fixture/MuMuManager.exe"),
+        adb_path: PathBuf::from("C:/fixture/adb.exe"),
+        source: MumuManagerSource::ExplicitRoot,
+        registry_display_version: None,
+    };
+    let discovered = crate::mumu_manager::parse_instance(
+        Some("0"),
+        both["0"].as_object().expect("entry"),
+        &manager,
+        MumuManagerVersion::parse("6.5.7.0").expect("version"),
+        &["info", "-v", "all"],
+    )
+    .expect("discovery");
+    assert_eq!(discovered.instance_name, "  雪 \"A\"  ");
+    for document in [&both, &both["0"]] {
+        let status = parse_instance_document(document, 0).expect("status");
+        assert_eq!(
+            status.instance_name.as_deref(),
+            Some(discovered.instance_name.as_str())
+        );
+    }
     let running = json!({
         "index": "0",
         "name": "fixture",
@@ -303,6 +332,21 @@ fn gate_the_info_document_is_read_in_both_shapes_with_its_required_and_optional_
         player_state: Some("start_finished".to_owned()),
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some("fixture".to_owned()),
+    };
+    // Since 0.12.200: a name that is no string, is empty, holds a control character or is longer than
+    // a discovered one may be is no name, and the status stands without it.
+    let unnamed = |name: serde_json::Value| {
+        json!({
+            "index": "0",
+            "name": name,
+            "is_process_started": false,
+            "is_android_started": false
+        })
+    };
+    let no_name = InstanceState {
+        instance_name: None,
+        ..stopped_state()
     };
     let stopped = json!({
         "android_version": "12",
@@ -332,9 +376,14 @@ fn gate_the_info_document_is_read_in_both_shapes_with_its_required_and_optional_
             }),
             Ok(InstanceState {
                 process_started: true,
+                instance_name: None,
                 ..stopped_state()
             }),
         ),
+        (unnamed(json!(7)), Ok(no_name.clone())),
+        (unnamed(json!("")), Ok(no_name.clone())),
+        (unnamed(json!("fix\nture")), Ok(no_name.clone())),
+        (unnamed(json!("n".repeat(257))), Ok(no_name)),
         (
             json!({ "index": "0", "is_android_started": false }),
             Err("mumu_manager_shape"),

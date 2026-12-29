@@ -779,6 +779,7 @@ fn self_check(host: &RuntimeHost, alias: &str, connection: u64) -> SchedulingRes
             &ids,
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: alias.to_owned(),
+                accept_name: None,
             },
         ),
         connection,

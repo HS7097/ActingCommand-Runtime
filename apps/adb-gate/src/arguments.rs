@@ -12,7 +12,10 @@
 //!   and passes too. An adb is none: only the protected one passes;
 //! - `--look-below` (since 0.12.198): the folder below which alone the gate looks for other programs' adb
 //!   servers on other ports (`elsewhere.rs`). Without it the gate on adb's own port looks on the whole
-//!   machine, and one on any other port nowhere. Nobody but a test, whose gate is on another port, gives it.
+//!   machine, and one on any other port nowhere. Nobody but a test, whose gate is on another port, gives it;
+//! - `--log` (since 0.12.200): the file the gate writes what it has to say to, behind what is in it. Without
+//!   it that goes to the standard output and error it was started with, which whoever starts it leads to the
+//!   same log; WMI can give it none (`crates/adb-gate-link/src/wmi.rs`).
 //!
 //! Or, alone, `--leave` with the port of a gate that stands: that one ends and starts no adb server any
 //! more, and this program stands nowhere.
@@ -77,21 +80,34 @@ impl fmt::Display for ArgumentError {
 }
 
 const LEAVE: &str = "--leave";
+const LOG: &str = "--log";
 
-const OPTIONS: [&str; 7] = [
+const OPTIONS: [&str; 8] = [
     "--port",
     "--server-port",
     "--protected-adb",
     "--protected-sha256",
     "--mode",
     "--look-below",
+    LOG,
     "--allow",
 ];
+
+/// The file behind `--log`. It is looked for before the rest is read, so that what is wrong with that is
+/// said there too.
+pub(crate) fn log(arguments: &[OsString]) -> Option<PathBuf> {
+    let [_, file] = arguments
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .find(|option| option[0] == LOG)?;
+    full_path(file.to_str()?)
+}
 
 pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told, ArgumentError> {
     let (mut port, mut server_port, mut mode) = (None, None, None);
     let (mut adb, mut digest, mut listed) = (None, None, Vec::new());
-    let mut look_below = None;
+    let (mut look_below, mut log) = (None, None);
     let mut first = true;
     while let Some(option) = arguments.next() {
         let option = option.to_string_lossy().into_owned();
@@ -120,6 +136,8 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
             "--protected-sha256" => take(&mut digest, Digest::read(&value)),
             "--mode" => take(&mut mode, Mode::named(&value)),
             "--look-below" => take(&mut look_below, full_path(&value)),
+            // It is open already ([`log`]).
+            LOG => take(&mut log, full_path(&value)),
             _ => listed_program(&value).map(|program| listed.push(program)),
         }
         .map_err(wrong)?;
