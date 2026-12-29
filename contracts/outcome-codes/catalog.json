@@ -10198,7 +10198,7 @@
       }
     },
     "resource_verify_step": {
-      "description": "The steps shared by actinglab resource verify and resource build. Without a usable checkout, the five steps after checkout are marked not run.",
+      "description": "The steps shared by actinglab resource verify and actinglab standard-pack build. Without a usable checkout, the five steps after checkout are marked not run.",
       "review": "settled",
       "tokens": {
         "tools": {
