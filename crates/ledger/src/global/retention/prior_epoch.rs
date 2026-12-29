@@ -204,27 +204,46 @@ impl RetentionIndex {
         }
     }
 
-    /// LN-7 (#422, LEAN-L §3.5): the owners whose scopes the start of `writer` closes: the owner
-    /// of the epoch that ended right before the writer's, and each owner whose import or a scope
-    /// close of it that epoch wrote, whose closes this start resumes (that start may have stopped
-    /// before it closed every scope). An older epoch was closed by the start that followed it.
-    pub(super) fn prior_epoch_owners(&self, writer: OwnerEpoch) -> BTreeSet<OwnerEpoch> {
-        let Some(previous) = self
+    /// LN-7, #394: keep the current and previous owners, and, when a start record places an
+    /// owner, the tail back to and including that owner. Each intervening start could have
+    /// stopped at its first capacity sample, before it wrote even one close. Without a start
+    /// boundary the owner changes alone do not show how far back to go.
+    pub(super) fn closing_owners(&self, current: OwnerEpoch) -> BTreeSet<OwnerEpoch> {
+        let mut writers = BTreeSet::from([current]);
+        if let Some(previous) = self
             .owner_epochs
             .values()
             .rev()
             .copied()
-            .find(|epoch| *epoch != writer)
-        else {
-            return BTreeSet::new();
-        };
+            .find(|epoch| *epoch != current)
+        {
+            writers.insert(previous);
+        }
+        let published = self.latest_start.and_then(|start| self.owner_at(start));
+        if let Some(start) = self.latest_start
+            && published.is_some()
+        {
+            writers.extend(self.owner_epochs.range(start..).map(|(_, owner)| *owner));
+        }
+        // Resume just the subjects these writers touched, not their entire ancestry. Include
+        // the current writer here: writing a close on one page makes it the subject's latest
+        // writer, and the next page must still see the subject.
         let mut owners = self
             .prior_epoch_writers
             .iter()
-            .filter(|(subject, written_by)| **written_by == previous && **subject != writer)
+            .filter(|(_, written_by)| writers.contains(*written_by))
             .map(|(subject, _)| *subject)
             .collect::<BTreeSet<_>>();
-        owners.insert(previous);
+        owners.extend(writers);
+        // The last published owner itself can still need closes. Its own start finished, so
+        // crossing the tail does not also pull in every subject it closed before publishing.
+        owners.extend(published);
+        owners
+    }
+
+    pub(super) fn prior_epoch_owners(&self, writer: OwnerEpoch) -> BTreeSet<OwnerEpoch> {
+        let mut owners = self.closing_owners(writer);
+        owners.remove(&writer);
         owners
     }
 
@@ -351,7 +370,8 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
     /// A prior owner without a native proof is imported and closed with an explicit
     /// unproven reason; a sealed import must still be supported by the native read.
     /// LN-7 (#422, LEAN-L §3.5): only the scopes of the owners `prior_epoch_owners` names are
-    /// visited: the previous epoch's, and those whose closes the previous start began.
+    /// visited: those of the interrupted starts, back to the last published start, and the
+    /// subjects whose closes they may have begun.
     pub(in crate::global) fn reconcile_prior_epoch_closes(
         &mut self,
         writer: OwnerEpoch,
@@ -736,8 +756,8 @@ mod tests {
         }
     }
 
-    /// LN-7 (#422, LEAN-L §3.5; the LN-7 row): the start's prior-epoch closes come from the
-    /// previous epoch only. An older epoch and the previous epoch each leave two runs' scopes
+    /// LN-7 (#422, LEAN-L §3.5; the LN-7 row): with no published start to bound an interrupted
+    /// tail the previous epoch alone is visited. An older epoch and the previous one leave two runs' scopes
     /// open; the writer's start visits the previous epoch's scopes, every one of them, and none
     /// of the older epoch's.
     #[test]

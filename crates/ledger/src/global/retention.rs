@@ -73,6 +73,8 @@ pub(super) struct RetentionIndex {
     /// LN-7 (#422, LEAN-L §3.5): the owner epoch from each owner change on, by the sequence of
     /// the change; a record that repeats the current owner adds nothing.
     owner_epochs: BTreeMap<u64, OwnerEpoch>,
+    /// A start publishes this record only after it has finished closing prior scopes.
+    latest_start: Option<u64>,
     owner_ends: BTreeMap<OwnerEpoch, u64>,
     reopened_owners: BTreeSet<OwnerEpoch>,
     scope_sources: BTreeMap<ClosureScope, (TerminalEvent, u64)>,
@@ -963,6 +965,9 @@ impl RetentionIndex {
     }
 
     pub(super) fn apply<E: LedgerEventRead>(&mut self, event: &E) {
+        if let Some(start) = recorded_start(event) {
+            self.latest_start = Some(start);
+        }
         if let Some(epoch) = recorded_owner(event) {
             let current = self.owner_at(self.through_sequence);
             if current != Some(epoch) {
@@ -1565,6 +1570,14 @@ fn stale_owner_report<E: LedgerEventRead>(event: &E) -> bool {
     matches!(event.payload(), EventPayload::Ledger(actingcommand_contract::LedgerPayload::Recovered(recovery))
         if recovery.reason() == actingcommand_contract::RecoveryReason::StaleOwner
             && recovery.affected_bytes() == 0)
+}
+
+fn recorded_start<E: LedgerEventRead>(event: &E) -> Option<u64> {
+    matches!(
+        event.event_type(),
+        EventType::RuntimeStarted | EventType::RuntimeTakeover
+    )
+    .then(|| event.sequence())
 }
 
 fn recorded_owner<E: LedgerEventRead>(event: &E) -> Option<OwnerEpoch> {
