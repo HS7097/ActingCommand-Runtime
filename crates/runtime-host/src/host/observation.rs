@@ -9,7 +9,9 @@ use actingcommand_contract::{
 };
 use actingcommand_execution_kernel::{CaptureLinks, FrameOwner};
 // #411 A35 (A35-S2): the Runtime's one frame-change measure (#411 B12), through the kernel.
-use actingcommand_execution_kernel::{ColorDigest, Scene, frame_change_digest};
+use actingcommand_execution_kernel::{
+    ColorDigest, ScenePixelFormat, frame_change_digest_from_pixels,
+};
 
 /// Workflow #375 R5c: an observe frame is compared only with the previous observe frame of
 /// its instance and origin, and only when that one was captured less than 50 s earlier, so
@@ -159,16 +161,12 @@ fn frame_change_digest_of(
             RuntimeErrorCode::CaptureFailed,
         )
     };
-    let scene = match frame.pixel_format {
-        actingcommand_device::PixelFormat::Rgb8 => {
-            Scene::from_rgb8(frame.width, frame.height, &frame.pixels)
-        }
-        actingcommand_device::PixelFormat::Rgba8 => {
-            Scene::from_rgba8(frame.width, frame.height, &frame.pixels)
-        }
-    }
-    .map_err(|_| invalid())?;
-    frame_change_digest(&scene, None)
+    let format = match frame.pixel_format {
+        actingcommand_device::PixelFormat::Rgb8 => ScenePixelFormat::Rgb8,
+        actingcommand_device::PixelFormat::Rgba8 => ScenePixelFormat::Rgba8,
+    };
+    frame_change_digest_from_pixels(frame.width, frame.height, &frame.pixels, format)
+        .map_err(|_| invalid())?
         .map_err(|refused| invalid().with_caused_by(Outcome::new(refused.code().code())))
 }
 
