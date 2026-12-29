@@ -1508,9 +1508,11 @@ composition refused as a whole is held and its files and bound instances are unc
   bookings the packages declare, and list after the rules' other `warnings` one
   `standard_pack_booking_key_unread` per booked key nothing reads and one
   `standard_pack_booking_amount_differs` per rule whose whole amount of a pool is not the one its
-  package books once per run ([resource-readings.md](resource-readings.md), "Bookings", "The Lab's
-  checks"); nothing is refused. The check answers the bookings and the first warning for a root
-  without `schedule.json` too.
+  package books once per run. Since 0.12.202 each entry says `turn_counting`; a final
+  `standard_pack_booking_turns_uncounted` warning names each entry that is `uncountable` even
+  when policy limits the run to one turn ([resource-readings.md](resource-readings.md), "Bookings",
+  "The Lab's checks"). Nothing is refused. The root check lists the bookings and reports unread
+  keys and uncountable entries without `schedule.json` too.
 - **A redundant trigger** (SCHED-C1c, register §1.299, since 0.12.53; the coordinator's point 12;
   [scheduling/README.md](scheduling/README.md), "Capped spending order", "Old triggers on a capped
   pool"). A judged rule that consumes a pool writing both lines and a declared valuation block,

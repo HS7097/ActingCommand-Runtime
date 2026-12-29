@@ -503,7 +503,11 @@ fn write_bundle(
                     &admitted,
                 )?);
             }
-            resource_bookings = declared_bookings(&root, &admitted)?;
+            resource_bookings = declared_bookings(
+                &root,
+                &admitted,
+                (outcomes == RuleOutcomes::Judged).then_some(&mut warnings),
+            )?;
         }
         // Workflow #455 G-R1 (register §1.356): `--goals`, after the composition; a refused file
         // refuses the bundle as a refused root file does. Workflow #463 V1: no entry takes a

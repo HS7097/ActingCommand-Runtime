@@ -4,9 +4,11 @@
 //! originate from PreparedContainedTask; callers retain material loading and execution.
 
 use crate::codes::{ExecutionKernelCode, StandbyProblem};
-use crate::{ContainedTaskError, PreparedContainedTask};
+use crate::{ContainedTaskError, PackageTurns, PreparedContainedTask};
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::{BundleIndex, MaintenanceUse, ReaderProblem};
+use actingcommand_contract::{
+    BundleIndex, MaintenanceUse, ReaderProblem, ResourceBookingDeclaration,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_PREREQUISITE_DEPTH: usize = 3;
@@ -103,8 +105,8 @@ pub struct NavigationPackageDescriptor {
     /// Since 0.12.187 (the coordinator's rulings of 12-26 on the unknown screen, item 30):
     /// [`PreparedContainedTask::task_timeout_ms`].
     task_timeout_ms: u64,
-    /// Workflow #522 BOOK-B6: [`PreparedContainedTask::resource_bookings`].
-    resource_bookings: Vec<actingcommand_contract::ResourceBookingDeclaration>,
+    /// Keep the turn evidence with the declarations, only for a task that books.
+    resource_bookings: Option<(Vec<ResourceBookingDeclaration>, PackageTurns)>,
 }
 
 impl PreparedContainedTask {
@@ -132,7 +134,9 @@ impl PreparedContainedTask {
             recognition_targets: self.recognition_target_boxes(),
             target_sample_frames: self.target_sample_frames(),
             task_timeout_ms: self.task_timeout_ms(),
-            resource_bookings: self.resource_bookings().to_vec(),
+            resource_bookings: self
+                .has_resource_bookings()
+                .then(|| (self.resource_bookings().to_vec(), self.turns())),
         }
     }
 }
@@ -206,8 +210,16 @@ impl NavigationPackageDescriptor {
     }
     /// Workflow #522 BOOK-B6 (`contracts/resource-readings.md`, "Bookings"): the bookings its entry
     /// task declares, in declaration order; empty for a package that books nothing.
-    pub fn resource_bookings(&self) -> &[actingcommand_contract::ResourceBookingDeclaration] {
-        &self.resource_bookings
+    pub fn resource_bookings(&self) -> &[ResourceBookingDeclaration] {
+        self.bookings_with_turns()
+            .map_or(&[][..], |(bookings, _)| bookings)
+    }
+    /// The same declarations with the admitted task's [`PreparedContainedTask::turns`].
+    /// A package without a declaration has neither.
+    pub fn bookings_with_turns(&self) -> Option<(&[ResourceBookingDeclaration], &PackageTurns)> {
+        self.resource_bookings
+            .as_ref()
+            .map(|(bookings, turns)| (bookings.as_slice(), turns))
     }
 }
 
