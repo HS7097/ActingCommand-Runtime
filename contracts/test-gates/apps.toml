@@ -3426,6 +3426,16 @@ tests = [
 ]
 incident = ["#513 emulator renumbered"]
 
+# Workflow #513, an application between an emulator and a phone (since 0.12.201; contracts/runtime-interface.md, "An emulator and a phone"), the daemon's reader on real files, a fixture and another handset beside the entry: an emulator bound by its number whose entry becomes an Android or an iOS phone's, its application changed with it, and that phone given up for an emulator again, is the instance's change in exactly the members that differ, with its private binding row there or not in a dry run, and in an apply's read, which hands the host the phone's registration addressed by its row, or an emulator's to complete from a discovery, and the application; taken in use each way, the file is no change and the other handset's entry changed is its own (a1). An emulator that gives its address, a fixture, a phone the start bound no device to, a phone of the other device system and an id changed beside are unsupported_change naming the entry's members, and an entry in a device group in either file, others in it or not, unsupported_change naming its device_group before the assembly, in a dry run and in an apply's read alike (a2). The other handset's row bound again is unsupported_change naming it; its own phone, no group named, candidate_invalid caused by device_group_config_invalid (a3). Red without the slice: a1 is unsupported_change both ways, and a2's emulator for a phone others are on is candidate_invalid. No device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::swap_a1_an_emulator_given_up_for_a_phone_and_back_is_the_instances_change",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::swap_a2_an_address_an_unbound_phone_another_phone_and_a_group_take_the_restart",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::swap_a3_the_other_phones_rows_stay_and_their_phones_are_theirs",
+]
+incident = ["#513 emulator and phone"]
+
 # Workflow #513 B1-4 (contracts/runtime-interface.md, "A change of an entry"), through the daemon's own reader, assembly and backend table, on real files, two fixture instances: start_paused false, stuck_recovery, its cool-down, recovery_ladder_profile, start_emulator, idle, scheduling, execution, display_safe_area and display_layout, each added to one entry in turn: the dry run answers that one member and records nothing, the apply answers it and records the file's rows, and the host closed and started from the file holds the same configuration facts, pauses and first-start pauses. Two entries changed at once and an entry beside a top-level key are not_single_instance, start_paused true on a running instance unsupported_change, in a dry run and an apply alike, nothing changed. Red without the slice: every apply of a changed entry is unsupported_change. No device.
 [[gate]]
 coverage = "Y"

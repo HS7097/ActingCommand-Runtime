@@ -241,6 +241,15 @@ dropped keys must equal the appended keys, otherwise
 records append nothing, so a fresh ledger and the startup event order are
 unchanged.
 
+Since 0.12.201 the same records of one instance, its `task.game` and
+`task.server` too, are dropped with `device_closed` when its file gives it
+another kind of device, an emulator for a phone or back, or a phone of the other
+device system: by the apply that moves it without a restart
+([runtime-interface.md](runtime-interface.md), "An emulator and a phone"), and
+by a start whose configuration names another one than the stored
+`config.parameters.instance.<instance id>` does, before that fact is recorded
+again. A start that finds the device kind as it was drops nothing of it.
+
 ## Periodic snapshot
 
 `append_runtime_fact_snapshot_if_dirty` seals the store only when it is dirty,

@@ -920,7 +920,10 @@ fn hot5_h8_an_ios_handset_comes_in_with_its_facts_and_no_watch_and_goes() {
 }
 
 /// The next thread that reaches `point` waits there: what tells that one did, and what lets it go on.
-fn stop_at(host: &RuntimeHost, point: MembershipPoint) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+pub(in super::super) fn stop_at(
+    host: &RuntimeHost,
+    point: MembershipPoint,
+) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
     let (reached, there) = mpsc::channel();
     let (go_on, gone_on) = mpsc::channel::<()>();
     host.run_at_membership_point_for_test(

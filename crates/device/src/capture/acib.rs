@@ -51,8 +51,6 @@ use actingcommand_contract::{
 use serde::Deserialize;
 use std::fmt;
 use std::io::{self, Read};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
@@ -111,9 +109,6 @@ const ACIB_POLL: Duration = Duration::from_millis(25);
 const ACIB_END_WAIT: Duration = Duration::from_millis(500);
 /// The backend name a child's close cause names.
 const ACIB_BACKEND: &str = "acib";
-/// `CREATE_NO_WINDOW`: the child gets no console window.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The `--out` that names the standard output (`apps/acib/README.md`).
 const STANDARD_OUTPUT: &str = "-";
 /// The one picture format the conversion reads.
@@ -254,8 +249,6 @@ impl AcibLauncher for SystemAcibLauncher {
         for (name, salt) in &command.environment {
             process.env(name, salt.expose());
         }
-        #[cfg(windows)]
-        process.creation_flags(CREATE_NO_WINDOW);
         let child = crate::adb::spawn_child(&mut process)?;
         Ok(Box::new(SystemAcibProcess {
             child,

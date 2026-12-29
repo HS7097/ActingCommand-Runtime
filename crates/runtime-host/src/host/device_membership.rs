@@ -243,8 +243,14 @@ impl HostShared {
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MembershipPoint {
+    /// A sample pass listed the handsets due, before it pins any of them.
+    SampleListed,
     /// A device was sampled and its members' changes made, none of them written yet.
     SampleTaken,
+    /// A list gave the watch work, before it pins any handset.
+    LinksListed,
+    /// An offline handset's one reconnect is about to reach the provider.
+    Reconnecting,
     /// The instance removed left the registered set and the instance table; its pause, its fence and the
     /// other maps still hold it.
     LeftTheTable,

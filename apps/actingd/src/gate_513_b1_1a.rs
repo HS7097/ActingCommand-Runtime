@@ -17,7 +17,8 @@
 // own module) as the start read them and as the candidate's assembly reads them; fix round 1: and
 // read and taken in use as an apply does, then judged against. Since 0.12.196 (the coordinator's ruling
 // of 12-27): a bound handset's entry changed, on a phone of two applications beside an emulator, as
-// production has one. Since 0.12.200: a handset bound anew, its private binding row alone changed. The
+// production has one. Since 0.12.200: a handset bound anew, its private binding row alone changed. Since
+// 0.12.201: an entry given another kind of device, an emulator for a phone and a phone for an emulator. The
 // ids, names, serials and paths
 // are made up; no device is touched.
 
@@ -1842,14 +1843,24 @@ fn hot3_d_a_bound_ios_handsets_entry_is_changed_as_an_android_ones() {
 
 // ---- Since 0.12.200 (Workflow #513 hot slice 6: a handset bound anew) ----
 
-/// The apply's read of `in_use`'s own file, the private binding file holding `rows` first.
+/// The apply's read of `candidate` in the place of `in_use`'s file, the private binding file holding `rows`
+/// first.
+fn read_over(
+    in_use: &InUse,
+    candidate: &Value,
+    rows: Vec<Value>,
+) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+    bind(in_use.root.path(), rows);
+    let sha256 = write(&in_use.root.path().join(LIVE), candidate);
+    in_use.reader.reassemble_configuration(&sha256, &[])
+}
+
+/// [`read_over`] of `in_use`'s own file.
 fn read_bound(
     in_use: &InUse,
     rows: Vec<Value>,
 ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
-    bind(in_use.root.path(), rows);
-    let sha256 = write(&in_use.root.path().join(LIVE), &in_use.json());
-    in_use.reader.reassemble_configuration(&sha256, &[])
+    read_over(in_use, &in_use.json(), rows)
 }
 
 /// `candidate` is the change of D (at 1 of `in_use`) in its binding alone.
@@ -2049,5 +2060,300 @@ fn hot6_a4_the_lab_binds_a_phones_group_whole_and_a_start_takes_it() {
     for alias in [D, E] {
         let bound_to = rows.get(alias).and_then(|row| row.serial());
         assert_eq!(bound_to, Some(elsewhere.as_str()), "{alias}");
+    }
+}
+
+// ---- Since 0.12.201 (Workflow #513: an application between an emulator and a phone) ----
+
+/// `in_use`'s file with `entry` in the place of its entry at 1, D's.
+fn with_d(in_use: &InUse, entry: Value) -> Value {
+    let mut candidate = in_use.json();
+    candidate["instances"][1] = entry;
+    candidate
+}
+
+/// An emulator entry of `alias` and `id` that gives its address, which no discovery finds.
+fn addressed(alias: &str, id: InstanceId) -> Value {
+    let mut entry = handset(alias, id);
+    let members = entry.as_object_mut().expect("the entry");
+    members.remove("device");
+    members.insert("port".to_owned(), json!(16_384));
+    entry
+}
+
+/// The fixture A, `d` as D's entry at 1 and the handset E on a phone of its own in use, the private binding
+/// file holding E's row and `rows`.
+fn beside_a_phone(ids: &[InstanceId; 3], d: Value, rows: &[Value]) -> InUse {
+    let entries = vec![entry(A, ids[0]), d, handset(E, ids[2])];
+    let rows = [row(E, BOUND_AT_UNIX_MS)]
+        .iter()
+        .chain(rows)
+        .cloned()
+        .collect();
+    in_use_bound(ids.to_vec(), entries, Some(rows))
+}
+
+// swap_a1: of A, the emulator D bound by its number and the handset E, D's entry become a phone's, an Android
+// one and an iOS one, its application changed with it, and that phone given up for an emulator again, is D's
+// change in every member that differs, with D's private row there or not: in a dry run, whose private file
+// need not say yet what the apply's will, and in an apply's read, which hands the host the registration of the
+// device D goes to (a phone's addressed by its row, an emulator's to be completed from a discovery) and its
+// application. Taken in use each way, the file is no change any more and E's entry changed is E's. Goes red
+// when either way takes the restart, when a row that comes or goes with D refuses it, and when the host is
+// handed no registration.
+#[test]
+fn swap_a1_an_emulator_given_up_for_a_phone_and_back_is_the_instances_change() {
+    let of_android = ["adb_path", "application_id", "device", "instance_index"];
+    let of_ios = [
+        "application_id",
+        "capture_backend",
+        "device",
+        "instance_index",
+        "touch_backend",
+    ];
+    for (system, members) in [
+        (DeviceSystem::Android, &of_android[..]),
+        (DeviceSystem::Ios, &of_ios[..]),
+    ] {
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let in_use = beside_a_phone(&ids, discovered(D, ids[1], 2), &[]);
+        let android = system == DeviceSystem::Android;
+        let (mut phone, d) = if android {
+            (handset(D, ids[1]), row(D, BOUND_AT_UNIX_MS))
+        } else {
+            (ios_handset(D, ids[1]), ios_member_row(D))
+        };
+        phone["application_id"] = json!("com.example.changed");
+        let (on_phone, on_emulator) = (with_d(&in_use, phone), in_use.json());
+        let unbound = vec![row(E, BOUND_AT_UNIX_MS)];
+        let bound = vec![row(E, BOUND_AT_UNIX_MS), d.clone()];
+        for (ms, candidate, [before, after], application) in [
+            (181, &on_phone, [&unbound, &bound], "com.example.changed"),
+            (184, &on_emulator, [&bound, &unbound], "com.example.fixture"),
+        ] {
+            let case = format!("{}, {ms}", system.as_str());
+            let assert_swap = |judged: &ReassembledCandidate, how: &str| {
+                assert_eq!(judged.kind, InstanceChangeKind::Change, "{case}, {how}");
+                assert_eq!(
+                    judged.instance,
+                    Some((D.to_owned(), ids[1])),
+                    "{case}, {how}"
+                );
+                assert_eq!(judged.changed_members, members, "{case}, {how}");
+            };
+            for (ms, rows) in [(ms, before), (ms + 1, after)] {
+                bind(in_use.root.path(), rows.clone());
+                let judged = in_use
+                    .judge(ms, candidate)
+                    .unwrap_or_else(|refusal| panic!("{case}, the dry run: {refusal:?}"));
+                assert_swap(&judged, "the dry run");
+            }
+
+            let applied = read_over(&in_use, candidate, after.clone())
+                .unwrap_or_else(|refusal| panic!("{case}, the apply: {refusal:?}"));
+            assert_swap(&applied.candidate, "the apply");
+            assert_eq!(
+                applied.application_id.as_deref(),
+                Some(application),
+                "{case}"
+            );
+            let to_phone = *after == bound;
+            assert_eq!(
+                applied.candidate.discovery_bound.contains(&ids[1]),
+                !to_phone,
+                "{case}"
+            );
+            match applied.added {
+                Some(AddedInstance::Registered(spec)) => {
+                    assert!(to_phone, "{case}");
+                    assert_eq!(spec.alias(), D, "{case}");
+                    assert_eq!(spec.instance_id(), ids[1], "{case}");
+                    let InstanceMode::Real(registration) = spec.mode() else {
+                        panic!("{case}: D is a device");
+                    };
+                    if android {
+                        let serial = d["serial"].as_str().expect("a serial");
+                        assert_eq!(registration.input_target().adb_arg(), serial, "{case}");
+                    }
+                }
+                Some(AddedInstance::Deferred(_)) => assert!(!to_phone, "{case}"),
+                None => panic!("{case}: D's registration is handed over"),
+            }
+
+            assert!(
+                in_use.reader.adopt(&applied.candidate.config_sha256),
+                "{case}: the files are in use"
+            );
+            let unchanged = in_use
+                .judge(ms + 2, candidate)
+                .unwrap_or_else(|refusal| panic!("{case}, once in use: {refusal:?}"));
+            assert_eq!(unchanged.kind, InstanceChangeKind::Unchanged, "{case}");
+            let mut next = candidate.clone();
+            next["instances"][2]["stuck_recovery"] = json!(false);
+            let next = in_use
+                .judge(ms + 2, &next)
+                .unwrap_or_else(|refusal| panic!("{case}, E changed next: {refusal:?}"));
+            assert_eq!(next.instance, Some((E.to_owned(), ids[2])), "{case}");
+        }
+    }
+}
+
+// swap_a2: what stays a restart's, in a dry run and in an apply's read alike: an emulator whose entry gives
+// its address, and a fixture, for a phone or a phone for such an emulator; a phone the start bound no device
+// to for an emulator; one phone for one of the other device system; and an id changed beside, each naming D and
+// the members of its entry. An entry in a device group in either file, with another member or alone in it, is
+// refused by its declarations, before the assembly could call the file one no start takes. Goes red when such
+// a file is made in place, and when a group's is said to be a wrong file.
+#[test]
+fn swap_a2_an_address_an_unbound_phone_another_phone_and_a_group_take_the_restart() {
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let id = ids[1];
+    let (d, e) = (row(D, BOUND_AT_UNIX_MS), row(E, BOUND_AT_UNIX_MS));
+    let both = vec![e.clone(), d.clone()];
+    for (ms, was, at_start, is, now, members) in [
+        (
+            191,
+            addressed(D, id),
+            vec![],
+            handset(D, id),
+            both.clone(),
+            vec!["device", "port"],
+        ),
+        (
+            192,
+            entry(D, id),
+            vec![],
+            handset(D, id),
+            both.clone(),
+            vec![
+                "adb_path",
+                "application_id",
+                "capture_backend",
+                "device",
+                "fixture_backend",
+                "touch_backend",
+            ],
+        ),
+        (
+            193,
+            handset(D, id),
+            vec![d.clone()],
+            addressed(D, id),
+            vec![e.clone()],
+            vec!["device", "port"],
+        ),
+        (
+            194,
+            handset(D, id),
+            vec![],
+            discovered(D, id, 3),
+            vec![e.clone()],
+            vec!["adb_path", "device", "instance_index"],
+        ),
+        (
+            195,
+            handset(D, id),
+            vec![d.clone()],
+            ios_handset(D, id),
+            vec![e.clone(), ios_member_row(D)],
+            vec!["adb_path", "capture_backend", "device", "touch_backend"],
+        ),
+        (
+            196,
+            discovered(D, id, 2),
+            vec![],
+            handset(D, instance_id()),
+            both,
+            vec!["instance_id"],
+        ),
+    ] {
+        let in_use = beside_a_phone(&ids, was, &at_start);
+        bind(in_use.root.path(), now);
+        assert_takes_the_restart(&in_use, ms, &with_d(&in_use, is), &members);
+    }
+
+    let joins = in_use_bound(
+        ids.to_vec(),
+        vec![
+            entry(A, ids[0]),
+            discovered(D, id, 2),
+            phone_member(E, ids[2]),
+        ],
+        Some(vec![member_row(E)]),
+    );
+    let alone = in_use_bound(
+        ids.to_vec(),
+        vec![entry(A, ids[0]), phone_member(D, id)],
+        Some(vec![member_row(D)]),
+    );
+    let leaves = phone_in_use();
+    let of_leaves = leaves.ids[1];
+    for (ms, case, in_use, is, now, others) in [
+        (
+            197,
+            "a phone others are on",
+            &joins,
+            phone_member(D, id),
+            vec![member_row(D), member_row(E)],
+            &[E][..],
+        ),
+        (
+            198,
+            "a phone others stay on",
+            &leaves,
+            discovered(D, of_leaves, 3),
+            vec![member_row(E)],
+            &[E][..],
+        ),
+        (
+            199,
+            "a group of one",
+            &alone,
+            discovered(D, id, 3),
+            vec![],
+            &[][..],
+        ),
+    ] {
+        let candidate = with_d(in_use, is);
+        let dry_run = refused(in_use.judge(ms, &candidate));
+        assert_group_restarts(&dry_run, D, others, case);
+        let apply = refused_apply(in_use, &candidate, now);
+        assert_group_restarts(&apply, D, others, case);
+    }
+}
+
+// swap_a3: the rest of the private binding file is judged as for any change: with D's row there and E's bound
+// again D's phone is `unsupported_change` naming E, whose binding a start alone reads anew, and D bound to
+// E's own phone, no group named, is what a start refuses, `candidate_invalid`; in a dry run and in an apply's
+// read alike. Goes red when a phone is taken over another handset's changed row, or from under another
+// application.
+#[test]
+fn swap_a3_the_other_phones_rows_stay_and_their_phones_are_theirs() {
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let in_use = beside_a_phone(&ids, discovered(D, ids[1], 2), &[]);
+    let candidate = with_d(&in_use, handset(D, ids[1]));
+    let (d, e) = (row(D, BOUND_AT_UNIX_MS), row(E, BOUND_AT_UNIX_MS));
+    let mut on_the_same = d.clone();
+    on_the_same["serial"] = e["serial"].clone();
+
+    let bound_again = vec![row(E, BOUND_AGAIN_UNIX_MS), d];
+    bind(in_use.root.path(), bound_again.clone());
+    let dry_run = refused(in_use.judge(201, &candidate));
+    let apply = refused_apply(&in_use, &candidate, bound_again);
+    for refusal in [dry_run, apply] {
+        assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+        assert_eq!(refusal.aliases(), [E.to_owned()]);
+    }
+
+    let shared = vec![e, on_the_same];
+    bind(in_use.root.path(), shared.clone());
+    let dry_run = refused(in_use.judge(202, &candidate));
+    let apply = refused_apply(&in_use, &candidate, shared);
+    for refusal in [dry_run, apply] {
+        assert_eq!(refusal.problem(), InstanceChangeProblem::CandidateInvalid);
+        assert_eq!(
+            refusal.cause().map(|cause| cause.code().as_str()),
+            Some(ActingdCode::DeviceGroupConfigInvalid.as_str())
+        );
     }
 }

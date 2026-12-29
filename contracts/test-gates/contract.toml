@@ -1322,6 +1322,14 @@ tests = [
 ]
 incident = ["12-28 an emulator known by its number alone"]
 
+# Workflow #513, an application between an emulator and a phone, the contract's half (since 0.12.201; no revision changes; contracts/runtime-interface.md, "An emulator and a phone"): of an entry that changes its kind of device every member is taken, those a change takes in place as ever and the rest on the quiet instance, but its id, its device_group and its policy row; an answer that names device and the emulator's number needs the instance quiet and holds together with an emulator on one side and a handset on the other. Even two absent names never match across kinds. Red without the slice: no such function
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_instance_device_46::instance_device_k5_a_swap_takes_every_member_but_the_id_and_the_group",
+]
+incident = ["#513 emulator and phone"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"

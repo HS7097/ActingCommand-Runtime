@@ -1975,7 +1975,11 @@ its wake, one `emulator_autostart_skipped` (`skip_reason` `instance_paused`, `id
 `stop_emulator`) per pause revision says so, and a wake's configured start that meets the pause on
 its key starts nothing and leaves the wake owed again; the first idle check after the resume
 queues it ([emulator-control.md](emulator-control.md), "Pauses (PAUSE-AUTO)"). A wake after
-`close_app` queues its startup package behind the pause as before. #480 PG-1 (since 0.12.72): the
+`close_app` queues its startup package behind the pause as before. Since 0.12.201 a wake after
+`stop_emulator` of an application that is on a phone by then ([runtime-interface.md](runtime-interface.md),
+"An emulator and a phone"), whether it was moved while the Runtime ran or over a restart, is a wake after
+`close_app`: due at once, since the phone's action is another one, it queues the startup package alone, behind
+a pause too, and starts no emulator and stops none. #480 PG-1 (since 0.12.72): the
 global pause holds such a wake the same way (`skip_reason` `global_paused`), and the first idle
 check after the global resume queues it ([emulator-control.md](emulator-control.md), "Pauses
 (PG-1)").
