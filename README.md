@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <img src="https://img.shields.io/badge/release-v0.12.200%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.200 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.201%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.201 pre-release">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -48,7 +48,7 @@ Directory layout (PowerShell): `.\release\` holds both original ZIPs and `SHA256
 ## Release artifacts and interface compatibility
 
 <details>
-<summary><strong>v0.12.200 (pre-release · 2026-12-29) artifacts and interface revision matrix</strong></summary>
+<summary><strong>v0.12.201 (pre-release · 2026-12-29) artifacts and interface revision matrix</strong></summary>
 
 <br/>
 
@@ -57,7 +57,7 @@ Directory layout (PowerShell): `.\release\` holds both original ZIPs and `SHA256
 
 Components ship independently. On a single-root installation, the latest UI `v0.12.94` and this release share `actingd-config [5, 77]`, `ledger [3, 21]`, `runtime-client [18, 45]` and `runtime-outcomes [1, 1]`:
 
-| Interface | Runtime `v0.12.200` revisions | Notes |
+| Interface | Runtime `v0.12.201` revisions | Notes |
 |---|---|---|
 | `actingd-config` | `[5, 78]` | Primary runtime configuration contract |
 | `install-selection` | `[0, 0]` | A/B slot selection retired. Runtime refuses roots containing `install/active.json` and will not run from a slot. |
@@ -68,7 +68,7 @@ Components ship independently. On a single-root installation, the latest UI `v0.
 | `runtime-outcomes` | `[1, 1]` | Standard outcome code set |
 | `external-proxy` | `[1, 1]` | External backend proxy contract |
 
-> For unreleased interface revisions on `main` ahead of `v0.12.200`, see [component-interfaces.json](distribution/windows/component-interfaces.json).
+> For unreleased interface revisions on `main` ahead of `v0.12.201`, see [component-interfaces.json](distribution/windows/component-interfaces.json).
 
 </details>
 
