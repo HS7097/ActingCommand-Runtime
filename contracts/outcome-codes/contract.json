@@ -15292,11 +15292,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The program, or the configuration file actingd is given, is of an installation of the retired two-slot (A/B) layout, so it is refused. Since 0.12.200: the program lies in a slot (A or B) or in a root that holds install\\active.json, or --config names a file in such a root's own folder or below its install\\generations. Nothing of the configuration is read. Before 0.12.200: the program ran from another slot (or another folder) than the one the active selection named.",
-      "common_causes": "A shortcut, a script or a scheduled task that still points into an old two-slot installation, at its program or at its configuration; an install\\active.json in the root the program runs from.",
+      "description": "A program or a supplied installation or configuration path points to the retired two-slot layout. The program is in a runtime, tools or ui folder under A or B, or the relevant installation root contains install/active.json. actingd also checks configuration files in that root or under install/generations and can report this as the cause of a refused installation root.",
+      "common_causes": "An old shortcut, script or scheduled task points into a two-slot installation, or an installation root still contains install/active.json.",
       "handling": "Start the program of the single-location installation (its runtime or tools folder) with the actingd.config.json of that same root. When the root in use is the one that holds install\\active.json, find out what wrote that file before anything is changed there: a two-slot installation is not run or converted by this version."
     },
     "instance_not_found": {
@@ -18438,11 +18438,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.200",
-      "description": "The name a self-check request asks to accept for the instance's emulator is no name an emulator can have. Nothing was read or changed.",
-      "common_causes": "The name is empty, longer than 256 bytes or contains a control character.",
+      "description": "The self-check request supplied an invalid accept_name. Request validation failed before the host could compare or accept an emulator name.",
+      "common_causes": "The supplied name is empty, exceeds 256 UTF-8 bytes or contains a control character.",
       "handling": "Give the emulator's name exactly as the vendor's tool shows it."
     },
     "request_acquire_player_hold_completed": {
@@ -18897,6 +18897,31 @@
       "description": "The rule task_id writes that one run changes the pool pool_id by effect_amount, while its package package_id books booked_amount of the pool's key fact_key once per run on the same side, consumed or produced. Both say what one run changes, so they cannot both be right. path and json_pointer are the rule's amount, in schedule.json or, where the rule takes its business part from there, in pack-catalog.json; where the rule names the pool more than once on that side, effect_amount is the sum and json_pointer the first entry. A held rule is compared too. The check refuses nothing.",
       "common_causes": "One of the two was changed and the other was not; the rule writes an average over several ends of the package while the booking names one end's amount; an amount was read wrongly from the game in one of them.",
       "handling": "Find out from what the game shows before and after a run what one run changes, and write that number in both places: the booking's amount in the task.json of the package's entry task, and the rule's amount at json_pointer in path. An average belongs in expected_amount_milli, which is not compared. An amount that varies from run to run is not to be booked per run. Then run the check again; until then the scheduler or the resource book may count a wrong amount. Also not compared are an amount that is pending or read from a fact, and a key the package books per confirmed operation on that side."
+    },
+    "standard_pack_booking_turns_uncounted": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "package_id": "required",
+        "server": "required",
+        "fact_key": "required",
+        "json_pointer": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.202",
+      "description": "The booking at json_pointer in the entry task of package_id cannot count the package's turns for fact_key, even when policy limits the run to one turn. standard-pack check and package bundle --schedule warn once per such declaration without refusing the package.",
+      "common_causes": "The booking counts each run although an operation may repeat up to a constant cap. It counts an operation outside the repeated steps, or a single confirmation for a number of turns set by a value outside the dispatch's turn limit.",
+      "handling": "Check the per member at json_pointer against the package's operations. Count an operation confirmed once per turn if there is one; otherwise omit the booking and read the balance after the last press. Recheck every booking of the same key: if one cannot count the turns, the run cannot book that key."
     },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",

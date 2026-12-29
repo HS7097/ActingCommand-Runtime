@@ -12,9 +12,8 @@
 //! begins with. The read is then a suffix of the history that begins where an owner took over,
 //! with the owner record right before it (the owner that ended there). When a start still closes
 //! the scopes of that ended owner, or it is the owner before the latest one, it is read back the
-//! same way, from its last record to its first, and so on. So is it when an owner further back is
-//! retained and the block just read holds an import or a scope close of it: starts that failed one
-//! after the other each went on with the closes of the same owner.
+//! same way, from its last record to its first, and so on. A later start may have resumed the
+//! closes of an owner further back, across starts that wrote nothing but their first record.
 //!
 //! Applied in ledger order, the suffix gives each owner whose records all lie in it the state the
 //! whole history gives it: its epochs, end and reopening, its import, the closes of its scopes and
@@ -95,8 +94,14 @@ impl RetentionIndex {
     }
 
     /// The owner changes, ends, imports, closes and writers of `records` alone, in ledger order.
-    fn owners_of<'a>(records: impl IntoIterator<Item = &'a PersistedEvent>) -> Self {
-        let mut index = Self::default();
+    pub(super) fn owners_of<'a>(
+        records: impl IntoIterator<Item = &'a PersistedEvent>,
+        starts: &[u64],
+    ) -> Self {
+        let mut index = Self {
+            latest_start: starts.last().copied(),
+            ..Self::default()
+        };
         for event in records {
             index.apply_selected(event);
         }
@@ -127,12 +132,31 @@ impl RetentionIndex {
     }
 }
 
-/// The prior owners of which the first block of `records` (owner records in ledger order), the
-/// one of `owner`, holds an import or a scope close.
-fn closed_in_first_block(records: &[PersistedEvent], owner: OwnerEpoch) -> BTreeSet<OwnerEpoch> {
-    records
+/// The subjects the first block closed. Between two published starts, a start placed by its
+/// first capture may have stopped before it wrote anything for a subject the next start
+/// resumed. Follow those facts across the gap, no further than the next start record.
+fn closed_across_gap(
+    records: &[PersistedEvent],
+    owner: OwnerEpoch,
+    starts: &[u64],
+) -> BTreeSet<OwnerEpoch> {
+    let first = &records[0];
+    let next = starts.partition_point(|start| *start < first.sequence());
+    let through = starts.get(next).filter(|_| {
+        next > 0
+            && first
+                .capture()
+                .is_some_and(|capture| capture.capture_seq == FIRST_CAPTURE)
+    });
+    let block = records
         .iter()
         .take_while(|event| recorded_owner(*event) == Some(owner))
+        .count();
+    let end = through.map_or(block, |start| {
+        block.max(records.partition_point(|event| event.sequence() < *start))
+    });
+    records[..end]
+        .iter()
         .filter_map(super::prior_epoch::fact)
         .map(|fact| match fact {
             PriorEpochCloseFact::OwnerImported(import) => import.evidence.subject,
@@ -184,11 +208,10 @@ impl<B: DurableStorage> EventStore<B> {
                 // The history begins with this block: these are its owner records, every one.
                 return Ok(OwnerRead::within_deadline(records));
             };
-            let index = RetentionIndex::owners_of(std::iter::once(&before).chain(&records));
+            let index = RetentionIndex::owners_of(std::iter::once(&before).chain(&records), starts);
             let retained = index.retained_owners();
             let ended = recorded_owner(&before);
-            // The retained owners further back than `before`: a start went on with the closes of
-            // each, which the failed start before it had begun.
+            // Retained subjects further back than `before`, across any interrupted starts.
             let further = retained
                 .iter()
                 .filter(|kept| !index.names(**kept))
@@ -196,7 +219,7 @@ impl<B: DurableStorage> EventStore<B> {
                 .collect::<BTreeSet<_>>();
             if ended.is_some_and(|ended| retained.contains(&ended))
                 || !further.is_empty()
-                    && further.is_subset(&closed_in_first_block(&records, current))
+                    && further.is_subset(&closed_across_gap(&records, current, starts))
             {
                 // A start may still close the scopes of the owner the suffix's first one ended,
                 // or it is the owner before the latest, or it stands between the suffix and a

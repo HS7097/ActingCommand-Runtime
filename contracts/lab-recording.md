@@ -193,7 +193,7 @@ device, 5 Runtime/state, 6 not implemented.
 ```
 record start --task-id <id> [--locale <l>] [--metric ccoeff_normed|ccorr_normed]
              [--template-threshold <0..1>] [--record-id <id>] [--force] [--holder …] [--lease-id …]
-             [--state-dir <dir>]
+             [--display-frame-id <frame_id>] [--state-dir <dir>]
 ```
 
 The `record` command file is written as before. The Lab recording is created next to it
@@ -229,6 +229,28 @@ it ("A recording's size"). The owner's direction of 12-20 (0.12.183): a display 
 scale of the base size starts a recording too, once the recording names its game (else
 `record_game_missing`) and the Runtime maps such a display by a pure scale under the display
 layout rule in effect (`DisplayRuleView`); `record_display_not_base` is a display that is neither.
+
+**A phone frame for the start.** If the rule needs a rotation, give `--display-frame-id`
+(MCP `display_frame_id`) the `artifact.frame_id` of one observation in an existing `frames`
+(`ac_frames`) receipt, under `receipt.result.sequence.observations`. Use a frame of this
+instance at the size the Runtime last observed. This is the Runtime's frame ID, not a recording
+step's local frame number. The reference identifies an observation, not the command that returned
+it, and grants no access. The Runtime keeps rotations for up to 64 observations per instance in
+memory, with no time limit. A retained frame proves neither the current orientation nor that its
+capture coincided with the size observation. The ID is not saved or reused for the first frame.
+
+The option is single-valued and must name a canonical frame (`frame_` and 32 lowercase hex
+digits). It requires a running Runtime, a known display larger than the base at the base's ratio,
+a game and an installation declaring `runtime-client` 45 or later. Bad syntax or the base size
+is `validation_failed`, a missing size is `device_error`, and an insufficient or unknown revision
+is `runtime_operation_unsupported`. A non-recordable size and a missing game keep the refusals
+above. The same connection and the same one size read are used. The single `DisplayRuleView`
+names that ID, never an inferred rotation; no frame is captured. A refusal or a translation
+keeps its own error. Only a pure scale with a recorded rotation from the Android ACIPB frame
+header (`frame_header`) or iOS ACIB picture (`picture_shape`, matching its shape) passes.
+An accepted map without that evidence is `device_error`, even when the Runtime could map the
+size without knowing a rotation. There is no retry without the ID. A refusal precedes the status
+read, session header, hold takeover and pause, including with `--force`.
 
 ### record mark
 
@@ -2822,6 +2844,9 @@ recording persistence. The global parser handles the flag at any position.
 - `capture --record` takes the frame through the Runtime as `capture` does; `--out` becomes
   optional. Output adds `record{status:"frame_recorded", record_id, record_started_at_unix_ms,
   step, step_opened, frame, closed_step}`.
+  The Lab admits the frame before it creates the output directory or writes `--out`. A refusal
+  leaves an existing file untouched. When requested, the file receives the admitted PNG before
+  the recording is saved; an output error is a device error and appends no frame or step.
 - Workflow #449 REC-ARCH: every action performed with `--record` names in its answer's `record` the
   recording it entered and the step it became: `record_id`, `record_started_at_unix_ms` (when that
   recording started, its session header's `started_at_unix_ms`) and `step`, added beside the
@@ -3379,7 +3404,8 @@ warned. A recording now holds its instance itself: nothing else is asked of the 
 **Taking the hold (`record start`).** After the start's own refusals (`record_session_active`, the
 options), `record start` connects to the Runtime the `--record` commands reach
 (`ACTINGCOMMAND_RUNTIME_STATE_ROOT`, else the default state root; the connection's handshake is
-`Health`, then `BindChannel`) and reads its status once. #463 S1-8 (0.12.65): without the variable,
+`Health`, then `BindChannel`), checks the display ("A recording's size") and reads its status
+once. #463 S1-8 (0.12.65): without the variable,
 an actinglab that runs from an installation reaches that installation's state root, located as the
 CLI module's rows locate it (`lab_ops::locate`), and only one that runs from no installation the
 default state root. Nothing is written so far, so nothing
@@ -3423,7 +3449,8 @@ Runtime is asked to pause):
   never paused twice, never lost.
 - **Nothing listens** (the state root holds no runtime-info, which a Runtime writes when it
   starts and removes when it stops, or the address the runtime-info names refuses the
-  connection: no Runtime is running): nothing can dispatch. The recording starts holding nothing
+  connection: no Runtime is running): an explicit `--display-frame-id` fails the start
+  `runtime_not_running`; otherwise nothing can dispatch and the recording starts holding nothing
   (an own pause of the replaced header is carried over: the Runtime restores it at its start),
   exit 0, and the answer says so: `hold.warnings` `["no_runtime_listening"]` with
   `hold.runtime_error`, the connection's failure. A press with `--record` needs the Runtime
@@ -3762,7 +3789,8 @@ smaller instance.
   `observed_at_unix_ms`), not the display now; `null` when the Runtime observed none (no contained
   task has run on the device, or the instance has none) or nothing listens. **This check is an
   early warning, not the guard** (fix round 1): the observation is the latest task's, so a display
-  changed since is unknown to it, and it is skipped where nothing listens; the guard is the first
+  changed since is unknown to it, and it is skipped where nothing listens unless a display frame
+  was required ("A phone frame for the start"); the guard is the first
   frame's check below. A start refused for a display that was set to the base size since needs a
   task to run on the instance before the Runtime observes it again; an instance whose scheduling is
   paused runs none, so its scheduling is resumed until a task has run, or the recording is started
@@ -3812,7 +3840,11 @@ smaller instance.
     first asks the Runtime how its frame gate maps the instance's frame to the base for that
     game under the display layout rule in effect
     (`DisplayRuleView`, [display-adapter.md](display-adapter.md) section 11, "The rule in effect"):
-    the start on its connection, the first frame on a connection of its own. A pure scale goes on;
+    the start on its connection, the first frame on a connection of its own. For `capture --record`
+    the question names the verified observation's `frame_id` when the Runtime declares
+    `runtime-client` 45 or later, otherwise neither frame nor rotation. With `--require-fresh`
+    the comparison must pass first: only the second observation supplies both ID and picture.
+    A pure scale goes on;
     a translation (a safe area's insets, a factor, a display within a pixel by height) is refused
     `display_map_unresolved` (`translation_unsupported`) at `display_map_build`; the gate's
     refusal with its own outcome; a question that cannot be answered (a Runtime that does not serve

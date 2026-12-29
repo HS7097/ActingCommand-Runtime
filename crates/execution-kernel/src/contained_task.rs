@@ -259,7 +259,7 @@ mod text_locate_tests;
 mod timing;
 // Workflow #522 BOOK-B4b-1: how a package makes the turns its run is told to make.
 mod turns;
-pub use turns::{PackageTurns, TurnUse};
+pub use turns::{CountedTurns, PackageTurns, TurnUse};
 // #411 B36/B19 (A35-S3): a wait step without input, and a confirmation's wait page.
 #[cfg(test)]
 mod unique_tests;

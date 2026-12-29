@@ -90,16 +90,7 @@ impl<B: DurableStorage> EventStore<B> {
         let rare = self
             .history_until(deadline)
             .select(&HistorySelection::of(&typed(&RARE_TYPES)))?;
-        let starts = rare
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.event_type(),
-                    EventType::RuntimeStarted | EventType::RuntimeTakeover
-                )
-            })
-            .map(PersistedEvent::sequence)
-            .collect::<Vec<_>>();
+        let starts = rare.iter().filter_map(recorded_start).collect::<Vec<_>>();
         let super::owner_read::OwnerRead {
             records: owner_records,
             full,
@@ -109,7 +100,7 @@ impl<B: DurableStorage> EventStore<B> {
         // back the time it took.
         let deadline =
             deadline.map(|deadline| deadline.checked_add(beyond_deadline).unwrap_or(deadline));
-        let owners = RetentionIndex::scratch(&RetentionIndex::default(), owner_records.clone());
+        let owners = RetentionIndex::owners_of(&owner_records, &starts);
         let mut selected = Selected::new();
         keep(&mut selected, owner_records);
         keep(&mut selected, rare);

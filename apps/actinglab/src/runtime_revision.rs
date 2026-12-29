@@ -75,6 +75,14 @@ pub(crate) fn takes_frame_of_display_rule_view() -> bool {
     )
 }
 
+/// An explicit `record start --display-frame-id` cannot fall back to an unnamed frame.
+pub(crate) fn can_check_record_start_frame() -> bool {
+    declares(
+        DISPLAY_RULE_VIEW_FRAME_REVISION,
+        "refuses record start with --display-frame-id",
+    )
+}
+
 /// Whether the Runtime this program works with declares `runtime-client` `revision` or later (see
 /// [`serves_display_rule_view`]); `otherwise` is what the form does when that is not known.
 fn declares(revision: u64, otherwise: &str) -> bool {

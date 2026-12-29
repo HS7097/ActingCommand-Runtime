@@ -592,9 +592,10 @@ irreversible by the whole root declared, `variable_irreversible_by_root`, a memb
 G-SLx, 0.12.78, removed with the rule); absent otherwise, so a root without variables answers as
 before. Workflow #522 BOOK-B6 (since 0.12.190; [resource-readings.md](resource-readings.md),
 "Bookings", "The Lab's checks"): then `resource_bookings`, every booking the packages declare, absent
-when none books, and in `warnings`, before the variables' problems, `standard_pack_booking_key_unread`
-and `standard_pack_booking_amount_differs`. A root without any root file is
-`standard_pack_root_invalid` `bundle_missing`; a `bundle.json` whose `packs` lists no pack is
+when none books, each with `turn_counting` since 0.12.202. In `warnings`, before the variables'
+problems: `standard_pack_booking_key_unread`, `standard_pack_booking_amount_differs` and, since
+0.12.202, `standard_pack_booking_turns_uncounted` for each uncountable entry. A root without any
+root file is `standard_pack_root_invalid` `bundle_missing`; a `bundle.json` whose `packs` lists no pack is
 `package_bundle_packs_empty` with `path` `bundle.json` and `json_pointer` `/packs` (Workflow #411
 A40); a package a root file names that cannot be admitted (its directory missing too) is
 `admission_failed` for its part; any other package of the registry that fails admission, or whose

@@ -12,6 +12,7 @@ use crate::{
     safe_file_stem, scene_from_frame, session_record_drift_diagnostics_path,
     session_state_dir_from_flags, write_json_file_atomic,
 };
+use actingcommand_contract::FrameId;
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_lab::{
     ApplicationSpec, ArchiveCopyFrames, BoxSpec, BoxUse, ClickRetry, ClickSpec, EndingSpec,
@@ -351,6 +352,7 @@ pub(crate) const RECORD_START_READS: FlagReads = FlagReads {
                 "--lease-holder",
                 "--record-id",
                 "--lease-id",
+                "--display-frame-id",
                 // #463 PRIV-3.
                 "--destination",
             ],
@@ -739,6 +741,15 @@ fn run_session_record_inner(
                     &["session_record"],
                 ));
             }
+            let display_frame = record_flag_value(&flags, "--display-frame-id")?
+                .map(|text| {
+                    FrameId::from_text(&text).ok_or_else(|| {
+                        CliError::usage(
+                            "--display-frame-id needs one observation's artifact.frame_id from frames",
+                        )
+                    })
+                })
+                .transpose()?;
             let mut record = new_session_record(&instance_id, &task_id, &flags);
             // #463 S1-7 (`contracts/lab-recording.md`, "A recording holds its instance"): the
             // recording holds its instance; fix round 2: `take` writes the session header naming
@@ -753,6 +764,7 @@ fn run_session_record_inner(
                     .and_then(|replaced| replaced.hold.as_ref()),
                 before.as_deref(),
                 lab_options.game.as_deref(),
+                display_frame,
             )?;
             if let Some(error) = &unread {
                 record_hold::replaced_header_unread(&mut hold_answer, &record_path, error);

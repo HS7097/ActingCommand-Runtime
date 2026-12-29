@@ -171,7 +171,9 @@ pub struct StandardPackCheckResponse {
     /// `standard_pack_booking_key_unread` per package and booked key that no reading mark of the
     /// package or of its server's recognition maintenance package reads, and with `schedule.json`
     /// one `standard_pack_booking_amount_differs` per rule, side and pool whose whole amount is not
-    /// the one its package books once per run. Workflow #463 V1: then one
+    /// the one its package books once per run. Then, with or without the file, one
+    /// `standard_pack_booking_turns_uncounted` per booking that cannot count the turns of its run.
+    /// Workflow #463 V1: then one
     /// `standard_pack_root_invalid` per problem of the root
     /// check of the packages' variables, naming the package's `control.json`. Workflow #455 G-R1:
     /// then, with `goals.json`, one `standard_pack_root_invalid` per problem of a refused file, in
@@ -240,14 +242,24 @@ pub struct StandardPackCheckResponse {
 }
 
 /// Workflow #522 BOOK-B6: one booking a package of a game root declares, as `standard-pack check`
-/// and `package bundle --schedule` list it: the package and the entry of its task's
-/// `resource_bookings` as written, `{package_id, id, fact_key, direction, amount, per, on_outcomes,
-/// max_runs}`.
+/// and `package bundle --schedule` list it: the package, the entry of its task's
+/// `resource_bookings` as written, and what its `per` can count.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StandardPackBooking {
     pub package_id: String,
     #[serde(flatten)]
     pub booking: actingcommand_contract::ResourceBookingDeclaration,
+    pub turn_counting: BookingTurnCounting,
+}
+
+/// Only this declaration's turn count. Booking the key requires every declaration of it to
+/// count the turns, as well as the run's actual confirmations and outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookingTurnCounting {
+    Countable,
+    PolicyOneTurnOnly,
+    Uncountable,
 }
 
 /// Workflow #477 PC-1: `standard-pack check`'s note on a game root's `pack-catalog.json`. A root
@@ -451,9 +463,10 @@ pub struct PackageBundleResponse {
     /// package on which a run did nothing that it does not stop on, then (TIME-LINT) one
     /// `standard_pack_rule_clock_fixed` per clock of a rule's trigger that fixes a time no reset of
     /// the file gives, then (PROFILE-LINT) one `standard_pack_activity_profile_missing` per server
-    /// of the rules without an activity profile, then (Workflow #522 BOOK-B6) one
-    /// `standard_pack_booking_key_unread` and one `standard_pack_booking_amount_differs` as the game
-    /// root's check gives them; with `--display-calibration`, since 0.12.198, its
+    /// of the rules without an activity profile, then (Workflow #522 BOOK-B6)
+    /// `standard_pack_booking_key_unread`, `standard_pack_booking_amount_differs` and
+    /// `standard_pack_booking_turns_uncounted` as the game root's check gives them;
+    /// with `--display-calibration`, since 0.12.198, its
     /// `package_bundle_calibration_marks_near` hints. Absent when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<actingcommand_contract::outcome::Outcome>,
