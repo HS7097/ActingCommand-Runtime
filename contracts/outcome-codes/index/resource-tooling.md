@@ -91,7 +91,7 @@ it by hand. The [summary](README.md) says what each column means. 121 codes.
 | `package_bundle_pack_mismatch` | error | none | 0.12.0 | active | settled | written | An admitted pack named a different game or a server absent from the bundle's applications table. |
 | `package_bundle_packs_empty` | error | none | 0.12.9 | active | settled | written | Lab found no pack directories under the supplied root or no packs in the decoded bundle index. |
 | `package_bundle_packs_root_invalid` | error | none | 0.12.0 | active | settled | written | Lab could not enumerate a packs root containing only pack directories. |
-| `package_bundle_page_brightness_unchecked` | info | none | 0.12.200 | active | pending | written | None of the required targets of page_id checks colour or brightness, so the page is still recognised below a popup that darkens the whole screen. |
+| `package_bundle_page_brightness_unchecked` | info | none | 0.12.200 | active | settled | written | None of the required targets on page_id in package_id checks colour or brightness. |
 | `package_bundle_preprocess_divergent` | warning | none | 0.12.29 | active | settled | written | An OCR target that could use a layout's shared read has different preprocessing settings. |
 | `package_bundle_realtime_consensus` | warning | none | 0.12.181 | active | settled | written | A validated realtime recognition package declares sampling of more than one frame. |
 | `package_bundle_realtime_model` | warning | none | 0.12.181 | active | settled | written | A package referenced by a validated realtime server declaration uses recognition models. |
