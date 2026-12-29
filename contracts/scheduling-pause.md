@@ -755,7 +755,8 @@ refused `lease_queue_expired` and no preparation runs), and answers
 receipt wait for an instance resume and for a self-check is the backend-open bound
 `CONNECTION_PREPARATION_WAIT_MS` (`30_000` ms: the touch handshake and the capture prime) plus
 the claim's wait `CONNECTION_PREPARATION_CLAIM_WAIT_MS` (`3_000` ms), that is `33_000` ms, plus
-its IO timeout (Workflow #191 h2, #369 S5); a global resume keeps the IO timeout. A resume triggers no
+its IO timeout (Workflow #191 h2, #369 S5). A self-check with `accept_name` adds one vendor
+read's bound (10 000 ms); a global resume keeps the IO timeout. A resume triggers no
 extra policy evaluation: the next cycle runs on its ordinary trigger.
 
 **A member whose device another member holds** (RESUME-DEFER, since 0.12.164). On a member of a

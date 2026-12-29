@@ -194,6 +194,7 @@ fn host_names(error: DeviceError) -> Option<Value> {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
     );
     let receipt = host

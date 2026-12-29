@@ -375,6 +375,29 @@ fn previous_instance_running(receipt: &RuntimeReceipt) -> Outcome {
 // daemon lines, and the receipt says the Stop ended one process before its Start.
 #[test]
 fn emu_unstop_1_an_unstoppable_emulator_is_ended_read_stopped_and_started_again() {
+    // The process still matches the original inventory, but before the forced end its
+    // number belongs to another instance. The table and launch must both be untouched.
+    {
+        use super::emulator_controller::{FAKE_EMULATOR_NAME, ScriptedName};
+        let root = TempDir::new().expect("tempdir");
+        let processes = instance_zero(true);
+        let (host, state) = emulator_host(&root, json!({}), Some(Arc::clone(&processes)));
+        stop_wait_expired(&state);
+        state
+            .emulator
+            .script_name(ScriptedName::Named(FAKE_EMULATOR_NAME));
+        state
+            .emulator
+            .answer_names(ScriptedName::Named("neutral-other"));
+        let mark = state.emulator.calls().len();
+        let receipt = control(&host, RESTART, 9_100);
+        assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+        assert!(receipt.outcome().is(HostCode::EmulatorControlUnavailable));
+        assert_eq!(launches(&state, mark), 0);
+        assert!(processes.ended().is_empty());
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close host");
+    }
     let root = TempDir::new().expect("tempdir");
     let processes = instance_zero(true);
     let (host, state) = emulator_host(&root, json!({}), Some(Arc::clone(&processes)));

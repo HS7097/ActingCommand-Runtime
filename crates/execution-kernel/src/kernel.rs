@@ -646,6 +646,16 @@ impl ExecutionKernel {
         self.provider.read_instance_state(instance_alias)
     }
 
+    /// Since 0.12.200: the name the emulator under the instance's number has now, `None` when the
+    /// vendor tool's answer names none: one bounded read, driven like
+    /// [`Self::read_emulator_instance_state`].
+    pub fn read_emulator_instance_name(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<Option<String>> {
+        self.provider.read_instance_name(instance_alias)
+    }
+
     /// Re-runs the provider's instance discovery on demand, driven on the provider directly
     /// like `control_instance`: no session is opened or touched and nothing is bound.
     pub fn discover_instances(

@@ -656,9 +656,18 @@ impl HostShared {
                 Ok(resumed)
             }
             // Workflow #317 sc3 (d): a manual reconnect and self-check of a physical instance.
-            RuntimeOperation::SelfCheckInstance { instance_alias } => {
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias,
+                accept_name,
+            } => {
                 self.require_physical_instance_alias(instance_alias)?;
-                self.self_check_instance(request, validated, instance_alias, connection_id)
+                self.self_check_instance(
+                    request,
+                    validated,
+                    instance_alias,
+                    accept_name.as_deref(),
+                    connection_id,
+                )
             }
             // Workflow #390 DRILL-1: a person's drill of a physical instance's ladder.
             RuntimeOperation::DrillRecoveryLadder {

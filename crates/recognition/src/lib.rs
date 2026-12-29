@@ -1094,18 +1094,11 @@ fn exact_metric_match(
     window: SearchWindow,
     deadline: &TemplateMatchDeadline,
 ) -> RecognitionResult<TemplateMatch> {
-    let candidate = exact_metric_candidates(
-        search,
-        template,
-        metric,
-        window,
-        1,
-        deadline,
-        TemplateMatchTimingStage::Exact,
-    )?
-    .into_iter()
-    .next()
-    .ok_or_else(|| RecognitionError::fatal("template match produced no candidates"))?;
+    let candidate = WindowScorer::new(search, template, metric)?
+        .candidates(window, 1, deadline, TemplateMatchTimingStage::Exact)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| RecognitionError::fatal("template match produced no candidates"))?;
     template_match_from_candidate(candidate, template, offset_x, offset_y)
 }
 
@@ -1157,32 +1150,28 @@ fn full_frame_pyramid_match_with_deadline(
         );
     }
 
-    let coarse_candidates = exact_metric_candidates(
-        &coarse_search,
-        &coarse_template,
-        metric,
-        SearchWindow::full(&coarse_search, &coarse_template),
-        refinement_candidate_limit(template, factor),
-        deadline,
-        TemplateMatchTimingStage::Coarse,
-    )?;
+    let coarse_candidates = WindowScorer::new(&coarse_search, &coarse_template, metric)?
+        .candidates(
+            SearchWindow::full(&coarse_search, &coarse_template),
+            refinement_candidate_limit(template, factor),
+            deadline,
+            TemplateMatchTimingStage::Coarse,
+        )?;
     let full_window = SearchWindow::full(search, template);
     let radius = factor * FULL_FRAME_REFINE_RADIUS_MULTIPLIER;
     let mut refined = Vec::new();
-    for candidate in coarse_candidates {
-        let approx_x = candidate.x.saturating_mul(factor);
-        let approx_y = candidate.y.saturating_mul(factor);
-        let window = full_window.around(approx_x, approx_y, radius);
-        let best = exact_metric_candidates(
-            search,
-            template,
-            metric,
-            window,
-            1,
-            deadline,
-            TemplateMatchTimingStage::Refinement,
-        )?;
-        refined.extend(best);
+    if !coarse_candidates.is_empty() {
+        // All refinement windows use the same full-resolution pixels. Rank each
+        // window separately, in coarse order, even when their positions overlap.
+        let scorer = WindowScorer::new(search, template, metric)?;
+        for candidate in coarse_candidates {
+            let approx_x = candidate.x.saturating_mul(factor);
+            let approx_y = candidate.y.saturating_mul(factor);
+            let window = full_window.around(approx_x, approx_y, radius);
+            let best =
+                scorer.candidates(window, 1, deadline, TemplateMatchTimingStage::Refinement)?;
+            refined.extend(best);
+        }
     }
 
     let candidate = refined
@@ -1252,36 +1241,61 @@ fn template_match_from_candidate(
     })
 }
 
-fn exact_metric_candidates(
-    search: &GrayImage,
-    template: &GrayImage,
+struct WindowScorer<'a> {
+    search: &'a GrayImage,
+    template: TemplateStats,
+    integrals: IntegralImages,
     metric: MatchMetric,
-    window: SearchWindow,
-    limit: usize,
-    deadline: &TemplateMatchDeadline,
-    stage: TemplateMatchTimingStage,
-) -> RecognitionResult<Vec<MatchCandidate>> {
-    let limit = limit.max(1);
-    let template_stats = TemplateStats::new(template, metric)?;
-    let integrals = IntegralImages::new(search);
-    let mut candidates = Vec::new();
+}
 
-    for y in window.min_y..=window.max_y {
-        deadline.check("template match", stage)?;
-        for x in window.min_x..=window.max_x {
-            let raw_score = score_window(search, &template_stats, &integrals, metric, x, y);
-            push_candidate(&mut candidates, MatchCandidate { x, y, raw_score }, limit);
+impl<'a> WindowScorer<'a> {
+    fn new(
+        search: &'a GrayImage,
+        template: &GrayImage,
+        metric: MatchMetric,
+    ) -> RecognitionResult<Self> {
+        Ok(Self {
+            search,
+            template: TemplateStats::new(template, metric)?,
+            integrals: IntegralImages::new(search),
+            metric,
+        })
+    }
+
+    fn candidates(
+        &self,
+        window: SearchWindow,
+        limit: usize,
+        deadline: &TemplateMatchDeadline,
+        stage: TemplateMatchTimingStage,
+    ) -> RecognitionResult<Vec<MatchCandidate>> {
+        let limit = limit.max(1);
+        let mut candidates = Vec::new();
+
+        for y in window.min_y..=window.max_y {
+            deadline.check("template match", stage)?;
+            for x in window.min_x..=window.max_x {
+                let raw_score = score_window(
+                    self.search,
+                    &self.template,
+                    &self.integrals,
+                    self.metric,
+                    x,
+                    y,
+                );
+                push_candidate(&mut candidates, MatchCandidate { x, y, raw_score }, limit);
+            }
         }
-    }
 
-    if candidates.is_empty() {
-        candidates.push(MatchCandidate {
-            x: window.min_x,
-            y: window.min_y,
-            raw_score: 0.0,
-        });
+        if candidates.is_empty() {
+            candidates.push(MatchCandidate {
+                x: window.min_x,
+                y: window.min_y,
+                raw_score: 0.0,
+            });
+        }
+        Ok(candidates)
     }
-    Ok(candidates)
 }
 
 fn score_window(
@@ -1935,10 +1949,13 @@ mod tests {
                 * u64::from(coarse_window.max_y - coarse_window.min_y + 1),
         )
         .expect("coarse candidate count");
-        let ranked = exact_metric_candidates(
+        let ranked = WindowScorer::new(
             &coarse_search,
             &coarse_template,
             MatchMetric::CrossCorrelationNormalized,
+        )
+        .expect("coarse scorer")
+        .candidates(
             coarse_window,
             coarse_count,
             &deadline,
@@ -1983,18 +2000,20 @@ mod tests {
     fn full_frame_refinement_deadline_remains_fatal() {
         let template = checkerboard_gray(8, 8);
         let search = GrayImage::from_pixel(64, 8, Luma([127]));
+        let run = |deadline: &TemplateMatchDeadline| {
+            full_frame_pyramid_match_with_deadline(
+                &search,
+                &template,
+                MatchMetric::CrossCorrelationNormalized,
+                0,
+                0,
+                deadline,
+            )
+        };
         let deadline = TemplateMatchDeadline::new(Duration::ZERO);
         std::thread::sleep(Duration::from_millis(1));
 
-        let err = full_frame_pyramid_match_with_deadline(
-            &search,
-            &template,
-            MatchMetric::CrossCorrelationNormalized,
-            0,
-            0,
-            &deadline,
-        )
-        .expect_err("expired deadline must fail");
+        let err = run(&deadline).expect_err("expired deadline must fail");
 
         assert_eq!(err.severity(), RecognitionErrorSeverity::Fatal);
         assert!(err.message().contains("deadline"));
@@ -2002,6 +2021,30 @@ mod tests {
         assert_eq!(timing.stage, TemplateMatchTimingStage::Coarse);
         assert_eq!(timing.limit_us, Some(0));
         assert!(timing.elapsed_us.is_some_and(|elapsed| elapsed > 0));
+        assert_eq!(timing.incomplete, None);
+
+        // One tick for the coarse row and one for each of its 29 refinement
+        // windows. All positions tie: the last window wins, at its first
+        // x (28 * 2 - 2).
+        let now = Mutex::new(Instant::now());
+        let clock = SearchClock::new(move || {
+            let mut now = now.lock().expect("test clock");
+            *now += Duration::from_millis(1);
+            *now
+        });
+        let deadline = TemplateMatchDeadline::with_clock(Duration::from_millis(30), clock.clone());
+        let matched = run(&deadline).expect("the last row is still within the deadline");
+        assert_eq!((matched.x, matched.y), (54, 0));
+
+        // Expire on the last window, after all the others returned candidates.
+        let deadline = TemplateMatchDeadline::with_clock(Duration::from_millis(29), clock);
+        let err =
+            run(&deadline).expect_err("an earlier candidate must not survive an expired deadline");
+        assert_eq!(err.severity(), RecognitionErrorSeverity::Fatal);
+        let timing = err.timing().expect("refinement deadline observation");
+        assert_eq!(timing.stage, TemplateMatchTimingStage::Refinement);
+        assert_eq!(timing.limit_us, Some(29_000));
+        assert_eq!(timing.elapsed_us, Some(30_000));
         assert_eq!(timing.incomplete, None);
     }
 

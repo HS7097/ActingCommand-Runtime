@@ -260,11 +260,12 @@ material candidate refreshes the budget and includes both live charges alongside
 resident bytes, verified-read material and the publication buffer. Encoding checks
 that same live set with its codec workspace before allocating it. The original
 charge is released only when the synchronous material operation returns.
-RGB8/RGBA8 Fast/Up
-encoding reserves the locked codec's rows and both compression outputs, including
-allocation overlap, and writes to a fixed output slice. Supplied original PNGs
-are borrowed. No batch of encoded frames is assembled. Completed encoding releases
-its workspace reservation; refused persistence keeps the actual resident charge.
+RGB8/RGBA8 Fast/Up encoding reserves the locked codec's rows and both compression
+outputs, including allocation overlap. It appends to a preallocated output buffer
+without growing it; the admitted byte limit applies even if the allocator supplies
+more space. Supplied original PNGs are borrowed. No batch of encoded frames is
+assembled. Completed encoding releases its workspace reservation; refused
+persistence keeps the actual resident charge.
 Insufficient workspace returns nonfatal `frame_workspace_unavailable`, while
 the original pixel-layout owner classifies malformed incoming frames before
 copying or encoding. The admission error retains that category. Readonly capture

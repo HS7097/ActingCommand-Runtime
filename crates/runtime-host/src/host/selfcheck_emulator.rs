@@ -40,7 +40,9 @@
 //! preparation's own `instance_preparation_finished`, and the self-check reports the code as its
 //! `failure_code`. Since 0.12.200 an instance whose emulator the start's discovery did not resolve
 //! ends `instance_not_running` at stage `require_bound_adb_endpoint` before any read, caused by
-//! that refusal. An instance without a discovery binding (an explicit HOST:PORT
+//! that refusal; so does, after the read, one under whose number the read found another emulator
+//! than its own (`emulator_name.rs`), and a read of its own emulator again ends that hold and goes on.
+//! An instance without a discovery binding (an explicit HOST:PORT
 //! instance, a handset, a fixture) has no emulator status to read and is checked as before;
 //! every other preparation (the daemon start's, an emulator control's, a handset's restore)
 //! reads none either. No emulator is started or stopped, and the ladder and its configuration
@@ -49,6 +51,7 @@
 use super::emulator_instance::{
     ADB_BASELINE_POLL_INTERVAL, ADB_BASELINE_WAIT, DEVICE_CONNECTED_FACT_KEY,
 };
+use super::emulator_name::EmulatorNameVerdict;
 use super::*;
 use crate::InstanceState;
 use crate::codes::{HostCode, HostLocation};
@@ -111,8 +114,9 @@ impl HostShared {
         let record = self.selfcheck_instance_record(instance_id)?;
         // Since 0.12.200: no emulator is known to read or to open for an instance whose emulator
         // the start's discovery did not resolve (a resume's reconnect; a self-check is refused
-        // before its claim): the check ends here, that refusal the cause of its record.
-        if record.unresolved_emulator().is_some()
+        // before its claim): the check ends here, that refusal the cause of its record. One held for
+        // another emulator under its number has a number to read, and the read decides below.
+        if record.entry_unresolved().is_some()
             && let Err(refused) = super::lease::instance_not_running(&record)
         {
             return self.end_selfcheck((HostCode::InstanceNotRunning, refused), links);
@@ -126,21 +130,49 @@ impl HostShared {
             return Ok(None);
         }
         let started = Instant::now();
-        let state = match self
+        let read = match self
             .execution()?
             .read_emulator_instance_state(&record.instance_alias)
         {
+            // An unnamed status alone changes no hold. A different name with an inconclusive
+            // confirmation must end this check before any backend opens, even on a bound port.
+            Ok(mut state) => {
+                match self.judge_emulator_state(instance_id, &record.instance_alias, &mut state)? {
+                    EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => Ok(state),
+                    EmulatorNameVerdict::Other(_) => {
+                        return self.end_selfcheck_of_other_emulator(instance_id, links);
+                    }
+                    EmulatorNameVerdict::Unsettled(detail) => {
+                        let refusal = super::emulator_name::name_read_refusal(
+                            instance_id,
+                            &record.instance_alias,
+                            detail,
+                        );
+                        return self
+                            .end_selfcheck((HostCode::EmulatorStateReadFailed, refusal), links);
+                    }
+                }
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        // As the read left it: a hold it ended is over.
+        let record = self.selfcheck_instance_record(instance_id)?;
+        let state = match read {
             Ok(state) => state,
-            Err(error) => {
+            Err(detail) => {
                 let mut unread = RuntimeHostError::request(
                     HostCode::EmulatorStateReadFailed,
                     OPERATION,
                     RuntimeErrorCode::BackendOperationFailed,
                 )
                 .with_failure_stage(ContractLocation::ReadInstanceState)
-                .with_native_detail(error.to_string());
+                .with_native_detail(detail);
                 unread.lifecycle.instance_id = Some(instance_id);
                 self.record_selfcheck_failure(&unread, links)?;
+                // A read that failed ends no hold: nothing of a held instance opens.
+                if record.unresolved_emulator().is_some() {
+                    return self.end_selfcheck_of_other_emulator(instance_id, links);
+                }
                 if !record.endpoint_pending() {
                     return Ok(None);
                 }
@@ -292,6 +324,21 @@ impl HostShared {
             }
         }
         Ok(AdbWait::Silent(last))
+    }
+
+    /// Since 0.12.200: the end of a self-check of `instance_id`, held for another emulator under its
+    /// number, before any open: `instance_not_running`, the hold its cause, as every use of the
+    /// instance is refused. `None`, the opens going on, for an instance not held any more.
+    fn end_selfcheck_of_other_emulator(
+        &self,
+        instance_id: InstanceId,
+        links: &EventLinksDraft,
+    ) -> RuntimeHostResult<Option<StatusEnd>> {
+        let record = self.selfcheck_instance_record(instance_id)?;
+        match super::lease::instance_not_running(&record) {
+            Err(refused) => self.end_selfcheck((HostCode::InstanceNotRunning, refused), links),
+            Ok(()) => Ok(None),
+        }
     }
 
     /// The self-check ends before any open with `failure`, built with `code`: its record, and

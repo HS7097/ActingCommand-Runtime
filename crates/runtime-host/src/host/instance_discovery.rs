@@ -85,6 +85,11 @@ impl HostShared {
                 else {
                     continue;
                 };
+                // Since 0.12.200 (`emulator_name.rs`): what is under the number of a held instance is
+                // another emulator, whose status is no reading of its own.
+                if record.other_emulator.is_some() {
+                    continue;
+                }
                 record.emulator_state = instances
                     .iter()
                     .find(|instance| instance.instance_index == index)

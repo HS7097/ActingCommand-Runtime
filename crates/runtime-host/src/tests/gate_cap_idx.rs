@@ -67,6 +67,7 @@ pub(super) fn fake_reader(
             player_state: None,
             launch_err_code: 0,
             launch_err_msg: String::new(),
+            instance_name: None,
         })
     }
 }

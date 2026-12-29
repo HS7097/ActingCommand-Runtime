@@ -1388,13 +1388,19 @@ fn served(
         }
         "emu selfcheck" => {
             let alias = alias_of(client, required_text(params, "instance")?)?;
-            let result =
-                emulators::self_check(client, &alias).map_err(|error| client_failed(&error))?;
+            let accept_name = text(params, "accept_name");
+            let result = emulators::self_check(client, &alias, accept_name)
+                .map_err(|error| client_failed(&error))?;
             let outcome = emulators::self_check_failure(&result)
                 .unwrap_or_else(|| Outcome::new(ActingctlCode::InstanceSelfCheckReported));
-            let members = serde_json::to_value(&result)
+            let mut members = serde_json::to_value(&result)
                 .map(|value| cli_line::members(value, RESULT_MEMBER))
                 .map_err(|error| output_failed(&error))?;
+            // A stopped emulator cannot pass its check, but accepting its name already
+            // succeeded if the Runtime returned the check itself.
+            if accept_name.is_some() {
+                members.insert("name_accepted".to_owned(), Value::Bool(true));
+            }
             cli_line::success(members, &outcome)
         }
         "wake-test" => {
