@@ -123,6 +123,7 @@
 //! the emulator host) leaves the watch's bound as it was.
 
 use super::emulator_autostart::{AutomaticStartHold, KeyedStart};
+use super::emulator_name::{EmulatorNameVerdict, NAME_CHECK_MS};
 use super::failure_scope::Contained;
 use super::host_claims::HostKey;
 use super::lease::HostClaim;
@@ -148,19 +149,29 @@ use actingcommand_execution_kernel::ExecutionKernelLocation;
 /// Workflow #369 H-4 (S6b): an operator's emulator Stop, its key renewed to this bound and the
 /// margin before the provider step (review L-3; Workflow #381 B, coordinator answer D3): the
 /// control bound 60 s + the readiness wait 120 s + the last `info` poll 10 s + the last process
-/// listing 10 s (F2) + the bounded state read after a failure 10 s (review M3) = 210 s. A
+/// listing 10 s (F2) + the state read after a failure and its confirmation (20 s) = 220 s. A
 /// recovery ladder's rung 3 takes its own bounds from the `recovery_ladder` configuration
 /// (Workflow #387 D1c).
-const OPERATOR_STOP_BOUND_MS: u64 = 210_000;
-/// An operator's emulator Start: 60 + 120 + 10 s and the ADB baseline 30 s = 220 s on success; a
-/// failure ends at 60 + 120 + 10 s and the state read 10 s = 200 s.
-const OPERATOR_START_BOUND_MS: u64 = 220_000;
+const OPERATOR_STOP_BOUND_MS: u64 = 200_000 + NAME_CHECK_MS;
+/// Start: 60 + 120 s, a last readiness read and confirmation, then 30 s for ADB.
+const OPERATOR_START_BOUND_MS: u64 = 210_000 + NAME_CHECK_MS;
 /// Workflow #369 Q-5 (B1): an operator's hold renews to a step's bound plus this margin.
 const OPERATOR_HOLD_MARGIN_MS: u64 = 5_000;
 /// #503 EMU-UNSTOP: what the end of an instance's own emulator process is allowed (the provider's
 /// read afresh and the end, which waits at most 1 s); the client's receipt wait of a restart
 /// allows the same.
 const PROCESS_END_ALLOWANCE_MS: u64 = 5_000;
+
+/// The whole dispatch, including the name check and any status confirmation. The ladder's
+/// configured provider bound can be longer; it must never shorten this fence.
+pub(super) fn control_step_ms(action: EmulatorInstanceAction) -> u64 {
+    let provider_ms = if action == EmulatorInstanceAction::Stop {
+        OPERATOR_STOP_BOUND_MS.saturating_add(PROCESS_END_ALLOWANCE_MS)
+    } else {
+        OPERATOR_START_BOUND_MS
+    };
+    provider_ms.saturating_add(NAME_CHECK_MS)
+}
 
 /// A restart phase as a token of the catalog vocabulary `emulator_restart_phase` (ledger
 /// revision 3: the `restart_phase` value of a failed restart's outcome).
@@ -342,6 +353,7 @@ enum ControlMode<'key> {
     Configured {
         key: &'key mut HostKey,
         intent_recorded: bool,
+        watch: bool,
     },
     /// EMU-HANG H1: the idle action's `stop_emulator` (relief's stop among them) on its claim's
     /// key, as an operator `stop` in every step, except that a Stop whose readiness wait expired
@@ -674,16 +686,11 @@ impl HostShared {
             None,
         )?;
         // Since 0.12.200 (`contracts/provider-startup.md`, "An entry the discovery does not
-        // resolve"): no emulator is known for the instance's entry, so there is none to control;
-        // refused before its claim and before the emulator host program is placed.
+        // resolve" and "The emulator under a number"): no emulator is known for the instance's entry,
+        // or another than its own is under its number, so there is none to control; refused before its
+        // claim and before the emulator host program is placed.
         if let Some(refusal) = resolved.unresolved_emulator() {
-            let mut error = RuntimeHostError::request(
-                HostCode::EmulatorControlUnavailable,
-                CONTROL_OPERATION,
-                RuntimeErrorCode::InvalidRequest,
-            )
-            .with_caused_by(refusal.clone());
-            error.lifecycle.instance_id = Some(resolved.instance_id());
+            let error = no_own_emulator(resolved.instance_id(), refusal.clone());
             return match self.emulator_control_failure(
                 links,
                 action.event_action(),
@@ -927,8 +934,9 @@ impl HostShared {
         resolved: &RegisteredInstance,
         links: EventLinksDraft,
         mut key: HostKey,
+        watch: bool,
     ) -> Result<KeyedStart, RequestFailure> {
-        let drive = self.drive_configured_control(resolved, links, &mut key);
+        let drive = self.drive_configured_control(resolved, links, &mut key, watch);
         // #480 PG-1, tests: the Start was driven and the claim still holds its key.
         #[cfg(test)]
         self.configured_start_driven_for_test()?;
@@ -1116,6 +1124,7 @@ impl HostShared {
         resolved: &RegisteredInstance,
         links: EventLinksDraft,
         key: &mut HostKey,
+        watch: bool,
     ) -> Result<Result<EmulatorControlDriven, AutomaticStartHold>, FailedControl> {
         let action = EmulatorInstanceAction::Start;
         let control_request_id = key.request.request_id();
@@ -1142,6 +1151,7 @@ impl HostShared {
             &mut ControlMode::Configured {
                 key: &mut *key,
                 intent_recorded: false,
+                watch,
             },
         );
         match readied {
@@ -1167,6 +1177,7 @@ impl HostShared {
         let mut mode = ControlMode::Configured {
             key,
             intent_recorded: true,
+            watch,
         };
         match self.perform_control_phase(
             resolved,
@@ -1560,14 +1571,9 @@ impl HostShared {
                 ));
             }
         }
-        // Workflow #369 H-4 (B1; review L-3): an operator's key is renewed before the provider
-        // step, to the Stop's or the Start's bound; a refused renewal ends the hold with its code.
-        let provider_bound_ms = if action == EmulatorInstanceAction::Stop {
-            OPERATOR_STOP_BOUND_MS
-        } else {
-            OPERATOR_START_BOUND_MS
-        };
-        if let Err(refused) = mode.renew(self, provider_bound_ms) {
+        // Include the name check and confirmation in the renewal. The ladder budgets them on
+        // its own key. No command can start when the renewal failed.
+        if let Err(refused) = mode.renew(self, control_step_ms(action)) {
             return Err(self.renewal_refused(
                 mode,
                 links,
@@ -1575,6 +1581,50 @@ impl HostShared {
                 instance_id,
                 refused,
                 EffectDisposition::NotPerformed,
+            ));
+        }
+        // Since 0.12.200 (`emulator_name.rs`): the vendor's command goes by the number, and an emulator
+        // that stood stopped may have been deleted or renumbered meanwhile, so the name under it is
+        // read first. With another emulator there nothing is sent, a Stop neither; a
+        // configured start is held instead, by its last question (`drive_configured_control`).
+        // A watch start needs a name; no control may use an unconfirmed different one.
+        let refusal = match self.check_emulator_name(instance_id, &resolved.instance_alias)? {
+            EmulatorNameVerdict::Other(_) if mode.configured() => None,
+            EmulatorNameVerdict::Other(refusal) => Some(no_own_emulator(instance_id, *refusal)),
+            EmulatorNameVerdict::Unread(_)
+                if !matches!(mode, ControlMode::Configured { watch: true, .. }) =>
+            {
+                None
+            }
+            EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
+                Some(super::emulator_name::name_read_refusal(
+                    instance_id,
+                    &resolved.instance_alias,
+                    detail,
+                ))
+            }
+            EmulatorNameVerdict::Its => None,
+        };
+        if let Some(refusal) = refusal {
+            return Err(self.control_failed(
+                mode,
+                links,
+                record_action,
+                refusal,
+                RuntimeReceiptState::Denied,
+                EffectDisposition::NotPerformed,
+                None,
+            ));
+        }
+        if !self.own_key_admitted(instance_id, mode.token())? {
+            return Err(self.control_failed(
+                mode,
+                links,
+                record_action,
+                lapsed_key_refusal(HostLocation::FenceOwnEmulatorControl, mode.token()),
+                RuntimeReceiptState::Failed,
+                EffectDisposition::NotPerformed,
+                None,
             ));
         }
         Ok(())
@@ -1620,16 +1670,21 @@ impl HostShared {
             self.note_emulator_start_returned(instance_id)?;
         }
         again?;
-        let outcome = match controlled {
+        let mut outcome = match controlled {
             Ok(outcome) => outcome,
             Err(failure) => {
                 // Workflow #381 B F4 (review M3): one bounded read of the instance's current
                 // state, applied before the failure is recorded; a failed read is no
                 // observation.
-                let observed = self
-                    .execution()?
-                    .read_emulator_instance_state(&resolved.instance_alias)
-                    .ok();
+                let observed = self.read_own_emulator(resolved).map_err(|error| {
+                    let (original, _, _) = emulator_control_error(&failure, instance_id, None);
+                    self.control_read_failed(
+                        mode,
+                        &links,
+                        record_action,
+                        error.with_note(original.record_outcome()),
+                    )
+                })?;
                 // #411 A38: a control command that passed its own bound is judged by that one
                 // status read: the requested state there settles the step as done, recorded
                 // with the timeout and the read; any other read fails it with the existing code,
@@ -1750,6 +1805,37 @@ impl HostShared {
                 }
             }
         };
+        // Since 0.12.200: the read that found the started emulator ready names it too. One that is not
+        // the instance's is bound to nothing and prepared for nothing; it is left running, as what it
+        // runs is not the instance's to end.
+        if action != EmulatorInstanceAction::Stop && outcome.instance_name.is_some() {
+            let refusal = match self.judge_emulator_ready(
+                instance_id,
+                &resolved.instance_alias,
+                &mut outcome,
+            )? {
+                EmulatorNameVerdict::Other(refusal) => Some(no_own_emulator(instance_id, *refusal)),
+                EmulatorNameVerdict::Unsettled(detail) => {
+                    Some(super::emulator_name::name_read_refusal(
+                        instance_id,
+                        &resolved.instance_alias,
+                        detail,
+                    ))
+                }
+                EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => None,
+            };
+            if let Some(refusal) = refusal {
+                return Err(self.control_failed(
+                    mode,
+                    links,
+                    record_action,
+                    refusal,
+                    RuntimeReceiptState::Failed,
+                    EffectDisposition::Indeterminate,
+                    None,
+                ));
+            }
+        }
         // #503 MEM-4 (the coordinator's ruling of 12-02): every Stop of any kind that did not fail
         // comes here, and one that returned its emulator stopped (no process in its outcome; a
         // Stop the status read after its timeout settled as done included; EMU-HANG H1: and an
@@ -2012,7 +2098,17 @@ impl HostShared {
         }
         let started_ms = self.monotonic_ms()?;
         let mut last = first.cloned();
-        if self.read_until_stopped(resolved, started_ms.saturating_add(bound_ms), &mut last)? {
+        if self
+            .read_until_stopped(resolved, started_ms.saturating_add(bound_ms), &mut last)
+            .map_err(|error| {
+                self.control_read_failed(
+                    mode,
+                    links,
+                    record_action,
+                    error.with_note(stop_failure.record_outcome()),
+                )
+            })?
+        {
             return Ok(PreviousExit::Exited {
                 ended: 0,
                 waited_ms: self.monotonic_ms()?.saturating_sub(started_ms),
@@ -2021,7 +2117,15 @@ impl HostShared {
         // #503 EMU-UNSTOP: the end of the instance's own emulator process, then the same wait.
         let mut unstopped = None;
         if !self.fatal.is_shutdown_requested() {
-            if self.end_unstoppable_instance()? {
+            if self.other_emulator_holds(instance_id)? {
+                // Since 0.12.200 (`emulator_name.rs`): what runs under the number is another
+                // emulator's process, as one of the reads above told.
+                unstopped = Some(Unstopped {
+                    problem: InstanceProcessProblem::InstanceHeld,
+                    os_error: None,
+                    ended: 0,
+                });
+            } else if self.end_unstoppable_instance()? {
                 // EMU-HANG H6: an automatic Stop ends nothing of an instance a pause or an
                 // operator's request has come to hold since it was sent.
                 if mode.automatic_stop() && self.held_for_operator(resolved)? {
@@ -2034,8 +2138,9 @@ impl HostShared {
                 // EMU-HANG H5: renewed before the end, to cover the end, the second wait and its
                 // last status read; nothing is renewed after the end, so no refused renewal can
                 // follow an ended process.
-                let after_end_ms =
-                    PROCESS_END_ALLOWANCE_MS.saturating_add(exit_wait_cover_ms(bound_ms));
+                let after_end_ms = NAME_CHECK_MS
+                    .saturating_add(PROCESS_END_ALLOWANCE_MS)
+                    .saturating_add(exit_wait_cover_ms(bound_ms));
                 if let Err(refused) = mode.renew_for_exit_wait(self, after_end_ms) {
                     return Err(self.renewal_refused(
                         mode,
@@ -2046,14 +2151,32 @@ impl HostShared {
                         effect,
                     ));
                 }
+                self.check_next_control(resolved, mode, links, record_action)?;
+                if mode.automatic_stop() && self.held_for_operator(resolved)? {
+                    return Ok(PreviousExit::Running(Some(Unstopped {
+                        problem: InstanceProcessProblem::InstanceHeld,
+                        os_error: None,
+                        ended: 0,
+                    })));
+                }
                 match self.end_unstoppable_process(resolved, stop_sent_unix_ms)? {
                     ProcessEndStep::Ended => {
                         let again_ms = self.monotonic_ms()?;
-                        if self.read_until_stopped(
-                            resolved,
-                            again_ms.saturating_add(bound_ms),
-                            &mut last,
-                        )? {
+                        if self
+                            .read_until_stopped(
+                                resolved,
+                                again_ms.saturating_add(bound_ms),
+                                &mut last,
+                            )
+                            .map_err(|error| {
+                                self.control_read_failed(
+                                    mode,
+                                    links,
+                                    record_action,
+                                    error.with_note(stop_failure.record_outcome()),
+                                )
+                            })?
+                        {
                             return Ok(PreviousExit::Exited {
                                 ended: 1,
                                 waited_ms: self.monotonic_ms()?.saturating_sub(started_ms),
@@ -2166,16 +2289,82 @@ impl HostShared {
             }
             self.clock
                 .pause(ADB_BASELINE_POLL_INTERVAL.min(Duration::from_millis(deadline_ms - now_ms)));
-            if let Ok(state) = self
-                .execution()?
-                .read_emulator_instance_state(&resolved.instance_alias)
-            {
+            if let Some(state) = self.read_own_emulator(resolved)? {
                 if !state.process_started {
                     return Ok(true);
                 }
                 *last = Some(state);
             }
         }
+    }
+
+    /// A status failure alone gives no observation. A different name, even when its confirmation
+    /// failed, stops this control instead of letting the wait continue to a forced process end.
+    fn read_own_emulator(
+        &self,
+        resolved: &RegisteredInstance,
+    ) -> RuntimeHostResult<Option<InstanceState>> {
+        let Ok(mut state) = self
+            .execution()?
+            .read_emulator_instance_state(&resolved.instance_alias)
+        else {
+            return Ok(None);
+        };
+        let id = resolved.instance_id();
+        let alias = &resolved.instance_alias;
+        match self.judge_emulator_state(id, alias, &mut state)? {
+            EmulatorNameVerdict::Its => Ok(Some(state)),
+            EmulatorNameVerdict::Unread(_) => Ok(None),
+            EmulatorNameVerdict::Other(refusal) => Err(no_own_emulator(id, *refusal)),
+            EmulatorNameVerdict::Unsettled(detail) => {
+                Err(super::emulator_name::name_read_refusal(id, alias, detail))
+            }
+        }
+    }
+
+    /// An additional launch or a forced end needs a fresh positive identification. The
+    /// earlier command was sent already, so preserve its indeterminate effect on refusal.
+    fn check_next_control(
+        &self,
+        resolved: &RegisteredInstance,
+        mode: &ControlMode<'_>,
+        links: &EventLinksDraft,
+        record_action: EventAction,
+    ) -> Result<(), ControlFailure> {
+        let id = resolved.instance_id();
+        let alias = &resolved.instance_alias;
+        let refused = match self.check_emulator_name(id, alias)? {
+            EmulatorNameVerdict::Its if self.own_key_admitted(id, mode.token())? => return Ok(()),
+            EmulatorNameVerdict::Its => {
+                lapsed_key_refusal(HostLocation::FenceOwnEmulatorControl, mode.token())
+            }
+            EmulatorNameVerdict::Other(refusal) => no_own_emulator(id, *refusal),
+            EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
+                super::emulator_name::name_read_refusal(id, alias, detail)
+            }
+        };
+        Err(self.control_read_failed(mode, links, record_action, refused))
+    }
+
+    fn control_read_failed(
+        &self,
+        mode: &ControlMode<'_>,
+        links: &EventLinksDraft,
+        record_action: EventAction,
+        error: RuntimeHostError,
+    ) -> ControlFailure {
+        if error.is_fatal() {
+            return error.into();
+        }
+        self.control_failed(
+            mode,
+            links.clone(),
+            record_action,
+            error,
+            RuntimeReceiptState::Failed,
+            EffectDisposition::Indeterminate,
+            None,
+        )
     }
 
     /// #503 EMU-UNSTOP: just before a Stop of any kind of `resolved` is sent, while
@@ -2315,7 +2504,7 @@ impl HostShared {
         else {
             return Ok(());
         };
-        if let Err(refused) = mode.renew_for_exit_wait(self, OPERATOR_START_BOUND_MS) {
+        if let Err(refused) = mode.renew_for_exit_wait(self, control_step_ms(action)) {
             let record_action = mode.record_action(action);
             return Err(self.renewal_refused(
                 mode,
@@ -2326,6 +2515,9 @@ impl HostShared {
                 EffectDisposition::Indeterminate,
             ));
         }
+        let checking = self.monotonic_ms()?;
+        self.check_next_control(resolved, mode, links, mode.record_action(action))?;
+        let before_ms = before_ms.saturating_add(self.monotonic_ms()?.saturating_sub(checking));
         *controlled = self
             .execution()?
             .control_instance(&resolved.instance_alias, action);
@@ -2844,8 +3036,19 @@ impl HostShared {
             .map_err(|error| {
                 RuntimeHostError::execution(HostLocation::RebindInstanceEndpoint, &error)
             })?;
+        // Since 0.12.200: a rebinding changes the port alone: the name the emulator is to have stays
+        // this record's (`emulator_name.rs`), whatever the provider's discovery saw.
+        let expected_name = record
+            .adb_endpoint
+            .as_ref()
+            .and_then(ResolvedInstanceEndpoint::discovered_binding)
+            .map(|binding| binding.instance_name().to_owned());
+        let endpoint = rebound.adb_endpoint().cloned();
         record.audit_endpoint = rebound.audit_endpoint().to_owned();
-        record.adb_endpoint = rebound.adb_endpoint().cloned();
+        record.adb_endpoint = match expected_name {
+            Some(name) => endpoint.map(|endpoint| endpoint.with_instance_name(&name)),
+            None => endpoint,
+        };
         record.emulator_state =
             EmulatorRunningState::observed(adb_port.is_some(), observed_at_unix_ms);
         Ok(record.clone())
@@ -3071,6 +3274,19 @@ fn emulator_control_error(
     (error, state, effect)
 }
 
+/// Since 0.12.200: the refusal of a control of `instance_id`, which has no emulator of its own to
+/// control for `refusal`: the start resolved none for its entry, or another is under its number.
+fn no_own_emulator(instance_id: InstanceId, refusal: Outcome) -> RuntimeHostError {
+    let mut error = RuntimeHostError::request(
+        HostCode::EmulatorControlUnavailable,
+        CONTROL_OPERATION,
+        RuntimeErrorCode::InvalidRequest,
+    )
+    .with_caused_by(refusal);
+    error.lifecycle.instance_id = Some(instance_id);
+    error
+}
+
 /// #411 A38: the outcome of a control command that passed its own bound when the one status
 /// read after it, `read`, shows the action's requested state (running after a Start, the process
 /// gone after a Stop): the readings are the read's and a Stop's process check is unknown, since
@@ -3101,6 +3317,7 @@ fn timeout_settled(
         elapsed_ms: failure.elapsed_ms,
         device_process_present: (action == EmulatorInstanceAction::Stop)
             .then_some(DeviceProcessPresence::Unknown),
+        instance_name: read.instance_name.clone(),
     })
 }
 
@@ -3130,17 +3347,15 @@ fn stopped_after_exit(
         player_state: None,
         elapsed_ms: failure.elapsed_ms.saturating_add(waited_ms),
         device_process_present: Some(DeviceProcessPresence::Unknown),
+        instance_name: None,
     })
 }
 
 /// EMU-HANG H5 (the coordinator's rulings of 12-06, fix round 1): the longest a wait for the old
-/// emulator of `bound_ms` takes: its bound, and the one status read (`MuMuManager info`, bounded by
-/// `MUMU_MANAGER_COMMAND_TIMEOUT`) it may start just before that bound.
+/// emulator of `bound_ms` takes: its bound and the last status read it may start just before
+/// the bound, including the one immediate confirmation of a different name.
 fn exit_wait_cover_ms(bound_ms: u64) -> u64 {
-    let last_read_ms =
-        u64::try_from(actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT.as_millis())
-            .unwrap_or(u64::MAX);
-    bound_ms.saturating_add(last_read_ms)
+    bound_ms.saturating_add(NAME_CHECK_MS)
 }
 
 /// #503 EMU-UNSTOP: `outcome` with why nothing let the old emulator stop (`unstopped`): the

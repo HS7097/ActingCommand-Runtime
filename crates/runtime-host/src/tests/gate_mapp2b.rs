@@ -3275,6 +3275,69 @@ fn lone_run(bench: &Bench) -> LoneRun {
     }
 }
 
+// C has a startup package. A different name must stop the scheduled run before its
+// switch reads the foreground. A failed confirmation is retryable without a failure streak.
+#[test]
+fn emulator_name_7d_a_scheduled_run_checks_before_its_switch() {
+    use super::emulator_controller::ScriptedName;
+    for confirmation in [
+        ScriptedName::Named("neutral-other"),
+        ScriptedName::Silent,
+        ScriptedName::Unnamed,
+        ScriptedName::Named("neutral-third"),
+    ] {
+        let bench = Bench::lone_startup();
+        let state = bench.state(C);
+        bind_fake_emulator(&bench.host, C, bench.id(C), state);
+        let reads = bench.count_front_reads(C, LAUNCHER);
+        let before = state.input_count.load(Ordering::Acquire);
+        let context = bench.grant(&bench.evaluate(POLICY_NOW_UNIX_MS), TASK_C);
+        state
+            .emulator
+            .script_name(ScriptedName::Named("neutral-other"));
+        let held = confirmation == ScriptedName::Named("neutral-other");
+        state.emulator.script_name(confirmation);
+        let mark = bench.head();
+        let error = bench
+            .run(&context)
+            .expect_err("a different name refuses this run");
+        let expected = if held {
+            HostCode::InstanceNotRunning
+        } else {
+            HostCode::EmulatorStateReadFailed
+        };
+        assert_eq!(error.code(), expected.as_str());
+        let events = bench.events_after(mark);
+        assert_eq!(
+            failed_settlement(&events, context.decision_id()).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(reads.load(Ordering::Acquire), 0);
+        assert_eq!(state.input_count.load(Ordering::Acquire), before);
+        assert!(bench.actions(C).is_empty());
+        assert!(!startup_scheduled(&events));
+        assert!(!ladder_started(&events));
+        assert_eq!(
+            bench.host.instance_claims_for_test(C).expect("claims"),
+            (None, Vec::new())
+        );
+        if !held {
+            assert!(bench.owes_rerun(C, TASK_C));
+            assert!(events.iter().any(|event| matches!(
+                event.payload(),
+                EventPayload::Policy(PolicyPayload::ExecutionRecorded(record))
+                if matches!(record.policy_result(), PolicyExecutionOutcome::Failed { failure }
+                    if failure.condition.is_some_and(|condition| condition.refunded)
+                        && failure.consecutive_same_error == 0 && failure.escalation_streak == 0)
+            )));
+            assert!(!events.iter().any(|event| matches!(event.payload(),
+                EventPayload::Runtime(actingcommand_contract::RuntimePayload::Failed(record))
+                    if record.outcome().is(HostCode::EmulatorNameMismatch))));
+        }
+        bench.close();
+    }
+}
+
 /// SWITCH-LONE, the coordinator's ruling A5 (in front): C, alone on its device, declares the
 /// startup package and its own application is in front. Its policy run's switch reads the front
 /// once and does nothing more: no command reaches any device, no startup package is scheduled,

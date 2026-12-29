@@ -8973,8 +8973,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, whose refusal is then the caused_by link. Session admission, a monitor probe or a readiness check could not proceed.",
-      "common_causes": "Discovery had no bound endpoint, the status read failed with a pending binding, the emulator was stopped, possibly by an idle action, or the instance's entry names an emulator the start did not find.",
+      "description": "The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, or another emulator than its own is under its number, whose refusal is then the caused_by link. Session admission, a monitor probe or a readiness check could not proceed.",
+      "common_causes": "Discovery had no bound endpoint, the status read failed with a pending binding, the emulator was stopped, possibly by an idle action, the instance's entry names an emulator the start did not find, or its number was given to another emulator.",
       "handling": "Check actual process state, binding and any intended idle hold. Respect the hold; confirm a usable endpoint before session work. Do not start a second instance blindly."
     },
     "instance_worker_spawn_failed": {
@@ -20792,8 +20792,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The provider denied emulator control because it held no discovered emulator binding for the instance. It did not call the manager for that step.",
-      "common_causes": "The instance is registered without emulator discovery, for example by an explicit registration, so no manager executable is bound to it; or (since 0.12.200) the start did not resolve the emulator its entry names, whose refusal is the caused_by link. An alias missing from the provider registry produces the same code, but instance resolution normally refuses it earlier as instance_unknown; seeing that case here would mean that the host and provider registrations disagree.",
+      "description": "Emulator control was denied because no emulator of the instance's own is known: the provider held no discovered emulator binding for it, or (since 0.12.200) another emulator is under its number. The manager was not called for that step, except where a start found the other emulator only once it ran.",
+      "common_causes": "The instance is registered without emulator discovery, for example by an explicit registration, so no manager executable is bound to it; or (since 0.12.200) the start did not resolve the emulator its entry names, or its number was given to another emulator, whose refusal is the caused_by link. An alias missing from the provider registry produces the same code, but instance resolution normally refuses it earlier as instance_unknown; seeing that case here would mean that the host and provider registrations disagree.",
       "handling": "Verify registration and discovery for the intended instance. Check prior restart steps and observed state before requesting control again."
     },
     "emulator_control_unsupported": {
@@ -24896,12 +24896,96 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.9",
-      "description": "The host could not read emulator state during a check or watch operation. The running state remains unconfirmed by this read.",
-      "common_causes": "The emulator state provider returned an error while polling or rechecking a claim.",
+      "description": "The host could not read emulator state during a check or watch operation. The running state remains unconfirmed by this read. Since 0.12.200 also a read that was answered without telling which emulator is under the instance's number (check_emulator_name): what the host concluded of it last stands.",
+      "common_causes": "The emulator state provider returned an error while polling or rechecking a claim, or its answer named no emulator, or two answers in a row named two different ones.",
       "handling": "Check the enclosing operation and obtain a fresh process and endpoint reading. Do not start another emulator because a read failed."
+    },
+    "emulator_name_mismatch": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "instance_index": "required",
+        "instance_name": "required",
+        "instances": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "Another emulator than the one the instance was last bound to is under the number its entry names, by its name: instance_name is the name of its own, instances the emulator there now. The instance is held: the host starts, stops, presses and runs nothing on it, and every other instance goes on. Its account is untouched.",
+      "common_causes": "The instance's emulator was deleted and another one got its number, emulators were put in another order in the vendor's tool, or the emulator was renamed there.",
+      "handling": "Find the emulator named instance_name in the vendor's tool. If it moved, correct instance_index in the entry or put it back under its original number. If it was only renamed, run actinglab emu selfcheck <instance> --accept-name \"<name>\" for each application using it. Resolve every hold before rolling back to a build that does not check names."
+    },
+    "emulator_name_changed_with_number": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "instance_index": "required",
+        "instance_name": "required",
+        "instances": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "At this start the instance's entry names another number than the one the instance was last bound to, and the emulator there has another name too: instance_index and instance_name are the ones now, instances those before. The entry is taken at its word and the instance goes on.",
+      "common_causes": "The instance was moved to another emulator while the Runtime was down, or its emulator got both a new number and a new name; a number mixed up in the configuration looks the same.",
+      "handling": "Check that the emulator named instance_name is the one meant for the instance. If it is not, correct instance_index in its entry before anything runs on it."
+    },
+    "emulator_names_shared": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "aliases": "required",
+        "instance_name": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "Several emulators that entries name by number have the same name. If their numbers were exchanged, the host could not tell, since it knows an emulator again by its name. Nothing is held.",
+      "common_causes": "The emulators were made by copying one, or keep the name the vendor's tool gave them.",
+      "handling": "Give each emulator a name of its own in the vendor's tool, then run a self-check of each renamed instance that accepts its new name."
+    },
+    "emulator_name_not_accepted": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "instance_name": "required",
+        "instance_index": "optional",
+        "instances": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "A self-check was to accept instance_name as the present name of the instance's emulator, and the emulator under its number does not have that name now, or its name could not be read. Nothing was changed and no check was made.",
+      "common_causes": "The name was mistyped, the emulator under the number is another one than thought, the vendor's tool did not answer, or the instance is not bound to an emulator by discovery.",
+      "handling": "Compare the name in instances with the one given, to the letter. Give the present name only if that emulator is the instance's own; otherwise correct the number in its entry."
     },
     "emulator_restart_previous_instance_running": {
       "category": "error",
@@ -28494,6 +28578,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "Reading a contained run's ledger chain through the current head before checking for a prior terminal or conflicting summary."
+    },
+    "check_emulator_name": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.200",
+      "description": "Checking by its name whether the emulator under an instance's number is still the instance's own, at a start, at every read of its status, before its emulator is started or stopped, before a run, and when a person accepts its present name."
     },
     "check_install_cleanup": {
       "owner": "runtime-host",

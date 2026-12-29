@@ -4813,13 +4813,20 @@ impl SchedulingNeeds {
 /// the entry of a person's self-check and ladder drill (whose own `command.rejected` the drill
 /// writes). Since 0.12.200 an instance whose emulator the start's discovery did not resolve is
 /// refused every operation here the same way, its cause that refusal: nothing reaches its stand-in
-/// registration either.
+/// registration either. So is one held for another emulator under its number (`emulator_name.rs`),
+/// but for a preparation, whose own read of the number says whether the hold still stands before it
+/// opens anything.
 pub(super) fn device_system_refusal(
     instance: &RegisteredInstance,
     operation: DeviceOperation,
     location: impl Into<Location>,
 ) -> Option<RuntimeHostError> {
-    let cause = if let Some(refusal) = instance.unresolved_emulator() {
+    let without_emulator = if matches!(operation, DeviceOperation::Preparation) {
+        instance.entry_unresolved()
+    } else {
+        instance.unresolved_emulator()
+    };
+    let cause = if let Some(refusal) = without_emulator {
         refusal.clone()
     } else if operation.has_backend_on(instance.handset_system()?) {
         // Workflow #479 F-3a: split by operation: the capture's backend and the input's.

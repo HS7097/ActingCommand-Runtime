@@ -239,6 +239,7 @@
 //! (`place_emulator_host`), which never holds it.
 
 use super::emulator_host::PlacementReads;
+use super::emulator_name::EmulatorNameVerdict;
 use super::emulator_watch::{SkippedStart, WatchKind, WatchSkipReason, start_skip_outcome};
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::HostClaim;
@@ -1041,6 +1042,17 @@ enum WatchRead {
     Recognize,
 }
 
+/// Since 0.12.200: what a claim's last status read says, and of whose emulator
+/// (`read_claimed_emulator`).
+enum ClaimedRead {
+    /// The status of the instance's emulator.
+    Its(InstanceState),
+    /// Another emulator is under the instance's number, which holds the instance.
+    Other,
+    /// No status, or not whose it is: `emulator_state_read_failed`.
+    Unread(Box<Outcome>),
+}
+
 /// The network wait (P3).
 enum NetworkWait {
     /// The next read is due at this monotonic time.
@@ -1617,11 +1629,8 @@ impl HostShared {
         &self,
         pending: &PendingAutostart,
     ) -> RuntimeHostResult<Option<HoldEnd>> {
-        match self
-            .execution()?
-            .read_emulator_instance_state(&pending.instance_alias)
-        {
-            Ok(state)
+        match self.read_claimed_emulator(pending)? {
+            ClaimedRead::Its(state)
                 if self.recognition_still_needed(
                     pending.instance_id,
                     &pending.instance_alias,
@@ -1630,15 +1639,43 @@ impl HostShared {
             {
                 Ok(None)
             }
-            Ok(state) => Ok(Some(HoldEnd::Unneeded(Box::new(state)))),
-            Err(error) => Ok(Some(HoldEnd::Unread(Box::new(
-                self.emulator_watch_read_failure(
-                    &pending.instance_alias,
-                    HostLocation::RunEmulatorAutostart,
-                    error.to_string(),
-                ),
-            )))),
+            ClaimedRead::Its(state) => Ok(Some(HoldEnd::Unneeded(Box::new(state)))),
+            // Held since that read: `held_after_last_read` ends the claim.
+            ClaimedRead::Other => Ok(None),
+            ClaimedRead::Unread(unread) => Ok(Some(HoldEnd::Unread(unread))),
         }
+    }
+
+    /// The last status read of a claim (`recognition_unneeded`, `watch_start_unneeded`), on its key.
+    /// Since 0.12.200 (`emulator_name.rs`) with whose status it is: another emulator under the
+    /// instance's number holds the instance, which the claim's next question
+    /// (`automatic_start_hold`) answers. No name, even in an otherwise successful status read,
+    /// cannot authorize a watch start or recognition.
+    fn read_claimed_emulator(&self, pending: &PendingAutostart) -> RuntimeHostResult<ClaimedRead> {
+        let detail = match self
+            .execution()?
+            .read_emulator_instance_state(&pending.instance_alias)
+        {
+            Ok(mut state) => match self.judge_emulator_state(
+                pending.instance_id,
+                &pending.instance_alias,
+                &mut state,
+            )? {
+                EmulatorNameVerdict::Its => return Ok(ClaimedRead::Its(state)),
+                EmulatorNameVerdict::Other(_) => return Ok(ClaimedRead::Other),
+                EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
+                    detail
+                }
+            },
+            Err(error) => error.to_string(),
+        };
+        Ok(ClaimedRead::Unread(Box::new(
+            self.emulator_watch_read_failure(
+                &pending.instance_alias,
+                HostLocation::RunEmulatorAutostart,
+                detail,
+            ),
+        )))
     }
 
     /// The checks of every tick, in order: a drain or a shutdown; the renewal; an operator
@@ -1738,6 +1775,11 @@ impl HostShared {
     /// of its device, as `skip_reason` `person_required` at the wait's observation (its first
     /// time), so no automatic start, an idle wake's after relief's stop included, starts the
     /// emulator of a waiting instance; its startup package waits at the routine gate in any case.
+    ///
+    /// Since 0.12.200 (`emulator_name.rs`), after the two pauses and before a person's wait: another
+    /// emulator than the instance's own is under its number, as `skip_reason`
+    /// `emulator_name_mismatch` at the time the hold began. Its endpoint is pending, and the daemon
+    /// start starts what is pending: without this it would start somebody else's emulator.
     pub(super) fn automatic_start_hold(
         &self,
         alias: &str,
@@ -1770,6 +1812,12 @@ impl HostShared {
                     revision: pause.revision,
                 }));
             }
+        }
+        if let Some(since_unix_ms) = self.other_emulator_holding_alias(alias)? {
+            return Ok(Some(AutomaticStartHold {
+                reason: WatchSkipReason::EmulatorNameMismatch,
+                revision: since_unix_ms,
+            }));
         }
         if !person {
             return Ok(None);
@@ -2040,7 +2088,7 @@ impl HostShared {
                 );
             }
         };
-        let started = self.drive_configured_start(&validated, &resolved, links, key);
+        let started = self.drive_configured_start(&validated, &resolved, links, key, pending.watch);
         // #486 ASLEEP-1 (register §1.497, ruling 6): an idle wake's start drove the emulator's
         // Start, so the wake is one the idle check must see answered by a scheduled run admitted
         // on the instance before it stops that emulator again.
@@ -2078,22 +2126,16 @@ impl HostShared {
         if !pending.watch {
             return Ok(WatchRead::Start);
         }
-        match self
-            .execution()?
-            .read_emulator_instance_state(&pending.instance_alias)
-        {
-            Ok(state) if self.needs_recognition(pending.instance_id, &state)? => {
+        match self.read_claimed_emulator(pending)? {
+            ClaimedRead::Its(state) if self.needs_recognition(pending.instance_id, &state)? => {
                 Ok(WatchRead::Recognize)
             }
-            Ok(state) if state.process_started => Ok(WatchRead::End(HoldEnd::Running)),
-            Ok(_) => Ok(WatchRead::Start),
-            Err(error) => Ok(WatchRead::End(HoldEnd::Unread(Box::new(
-                self.emulator_watch_read_failure(
-                    &pending.instance_alias,
-                    HostLocation::RunEmulatorAutostart,
-                    error.to_string(),
-                ),
-            )))),
+            ClaimedRead::Its(state) if state.process_started => {
+                Ok(WatchRead::End(HoldEnd::Running))
+            }
+            // Held since that read: `held_after_last_read` ends the claim before its Start.
+            ClaimedRead::Its(_) | ClaimedRead::Other => Ok(WatchRead::Start),
+            ClaimedRead::Unread(unread) => Ok(WatchRead::End(HoldEnd::Unread(unread))),
         }
     }
 

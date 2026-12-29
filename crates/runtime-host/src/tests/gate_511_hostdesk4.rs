@@ -261,6 +261,41 @@ fn hostdesk4_a_refused_launch_of_any_instance_withdraws_the_host_program_and_lau
 // Each start completes after two launches and one withdrawal.
 #[test]
 fn hostdesk4_a_fresh_runtime_withdraws_on_a_launch_refused_by_exit_or_envelope() {
+    // Between the two dispatches the number changes hands. Even an inconclusive second
+    // read prevents a second launch, while the first refusal and withdrawal stay visible.
+    for confirmed in [false, true] {
+        use super::emulator_controller::{FAKE_EMULATOR_NAME, ScriptedName};
+        let root = TempDir::new().expect("tempdir");
+        let state = x_state();
+        let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+        let reads = reads_of(background_host());
+        let script = placements(Vec::new());
+        let host = hostdesk_host(&root, instance_id(), &state, &clock, &reads, &script);
+        stop(&host, A, 7_490);
+        state.emulator.script_control(START, refused(1));
+        state
+            .emulator
+            .script_name(ScriptedName::Named(FAKE_EMULATOR_NAME));
+        state
+            .emulator
+            .script_name(ScriptedName::Named("neutral-other"));
+        state.emulator.script_name(if confirmed {
+            ScriptedName::Named("neutral-other")
+        } else {
+            ScriptedName::Silent
+        });
+        let result = control(&host, A, START, 7_491);
+        assert_eq!(result.state(), RuntimeReceiptState::Failed, "{result:?}");
+        assert!(result.outcome().is(if confirmed {
+            HostCode::EmulatorControlUnavailable
+        } else {
+            HostCode::EmulatorStateReadFailed
+        }));
+        assert_eq!(emulator_starts(&state), 1);
+        assert_eq!(withdrawal_records(&host).len(), 1);
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close host");
+    }
     let refusals = [
         refused(1),
         failed(DeviceStage::MumuManagerControlErrcode.location(), Some(0)),

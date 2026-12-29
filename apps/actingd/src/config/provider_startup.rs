@@ -821,6 +821,10 @@ fn resolve_declared_instance(
         report.version.to_string(),
         instance.mumu_manager_path.clone(),
     );
+    let binding = match key {
+        InstanceBindingKey::Index(_) => binding,
+        InstanceBindingKey::Name(_) => binding.declared_by_name(),
+    };
     let adb_port = instance.adb_port;
     let registration = config
         .device_registration(adb_path, adb_host, adb_port)

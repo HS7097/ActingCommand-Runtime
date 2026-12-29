@@ -870,6 +870,7 @@ fn ios_run_h8_a_persons_self_check_of_an_ios_handset_probes_and_takes_a_frame() 
         &host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
         4890,
     );

@@ -51,6 +51,7 @@ fn booting_state() -> crate::InstanceState {
         player_state: None,
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: stopped_state().instance_name,
     }
 }
 

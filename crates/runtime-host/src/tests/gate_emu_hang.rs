@@ -798,6 +798,24 @@ fn emu_hang_3_a_persons_single_stop_still_ends_no_process() {
 // no status read, no end, no unverified stop, the action done.
 #[test]
 fn emu_hang_4_a_healthy_idle_stop_records_as_before() {
+    // A changed name that cannot be confirmed sends no Stop and creates neither a wake
+    // nor the failed-stop cooldown. The next check can stop the right emulator.
+    {
+        use super::emulator_controller::ScriptedName;
+        let hang = hang_host(None, json!({}));
+        hang.x_state
+            .emulator
+            .script_name(ScriptedName::Named("neutral-other"));
+        hang.x_state.emulator.script_name(ScriptedName::Silent);
+        let (_, at) = idle_stop(&hang, 1);
+        assert_eq!(stops(&hang.x_state), 0);
+        assert!(kept_rows(&hang.host).is_none_or(|rows| rows.is_empty()));
+        hang.clock.set_unix_ms(at + MINUTE);
+        idle_stop(&hang, 2);
+        assert_eq!(stops(&hang.x_state), 1);
+        assert!(held_records(&hang.host, hang.x).is_empty());
+        hang.host.close().expect("close the host");
+    }
     let processes = instance_zero(true);
     let hang = hang_host(Some(Arc::clone(&processes)), json!({}));
     let before = head(&hang.host);
@@ -1166,6 +1184,46 @@ fn stop_now(started: &Started) {
 // stopped, the Stop is done: no failure, no refusal, the action done, the endpoint pending.
 #[test]
 fn emu_hang_10_a_last_status_read_near_its_bound_still_ends_the_process_and_the_stop_is_done() {
+    // A changed name in the terminal status read, followed by an unanswered confirmation,
+    // cannot be discarded as a missed sample. No forced end or subsequent launch.
+    {
+        let clock = Arc::new(StepClock::new());
+        let processes = instance_zero(true);
+        let started = stepped_stop(&clock, &processes);
+        let state = Arc::clone(&started.x_state);
+        let before = head(&started.host);
+        clock.arm(
+            EXIT_WAIT_MS,
+            19_900,
+            Some(Box::new(move || {
+                let mut other = super::emulator_controller::running_state(
+                    super::emulator_controller::FAKE_EMULATOR_PORT,
+                );
+                other.instance_name = Some("neutral-other".to_owned());
+                state.emulator.script_read(other);
+            })),
+        );
+        stop_now(&started);
+        assert_eq!(
+            started.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+            Some(1)
+        );
+        assert!(clock.stepped());
+        assert!(processes.ended().is_empty());
+        assert!(
+            failed_codes(&started.host, started.x, before)
+                .iter()
+                .any(|code| code == HostCode::EmulatorStateReadFailed.as_str())
+        );
+        assert!(
+            started
+                .host
+                .fatal_error()
+                .expect("runtime health")
+                .is_none()
+        );
+        started.host.close().expect("close the host");
+    }
     let clock = Arc::new(StepClock::new());
     let processes = instance_zero(true);
     let started = stepped_stop(&clock, &processes);

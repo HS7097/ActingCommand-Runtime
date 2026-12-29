@@ -305,6 +305,25 @@ fn input_maintenance_end(input: &PolicyExecutionInput) -> bool {
     )
 }
 
+/// No task step ran when the name under the emulator number could not be confirmed. This
+/// condition is retryable even for a sensitive task. The switch's startup package passes
+/// this same refusal through.
+fn name_unconfirmed(input: &PolicyExecutionInput) -> bool {
+    let PolicyExecutionInput::Failed {
+        outcome,
+        class: PolicyFailureClass::Recoverable,
+        ..
+    } = input
+    else {
+        return false;
+    };
+    outcome.is(HostCode::EmulatorStateReadFailed)
+        && outcome
+            .value("operation")
+            .and_then(serde_json::Value::as_str)
+            == Some(HostLocation::CheckEmulatorName.as_str())
+}
+
 /// Workflow #490 ENTRY-A fix round 5 (ruling 1): whether `input` is a failure whose identity's `F`
 /// is an entry failure's (`i…`): with a condition, a failure at the entry, which settles as any
 /// task's, a sensitive task's too.
@@ -1804,7 +1823,10 @@ impl PolicyControlState {
         // condition, which a sensitive task's does only when it executed no step of its own
         // ([`Self::maintenance_condition`]).
         let sensitive = task.sensitive
-            && !(condition.is_some() && (input_at_entry(input) || input_maintenance_end(input)));
+            && !(condition.is_some()
+                && (input_at_entry(input)
+                    || input_maintenance_end(input)
+                    || name_unconfirmed(input)));
         // Only a recoverable failure of a task that is not sensitive settles by a condition: its
         // record continues, and a sensitive or severe failure pauses (register S1).
         if condition.is_some()
@@ -2028,6 +2050,15 @@ impl PolicyControlState {
             return Ok(ConditionDecision::Ordinary);
         };
         let (task, profile) = task_and_profile(catalog, intent)?;
+        if name_unconfirmed(input) {
+            // Neither a task failure nor an exhausted rerun: this dispatch never got past
+            // the identity check. Give its counts back and leave the pair eligible.
+            return Ok(ConditionDecision::Condition(PolicyConditionSettlement {
+                refunded: true,
+                count: 1,
+                expires_at_unix_ms: condition_window_end(profile, admission)?,
+            }));
+        }
         if task.sensitive
             || !rule
                 .condition_codes

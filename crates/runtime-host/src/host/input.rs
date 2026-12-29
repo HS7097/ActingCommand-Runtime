@@ -11,7 +11,7 @@ use actingcommand_contract::outcome::Code;
 /// #411 A47: whose key an application command runs on, which decides what a backend failure
 /// does to that key.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ApplicationKey {
+pub(super) enum ApplicationKey<'a> {
     /// The command's own lease (an `ApplicationLifecycle` request's claim) or a run's: a backend
     /// failure ends a command's own lease as every failed device step does; a run's lease ends
     /// with the run.
@@ -20,6 +20,10 @@ pub(super) enum ApplicationKey {
     /// the ladder whatever the command's result, so the climb goes on to its next configured
     /// rung and the ladder releases its key at its end.
     Ladder,
+    /// The idle close or application-restart rung already checked the name on this key,
+    /// before querying the foreground or probing ADB. The idle close also needs to know
+    /// whether the command actually reached the backend.
+    CheckedStop(Option<&'a std::cell::Cell<bool>>),
 }
 
 /// The refusal of an input the instance's input does not perform, nothing sent
@@ -97,7 +101,7 @@ pub(super) struct InputAnswer {
 enum ApplicationOf<'a> {
     /// The instance the key's token names, on the key `ApplicationKey` says (every command
     /// before MAPP-2a).
-    KeyHolder(ApplicationKey),
+    KeyHolder(ApplicationKey<'a>),
     /// Another member of the key holder's device group (`contracts/device-group.md`, "The switch
     /// before a run", step 2): its application, its registration and its links, on the key of
     /// the holder's run, which stays with that run whatever the command's result.
@@ -938,7 +942,7 @@ impl HostShared {
         action: ApplicationLifecycleAction,
         connection_id: ConnectionId,
         run_links: Option<RuntimeRunLinks>,
-        key: ApplicationKey,
+        key: ApplicationKey<'_>,
     ) -> Result<OperationSuccess, RequestFailure> {
         self.application_control_for_step(
             request,
@@ -963,7 +967,7 @@ impl HostShared {
         action: ApplicationLifecycleAction,
         connection_id: ConnectionId,
         run_links: Option<RuntimeRunLinks>,
-        key: ApplicationKey,
+        key: ApplicationKey<'_>,
         source_step: Option<ActionId>,
     ) -> Result<OperationSuccess, RequestFailure> {
         self.control_application_of(
@@ -1081,7 +1085,23 @@ impl HostShared {
             let holder = self.validated_instance(request, token, connection_id)?;
             let transferred =
                 self.transfer_preempted_while_guarded(token, connection_id, &admission)?;
-            (member.cloned().unwrap_or(holder), transferred)
+            let resolved = member.cloned().unwrap_or(holder);
+            // Idle and recovery checked before their first query on this key. Other commands
+            // outside a run must check now. Every path still asks the live hold below.
+            if !transferred
+                && run_links.is_none()
+                && !matches!(key, Some(ApplicationKey::CheckedStop(_)))
+                && resolved.unresolved_emulator().is_none()
+                && let Some(refused) =
+                    self.emulator_action_refusal(target, &resolved.instance_alias)?
+            {
+                return Err(RequestFailure::request(
+                    refused,
+                    RuntimeReceiptState::Denied,
+                    None,
+                ));
+            }
+            (resolved, transferred)
         };
         if transferred {
             return Err(self.scheduler_denied_error(
@@ -1174,6 +1194,14 @@ impl HostShared {
                             };
                         }
                     };
+                // The admission guard was released between validation and this critical
+                // action. A hold observed in that gap still prevents all endpoint use.
+                if let Err(error) = self.check_held_emulator(target) {
+                    return CriticalActionReport::Failed {
+                        error: ActionFailure::scheduler(error),
+                        effect: EffectDisposition::NotPerformed,
+                    };
+                }
                 // ResourceClose is finished and its witness reclaimed before the separate
                 // Business admission. Keep capture admission locked across both phases.
                 match self.prepare_application_resources_result(
@@ -1270,6 +1298,9 @@ impl HostShared {
                         };
                     }
                 };
+                if let Some(ApplicationKey::CheckedStop(Some(sent))) = key {
+                    sent.set(true);
+                }
                 match execution.control_application_retained_with_registration_guard(
                     &instance_alias,
                     action,

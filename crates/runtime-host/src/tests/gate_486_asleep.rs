@@ -405,6 +405,7 @@ impl Sleepy {
                     &ids,
                     RuntimeOperation::SelfCheckInstance {
                         instance_alias: ALIAS.to_owned(),
+                        accept_name: None,
                     },
                 ),
                 ConnectionId::new(4_861).expect("connection"),
@@ -4135,6 +4136,7 @@ fn self_check_failure(replay: &Replay, unix_ms: u64) -> Option<String> {
                 &ids,
                 RuntimeOperation::SelfCheckInstance {
                     instance_alias: ALIAS.to_owned(),
+                    accept_name: None,
                 },
             ),
             ConnectionId::new(4_863).expect("connection"),

@@ -329,6 +329,7 @@ fn r0b_a_self_check_a_reconnect_and_an_emulator_control_show_while_they_hold_the
     }));
     let check = client.request(RuntimeOperation::SelfCheckInstance {
         instance_alias: ALIAS.to_owned(),
+        accept_name: None,
     });
     let checked = client.send(&check);
     assert_eq!(

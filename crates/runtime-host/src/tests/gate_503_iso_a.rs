@@ -171,6 +171,7 @@ fn self_check(host: &RuntimeHost, alias: &str) -> SchedulingResumeSelfCheck {
                 &ids,
                 RuntimeOperation::SelfCheckInstance {
                     instance_alias: alias.to_owned(),
+                    accept_name: None,
                 },
             ),
             ConnectionId::new(SELF_CHECK_CONNECTION).expect("connection"),
@@ -508,6 +509,7 @@ fn iso_a_h4_a_panic_holding_a_shared_lock_latches_at_the_next_touch() {
             &IdentifierIssuer::new().expect("identifier issuer"),
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: Y_ALIAS.to_owned(),
+                accept_name: None,
             },
         ),
         ConnectionId::new(SELF_CHECK_CONNECTION).expect("connection"),

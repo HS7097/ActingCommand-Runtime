@@ -558,6 +558,7 @@ fn acipb_wire_fix1_a_busy_or_sleeping_open_makes_its_instance_unavailable_with_i
                     &ids,
                     RuntimeOperation::SelfCheckInstance {
                         instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+                        accept_name: None,
                     },
                 ),
                 ConnectionId::new(5_153).expect("connection"),

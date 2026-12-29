@@ -1553,6 +1553,8 @@ pub struct DiscoveredInstanceBinding {
     instance_name: String,
     provider_version: String,
     mumu_manager_path: PathBuf,
+    /// Since 0.12.200: whether the entry names its emulator by `instance_name`, not by its number.
+    declared_by_name: bool,
 }
 
 impl DiscoveredInstanceBinding {
@@ -1567,7 +1569,26 @@ impl DiscoveredInstanceBinding {
             instance_name: instance_name.into(),
             provider_version: provider_version.into(),
             mumu_manager_path: mumu_manager_path.into(),
+            declared_by_name: false,
         }
+    }
+
+    /// Since 0.12.200: the binding of an entry that names its emulator by `instance_name`: the name
+    /// is what the file says, so a start compares it with no earlier one.
+    pub const fn declared_by_name(mut self) -> Self {
+        self.declared_by_name = true;
+        self
+    }
+
+    /// Since 0.12.200: the binding with `instance_name` as the name the instance's emulator is to
+    /// have (`contracts/provider-startup.md`, "The emulator under a number").
+    pub fn with_instance_name(mut self, instance_name: impl Into<String>) -> Self {
+        self.instance_name = instance_name.into();
+        self
+    }
+
+    pub const fn is_declared_by_name(&self) -> bool {
+        self.declared_by_name
     }
 
     pub const fn instance_index(&self) -> u16 {
@@ -1788,6 +1809,12 @@ impl PendingAdbEndpoint {
     pub const fn discovered_binding(&self) -> &DiscoveredInstanceBinding {
         &self.discovered
     }
+
+    /// Since 0.12.200: as [`ResolvedInstanceEndpoint::with_instance_name`].
+    fn with_instance_name(mut self, instance_name: &str) -> Self {
+        self.discovered = self.discovered.with_instance_name(instance_name);
+        self
+    }
 }
 
 /// The ADB endpoint state of a registered instance: bound to a HOST:PORT target, pending
@@ -1832,6 +1859,21 @@ impl ResolvedInstanceEndpoint {
             Self::Bound(endpoint) => endpoint.discovered_binding(),
             Self::Pending(pending) => Some(pending.discovered_binding()),
             Self::Unresolved(_) => None,
+        }
+    }
+
+    /// Since 0.12.200: the endpoint whose discovery binding, when it has one, says `instance_name`
+    /// is the name its emulator is to have; every other endpoint as it is.
+    pub fn with_instance_name(self, instance_name: &str) -> Self {
+        match self {
+            Self::Bound(mut endpoint) => {
+                endpoint.discovered = endpoint
+                    .discovered
+                    .map(|binding| binding.with_instance_name(instance_name));
+                Self::Bound(endpoint)
+            }
+            Self::Pending(pending) => Self::Pending(pending.with_instance_name(instance_name)),
+            Self::Unresolved(refusal) => Self::Unresolved(refusal),
         }
     }
 }
@@ -2306,6 +2348,14 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
                     DeviceErrorSensitivity::Sensitive,
                 ),
         )
+    }
+
+    /// Since 0.12.200: the name the emulator under the instance's number has now, from one
+    /// [`Self::read_instance_state`], for a caller that needs nothing else of it; `None` when the
+    /// answer names none.
+    fn read_instance_name(&self, instance_alias: &str) -> DeviceResult<Option<String>> {
+        self.read_instance_state(instance_alias)
+            .map(|state| state.instance_name)
     }
 
     /// Completes or reverts the discovery binding of an instance after emulator control:
