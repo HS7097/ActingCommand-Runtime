@@ -50,6 +50,15 @@ pub(super) const TASK_PAGE_FACT_KEY: &str = "task.page";
 /// Single keys outside [`TAKEOVER_INVALIDATED_FAMILIES`] that a takeover also drops.
 const TAKEOVER_INVALIDATED_KEYS: [&str; 1] = [TASK_PAGE_FACT_KEY];
 
+/// Whether the instance fact `key` describes the device: a takeover drops it, and so does (since 0.12.201)
+/// a change of the instance to another kind of device.
+fn describes_the_device(key: &str) -> bool {
+    TAKEOVER_INVALIDATED_FAMILIES
+        .iter()
+        .any(|family| key.starts_with(family))
+        || TAKEOVER_INVALIDATED_KEYS.contains(&key)
+}
+
 /// Settlement fact keys are `task.<catalog_task_id>.<suffix>` (Workflow #308 slice 5b).
 const TASK_LAST_DURATION_SUFFIX: &str = "last_duration_ms";
 const TASK_LAST_OUTCOME_SUFFIX: &str = "last_outcome";
@@ -529,6 +538,28 @@ impl HostShared {
             self.fatal.mark(error.clone())?;
         }
         result
+    }
+
+    /// Since 0.12.201 (Workflow #513, an application between an emulator and a phone; `instance_swap.rs`):
+    /// every fact of `instance_id` that said something of the device it was on is dropped with
+    /// `device_closed`: those a takeover drops of every instance ([`TAKEOVER_INVALIDATED_FAMILIES`],
+    /// [`TAKEOVER_INVALIDATED_KEYS`]), a phone's kept system and binding among them, and those of a
+    /// stopped emulator (`invalidate_stopped_facts`). Its readings of the account, its counts and its
+    /// calibration are of the instance and stay. An absent fact is no error.
+    pub(super) fn invalidate_facts_of_device_before(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        let scope = RuntimeFactScope::Instance { instance_id };
+        let keys = lock(&self.runtime_facts, HostLocation::InvalidateRuntimeFact)?
+            .records()
+            .filter(|record| record.scope == scope && describes_the_device(&record.key))
+            .map(|record| record.key.clone())
+            .collect::<Vec<_>>();
+        for key in keys {
+            self.invalidate_present_fact(instance_id, &key)?;
+        }
+        self.invalidate_stopped_facts(instance_id)
     }
 
     /// Workflow #317 sc3: withdraws the policy availability of a gated physical instance
@@ -1931,10 +1962,7 @@ fn append_takeover_invalidations(
     let mut targets: BTreeMap<InstanceId, Vec<String>> = BTreeMap::new();
     for record in store.records() {
         if let RuntimeFactScope::Instance { instance_id } = &record.scope
-            && (TAKEOVER_INVALIDATED_FAMILIES
-                .iter()
-                .any(|family| record.key.starts_with(family))
-                || TAKEOVER_INVALIDATED_KEYS.contains(&record.key.as_str()))
+            && describes_the_device(&record.key)
         {
             targets
                 .entry(*instance_id)

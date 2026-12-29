@@ -848,6 +848,17 @@ pub(crate) const fn wake_work(action: IdleAction) -> &'static [WakeWork] {
     }
 }
 
+/// Since 0.12.201 (Workflow #513, an application between an emulator and a phone): [`wake_work`] on the
+/// instance that shows `view`. One put to sleep by `stop_emulator` that is on a phone since has no emulator
+/// to start, and the one it left is no one's of this instance: its startup package alone brings it back,
+/// as after `close_app`.
+const fn wake_work_on(action: IdleAction, view: IdleView) -> &'static [WakeWork] {
+    match action {
+        IdleAction::StopEmulator if view.handset.is_some() => CLOSE_APP_WAKE,
+        _ => wake_work(action),
+    }
+}
+
 /// One step the host takes for an instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleStep {
@@ -2769,6 +2780,28 @@ impl IdlePlanner {
         known || queued
     }
 
+    /// Since 0.12.201 (Workflow #513, an application between an emulator and a phone): `alias`, quiet, is on
+    /// another kind of device. What a start restores of it stays, a sleep with its wake (its emulator, if
+    /// that was what slept, may run or be gone: whether it was seen stopped is forgotten, as at a start) and
+    /// a startup package kept queued; everything else the planner knew of it was of the device before.
+    /// What the host keeps is as it was.
+    pub(crate) fn device_changed(&mut self, alias: &str) {
+        self.rest_undeclared.remove(alias);
+        let Some(entry) = self.instances.get_mut(alias) else {
+            return;
+        };
+        match entry.phase {
+            Phase::Acting { .. } | Phase::Idle { .. } | Phase::Woken { .. } => {
+                let always_on_stop = entry.always_on_stop;
+                *entry = InstanceIdle::new(entry.phase, entry.owed_at_start);
+                entry.always_on_stop = always_on_stop;
+            }
+            Phase::Active | Phase::Failed | Phase::Resting | Phase::Rested | Phase::Fronting => {
+                self.instances.remove(alias);
+            }
+        }
+    }
+
     /// W2-B: a start restores `alias` as an instance whose startup package waits queued behind a
     /// scheduling pause; the start queues it again.
     pub(crate) fn restore_startup_queued(&mut self, alias: &str) {
@@ -3301,13 +3334,19 @@ fn wake(
     let switched = match config.action {
         IdleAction::Auto(_) => !view.auto_allows(action),
         // Relief's last resort (0.12.195): relief took this stop under an action that keeps the
-        // emulator on, so such an action in effect is what it was, not a switch.
-        configured if entry.always_on_stop && keeps_always_on(configured) => false,
+        // emulator on, so such an action in effect is what it was, not a switch. Since 0.12.201 not on a
+        // phone, whose emulator is none of its: it has nothing relief could have stopped.
+        configured
+            if entry.always_on_stop && keeps_always_on(configured) && view.handset.is_none() =>
+        {
+            false
+        }
         configured => configured != action,
     };
     if switched || due_now || wake_at_unix_ms.is_some_and(|at| at <= now_unix_ms) {
+        let work = wake_work_on(action, view);
         // PAUSE-AUTO: a wake that would start the emulator waits, owed, for the start to be free.
-        if start_held && wake_work(action).contains(&WakeWork::EmulatorStart) {
+        if start_held && work.contains(&WakeWork::EmulatorStart) {
             entry.phase = Phase::Idle {
                 action,
                 wake_at_unix_ms,
@@ -3334,10 +3373,7 @@ fn wake(
         };
         // The wake's claims hold the instance next: an action waits for a plan made after them.
         entry.in_use_at_unix_ms = Some(now_unix_ms);
-        return Some(IdleStep::Wake {
-            action,
-            work: wake_work(action),
-        });
+        return Some(IdleStep::Wake { action, work });
     }
     entry.phase = Phase::Idle {
         action,

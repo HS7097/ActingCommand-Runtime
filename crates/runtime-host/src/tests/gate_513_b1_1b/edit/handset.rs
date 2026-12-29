@@ -100,8 +100,8 @@ fn phone_provider(
 }
 
 /// The manifest of A, B and C, A and B handsets by their entries, with the rows of A `edit` gives
-/// (none: the file in use). An iOS handset's row of its device system, which the host does not read, is
-/// left out.
+/// (none: the file in use). An iOS handset's row of its device system, which the host reads only to tell
+/// one kind of device from another (`swap`), is left out.
 fn phone_manifest(root: &Path, ids: [InstanceId; 3], edit: Option<&Edit>) -> RuntimeConfigManifest {
     let rows = edit.map_or_else(Vec::new, |edit| (edit.rows)(root));
     let mut file = manifest_over(manifest(&ids), ids, rows);

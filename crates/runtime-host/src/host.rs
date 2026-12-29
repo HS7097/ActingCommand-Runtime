@@ -261,6 +261,9 @@ mod instance_edit;
 mod instance_rebind;
 // Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
 mod instance_remove;
+// Workflow #513 (since 0.12.201): what the change of an entry does beside when it moves its instance
+// between an emulator and a phone.
+mod instance_swap;
 // Workflow #501 E1: the apply of an `ApplyInstanceChange` that changes the external runners alone.
 mod runner_change;
 // Workflow #389 MCP-4: the instance fact read (register W2).
