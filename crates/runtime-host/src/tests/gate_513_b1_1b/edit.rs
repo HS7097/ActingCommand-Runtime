@@ -56,7 +56,7 @@ const TAKEOVER_ENDS: u64 = 3_601_000;
 /// The end of a cool-down window that no test outlives (2100-01-01).
 const WINDOW_END: u64 = 4_102_444_800_000;
 
-/// Rows of A's manifest section, by member; [`RULE_DIRECT_RUNS`], a key of no instance, as it is.
+/// Rows of A's manifest section, by member; the ladder and link section keys as they are.
 type Rows = Vec<(&'static str, FactScalar)>;
 
 /// A file that changes A's entry: the members that differ, what a start of it hands the host beyond
@@ -219,7 +219,10 @@ fn manifest_over(
                 outcome: Outcome::relayed("config_subsystem_configured"),
             });
         }
-        let key = if member == RULE_DIRECT_RUNS {
+        let key = if matches!(
+            member,
+            RULE_DIRECT_RUNS | actingcommand_runtime_config::device_link::OFFLINE_ACTION
+        ) {
             member.to_owned()
         } else {
             instance_key(&id_text(ids[0]), member)

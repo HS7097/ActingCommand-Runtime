@@ -14,6 +14,7 @@
 use super::super::super::gate_398_rd1b::{bound, handset_registration, resolved_handset};
 use super::super::super::gate_398_rd2::instance_facts;
 use super::super::super::gate_479_f3a::bound_ios;
+use super::super::handset::members::stop_at;
 use super::renumber::{
     AFTER, BACKENDS, BEFORE, ByNumber, Emulator, apply_asking_for_the_device, device_of, devices,
     discovered,
@@ -527,6 +528,115 @@ fn swap_h3_the_watch_follows_the_phones_and_no_other_phones_link_moves() {
         assert!(host.fatal_error().expect("runtime health").is_none());
         bench.host.close().expect("close the host");
     }
+
+    // A sample still writing its facts and a reconnect about to use its old transport each
+    // refuse a swap. An old list that has not started either step cannot follow A to a new
+    // registration, even when A has already gone back to a phone under the same alias.
+    swap_during_phone_work();
+}
+
+fn swap_during_phone_work() {
+    fn kick_once(mut rows: Rows) -> Rows {
+        rows.push((
+            actingcommand_runtime_config::device_link::OFFLINE_ACTION,
+            FactScalar::String("kick_once".to_owned()),
+        ));
+        rows
+    }
+
+    let mut ids = [instance_id(), instance_id(), instance_id()];
+    ids.sort_unstable(); // A's sample is first. B keeps the watch open when A leaves.
+    let moving = Moving::new(ids, EACH_WAY[2], true);
+    let phone = Edit {
+        rows: |_| kick_once(phone_rows(DeviceSystem::Android)),
+        ..moved([moving.ends[1], ANDROID])
+    };
+    let emulator = Edit {
+        rows: |_| kick_once(backend_rows(BACKENDS)),
+        ..moved(moving.ends)
+    };
+    let bench = moving.start(|settings| {
+        settings.with_config_manifest(manifest_with(ids, (phone.rows)(moving.root.path())))
+    });
+    let host = &bench.host;
+    pause_released(host, A, 5811);
+    moving.links_up(host, ANDROID);
+    moving.answer(&bench, &emulator);
+    let offline = || {
+        host.device_link_event_for_test(DeviceLinkWatchEvent::Links(BTreeMap::from([(
+            A.to_owned(),
+            DeviceLinkState::Offline,
+        )])))
+    };
+    for point in [MembershipPoint::SampleTaken, MembershipPoint::Reconnecting] {
+        let (reached, go) = stop_at(host, point);
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                if point == MembershipPoint::SampleTaken {
+                    host.device_state_sample_for_test()
+                } else {
+                    offline()
+                }
+            });
+            reached
+                .recv_timeout(GATE_WAIT)
+                .expect("phone work in flight");
+            assert_answer_refused(
+                &bench,
+                InstanceChangeProblem::InstanceNotQuiet,
+                "the phone is busy",
+            );
+            assert_eq!(registry_holds(&bench), ANDROID.held());
+            go.send(()).expect("let the phone finish");
+            worker
+                .join()
+                .expect("the phone thread")
+                .expect("phone work finishes");
+        });
+    }
+    assert_eq!(
+        moving.watches.reconnects(),
+        [A],
+        "the refusal kept the kick"
+    );
+    moving.links_up(host, ANDROID);
+
+    let (sampled, read) = stop_at(host, MembershipPoint::SampleListed);
+    let (listed, act) = stop_at(host, MembershipPoint::LinksListed);
+    thread::scope(|scope| {
+        let sample = scope.spawn(|| host.device_state_sample_for_test());
+        let watch = scope.spawn(offline);
+        sampled.recv_timeout(GATE_WAIT).expect("sample listed");
+        listed
+            .recv_timeout(GATE_WAIT)
+            .expect("offline actions listed");
+        let swap = |edit: &Edit| {
+            let (receipt, outcome, _) = apply(host, CHANGED, None);
+            assert!(outcome.is_none(), "{outcome:?}");
+            assert_changed(&receipt, ids, edit, false);
+        };
+        swap(&emulator);
+        assert_eq!(registry_holds(&bench), moving.ends[1].held());
+        moving.answer_with(&bench, &phone, registered_on(ANDROID, ids[0]));
+        swap(&phone);
+        moving.links_up(host, ANDROID);
+        let before = (moving.handset.commands(), instance_facts(host, ids[0]));
+        read.send(()).expect("let the old sample continue");
+        act.send(()).expect("let the old list continue");
+        sample.join().expect("sampler").expect("stale sample ends");
+        watch.join().expect("reader").expect("stale list ends");
+        assert_eq!(
+            (moving.handset.commands(), instance_facts(host, ids[0])),
+            before
+        );
+        assert_eq!(moving.watches.reconnects(), [A], "no old kick");
+    });
+    let reads = moving.handset.commands().len();
+    host.device_state_sample_for_test().expect("new sample");
+    assert!(moving.handset.commands().len() > reads);
+    offline().expect("new offline episode");
+    assert_eq!(moving.watches.reconnects(), [A, A], "the new kick alone");
+    bench.host.close().expect("close the host");
 }
 
 // (4) Each refusal of the change, both ways, leaves its request's records alone, the summary and the facts as

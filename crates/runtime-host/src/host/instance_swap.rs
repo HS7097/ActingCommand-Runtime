@@ -18,10 +18,9 @@
 //!   bound to nothing, one the private binding file binds to nothing ([`off_the_other_kind`]), and an
 //!   instance in a device group. A pause with a deadline is `instance_not_quiet` even at `released`.
 //!   Adding the first discovery binding or removing the last changes the subsystems (`subsystems_changed`).
-//! - **The phone it leaves** (`HostShared::leave_phone`): after the last refusal, its session closed, and
-//!   before the first record, the phone leaves the device-link watch's machine and the device-state
-//!   machine, so nothing the phone still says is read for the instance. A refusal, one of the close
-//!   itself too, so leaves the phone watched as it was.
+//! - **The phone it leaves** (`HostShared::phone_free_to_leave`): a sample or a link action in flight
+//!   refuses the swap. Checked again after the close, with the exit from both machines in the same
+//!   critical section. A late refusal can leave the idle session closed but keeps both memberships.
 //! - **The facts of the device before** (`HostShared::invalidate_facts_of_device_before`), before the
 //!   configuration facts: every fact that says what the device was like, `device.system` and
 //!   `device.bound` among them, by which the Lab shows an instance as a phone's. A start does the same of
@@ -50,6 +49,31 @@ use actingcommand_contract::{
     DEVICE_MEMBER, DeviceSystem, config_parameter_fact_section, config_parameters_fact_key,
 };
 use actingcommand_runtime_config::{DEVICE_KIND, DEVICE_KIND_HANDSET, DEVICE_SYSTEM, instance_key};
+
+/// Work using a handset, under the lock of the machine that issued it. Workers keep only
+/// the ticket, never the lock. A member that leaves and rejoins while an older step is still
+/// finishing does not lose that step's ticket. No history is kept: only in-flight work and
+/// the last batch's weak references, pruned when the next ticket is issued.
+#[derive(Default)]
+pub(super) struct PhoneWork(BTreeMap<InstanceId, std::sync::Weak<()>>);
+
+impl PhoneWork {
+    pub(super) fn enter(&mut self, instance_id: InstanceId) -> Arc<()> {
+        if let Some(ticket) = self.0.get(&instance_id).and_then(std::sync::Weak::upgrade) {
+            return ticket;
+        }
+        self.0.retain(|_, ticket| ticket.strong_count() != 0);
+        let ticket = Arc::new(());
+        self.0.insert(instance_id, Arc::downgrade(&ticket));
+        ticket
+    }
+
+    fn busy(&self, instance_id: InstanceId) -> bool {
+        self.0
+            .get(&instance_id)
+            .is_some_and(|ticket| ticket.strong_count() != 0)
+    }
+}
 
 /// The phone's side of an instance that changes its kind of device (module documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,10 +182,25 @@ impl HostShared {
         })
     }
 
-    /// Module documentation ("The phone it leaves"); nothing for an iOS phone, which neither machine has.
-    pub(super) fn leave_phone(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
-        super::device_link::forget_handset(self, instance_id)?;
-        super::device_state::forget_handset(self, instance_id)
+    /// Under admission, take the link and sample locks in this order for the two checks and
+    /// (only on the last check) the exit. Never wait for work, close a session or join a reader
+    /// under these locks. An iOS phone belongs to neither machine.
+    pub(super) fn phone_free_to_leave(
+        &self,
+        instance_id: InstanceId,
+        leave: bool,
+    ) -> RuntimeHostResult<bool> {
+        let at = HostLocation::ApplyInstanceChange;
+        let mut links = lock(&self.device_links, at)?;
+        let mut states = lock(&self.device_states, at)?;
+        if links.working.busy(instance_id) || states.sampling.busy(instance_id) {
+            return Ok(false);
+        }
+        if leave {
+            links.leave_for_swap(instance_id);
+            states.leave_for_swap(instance_id);
+        }
+        Ok(true)
     }
 
     /// Module documentation ("Memory", and of "The phone it takes" the device-state machine): `instance_id`

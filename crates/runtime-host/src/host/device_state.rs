@@ -63,7 +63,8 @@
 //!   the machine as a removed one does and, bound to a phone, comes in as an added one, with nothing of
 //!   the phone before: a sample read before is not taken for it ([`HoldMachine::joined`]).
 //! - **An application moved between an emulator and a phone** (since 0.12.201; `instance_swap.rs`): it leaves
-//!   as a removed handset and comes in as an added one.
+//!   as a removed handset and comes in as an added one. A sample pins its membership from before the
+//!   first shell command through the last fact. A swap refuses a pinned member instead of waiting.
 //! - **By convention** (Workflow #515 ACIPB-WIRE, the owner's ruling: a phone that runs ACIPB is
 //!   unlocked and on its home screen at all times): a handset whose touch backend in effect is
 //!   `acipb` has its power and its keyguard taken as satisfied. Neither the start gate, the check
@@ -660,10 +661,15 @@ pub(crate) struct HandsetTimes {
 #[derive(Default)]
 pub(super) struct DeviceStates {
     machine: HoldMachine,
+    pub(super) sampling: super::instance_swap::PhoneWork,
     sampler: Option<JoinHandle<RuntimeHostResult<()>>>,
 }
 
 impl DeviceStates {
+    pub(super) fn leave_for_swap(&mut self, instance_id: InstanceId) {
+        self.machine.forget(instance_id);
+    }
+
     /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has (the
     /// coordinator's ruling 49: the members, not their holds, which are observed).
     #[cfg(test)]
@@ -845,18 +851,40 @@ pub(super) fn stop(shared: &HostShared) -> RuntimeHostResult<()> {
 pub(super) fn sample(shared: &HostShared, all: bool) -> RuntimeHostResult<()> {
     let now_ms = shared.monotonic_ms()?;
     let config = shared.device_state_config()?;
-    let due = lock(&shared.device_states, DeviceStateLocation::Apply)?
-        .machine
-        .due(now_ms, all);
+    let (due, listed) = {
+        let states = lock(&shared.device_states, DeviceStateLocation::Apply)?;
+        (states.machine.due(now_ms, all), states.machine.additions)
+    };
+    #[cfg(test)]
+    if !due.is_empty() {
+        shared.run_membership_hook_for_test(
+            super::device_membership::MembershipPoint::SampleListed,
+        )?;
+    }
     let mut sampled = BTreeSet::new();
     for (instance_id, _, _) in due {
         if !sampled.insert(shared.device_key(instance_id)) {
             continue;
         }
         let members = shared.device_members(instance_id);
-        let handsets = lock(&shared.device_states, DeviceStateLocation::Apply)?
-            .machine
-            .of_device(&members, now_ms);
+        // The alias can leave and come back between the due list and this device's turn. Pin only
+        // this device, without holding either machine's lock over a read, a callback or a write.
+        let (handsets, _sampling) = {
+            let mut states = lock(&shared.device_states, DeviceStateLocation::Apply)?;
+            let machine = &states.machine;
+            if machine
+                .joined(instance_id)
+                .is_none_or(|joined| joined > listed)
+            {
+                continue;
+            }
+            let handsets = machine.of_device(&members, now_ms);
+            let sampling = handsets
+                .iter()
+                .map(|(member, _, _)| states.sampling.enter(*member))
+                .collect::<Vec<_>>();
+            (handsets, sampling)
+        };
         let Some(reader) = handsets.first().map(|(reader, _, _)| *reader) else {
             continue;
         };

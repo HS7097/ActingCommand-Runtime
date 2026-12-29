@@ -1559,10 +1559,14 @@ The apply leaves what a start of the two files would:
   instance's own row of that file is not compared; the others' must be those in use. An entry that makes
   it the first or leaves none bound by discovery changes which subsystems run (`subsystems_changed`).
 - **The phone.** An Android phone joins the device-state sampler and the device-link watch as an added one
-  does, and leaves them as a removed one does; no other phone's link moves. It leaves them only once nothing
-  refuses the change any more, so a refusal keeps it watched. Nothing is opened on the new device: a
-  person's resume prepares it. A phone that is not connected then refuses nothing: its link says so and the
-  application waits for it.
+  does, and leaves them as a removed one does; no other phone's link moves. An active sample or link step,
+  including the report after a restore releases its lease, refuses the swap as `instance_not_quiet`.
+  The Runtime checks before closing the session and again as it removes the phone from both machines.
+  A step that began during the close can leave the idle session closed, but the original registration,
+  watch, pause and configuration stay in place. No swap record is written. A list from before the swap
+  cannot send commands or write facts for a later registration under the same alias.
+  Nothing is opened on the new device: a person's resume prepares it. A phone that is not connected
+  then refuses nothing: its link says so and the application waits for it.
 - **What does not follow the application**: every fact of the device before (its `device.*` facts, by which an
   overview shows a phone, its self-check, what was in front), a fence, the waits and counts of its failures,
   every recovery still to come, a switch's cooldown, the touch history, performance measurements and the

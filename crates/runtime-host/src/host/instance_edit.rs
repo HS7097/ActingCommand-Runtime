@@ -483,9 +483,6 @@ impl HostShared {
         let swapped = plan
             .swap
             .map(|swap| (swap, plan.instance_id, plan.alias.clone()));
-        if let Some(DeviceSwap::FromPhone(_)) = plan.swap {
-            self.leave_phone(plan.instance_id)?;
-        }
         let bound = match &plan.registration {
             Some(registration) => Some(&registration.registered),
             // An instance the start left without an emulator is bound to nothing: no record of it.
@@ -745,7 +742,8 @@ impl HostShared {
     /// the instance in hand, the instance's quiet when a changed
     /// member needs it, for backends that move or another emulator a fence they do not remedy, for a
     /// changed application, backends that move or another emulator its session closed (of the emulator
-    /// before, the views' stream first), and last (hot slice 4 fix round 1) that none is open.
+    /// before, the views' stream first), and (hot slice 4 fix round 1) that none is open. On a swap
+    /// away from a phone its sampler and link must be quiet before the close and at the final exit.
     fn check_changed_instance(
         &self,
         plan: &EditPlan,
@@ -802,6 +800,10 @@ impl HostShared {
         if reopens && let Some(fence) = self.fence_kept_from_other_backends(plan.instance_id)? {
             return Ok(Err(not_quiet(&plan.alias).caused_by(fence.outcome())));
         }
+        let leaves_phone = matches!(plan.swap, Some(DeviceSwap::FromPhone(_)));
+        if leaves_phone && !self.phone_free_to_leave(plan.instance_id, false)? {
+            return Ok(Err(not_quiet(&plan.alias)));
+        }
         // The views' stream of the emulator before is no session of the instance: it is taken down here
         // and, until the hold is let go, none is opened again.
         let withheld = plan
@@ -829,6 +831,11 @@ impl HostShared {
             return Ok(Err(not_quiet(&plan.alias).caused_by(Outcome::new(
                 ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
             ))));
+        }
+        // A background step could start during the close. Remove the two memberships only
+        // with the final check: no other refusal can follow and the first binding is still ahead.
+        if leaves_phone && !self.phone_free_to_leave(plan.instance_id, true)? {
+            return Ok(Err(not_quiet(&plan.alias)));
         }
         Ok(Ok(PassedEdit {
             checked,
