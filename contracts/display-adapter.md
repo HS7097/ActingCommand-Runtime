@@ -1481,7 +1481,11 @@ translation", below).
   declares it. `capture --record` names the same verified observation whose picture it records:
   the single capture, or the second of the pair only after `--require-fresh` found a change.
   It asks without the identity on revisions below 45. The next frame of `do --capture --record`
-  and `record start` still ask without it. A package whose control names no game
+  and `record start` by default ask without it. With an explicit `--display-frame-id` the start
+  requires revision 45 or later and asks once at the last observed size. The answer must be a
+  pure scale and name the retained phone frame's rotation (`frame_header` or `picture_shape`).
+  This changes no first-frame check ([lab-recording.md](lab-recording.md), "A phone frame for
+  the start"). A package whose control names no game
   is refused `package_invalid` there. `recover --capture` reads no display layout rule and is
   unchanged.
 - **A second comparison on a resampled frame** (Workflow #392 RM-1, 0.12.141; section 8). The Lab's

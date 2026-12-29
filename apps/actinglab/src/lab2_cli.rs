@@ -3220,6 +3220,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--metric <ccoeff_normed|ccorr_normed>",
                 "--template-threshold <0..1>",
                 "--record-id <id>",
+                "--display-frame-id <artifact.frame_id from frames for a scaled phone display>",
                 "--force",
                 "--holder <id>",
                 "--lease-id <id>",

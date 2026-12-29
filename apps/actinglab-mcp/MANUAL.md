@@ -619,7 +619,8 @@ naming this file.
   instance, so no pause is asked of the agent: `ac_record_start` pauses the instance's scheduling
   with the recording's own reason `lab-record-<ms>` (an instance already paused by another party is
   held by that pause, which the recording never resumes; with nothing listening where the Runtime
-  would, it starts holding nothing, `hold.warnings` `no_runtime_listening`; a Runtime that listens
+  would, it starts holding nothing, `hold.warnings` `no_runtime_listening`, unless a
+  `display_frame_id` was supplied, which needs a running Runtime; a Runtime that listens
   but does not complete the handshake fails the start, and so do a state root that cannot be
   resolved and a connection that times out). **`ac_record_start` waits until the
   instance's running task has ended**: up to the pause's drain (300 s), its checkpoint grace (30 s)
@@ -709,6 +710,15 @@ naming this file.
   display layout rule in effect, a translation refused `display_map_unresolved`
   (`translation_unsupported`); a change of display is `record_frame_size_mismatch` by the device's
   size. `record_display_not_base` is then a display that is neither.
+  For a scaled phone display whose rule needs the rotation, pass `ac_record_start` the optional
+  `display_frame_id`: use one existing `ac_frames` observation's `artifact.frame_id` under
+  `receipt.result.sequence.observations`. The Runtime must still hold the whole ACIPB or ACIB
+  frame for this instance at its last observed size, and the installation must declare
+  `runtime-client` 45 or later. Only a pure scale with the frame's recorded rotation passes.
+  The last 64 observations have no time limit: this is a historical frame, not a reading of
+  the phone now. The start takes no picture and never retries without the supplied ID. A refusal
+  leaves the previous header and pause alone, even with `force`. The recording's first frame
+  still has to pass its own check.
   #463 S2-7 (0.12.68; `contracts/lab-recording.md`, "Transitions", "Steps, frames and
   remediation"): in `request_json`, a page transition (`transition` `{"kind": "page", …}`) takes
   `frame_id` in place of `frame` and `sample_frame_ids` beside `samples`: frames the recording
