@@ -96,6 +96,8 @@ pub(super) struct FakeState {
     // Workflow #387 D1c-G: the error every ADB baseline probe of the instance returns while it
     // is set (`probe_adb_baseline`); unset, adbd answers.
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
+    // Includes the initial baseline query that may try to connect a pending endpoint.
+    adb_probe_count: AtomicUsize,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
     // 0.12.185: how many foreground queries of the instance were asked, whatever each answered.
@@ -2297,6 +2299,7 @@ impl ExecutionBackendProvider for FakeProvider {
     // set. FG-LOST: nor while its guest is lost (`adb_lost_until_emulator_stop`).
     fn probe_adb_baseline(&self, instance_alias: &str) -> DeviceResult<()> {
         let error = self.entries.get(instance_alias).and_then(|entry| {
+            entry.state.adb_probe_count.fetch_add(1, Ordering::AcqRel);
             let lost = entry
                 .state
                 .adb_lost_until_emulator_stop

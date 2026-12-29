@@ -54,6 +54,10 @@ use actingcommand_contract::{
 /// Where the names are compared, read and taken.
 const AT: HostLocation = HostLocation::CheckEmulatorName;
 
+/// A status read and, only when the name differs, one confirming read.
+pub(super) const NAME_CHECK_MS: u64 =
+    2 * actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT.as_secs() * 1_000;
+
 /// What an answer that names no emulator tells, and one whose second read disagreed with it.
 const UNNAMED: &str = "the answer for the instance's number names no emulator";
 const UNSETTLED: &str = "two answers for the instance's number give two different names";
@@ -423,9 +427,9 @@ impl HostShared {
             .is_some_and(|instance| instance.other_emulator.is_some()))
     }
 
-    /// A lent runner no longer goes through the host's capture and input gates. Check the
-    /// same live registration before starting it, when lending and at each stop check.
-    pub(super) fn check_external_emulator(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+    /// Check the live registration after an earlier name check and before acting: a hold
+    /// stops a prepared package or an external runner even while its key is valid.
+    pub(super) fn check_held_emulator(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         let registry = lock(&self.registered_instances, AT)?;
         if let Some(instance) = registry.get(&instance_id)
             && instance.other_emulator.is_some()
@@ -451,11 +455,12 @@ impl HostShared {
     /// the number of `instance_id` (`alias`) gave, says of its emulator; a hold it calls for begins and
     /// one it ends is over when this returns. An instance without a discovery binding has no number,
     /// and nothing is read for it. The caller holds the instance's admission guard or its key.
-    pub(super) fn judge_emulator_name(
+    fn judge_emulator_name(
         &self,
         instance_id: InstanceId,
         alias: &str,
         read_name: Option<&str>,
+        confirm: impl FnOnce() -> actingcommand_device::DeviceResult<Option<String>>,
     ) -> RuntimeHostResult<EmulatorNameVerdict> {
         let Some((expected, held)) = self.expected_emulator(instance_id)? else {
             return Ok(EmulatorNameVerdict::Its);
@@ -476,7 +481,7 @@ impl HostShared {
             self.note_emulator_named(instance_id)?;
             return Ok(EmulatorNameVerdict::Other(Box::new(held.refusal.clone())));
         }
-        let unsettled = match self.execution()?.read_emulator_instance_name(alias) {
+        let unsettled = match confirm() {
             Ok(Some(again)) if again == read_name => {
                 self.note_emulator_named(instance_id)?;
                 return self.hold_other_emulator(instance_id, alias, read_name);
@@ -495,6 +500,56 @@ impl HostShared {
         })
     }
 
+    /// Status and identity are one observation. If the first name differs, the confirming
+    /// read replaces the entire state, never just the name over the first emulator's port.
+    pub(super) fn judge_emulator_state(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        state: &mut crate::InstanceState,
+    ) -> RuntimeHostResult<EmulatorNameVerdict> {
+        let first = state.instance_name.clone();
+        let execution = self.execution()?;
+        self.judge_emulator_name(instance_id, alias, first.as_deref(), || {
+            *state = execution.read_emulator_instance_state(alias)?;
+            Ok(state.instance_name.clone())
+        })
+    }
+
+    /// A control's readiness result has the same identity requirement as a status. Keep its
+    /// exit and elapsed time, but take a corrected endpoint only from a ready confirmation.
+    pub(super) fn judge_emulator_ready(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        outcome: &mut crate::EmulatorControlOutcome,
+    ) -> RuntimeHostResult<EmulatorNameVerdict> {
+        let mut confirmation = None;
+        let execution = self.execution()?;
+        let verdict =
+            self.judge_emulator_name(instance_id, alias, outcome.instance_name.as_deref(), || {
+                let read = execution.read_emulator_instance_state(alias)?;
+                let name = read.instance_name.clone();
+                confirmation = Some(read);
+                Ok(name)
+            })?;
+        if matches!(verdict, EmulatorNameVerdict::Its)
+            && let Some(read) = confirmation
+        {
+            if !read.satisfies(actingcommand_contract::EmulatorInstanceAction::Start) {
+                let detail = "the named emulator is not ready on the confirming read";
+                self.note_emulator_unnamed(instance_id, alias, detail)?;
+                return Ok(EmulatorNameVerdict::Unsettled(detail.to_owned()));
+            }
+            outcome.process_started = read.process_started;
+            outcome.running = read.running();
+            outcome.adb_port = read.adb_port;
+            outcome.player_state = read.player_state;
+            outcome.instance_name = read.instance_name;
+        }
+        Ok(verdict)
+    }
+
     /// Module documentation ("Judged"): one read of the number of `instance_id` (`alias`) for the name
     /// alone, judged. A read that fails is the streak's one `emulator_state_read_failed`, as the
     /// watch's is. The caller holds the instance's admission guard.
@@ -506,10 +561,13 @@ impl HostShared {
         let Some((_, held)) = self.expected_emulator(instance_id)? else {
             return Ok(EmulatorNameVerdict::Its);
         };
-        match self.execution()?.read_emulator_instance_name(alias) {
+        let execution = self.execution()?;
+        match execution.read_emulator_instance_name(alias) {
             Ok(read_name) => {
                 lock(&self.emulator_watch, AT)?.note_read(instance_id);
-                self.judge_emulator_name(instance_id, alias, read_name.as_deref())
+                self.judge_emulator_name(instance_id, alias, read_name.as_deref(), || {
+                    execution.read_emulator_instance_name(alias)
+                })
             }
             Err(error) => {
                 let detail = error.to_string();
@@ -551,12 +609,12 @@ impl HostShared {
         Ok(Some(error))
     }
 
-    /// Module documentation ("Judged"): the read before a run of `instance_id`, ahead of the switch of
-    /// its application: nothing of the run touches a device on which another emulator is under the
-    /// number. Refused, the run ends as one whose instance has no emulator does
+    /// Module documentation ("Judged"): the read on the key before the first endpoint access,
+    /// including the switch, a foreground read or an ADB probe. Nothing touches a device
+    /// whose number belongs to another emulator. Refused, the run ends as one whose instance has no emulator does
     /// (`instance_not_running`, the hold its cause). A read that tells nothing lets it go on: the
     /// vendor's tool being stuck says nothing of the emulators, which run without it.
-    pub(super) fn confirm_emulator_before_run(
+    pub(super) fn confirm_emulator_before_access(
         &self,
         instance_id: InstanceId,
     ) -> Result<(), RequestFailure> {

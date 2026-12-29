@@ -7660,7 +7660,7 @@ impl RuntimeContainedTask<'_> {
         }
         let instance_id = self.control.instance_id;
         let links = self.links();
-        host.check_external_emulator(instance_id)
+        host.check_held_emulator(instance_id)
             .map_err(external::run_failure)?;
         // E5: the instance's own application in front. The read is the Runtime's own command, run
         // before the program starts and outside its job, so an adb server it starts is never the
@@ -10907,7 +10907,7 @@ impl HostShared {
         }
         // Since 0.12.200 (`emulator_name.rs`): the emulator under the instance's number is asked for its
         // name before anything of the run, its switch included, touches it.
-        if let Err(failure) = self.confirm_emulator_before_run(resolved.instance_id()) {
+        if let Err(failure) = self.confirm_emulator_before_access(resolved.instance_id()) {
             return Err(self.cleanup_composite_failure(token, connection_id, failure));
         }
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run"): a direct
@@ -11497,6 +11497,9 @@ impl HostShared {
                 ));
             }
         }
+        // Every caller holds the package's own or borrowed key already. Check once before the
+        // first ADB query (which may connect), including a package that needs no baseline.
+        self.confirm_emulator_before_access(resolved.instance_id())?;
         // An application action needs ADB independently of input/capture. Other recovery
         // entries use their configured providers and let those owners establish channels.
         if (!pending.recovery_rung || prepared.has_application_effect())
@@ -11762,8 +11765,14 @@ impl HostShared {
                 told(failure),
             ));
         }
-        // A switch may have borrowed the key for an idle move with no outer run.
-        if let Err(failure) = self.confirm_emulator_before_run(instance_id) {
+        // The name was checked before the package's ADB probe. A watch hold since then
+        // still stops the run, without a second provider call.
+        if let Err(error) = self.check_held_emulator(instance_id) {
+            let failure = if error.is_fatal() {
+                RequestFailure::poison_without_terminal(error)
+            } else {
+                RequestFailure::request(error, RuntimeReceiptState::Failed, None)
+            };
             return Err(self.cleanup_composite_failure_with_run_links(
                 &validated,
                 token,
@@ -12084,7 +12093,7 @@ impl HostShared {
         // Since 0.12.200 (`emulator_name.rs`): the emulator under the instance's number is asked for its
         // name before the switch below touches it. Refused, the run ends as one whose switch failed:
         // no record of the run and no terminal, and its failed settlement releases the key.
-        self.confirm_emulator_before_run(resolved.instance_id())?;
+        self.confirm_emulator_before_access(resolved.instance_id())?;
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run"): a
         // member of a device group of several brings its application to the front on the run's
         // key, after the run's own checks (so a run they refuse stops nothing) and before its

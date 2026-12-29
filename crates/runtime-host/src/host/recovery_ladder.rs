@@ -556,6 +556,8 @@ enum RestartEntry {
     /// The entry's ADB probe left its cleanup unconfirmed and fenced the instance (Workflow
     /// #387 D1c-G): the rung fails with `fence`, the fence's code, without touching the game.
     Fenced { fence: &'static str },
+    /// The emulator under the configured number was not the one this rung may probe.
+    NameRefused(&'static str),
     /// Stop the assigned application, then run the startup package.
     Stop,
     /// The startup package cannot be admitted, its prerequisite chain is refused, or it is
@@ -4367,16 +4369,19 @@ impl HostShared {
             .startup_package(pending.instance_id)?
             .ok_or_else(|| ladder_invariant(HostCode::RecoveryLadderStartupPackageMissing))?;
         // Workflow #369 Q-5 (B1): the entry's ADB probe and the stop run on the key.
-        if let Some(failed) =
-            self.ladder_step_renewal(key, entry_hold_ms.saturating_add(margin_ms))?
-        {
+        if let Some(failed) = self.ladder_step_renewal(
+            key,
+            entry_hold_ms
+                .saturating_add(margin_ms)
+                .saturating_add(super::emulator_name::NAME_CHECK_MS),
+        )? {
             return Ok(failed);
         }
         let stops = match self.recovery_restart_entry(pending, &request, adb_probe_ms)? {
             RestartEntry::Unavailable { skip, refused } => {
                 return Ok(unavailable_entry(&pending.config.rules, skip, refused));
             }
-            RestartEntry::Fenced { fence } => {
+            RestartEntry::Fenced { fence } | RestartEntry::NameRefused(fence) => {
                 return Ok(RungAttempt::Failed {
                     run_id: None,
                     reason: fence,
@@ -4532,6 +4537,14 @@ impl HostShared {
                 return Ok(RestartEntry::Unavailable { skip, refused });
             }
         }
+        // The baseline can connect to the reported endpoint. This is the rung's first
+        // device access; its subsequent stop is made on the same key.
+        if let Err(failure) = self.confirm_emulator_before_access(pending.instance_id) {
+            if failure.poison_runtime || failure.error.is_fatal() {
+                return Err(*failure.error);
+            }
+            return Ok(RestartEntry::NameRefused(failure.error.code()));
+        }
         if let Err(error) = self.execution()?.probe_adb_baseline_until(
             &pending.instance_alias,
             Instant::now() + Duration::from_millis(adb_probe_ms),
@@ -4635,7 +4648,7 @@ impl HostShared {
             action,
             key.connection_id,
             None,
-            super::input::ApplicationKey::Ladder,
+            super::input::ApplicationKey::CheckedStop(None),
         ) {
             Ok(_) => Ok(Ok(())),
             Err(mut failure) => {
@@ -4779,8 +4792,13 @@ impl HostShared {
             } else {
                 bounds.start_bound_ms
             };
+            // A larger configured bound is kept. The same command and its name checks
+            // must also fit on a ladder key when the configured bound is the minimum.
+            let step_ms = bound_ms
+                .saturating_add(super::emulator_name::NAME_CHECK_MS)
+                .max(super::emulator_instance::control_step_ms(action));
             if let Some(failed) =
-                self.ladder_step_renewal(key, bound_ms.saturating_add(margin_ms))?
+                self.ladder_step_renewal(key, step_ms.saturating_add(margin_ms))?
             {
                 return Ok(failed);
             }

@@ -239,7 +239,11 @@ held, for `emulator_name_mismatch` (the `alias`, the number, the name of its own
   the doubt. Otherwise a different name followed by a failed, unnamed or third answer refuses this
   attempt alone: no new hold, and no task failure streak. With no name at all, a run may proceed
   unless already held; a watch start needs a name. One `emulator_state_read_failed` per streak
-  records the read problem.
+  records the read problem. A confirmation of a state read replaces the entire first state: a
+  port, running indication or readiness from an answer naming another emulator is never reused.
+  The startup package, application-restart rung and idle close check before any foreground or ADB
+  query, including one that may connect. Each uses that check on its key and still observes a
+  new hold before acting. A refusal before dispatch creates no idle wake or failed-stop cooldown.
 - **Held** is recorded and shown as "Recorded", "Shown" and "Untouched" above say of an entry not
   resolved, once per hold and once at each start under it, but the number is read on. No automatic start,
   ladder or probe acts on the instance (`skip_reason` `emulator_name_mismatch`,

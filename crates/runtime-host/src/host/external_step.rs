@@ -312,7 +312,7 @@ impl HostShared {
             .map_err(|failure| *failure.error)?;
         {
             let _admission = lock(&admission, HostLocation::LockInstanceAdmission)?;
-            self.check_external_emulator(instance_id)?;
+            self.check_held_emulator(instance_id)?;
             lock(&self.scheduler, HostLocation::ExternalDeviceLend)?
                 .set_lease_lent(token, true)
                 .map_err(|error| {
@@ -362,7 +362,7 @@ impl HostShared {
         &self,
         token: &LeaseToken,
     ) -> RuntimeHostResult<Option<actingcommand_scheduler::SchedulerError>> {
-        self.check_external_emulator(token.instance_id())?;
+        self.check_held_emulator(token.instance_id())?;
         let now = self.monotonic_ms()?;
         let scheduler = lock(&self.scheduler, HostLocation::ExternalDeviceLend)?;
         Ok(match scheduler.connection_for_token(token) {
@@ -2318,7 +2318,7 @@ impl LendDevice for HostLend<'_> {
         // The program's handshake can outlast a watch poll. Do not send begin if the
         // emulator changed after the tree was started.
         self.host
-            .check_external_emulator(instance_id)
+            .check_held_emulator(instance_id)
             .map_err(run_failure)?;
         // The close a lease end makes of the session, under the run's key (`Keep`: nothing of the
         // lease ends): a session whose close failed with its resources confirmed is gone; one the

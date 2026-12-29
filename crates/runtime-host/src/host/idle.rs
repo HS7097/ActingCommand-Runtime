@@ -2712,14 +2712,15 @@ impl HostShared {
         // The stop ends its key's hold itself; the close leaves the key with the claim, which
         // releases it only once the planner knows the action's end, so no check meanwhile takes
         // the free instance for one that was never acted on.
-        let mut stop_sent = false;
+        let stop_sent = std::cell::Cell::new(false);
+        let mut name_refused = false;
         let (ended, held) = match action {
             IdleAction::StopEmulator => (
-                self.idle_stop_emulator(pending, &validated, links.clone(), key),
+                self.idle_stop_emulator(pending, &validated, links.clone(), key, &mut name_refused),
                 None,
             ),
             _ => (
-                self.idle_close_app(pending, &key, links.clone(), &mut stop_sent),
+                self.idle_close_app(pending, &key, links.clone(), &stop_sent, &mut name_refused),
                 Some(key),
             ),
         };
@@ -2729,13 +2730,18 @@ impl HostShared {
         // a stopped emulator again).
         let end = match &ended {
             Ok(Ok(_)) => IdleEnd::Done,
-            _ if stop_sent => IdleEnd::Indeterminate,
+            _ if stop_sent.get() => IdleEnd::Indeterminate,
             _ => IdleEnd::NotPerformed,
         };
         // EMU-HANG H2: the end is reported with its time, from which a failed stop's hold counts.
         // A clock that cannot be read still reports the end (with no hold) and is the end's
         // failure.
         let kept = match self.runtime_clock_sample() {
+            // No command was sent: keep the previous wake and failed-stop series exactly
+            // as they were. In particular a transient name refusal starts no cooldown.
+            Ok(_) if name_refused => {
+                self.end_idle_action(pending, |planner| planner.abandoned(alias))
+            }
             Ok(sample) => self.end_idle_action(pending, |planner| {
                 planner.finished_at(alias, end, sample.unix_ms)
             }),
@@ -4050,14 +4056,15 @@ impl HostShared {
     /// assigned one, then the existing application stop on the key, which stays with the claim
     /// whatever the stop's result. `Ok(Ok(application))` when it stopped; `Ok(Err(failure))`
     /// when it failed and `failure` is recorded; `Err` for a failure not recorded yet.
-    /// `stop_sent` is set when the stop request is sent (`application_control`): a failure from
+    /// `stop_sent` is set when the backend is called (`application_control`): a failure from
     /// there on leaves the application's state unknown.
     fn idle_close_app(
         &self,
         pending: &PendingIdleAction,
         key: &HostKey,
         links: EventLinksDraft,
-        stop_sent: &mut bool,
+        stop_sent: &std::cell::Cell<bool>,
+        name_refused: &mut bool,
     ) -> RuntimeHostResult<Result<Option<String>, RuntimeHostError>> {
         let alias = pending.instance_alias.as_str();
         let declared = match self.declared_application(pending) {
@@ -4072,6 +4079,12 @@ impl HostShared {
                 return Ok(Err(error));
             }
         };
+        // The foreground query itself may connect to the device. Disallow even that query
+        // before this claim has checked the emulator under its number.
+        if let Err(failure) = self.confirm_emulator_before_access(pending.instance_id) {
+            *name_refused = true;
+            return Err(*failure.error);
+        }
         // The read-only foreground query reports the instance's assigned application.
         let refusal = match self.execution()?.observe_foreground_application(alias) {
             Ok(observation) if observation.assigned == declared => None,
@@ -4185,19 +4198,22 @@ impl HostShared {
             )?;
         }
         // Workflow #437 ORD-1c fix round 1 (`contracts/device-group.md`, "The member in front"):
-        // the idle action closes the member's application, so a member in front leaves its device
-        // with none in front, whatever the stop's result.
-        self.forget_front(pending.instance_id, super::switch::FrontLoss::Member)?;
-        // The key is the claim's and stays with it whatever the stop's result, as a ladder's.
-        *stop_sent = true;
-        match self.application_control(
+        // Only an attempted backend stop can have changed the front. A refusal before
+        // dispatch leaves both the front and the previous wake alone.
+        let result = self.application_control(
             &stop,
             &key.token,
             action,
             key.connection_id,
             None,
-            ApplicationKey::Ladder,
-        ) {
+            ApplicationKey::CheckedStop(Some(stop_sent)),
+        );
+        if stop_sent.get() {
+            self.forget_front(pending.instance_id, super::switch::FrontLoss::Member)?;
+        } else if self.other_emulator_holds(pending.instance_id)? {
+            *name_refused = true;
+        }
+        match result {
             Ok(_) => Ok(Ok(Some(declared))),
             Err(mut failure) => {
                 if let UnconfirmedResources::Fenced(fence) = self.settle_unconfirmed_resources(
@@ -4234,6 +4250,7 @@ impl HostShared {
         validated: &ValidatedRuntimeRequest<'_>,
         links: EventLinksDraft,
         key: HostKey,
+        name_refused: &mut bool,
     ) -> RuntimeHostResult<Result<Option<String>, RuntimeHostError>> {
         let resolved = match self.resolve_instance(&pending.instance_alias) {
             Ok(resolved) => resolved,
@@ -4246,7 +4263,12 @@ impl HostShared {
             Ok(()) => Ok(Ok(None)),
             Err(failure) if failure.poison_runtime => Err((*failure.error).into_fatal()),
             Err(failure) if failure.error.is_fatal() => Err(*failure.error),
-            Err(failure) => Ok(Err(*failure.error)),
+            Err(failure) => {
+                *name_refused = failure.state == RuntimeReceiptState::Denied
+                    && (failure.error.code() == HostCode::EmulatorStateReadFailed.as_str()
+                        || failure.error.code() == HostCode::EmulatorControlUnavailable.as_str());
+                Ok(Err(*failure.error))
+            }
         }
     }
 

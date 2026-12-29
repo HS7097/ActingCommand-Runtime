@@ -412,13 +412,15 @@ fn commands(state: &FakeState) -> Vec<EmulatorCall> {
         .collect()
 }
 
-/// What touched a device so far: its opens, inputs and application commands.
-fn touched(state: &FakeState) -> [usize; 4] {
+/// Everything that can reach the endpoint, including probes before any backend opens.
+fn touched(state: &FakeState) -> [usize; 6] {
     [
         &state.open_count,
         &state.capture_open_count,
         &state.input_count,
         &state.application_count,
+        &state.foreground_reads,
+        &state.adb_probe_count,
     ]
     .map(|count| count.load(Ordering::Acquire))
 }
@@ -491,7 +493,7 @@ fn emulator_name_1_a_number_given_to_another_emulator_holds_its_instance_alone()
             RuntimeReceiptState::Denied,
             HostCode::InstanceNotRunning.as_str(),
         );
-        assert_eq!(touched(&started.a), [0; 4]);
+        assert_eq!(touched(&started.a), [0; 6]);
         assert!(commands(&started.a).is_empty());
         assert!(touched(&started.b)[0] > 0);
         started.close();
@@ -590,12 +592,22 @@ fn emulator_name_4_the_first_poll_that_reads_another_emulator_holds_its_instance
     started
         .a
         .emulator
-        .answer_names(ScriptedName::Named(STRANGER));
+        .script_read(running(Some(STRANGER), A_PORT));
     for number in 1..=2 {
         started.poll(number, Some(running(Some(STRANGER), A_PORT)));
         started.assert_only_a_is_held(STRANGER);
     }
-    assert_eq!(started.a.emulator.name_reads(), 1, "confirmed once");
+    assert_eq!(
+        started
+            .a
+            .emulator
+            .calls()
+            .iter()
+            .filter(|call| **call == EmulatorCall::ReadState)
+            .count(),
+        3,
+        "two polls, confirmed once with a full status"
+    );
     assert!(commands(&started.a).is_empty());
     assert!(
         started
@@ -644,7 +656,7 @@ fn emulator_name_5_an_input_under_way_is_cut_off() {
     started
         .a
         .emulator
-        .answer_names(ScriptedName::Named(STRANGER));
+        .script_read(running(Some(STRANGER), A_PORT));
     started.poll(1, Some(running(Some(STRANGER), A_PORT)));
     let request = client.request(press(&token));
     assert_refused(
@@ -716,20 +728,27 @@ fn emulator_name_6_no_command_is_sent_to_an_emulator_that_took_the_number() {
 
     let started = bench.stopped_for_watch();
     assert!(started.names_told().is_empty());
-    started
-        .a
-        .emulator
-        .answer_names(ScriptedName::Named(STRANGER));
     started.host.start_emulator_watch().expect("the watch");
     // The poll reads A's own, and the claim's last read, before its start, the other one.
     started.a.emulator.script_read(stopped(A_EMULATOR.1));
+    started.a.emulator.script_read(stopped(STRANGER));
     started.poll(1, Some(stopped(STRANGER)));
     assert_eq!(
         started.await_skip().value("watch_kind"),
         Some(&json!("restart"))
     );
     assert!(commands(&started.a).is_empty(), "the watch's restart");
-    assert_eq!(started.a.emulator.name_reads(), 1);
+    assert_eq!(
+        started
+            .a
+            .emulator
+            .calls()
+            .iter()
+            .filter(|call| **call == EmulatorCall::ReadState)
+            .count(),
+        3,
+        "poll, claimed status and confirmation"
+    );
     assert_eq!(
         started
             .observed_of_a(HostCode::EmulatorAutostartSkipped)
@@ -796,7 +815,7 @@ fn emulator_name_6c_ready_under_another_name_binds_nothing() {
     started
         .a
         .emulator
-        .answer_names(ScriptedName::Named(STRANGER));
+        .script_read(running(Some(STRANGER), A_PORT));
     let receipt = control(&started.host, A, EmulatorInstanceAction::Start, 6_603);
     assert_refused(
         &receipt,
@@ -807,7 +826,17 @@ fn emulator_name_6c_ready_under_another_name_binds_nothing() {
         commands(&started.a),
         [EmulatorCall::Control(EmulatorInstanceAction::Start)]
     );
-    assert_eq!(started.a.emulator.name_reads(), 2);
+    assert_eq!(started.a.emulator.name_reads(), 1);
+    assert_eq!(
+        started
+            .a
+            .emulator
+            .calls()
+            .iter()
+            .filter(|call| **call == EmulatorCall::ReadState)
+            .count(),
+        1
+    );
     assert_eq!(started.bound(A), bindings);
     assert_eq!(touched(&started.a), before);
     assert!(
@@ -822,6 +851,39 @@ fn emulator_name_6c_ready_under_another_name_binds_nothing() {
     );
     started.assert_only_a_is_held(STRANGER);
     started.close();
+
+    // A conflicting first status and a confirmed return to the right name: only the second
+    // port is the instance's. Exercise both the self-check and launch-readiness users.
+    for launch in [false, true] {
+        let started = bench.start(device(A_EMULATOR, None), b_device());
+        if launch {
+            started.a.emulator.script_ready_name(STRANGER);
+        } else {
+            started
+                .a
+                .emulator
+                .script_read(running(Some(STRANGER), B_PORT));
+        }
+        started
+            .a
+            .emulator
+            .script_read(running(Some(A_EMULATOR.1), A_PORT));
+        let receipt = if launch {
+            control(&started.host, A, EmulatorInstanceAction::Start, 6_604)
+        } else {
+            self_check(&started.host, None, 6_605)
+        };
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{receipt:?}"
+        );
+        assert_eq!(started.a.emulator.bound_port(), Some(A_PORT));
+        assert!(started.a.emulator.calls().iter().all(|call| !matches!(call,
+            EmulatorCall::Rebind(Some(port)) if *port != A_PORT)));
+        assert!(started.availability(A).0);
+        started.close();
+    }
 }
 
 // (7) Another emulator got A's number since the last poll and A's run comes up: the read before it holds
@@ -887,24 +949,20 @@ fn emulator_name_7b_a_startup_package_and_a_recovery_stop_check_first() {
                 "stopped before the application or the rung's package: {ladder:?}"
             );
         } else {
-            let ids = IdentifierIssuer::new().expect("issuer");
-            let acquire = runtime_request(
-                &ids,
-                RuntimeOperation::acquire_lease(A, ids.mint_holder_id().expect("holder")),
+            // The real claim gives its key back even if preparation fails before the run.
+            let scheduled = started
+                .host
+                .schedule_startup_package_for_test(A)
+                .expect("schedule");
+            assert_eq!(
+                scheduled,
+                actingcommand_contract::StartupPackageDisposition::Scheduled
             );
-            let connection = ConnectionId::new(6_702).expect("connection");
-            let granted = started
-                .host
-                .process_request_for_test(&acquire, connection)
-                .expect("the key");
-            let Some(RuntimeResult::LeaseGranted { token }) = granted.result() else {
-                panic!("the key: {granted:?}");
-            };
-            let result = started
-                .host
-                .run_startup_package_on_key_for_test(A, acquire, token.clone(), connection)
-                .expect("the Runtime survives");
-            assert_eq!(result, Err(HostCode::InstanceNotRunning.as_str()));
+            super::instance_workers::wait_until("startup claim refused and released", || {
+                !started.told(HostCode::InstanceNotRunning).is_empty()
+                    && started.host.instance_claims_for_test(A).expect("claims")
+                        == (None, Vec::new())
+            });
         }
         assert_eq!(started.names_told(), [(Some(bench.a), mismatch(STRANGER))]);
         assert_eq!(touched(&started.a), before);
@@ -950,7 +1008,7 @@ fn emulator_name_7c_an_external_lend_is_cut_short_and_cannot_restart() {
             started
                 .a
                 .emulator
-                .answer_names(ScriptedName::Named(STRANGER));
+                .script_read(running(Some(STRANGER), A_PORT));
             started.poll(1, Some(running(Some(STRANGER), A_PORT)));
             let refusal = host
                 .external_key_refusal_for_test(&token)
@@ -1001,11 +1059,14 @@ fn emulator_name_8_a_read_that_tells_nothing_neither_holds_nor_frees() {
     started
         .a
         .emulator
-        .script_name(ScriptedName::Named(A_EMULATOR.1));
-    started.poll(3, Some(running(Some(STRANGER), A_PORT)));
+        .script_read(running(Some(STRANGER), B_PORT));
+    started.poll(3, Some(running(Some(A_EMULATOR.1), A_PORT)));
     assert_eq!(unread(), 1, "the second read told");
-    started.a.emulator.script_name(ScriptedName::Named(ANOTHER));
-    started.poll(4, Some(running(Some(STRANGER), A_PORT)));
+    started
+        .a
+        .emulator
+        .script_read(running(Some(STRANGER), A_PORT));
+    started.poll(4, Some(running(Some(ANOTHER), A_PORT)));
     assert_eq!(unread(), 2, "a new streak");
     started.poll(5, None);
     started.poll(6, None);
@@ -1017,7 +1078,7 @@ fn emulator_name_8_a_read_that_tells_nothing_neither_holds_nor_frees() {
     started
         .a
         .emulator
-        .answer_names(ScriptedName::Named(STRANGER));
+        .script_read(running(Some(STRANGER), A_PORT));
     started.poll(7, Some(running(Some(STRANGER), A_PORT)));
     started.poll(8, None);
     started.poll(9, Some(running(None, A_PORT)));
@@ -1126,7 +1187,7 @@ fn emulator_name_10_a_person_takes_the_emulator_under_its_present_name() {
     );
     started.assert_only_a_is_held(STRANGER);
     assert!(started.bound(A).is_empty());
-    assert_eq!(touched(&started.a), [0; 4]);
+    assert_eq!(touched(&started.a), [0; 6]);
 
     started
         .a

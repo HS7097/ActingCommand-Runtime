@@ -90,43 +90,36 @@ use crate::test_observation::{
 };
 
 const DEFAULT_RUNTIME_IO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Receipt wait for a `ControlEmulatorInstance` start or stop: the host bounds the provider
-/// `control` command at 60 s and the readiness wait at 120 s for both
-/// (`MUMU_MANAGER_STATE_WAIT_START` = `MUMU_MANAGER_STATE_WAIT_STOP` = 120 s); the last 1 s
-/// poll may straddle the deadline by its own 10 s bound. A start then waits up to 30 s more
-/// for the ADB baseline (#316-B3): 60 + 120 + 10 + 30 = 220 s. A stop's last process listing
-/// may straddle the deadline by its own 10 s bound and a failure adds one 10 s state read
-/// (Workflow #381 B F2, review M3): 60 + 120 + 10 + 10 + 10 = 210 s. 230 s covers either plus
-/// the IO margin; the emulator-control claim's wait for its turn in the instance's queue
-/// (at most 5 s, Workflow #369 Q-2, W-3) adds to it: 230 + 5 = 235 s.
-const EMULATOR_CONTROL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(235);
-/// Receipt wait for a `ControlEmulatorInstance` restart (Workflow #381 B F1′, coordinator
-/// answer D3): a Stop phase (at most 210 s) and then a Start phase (at most 220 s), plus the IO
-/// margin: 210 + 220 + 10 = 440 s; the restart is one emulator-control claim, whose wait for
-/// its turn (at most 5 s, Workflow #369 Q-2, W-3, S5 D1) is added once: 440 + 5 = 445 s. #411
-/// A50: between the two phases a restart may wait for its old VM to exit, at most
-/// `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s: 445 + 300 = 745 s.
-/// #503 EMU-UNSTOP: still running at that bound, it may end the instance's own emulator process
-/// (a process read and a 1 s wait for its exit, 5 s allowed) and wait the same bound once more:
-/// 745 + 5 + 300 = 1050 s.
-const EMULATOR_RESTART_RESPONSE_TIMEOUT: Duration = Duration::from_secs(1050);
+/// One vendor status read. The client does not link the provider; gate_c1 checks its bound.
+const EMULATOR_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const EMULATOR_NAME_CHECK: Duration = Duration::from_secs(2 * EMULATOR_READ_TIMEOUT.as_secs());
+/// One 5 s claim wait and a 10 s transport margin, including for a two-phase restart.
+const CONTROL_MARGIN_SECS: u64 = 15;
+/// Stop: process inventory, name check, 60 s control, 120 s readiness, last poll and
+/// process listing, then a status read and possible name confirmation on failure.
+const STOP_SECS: u64 = 5 + 20 + 60 + 120 + 10 + 10 + 20;
+/// Start: host placement/withdrawal allowance, two 20 s identity checks and two possible
+/// 60 s launches, readiness and its last poll with confirmation, ADB and preparation.
+const START_SECS: u64 = 30 + 2 * (20 + 60) + 120 + 20 + 30 + 30;
+/// The old emulator's two possible waits each cover the last read and its confirmation.
+/// Before a forced end allow a fresh name check and the 5 s process-end allowance.
+const PREVIOUS_EXIT_SECS: u64 = 2 * (300 + 20) + 20 + 5;
 
 /// The receipt wait of one `ControlEmulatorInstance` action (Workflow #381 B, test plan C-3).
 pub(crate) fn emulator_control_response_timeout(action: EmulatorInstanceAction) -> Duration {
-    match action {
-        EmulatorInstanceAction::Start | EmulatorInstanceAction::Stop => {
-            EMULATOR_CONTROL_RESPONSE_TIMEOUT
-        }
-        EmulatorInstanceAction::Restart => EMULATOR_RESTART_RESPONSE_TIMEOUT,
-    }
+    Duration::from_secs(
+        CONTROL_MARGIN_SECS
+            + match action {
+                EmulatorInstanceAction::Start => START_SECS,
+                EmulatorInstanceAction::Stop => STOP_SECS,
+                EmulatorInstanceAction::Restart => STOP_SECS + PREVIOUS_EXIT_SECS + START_SECS,
+            },
+    )
 }
 /// Receipt wait for `DiscoverInstances`: the provider runs two vendor commands (`version`,
 /// then `info -v all`), each bounded at 10 s (`MUMU_MANAGER_COMMAND_TIMEOUT`); 25 s covers
 /// both plus the IO margin.
 pub(crate) const INSTANCE_DISCOVERY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(25);
-/// The extra by-number read before a self-check that accepts a name. The device crate's
-/// MUMU_MANAGER_COMMAND_TIMEOUT, checked by gate_c1 without linking the provider here.
-const ACCEPT_NAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_BACKEND_OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RUNTIME_IO_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BACKEND_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
@@ -7922,10 +7915,24 @@ pub(super) fn receipt_response_timeout(
                     )
                 })
         }
-        RuntimeOperation::ApplicationLifecycle { .. } => io_timeout
+        // A command may need the two name reads, the current session closed and its
+        // resources settled. Allow the existing 60 s application bound per command;
+        // a restart is stop, a half-second pause, then launch.
+        RuntimeOperation::ApplicationLifecycle { action, .. } => io_timeout
             .checked_add(Duration::from_millis(
                 actingcommand_contract::INPUT_LIFECYCLE_CLAIM_WAIT_MS,
             ))
+            .and_then(|wait| wait.checked_add(EMULATOR_NAME_CHECK))
+            .and_then(|wait| wait.checked_add(backend_open_timeout))
+            .and_then(|wait| wait.checked_add(backend_open_timeout))
+            .and_then(|wait| {
+                wait.checked_add(match action {
+                    ApplicationLifecycleAction::Stop | ApplicationLifecycleAction::Launch => {
+                        Duration::from_secs(60)
+                    }
+                    ApplicationLifecycleAction::Restart => Duration::from_millis(120_500),
+                })
+            })
             .ok_or_else(|| {
                 RuntimeClientError::fatal(
                     ClientCode::RuntimeReceiptTimeoutOverflow,
@@ -7962,7 +7969,7 @@ pub(super) fn receipt_response_timeout(
                     ..
                 }
             ) {
-                ACCEPT_NAME_READ_TIMEOUT
+                EMULATOR_READ_TIMEOUT
             } else {
                 Duration::ZERO
             },

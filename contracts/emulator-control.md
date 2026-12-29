@@ -51,7 +51,8 @@ scheduler's default lease TTL, the request's own connection):
   (stopped) instance can be started; no `instance_not_running` is recorded for it.
 - **One hold.** The claim holds the key through the Stop, the Start, the ADB baseline and the
   connection preparation. It is renewed before the provider step, to the step's bound plus 5 s
-  (a Stop 210 s, a Start 220 s with the ADB baseline; each phase of a restart separately), and
+  (a Stop 245 s, a Start 250 s with the ADB baseline, including the name reads;
+  each phase of a restart separately), and
   again before the preparation, to 30 s plus 5 s, before the action's `command.validated`
   (Q-5; review L-3). A renewal is recorded as every renewal is (`scheduler.admitted`,
   `lease.transition_intent`, `lease.renewed`, Info, under the request's links). A refused
@@ -185,8 +186,9 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   requested) the restart first ends the instance's own emulator process ("An instance's own
   processes" below), and only when it ended nothing does it fail as above. Ended, the status is
   read again the same way for at most the same bound (EMU-HANG H5, since 0.12.139: the key is
-  renewed before each wait to its bound and the one status read it may start just before it,
-  10 s, and before the end, not after it, to the end's 5 s, the second wait and its read, so no
+  renewed before each wait to its bound and the last status read including its possible
+  confirmation, 20 s, and before the end, not after it, to a fresh 20 s name check, the end's
+  5 s, the second wait and its last read with confirmation, so no
   refused renewal follows an ended process);
   read stopped, the Start follows as after any expired Stop, and the Stop's failure
   (`emulator_control_wait_timeout`, an operator restart's `emulator_restart_stop_failed`, the
@@ -234,9 +236,10 @@ of its shell was lost when that shell's own shutdown hung, and the instance stay
   followed by a failed provider control of the Start fails `emulator_restart_start_failed`
   (phase `start`). Every other failure of a phase (a busy fence, a session close, a rebinding,
   the ADB baseline) fails the restart with its own code, as for `start` and `stop`.
-- Bounds: a Stop phase takes at most 200 s, 210 s when it fails (the state read below); a Start
-  phase at most 220 s on success (with the 30 s ADB baseline), 200 s on failure. The client
-  waits 1050 s for a restart's receipt ("Client and CLI"; 445 s before #411 A50 added the wait
+- Bounds: each dispatch allows 20 s for the name and its possible confirmation. A Stop phase
+  allows 200 s for the vendor and 20 s to check its state after a failure. A Start allows
+  200 s for dispatch, readiness and confirmation, then 30 s for ADB. The client
+  waits 1315 s for a restart's receipt ("Client and CLI"; 445 s before #411 A50 added the wait
   for the old VM, at most `emulator_control.restart_exit_wait_ms`, whose maximum is 300 s; 745 s
   before #503 EMU-UNSTOP added the end, 5 s allowed, and the second wait of the same bound).
 
@@ -331,7 +334,9 @@ number"). Where that is another than the instance's own, nothing is sent, a stop
 `emulator_control_unavailable` with `emulator_name_mismatch` as its cause (a configured start as held, below),
 a restart whose old emulator did not exit ends no process, and an emulator a start found to be another only
 once it ran is left running, bound to nothing. If a different name cannot be confirmed or refuted
-by the next read, the attempt alone is refused. A watch claim must also obtain a name on its status
+by the next read, the attempt alone is refused, including during an old-VM wait. A forced process
+end or another launch after host withdrawal always requires a fresh positive check. A watch claim
+must also obtain a name on its status
 read and its last check before Start; an unnamed answer is a failed read, not authority to start.
 
 While the binding is pending, every path that would open the instance's device session refuses
@@ -2259,18 +2264,15 @@ person's wait, a wake owed stays owed, and the watch, which reads such an instan
 explicit receipt wait (`emulator_control_response_timeout(action)`) and returns the
 `EmulatorInstanceControlled` result verbatim:
 
-- start and stop: 235 s (`EMULATOR_CONTROL_RESPONSE_TIMEOUT`). A start takes 60 s tool bound +
-  120 s readiness wait + one 10 s poll that may straddle the deadline + the 30 s ADB baseline
-  = 220 s; a stop 60 + 120 + 10 s + one 10 s process listing that may straddle the deadline,
-  + the 10 s state read after a failure = 210 s; plus the IO margin (230 s), plus at most 5 s
-  for the emulator-control claim's turn in the instance's queue (Workflow #369 Q-2, W-3, S5).
-- restart: 1050 s (`EMULATOR_RESTART_RESPONSE_TIMEOUT`, Workflow #381 B, coordinator answer D3):
-  a Stop phase of at most 210 s and a Start phase of at most 220 s, plus the 10 s IO margin
-  (440 s), plus the claim's 5 s wait for its turn once, since a restart is one emulator-control
-  claim (Workflow #369 S5, D1): 445 s; #411 A50 adds the wait for the old VM between the phases,
-  at most `emulator_control.restart_exit_wait_ms`, whose largest value is 300 s (745 s); #503
-  EMU-UNSTOP adds the end of the instance's emulator process, 5 s allowed, and a second wait of
-  the same bound. MCP `ac_emulator` states both figures.
+- Stop: 260 s. The phase allows 5 s for the process inventory, 20 s for the name and confirmation,
+  60 s control, 120 s readiness, the last poll and process listing (10 s each), and 20 s for a
+  failure's status and confirmation. Each request adds one 5 s queue wait and 10 s IO margin.
+- Start: 405 s. The phase allows 30 s for host placement and withdrawal, up to two launches each
+  with its own 20 s identity check and 60 s dispatch, 120 s readiness, a 20 s last poll and
+  confirmation, 30 s ADB baseline and 30 s connection preparation, plus the shared 15 s.
+- Restart: 1315 s. Both phases, one queue and IO allowance, and up to two old-VM waits of
+  300 s plus 20 s each for a final read and confirmation. Before a forced end, allow another
+  20 s for a positive identity check and 5 s for the end itself. A timeout never resubmits.
 
 ```
 actinglab status <alias>
@@ -2676,7 +2678,8 @@ What it did is recorded as `emulator_host_placement_failed` with `placement_fail
 `not_taking_commands`: `desktop` where the host program ran, `pid` the host program, `exit_code`
 the refused launch's, `remaining_count` what could not be ended, and `os_error` when the system did
 not let the host program end (then nothing was ended). Only when it was ended is the launch
-dispatched once more, once, in the same start, on its key renewed to the Start's bound, so that the
+dispatched once more, once, in the same start, after a new positive name check on its key renewed
+to cover both the check and the Start's bound, so that the
 vendor's command line brings the host program up its own way; that launch's answer is the Start's,
 its time (`elapsed_ms`) the whole Start's, the first launch and the withdrawal included, and a
 second refusal fails it as any refused launch (`emulator_control_failed`), with no third. When

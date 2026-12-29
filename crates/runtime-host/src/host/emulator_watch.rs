@@ -740,7 +740,7 @@ impl HostShared {
                 return Err(lock_poison_error(EmulatorWatchLocation::Watch));
             }
         };
-        let state = match self.execution()?.read_emulator_instance_state(alias) {
+        let mut state = match self.execution()?.read_emulator_instance_state(alias) {
             Ok(state) => state,
             Err(error) => {
                 let first = lock(&self.emulator_watch, EmulatorWatchLocation::Watch)?
@@ -763,7 +763,7 @@ impl HostShared {
         // Since 0.12.200 (`emulator_name.rs`): the status is the instance's only while its own emulator
         // is under the number. Another one there gets no reading, no restart and no recognition; the
         // instance is held, and what it still has open is closed once it is free.
-        match self.judge_emulator_name(instance_id, alias, state.instance_name.as_deref())? {
+        match self.judge_emulator_state(instance_id, alias, &mut state)? {
             EmulatorNameVerdict::Its => {}
             EmulatorNameVerdict::Unread(_) | EmulatorNameVerdict::Unsettled(_) => return Ok(None),
             EmulatorNameVerdict::Other(_) => {

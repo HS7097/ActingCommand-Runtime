@@ -325,7 +325,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             },
             io,
         ),
-        // input-receipt-wait.md: an ApplicationLifecycle request waits `I` plus 3 s.
+        // The two status reads, a complete command, both backend allowances and the claim.
         (
             "application_lifecycle",
             RuntimeOperation::ApplicationLifecycle {
@@ -333,7 +333,20 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
                 holder_id,
                 action: ApplicationLifecycleAction::Launch,
             },
-            io + Duration::from_millis(3_000),
+            io + 2 * backend_open
+                + 2 * actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT
+                + Duration::from_secs(63),
+        ),
+        (
+            "application_restart",
+            RuntimeOperation::ApplicationLifecycle {
+                instance_alias: "node-01".to_owned(),
+                holder_id,
+                action: ApplicationLifecycleAction::Restart,
+            },
+            io + 2 * backend_open
+                + 2 * actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT
+                + Duration::from_millis(123_500),
         ),
         // No budget of their own: the IPC read/write timeout.
         ("status", RuntimeOperation::status(), io),

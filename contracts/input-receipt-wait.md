@@ -14,12 +14,18 @@ segmented gesture). The client uses these finite response wait allowances:
 | Input, including tap, key, text and reset | `B + G + B + I` |
 | SafeReset, which includes input and resource release | `B + B + I + 3s` |
 | ReleaseLease | `B + I` |
+| ApplicationLifecycle, launch or stop | `3s + 20s + B + 60s + B + I` |
+| ApplicationLifecycle, restart | `3s + 20s + B + 60s + 0.5s + 60s + B + I` |
 
 The first backend allowance covers opening the input backend. The second allows
 the input owner to settle a failure and close retained resources before returning
 the original error. SafeReset first waits for its turn in the instance's queue,
 at most `INPUT_LIFECYCLE_CLAIM_WAIT_MS` (`3_000` ms; Workflow #369 S5), which its
-wait adds; an ApplicationLifecycle request waits `I` plus that same `3s`.
+wait adds. An ApplicationLifecycle request adds that same queue wait, the name check
+and possible confirmation (two bounded 10 s reads), an allowance to prepare the session,
+60 s per application command and an allowance for cleanup. Restart is a stop and launch
+with the provider's half-second pause. With the defaults this is 208 s for one command
+and 268.5 s for a restart. An earlier reply ends the wait; no timeout resubmits it.
 ReleaseLease needs the close allowance and transport margin.
 All duration sums are checked; overflow is a visible error before submission.
 With the existing defaults (`B = 60s`, `I = 5s`), tap waits at most 125s and

@@ -1656,10 +1656,10 @@ impl HostShared {
             .execution()?
             .read_emulator_instance_state(&pending.instance_alias)
         {
-            Ok(state) => match self.judge_emulator_name(
+            Ok(mut state) => match self.judge_emulator_state(
                 pending.instance_id,
                 &pending.instance_alias,
-                state.instance_name.as_deref(),
+                &mut state,
             )? {
                 EmulatorNameVerdict::Its => return Ok(ClaimedRead::Its(state)),
                 EmulatorNameVerdict::Other(_) => return Ok(ClaimedRead::Other),

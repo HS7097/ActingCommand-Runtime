@@ -136,24 +136,23 @@ impl HostShared {
         {
             // An unnamed status alone changes no hold. A different name with an inconclusive
             // confirmation must end this check before any backend opens, even on a bound port.
-            Ok(state) => match self.judge_emulator_name(
-                instance_id,
-                &record.instance_alias,
-                state.instance_name.as_deref(),
-            )? {
-                EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => Ok(state),
-                EmulatorNameVerdict::Other(_) => {
-                    return self.end_selfcheck_of_other_emulator(instance_id, links);
+            Ok(mut state) => {
+                match self.judge_emulator_state(instance_id, &record.instance_alias, &mut state)? {
+                    EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => Ok(state),
+                    EmulatorNameVerdict::Other(_) => {
+                        return self.end_selfcheck_of_other_emulator(instance_id, links);
+                    }
+                    EmulatorNameVerdict::Unsettled(detail) => {
+                        let refusal = super::emulator_name::name_read_refusal(
+                            instance_id,
+                            &record.instance_alias,
+                            detail,
+                        );
+                        return self
+                            .end_selfcheck((HostCode::EmulatorStateReadFailed, refusal), links);
+                    }
                 }
-                EmulatorNameVerdict::Unsettled(detail) => {
-                    let refusal = super::emulator_name::name_read_refusal(
-                        instance_id,
-                        &record.instance_alias,
-                        detail,
-                    );
-                    return self.end_selfcheck((HostCode::EmulatorStateReadFailed, refusal), links);
-                }
-            },
+            }
             Err(error) => Err(error.to_string()),
         };
         // As the read left it: a hold it ended is over.
