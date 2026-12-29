@@ -2132,8 +2132,15 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "switches_before_run",
         &[Kept::SharedState],
     ),
-    // U1: the links of a host package run's request that does not validate, issued for it only.
-    ("run_held_package", "error", &[Kept::Identifier]),
+    // In source order: U1's system links for a package request that does not validate,
+    // then check_held_emulator's fatal branch. Only a poisoned shared instance registry
+    // reaches that branch (runtime_state_poisoned); a name hold is instance_not_running,
+    // a nonfatal request failure that ends only this package.
+    (
+        "run_held_package",
+        "error",
+        &[Kept::Identifier, Kept::SharedState],
+    ),
     // Workflow #526 rest here: the idle check's rest shows in the same table by a call of its own,
     // which fails for the same causes as the other runs' (the table's lock, the clock's reading).
     (
