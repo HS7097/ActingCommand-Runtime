@@ -23,6 +23,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 pub(crate) mod recovery;
 pub use recovery::{
     AdbCommandEvidence, AdbRecoveryPath, AdbRecoveryPhase, AdbRecoveryStep, AdbRecoveryText,
@@ -1478,7 +1480,7 @@ pub(crate) struct CommandProgram {
     pub(crate) name: &'static str,
     pub(crate) stdout_reader: &'static str,
     pub(crate) stderr_reader: &'static str,
-    /// Windows process creation flags (0 keeps the default console behaviour).
+    /// Additional Windows creation flags; device commands always start without a console window.
     pub(crate) windows_creation_flags: u32,
     /// Diagnostic stage attached to the bound-expiry error so a caller can tell an expired
     /// bound from a spawn or poll failure; `None` leaves that error untyped (the `adb` default).
@@ -1617,11 +1619,19 @@ fn run_raw_with_timeout_in_directory(
     run_raw_with_boundary(program, program_path, args, timeout, directory, None)
 }
 
+/// Starts a non-interactive device helper with no program-specific creation flags.
+pub(crate) fn spawn_child(command: &mut Command) -> std::io::Result<Child> {
+    spawn_child_with_flags(command, 0)
+}
+
 /// Workflow #501 S4 fix round 1: starts `command` under this process's start lock
 /// (`actingcommand_contract::process_start`), held for the start alone, so that the child never
 /// inherits a pipe end the process-tree runner makes inheritable for its own program's start.
-/// Every child of this crate starts through it but that runner's, which takes the lock itself.
-pub(crate) fn spawn_child(command: &mut Command) -> std::io::Result<Child> {
+fn spawn_child_with_flags(command: &mut Command, _windows_flags: u32) -> std::io::Result<Child> {
+    // Redirected pipes alone do not prevent a console window when the Runtime has no console.
+    // CommandExt::creation_flags replaces the flags, so combine them once at the shared start.
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW | _windows_flags);
     let _start = actingcommand_contract::process_start::process_start_lock();
     command.spawn()
 }
@@ -1683,13 +1693,10 @@ fn run_raw_with_boundary(
     if program.null_stdin {
         command.stdin(Stdio::null());
     }
-    #[cfg(windows)]
-    if program.windows_creation_flags != 0 {
-        command.creation_flags(program.windows_creation_flags);
-    }
-    let mut child = spawn_child(&mut command).map_err(|err| {
-        DeviceError::fatal(format!("failed to spawn {name} {}: {err}", args.join(" ")))
-    })?;
+    let mut child =
+        spawn_child_with_flags(&mut command, program.windows_creation_flags).map_err(|err| {
+            DeviceError::fatal(format!("failed to spawn {name} {}: {err}", args.join(" ")))
+        })?;
 
     let acquired_count = 1 + u16::from(child.stdout.is_some()) + u16::from(child.stderr.is_some());
     let mut stdout_thread = None;
