@@ -404,11 +404,12 @@
         "install_root": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The supplied installation root could not be confirmed as the installation used by this process.",
-      "common_causes": "The resolved roots differ, or the overview could not canonicalize the supplied root to compare it.",
-      "handling": "Inspect the path and any linked canonicalization error. Verify the process's selected installation before using that root."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program runs under a selection any more, so none compares a given --root with one. Was: the given --root (path) could not be confirmed as the root of the installation this process ran under (install_root).",
+      "common_causes": "The two roots differed, or the overview could not resolve the given root to compare it.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "install_process_state_root_mismatch": {
       "category": "error",
@@ -422,11 +423,12 @@
         "config_path": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The state root requested for a Runtime start does not match the installation's configured state root.",
-      "common_causes": "The requested root and the installation's effective root do not identify the same location.",
-      "handling": "Check the selected configuration and resolved roots before starting the Runtime. Do not substitute another installation's state."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200: the manual start takes its state root from the configuration alone. Was: the state root requested for a start (path) was not the one of the configuration the start used (state_root).",
+      "common_causes": "The two state roots did not name the same directory.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A start watches the state_root of the root's configuration: change it there."
     },
     "install_root_unresolved": {
       "category": "error",
@@ -1321,11 +1323,12 @@
         "other_root": "required"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The selected installation does not match the watchdog root being checked.",
-      "common_causes": "The selected installation and the watchdog's resolved root are different.",
-      "handling": "Align the launcher, configuration and installation selection before another start."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: no program inherits an installation any more, so the watchdog has none to compare its root with. Was: the root the watchdog was to act on (path) was not the root of the installation its own process ran under (other_root).",
+      "common_causes": "The watchdog of one installation was asked to act on another root.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. A two-slot installation is refused as a whole, with install_command_refused (layout_ab_unsupported) or install_process_slot_mismatch: use the single-location installation."
     },
     "watchdog_root_unavailable": {
       "category": "error",
@@ -2453,11 +2456,12 @@
         "owner_epoch": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The manual start returned an answering Runtime owner.",
-      "common_causes": "The start operation reached a responding Runtime owner.",
-      "handling": "Use the current owner's status and its startup log. Do not issue another start for confirmation."
+      "retired_in": "0.12.200",
+      "description": "Retired in 0.12.200 with the two-slot (A/B) installation: its manual start of the Runtime, up on such a root, is gone. Was: that start returned an answering Runtime owner.",
+      "common_causes": "The start reached an answering owner (pid, owner_epoch), its output appended to log.",
+      "handling": "None in 0.12.200 and later: the code is no longer emitted. up answers install_command_done (install_start), and restart start_runtime_restarted."
     },
     "start_runtime_restarted": {
       "category": "success",
@@ -3427,12 +3431,12 @@
         "alias": "required",
         "realtime_screen": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.195",
-      "description": "A press that was to resume its battle first (resume_first) was not sent, because the screen was no running battle when its turn came. realtime_screen says what the screen was. Nothing of the press reached the device, though the battle's resume may have been pressed before it.",
-      "common_causes": "The battle was over or had not begun, so the screen was another page (out_of_battle). Or the resume led to a page between the pause menu and the battle, and the battle that showed after it was paused again without the press (paused_again).",
-      "handling": "Look at the answer's image. The press may be sent again: without resume_first for out_of_battle, with resume_first for paused_again. If paused_again keeps coming, the page between them is one the battle's declaration does not know as a part of the battle."
+      "description": "A press given with resume_first was not sent, because no running battle was on the screen when its turn came; realtime_screen says what was there instead. The Runtime completed the request, and nothing of that press reached the device of the application alias. The battle's own resume, and after it its pause, may have been pressed in the same request; the answer's details count those presses.",
+      "common_causes": "out_of_battle: the battle was over or had not begun, or another page of the package was on the screen, from the start or after the resume was pressed. paused_again: after the resume a page came that the game's realtime declaration counts as outside the battle, and the battle that showed behind it was paused again, or its pause menu was back, before the press could be sent.",
+      "handling": "Look at the answer's image first. The press may be sent again, but one that was meant for the battle may hit something else on the page that is there now. For out_of_battle send it without resume_first, if it still fits that page; for paused_again send it again with resume_first. Where paused_again keeps coming, the page between the pause menu and the battle is most likely in neither battle_pages nor paused_pages of its set in the game's realtime.json; have that file looked at instead of pressing on."
     },
     "run_index_not_covering": {
       "category": "warning",
@@ -3876,66 +3880,66 @@
     "install_external_runner": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.190",
-      "description": "Listing the external runners a configuration registers."
+      "description": "Listing the external runners registered in a configuration file, the installation's own or a named candidate. For the installation's own file, when its Runtime answers, each runner comes with the newest run found of it among those begun in the last seven days, if any."
     },
     "install_external_runner_check": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.190",
-      "description": "Checking every file of the external runners a configuration registers."
+      "description": "Checking the program and every listed file of the external runners registered in a configuration file, or of one named runner: that each is there and readable, and matches the SHA-256 the file writes for it, if any."
     },
     "install_external_runner_add": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.191",
-      "description": "Registering an external runner in a configuration from its declaration file."
+      "description": "Registering an external runner in a configuration file: composing its new entry from a declaration, named or found by the program's folder, and, when it is not only a plan, writing the changed file. The installation's own file takes effect in its Runtime when one is running; a named candidate is only written."
     },
     "install_external_runner_remove": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.191",
-      "description": "Taking an external runner out of a configuration."
+      "description": "Taking the entry of a registered external runner out of a configuration file: composing the file without it and, when it is not only a plan, writing that file. The installation's own file takes effect in its Runtime when one is running; a named candidate is only written. The runner's program and files are not touched."
     },
     "install_external_runner_update": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.191",
-      "description": "Replacing an external runner's entry in a configuration."
+      "description": "Changing the entry of a registered external runner in a configuration file, from a declaration or by giving it another application or program folder: composing the entry and, when it is not only a plan and differs, writing the file. The installation's own file takes effect in its Runtime when one is running; a named candidate is only written."
     },
     "install_external_runner_inspect": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.196",
-      "description": "Looking at which program is in a folder and what registering it as an external runner would write."
+      "description": "Finding out from declarations which external program a folder holds and what registering it would write into a configuration file, without writing, fetching or running anything."
     },
     "install_external_runner_host_place": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.198",
-      "description": "Placing one version of an external runner's host in the installation root from an attachment."
+      "description": "Placing one version of an external runner's host in the installation root from a local zip and its checksum list: judging the attachment, unpacking it aside, checking the copy and renaming it into the version's folder. A resumed placement names this command for its own outcome; so do an interrupted undo of a placement, an undo of one refused before it moves anything because the journalled intent of the placement's place_host step does not decode, and a host listing with --verify refused because the inputs in a placement's journal do not decode."
     },
     "install_external_runner_host_list": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.198",
-      "description": "Listing the hosts of external runners placed in the installation root and which registered runner uses each."
+      "description": "Listing the versions of external runners' hosts placed in the installation root with the registered runners that use each, and, when asked to verify, comparing their files with the digests recorded at their placement."
     }
   }
 }

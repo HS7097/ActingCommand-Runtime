@@ -536,7 +536,7 @@ impl Frame {
     /// incompressible input, a stored-block replacement. fdeflate 0.3.7 uses
     /// static tables and at most 16 bits per input byte. Six output bounds cover
     /// both growing Vec allocations (including reallocation overlap); the final
-    /// PNG below uses a fixed slice. Existing PNG material is borrowed instead.
+    /// PNG below has a fixed output limit. Existing PNG material is borrowed instead.
     pub fn artifact_png_workspace_bytes(&self) -> DeviceResult<u64> {
         if self.original_png.is_some() {
             return Ok(0);
@@ -577,30 +577,71 @@ impl Frame {
         let output = compressed + compressed.div_ceil(2_147_483_647) * 12 + 128;
         let length = usize::try_from(output)
             .map_err(|_| DeviceError::fatal("frame PNG output exceeds address space"))?;
-        let mut png = Vec::new();
-        png.try_reserve_exact(length)
+        let mut destination = BoundedPngWriter::new(length)?;
+        // The fast level's deflate (fdeflate) codes bytes by static tables made for filtered
+        // rows, cheap near zero: a frame's unfiltered samples cost more than storing them, so
+        // with no filter the codec fell back to stored blocks. `Up` is the filter png pairs
+        // with that deflate; an incompressible frame still falls back to stored blocks.
+        PngEncoder::new_with_quality(&mut destination, CompressionType::Fast, FilterType::Up)
+            .write_image(
+                &self.pixels,
+                self.width,
+                self.height,
+                self.pixel_format.color_type().into(),
+            )
+            .map_err(|error| {
+                DeviceError::fatal(format!("failed to encode bounded frame PNG: {error}"))
+            })?;
+        destination.finish().map(std::borrow::Cow::Owned)
+    }
+}
+
+struct BoundedPngWriter {
+    bytes: Vec<u8>,
+    limit: usize,
+    overflowed: bool,
+}
+
+impl BoundedPngWriter {
+    fn new(limit: usize) -> DeviceResult<Self> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(limit)
             .map_err(|_| DeviceError::fatal("frame PNG workspace allocation failed"))?;
-        png.resize(length, 0);
-        let written = {
-            let mut destination = std::io::Cursor::new(png.as_mut_slice());
-            // The fast level's deflate (fdeflate) codes bytes by static tables made for filtered
-            // rows, cheap near zero: a frame's unfiltered samples cost more than storing them, so
-            // with no filter the codec fell back to stored blocks. `Up` is the filter png pairs
-            // with that deflate; an incompressible frame still falls back to stored blocks.
-            PngEncoder::new_with_quality(&mut destination, CompressionType::Fast, FilterType::Up)
-                .write_image(
-                    &self.pixels,
-                    self.width,
-                    self.height,
-                    self.pixel_format.color_type().into(),
-                )
-                .map_err(|error| {
-                    DeviceError::fatal(format!("failed to encode bounded frame PNG: {error}"))
-                })?;
-            destination.position() as usize
-        };
-        png.truncate(written);
-        Ok(std::borrow::Cow::Owned(png))
+        Ok(Self {
+            bytes,
+            limit,
+            overflowed: false,
+        })
+    }
+
+    fn finish(self) -> DeviceResult<Vec<u8>> {
+        // png 0.18.1 writes IEND on drop and discards that write's error.
+        if self.overflowed {
+            return Err(DeviceError::fatal(
+                "failed to encode bounded frame PNG: failed to write whole buffer",
+            ));
+        }
+        Ok(self.bytes)
+    }
+}
+
+impl Write for BoundedPngWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        // The allocator can supply more space than the admitted output limit.
+        if self.overflowed || buf.len() > self.limit - self.bytes.len() {
+            self.overflowed = true;
+            return Err(std::io::Error::new(
+                ErrorKind::WriteZero,
+                "failed to write whole buffer",
+            ));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -4153,16 +4194,10 @@ fn rgba_bottom_up_to_rgba(raw: &[u8], width: u32, height: u32) -> DeviceResult<V
         .map_err(|_| DeviceError::fatal("Nemu IPC width does not fit usize"))?;
     let height = usize::try_from(height)
         .map_err(|_| DeviceError::fatal("Nemu IPC height does not fit usize"))?;
-    let mut pixels = vec![0u8; raw.len()];
-    for y in 0..height {
-        for x in 0..width {
-            let src = ((height - 1 - y) * width + x) * 4;
-            let dst = (y * width + x) * 4;
-            pixels[dst] = raw[src];
-            pixels[dst + 1] = raw[src + 1];
-            pixels[dst + 2] = raw[src + 2];
-            pixels[dst + 3] = raw[src + 3];
-        }
+    let row_bytes = width * PixelFormat::Rgba8.bytes_per_pixel();
+    let mut pixels = Vec::with_capacity(row_bytes * height);
+    for row in raw.rchunks_exact(row_bytes) {
+        pixels.extend_from_slice(row);
     }
     Ok(pixels)
 }
@@ -5027,6 +5062,60 @@ mod tests {
         assert!(frame.original_png.is_none());
         let png = frame.encode_png_fast().expect("artifact PNG");
         assert_eq!(parse_png_dimensions(&png).expect("dimensions"), (1, 1));
+
+        let rgba = Frame::from_pixels(
+            2,
+            128,
+            rgba_contract_pixels().repeat(64),
+            PixelFormat::Rgba8,
+            CaptureBackendName::NemuIpc,
+        )
+        .expect("raw RGBA frame");
+        for mut raw in [frame, rgba] {
+            let required = raw.artifact_png_workspace_bytes().expect("workspace");
+            let payload = raw.payload_capacity().expect("payload");
+            let memory = crate::FrameMemoryBudget::new(move || Ok(payload + required));
+            raw.admit_memory(&memory).expect("admit frame");
+            let mut workspace = memory.reserve(required).expect("admit encoder");
+            let error = raw
+                .png_for_artifact_with_budget(required - 1)
+                .expect_err("short workspace");
+            assert_eq!(error.message(), "frame PNG workspace was not admitted");
+
+            let mut reference = vec![0; required as usize];
+            let mut cursor = std::io::Cursor::new(reference.as_mut_slice());
+            PngEncoder::new_with_quality(&mut cursor, CompressionType::Fast, FilterType::Up)
+                .write_image(
+                    &raw.pixels,
+                    raw.width,
+                    raw.height,
+                    raw.pixel_format.color_type().into(),
+                )
+                .expect("fixed-slice reference");
+            let written = cursor.position() as usize;
+            let std::borrow::Cow::Owned(encoded) = raw
+                .png_for_artifact_with_budget(required)
+                .expect("bounded PNG")
+            else {
+                panic!("raw frame must produce an owned PNG");
+            };
+            assert_eq!(encoded, &reference[..written]);
+            let resident = payload + encoded.capacity() as u64;
+            raw.retain_admitted_png(encoded, &mut workspace)
+                .expect("retain PNG");
+            drop(workspace);
+            assert_eq!(memory.live_bytes(), resident);
+        }
+
+        let mut output = BoundedPngWriter::new(png.len() - 1).expect("short output");
+        output.bytes.reserve_exact(png.len());
+        output.write_all(&png[..png.len() - 1]).expect("at limit");
+        let error = output
+            .write_all(&png[png.len() - 1..])
+            .expect_err("overrun");
+        assert_eq!(error.kind(), ErrorKind::WriteZero);
+        assert_eq!(output.bytes, &png[..png.len() - 1]);
+        assert!(output.finish().is_err());
     }
 
     #[test]
@@ -5045,6 +5134,11 @@ mod tests {
 
         assert_eq!(frame.original_png.as_deref(), Some(png.as_slice()));
         assert_eq!((frame.width, frame.height), (1, 1));
+        assert_eq!(frame.artifact_png_workspace_bytes().expect("workspace"), 0);
+        assert!(matches!(
+            frame.png_for_artifact_with_budget(0).expect("original PNG"),
+            std::borrow::Cow::Borrowed(bytes) if bytes == png.as_slice()
+        ));
     }
 
     #[test]
@@ -5101,6 +5195,25 @@ mod tests {
         let pixels = rgba_bottom_up_to_rgba(&raw_bottom_up, 2, 2).expect("rgba");
 
         assert_eq!(pixels, top_down);
+        assert_eq!(
+            rgba_bottom_up_to_rgba(&top_down, 4, 1).expect("one row"),
+            top_down
+        );
+        let mut odd = top_down[..12].to_vec();
+        odd[7] = 42;
+        assert_eq!(
+            rgba_bottom_up_to_rgba(&odd, 1, 3).expect("odd height"),
+            [0, 0, 255, 255, 0, 255, 0, 42, 255, 0, 0, 255]
+        );
+        for (width, height, len) in [(2, 2, 15), (1, 3, 16), (0, 1, 0), (1, 0, 0)] {
+            let error =
+                rgba_bottom_up_to_rgba(&top_down[..len], width, height).expect_err("invalid frame");
+            assert_eq!(error.severity(), crate::DeviceErrorSeverity::Fatal);
+            assert_eq!(
+                error.diagnostic().expect("layout").category(),
+                DeviceErrorCategory::FrameLayout
+            );
+        }
     }
 
     #[test]

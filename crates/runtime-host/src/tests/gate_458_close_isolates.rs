@@ -1062,6 +1062,7 @@ fn close458_a64s_owed_close_refused_by_a_held_claim_leaves_the_sweep_running() {
     let checked = fixture.process_on(
         RuntimeOperation::SelfCheckInstance {
             instance_alias: X.to_owned(),
+            accept_name: None,
         },
         fixture.connection(),
     );
@@ -3059,6 +3060,7 @@ impl Fixture {
     fn self_check(&self, alias: &str) -> (RuntimeRequest, RuntimeHostResult<RuntimeReceipt>) {
         let request = self.request(RuntimeOperation::SelfCheckInstance {
             instance_alias: alias.to_owned(),
+            accept_name: None,
         });
         let answered = self
             .host

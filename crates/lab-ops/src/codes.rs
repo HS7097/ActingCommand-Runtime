@@ -34,8 +34,11 @@ actingcommand_contract::outcome_codes! {
         InstanceAmbiguous => "instance_ambiguous": error / none,
         InstallBuildManifestUnreadable => "install_build_manifest_unreadable": warning / none,
         InstallStateRootUnresolved => "install_state_root_unresolved": error / none,
-        InstallProcessRootMismatch => "install_process_root_mismatch": error / none,
-        InstallProcessStateRootMismatch => "install_process_state_root_mismatch": error / none,
+        // `install_process_root_mismatch`, `install_process_state_root_mismatch`,
+        // `watchdog_root_mismatch` and `start_runtime_started` are retired in 0.12.200 (Workflow
+        // #378, the coordinator's ruling of 12-28) with the two-slot (A/B) installation: no program
+        // runs under a selection any more, and the manual start of such a root, the one start
+        // beside `restart`, went with it.
         InstallRootUnresolved => "install_root_unresolved": error / none,
         MaterialRefInvalid => "material_ref_invalid": error / none,
         MaterialRefUnknown => "material_ref_unknown": error / none,
@@ -92,7 +95,6 @@ actingcommand_contract::outcome_codes! {
         WatchdogLogDirectoryUnreadable => "watchdog_log_directory_unreadable": error / none,
         WatchdogLogUnreadable => "watchdog_log_unreadable": error / none,
         WatchdogLogUnwritable => "watchdog_log_unwritable": error / none,
-        WatchdogRootMismatch => "watchdog_root_mismatch": error / none,
         WatchdogRootUnavailable => "watchdog_root_unavailable": error / none,
         WatchdogRunLockFailed => "watchdog_run_lock_failed": error / none,
         WatchdogStateRootInvalid => "watchdog_state_root_invalid": error / none,
@@ -209,7 +211,6 @@ actingcommand_contract::outcome_codes! {
         // `schedule`.
         RuntimeScheduleReported => "runtime_schedule_reported": success / none,
         PackageBindingsReported => "package_bindings_reported": success / none,
-        StartRuntimeStarted => "start_runtime_started": success / none,
         StartRuntimeRestarted => "start_runtime_restarted": success / none,
         StartRuntimeRefused => "start_runtime_refused": error / none,
         MaterialUnavailable => "material_unavailable": error / none,

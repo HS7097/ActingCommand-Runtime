@@ -240,6 +240,7 @@ fn unconfirmed_teardown_retains_owner_handle_and_rejects_work() {
             correlation,
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: "neutral.instance".into(),
+                accept_name: None,
             },
         );
         let receipt = client.send(&request);
@@ -485,6 +486,7 @@ fn unconfirmed_teardown_retains_owner_handle_and_rejects_work() {
             correlation,
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: "neutral.instance".into(),
+                accept_name: None,
             },
         );
 

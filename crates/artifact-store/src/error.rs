@@ -208,14 +208,6 @@ impl ArtifactStoreError {
         )
     }
 
-    pub fn package_invalid(detail: impl Into<String>) -> Self {
-        Self::new(
-            StoreCode::FrameStoreInvalid.code(),
-            StoreLocation::FrameStore.location(),
-            detail,
-        )
-    }
-
     pub fn device(detail: impl Into<String>) -> Self {
         Self::new(
             StoreCode::FrameStoreDevice.code(),

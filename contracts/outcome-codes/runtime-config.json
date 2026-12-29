@@ -99,12 +99,12 @@
         "alias": "required",
         "config_value_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.190",
-      "description": "An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: no stream for the console's live views is ever opened for it (contracts/live-view.md, \"The managed stream\"). config_value_problem says why: instance_unknown, no application has that alias; emulator_required, its application is on a handset or is a simulation and has no emulator. Nothing is refused and the list's other entries work. A note of check-config, and a line of the daemon's log at a start and when an instruction sets the list; never a record or an answer.",
-      "common_causes": "A mistyped alias, an application that was renamed or removed while the list kept its name, or a handset named in the list.",
-      "handling": "Correct the entry named by alias, or take it out of live_view.display_stream.instances. Views opened after the change use the new list."
+      "description": "An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: the Runtime never opens a stream for the console's live views because of it. config_value_problem says why: instance_unknown, no application has that alias; emulator_required, the application is on a handset or is a simulation, and only one on an emulator gets such a stream. Nothing is refused, the configuration is used as it is, and the list's other entries work. It is a note of check-config and a line of the daemon's log, at each start and when an instruction sets the list; it is never recorded in the ledger.",
+      "common_causes": "The alias is mistyped, the application was renamed or removed while the list kept its name, or a handset was put in the list.",
+      "handling": "Correct the entry alias names, or take it out of live_view.display_stream.instances, by an instruction or in the configuration file. Views opened after the change use the new list. Until then the views of that application show what they show without a stream; nothing else is affected."
     },
     "config_override_base_changed": {
       "category": "warning",
@@ -213,12 +213,12 @@
         "task_id": "optional",
         "package_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.194",
-      "description": "An external runner is not attached where it could be used (contracts/runtime-config.md, \"External runners\", One copy, one application). The values say which of two cases it is. With external_runner alone, the identifier of an entry: that entry of the configuration names no application (instance). Result: the configuration is read and the Runtime starts; no other runner and no application is touched. A note of check-config and a line of the daemon's log at a start, one per such entry; never a record. With instance_id, task_id and package_id, external_runner the kind the package's external step names: no runner of that kind is attached to that application, so the scheduler does not dispatch the task there (contracts/scheduling-blackout.md, \"Order of the deferrals\", position 5b). Result: the task waits, with no wake of its own; nothing failed, no budget is taken, no rule pauses it, and the application's other tasks go on. The reason of a decision and of a not-run row.",
-      "common_causes": "An entry written before 0.12.194, when an entry named no application, or one whose application was left out on purpose. For a waiting task also: no entry of that kind at all, or one attached to another application, which alone may use it.",
-      "handling": "To let an application's packages use a runner, give its entry the program's own folder (home) and the application's alias (instance), with {home} in args or the program below home; a second application takes a second copy in another folder. A task that waits is dispatched by the next evaluation after that, without a restart. An entry nobody needs is taken out, and a task that is not to use one may be left waiting. Nothing else has to be done."
+      "description": "An external runner, a program a package's external step may run, is attached to no application where it could be used. Which of two cases it is shows in the values. With external_runner alone, the identifier of an entry of external_runners: that entry names no application (instance). The configuration is read, the Runtime starts, and no other runner is touched; it is a note of check-config and one line of the daemon's log per such entry at a start, never recorded in the ledger. With instance_id, task_id and package_id, external_runner is the kind a step of the package names: no runner of that kind is attached to that application, so the scheduler does not dispatch the task there. The task waits, with no wake of its own; nothing failed, no budget is taken, no rule counts it as a failure, and the application's other tasks go on. It is then the reason in the scheduler's decision and in the answer to why the task does not run.",
+      "common_causes": "The entry was written before 0.12.194, when an entry named no application, or its application was left out on purpose. A waiting task also: no entry of that kind exists, or the one there is belongs to another application, which alone may use it.",
+      "handling": "To let an application's packages use a runner, give the entry the program's own folder (home) and the application's alias (instance), with the program inside home or {home} in one of its args; a second application needs a second copy in another folder. external-runner add and external-runner update of the Lab write such an entry. A Runtime that takes the change while it runs dispatches the waiting task at its next evaluation; otherwise the next start does. Take out an entry nobody needs. A task that is not meant to use a runner may be left waiting."
     },
     "external_runner_unavailable": {
       "category": "warning",

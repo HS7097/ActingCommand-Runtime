@@ -8,7 +8,7 @@ by hand. The [summary](README.md) says what each column means. 6 codes.
 |---|---|---|---|---|---|---|---|
 | `display_calibration_key_reserved` | error | none | 0.12.184 | active | settled | written | The host rejected a fact publication containing the reserved display calibration key before writing any of its records. |
 | `display_calibration_record_unreadable` | warning | none | 0.12.184 | active | settled | written | The host rejected the entire stored display calibration for this instance. |
-| `display_calibration_refined` | info | none | 0.12.198 | active | pending | written | A run's display calibration took the factor the places of its marks gave, refined_factor_milli, in place of the one its sweep had placed, factor_milli. |
-| `display_calibration_refinement_refused` | info | none | 0.12.198 | active | pending | written | The factor the places of a display calibration's marks gave, refined_factor_milli, did not hold when it was measured on the same frame, so the factor the sweep… |
+| `display_calibration_refined` | info | none | 0.12.198 | active | settled | written | On the frame a display calibration measured, it took the factor that the places of the marks of page_id gave, refined_factor_milli, instead of the one its sweep… |
+| `display_calibration_refinement_refused` | info | none | 0.12.198 | active | settled | written | The factor that the places of the marks of page_id gave, refined_factor_milli, was measured on the frame of a display calibration and not taken; display_problem… |
 | `display_map_stale` | warning | stability_warning | 0.12.15 | active | settled | written | The decision frame and the current display map have different dimensions. |
 | `display_map_unresolved` | error | declaration_error | 0.12.15 | active | settled | written | A frame, region or input could not be mapped between the package's base size and the delivered frame, or the display's calibration could not be used;… |

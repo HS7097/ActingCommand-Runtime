@@ -237,6 +237,7 @@ fn rd1a_t5_a_whole_fake_host_run_leaves_no_device_serial_behind() {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+            accept_name: None,
         },
     );
     let receipt = host

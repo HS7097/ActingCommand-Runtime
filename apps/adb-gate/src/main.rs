@@ -21,10 +21,10 @@
 //! `--leave 5037`.
 //!
 //! Its start names everything (`arguments.rs`), and what it judges by can be told anew over the control
-//! channel; it reads no configuration and writes no file: what it has to say goes to its standard output
-//! and standard error, and what it judged and did it keeps in memory (`record.rs`), where the Runtime
-//! asks for it to record it. The Runtime's own adb goes to the real server directly and does not depend
-//! on it.
+//! channel; it reads no configuration and writes no file but the log it may be given (`--log`): what it has
+//! to say goes there or to its standard output and standard error, and what it judged and did it keeps in
+//! memory (`record.rs`), where the Runtime asks for it to record it. The Runtime's own adb goes to the real
+//! server directly and does not depend on it.
 //!
 //! It is no sandbox: a program that looks for the real server's port, or reaches a device without
 //! an adb server, does not go through it. It runs on Windows alone.
@@ -58,9 +58,12 @@ use crate::record::Said;
 use crate::relieve::{Relieved, Unrelieved, dismiss, relieve};
 use actingcommand_adb_gate_link::{Channel, GateStart, News, Place};
 use std::fmt;
+use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
+use std::panic;
+use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -98,11 +101,20 @@ impl fmt::Display for Fault {
 }
 
 fn main() -> ExitCode {
+    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    // Whoever starts it with a log opened that one a moment before. Without it the gate does not stand,
+    // as none is started where its starter cannot open the log.
+    if let Some(file) = arguments::log(&arguments)
+        && let Err(error) = write_to(&file)
+    {
+        say(&format!("cannot open its log {}: {error}", file.display()));
+        return ExitCode::FAILURE;
+    }
     // The adb server it starts outlives it and is given none of what it writes to.
     for refusal in actingcommand_host_metrics::standard_handles::clear_all_own_inheritance() {
         say(&refusal.to_string());
     }
-    let done = match arguments::read(std::env::args_os().skip(1)) {
+    let done = match arguments::read(arguments.into_iter()) {
         Ok(Told::Stand(settings)) => run(settings),
         Ok(Told::Leave(port)) => leave(port),
         Err(error) => {
@@ -241,25 +253,45 @@ fn channel_of_the_ended(port: u16) -> io::Result<Channel> {
     }
 }
 
-/// One line on standard error: what is wrong, or was done to another program. Nobody may be reading
-/// it; the gate goes on, since what it says is counted or answered too.
+/// The log the gate was given (`--log`), where all of its lines go then.
+static LOG: OnceLock<File> = OnceLock::new();
+
+/// Has the gate write to `file` from here on, also what a thread of it fails with, as it is on standard
+/// error else.
+fn write_to(file: &Path) -> io::Result<()> {
+    let log = OpenOptions::new().create(true).append(true).open(file)?;
+    LOG.get_or_init(|| log);
+    panic::set_hook(Box::new(|failure| {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("<unnamed>");
+        put(io::stderr(), &format!("thread '{name}' {failure}\n"));
+    }));
+    Ok(())
+}
+
+/// One line on standard error: what is wrong, or was done to another program.
 fn say(text: &str) {
-    let _ = writeln!(
-        io::stderr(),
-        "actingcommand-adb-gate: {text} (at {} ms)",
-        unix_ms()
-    );
+    put(io::stderr(), &line(text));
 }
 
 /// One line on standard output: what is as it should be.
 fn note(text: &str) {
-    let mut output = io::stdout();
-    let _ = writeln!(
-        output,
-        "actingcommand-adb-gate: {text} (at {} ms)",
-        unix_ms()
-    )
-    .and_then(|()| output.flush());
+    put(io::stdout(), &line(text));
+}
+
+fn line(text: &str) -> String {
+    format!("actingcommand-adb-gate: {text} (at {} ms)\n", unix_ms())
+}
+
+/// Writes `line` to the log where the gate was given one, else to `stream`. Nobody may be reading it; the
+/// gate goes on, since what it says is counted or answered too.
+fn put(mut stream: impl Write, line: &str) {
+    let _ = match LOG.get() {
+        Some(mut log) => log.write_all(line.as_bytes()),
+        None => stream
+            .write_all(line.as_bytes())
+            .and_then(|()| stream.flush()),
+    };
 }
 
 /// Now, in milliseconds of the Unix time; 0 for a clock before it.

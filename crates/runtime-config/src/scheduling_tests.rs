@@ -444,6 +444,34 @@ fn sr1_c3_an_instance_random_delay_is_checked_as_the_pair_in_effect() {
         applied.settings[0].source,
         ConfigParameterSource::Instruction
     );
+
+    // A later row for the same key stays in the manifest, but the pair check and an
+    // instruction both use the first row. The later minimum alone would fail the check.
+    let mut manifest = running.manifest();
+    manifest.parameters.push(ConfigParameter {
+        key: key(RANDOM_DELAY_MIN_MS),
+        value: FactScalar::DurationMs(4_000_000),
+        source: ConfigParameterSource::Explicit,
+        settable: true,
+    });
+    let repeated = EffectiveConfig::from_manifest(&manifest).expect("known key");
+    repeated.check(&context()).expect("the first minimum fits");
+    assert_eq!(repeated.manifest(), manifest);
+    let changed = repeated
+        .apply(
+            &[set(&key(RANDOM_DELAY_MIN_MS), json!(180_000))],
+            &stamp(),
+            &context(),
+        )
+        .expect("changing the first minimum");
+    assert_eq!(
+        changed.config.value(&key(RANDOM_DELAY_MIN_MS)),
+        Some(&FactScalar::DurationMs(180_000))
+    );
+    assert_eq!(
+        changed.config.manifest().parameters.last(),
+        manifest.parameters.last()
+    );
 }
 
 // Workflow #405 D1 (host key 122; register §1.135), requirement 1: the random delay the scheduler

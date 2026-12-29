@@ -484,6 +484,7 @@ fn r2_5_a_copy_whose_processes_may_still_run_stays_until_the_fence_is_lifted() {
             host,
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: alias.to_owned(),
+                accept_name: None,
             },
         );
         assert_eq!(
@@ -660,6 +661,7 @@ fn r2_8_a_fenced_application_does_not_start_its_copy_again_until_the_fence_is_li
             host,
             RuntimeOperation::SelfCheckInstance {
                 instance_alias: alias.to_owned(),
+                accept_name: None,
             },
         );
         assert_eq!(

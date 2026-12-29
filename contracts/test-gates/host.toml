@@ -9213,3 +9213,33 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_unresolved_emulator::unresolved_emulator_a_start_that_resolves_the_entry_gives_its_instance_back",
 ]
 incident = ["12-28 one missing emulator stopped every start"]
+
+# Since 0.12.200 (contracts/provider-startup.md, "The emulator under a number"; the coordinator's rulings of 12-28): two policy instances A and B bound by discovery to scripted emulators of their own number and name, on a manual Runtime clock. (1) A start that finds another emulator under A's number holds A alone: one error under it, told to the daemon's log once, its availability's source emulator_discovery:emulator_name_mismatch, no runtime.instance_bound, nothing opened or commanded, start_emulator told as skipped, controls and an observation refused with that cause; the next such start the same. (2) After a binding that was no discovery's, and with none, the emulator is taken and its name kept. (3) Another number in the file is taken: silent with the same name, one emulator_name_changed_with_number with another, silent at the next start; an entry by name is not compared. (4) One poll holds A while the Runtime runs, session closed, endpoint pending, one record over two polls, B untouched. (5) Under a lease the next input is refused and reaches no device; the endpoint is given back after the lease. (6) A person's start, stop and restart, the daemon start's start and the watch's restart send no command once the number has another emulator. (7) A direct run is refused before anything of it touches the device. (8) An answer without a name, an unconfirmed name, two different ones and no answer neither hold nor free, one warning per streak; a run goes on when the tool is silent (8b). (9) The name back ends the hold at the next poll, which recognizes the emulator. (10) A self-check takes the present name given to the letter, which the next start compares with, and refuses another, nothing changed. (12) With every name as it was nothing is recorded and no name is read apart. (13) Two emulators of one name: one warning naming both instances, nothing held. (14) A wake owed by an idle stop is kept over a start that holds its instance and comes once the name is back. (h15, on gate_513_b1_1b::edit::renumber's bench) The file that says the new number ends the hold without a restart, and a restart of it holds nothing. No device; the vendor's tool never runs.
+# (6b-c) A watch claim with no name starts nothing; another name at readiness binds nothing.
+# (7b-d) The startup package, recovery stop and scheduled switch check the name before acting.
+# An uncertain confirmation preserves the retry, and a hold ends a lent program and prevents a new lend.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_1_a_number_given_to_another_emulator_holds_its_instance_alone",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_2_an_emulator_seen_for_the_first_time_is_taken_and_kept",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_3_a_number_the_file_changed_is_taken_at_its_word",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_4_the_first_poll_that_reads_another_emulator_holds_its_instance",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_5_an_input_under_way_is_cut_off",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_6_no_command_is_sent_to_an_emulator_that_took_the_number",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_6b_a_watch_start_needs_a_name",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_6c_ready_under_another_name_binds_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_7_a_run_asks_for_the_name_before_it_touches_the_device",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_7b_a_startup_package_and_a_recovery_stop_check_first",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_7c_an_external_lend_is_cut_short_and_cannot_restart",
+    "actingcommand-runtime-host::lib::tests::gate_mapp2b::emulator_name_7d_a_scheduled_run_checks_before_its_switch",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_8_a_read_that_tells_nothing_neither_holds_nor_frees",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_8b_a_run_goes_on_when_the_tool_does_not_answer",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_9_the_name_that_is_back_ends_the_hold",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_10_a_person_takes_the_emulator_under_its_present_name",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_12_nothing_is_new_while_every_name_is_the_one_it_was",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_13_two_emulators_of_one_name_are_said_once_and_not_held",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_14_a_wake_owed_before_the_hold_comes_after_it",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator",
+]
+incident = ["12-28 an emulator known by its number alone"]

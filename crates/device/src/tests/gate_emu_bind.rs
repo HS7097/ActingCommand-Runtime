@@ -50,6 +50,7 @@ fn running_state() -> InstanceState {
         player_state: Some("start_finished".to_owned()),
         launch_err_code: 0,
         launch_err_msg: String::new(),
+        instance_name: Some("fixture".to_owned()),
     }
 }
 

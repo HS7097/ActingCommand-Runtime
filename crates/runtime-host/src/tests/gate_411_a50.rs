@@ -196,6 +196,7 @@ fn self_check_capture_failure(error: DeviceError) -> Outcome {
         &ids,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
     );
     let receipt = host

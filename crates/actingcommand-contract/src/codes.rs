@@ -928,28 +928,21 @@ crate::outcome_codes! {
         DuplicateBundleMaintenanceRole => "duplicate_bundle_maintenance_role": error / none,
         BundleMaintenancePackMissing => "bundle_maintenance_pack_missing": error / none,
         InstallRootUnavailable => "install_root_unavailable": error / none,
-        InstallSlotLockMetadataFailed => "install_slot_lock_metadata_failed": error / none,
-        InstallSlotLockNotEmpty => "install_slot_lock_not_empty": error / none,
-        InstallSlotUnlockFailed => "install_slot_unlock_failed": error / none,
-        InstallEnvironmentRootUnavailable => "install_environment_root_unavailable": error / none,
-        InstallEnvironmentRootMismatch => "install_environment_root_mismatch": error / none,
-        InstallEnvironmentSelectionInvalid => "install_environment_selection_invalid": error / none,
-        InstallEnvironmentIncomplete => "install_environment_incomplete": error / none,
-        InstallSelectionJsonInvalid => "install_selection_json_invalid": error / none,
-        InstallConfigPathInvalid => "install_config_path_invalid": error / none,
-        InstallConfigUnavailable => "install_config_unavailable": error / none,
-        InstallConfigSelectionMismatch => "install_config_selection_mismatch": error / none,
-        InstallInputUnavailable => "install_input_unavailable": error / none,
-        InstallInputOutsideRoot => "install_input_outside_root": error / none,
-        InstallInputHashMismatch => "install_input_hash_mismatch": error / none,
-        InstallInputReadFailed => "install_input_read_failed": error / none,
-        InstallInputSizeInvalid => "install_input_size_invalid": error / none,
-        InvalidInstallFileReference => "invalid_install_file_reference": error / none,
-        InvalidInstallSelection => "invalid_install_selection": error / none,
-        InstallMembersSlotMismatch => "install_members_slot_mismatch": error / none,
-        InstallConfigGenerationMismatch => "install_config_generation_mismatch": error / none,
-        InstallProviderGenerationMismatch => "install_provider_generation_mismatch": error / none,
-        InstallSelectionSizeInvalid => "install_selection_size_invalid": error / none,
+        // Retired in 0.12.200 with the two-slot (A/B) installation, whose reader alone emitted them
+        // (Workflow #378, the coordinator's ruling of 12-28; `installation.rs`). The slot's lock:
+        // `install_slot_lock_missing`, `install_slot_lock_open_failed`, `install_slot_in_use`,
+        // `install_slot_lock_failed`, `install_slot_lock_metadata_failed`,
+        // `install_slot_lock_not_empty` and `install_slot_unlock_failed`. A launcher's two
+        // variables: `install_environment_root_unavailable`, `install_environment_root_mismatch`,
+        // `install_environment_selection_invalid` and `install_environment_incomplete`. The
+        // selection and the configuration it named: `install_selection_json_invalid`,
+        // `install_selection_size_invalid`, `invalid_install_selection`,
+        // `invalid_install_file_reference`, `install_members_slot_mismatch`,
+        // `install_config_generation_mismatch`, `install_provider_generation_mismatch`,
+        // `install_config_path_invalid`, `install_config_unavailable` and
+        // `install_config_selection_mismatch`. The files it named: `install_input_unavailable`,
+        // `install_input_outside_root`, `install_input_hash_mismatch`, `install_input_read_failed`
+        // and `install_input_size_invalid`.
         // Workflow #429 AB-1 (0.12.78): `install_selection_v2_invalid`,
         // `install_slot_document_mismatch`, `install_member_identity_invalid`,
         // `install_member_pairing_mismatch` and `install_slot_document_invalid`, the refusals of the
@@ -959,10 +952,6 @@ crate::outcome_codes! {
         // `invalid_install_transition_status`, `invalid_install_timeout` and
         // `invalid_install_transition_id` are retired in 0.12.63 with the installer's transition
         // and the held start.
-        InstallSlotLockMissing => "install_slot_lock_missing": error / none,
-        InstallSlotLockOpenFailed => "install_slot_lock_open_failed": error / none,
-        InstallSlotInUse => "install_slot_in_use": error / none,
-        InstallSlotLockFailed => "install_slot_lock_failed": error / none,
         // Workflow #387 D1b: a `ConfigureSettings` request or receipt of the wrong shape.
         InvalidConfigureSettings => "invalid_configure_settings": error / none,
         // Workflow #389 U-2: a `BindChannel` whose `via` is not on the Lab channel.
@@ -1003,6 +992,9 @@ crate::outcome_codes! {
         // part, limit or cursor is of the wrong form, or whose cursor is of another part; and, the
         // Runtime's own check, a cursor whose `after` passes the rows the part holds.
         InvalidGoalPageView => "invalid_goal_page_view": error / none,
+        // Since 0.12.200: a `SelfCheckInstance` request whose `accept_name` is no name an emulator
+        // may have: empty, longer than 256 bytes or with a control character.
+        InvalidAcceptedEmulatorName => "invalid_accepted_emulator_name": error / none,
     }
 }
 

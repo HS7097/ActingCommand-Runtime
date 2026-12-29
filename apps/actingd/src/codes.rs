@@ -11,7 +11,8 @@ actingcommand_contract::outcome_codes! {
     pub enum ActingdCode {
         ConfigUnavailable => "config_unavailable": error / none,
         ConfigSizeInvalid => "config_size_invalid": error / none,
-        InstallProviderRetired => "install_provider_retired": error / none,
+        // `install_provider_retired` is retired in 0.12.200 (Workflow #378, the coordinator's ruling
+        // of 12-28) with the two-slot (A/B) installation: actingd reads no selection any more.
         MaintenanceConfigInvalid => "maintenance_config_invalid": error / none,
         // Workflow #513 (0.12.196, `actingd-config` revision 74): `governance_capability_retired`,
         // `vision_provider_manifest_retired`, `governance_allowed_clients_invalid`,

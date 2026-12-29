@@ -50,8 +50,8 @@ column means. 218 codes.
 | `install_command_done` | success | none | 0.12.12 | active | settled | written | An installation or rescue command completed. |
 | `install_command_refused` | error | none | 0.12.12 | active | settled | written | The installation command was refused or ended with a failure result. |
 | `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | The journalled installation operation did not finish cleanly. |
-| `install_process_root_mismatch` | error | none | 0.12.0 | active | settled | written | The supplied installation root could not be confirmed as the installation used by this process. |
-| `install_process_state_root_mismatch` | error | none | 0.12.0 | active | settled | written | The state root requested for a Runtime start does not match the installation's configured state root. |
+| `install_process_root_mismatch` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program runs under a selection any more, so none compares a given --root with one. |
+| `install_process_state_root_mismatch` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200: the manual start takes its state root from the configuration alone. |
 | `install_root_unresolved` | error | none | 0.12.0 | active | settled | written | The Lab or its rescue operation could not locate a usable installation root. |
 | `install_state_root_unresolved` | error | none | 0.12.0 | active | settled | written | The Lab could not determine the state root to use for the selected installation. |
 | `install_transition_aborted` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingctl install-transition went with InstallTransition. |
@@ -76,7 +76,7 @@ column means. 218 codes.
 | `lab_process_failed` | error | none | 0.12.0 | active | settled | written | The Lab child could not be used to complete the call or supply a valid answer. |
 | `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | The caller did not obtain the Lab child's answer within the allowed wait. |
 | `lab_realtime_hold_borrowed` | error | none | 0.12.182 | active | settled | written | Lab refused realtime takeover because the named application already had an indefinite pause. |
-| `lab_realtime_press_not_sent` | error | none | 0.12.195 | active | pending | written | A press that was to resume its battle first (resume_first) was not sent, because the screen was no running battle when its turn came. |
+| `lab_realtime_press_not_sent` | error | none | 0.12.195 | active | settled | written | A press given with resume_first was not sent, because no running battle was on the screen when its turn came; realtime_screen says what was there instead. |
 | `lab_realtime_status_unread` | warning | none | 0.12.182 | active | settled | written | Lab could not read status before a press that was or may have been sent. |
 | `lab_realtime_takeover_missing` | error | none | 0.12.182 | active | settled | written | Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request, and, since 0.12.195, no press that was to resume… |
 | `lab_tool_failed` | error | none | 0.12.0 | active | settled | written | The Lab child returned an error envelope for the requested tool operation. |
@@ -153,7 +153,7 @@ column means. 218 codes.
 | `start_runtime_already_running` | error | none | 0.12.0 | active | settled | written | The start path found a live holder of the selected state root's owner lock. |
 | `start_runtime_refused` | error | none | 0.12.0 | active | settled | written | The manual Runtime start path refused to proceed on a watchdog decision or another guard condition. |
 | `start_runtime_restarted` | success | none | 0.12.0 | active | settled | written | The restart path returned a successful Runtime start and an answering owner. |
-| `start_runtime_started` | success | none | 0.12.0 | active | settled | written | The manual start returned an answering Runtime owner. |
+| `start_runtime_started` | success | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: its manual start of the Runtime, up on such a root, is gone. |
 | `start_timeout` | error | none | 0.12.0 | active | settled | written | A Runtime launched by a watchdog tick, a manual start or restart, or an installer step did not answer within the readiness window. |
 | `start_wait_idle_expired` | error | none | 0.12.0 | active | settled | written | The restart's idle wait ended while instances still had leases or queued work. |
 | `suspended_report_failed` | error | none | 0.12.0 | active | settled | written | The suspended-work reader received a failure report from actingd. |
@@ -198,7 +198,7 @@ column means. 218 codes.
 | `watchdog_owner_lock_unanswered` | warning | none | 0.12.0 | active | settled | written | The watchdog status check has observed an unanswered owner lock for at least the attention interval. |
 | `watchdog_owner_retained_unconfirmed` | error | none | 0.12.0 | active | settled | written | The watchdog found a retained owner whose resource disposition remains unconfirmed. |
 | `watchdog_restarts_repeated` | warning | none | 0.12.0 | active | settled | written | The watchdog reports repeated starts in the last 24 hours after the latest formal start. |
-| `watchdog_root_mismatch` | error | none | 0.12.0 | active | settled | written | The selected installation does not match the watchdog root being checked. |
+| `watchdog_root_mismatch` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program inherits an installation any more, so the watchdog has none to compare its root with. |
 | `watchdog_root_unavailable` | error | none | 0.12.0 | active | settled | written | The operation could not resolve a usable installation root for the watchdog. |
 | `watchdog_run_in_progress` | info | none | 0.12.0 | active | settled | written | An existing holder of the watchdog run lock prevents this tick or lock-dependent operation from proceeding. |
 | `watchdog_run_lock_failed` | error | none | 0.12.0 | active | settled | written | The watchdog could not complete the lock operation required for its run or maintenance action. |

@@ -40,7 +40,7 @@ it by hand. The [summary](README.md) says what each column means. 121 codes.
 | `authoring_journal_sync_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher wrote a whole journal record, but the file system did not confirm that it was synced to storage. |
 | `authoring_journal_transition_invalid` | error | none | 0.12.0 | active | settled | written | Reading the journal of an interrupted authoring publish found two consecutive complete records that cannot follow each other. |
 | `authoring_journal_type_mismatch` | error | none | 0.12.0 | active | settled | written | Cleanup in the authoring publisher found something that was not a regular file at the journal path and left it there. |
-| `authoring_journal_write_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal write failed. |
+| `authoring_journal_write_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not write a whole journal record. |
 | `authoring_metadata_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not read the metadata of a path it had just found. |
 | `authoring_outcome_not_durable` | error | none | 0.12.0 | active | settled | written | The event sink did not confirm the promoted event, so the authoring publisher removed the new candidate tree and put the previous tree back. |
 | `authoring_path_conflict` | error | none | 0.12.0 | active | settled | written | An authoring draft named the same relative destination twice and was refused in memory, before any output was created. |
@@ -69,18 +69,18 @@ it by hand. The [summary](README.md) says what each column means. 121 codes.
 | `authoring_target_not_directory` | error | none | 0.12.0 | active | settled | written | The authoring tool found that its target, or the target's parent, was not a directory and stopped before writing a draft or staging a copy. |
 | `authoring_target_parent_create_failed` | error | none | 0.12.0 | active | settled | written | Before writing a draft, the authoring tool could not create the target's parent directories. |
 | `authoring_target_symlink_rejected` | error | none | 0.12.0 | active | settled | written | The authoring tool refused its target because the target path itself was a symbolic link. |
-| `authoring_target_unavailable` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target unavailable. |
+| `authoring_target_unavailable` | error | none | 0.12.0 | active | settled | written | The authoring tool could not resolve the parent path of its target, or could not inspect the target, and stopped before writing the draft. |
 | `authoring_transaction_conflict` | error | none | 0.12.0 | active | settled | written | The transactional authoring publisher could not create its journal as a new file and stopped before staging anything. |
 | `authoring_tree_read_failed` | error | none | 0.12.0 | active | settled | written | The transactional authoring publisher could not open or finish listing a directory of the current resource tree while copying it to staging. |
 | `authoring_tree_remove_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not delete a directory tree it was replacing or cleaning up; part of the tree may already be gone. |
 | `authoring_tree_type_mismatch` | error | none | 0.12.0 | active | settled | written | A path the authoring tool was about to delete as a directory tree exists but is not a directory. |
 | `authoring_validation_empty` | error | none | 0.12.0 | active | settled | written | An authoring validation report was refused because it listed no check, or a check with a blank name. |
-| `authoring_validation_failed` | error | none | 0.12.0 | active | settled | written | The check of a staged candidate tree refused an authoring draft, so the authoring publisher stopped before it moved the current resource tree. |
+| `authoring_validation_failed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200. |
 | `enabling_needs_authorization` | warning | none | 0.12.68 | active | settled | written | The adoption decision selected a class other than held. |
 | `not_tried` | warning | none | 0.12.68 | active | settled | written | Lab read the trial history but found no passing record for the package content being adopted. |
 | `package_bundle_anchor_divergent` | warning | none | 0.12.184 | active | settled | written | Packages sharing a page disagree on a display anchor for the same kind of target or layout, identifier and member. |
 | `package_bundle_applications_invalid` | error | none | 0.12.0 | active | settled | written | The bundler could not read or validate the applications table. |
-| `package_bundle_calibration_marks_near` | info | none | 0.12.198 | active | pending | written | The marks of page_id lie too near their anchors for their places to tell the scale of a display above factor_limit_milli. |
+| `package_bundle_calibration_marks_near` | info | none | 0.12.198 | active | settled | written | The marks of page_id lie too near their anchors for their places to tell the scale of a display above factor_limit_milli. |
 | `package_bundle_default_package_missing` | error | none | 0.12.0 | active | settled | written | A server's declared default package had no matching pack for that same server in the candidate bundle. |
 | `package_bundle_entry_page_unlisted` | warning | none | 0.12.0 | active | settled | written | An admitted package names navigation entry pages missing from the root's page list. |
 | `package_bundle_index_invalid` | error | none | 0.12.0 | active | settled | written | The bundler refused a package_id that cannot name a directory of the bundle or is declared twice, or a finished index that failed its own checks. |
@@ -106,7 +106,7 @@ it by hand. The [summary](README.md) says what each column means. 121 codes.
 | `privacy_destination_local` | error | none | 0.12.74 | active | settled | written | A package marked for local use only is in, or is about to enter, a repository root that is public. |
 | `privacy_exempt` | warning | none | 0.12.74 | active | settled | written | A privacy finding about a package, its code in failure_code, was lowered to this warning because the exempt list of the root's privacy-zones.json names the… |
 | `privacy_region_unbounded` | error | none | 0.12.74 | active | settled | written | The region that target_id of a package reads has no fixed place and nothing in the package confines it to a rectangle, so where it reads is not known before a… |
-| `privacy_undeclared` | warning | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy step answers it). |
+| `privacy_undeclared` | warning | none | 0.12.74 | active | settled | written | A repository root holds no privacy-zones.json, at path when it is given, so it declares no sensitive zone and nothing of its packages can be compared with one. |
 | `privacy_unseen` | warning | none | 0.12.74 | active | settled | written | Counts of what a comparison of rectangles with sensitive zones cannot judge in a package: privacy_unseen_counts gives the texts its OCR targets expect, the… |
 | `privacy_whole_frame` | error | none | 0.12.74 | active | settled | written | A region a package reads, or a rectangle of one of its regression cases' scenes, covers the package's whole base size, so it holds everything the screen shows. |
 | `privacy_zone_met` | error | none | 0.12.74 | active | settled | written | A region a package reads, or a rectangle of one of its regression cases' scenes, overlaps a sensitive zone that the repository root's privacy-zones.json… |
@@ -114,7 +114,7 @@ it by hand. The [summary](README.md) says what each column means. 121 codes.
 | `record_promote_target_exists` | error | none | 0.12.0 | active | settled | written | The authoring publisher refused because the resource subtree it was to write already exists and replacing it was not requested. |
 | `selection_policy_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The resource converter noted a selection policy file above its size limit, in place of the file's contents. |
 | `trial_authorization_missing` | error | none | 0.12.65 | active | settled | written | Lab refused the trial request because the plan had no authorization reference for package_id. |
-| `trial_collect_mismatch` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "Reading the end later"): standard-pack trial --collect named the run request_id, whose facts do not show… |
+| `trial_collect_mismatch` | error | none | 0.12.65 | active | settled | written | standard-pack trial --collect refused the run request_id: its facts do not show a run of this package on this instance, sent by hand through the Lab. |
 | `trial_end_uncoded` | error | none | 0.12.65 | active | settled | written | The trial's run (request_id) ended failed or cancelled (run_state) and its terminal names no failure code. |
 | `trial_end_unexpected` | warning | none | 0.12.65 | active | settled | written | A trial ended successfully but its business outcome did not match the expected key. |
 | `trial_end_unread` | error | none | 0.12.65 | active | settled | written | standard-pack trial read the run request_id and found no end for it: run_state is not_found, admitted or running. |

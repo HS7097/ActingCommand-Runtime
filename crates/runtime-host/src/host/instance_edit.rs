@@ -721,12 +721,22 @@ impl HostShared {
         if let Some(refused) = self.realtime_refusal(plan)? {
             return Ok(Err(refused));
         }
-        if plan.registration.is_some()
+        if let Some(registration) = &plan.registration
             && let Some(admission) = admission
         {
             let members = self.members_on_device(plan.instance_id)?;
             if let Some(refused) = self.device_in_use(&plan.alias, &members, admission)? {
                 return Ok(Err(refused));
+            }
+            if let Some(refusal) = self
+                .registered_now(plan.instance_id)?
+                .same_number_refusal(&registration.registered)
+            {
+                return Ok(Err(InstanceChangeRefusal::new(
+                    InstanceChangeProblem::CandidateInvalid,
+                )
+                .with_alias(&plan.alias)
+                .caused_by(refusal)));
             }
         }
         if plan.quiet && !self.instance_quiet(&plan.alias, plan.instance_id)? {

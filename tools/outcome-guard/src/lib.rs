@@ -787,7 +787,7 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         path: "crates/lab-rescue/src/install/postcheck.rs",
         item: Some("names_unresolved_emulator"),
         checks: &[Check::G5],
-        reason: "standing: the installer's checks after a start read from its log which instances it left without an emulator, whose lines name them by three error codes of actingd (contracts/provider-startup.md, \"An entry the discovery does not resolve\"), which lab-rescue does not depend on; this one function spells them, until the Runtime's own start report names such instances",
+        reason: "standing: the installer's checks after a start read from its log which instances it left without an emulator, whose lines name them by three error codes of actingd (contracts/provider-startup.md, \"An entry the discovery does not resolve\") and one of the runtime host (\"The emulator under a number\"), neither of which lab-rescue depends on; this one function spells them, until the Runtime's own start report names such instances",
     },
     AllowEntry {
         path: "crates/watchdog/src/observe.rs",

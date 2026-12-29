@@ -1056,6 +1056,93 @@ fn renumber_h13_an_application_changed_without_an_emulator_records_no_binding() 
     bench.host.close().expect("close the host");
 }
 
+// (15) While the Runtime was down A's emulator got another number and another emulator A's old one, so the
+// start holds A for it (contracts/provider-startup.md, "The emulator under a number"). The file that says
+// the new number ends the hold without a restart: one `runtime.instance_bound` of A's own emulator on it,
+// A unavailable as one not checked yet and, once resumed, checked and available; a start of the same root
+// with that file holds nothing either and says nothing of a name. Goes red when a person who mends the
+// entry has to restart, and when the emulator that has the old number is ever bound.
+#[test]
+fn renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator() {
+    const HELD: &str = "emulator_discovery:emulator_name_mismatch";
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let first = start_on_emulator(&root, ids, &states, BEFORE.stopped(), |settings| settings);
+    first.host.close().expect("close the first host");
+    let taken = BEFORE.stopped().named("neutral-two");
+    let bench = start_on_emulator(&root, ids, &states, taken, |settings| settings);
+    let host = &bench.host;
+    let withdrawn = |host: &RuntimeHost| last_availability(&all_events(host), A);
+    assert_eq!(withdrawn(host), (false, HELD.to_owned()));
+    let own = |emulator: Emulator| {
+        (
+            InstanceBindingSource::Discovered,
+            Some(emulator.index),
+            Some(emulator.name.to_owned()),
+        )
+    };
+    assert_eq!(bound_records(host, A), [own(BEFORE)]);
+
+    pause_released(host, A, 5780);
+    // A different application index alone must never take the stranger as the new binding.
+    *bench.table.report.lock().expect("the discovery") = Some(discovered(&[taken]));
+    answer_as(
+        &bench,
+        &root,
+        ids,
+        &renumbered(&["nemu_app_index"]),
+        (ids[0], taken),
+    );
+    let refused = assert_answer_refused(
+        &bench,
+        InstanceChangeProblem::CandidateInvalid,
+        "an application index cannot accept a new name",
+    );
+    assert_eq!(causes(&refused), ["emulator_name_mismatch"]);
+    assert_eq!(withdrawn(host), (false, HELD.to_owned()));
+    assert_eq!(bound_records(host, A), [own(BEFORE)]);
+    answer_on(&bench, &root, ids, AFTER);
+    let (receipt, outcome, _) = apply(host, CHANGED, None);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_eq!(bound_records(host, A), [own(BEFORE), own(AFTER)]);
+    assert_eq!(
+        withdrawn(host),
+        (false, "backend_selfcheck:unchecked".to_owned())
+    );
+    let check = resumed_check(host, 5781);
+    assert!(
+        check.capture.ok && check.touch.ok && check.failure_code.is_none(),
+        "{check:?}"
+    );
+    assert!(withdrawn(host).0, "available");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+
+    register_backends(&states[0], BACKENDS);
+    let resolved = Arc::new(Mutex::new(AFTER.resolved(ids[0])));
+    let restarted = RuntimeHost::start(
+        changed_file(config(&root), root.path(), ids, &renumbered(NUMBER)),
+        Arc::new(on_emulator(ids, &states, resolved)),
+    )
+    .expect("the restart of the changed file");
+    assert!(withdrawn(&restarted).0, "available");
+    let said = all_events(&restarted)
+        .iter()
+        .filter(|event| match event.payload() {
+            EventPayload::Runtime(actingcommand_contract::RuntimePayload::Failed(record)) => record
+                .outcome()
+                .code()
+                .as_str()
+                .starts_with("emulator_name"),
+            _ => false,
+        })
+        .count();
+    assert_eq!(said, 1, "the hold of the second start alone");
+    restarted.close().expect("close the restarted host");
+}
+
 // (14) The real registry: the new registration of A is built and resolved while the one before stays in
 // use, and is refused for an instance the table does not hold under that alias and id. Once it takes its
 // place, every read by a number goes to the new one: the emulator's status, the capture's index and port,
@@ -1092,6 +1179,7 @@ fn renumber_t1_a_replaced_registration_answers_for_the_new_number_alone() {
                 player_state: None,
                 launch_err_code: 0,
                 launch_err_msg: String::new(),
+                instance_name: None,
             })
         }
     })

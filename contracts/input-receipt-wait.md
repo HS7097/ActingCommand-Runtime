@@ -14,12 +14,26 @@ segmented gesture). The client uses these finite response wait allowances:
 | Input, including tap, key, text and reset | `B + G + B + I` |
 | SafeReset, which includes input and resource release | `B + B + I + 3s` |
 | ReleaseLease | `B + I` |
+| ApplicationLifecycle, launch or stop | `3s + 22s + B + 4 * 121s + I` |
+| ApplicationLifecycle, restart | `3s + 22s + B + 5 * 121s + 0.5s + I` |
 
 The first backend allowance covers opening the input backend. The second allows
 the input owner to settle a failure and close retained resources before returning
 the original error. SafeReset first waits for its turn in the instance's queue,
 at most `INPUT_LIFECYCLE_CLAIM_WAIT_MS` (`3_000` ms; Workflow #369 S5), which its
-wait adds; an ApplicationLifecycle request waits `I` plus that same `3s`.
+wait adds. An ApplicationLifecycle request adds that same queue wait, the name check
+and possible confirmation (two 10 s reads), and one backend close allowance. The
+application command opens no input or capture backend. Independent backends close
+before the command, or the retained pair may close when the lease ends.
+
+The client does not know the target's `command_timeout_ms`, so it allows its legal
+maximum of 120 s per ADB command. The emulator path can run `get-state`, `connect`,
+then `get-state` again before sending the stop or launch. A restart sends both with a
+half-second pause, sharing the same transport check. Every vendor or ADB command adds
+500 ms each for child and pipe cleanup. With the defaults this is 574 s for one command
+and 695.5 s for a restart. An earlier reply ends the wait. An explicit session deadline
+still caps it, and a timeout does not resubmit the request or extend the lease.
+
 ReleaseLease needs the close allowance and transport margin.
 All duration sums are checked; overflow is a visible error before submission.
 With the existing defaults (`B = 60s`, `I = 5s`), tap waits at most 125s and

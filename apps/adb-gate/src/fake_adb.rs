@@ -6,15 +6,20 @@
 //! for its version, a list or a port forward made with what adb's says of it too (`whole_answer`), and
 //! keeps each other connection until the client ends it. As a client, `ask <port> <request>...`, it asks
 //! each request on a connection of its own and prints a line with what it is answered, from a job of its
-//! own below the one it was started in, as programs have that end their children with them. Each other start
-//! of it is one line in the file `FAKE_ADB_NOTES` names: its words, then, after ` | `, the port and the
-//! switch of adb's own variables. A server that starts while another of the same notes runs notes that
-//! too, and one that is given the port `FAKE_ADB_ALSO` listens there beside its own, as adb's does for a
-//! forward. A server ends when the listener on the port `FAKE_ADB_LEASH`, the test's, is gone, so that
-//! none outlives the test. It is no adb: it reaches no device. Never shipped.
+//! own below the one it was started in, as programs have that end their children with them. As whoever keeps
+//! a gate, `start-a-gate <kept|let-go> ...`, it starts the gate itself by `GateStart::start` from a job of
+//! its own that lets no process leave it, or does, prints whether the system refused one that was to leave
+//! and the gate's process, and ends that whole job, itself in it. Each other start of it is one line in the
+//! file `FAKE_ADB_NOTES` names: its words, then, after ` | `, the port and the switch of adb's own
+//! variables. A server that starts while another of the same notes runs notes that too, and one that is
+//! given the port `FAKE_ADB_ALSO` listens there beside its own, as adb's does for a forward. A server ends
+//! when the listener on the port `FAKE_ADB_LEASH`, the test's, is gone, so that none outlives the test. It
+//! is no adb: it reaches no device. Never shipped.
 
+use actingcommand_adb_gate_link::{AllowedProgram, GateStart, Mode, Rules};
+use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
@@ -22,8 +27,13 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
+use windows_sys::Win32::Foundation::HANDLE;
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+/// The word this program does nothing for.
+const NOTHING: &str = "nothing";
 
 fn variable(name: &str) -> String {
     std::env::var(name).unwrap_or_default()
@@ -44,10 +54,18 @@ fn main() -> ExitCode {
         && ask == "ask"
     {
         let port = port.parse().expect("a port to ask on");
-        enter_a_job();
+        enter_a_job(false);
         for request in requests {
             println!("{}", asked(port, request));
         }
+        return ExitCode::SUCCESS;
+    }
+    if let [start, job, install_root, gate @ ..] = words.as_slice()
+        && start == "start-a-gate"
+    {
+        return start_a_gate(job == "let-go", Path::new(install_root), gate);
+    }
+    if words == [NOTHING] {
         return ExitCode::SUCCESS;
     }
     note(&format!(
@@ -68,17 +86,100 @@ fn main() -> ExitCode {
     }
 }
 
-/// Puts this process into a new job, which the system nests in the one it runs in, if any.
-fn enter_a_job() {
+/// Puts this process into a new job, which the system nests in the one it runs in, if any. It `lets_go` of a
+/// process that is started to leave it, or has the system refuse that one, whatever the jobs around it say.
+fn enter_a_job(lets_go: bool) -> HANDLE {
     use std::ptr::null;
-    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: no security attributes and no name: a new, unnamed job, kept to the end of the process.
     let job = unsafe { CreateJobObjectW(null(), null()) };
     assert!(!job.is_null(), "a job");
+    if lets_go {
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        // SAFETY: a live job handle and a structure of the size given.
+        let set = unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        assert_ne!(set, 0, "it lets processes go");
+    }
     // SAFETY: a live job handle and this process's pseudo handle.
     let entered = unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) };
     assert_ne!(entered, 0, "this process is in it");
+    job
+}
+
+/// Starts the gate of the installation at `install_root` as whoever keeps one does, from a job that
+/// `lets_go` of processes or not. `gate` is its program, its port, the server's port, the protected adb and
+/// that one's SHA-256; it is to observe and to let one more program of the installation pass. Prints the
+/// system's number for a process that was to leave the job, 0 for one that did, and the gate's process, and
+/// ends the job, which is this program's end too.
+fn start_a_gate(lets_go: bool, install_root: &Path, gate: &[String]) -> ExitCode {
+    use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+    let [program, port, server_port, adb, sha256] = gate else {
+        panic!("which gate: {gate:?}");
+    };
+    // Adb's own port is somebody's on the machine a test runs on.
+    let [port, server_port] = [port, server_port].map(|port| {
+        let port = port.parse::<u16>().expect("a port");
+        assert_ne!(port, DEFAULT_ADB_SERVER_PORT, "a gate of a test's");
+        port
+    });
+    let gate = GateStart {
+        program: program.into(),
+        // The gate reads its own file; this is for whoever compares the two.
+        program_sha256: String::new(),
+        port,
+        server_port,
+        protected_adb: adb.into(),
+        protected_sha256: sha256.clone(),
+    };
+    let rules = Rules {
+        mode: Mode::Observe,
+        allow: vec![AllowedProgram {
+            program: install_root.join("speaker.exe"),
+            sha256: sha256.clone(),
+        }],
+    };
+    // The gate outlives this program and is to hold nothing of it, as those that keep one see to.
+    let kept = actingcommand_host_metrics::standard_handles::clear_all_own_inheritance();
+    assert!(kept.is_empty(), "{kept:?}");
+    let job = enter_a_job(lets_go);
+    let refused = leave_the_job().map_or_else(
+        |error| error.raw_os_error().expect("the system's number"),
+        |()| 0,
+    );
+    let process_id = gate
+        .start(install_root, &rules)
+        .unwrap_or_else(|not_started| panic!("{not_started}"));
+    println!("{refused} {process_id}");
+    // SAFETY: a live job handle, which its maker may do everything with.
+    let ended = unsafe { TerminateJobObject(job, 0) };
+    assert_ne!(ended, 0, "the job is ended");
+    thread::sleep(Duration::from_secs(60));
+    ExitCode::FAILURE
+}
+
+/// Starts this program to do nothing, outside the job this process is in.
+fn leave_the_job() -> io::Result<()> {
+    Command::new(std::env::current_exe().expect("this program"))
+        .arg(NOTHING)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_BREAKAWAY_FROM_JOB)
+        .status()
+        .map(drop)
 }
 
 /// What is answered to `request` on `port`, on one line: all of it, but `OKAY` alone where the connection

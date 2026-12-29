@@ -201,6 +201,10 @@ fn app_sys_h1_the_reader_takes_the_id_the_table_declares_for_the_instances_syste
 /// server, after one idle check with a plan whose next task is hours away: how many times X's
 /// application was stopped, and the outcomes of the failures recorded under X.
 fn close_with(entry: &Value) -> (usize, Vec<Outcome>) {
+    close_with_name(entry, false)
+}
+
+fn close_with_name(entry: &Value, changed: bool) -> (usize, Vec<Outcome>) {
     let root = TempDir::new().expect("tempdir");
     let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
     let x = instance_id();
@@ -231,6 +235,15 @@ fn close_with(entry: &Value) -> (usize, Vec<Outcome>) {
     )
     .expect("the start");
     let before = head(&host);
+    let foreground = state.foreground_reads.load(Ordering::Acquire);
+    let probes = state.adb_probe_count.load(Ordering::Acquire);
+    if changed {
+        state
+            .emulator
+            .answer_names(super::emulator_controller::ScriptedName::Named(
+                "neutral-other",
+            ));
+    }
 
     host.check_idle_instances_with_identities_for_test(
         &x_plan_at(NOW_UNIX_MS),
@@ -242,6 +255,20 @@ fn close_with(entry: &Value) -> (usize, Vec<Outcome>) {
         Some(1),
         "X's close ended"
     );
+    if changed {
+        assert_eq!(state.foreground_reads.load(Ordering::Acquire), foreground);
+        assert_eq!(state.adb_probe_count.load(Ordering::Acquire), probes);
+        assert!(
+            super::gate_idle1p::kept_rows(&host).is_none_or(|rows| rows.is_empty()),
+            "a refused close owes no wake"
+        );
+    } else {
+        assert_eq!(
+            state.emulator.name_reads(),
+            1,
+            "one check for the close and its query"
+        );
+    }
     let closes = state
         .application_actions
         .lock()
@@ -274,6 +301,13 @@ fn refused_identity(failures: &[Outcome]) -> Option<&Outcome> {
 
 #[test]
 fn app_sys_h2_close_app_takes_the_android_row_of_an_emulator_instance_and_refuses_another() {
+    let (closes, failures) = close_with_name(&entry(ASSIGNED, None), true);
+    assert_eq!(closes, 0, "a changed emulator is never queried or stopped");
+    assert!(
+        failures
+            .iter()
+            .any(|outcome| outcome.is(HostCode::EmulatorNameMismatch))
+    );
     // Only an `ios` row: the emulator instance keeps `application_id`, its own; closed as before.
     let (closes, failures) = close_with(&entry(
         ASSIGNED,

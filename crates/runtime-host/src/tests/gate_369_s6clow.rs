@@ -309,6 +309,7 @@ fn s6clow_b_a_self_check_whose_preparation_fails_without_a_ladder_releases_the_q
         &host,
         RuntimeOperation::SelfCheckInstance {
             instance_alias: ALIAS.to_owned(),
+            accept_name: None,
         },
         204,
     );
