@@ -163,7 +163,7 @@ column means. 966 codes.
 | `install_input_unavailable` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program reads the files a selection names any more. |
 | `install_members_slot_mismatch` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. |
 | `install_previous_transition_mismatch` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The request kind InstallTransition and its status are gone, so no previous transition is compared. |
-| `install_process_slot_mismatch` | error | none | 0.12.0 | active | pending | written | The program, or the configuration file actingd is given, is of an installation of the retired two-slot (A/B) layout, so it is refused. |
+| `install_process_slot_mismatch` | error | none | 0.12.0 | active | settled | written | A program or a supplied installation or configuration path points to the retired two-slot layout. |
 | `install_provider_generation_mismatch` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. |
 | `install_root_unavailable` | error | none | 0.12.0 | active | settled | written | An installation step cannot resolve the install root's canonical path: the slot lock, the active selection or a selection check names a root the OS cannot open. |
 | `install_selection_json_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.200 with the two-slot (A/B) installation: no program reads a selection any more. |
@@ -180,7 +180,7 @@ column means. 966 codes.
 | `instance_mismatch` | error | none | 0.12.0 | active | settled | written | The operation's instance does not match its authority or recorded context. |
 | `instance_not_found` | error | none | 0.12.0 | active | settled | written | The Lab could not select an instance or find the chosen instance in the Runtime registry. |
 | `instance_unknown` | error | none | 0.12.0 | active | settled | written | The instance cannot be resolved in the applicable Runtime scope or its device has been retired. |
-| `invalid_accepted_emulator_name` | error | none | 0.12.200 | active | pending | written | The name a self-check request asks to accept for the instance's emulator is no name an emulator can have. |
+| `invalid_accepted_emulator_name` | error | none | 0.12.200 | active | settled | written | The self-check request supplied an invalid accept_name. |
 | `invalid_adb_host` | error | none | 0.12.0 | active | settled | written | An ADB port is supplied without a usable host. |
 | `invalid_adb_port` | error | none | 0.12.0 | active | settled | written | An explicitly supplied ADB port is zero. |
 | `invalid_adb_recovery_attempt` | error | none | 0.12.0 | active | settled | written | An ADB recovery step has an invalid attempt number. |

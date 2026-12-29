@@ -585,11 +585,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance was marked unavailable for placement or strategic planning. This reason alone does not identify the underlying fault. Since 0.12.200 failure_code beside availability_source emulator_unresolved is the code the start refused the instance's emulator entry with, or emulator_name_mismatch while another emulator than the instance's own is under its number.",
-      "common_causes": "The instance snapshot or strategic assessment withheld availability. The host may supply a device link or hold reason.",
+      "description": "The policy evaluator found the instance unavailable for placement, a fact refresh or strategic planning. When the host can attribute a placement hold, availability_source describes it. For emulator_unresolved, failure_code can identify the discovery refusal or emulator_name_mismatch.",
+      "common_causes": "The instance was disabled, a required fact was missing, a check or device condition withdrew availability, or the host could not confirm the instance's emulator.",
       "handling": "Check the instance's current availability and any supplied availability_source, device_link_state, device_hold or failure_code. Resolve the actual condition before reassessing placement."
     },
     "instance_asleep_wake_due": {

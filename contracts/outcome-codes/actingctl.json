@@ -1827,12 +1827,12 @@
         "device_binding_problem": "required",
         "aliases": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The existing or proposed private device bindings violate a binding constraint. Since 0.12.200, with group_member_unbound, devices unbind named one of the several applications of one phone, all of them in aliases: no start takes a file that leaves one of them, or all, without the phone. Nothing was written.",
-      "common_causes": "The binding file could not be validated or the proposed mapping conflicts with another device or group constraint. With group_member_unbound, the configuration gives the applications in aliases one device_group.",
-      "handling": "Inspect device_binding_problem and the relevant alias or group in the authorized view. Do not discard other bindings to force this one. With group_member_unbound, take the applications in aliases out of the configuration first (instance remove) when the phone is to be taken away; unbinding one of them, or all of them, is not supported."
+      "description": "The Lab could not read or validate the private device bindings at path, or refused the proposed change. device_binding_problem identifies the check that failed. For group_member_unbound, devices unbind stopped before writing and aliases lists the applications it found together.",
+      "common_causes": "An unreadable or malformed binding file, an invalid or duplicate binding, a device already bound outside the intended group, or an attempt to unbind one application of a shared phone.",
+      "handling": "Check device_binding_problem and the affected aliases against the selected configuration and binding file. For group_member_unbound, verify the group first: when the configuration cannot be read, the Lab uses the aliases bound to the same device. To retire the phone, remove its applications from the configuration together. Do not discard unrelated bindings."
     },
     "device_bindings_write_failed": {
       "category": "error",

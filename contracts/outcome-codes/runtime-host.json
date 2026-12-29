@@ -3147,12 +3147,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The active policy catalog generation the Runtime's State holds (its reserved policy.catalog.active document) is not the generation the ledger's catalog records project: the successful catalog.activated and catalog.rolled_back records and the legacy pointer's migration, replayed in ledger order (Workflow #361 A, contracts/scheduling/README.md \"Catalog Lineage\"; contracts/ledger-store.md \"Catalog SQL transactions\": the State must equal the latest effective source, and an older matching pointer is not enough). A Runtime start refuses it before it plans any catalog transition (operation load_active_catalog): the failure is fatal (runtime_code runtime_halted) and the Runtime does not start. actingd check-config's preview of the start's catalog plan refuses the state root the same way (operation preview_policy_catalog; the check fails at its stage policy_state, contracts/actingd-check-config.md). Since 0.12.145 (the coordinator's ruling of 12-08 on the Lab's gaps, second slice, fix round 1) the preview, which reads the ledger and then the State without the daemon's lock, reads both again whole when they disagree, at once and up to three reads in all within its ledger deadline, and refuses only when every read disagrees: an activation the running daemon commits between its two reads (the record and the State document in one transaction) is read as the new generation. It carries no value of its own.",
-      "common_causes": "A state root whose database was changed apart from the ledger's catalog records: the active-catalog State document edited, or put back to an older revision, by hand or by a tool other than the Runtime (only the Runtime's catalog owner writes it, in one SQL transaction with the catalog record); or a Runtime defect. The same in actingd check-config: a catalog the daemon activates between the preview's reads is read again and is no cause since 0.12.145, so a state root that disagrees at every one of the preview's three reads is the only one.",
-      "handling": "At a start: restore the state root from a backup or report it as a Runtime bug; do not edit the database by hand. In actingd check-config the same: the preview has already read the state root again, so its refusal is the one a start of that state root would fail with."
+      "description": "The active policy catalog generation in Runtime State differs from the generation projected from the ledger, including when only one exists. Startup refuses the state at load_active_catalog. The read-only preview used by actingd check-config retries this mismatch and reports it at preview_policy_catalog only if all three reads disagree.",
+      "common_causes": "The active catalog document and the ledger no longer describe the same activation, rollback or migration. A concurrent activation can also change the catalog between a preview's ledger and State reads.",
+      "handling": "Check the state root and the catalog history. For a preview, confirm the result against a stable state root. Preserve the database and report a persistent mismatch; do not edit the active pointer or the ledger by hand."
     },
     "catalog_compile_failed": {
       "category": "error",
@@ -8970,10 +8970,10 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host observed a stopped emulator or found its endpoint still pending, or (since 0.12.200) the start did not resolve the instance's emulator, or another emulator than its own is under its number, whose refusal is then the caused_by link. Session admission, a monitor probe or a readiness check could not proceed.",
+      "description": "The host could not use the instance's emulator. Its process was stopped, the endpoint was pending, discovery had not resolved the entry, or the emulator name did not match. A discovery or name refusal appears as a cause. This can block session admission, a monitor probe, a device action or a self-check.",
       "common_causes": "Discovery had no bound endpoint, the status read failed with a pending binding, the emulator was stopped, possibly by an idle action, the instance's entry names an emulator the start did not find, or its number was given to another emulator.",
       "handling": "Check actual process state, binding and any intended idle hold. Respect the hold; confirm a usable endpoint before session work. Do not start a second instance blindly."
     },
@@ -10520,12 +10520,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports monitor record invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not build, validate or replay a monitor registry record or status. The operation identifies the check. The host projects this failure as runtime_halted; it does not by itself establish that the database is damaged.",
+      "common_causes": "An incomplete or malformed legacy monitor journal, a missing import, an unexpected event origin or sequence, inconsistent revisions or configuration versions, or a monitor status or change that failed validation.",
+      "handling": "Check the operation and the first failure. For an import, preserve the original monitor.journal; for a replay, preserve the state root and the ledger. Report an inconsistent record or a failure constructing a new status or change. Do not edit the journal or ledger to skip the check."
     },
     "monitor_recovery_fencing_state_invalid": {
       "category": "error",
@@ -20789,10 +20789,10 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Emulator control was denied because no emulator of the instance's own is known: the provider held no discovered emulator binding for it, or (since 0.12.200) another emulator is under its number. The manager was not called for that step, except where a start found the other emulator only once it ran.",
+      "description": "The host could not identify an emulator it could control for this instance. The provider lacks a registration or discovery binding, the entry is unresolved, or the emulator name does not match. A name conflict can also be found after launch, so this result alone does not establish that the emulator was never started.",
       "common_causes": "The instance is registered without emulator discovery, for example by an explicit registration, so no manager executable is bound to it; or (since 0.12.200) the start did not resolve the emulator its entry names, or its number was given to another emulator, whose refusal is the caused_by link. An alias missing from the provider registry produces the same code, but instance resolution normally refuses it earlier as instance_unknown; seeing that case here would mean that the host and provider registrations disagree.",
       "handling": "Verify registration and discovery for the intended instance. Check prior restart steps and observed state before requesting control again."
     },
@@ -24896,11 +24896,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "The host could not read emulator state during a check or watch operation. The running state remains unconfirmed by this read. Since 0.12.200 also a read that was answered without telling which emulator is under the instance's number (check_emulator_name): what the host concluded of it last stands.",
-      "common_causes": "The emulator state provider returned an error while polling or rechecking a claim, or its answer named no emulator, or two answers in a row named two different ones.",
+      "description": "An emulator status or name read failed or was inconclusive. At check_emulator_name the host could not confirm the name and keeps its previous conclusion. A failed read alone establishes neither that the emulator stopped nor that its identity changed.",
+      "common_causes": "The provider failed to answer during a check, watch or control operation, a reply lacked a name, or the follow-up read could neither confirm a different name nor establish the expected one.",
       "handling": "Check the enclosing operation and obtain a fresh process and endpoint reading. Do not start another emulator because a read failed."
     },
     "emulator_name_mismatch": {
@@ -24920,12 +24920,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.200",
-      "description": "Another emulator than the one the instance was last bound to is under the number its entry names, by its name: instance_name is the name of its own, instances the emulator there now. The instance is held: the host starts, stops, presses and runs nothing on it, and every other instance goes on. Its account is untouched.",
+      "description": "The emulator at instance_index has a different name from the one bound to alias. instance_name gives the expected name and instances gives the observed one. The host holds a mismatched instance or refuses a replacement that would silently change the name at the same number.",
       "common_causes": "The instance's emulator was deleted and another one got its number, emulators were put in another order in the vendor's tool, or the emulator was renamed there.",
-      "handling": "Find the emulator named instance_name in the vendor's tool. If it moved, correct instance_index in the entry or put it back under its original number. If it was only renamed, run actinglab emu selfcheck <instance> --accept-name \"<name>\" for each application using it. Resolve every hold before rolling back to a build that does not check names."
+      "handling": "Verify which emulator owns this instance. Correct the binding if it moved. Only for a verified rename, use actinglab emu selfcheck <instance> --accept-name \"<name>\" for each affected application. Resolve the hold before rolling back to a build without name checks."
     },
     "emulator_name_changed_with_number": {
       "category": "warning",
@@ -24939,10 +24939,10 @@
         "instance_name": "required",
         "instances": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.200",
-      "description": "At this start the instance's entry names another number than the one the instance was last bound to, and the emulator there has another name too: instance_index and instance_name are the ones now, instances those before. The entry is taken at its word and the instance goes on.",
+      "description": "At startup both the emulator number and name for alias differed from the previous discovery binding. instance_index and instance_name are the current values; instances gives the previous pair. The host accepts the new binding without a name hold.",
       "common_causes": "The instance was moved to another emulator while the Runtime was down, or its emulator got both a new number and a new name; a number mixed up in the configuration looks the same.",
       "handling": "Check that the emulator named instance_name is the one meant for the instance. If it is not, correct instance_index in its entry before anything runs on it."
     },
@@ -24956,10 +24956,10 @@
         "aliases": "required",
         "instance_name": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.200",
-      "description": "Several emulators that entries name by number have the same name. If their numbers were exchanged, the host could not tell, since it knows an emulator again by its name. Nothing is held.",
+      "description": "At startup, aliases referred to at least two distinct emulator numbers with the same instance_name. The host cannot detect a swap between them by name alone. This warning does not put a hold on them.",
       "common_causes": "The emulators were made by copying one, or keep the name the vendor's tool gave them.",
       "handling": "Give each emulator a name of its own in the vendor's tool, then run a self-check of each renamed instance that accepts its new name."
     },
@@ -24980,12 +24980,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.200",
-      "description": "A self-check was to accept instance_name as the present name of the instance's emulator, and the emulator under its number does not have that name now, or its name could not be read. Nothing was changed and no check was made.",
+      "description": "The host refused to accept instance_name for alias before running the self-check. There was no discovery binding, the current name could not be read, or it differed from the requested name. instances gives the observed name when one was read.",
       "common_causes": "The name was mistyped, the emulator under the number is another one than thought, the vendor's tool did not answer, or the instance is not bound to an emulator by discovery.",
-      "handling": "Compare the name in instances with the one given, to the letter. Give the present name only if that emulator is the instance's own; otherwise correct the number in its entry."
+      "handling": "Verify the discovery binding and any linked failure. Compare the requested name with the observed name exactly. Accept a rename only after confirming the emulator belongs to this instance; otherwise correct the binding."
     },
     "emulator_restart_previous_instance_running": {
       "category": "error",
@@ -28582,10 +28582,10 @@
     "check_emulator_name": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.200",
-      "description": "Checking by its name whether the emulator under an instance's number is still the instance's own, at a start, at every read of its status, before its emulator is started or stopped, before a run, and when a person accepts its present name."
+      "description": "Comparing discovered emulator names with recorded bindings at startup, checking identity on status reads and before control or device access, or verifying a name supplied for acceptance during self-check."
     },
     "check_install_cleanup": {
       "owner": "runtime-host",
@@ -34394,10 +34394,10 @@
     "adb_endpoint_unresolved": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking the reported ADB port during rebinding of a discovered emulator's endpoint and, since 0.12.200, that the start resolved the emulator an instance's entry names."
+      "description": "Recording an unresolved startup binding or emulator name mismatch, refusing access to an unresolved entry, or rejecting a reported ADB port of zero when rebinding a discovered emulator."
     },
     "device_endpoint_unbound": {
       "owner": "runtime-host",

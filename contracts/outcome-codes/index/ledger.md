@@ -104,9 +104,9 @@ means. 301 codes.
 | `ledger_capture_buffer_busy` | warning | none | 0.12.0 | active | settled | written | The ledger capture queue crossed the lower pressure threshold. |
 | `ledger_capture_buffer_overloaded` | warning | none | 0.12.0 | active | settled | written | The ledger capture queue entered or left its highest memory pressure tier. |
 | `ledger_capture_spilled` | warning | none | 0.12.0 | active | settled | written | The ledger reported the first successful spill of queued records or the end of a drained spill after file cleanup. |
-| `ledger_check_overdue` | warning | none | 0.12.196 | active | pending | written | No round of the ledger's background check has ended for elapsed_ms, longer than limit_ms (ledger_observer.scrub_overdue_days, or a day more than the interval of… |
-| `ledger_check_progress` | info | none | 0.12.196 | active | pending | written | How far the ledger's background check is. |
-| `ledger_check_round_ended` | info | none | 0.12.196 | active | pending | written | A round of the ledger's background check ended with the ledger found sound: every record was read and authenticated, and after them the whole database file was… |
+| `ledger_check_overdue` | warning | none | 0.12.196 | active | settled | written | The ledger's background check has not completed a round for elapsed_ms. |
+| `ledger_check_progress` | info | none | 0.12.196 | active | settled | written | Progress of the ledger's background check, including its search for saved progress at open. |
+| `ledger_check_round_ended` | info | none | 0.12.196 | active | settled | written | The ledger's background check completed a round: a pass over the records and the remaining database table checks. |
 | `ledger_close_timeout` | error | none | 0.12.9 | active | settled | written | The Runtime's ledger did not finish closing within timeout_ms (ledger_observer.close_timeout_ms) and left behind what was still running, so that the process can… |
 | `ledger_database_root_mismatch` | error | none | 0.12.0 | active | settled | written | A start or an offline ledger command refused its next ledger step because the open database's real folder is not the state root whose writer lock it holds. |
 | `ledger_dump_failed` | fatal | none | 0.12.0 | active | settled | written | The ledger stopped accepting writes and could not finish its recovery dump. |
@@ -155,8 +155,8 @@ means. 301 codes.
 | `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger refused to check an event or a release source because the transaction it was given belongs to another open database. |
 | `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
 | `ledger_wal_checkpoint_failed` | error | none | 0.12.193 | active | settled | written | The ledger could not copy the database's write-ahead log into the database file in the background (segment_edge started, its cause linked), or a copy went… |
-| `ledger_wal_over_limit` | error | none | 0.12.193 | active | pending | written | The database's write-ahead log stayed longer than ledger_observer.wal_limit_bytes (limit_bytes; actual_bytes its length) for ledger_observer.wal_over_limit_ms… |
-| `ledger_whole_file_check_stopped` | info | none | 0.12.193 | active | pending | written | The background scrub's check of the whole database file put one table off because of the write-ahead log. |
+| `ledger_wal_over_limit` | error | none | 0.12.193 | active | settled | written | The write-ahead log exceeded the applicable limit for wal_over_limit_ms (segment_edge started), grew to at least twice its last reported size (no edge), or… |
+| `ledger_whole_file_check_stopped` | info | none | 0.12.193 | active | settled | written | The background check deferred work because of the write-ahead log. |
 | `ledger_write_failed` | fatal | none | 0.12.0 | active | settled | written | The Runtime's ledger writer gave up and takes no further record: its write attempts ran out, an attempt stalled, an integrity check failed on the write path, or… |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | settled | written | The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write. |
 | `ledger_writer_stuck` | error | none | 0.12.193 | active | settled | written | The Runtime's ledger writer was stuck while no write attempt was running, and takes no further record. |
