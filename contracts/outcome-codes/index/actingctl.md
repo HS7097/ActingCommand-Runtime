@@ -32,7 +32,7 @@ column means. 218 codes.
 | `cursor_invalid` | error | none | 0.12.0 | active | settled | written | The submitted continuation is not valid for this Lab read. |
 | `device_binding_changed` | success | none | 0.12.0 | active | settled | written | The Lab completed the requested device bind or unbind operation. |
 | `device_binding_secret_missing` | error | none | 0.12.74 | active | settled | written | The installation secret required for an iOS binding is missing or unusable. |
-| `device_bindings_invalid` | error | none | 0.12.0 | active | pending | written | The existing or proposed private device bindings violate a binding constraint. |
+| `device_bindings_invalid` | error | none | 0.12.0 | active | settled | written | The Lab could not read or validate the private device bindings at path, or refused the proposed change. |
 | `device_bindings_write_failed` | error | none | 0.12.0 | active | settled | written | The binding update could not prepare, verify, stage or persist the private bindings file. |
 | `device_handle_unknown` | error | none | 0.12.0 | active | settled | written | The requested handle was not present in the current ADB device listing. |
 | `device_ios_list_failed` | error | none | 0.12.74 | active | settled | written | The Lab could not obtain the required iOS device listing through the installation's bridge. |

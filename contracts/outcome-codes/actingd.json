@@ -1010,12 +1010,12 @@
         "instance_index": "optional",
         "instance_name": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Provider startup found no discovered emulator instance for an instance's binding key: alias names the configured instance and instance_index or instance_name its declared key. Since 0.12.200 the start goes on when the discovery listed any emulator: that instance alone is registered without an emulator and stays unavailable until a start, or a change of its entry the running Runtime takes, finds it. A discovery that listed none fails the start.",
+      "description": "Discovery found no emulator for the alias's declared instance_index or exact instance_name. At startup an empty inventory fails discovery for the entry and stops the start; with a nonempty inventory the instance is registered unresolved and unavailable. A live addition that cannot resolve the entry is refused.",
       "common_causes": "An instance index or name that does not exist in MuMu, or an instance renumbered, renamed or deleted in MuMu.",
-      "handling": "Correct the instance's instance_index or instance_name to a discovered instance (actinglab discover lists them). Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
+      "handling": "Check the inventory and correct the instance's index or name. Apply the corrected entry or restart with the corrected configuration, then verify the binding and self-check."
     },
     "instance_discovery_ambiguous": {
       "category": "error",
@@ -1029,12 +1029,12 @@
         "instance_name": "optional",
         "instances": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Provider startup found more than one discovered emulator instance with the declared instance_name: alias names the configured instance, instance_name the key and instances the candidates. Since 0.12.200 the start goes on: that instance alone is registered without an emulator and stays unavailable until a start, or a change of its entry the running Runtime takes, finds one.",
+      "description": "More than one discovered emulator matched the binding key for alias. instance_name or instance_index gives the declared key and instances lists the candidates. Startup leaves this entry unresolved and unavailable; a live addition with this ambiguity is refused.",
       "common_causes": "Two MuMu instances with the same name.",
-      "handling": "Rename one instance in MuMu, or bind by instance_index instead. Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
+      "handling": "Make the name unique or bind by the intended instance_index. Apply the corrected entry or restart with the corrected configuration, then verify the binding and self-check."
     },
     "instance_discovery_conflict": {
       "category": "error",
@@ -1045,12 +1045,12 @@
       "values": {
         "alias": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A declared endpoint value of a discovery-bound instance disagrees with what provider startup's discovery reported: alias names the configured instance, and the caused_by link is adb_path_conflict, host_conflict, port_conflict or port_unverifiable with the declared and discovered values. Since 0.12.200 the start goes on: that instance alone is registered without an emulator and stays unavailable until a start, or a change of its entry the running Runtime takes, finds them agreeing.",
-      "common_causes": "A declared adb_path, host or port left over from an explicit entry, or a port declared for a stopped instance.",
-      "handling": "Remove the declared adb_path, host and port of the discovery-bound instance, or make them match discovery. Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
+      "description": "Discovery matched the emulator for alias but could not confirm a declared ADB setting. The caused_by link identifies the first conflict: adb_path_conflict, host_conflict, port_conflict or port_unverifiable. Startup leaves the instance unresolved and unavailable.",
+      "common_causes": "A declared path does not resolve to the discovered ADB executable, a host or port differs from discovery, or a port is declared but discovery reports none.",
+      "handling": "Check the linked setting against discovery. Omit unnecessary overrides, especially a port that a stopped emulator cannot report. Restart with the corrected configuration and verify the binding."
     },
     "instance_discovery_retried": {
       "category": "warning",
