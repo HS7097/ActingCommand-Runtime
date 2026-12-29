@@ -16,8 +16,8 @@
 //! - **What refuses it**: what refuses another emulator, before anything is recorded or forgotten
 //!   (`instance_edit.rs`, "Quiet", "The emulator"), and `unsupported_change` for a phone the Runtime holds
 //!   bound to nothing, one the private binding file binds to nothing ([`off_the_other_kind`]), and an
-//!   instance in a device group. The last instance bound by
-//!   discovery that becomes a phone's, and the first, change which subsystems run (`subsystems_changed`).
+//!   instance in a device group. A pause with a deadline is `instance_not_quiet` even at `released`.
+//!   Adding the first discovery binding or removing the last changes the subsystems (`subsystems_changed`).
 //! - **The phone it leaves** (`HostShared::leave_phone`): after the last refusal, its session closed, and
 //!   before the first record, the phone leaves the device-link watch's machine and the device-state
 //!   machine, so nothing the phone still says is read for the instance. A refusal, one of the close
@@ -175,6 +175,8 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let at = HostLocation::ApplyInstanceChange;
         self.forget_device_of_instance(instance_id, alias)?;
+        // A raised level can outlive the workload that raised it on the previous device.
+        lock(&self.performance_control, at)?.forget_instance(alias);
         lock(&self.start_preparations_held, at)?.remove(&instance_id);
         // Forgotten with the counts just above.
         self.await_first_backend_open(instance_id)?;

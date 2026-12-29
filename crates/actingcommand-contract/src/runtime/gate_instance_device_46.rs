@@ -8,7 +8,7 @@
 // - k2: an answer to a request that did not ask is read by a reader of revision 45, which refuses
 //   unknown members; one with the device is not, so it goes only to a client that asked.
 // - k3: which answers with a device hold together: an apply of a change, each side's members those of
-//   its kind, `same_name` what the two names say.
+//   its kind, `same_name` what the two kinds and names say.
 // - k4: which members of an entry need the instance quiet, and that no handset's do for the emulator's.
 // - k5 (since 0.12.201): which members a change between an emulator and a phone takes.
 // Every value is made up; no Runtime, no clock.
@@ -66,7 +66,7 @@ fn emulator(index: u16, name: &str, running: bool) -> InstanceDeviceView {
     }
 }
 
-/// An emulator whose entry gives its address, which no discovery names or reads.
+/// An emulator the discovery did not name or read: addressed directly, or not found at startup.
 fn addressed() -> InstanceDeviceView {
     InstanceDeviceView {
         instance_index: None,
@@ -173,6 +173,7 @@ fn instance_device_k2_a_reader_of_45_takes_the_answer_it_did_not_ask_more_of() {
 fn instance_device_k3_only_an_apply_of_a_change_names_a_device_whose_sides_hold_together() {
     let one = || emulator(3, "neutral-one", true);
     let between = InstanceDeviceChange::between;
+    assert!(between(addressed(), addressed()).same_name);
     for (case, device, holds) in [
         (
             "one name",
@@ -309,4 +310,15 @@ fn instance_device_k5_a_swap_takes_every_member_but_the_id_and_the_group() {
     };
     assert!(change.is_well_formed());
     assert!(change.needs_quiet());
+
+    // An emulator not found at startup has no name either. A swap still leaves a pause to check.
+    let swap = InstanceDeviceChange::between(addressed(), handset(DeviceSystem::Android));
+    assert!(!swap.same_name);
+    let mut unnamed = InstanceChange {
+        device: Some(Box::new(swap)),
+        ..change
+    };
+    assert!(unnamed.is_well_formed());
+    unnamed.device.as_mut().expect("a swap").same_name = true;
+    assert!(!unnamed.is_well_formed());
 }

@@ -183,9 +183,9 @@ pub struct InstanceChange {
 
 /// Since 0.12.200 (`runtime-client` 46; `contracts/runtime-interface.md`, "A change of an entry", "The
 /// emulator"): the device a changed instance was registered on and the one it is registered on now.
-/// `same_name` says whether the two have one name (two devices without a name have): the vendor's tool
-/// lets a person rename an emulator and give two one name, so `false` is a reason to look and `true` no
-/// proof that they are one emulator.
+/// `same_name` compares names only within one kind of device. Two unnamed emulators match, but an
+/// emulator the discovery did not find never matches a phone. The vendor's tool lets a person rename
+/// an emulator and give two one name, so `true` is no proof that they are one emulator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceDeviceChange {
@@ -197,7 +197,7 @@ pub struct InstanceDeviceChange {
 impl InstanceDeviceChange {
     /// The change from the device `from` to the device `to`.
     pub fn between(from: InstanceDeviceView, to: InstanceDeviceView) -> Self {
-        let same_name = from.instance_name == to.instance_name;
+        let same_name = from.same_name_as(&to);
         Self {
             from,
             to,
@@ -205,11 +205,11 @@ impl InstanceDeviceChange {
         }
     }
 
-    /// Whether both devices hold together and `same_name` is what their names say.
+    /// Whether both devices hold together and `same_name` agrees with their kinds and names.
     fn is_well_formed(&self) -> bool {
         self.from.is_well_formed()
             && self.to.is_well_formed()
-            && self.same_name == (self.from.instance_name == self.to.instance_name)
+            && self.same_name == self.from.same_name_as(&self.to)
     }
 }
 
@@ -232,6 +232,10 @@ pub struct InstanceDeviceView {
 }
 
 impl InstanceDeviceView {
+    fn same_name_as(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.instance_name == other.instance_name
+    }
+
     /// Whether the members are those of the kind: a handset has a system, and neither an index nor a
     /// name; an emulator has no system, and both an index and a name or neither.
     fn is_well_formed(&self) -> bool {

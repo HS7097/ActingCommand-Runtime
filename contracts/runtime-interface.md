@@ -1531,8 +1531,8 @@ restart: stop the Runtime, put the file in place, start it. An apply sent with `
 each side `{kind, system?, instance_index?, instance_name?, running?}`: `kind` `emulator` or `handset`
 (a handset's `system` `android` or `ios`; since 0.12.201, "An emulator and a phone" below), the number and name
 the discovery gave (absent for an entry that gives its address), and whether it ran when last read
-(absent when nothing read it). `same_name` is whether the two names are one (two devices without a name
-are alike): another name is taken all the same and `false` is a reason to look, since two emulators may
+(absent when nothing read it). `same_name` compares names within one kind of device (two unnamed
+emulators match): another name is taken all the same and `false` is a reason to look, since two emulators may
 have one name and a person may rename one. The member goes to the client that asks alone: a request without
 it is answered byte for byte as under revision 45.
 
@@ -1542,8 +1542,15 @@ Android or an iOS one the application has to itself, or a phone's entry that nam
 `change` that goes the way of a changed emulator above in every step: the quiet, the takeover, the fence,
 the stream and the session closed, the records, one registration replaced by the other. Every member of the
 entry may change with it but its `instance_id`, its `device_group` and its policy row. The answer's `device`
-names both, `same_name` `false`, since a phone has no name. The apply leaves what a start of the two files would:
+names both, `same_name` `false` even when the start did not find the emulator and neither side has a name.
+The apply leaves what a start of the two files would:
 
+- **A pause with a deadline** does not permit a swap, even at `released`: a normal or realtime takeover,
+  or a battle running out after one, is refused on apply as `instance_not_quiet` with `alias`, `hold_reason`
+  and `due_at_unix_ms`. The pause stays in place.
+- **The live display** must finish closing before the swap. A stream still open or closing after the
+  bounded wait, or resources its close left unconfirmed, are `instance_not_quiet`. A successful swap
+  carries no stream failure or retry delay to the new device.
 - **Refused** `unsupported_change`, in a dry run and an apply alike: an entry that names a `device_group` in
   either file (the restart path, whatever the group holds), one phone for another by the entry, an
   emulator the entry gives the address of, and a phone the Runtime holds bound to no device; and by the
@@ -1557,8 +1564,8 @@ names both, `same_name` `false`, since a phone has no name. The apply leaves wha
   application waits for it.
 - **What does not follow the application**: every fact of the device before (its `device.*` facts, by which an
   overview shows a phone, its self-check, what was in front), a fence, the waits and counts of its failures,
-  every recovery still to come, a switch's cooldown, the touch history and the performance measurement. A
-  start does the same to those facts of an instance whose file gave it another kind of device or another
+  every recovery still to come, a switch's cooldown, the touch history, performance measurements and the
+  instance's temporary performance level. A start drops the same facts when the file names a different kind or
   device system than the last start's or change's. **What does**: its pause, a startup package waiting
   behind it, its readings, its goals, its calibration and its display settings; a rule written for one
   screen is not rewritten for the other.
@@ -1574,7 +1581,7 @@ the problem names them, `alias`, `keys` (the key
 paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
 a change would reach; for `external_runner_in_use` those whose runs use the runner), `generation`
 (until 0.12.200, of a Runtime of an A/B installation, which now does not start) and `hold_reason`
-(the hold of the realtime takeover in the way, "A change of an entry"); a dry run's refusal records nothing. A failure of the Runtime's own while it
+(the takeover or timed pause in the way, "A change of an entry"); a dry run's refusal records nothing. A failure of the Runtime's own while it
 judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
 fails the request as any request's own failure does.
 

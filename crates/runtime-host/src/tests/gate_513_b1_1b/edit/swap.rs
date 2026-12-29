@@ -21,7 +21,7 @@ use super::renumber::{
 use super::*;
 use crate::codes::{HostCode, IdleWakeCause};
 use crate::idle_action::{HandsetRest, IdlePlanner, IdleStep, IdleView, KeptIdle, WakeWork};
-use actingcommand_contract::codes::DeviceSelfCheckFailure;
+use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::{
     DEVICE_MEMBER, DeviceLinkState, DeviceSystem, InstanceDeviceChange, InstanceDeviceKind,
     InstanceDeviceView,
@@ -535,7 +535,8 @@ fn swap_h3_the_watch_follows_the_phones_and_no_other_phones_link_moves() {
 // private binding file binds to nothing (`unsupported_change`, in the apply alone); and a file whose entry of
 // A is the last or the first bound by discovery, so that a subsystem changes (`subsystems_changed`). A phone's
 // entry given another phone's device, and an A in a device group, are `unsupported_change` naming `device` in
-// a dry run and in an apply alike. Goes red when a refusal comes after the phone was let go.
+// a dry run and in an apply alike. An apply also names the fence that holds A, or the hold and deadline
+// of a takeover in either mode. Goes red when a refusal comes after the phone was let go.
 #[test]
 fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
     let not_quiet = InstanceChangeProblem::InstanceNotQuiet;
@@ -547,7 +548,7 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
         moving.links_up(host, ends[0]);
         let refused = |expected: InstanceChangeProblem, label: &str| {
             let before = (sessions(&moving.states), moving.opened());
-            assert_answer_refused(&bench, expected, label);
+            let outcome = assert_answer_refused(&bench, expected, label);
             assert_eq!(registry_holds(&bench), ends[0].held(), "{ends:?}, {label}");
             assert_eq!(bound_records(host, A).len(), 1, "{ends:?}, {label}");
             assert_eq!(
@@ -555,6 +556,7 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
                 before,
                 "{ends:?}, {label}"
             );
+            outcome
         };
         let edit = moved(ends);
         moving.answer(&bench, &edit);
@@ -582,6 +584,11 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
                 InstanceChangeProblem::UnsupportedChange,
                 "a phone bound to nothing",
             );
+            moving.answer_with(&bench, &edit, registered_on(IOS, a));
+            refused(
+                InstanceChangeProblem::UnsupportedChange,
+                "a registration for the other phone system",
+            );
         }
 
         // As the daemon's manifest says it when no other entry is bound by discovery.
@@ -607,7 +614,65 @@ fn swap_h4_every_refusal_leaves_the_device_before_and_its_watch() {
         let after = (summary(host), sessions(&moving.states), moving.opened());
         assert_eq!(after, before, "{ends:?}, a subsystem changed");
         assert_eq!(registry_holds(&bench), ends[0].held(), "{ends:?}");
+        moving.answer(&bench, &edit);
+        host.fence_instance_awaiting_person_for_test(
+            A,
+            SharedCode::CaptureBackendOperationFailed.code(),
+        )
+        .expect("A is fenced");
+        let fenced = refused(not_quiet, "a fence other backends do not remedy");
+        assert!(
+            fenced
+                .causes()
+                .iter()
+                .any(|cause| cause.outcome().code().as_str() == "instance_resources_fenced")
+        );
+        assert!(status_fence(host, A).is_some());
         assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+
+    for ends in [EACH_WAY[0], EACH_WAY[2]] {
+        let mut moving = Moving::new([instance_id(), instance_id(), instance_id()], ends, false);
+        moving.clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+        let bench = moving.start(|settings| settings);
+        let host = &bench.host;
+        let hold = SchedulingPauseReason::new(TAKEOVER).expect("a takeover's hold");
+        let (held, outcome, _) = ask(
+            host,
+            RuntimeOperation::PauseScheduling {
+                scope: instance_scope(A),
+                pause_reason: hold.clone(),
+                drain_timeout_ms: 1_000,
+                pause_mode: SchedulingPauseMode::QuietOrLift,
+                expires_at_unix_ms: Some(TAKEOVER_ENDS),
+            },
+        );
+        assert_eq!(
+            held.state(),
+            RuntimeReceiptState::Completed,
+            "{held:?} {outcome:?}"
+        );
+        for realtime in [true, false] {
+            host.write_realtime_takeover_for_test(A, &hold, realtime)
+                .expect("the takeover's mode");
+            let mut edit = moved(ends);
+            if realtime {
+                // Even a member protected by the realtime package must name the deadline.
+                edit.members = &[DEVICE_MEMBER, "execution", NUMBER, TOUCH_BACKEND];
+            }
+            moving.answer(&bench, &edit);
+            let refusal = assert_answer_refused(&bench, not_quiet, "a takeover");
+            assert_eq!(
+                refusal.value("hold_reason").and_then(Value::as_str),
+                Some(TAKEOVER)
+            );
+            assert_eq!(
+                refusal.value("due_at_unix_ms").and_then(Value::as_u64),
+                Some(TAKEOVER_ENDS)
+            );
+            assert_eq!(registry_holds(&bench), ends[0].held());
+        }
         bench.host.close().expect("close the host");
     }
 
@@ -802,9 +867,17 @@ fn swap_h7_a_start_drops_the_facts_of_a_device_the_file_took_away_and_no_others(
     }
 }
 
-/// `rows` with an idle action of A's own that does nothing.
+/// A's idle action does nothing. This manifest has no section-level idle timings to inherit.
 fn with_idle(mut rows: Rows) -> Rows {
-    rows.push((idle::ACTION, FactScalar::String("none".to_owned())));
+    use FactScalar::DurationMs;
+    rows.extend([
+        (idle::ACTION, FactScalar::String("none".to_owned())),
+        (idle::MIN_GAP_MS, DurationMs(1_800_000)),
+        (idle::CLOSE_APP_WAKE_LEAD_MS, DurationMs(300_000)),
+        (idle::STOP_EMULATOR_WAKE_LEAD_MS, DurationMs(300_000)),
+        (idle::RETURN_HOME_MIN_GAP_MS, DurationMs(600_000)),
+        (idle::STOP_EMULATOR_MIN_GAP_MS, DurationMs(7_200_000)),
+    ]);
     rows
 }
 

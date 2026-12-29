@@ -128,9 +128,10 @@
 //!   availability gives way to that of an instance not checked yet.
 //! - **An emulator and a phone** (since 0.12.201). An entry that gives up its emulator for a phone it has to
 //!   itself, or that phone for an emulator, goes the changed emulator's way in every step: its registration
-//!   handed over by the reader and replaced whole, its quiet, its fence, its session, its records. Every
-//!   other member of the entry may change with it, but its id and its group. What it does beside, for the
-//!   phone, is `instance_swap.rs`.
+//!   handed over by the reader and replaced whole, its quiet, its fence, its session, its records. A
+//!   pause with a deadline never permits a swap, even under a normal takeover. Every other member of
+//!   the entry may change with it, but its id and its group. What it does beside, for the phone, is
+//!   `instance_swap.rs`.
 //! - **The records**, those a start of the file writes: for a changed application or emulator the
 //!   instance's `runtime.instance_bound` (none for a changed application of an instance without an
 //!   emulator), then the configuration facts (`config.subsystems`,
@@ -532,6 +533,9 @@ impl HostShared {
         }
         if let Some((swap, instance_id, alias)) = &swapped {
             self.settle_on_other_device(*swap, *instance_id, alias)?;
+            if let Some(display) = &withheld {
+                display.forget_failure();
+            }
         }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;
@@ -769,7 +773,7 @@ impl HostShared {
             .with_alias(&plan.alias)
             .caused_by(cause)));
         }
-        if let Some(refused) = self.realtime_refusal(plan)? {
+        if let Some(refused) = self.takeover_refusal(plan)? {
             return Ok(Err(refused));
         }
         if plan.registration.is_some()
@@ -794,6 +798,12 @@ impl HostShared {
             .registration
             .is_some()
             .then(|| self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop));
+        if plan.swap.is_some()
+            && (!withheld.as_ref().is_some_and(DisplayHold::closed)
+                || self.execution()?.display_stream_left(&plan.alias) != 0)
+        {
+            return Ok(Err(not_quiet(&plan.alias)));
+        }
         if (plan.application_id.is_some() || reopens)
             && let Some(admission) = admission
             && let Some(refused) = self.close_before_application(
@@ -845,10 +855,9 @@ impl HostShared {
                 })?)
     }
 
-    /// Module documentation ("A realtime takeover"): the refusal of a change of [`REALTIME_MEMBERS`]
-    /// while the instance's takeover is realtime; `None` for any other change and any other
-    /// instance.
-    fn realtime_refusal(
+    /// A swap must not borrow a pause that ends by itself. Other changes refuse [`REALTIME_MEMBERS`]
+    /// only while the instance's takeover is realtime.
+    fn takeover_refusal(
         &self,
         plan: &EditPlan,
     ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
@@ -859,6 +868,19 @@ impl HostShared {
             .filter(|member| REALTIME_MEMBERS.contains(&member.as_str()))
             .map(|member| member_path(&plan.alias, member))
             .collect::<Vec<_>>();
+        if plan.swap.is_some() {
+            // A swap is exclusive. Read the holder and its deadline together under the admission guard.
+            let pauses = lock(&self.scheduling_pause, HostLocation::ApplyInstanceChange)?;
+            if let Some(due) = pauses.expiry_of(&plan.alias)
+                && let Some(pause) = pauses.instance_state(&plan.alias)
+            {
+                return Ok(Some(
+                    not_quiet(&plan.alias)
+                        .with_keys(kept)
+                        .held_until(pause.pause_reason, due),
+                ));
+            }
+        }
         if kept.is_empty() {
             return Ok(None);
         }
