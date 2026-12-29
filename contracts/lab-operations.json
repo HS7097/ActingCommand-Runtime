@@ -2326,7 +2326,7 @@
         {"name": "metric", "form": "option", "type": "enum:ccoeff_normed|ccorr_normed", "required": false},
         {"name": "destination", "form": "option", "type": "enum:local|public", "required": false, "default": "public", "note": "#463 PRIV-3 (0.12.74): where the recording's package goes, chosen by the person who records: public is whatever goes to GitHub (a private repository too) or is handed to anybody else, and its privacy is checked and restricted (its regression cases' scenes hold no pixel of a value reading); local is this machine only, and nothing of privacy is handled; absent: public; another word validation_failed, naming the words"}
       ],
-      "help": "Starts a public or local recording for one task and holds its instance's scheduling. Without a Runtime it starts unheld, except that display_frame_id requires a running Runtime.",
+      "help": "Starts a public or local task recording and pauses scheduling if Runtime is running; offline it takes no hold and rejects display_frame_id.",
       "output": "as today's command, with hold: what the recording holds, display_last_observed: the instance's display as the Runtime last observed it and when, and lab_recording.destination: public or local",
       "writes": true,
       "irreversible": false,
