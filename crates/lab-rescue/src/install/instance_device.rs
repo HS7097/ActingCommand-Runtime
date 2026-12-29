@@ -366,19 +366,15 @@ fn emulator_idle(entry: &Map<String, Value>) -> bool {
 }
 
 /// The run-time instruction of `instructions` (`(config_key, value_json)`, the running Runtime's)
-/// that the entry of `instance_id` cannot carry once it is driven by `device`, by its key: for a
+/// that the entry of `instance_id` cannot carry once it is driven by a handset, by its key: for a
 /// handset, its `start_emulator`, whatever its value. Workflow #479 INST-H fix round 1: every other
 /// instruction is judged in the hold by the start's own restore over the candidate
 /// (`super::config_swap::instructions_refusal`), which check-config cannot run for this one: which
 /// instances a start binds by discovery is known only to a start.
 pub(crate) fn conflicting_instruction(
     instance_id: &str,
-    device: &DeviceAsked,
     instructions: &[(String, String)],
 ) -> Option<String> {
-    let DeviceAsked::Handset(_) = device else {
-        return None;
-    };
     let key = actingcommand_runtime_config::instance_key(instance_id, START_EMULATOR);
     instructions
         .iter()
@@ -645,7 +641,9 @@ pub(crate) fn compose(
                 refuse_index(emulator.mumu_index)?;
             }
             // An instruction the new entry cannot carry: the person clears it first.
-            if let Some(key) = conflicting_instruction(&instance_id, device, instructions) {
+            if matches!(device, DeviceAsked::Handset(_))
+                && let Some(key) = conflicting_instruction(&instance_id, instructions)
+            {
                 return Err(
                     super::refusal(DEVICE, InstallRefusal::InstanceInstructionConflict)
                         .alias(asked.alias.clone())

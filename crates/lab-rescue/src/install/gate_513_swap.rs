@@ -15,7 +15,7 @@
 //   for the dry run itself;
 // - `swap_t3_every_stop_goes_on_and_goes_back`: after each step, and between the two renames of the
 //   binding file: no handset is ever left without its row, `op resume` ends the change with the pause
-//   kept, `undo` puts both files back and hands the pause back;
+//   kept, `undo` puts both files back and hands the pause back, and offline recovery never advances;
 // - `swap_t4_a_refused_apply_puts_both_files_back_and_ends_its_own_pause_alone`: and says the way on; an
 //   application another change left waiting stays held, the moved one too when it was held before;
 // - `swap_t5_an_apply_refused_unsupported_restarts_with_the_same_files`;
@@ -29,6 +29,7 @@
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every serial is made up.
 
 use super::fixture::{FakeChange, FakeHost, MOVED_MEMBERS, OnceHook, write_json};
+use super::gate_437_ag2::binding_file;
 use super::gate_513_b1_3b::{
     ID_A, OTHER, PERSON, TARGET, config_of, file_hash, journal_of, journals, link_of, new_journals,
     request_words, rescue_line, running, step_kinds, step_named, step_names, step_of, top_code,
@@ -122,25 +123,20 @@ fn phone_root(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> Pat
     root
 }
 
-/// The private binding file of `root`.
-fn binding_file(root: &Path) -> PathBuf {
-    let state = actingcommand_lab_ops::locate::configured_state_root(&root.join(CONFIG))
-        .expect("the configured state root");
-    actingcommand_contract::device_bindings_path(&state)
-}
-
 /// The bytes of the two files: the configuration's and the binding file's, none while it is not there.
 fn files(root: &Path) -> (Vec<u8>, Option<Vec<u8>>) {
     (
         fs::read(root.join(CONFIG)).expect("the configuration"),
-        fs::read(binding_file(root)).ok(),
+        binding_file(root).map(|file| fs::read(file).expect("the binding file")),
     )
 }
 
 /// Whether the configuration has a handset [`TARGET`], and whether the binding file has a row of it.
 fn on_phone(root: &Path) -> (bool, bool) {
     let handset = handset_in(&root.join(CONFIG), TARGET).expect("the entries");
-    let row = row_of(&binding_file(root), TARGET).expect("the rows");
+    let row = binding_file(root).map_or(AliasRow::Absent, |file| {
+        row_of(&file, TARGET).expect("the rows")
+    });
     (handset, row != AliasRow::Absent)
 }
 
@@ -377,7 +373,12 @@ fn swap_t1_there_and_back_holds_the_application_and_gives_both_files_again() {
     assert_eq!(device["from"], json!(devices().from), "{line}");
     assert_eq!(device["to"], json!(devices().to), "{line}");
     assert!(device.get("same_name").is_none(), "{line}");
-    assert!(device["note"].is_string(), "{line}");
+    assert!(
+        device["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("leaves it running")),
+        "{line}"
+    );
     assert_eq!(
         device["change_back"],
         json!(["instance", "device", TARGET, "--restore"]),
@@ -413,7 +414,12 @@ fn swap_t1_there_and_back_holds_the_application_and_gives_both_files_again() {
     // Back before anybody resumed it: the pause that is there stays, and none is set.
     let before = journals(&root);
     let asked = request_words(&host).len();
+    *host.runtime.device.borrow_mut() =
+        Some(InstanceDeviceChange::between(devices().to, devices().from));
     let line = moved(&host, &root, Way::Back);
+    assert_eq!(line["device"]["from"], json!(devices().to), "{line}");
+    assert_eq!(line["device"]["to"], json!(devices().from), "{line}");
+    assert!(line["device"].get("same_name").is_none(), "{line}");
     assert_eq!(since(&host, asked), ["dry run", "apply"]);
     assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
     assert_eq!(
@@ -626,9 +632,9 @@ fn swap_t3_every_stop_goes_on_and_goes_back() {
     ];
     for way in [Way::ToPhone, Way::Back] {
         for (at, stop) in stops.into_iter().enumerate() {
-            for undo in [false, true] {
-                let label = format!("{way:?} {stop:?}, undo {undo}");
-                let name = format!("stop-{}-{at}-{undo}", way == Way::Back);
+            for (undo, offline) in [(false, false), (true, false), (false, true)] {
+                let label = format!("{way:?} {stop:?}, undo {undo}, offline {offline}");
+                let name = format!("stop-{}-{at}-{undo}-{offline}", way == Way::Back);
                 let (host, root) = ready(temp.path(), &name, way);
                 let old = files(&root);
                 let before = journals(&root);
@@ -668,7 +674,25 @@ fn swap_t3_every_stop_goes_on_and_goes_back() {
                 );
                 assert!(unfinished(&root), "{label}");
 
-                if undo {
+                if offline {
+                    host.runtime.running.set(false);
+                    let asked = request_words(&host).len();
+                    let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+                    assert_eq!(exit, 1, "{label}: {line}");
+                    assert_eq!(
+                        top_value(&line, "install_refusal"),
+                        "runtime_not_running",
+                        "{label}: {line}"
+                    );
+                    assert_eq!(
+                        line["next"],
+                        json!({"up": ["up"], "instance_device": again(way)}),
+                        "{label}: {line}"
+                    );
+                    assert_eq!(files(&root), old, "{label}");
+                    assert!(since(&host, asked).is_empty(), "{label}");
+                    assert!(!unfinished(&root), "{label}");
+                } else if undo {
                     let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
                     assert_eq!(exit, 0, "{label}: {undone}");
                     assert_eq!(files(&root), old, "{label}");
@@ -838,6 +862,13 @@ fn swap_t4_a_refused_apply_puts_both_files_back_and_ends_its_own_pause_alone() {
     assert_eq!(files(&root), old);
     assert_eq!(since(&host, asked), ["dry run", "apply"]);
     assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+    assert_eq!(line["hold"]["kept"], json!(true), "{line}");
+    assert_eq!(line["hold"]["release"]["left"], json!([TARGET]), "{line}");
+    assert_eq!(
+        line["next"]["resume"],
+        json!([["resume", TARGET]]),
+        "{line}"
+    );
 }
 
 // Goes red when an apply the Runtime takes only with a restart ends the command, or the restart follows
@@ -981,22 +1012,103 @@ fn swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo() {
         );
         assert_eq!(restarts(&host), 0, "{way:?}");
 
-        // No Runtime runs: its next start reads both files, and restores the pause.
-        let (host, root) = ready(temp.path(), &format!("gone-{back}"), way);
+        // A missing selection or a third version identifies neither side. Neither send nor undo.
+        let (host, root) = ready(temp.path(), &format!("unsettled-{back}"), way);
         let id = unanswered(&host, &root, way);
-        host.runtime.running.set(false);
+        let new = files(&root);
+        let asked = request_words(&host).len();
+        for selection in [None, Some(format!("sha256:{}", "a".repeat(64)))] {
+            *host.runtime.selection.borrow_mut() = selection;
+            let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+            assert_ne!(exit, 0, "{way:?}: {line}");
+            assert_eq!(
+                top_code(&line),
+                "install_operation_interrupted",
+                "{way:?}: {line}"
+            );
+            assert!(since(&host, asked).is_empty(), "{way:?}");
+            assert_eq!(files(&root), new, "{way:?}");
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+            assert!(unfinished(&root));
+        }
+
+        // The original request finishes just before the replay is refused. Its selection wins.
+        let (host, root) = ready(temp.path(), &format!("late-{back}"), way);
+        let before = journals(&root);
+        answers(
+            &host,
+            [
+                FakeChange::Moved(TARGET),
+                FakeChange::Late,
+                FakeChange::Refused("unsupported_change"),
+            ],
+        );
+        let (line, exit) = change(&host, &root, way);
+        assert_ne!(exit, 0, "{way:?}: {line}");
+        let (id, _) = the_operation(&root, &before);
+        let new = files(&root);
+        let asked = request_words(&host).len();
         let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
         assert_eq!(exit, 0, "{way:?}: {line}");
-        assert_eq!(line["next"]["up"], json!(["up"]), "{way:?}: {line}");
-        assert_eq!(line["next"]["undo"], json!(["undo", id]), "{way:?}: {line}");
+        assert_eq!(since(&host, asked), ["apply"]);
+        assert_eq!(files(&root), new, "{way:?}");
         assert!(
-            line["device"]["note"]
-                .as_str()
-                .is_some_and(|note| note.contains("no Runtime ran")),
-            "{way:?}: {line}"
+            line["post_check"]["resumed"][0]["refused"].is_object(),
+            "{line}"
         );
+        assert_moved(&host, &root, way, &line, "late apply");
+
+        // No Runtime runs. A person may have ended the pause: put both files back, never assert a hold.
+        let (host, root) = ready(temp.path(), &format!("gone-{back}"), way);
+        let old = files(&root);
+        let id = unanswered(&host, &root, way);
+        resumed_by_hand(&host, TARGET);
+        host.runtime.running.set(false);
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_eq!(exit, 1, "{way:?}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "runtime_not_running",
+            "{line}"
+        );
+        assert_eq!(
+            line["next"],
+            json!({"up": ["up"], "instance_device": again(way)}),
+            "{line}"
+        );
+        assert!(line.get("hold").is_none(), "{way:?}: {line}");
+        assert!(line["device"]["note"].is_string(), "{way:?}: {line}");
+        assert_eq!(files(&root), old, "{way:?}");
+        assert!(!unfinished(&root), "{way:?}");
         host.runtime.restart_restored();
-        assert_moved(&host, &root, way, &line, "no Runtime");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{way:?}");
+
+        // Stopped in the middle of the put-back. If a Runtime now proves the first request
+        // took effect, recover the selected pair; otherwise finish the return. No second apply.
+        for selected in [true, false] {
+            let (host, root) = ready(temp.path(), &format!("settle-{back}-{selected}"), way);
+            let old = files(&root);
+            let id = unanswered(&host, &root, way);
+            let new = files(&root);
+            let hash = file_hash(&root);
+            let asked = request_words(&host).len();
+            host.runtime.running.set(false);
+            host.crash_after_undone.set(Some(SECOND_SWAP));
+            let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+            assert_ne!(exit, 0, "{way:?}: {line}");
+            assert!(unfinished(&root));
+            assert_eq!(on_phone(&root), (false, true));
+            host.runtime.running.set(true);
+            if selected {
+                *host.runtime.selection.borrow_mut() = Some(hash);
+            }
+            let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+            assert_eq!(exit, u8::from(!selected), "{way:?}: {line}");
+            assert_eq!(files(&root), if selected { new } else { old });
+            assert!(since(&host, asked).is_empty(), "{way:?}");
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+            assert!(!unfinished(&root));
+        }
 
         // Undone: not while a Runtime runs that was sent it, then both files, the pause waiting on.
         let (host, root) = ready(temp.path(), &format!("undone-{back}"), way);
@@ -1184,7 +1296,7 @@ fn swap_t8_what_is_refused_before_a_file_is_moved_leaves_everything_as_it_was() 
         let path = if name == "base" {
             root.join(CONFIG)
         } else {
-            binding_file(&root)
+            binding_file(&root).expect("the binding file")
         };
         let hook: OnceHook = {
             let path = path.clone();
@@ -1237,6 +1349,37 @@ fn swap_t8_what_is_refused_before_a_file_is_moved_leaves_everything_as_it_was() 
     assert_eq!(files(&root), old);
     assert_eq!(host.runtime.pause_of(TARGET), None);
     assert!(!unfinished(&root));
+
+    // A new backend instruction between the lost answer and the replay needs the same check.
+    // Refusing the replay cannot resolve the original request.
+    let (host, root, _) = root_of("new-instruction");
+    let id = unanswered(&host, &root, Way::ToPhone);
+    let new = files(&root);
+    let asked = request_words(&host).len();
+    let key = format!("instance.{ID_A}.touch_backend");
+    *host.runtime.instructions.borrow_mut() = vec![(key.clone(), "\"neutral-touch\"".to_owned())];
+    host.programs
+        .instruction_drops
+        .borrow_mut()
+        .insert(key, "config_override_superseded".to_owned());
+    let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+    assert_eq!(
+        link_of(&line["outcome"], "install_command_refused").expect("the instruction refusal")["values"]
+            ["install_refusal"],
+        "instance_instruction_conflict",
+        "{line}"
+    );
+    assert_eq!(
+        line["next"]["resume"],
+        json!(["op", "resume", id]),
+        "{line}"
+    );
+    assert!(since(&host, asked).is_empty());
+    assert_eq!(files(&root), new);
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+    assert!(unfinished(&root));
 
     let (host, root, (old, _, asked)) = root_of("runs-on");
     host.runtime
@@ -1329,6 +1472,38 @@ fn swap_t10_a_pause_lost_with_the_change_fails_the_checks() {
     assert!(line["device"]["note"].is_string(), "{line}");
     assert_eq!(on_phone(&root), (true, true));
     assert!(!unfinished(&root));
+
+    // A takeover between attempts may not be borrowed, nor counted as a lasting pause once
+    // the original request is seen to have taken effect.
+    for way in [Way::ToPhone, Way::Back] {
+        let (host, root) = ready(temp.path(), &format!("deadline-{way:?}"), way);
+        let id = unanswered(&host, &root, way);
+        let new = files(&root);
+        let asked = request_words(&host).len();
+        host.runtime.pause_until(TARGET, TAKEOVER, DUE);
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_ne!(exit, 0, "{way:?}: {line}");
+        assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+        assert_eq!(line["waiting_for"]["hold_reason"], TAKEOVER, "{line}");
+        assert_eq!(line["waiting_for"]["due_at_unix_ms"], json!(DUE), "{line}");
+        assert_eq!(
+            line["next"]["resume"],
+            json!(["op", "resume", id]),
+            "{line}"
+        );
+        assert!(unfinished(&root));
+        *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_eq!(exit, 1, "{way:?}: {line}");
+        assert_eq!(line["failed_checks"], json!(["pauses"]), "{line}");
+        assert_eq!(line["device"]["pause_reason"], TAKEOVER, "{line}");
+        assert_eq!(line["device"]["due_at_unix_ms"], json!(DUE), "{line}");
+        assert!(line.get("hold").is_none(), "{line}");
+        assert!(since(&host, asked).is_empty());
+        assert_eq!(files(&root), new);
+        assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(TAKEOVER));
+        assert!(!unfinished(&root));
+    }
 }
 
 // Goes red when the application's pause another party set is replaced, ended or said to be the command's.
@@ -1360,5 +1535,6 @@ fn swap_t11_another_partys_pause_is_neither_taken_nor_ended() {
     assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(PERSON));
     assert!(line.get("hold").is_none(), "{line}");
     assert!(line.get("next").is_none(), "{line}");
+    assert_eq!(line["device"]["pause_reason"], PERSON, "{line}");
     assert!(line["device"]["note"].is_string(), "{line}");
 }

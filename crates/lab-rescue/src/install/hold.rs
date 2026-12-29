@@ -574,7 +574,12 @@ pub(crate) fn held_until_deadline<'a>(
         .into_iter()
         .filter_map(|alias| {
             let pause = seen.instance(alias)?.pause.as_ref()?;
-            let deadline = pause.expires_at_unix_ms.filter(|_| &pause.reason != own)?;
+            // A device move shares its reason with all previous moves. A pause under that
+            // reason with a deadline is not the move's own indefinite hold either.
+            let deadline = pause.expires_at_unix_ms.filter(|_| {
+                &pause.reason != own
+                    || own.as_str() == super::instance_device::DEVICE_CHANGED_PAUSE_REASON
+            })?;
             Some((alias, &pause.reason, deadline))
         })
         .collect::<Vec<_>>();
@@ -1286,7 +1291,10 @@ pub(crate) fn release_own(
         else {
             continue;
         };
-        if !owned.paused.contains(&instance.alias) {
+        if !owned.paused.contains(&instance.alias)
+            || (reason.as_str() == super::instance_device::DEVICE_CHANGED_PAUSE_REASON
+                && pause.expires_at_unix_ms.is_some())
+        {
             if owned.intended.contains(&instance.alias) {
                 released.left.push(instance.alias.clone());
             }

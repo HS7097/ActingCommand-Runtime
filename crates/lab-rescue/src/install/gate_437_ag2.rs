@@ -487,12 +487,15 @@ fn names_of(value: &Value) -> Vec<String> {
 }
 
 /// The live binding file of the root's state root: the one `.json` file of its private folder.
-fn binding_file(root: &Path) -> Option<PathBuf> {
+pub(super) fn binding_file(root: &Path) -> Option<PathBuf> {
     let private = actingcommand_lab_ops::devices::private_folder(&state_of(root));
-    let entries = fs::read_dir(private).ok()?;
+    let entries = match fs::read_dir(private) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => panic!("the private folder: {error}"),
+    };
     let files = entries
-        .flatten()
-        .map(|entry| entry.path())
+        .map(|entry| entry.expect("a private file").path())
         .filter(|path| {
             path.extension()
                 .is_some_and(|extension| extension == "json")

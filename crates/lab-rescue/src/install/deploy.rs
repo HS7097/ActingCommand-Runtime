@@ -1879,10 +1879,13 @@ pub(crate) fn owned_hold(
     let own = |journal: &journal::Journal| {
         current.is_some_and(|current| current.operation_id == journal.operation_id)
     };
+    let moving = current.is_some_and(super::instance_change::moves_device);
     for journal in journals
         .iter()
         .filter(|journal| journal.initiator.is_some())
-        .filter(|journal| own(journal) || !super::instance_change::moves_device(journal))
+        .filter(|journal| {
+            own(journal) || (!moving && !super::instance_change::moves_device(journal))
+        })
     {
         for step in journal
             .steps
@@ -1909,6 +1912,13 @@ pub(crate) fn owned_hold(
             let found = owned.get_or_insert_with(hold::OwnedHold::default);
             found.paused.extend(paused);
             found.intended.extend(intent.instances);
+            if moving {
+                // A pause with the same reason from a previous move is still there, not ours.
+                // Let release_own report it as left, never as a pause this move set.
+                found
+                    .intended
+                    .extend(super::instance_change::held_target(journal));
+            }
             if global.is_some() {
                 found.global = global;
             }
@@ -1968,12 +1978,17 @@ pub(crate) fn hand_back_own_at(
                 notes.push(hold::not_owned(command, &reason, released.left.clone()));
             }
             let mut members = hold_kept(&paths, None, runtime_down);
+            let kept = !released.left.is_empty()
+                && super::instance_change::moves_device(operation.journal());
+            if kept {
+                super::instance_change::resume_for_release(operation.journal(), &mut members);
+            }
             let release = json!(released);
             members.insert(
                 "hold".to_owned(),
                 HoldReport {
                     reason: &reason,
-                    kept: false,
+                    kept,
                     release: Some(&release),
                 }
                 .value(),

@@ -2816,11 +2816,11 @@ impl RuntimeLink for FakeRuntime {
                             "alias": alias});
                         return Err(ChangeFailed::of(true, change_refused_with(values), dry_run));
                     }
-                    let state = actingcommand_lab_ops::locate::configured_state_root(&file)
-                        .expect("the configured state root");
-                    let bindings = actingcommand_contract::device_bindings_path(&state);
                     let handset = handset_in(&file, alias).expect("the file's entries");
-                    let row = row_of(&bindings, alias).expect("the binding file's rows");
+                    let row = super::gate_437_ag2::binding_file(root)
+                        .map_or(AliasRow::Absent, |file| {
+                            row_of(&file, alias).expect("the binding file's rows")
+                        });
                     if handset != (row != AliasRow::Absent) {
                         return Err(denied("unsupported_change"));
                     }

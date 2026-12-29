@@ -585,9 +585,6 @@ pub(crate) fn instructions_refusal(
     if journal.kind != OperationKind::ConfigReplace || applied {
         return Ok(None);
     }
-    // Workflow #515 CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files
-    // are checked over the instructions too.
-    let changed = entry_record(journal);
     let command = journal.kind.location();
     let host = operation.host();
     let rows = host
@@ -657,6 +654,22 @@ pub(crate) fn instructions_refusal(
         }
         source
     };
+    check_instructions(operation, loaded, &rows, &config, bindings.as_deref())
+}
+
+/// Use the same restore check on staged parts at the pause and on the live pair just before a
+/// device apply. Instructions may have changed since the pause, especially across `op resume`.
+pub(crate) fn check_instructions(
+    operation: &Operation<'_>,
+    loaded: &Loaded,
+    rows: &[Value],
+    config: &Path,
+    bindings: Option<&Path>,
+) -> Result<Option<Outcome>, Outcome> {
+    let journal = operation.journal();
+    let command = journal.kind.location();
+    let host = operation.host();
+    let paths = operation.paths();
     // The rows whole, values included, in the private folder alone.
     let private = actingcommand_lab_ops::devices::private_folder(&loaded.state_root);
     files::create_dir_all(&private)?;
@@ -675,9 +688,9 @@ pub(crate) fn instructions_refusal(
     let checked = programs::check_config_candidate(
         host,
         &paths.root.join(Half::Runtime.dir()),
-        &config,
+        config,
         &paths.root,
-        bindings.as_deref(),
+        bindings,
         Some(&file),
         Deadline::check_config(&loaded.settings),
     )
@@ -689,7 +702,7 @@ pub(crate) fn instructions_refusal(
     })?;
     let refused_by_target = |received: Outcome| {
         super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
-            .path(&config)
+            .path(config)
             .joined(CauseRelation::CausedBy, received)
     };
     if !checked.passed() {
@@ -705,7 +718,7 @@ pub(crate) fn instructions_refusal(
     // the person's: an instruction it supersedes or that no longer fits is the start's to drop (the
     // post-start check's `instructions` row names it), so only check-config's refusal above refuses
     // it.
-    let Some(record) = changed else {
+    let Some(record) = entry_record(journal) else {
         return Ok(None);
     };
     if count == 0 {
