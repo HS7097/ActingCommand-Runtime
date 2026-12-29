@@ -18898,6 +18898,31 @@
       "common_causes": "One of the two was changed and the other was not; the rule writes an average over several ends of the package while the booking names one end's amount; an amount was read wrongly from the game in one of them.",
       "handling": "Find out from what the game shows before and after a run what one run changes, and write that number in both places: the booking's amount in the task.json of the package's entry task, and the rule's amount at json_pointer in path. An average belongs in expected_amount_milli, which is not compared. An amount that varies from run to run is not to be booked per run. Then run the check again; until then the scheduler or the resource book may count a wrong amount. Also not compared are an amount that is pending or read from a fact, and a key the package books per confirmed operation on that side."
     },
+    "standard_pack_booking_turns_uncounted": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "package_id": "required",
+        "server": "required",
+        "fact_key": "required",
+        "json_pointer": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.202",
+      "description": "The booking at json_pointer in the entry task of package_id cannot count the package's turns for fact_key, even when policy limits the run to one turn. standard-pack check and package bundle --schedule warn once per such declaration without refusing the package.",
+      "common_causes": "The booking counts each run although an operation may repeat up to a constant cap. It counts an operation outside the repeated steps, or a single confirmation for a number of turns set by a value outside the dispatch's turn limit.",
+      "handling": "Check the per member at json_pointer against the package's operations. Count an operation confirmed once per turn if there is one; otherwise omit the booking and read the balance after the last press. Recheck every booking of the same key: if one cannot count the turns, the run cannot book that key."
+    },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",
       "ladder_class": "declaration_error",
