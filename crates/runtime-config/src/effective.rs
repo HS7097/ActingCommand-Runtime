@@ -493,6 +493,9 @@ pub struct OverridesInvalid;
 pub struct EffectiveConfig {
     subsystems: Vec<ConfigSubsystem>,
     settings: Vec<Setting>,
+    /// First positions in `settings`, sorted by key. The settings themselves stay in manifest
+    /// order and remain the only source of values, including instructions and section defaults.
+    first_by_key: Vec<usize>,
 }
 
 impl EffectiveConfig {
@@ -518,6 +521,7 @@ impl EffectiveConfig {
             .collect::<Result<Vec<_>, ConfigFailure>>()?;
         Ok(Self {
             subsystems: manifest.subsystems.clone(),
+            first_by_key: Self::index_settings(&settings),
             settings,
         })
     }
@@ -1296,8 +1300,23 @@ impl EffectiveConfig {
             .and_then(|setting| setting.instruction.as_ref())
     }
 
+    fn index_settings(settings: &[Setting]) -> Vec<usize> {
+        let mut positions = (0..settings.len()).collect::<Vec<_>>();
+        // Break ties by manifest position so a repeated key still reads its first setting.
+        positions.sort_unstable_by_key(|&at| (settings[at].key.as_str(), at));
+        positions.dedup_by_key(|at| settings[*at].key.as_str());
+        positions
+    }
+
+    /// The slot in `first_by_key`, or the slot to insert there when the key is absent.
+    fn key_slot(&self, key: &str) -> Result<usize, usize> {
+        self.first_by_key
+            .binary_search_by(|&at| self.settings[at].key.as_str().cmp(key))
+    }
+
     fn setting(&self, key: &str) -> Option<&Setting> {
-        self.settings.iter().find(|setting| setting.key == key)
+        let slot = self.key_slot(key).ok()?;
+        Some(&self.settings[self.first_by_key[slot]])
     }
 
     /// Applies one `ConfigureSettings`, all changes or none (§5.6): every key in the key table
@@ -1936,9 +1955,10 @@ impl EffectiveConfig {
     /// configuration; it goes among that instance's or section's keys at its key-table place,
     /// where the file layer would have put it. `None` for any other key not in the configuration.
     fn setting_position(&mut self, key: &str) -> Option<usize> {
-        if let Some(at) = self.settings.iter().position(|setting| setting.key == key) {
-            return Some(at);
-        }
+        let slot = match self.key_slot(key) {
+            Ok(slot) => return Some(self.first_by_key[slot]),
+            Err(slot) => slot,
+        };
         let (row, instance) = find_row(key)?;
         if row.default != DefaultSource::None {
             return None;
@@ -1966,14 +1986,24 @@ impl EffectiveConfig {
                 instruction: None,
             },
         );
+        for position in &mut self.first_by_key {
+            if *position >= at {
+                *position += 1;
+            }
+        }
+        self.first_by_key.insert(slot, at);
         Some(at)
     }
 
     /// Workflow #429 R-1: forgets each setting of a key the file does not write that no
     /// instruction value sets any more; such a key is not in effect.
     fn drop_unset_unwritten(&mut self) {
+        let before = self.settings.len();
         self.settings
             .retain(|setting| setting.file_value.is_some() || setting.instruction.is_some());
+        if self.settings.len() != before {
+            self.first_by_key = Self::index_settings(&self.settings);
+        }
     }
 }
 

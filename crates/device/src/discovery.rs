@@ -194,6 +194,12 @@ pub(crate) fn running_mumu_executable_for_target(
     target_serial: &str,
     explicit_instance_id: Option<i32>,
 ) -> DeviceResult<PathBuf> {
+    #[cfg(windows)]
+    let processes = list_processes(
+        TARGET_PROCESS_LISTING_SCRIPT,
+        SYSTEM_PROCESS_LISTING_TIMEOUT,
+    )?;
+    #[cfg(not(windows))]
     let processes = system_processes()?;
     running_mumu_executable_for_target_from_processes(
         target_serial,
@@ -275,6 +281,17 @@ pub(crate) fn running_mumu_executable_for_target_from_processes(
                     .with_source(MumuInstallSource::RunningProcess),
             )
         })?;
+        // An unreadable command line can hide a second match. It is a listing failure,
+        // not evidence that two processes are known to have the same instance id.
+        if let Some(unknown) = processes
+            .iter()
+            .find(|other| other.command_line.is_none() && is_mumu_device_process(other))
+        {
+            return Err(DeviceError::fatal(format!(
+                "cannot confirm a unique running MuMu process: process_id={} has no readable command line",
+                unknown.process_id
+            )));
+        }
         return Ok(executable.clone());
     }
 
@@ -378,12 +395,18 @@ fn dedup_discovered_devices(devices: Vec<DiscoveredDevice>) -> Vec<DiscoveredDev
     output
 }
 
-/// The process-metadata listing script both listings run.
+// Keep both queries on the same four-column wire format. Each row comes from one CIM
+// object: no second lookup by a process id that may already have been reused.
 #[cfg(windows)]
-const PROCESS_LISTING_SCRIPT: &str = r#"
+macro_rules! process_listing_script {
+    ($query:literal) => {
+        concat!(
+            r#"
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-Get-CimInstance Win32_Process | ForEach-Object {
+"#,
+            $query,
+            r#" | ForEach-Object {
   $fields = @(
     [string]$_.ProcessId,
     [string]$_.Name,
@@ -392,16 +415,22 @@ Get-CimInstance Win32_Process | ForEach-Object {
   ) | ForEach-Object { ($_ -replace "`r|`n|`t", " ") }
   [Console]::Out.WriteLine(($fields -join "`t"))
 }
-"#;
+"#
+        )
+    };
+}
 
 #[cfg(windows)]
-const PROCESS_LISTING_ARGS: [&str; 5] = [
-    "-NoProfile",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-Command",
-    PROCESS_LISTING_SCRIPT,
-];
+const PROCESS_LISTING_SCRIPT: &str = process_listing_script!("Get-CimInstance Win32_Process");
+
+// A capture open needs only possible device processes. Windows PowerShell's WMI searcher
+// queries the same local provider without loading the CIM cmdlets. Both LIKE patterns
+// deliberately overmatch: is_mumu_device_process decides on the name or path's last component.
+#[cfg(windows)]
+const TARGET_PROCESS_LISTING_SCRIPT: &str = process_listing_script!(
+    r#"$searcher = [wmisearcher]"SELECT ProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process WHERE Name LIKE '%MuMuNxDevice.exe%' OR ExecutablePath LIKE '%MuMuNxDevice.exe%'"
+$searcher.Get()"#
+);
 
 #[cfg(windows)]
 fn powershell_executable() -> PathBuf {
@@ -473,6 +502,14 @@ const POWERSHELL_PROGRAM: crate::adb::CommandProgram = crate::adb::CommandProgra
 pub(crate) fn system_processes_within(
     bound: std::time::Duration,
 ) -> DeviceResult<Vec<DeviceDiscoveryProcess>> {
+    list_processes(PROCESS_LISTING_SCRIPT, bound)
+}
+
+#[cfg(windows)]
+fn list_processes(
+    script: &'static str,
+    bound: std::time::Duration,
+) -> DeviceResult<Vec<DeviceDiscoveryProcess>> {
     let powershell = powershell_executable();
     let program = powershell.to_str().ok_or_else(|| {
         DeviceError::fatal(format!(
@@ -480,7 +517,14 @@ pub(crate) fn system_processes_within(
             powershell.display()
         ))
     })?;
-    processes_listed_within(program, &PROCESS_LISTING_ARGS, bound)
+    let args = [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ];
+    processes_listed_within(program, &args, bound)
 }
 
 /// Workflow #503 NOISE-B: the one run both listings make, `program` with `args` as the PowerShell
