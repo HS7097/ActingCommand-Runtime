@@ -1811,8 +1811,12 @@ restore` ([lab-operations.json](lab-operations.json)).
     `config.selection`. With the new file in use it restores the selected pair from the operation's parts
     if a put-back was interrupted, then checks it without resending. Only the exact old selection permits
     resending an unanswered apply. Before continuing the file swaps, even between them, a completed
-    pause step is checked against live status. A takeover, an active lease, a waiting request or a
-    pause not yet at `released` prevents the move. A lifted pause is set again and drained first;
+    pause step is checked against live status. A takeover, an active lease, a withheld device or a
+    pause not yet at `released` prevents the move. Status counts queued requests without their
+    kinds. The Runtime judges them under the device's queue-order lock on apply: a startup package
+    or ladder waiting behind the pause does not block it. Other requests for the instance refuse
+    `instance_not_quiet`; the Lab returns the files and hands back only its own pause as above.
+    A lifted pause is set again and drained first;
     only then are the selection, files and current instructions checked against the complete
     candidate. A device move can hand back only the pause it recorded taking, with its owner
     epoch and revision still current. A deadline or conflicting instruction prevents the send.

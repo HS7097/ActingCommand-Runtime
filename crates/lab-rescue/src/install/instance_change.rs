@@ -1646,7 +1646,9 @@ fn device_quiet(
         super::refusal(command, InstallRefusal::InstancesNotIdle).aliases(vec![alias.to_owned()])
     };
     let instance = seen.instance(alias).ok_or_else(busy)?;
-    if instance.lease_active || instance.device_withheld || instance.queued_requests != 0 {
+    // Status counts queued requests without their kinds. A startup package or ladder can
+    // wait behind this very pause. The Runtime checks each kind under its queue-order lock.
+    if instance.lease_active || instance.device_withheld {
         return Err(busy());
     }
     let Some(pause) = &instance.pause else {

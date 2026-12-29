@@ -769,8 +769,18 @@ fn swap_t3_every_stop_goes_on_and_goes_back() {
             host.runtime.instructions.borrow_mut().clear();
             host.programs.instruction_drops.borrow_mut().clear();
             if stop == 1 {
+                // A routine startup claim waits behind the restored pause. Status only
+                // supplies a count; the Runtime takes the swap and keeps the pause.
+                host.runtime
+                    .queued_until
+                    .borrow_mut()
+                    .insert(TARGET.to_owned(), DUE);
                 let (line, exit) = resume();
                 assert_eq!(exit, 0, "{line}");
+                assert_eq!(
+                    since(&host, asked),
+                    [format!("pause {TARGET} {HELD}"), "apply".to_owned()]
+                );
                 assert_moved(&host, &root, way, &line, "held again before the first swap");
             } else {
                 let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
@@ -837,6 +847,13 @@ fn swap_t4_a_refused_apply_puts_both_files_back_and_ends_its_own_pause_alone() {
             let label = format!("{way:?} {case}");
             let (host, root) = ready(temp.path(), &format!("refused-{case}-{back}"), way);
             host.runtime.pause_as(OTHER, HELD);
+            if case == "not-quiet" {
+                // The same count as t3, here a person's request. Only the apply can tell.
+                host.runtime
+                    .queued_beside
+                    .borrow_mut()
+                    .push((TARGET.to_owned(), 0, DUE));
+            }
             let old = files(&root);
             let before = journals(&root);
             let asked = request_words(&host).len();
@@ -849,10 +866,14 @@ fn swap_t4_a_refused_apply_puts_both_files_back_and_ends_its_own_pause_alone() {
                 "config_refused_by_target",
                 "{label}: {line}"
             );
-            assert!(
-                link_of(&line["outcome"], "instance_change_refused").is_some(),
-                "{label}: {line}"
-            );
+            let cause = link_of(&line["outcome"], "instance_change_refused")
+                .unwrap_or_else(|| panic!("{label}: {line}"));
+            if case == "not-quiet" {
+                assert_eq!(
+                    cause["values"]["instance_change_problem"], "instance_not_quiet",
+                    "{label}: {line}"
+                );
+            }
             assert_eq!(line["runtime_restarted"], json!(false), "{label}: {line}");
             assert_eq!(line["hold"]["kept"], json!(false), "{label}: {line}");
             assert_eq!(line.get("next"), next.as_ref(), "{label}: {line}");
