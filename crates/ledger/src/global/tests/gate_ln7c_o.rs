@@ -46,6 +46,8 @@
 //   bounded and keeps the owner state of the read of every owner record.
 // - O9: so do the opens after three starts in turn that ended before their start record, and after
 //   each of the next three starts.
+// #394: O8 and O9 also check the actual closes: one or several first records alone must not hide
+// the last published owner, nor a partial close an interrupted start was resuming.
 //
 // An owner epoch here is laid out as a start writes it: its first owner record (as the start's
 // capacity sample), its prior-epoch imports and closes, its start record, its records, and its last
@@ -77,16 +79,17 @@ use actingcommand_contract::{
     ArtifactRetentionFact, ArtifactRetentionIdentity, AuditInput, CapturePayloadDraft,
     CapturePersistedEvidence, CaptureSummaryRecord, CommandPayloadDraft, DiagnosticCode,
     DiagnosticDetailDraft, EffectDisposition, EventAction, EventActor, EventDraft, EventLinksDraft,
-    EventOrigin, EventPayloadDraft, EventQuery, EventSeverity, EventSource, EventType,
-    EvidenceCompleteness, FRAME_RETENTION_POLICY_VERSION, FactContent, FactPayloadDraft,
+    EventOrigin, EventPayload, EventPayloadDraft, EventQuery, EventSeverity, EventSource,
+    EventType, EvidenceCompleteness, FRAME_RETENTION_POLICY_VERSION, FactContent, FactPayloadDraft,
     FactRecord, FactScope, FactValue, IdentifierIssuer, IssuedCorrelationId, IssuedInstanceId,
     IssuedRequestId, IssuedRunId, LeasePayloadDraft, LedgerPayloadDraft, OWNER_JOURNAL_SCHEMA,
     OriginModule, OwnerEpoch, OwnerEpochCloseEvidence, OwnerResourceDisposition,
     PriorEpochCloseBasis, PriorEpochCloseFact, PriorEpochOwnerImport, PriorEpochScope,
     PriorEpochScopeClose, ProjectedArtifactReference, RESOURCE_READING_DETECTOR_PREFIX,
-    RecordCapture, ResourceQuiescence, RetentionClass, RuntimeLifecyclePhase, RuntimePayloadDraft,
-    SanitizedEventDraft, TaskOutcome, TaskPayloadDraft, TaskSemanticFact, TerminalEvent,
-    UnprovenReason, resource_reading_snapshot_id,
+    RETENTION_ROUND_OBJECTS, RecordCapture, ResourceQuiescence, RetentionClass,
+    RuntimeLifecyclePhase, RuntimePayload, RuntimePayloadDraft, SanitizedEventDraft, TaskOutcome,
+    TaskPayloadDraft, TaskSemanticFact, TerminalEvent, UnprovenReason,
+    resource_reading_snapshot_id,
 };
 use actingcommand_runtime_database::{MaintenanceLimits, RuntimeDatabase};
 use actingcommand_runtime_state::RuntimeStateStore;
@@ -878,6 +881,8 @@ fn rows_read(root: &Root) -> u64 {
 enum StartEnd {
     // Its first owner record alone: it ends before its reconcile.
     FirstRecord,
+    // A sealed import does not agree with the native journal: the reconcile stops the writer.
+    ProofConflict,
     // Its reconcile and a run it leaves open: it ends before its start record.
     NoStartRecord,
     // Its start record and its last owner record too.
@@ -886,8 +891,8 @@ enum StartEnd {
 
 // A start on `root` by the real writer, as the Runtime writes one, as far as `end`: its open, its
 // first owner record, its startup reconcile (with the empty native journal), a run it leaves open,
-// its start record and its last owner record. Returns its owner.
-fn real_start(root: &Root, end: StartEnd) -> OwnerEpoch {
+// its start record and its last owner record. Returns its owner and the facts its reconcile wrote.
+fn real_start(root: &Root, end: StartEnd) -> (OwnerEpoch, Vec<PriorEpochCloseFact>) {
     let limits = MaintenanceLimits::default();
     let ledger = LedgerMaintenance::acquire(
         root.dir.path(),
@@ -907,14 +912,33 @@ fn real_start(root: &Root, end: StartEnd) -> OwnerEpoch {
             .expect("a record of the start");
     };
     append(EventLinksDraft::default(), observation(owner));
+    let mut facts = Vec::new();
     if end != StartEnd::FirstRecord {
-        ledger
-            .reconcile_prior_epoch_closes(
-                owner,
-                empty_journal(),
-                limits.deadline().expect("the reconcile's deadline"),
-            )
-            .expect("the startup reconcile");
+        let before = ledger.latest_sequence().expect("before the reconcile");
+        let result = ledger.reconcile_prior_epoch_closes(
+            owner,
+            empty_journal(),
+            limits.deadline().expect("the reconcile's deadline"),
+        );
+        if end == StartEnd::ProofConflict {
+            let refused = result.expect_err("the native read does not support the sealed import");
+            assert_eq!(
+                refused.code(),
+                LedgerCode::PriorEpochNativeProofConflict.as_str()
+            );
+            assert!(refused.is_fatal());
+            ledger.close().expect_err("the refusal ended the writer");
+            return (owner, facts);
+        }
+        result.expect("the startup reconcile");
+        for event in after(&ledger, before) {
+            let EventPayload::Runtime(RuntimePayload::LifecycleObserved(payload)) = event.payload()
+            else {
+                panic!("unexpected reconcile record: {:?}", event.event_type());
+            };
+            assert_eq!(payload.owner_epoch(), owner);
+            facts.push(payload.prior_epoch_close().expect("a closing fact").clone());
+        }
         append(
             drafts.run_links().1,
             TaskPayloadDraft::started(EventAction::RuntimeTaskRun, AuditInput::new()).into(),
@@ -928,7 +952,7 @@ fn real_start(root: &Root, end: StartEnd) -> OwnerEpoch {
         append(EventLinksDraft::default(), observation(owner));
     }
     ledger.close().expect("close the writer");
-    owner
+    (owner, facts)
 }
 
 // A root with six epochs of `older` records, one of `EPOCH_RECORDS`, then the latest one, which
@@ -958,7 +982,7 @@ fn ln7c_o4_failed_starts_make_no_open_read_more_of_a_longer_history() {
         let (root, latest) = running_root(older);
         // Two starts in turn fail before their start record. The first closes the latest epoch's
         // open run, the second the first's.
-        let failed = [(); 2].map(|()| real_start(&root, StartEnd::NoStartRecord));
+        let failed = [(); 2].map(|()| real_start(&root, StartEnd::NoStartRecord).0);
         let (state, full) = compared("after two failed starts", &root);
         assert!(
             !full,
@@ -1166,42 +1190,162 @@ fn ln7c_o7_the_read_of_every_owner_record_says_that_it_starts_and_how_far_it_is(
 
 #[test]
 fn ln7c_o8_a_start_that_wrote_its_first_owner_record_alone_is_placed() {
-    let (root, latest) = running_root(EPOCH_RECORDS);
-    let failed = real_start(&root, StartEnd::FirstRecord);
-    let (state, full) = compared("after a first owner record alone", &root);
-    assert!(!full, "after a first owner record alone: a bounded read");
-    assert!(
-        state
-            .retained
-            .is_superset(&BTreeSet::from([latest, failed])),
-        "{:?}",
-        state.retained
-    );
-    for start in 1..=2 {
-        real_start(&root, StartEnd::Whole);
-        let (_, full) = compared("a start after a first owner record alone", &root);
-        assert!(!full, "after start {start} the read is bounded");
+    for (interruptions, every) in [(1, false), (3, false), (3, true)] {
+        let (root, latest) = running_root(EPOCH_RECORDS);
+        let mut tail = BTreeSet::from([latest]);
+        for _ in 0..interruptions {
+            tail.insert(real_start(&root, StartEnd::FirstRecord).0);
+        }
+        let (state, full) = compared("after a first owner record alone", &root);
+        assert!(!full, "after a first owner record alone: a bounded read");
+        assert_eq!(state.retained, tail);
+        assert_eq!(state.next_closes, tail);
+        let (&scope, &(source, _)) = state.owners[&latest]
+            .scope_sources
+            .iter()
+            .find(|(scope, _)| scope.run.is_some())
+            .expect("the last published owner left its run open");
+        read_every_owner_record_for_test(every);
+        let (resumed, written) = real_start(&root, StartEnd::Whole);
+        read_every_owner_record_for_test(false);
+        let [
+            PriorEpochCloseFact::OwnerImported(import),
+            PriorEpochCloseFact::ScopeClosed(close),
+        ] = written.as_slice()
+        else {
+            panic!("one import and one run close after {interruptions} interruptions: {written:?}");
+        };
+        assert_eq!(import.evidence.subject, latest);
+        assert_eq!(close.subject, scope);
+        assert_eq!(close.scope_source, source);
+        assert_eq!(close.basis, unproven());
+        for start in 1..=2 {
+            if start == 2 {
+                real_start(&root, StartEnd::Whole);
+            }
+            let (state, full) = compared("a start after a first owner record alone", &root);
+            assert!(!full, "after start {start} the read is bounded");
+            let owner = &state.owners[&latest];
+            assert_eq!(
+                owner.writer,
+                Some(resumed),
+                "no later close of the same scope"
+            );
+            let (proof, sealed) = owner.import.as_ref().expect("the original import");
+            assert_eq!(*proof, close.proof);
+            assert_eq!(sealed, import);
+            assert_eq!(&owner.closes[&scope].1, close);
+            assert_eq!(state.next_closes.contains(&latest), start == 1);
+        }
     }
 }
 
 #[test]
 fn ln7c_o9_three_failed_starts_in_turn_are_placed() {
-    let (root, _) = running_root(EPOCH_RECORDS);
-    let failed = [(); 3].map(|()| real_start(&root, StartEnd::NoStartRecord));
+    let (root, latest) = running_root(EPOCH_RECORDS);
+    let failed = [(); 3].map(|()| real_start(&root, StartEnd::NoStartRecord).0);
     let (state, full) = compared("after three failed starts", &root);
     assert!(!full, "after three failed starts the read is bounded");
-    // The last two, and the first, whose closes the second wrote.
-    assert_eq!(state.retained, BTreeSet::from(failed));
+    // All three interrupted owners and the last one that published its start.
+    let tail = BTreeSet::from([latest, failed[0], failed[1], failed[2]]);
+    assert_eq!(state.retained, tail);
+    assert_eq!(state.next_closes, tail);
     for start in 1..=3 {
-        real_start(&root, StartEnd::Whole);
+        let (_, written) = real_start(&root, StartEnd::Whole);
         let (state, full) = compared("a start after three failed ones", &root);
         assert!(!full, "after start {start} the read is bounded");
+        assert!(!state.retained.contains(&latest));
+        if start == 1 {
+            assert!(
+                matches!(
+                    written.as_slice(),
+                    [PriorEpochCloseFact::OwnerImported(import), PriorEpochCloseFact::ScopeClosed(close)]
+                        if import.evidence.subject == failed[2] && close.subject.owner == failed[2]
+                ),
+                "only the remaining run needs a close: {written:?}"
+            );
+        }
         assert_eq!(
             state.retained.contains(&failed[2]),
             start < 3,
             "after start {start}: {:?}",
             state.retained
         );
+    }
+
+    // A historical import with more than a page of scopes left. An interrupted start resumed
+    // one close, then two starts stopped before they could write anything for this subject.
+    for supported in [true, false] {
+        let (root, (subject, published, partial, runs, import, upper)) = Root::write(|history| {
+            for _ in 0..4 {
+                history.epoch(history.owner_epoch(), BODY_RECORDS + 3);
+            }
+            let [subject, published, partial] = [(); 3].map(|()| history.owner_epoch());
+            history.owner(subject);
+            history.start(false);
+            let runs = (0..RETENTION_ROUND_OBJECTS + 3)
+                .map(|_| history.open_run(subject))
+                .collect::<Vec<_>>();
+            let upper = history.captured(published, 1) - 1;
+            let import = if supported {
+                let through = history.next() - 1;
+                let proof = history.prior_epoch(
+                    published,
+                    PriorEpochCloseFact::OwnerImported(PriorEpochOwnerImport {
+                        evidence: empty_journal().observation(subject),
+                        basis: unproven(),
+                        through_sequence: through,
+                        scope_upper_sequence: upper,
+                    }),
+                );
+                (proof, through)
+            } else {
+                // The fixture's all-zero digest is not that of the empty native journal.
+                history.import(published, subject, upper)
+            };
+            history.close(published, runs[0], import, upper);
+            history.start(true);
+            history.captured(partial, 1);
+            history.close(partial, runs[1], import, upper);
+            (subject, published, partial, runs, import, upper)
+        });
+        let [first, second] = [(); 2].map(|()| real_start(&root, StartEnd::FirstRecord).0);
+        let (state, full) = compared("interrupted continuation", &root);
+        assert!(!full);
+        let tail = BTreeSet::from([subject, published, partial, first, second]);
+        assert_eq!(state.retained, tail);
+        assert_eq!(state.next_closes, tail);
+        if !supported {
+            real_start(&root, StartEnd::ProofConflict);
+            continue;
+        }
+        let (resumed, written) = real_start(&root, StartEnd::Whole);
+        let mut missing = runs[2..].to_vec();
+        missing.sort_by_key(|(scope, _)| *scope);
+        let expected = missing
+            .into_iter()
+            .map(|(subject, scope_source)| {
+                PriorEpochCloseFact::ScopeClosed(PriorEpochScopeClose {
+                    subject,
+                    scope_source,
+                    proof: import.0,
+                    through_sequence: import.1,
+                    scope_upper_sequence: upper,
+                    basis: unproven(),
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            written, expected,
+            "every missing close once, in scope order"
+        );
+        let (next, _) = real_start(&root, StartEnd::Whole);
+        let (state, full) = compared("after the continuation and the next start", &root);
+        assert!(!full, "the bounded read crosses the gap back to the import");
+        assert_eq!(state.retained, BTreeSet::from([subject, resumed, next]));
+        assert_eq!(state.next_closes, BTreeSet::from([resumed, next]));
+        assert_eq!(state.owners[&subject].closes.len(), runs.len());
+        assert_eq!(state.owners[&subject].writer, Some(resumed));
     }
 }
 
@@ -2453,7 +2597,7 @@ fn ln7c_o6_after_a_failed_start_the_frame_decisions_and_the_closes_are_the_full_
     // O3's root twice, and on each the same start that fails before its start record: it closes
     // the latest epoch's open run and leaves a run of its own open.
     let empty = EmptyRoot::new();
-    let (shaped, [_, _, _, latest]) = Shaped::production(empty.next_sequence());
+    let (shaped, [_, _, previous, latest]) = Shaped::production(empty.next_sequence());
     let reference_root = empty.fill(&shaped);
     let bounded_root = EmptyRoot::new().fill(&shaped);
     let failed = NewStart::new(&shaped);
@@ -2461,11 +2605,20 @@ fn ln7c_o6_after_a_failed_start_the_frame_decisions_and_the_closes_are_the_full_
     fail_start(&bounded_root, &failed);
     let (state, full) = compared("after a failed start", &bounded_root);
     assert!(!full, "after a failed start: the owner read is bounded");
-    assert!(
-        state
-            .retained
-            .is_superset(&BTreeSet::from([latest, failed.writer]))
+    assert_eq!(
+        state.retained,
+        BTreeSet::from([previous, latest, failed.writer])
     );
+    assert_eq!(
+        state.next_closes,
+        BTreeSet::from([latest, failed.writer]),
+        "the published takeover's own completed predecessor is not another interrupted start"
+    );
+    let (&run, &(source, _)) = state.owners[&failed.writer]
+        .scope_sources
+        .iter()
+        .find(|(scope, _)| scope.run.is_some())
+        .expect("the failed start left a run open");
 
     // The next start: the reference opens with the read of every owner record.
     let new = NewStart::new(&shaped);
@@ -2496,4 +2649,9 @@ fn ln7c_o6_after_a_failed_start_the_frame_decisions_and_the_closes_are_the_full_
     let (state, full) = compared("after the next start", &bounded_root);
     assert!(!full, "after the next start: the owner read is bounded");
     assert!(state.retained.contains(&failed.writer));
+    let closed = &state.owners[&failed.writer];
+    assert_eq!(closed.writer, Some(new.writer));
+    assert_eq!(closed.closes.len(), 1);
+    assert_eq!(closed.closes[&run].1.scope_source, source);
+    assert_eq!(bounded.reconciled.len(), 2, "one import and one close");
 }

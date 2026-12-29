@@ -13,10 +13,11 @@
 use super::instance_workers::closed_ledger_events;
 use super::*;
 use crate::codes::HostCode;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::{
-    MAX_RUNTIME_SUBSCRIPTION_WAIT_MS, OwnerEpoch, PriorEpochCloseBasis, PriorEpochCloseFact,
-    PriorEpochScope, RuntimePayload, RuntimeSubscriptionRequest, SubscriptionCursor,
-    UnprovenReason,
+    CapacityState, CapacityThresholds, MAX_RUNTIME_SUBSCRIPTION_WAIT_MS, OwnerEpoch,
+    PriorEpochCloseBasis, PriorEpochCloseFact, PriorEpochScope, RuntimePayload,
+    RuntimeSubscriptionRequest, SubscriptionCursor, UnprovenReason,
 };
 use std::io::{BufRead, BufReader, Read};
 
@@ -499,6 +500,13 @@ fn gate_after_a_crash_mid_run_the_new_process_starts_and_its_instance_is_usable(
 /// which has no terminal of its own, is settled once as interrupted.
 #[test]
 fn gate_after_a_crash_mid_run_the_new_start_winds_the_old_epoch_down() {
+    assert_wound_down(false);
+    assert_wound_down(true);
+}
+
+// #394: the first start after the crash can record its capacity sample and stop at admission,
+// before it reconciles. The next successful start owes the same closes as a direct restart.
+fn assert_wound_down(capacity_refusal: bool) {
     let crashed = crash_mid_run();
     let (old, run, lease) = (crashed.owner_epoch, crashed.run_id, crashed.lease_id);
     assert!(
@@ -514,6 +522,46 @@ fn gate_after_a_crash_mid_run_the_new_start_winds_the_old_epoch_down() {
         occupied.iter().any(|scope| scope.run == Some(run)),
         "{occupied:?}"
     );
+    if capacity_refusal {
+        // The highest valid pair: no volume with an allocated state root can have this much
+        // space free. Only this attempt uses it.
+        let thresholds = CapacityThresholds {
+            hard_bytes: u64::MAX - 1,
+            soft_bytes: u64::MAX,
+        };
+        let result = RuntimeHost::start_with_provider(
+            epoch_config(crashed.root.path()).with_capacity_thresholds(thresholds),
+            |_| panic!("capacity admission precedes provider assembly"),
+        );
+        let Err(refused) = result else {
+            panic!("the hard limit should refuse this start");
+        };
+        assert_eq!(
+            refused.code(),
+            SharedCode::CapacityAdmissionRefused.as_str()
+        );
+        let stopped = closed_ledger_events(crashed.root.path());
+        let tail = &stopped[crashed.prefix.len()..];
+        assert!(tail.iter().any(|event| {
+            event
+                .payload()
+                .performance_summary()
+                .and_then(|summary| summary.capacity())
+                .is_some_and(|sample| {
+                    sample.owner_epoch != old
+                        && sample.thresholds == thresholds
+                        && sample
+                            .volumes
+                            .iter()
+                            .any(|volume| volume.state == CapacityState::HardPressure)
+                })
+        }));
+        assert!(tail.iter().all(|event| prior_epoch_fact(event).is_none()
+            && !matches!(
+                event.event_type(),
+                EventType::RuntimeStarted | EventType::RuntimeTakeover
+            )));
+    }
     let host = start_host(crashed.root.path(), crashed.instance_id);
     assert!(host.fatal_error().expect("runtime health").is_none());
     let events = host
