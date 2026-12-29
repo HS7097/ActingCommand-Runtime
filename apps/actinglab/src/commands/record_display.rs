@@ -8,7 +8,8 @@
 //! display, before its first frame of such a display is stored, and before `do --capture --record`
 //! presses on one.
 //!
-//! - Under the identity and a pure scale the recording goes on.
+//! - Under the identity and a pure scale the recording goes on. An explicit display frame at
+//!   the start requires a pure scale and the phone frame's own recorded rotation.
 //! - A translation is refused `display_map_unresolved` (`translation_unsupported`) at
 //!   `display_map_build` with the frame's and the base's sizes: the frames a run reads there are
 //!   the scale frame, not the base the recording would hold.
@@ -23,9 +24,12 @@
 
 use crate::{CliError, CliOutcome, ErrorKind, runtime_state_root};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{DisplayMapKind, DisplayRuleSource, FrameId};
+use actingcommand_contract::{
+    CaptureExtent, CaptureFrameShape, CaptureRotationObservation, CaptureRotationSource,
+    DisplayMapKind, DisplayRuleSource, DisplayRuleView, FrameId,
+};
 use actingcommand_lab::DisplayQuestion;
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
+use actingcommand_runtime_client::{ClientCode, ClientLocation, RuntimeClient, RuntimeClientError};
 use serde_json::Value;
 
 /// [`judge_recorded_display_on`] on a connection of its own to the Runtime of this installation.
@@ -35,20 +39,73 @@ pub(crate) fn judge_recorded_display(
 ) -> CliOutcome<()> {
     let client = RuntimeClient::connect(crate::lab_client_config(runtime_state_root()?))
         .map_err(crate::runtime_slice_cli::map_runtime_error)?;
-    judge_recorded_display_on(&client, question, frame)
+    let frame = frame.filter(|_| crate::runtime_revision::takes_frame_of_display_rule_view());
+    judge_recorded_display_on(&client, question, frame).map(|_| ())
 }
 
-/// The Runtime's own judgement of `question` on `client` (see the module header): `Ok` under the
-/// identity and a pure scale, the refusal otherwise. Since 0.12.198: `frame`, the identity of the
-/// frame asked about where the caller has it, by which the Runtime takes its rotation; a Runtime
-/// that declares `runtime-client` 44 or lower is asked without it, as before.
-pub(crate) fn judge_recorded_display_on(
+/// `record start` has no capture of its own. If the caller names a phone frame it must be
+/// found on this instance at the size asked. An unknown rotation can still yield a map, so
+/// an accepted map alone does not prove the frame was found.
+pub(super) fn judge_start_display_on(
     client: &RuntimeClient,
     question: &DisplayQuestion,
     frame: Option<FrameId>,
 ) -> CliOutcome<()> {
+    if frame.is_some() && !crate::runtime_revision::can_check_record_start_frame() {
+        let unsupported = Outcome::new(ClientCode::RuntimeOperationUnsupported)
+            .operation(ClientLocation::RuntimeDisplayRuleView.location());
+        return Err(CliError::new(
+            ErrorKind::DeviceInstance,
+            unsupported.code().as_str(),
+            "--display-frame-id requires an installation declaring runtime-client 45 or later",
+            &["instance"],
+        )
+        .with_details(Value::Object(unsupported.values().clone())));
+    }
+    let view = judge_recorded_display_on(client, question, frame)?;
+    if frame.is_none() {
+        return Ok(());
+    }
+    if view.map_kind != Some(DisplayMapKind::Scale) {
+        return Err(CliError::device(
+            "--display-frame-id requires a pure scale of the recording's base",
+        ));
+    }
+    let why = match view.frame_rotation {
+        Some(CaptureRotationObservation::Observed {
+            source: CaptureRotationSource::FrameHeader,
+            ..
+        }) => return Ok(()),
+        Some(CaptureRotationObservation::Observed {
+            source: CaptureRotationSource::PictureShape,
+            rotation,
+        }) => {
+            if CaptureExtent::new(question.frame.0, question.frame.1)
+                .is_some_and(|size| CaptureFrameShape::of(size).rotation() == rotation)
+            {
+                return Ok(());
+            }
+            "the iOS picture's recorded rotation disagrees with its shape"
+        }
+        Some(CaptureRotationObservation::Observed { .. }) => {
+            "the rotation was not recorded by an ACIPB frame header or an iOS picture"
+        }
+        Some(CaptureRotationObservation::NotProvidedBySource) => {
+            "the frame's producer recorded no rotation"
+        }
+        None => "the Runtime holds no whole frame of that ID and size for this instance",
+    };
+    Err(CliError::device(format!("--display-frame-id: {why}")))
+}
+
+/// The Runtime's own judgement: pass through a refusal or a translation before considering
+/// any additional evidence the caller requires. Only callers on revision 45 or later name a frame.
+fn judge_recorded_display_on(
+    client: &RuntimeClient,
+    question: &DisplayQuestion,
+    frame: Option<FrameId>,
+) -> CliOutcome<DisplayRuleView> {
     let (instance, game, base) = (&question.instance, &question.game, Some(question.base));
-    let frame = frame.filter(|_| crate::runtime_revision::takes_frame_of_display_rule_view());
     let view = match frame {
         Some(frame) => {
             client.display_rule_view_of_frame(instance, game, question.frame, base, frame)
@@ -57,7 +114,7 @@ pub(crate) fn judge_recorded_display_on(
     }
     .map_err(|error| view_refused(question, error))?;
     match (view.map_kind, view.unresolved.as_ref()) {
-        (Some(DisplayMapKind::Identity | DisplayMapKind::Scale), None) => Ok(()),
+        (Some(DisplayMapKind::Identity | DisplayMapKind::Scale), None) => Ok(view),
         (Some(DisplayMapKind::Translate), None) => {
             Err(translation_refused(view.rule_source, question))
         }

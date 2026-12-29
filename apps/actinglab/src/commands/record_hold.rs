@@ -26,7 +26,8 @@
 //!   releases it by its reason (PG-2a fix round 1: the details name the instance too, and say in
 //!   `pause_found` whether the pause was shown, `hold_shown`, or not read, `pause_unread`). Nothing
 //!   listening where the installation's Runtime would ([`reach`]: no runtime-info, or the address
-//!   it names refuses the connection): nothing is held and the answer says `no_runtime_listening`.
+//!   it names refuses the connection): nothing is held and the answer says `no_runtime_listening`,
+//!   unless the caller named a display frame, which only a listening Runtime can check.
 //!   Something listening that does not complete the handshake, or a status the Runtime refuses or
 //!   leaves unanswered, fails the start before anything is written; so (the fix round after the
 //!   train's review) do a state root that cannot be resolved (`validation_failed`, as the Lab's
@@ -48,7 +49,7 @@
 use super::session_record::{SessionRecordContext, with_archive_context};
 use crate::{CliError, CliOutcome, runtime_state_root, write_json_file_atomic};
 use actingcommand_contract::{
-    DISPLAY_FRAME_EXTENT_FACT_KEY, FactContent, FactScalar, FactScope, FactValue,
+    DISPLAY_FRAME_EXTENT_FACT_KEY, FactContent, FactScalar, FactScope, FactValue, FrameId,
     RUNTIME_INFO_FILE, RuntimeInfo, SchedulingPauseReason,
 };
 use actingcommand_lab::{
@@ -407,8 +408,8 @@ fn pause_unsettled(
 ///   but does not complete the handshake, or a status refused or unanswered, fails the start (the
 ///   fix round after the train's review: so do a state root that cannot be resolved, a plain
 ///   connection that times out and a runtime-info that names no address, [`reach`]); nothing
-///   listening (no runtime-info, or a refused connection): the header holds what it carries over,
-///   and the answer warns `no_runtime_listening`;
+///   listening (no runtime-info, or a refused connection): a named display frame fails the start;
+///   otherwise the header holds what it carries over and the answer warns `no_runtime_listening`;
 /// - the instance shown paused: the header holds that pause, its own when taken over, another
 ///   party's otherwise; nothing is sent;
 /// - otherwise the header is written naming the own hold, then the pause is sent: a refusal (the
@@ -439,14 +440,15 @@ fn pause_unsettled(
 /// recording too (`actingcommand_lab::recordable_display`), once the recording names its `game`
 /// (else `record_game_missing`) and the Runtime, asked on the same connection, maps such a display
 /// by a pure scale under the display layout rule in effect ([`scaled_display_start`]); each refusal
-/// fails the start before anything is written or paused. `record_display_not_base` is then a
-/// display that is neither. On a display of the base size nothing more is asked, as before.
+/// fails the start before anything is written or paused. A named display frame is required evidence
+/// for that question only: without a Runtime or such a display it cannot be used and the start fails.
 pub(super) fn take(
     path: &Path,
     record: &mut SessionRecordContext,
     replaced: Option<&RecordingHold>,
     before: Option<&[u8]>,
     game: Option<&str>,
+    display_frame: Option<FrameId>,
 ) -> CliOutcome<(Value, Value)> {
     let instance = record.instance.clone();
     let reason = RecordingHold::reason_for(record.started_at_unix_ms);
@@ -456,6 +458,15 @@ pub(super) fn take(
     let reached = reach().map_err(|error| started_nothing(&instance, &reason, error))?;
     let client = match reached {
         Reached::Connected(client) => client,
+        Reached::NothingListens(cause) if display_frame.is_some() => {
+            return Err(started_nothing(
+                &instance,
+                &reason,
+                CliError::runtime_not_running(format!(
+                    "--display-frame-id requires a running Runtime to check the frame: {cause}"
+                )),
+            ));
+        }
         Reached::NothingListens(cause) => {
             record.hold = RecordingHold::at_start(&RecordingHoldFound::NoRuntime, replaced);
             let mut answer = start_answer(record.hold.as_ref(), replaced);
@@ -483,14 +494,31 @@ pub(super) fn take(
             // The owner's direction of 12-20: a display that is a pure scale of the base starts a
             // recording once it names its game and the Runtime maps the display by a pure scale.
             if !actingcommand_lab::is_base_size(seen.size.width, seen.size.height) {
-                scaled_display_start(&client, &instance, game, seen.size)
+                scaled_display_start(&client, &instance, game, seen.size, display_frame)
                     .map_err(|error| started_nothing(&instance, &reason, error))?;
+            } else if display_frame.is_some() {
+                return Err(started_nothing(
+                    &instance,
+                    &reason,
+                    CliError::usage(
+                        "--display-frame-id requires a display larger than the recording's base",
+                    ),
+                ));
             }
             json!({
                 "width": seen.size.width,
                 "height": seen.size.height,
                 "observed_at_unix_ms": seen.observed_at_unix_ms
             })
+        }
+        None if display_frame.is_some() => {
+            return Err(started_nothing(
+                &instance,
+                &reason,
+                CliError::device(
+                    "--display-frame-id cannot be checked: no display size observed for this instance",
+                ),
+            ));
         }
         None => Value::Null,
     };
@@ -671,13 +699,14 @@ fn display_not_base(instance: &str, display: RecordSize) -> CliError {
 /// whose display the Runtime last observed at `display`, a pure scale of the base size: the
 /// recording names its `game` (else `record_game_missing`, nothing asked), and the Runtime, on
 /// `client`, maps such a display by a pure scale under the display layout rule in effect
-/// (`record_display::judge_recorded_display_on`: a translation, the gate's refusal and a question
+/// (`record_display::judge_start_display_on`: a translation, the gate's refusal and a question
 /// that cannot be answered each refuse the start).
 fn scaled_display_start(
     client: &RuntimeClient,
     instance: &str,
     game: Option<&str>,
     display: RecordSize,
+    display_frame: Option<FrameId>,
 ) -> CliOutcome<()> {
     let base = RECORDING_BASE_SIZE;
     let Some(game) = game.map(str::trim).filter(|game| !game.is_empty()) else {
@@ -695,7 +724,7 @@ fn scaled_display_start(
             ),
         ));
     };
-    super::record_display::judge_recorded_display_on(
+    super::record_display::judge_start_display_on(
         client,
         &actingcommand_lab::DisplayQuestion {
             instance: instance.to_owned(),
@@ -703,8 +732,7 @@ fn scaled_display_start(
             base: (base.width, base.height),
             frame: (display.width, display.height),
         },
-        // The display as last observed, no frame of it.
-        None,
+        display_frame,
     )
 }
 

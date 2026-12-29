@@ -191,6 +191,24 @@ fn serve_front_mcp_records_lab_mcp() {
             "state_dir": state,
         }})
     };
+    // The MCP parameter reaches the start's own typed frame check, not a local recording ID.
+    let refused = served(
+        mcp,
+        &[json!({"op": "record start", "params": {
+            "instance": INSTANCE,
+            "task_id": "neutral-task",
+            "state_dir": state,
+            "display_frame_id": "f0001",
+        }})],
+    );
+    let line = &refused[0]["line"];
+    assert_eq!(line["outcome"]["code"], "validation_failed", "{line}");
+    assert!(
+        line["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("--display-frame-id")),
+        "{line}"
+    );
     let started = served(
         None,
         &[json!({"op": "record start", "params": {
