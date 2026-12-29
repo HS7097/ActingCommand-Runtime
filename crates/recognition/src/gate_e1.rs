@@ -7,8 +7,9 @@
 
 use crate::color_digest::{
     ColorDigest, ColorDigestAlgorithm, ColorDigestError, ColorDigestGrid, cell_span, distance,
+    frame_change_digest, frame_change_digest_from_pixels,
 };
-use crate::{Rect, Scene};
+use crate::{Rect, Scene, ScenePixelFormat};
 
 // The six codes of the contract's "Errors" table, spelled as the contract spells them.
 const ALGORITHM_UNKNOWN: &str = "color_digest_algorithm_unknown";
@@ -90,6 +91,46 @@ fn gate_e1_color_digest_golden_values() {
         .map(|column| cell_span(0, 10, 3, column).expect("3 columns fit 10 pixels"))
         .collect::<Vec<_>>();
     assert_eq!(spans, [(0, 3), (3, 6), (6, 10)]);
+
+    // The same golden pixels on a small frame and on a frame split unevenly on both axes.
+    // A borrowed capture must give the scene's digest even for fully transparent pixels.
+    let golden = golden_scene();
+    for (width, height, expected_grid) in [(4, 2, grid(4, 2)), (20, 10, grid(16, 9))] {
+        let rgb = golden.rgb8_pixels().repeat((width * height / 8) as usize);
+        let (pixels, _) = rgb.as_chunks::<3>();
+        let rgba: Vec<_> = pixels
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &[r, g, b])| [r, g, b, [0, 127, 255][i % 3]])
+            .collect();
+        for (format, bytes) in [
+            (ScenePixelFormat::Rgb8, rgb.as_slice()),
+            (ScenePixelFormat::Rgba8, rgba.as_slice()),
+        ] {
+            let frame = Scene::from_pixels(width, height, bytes, format).expect("scene");
+            assert_eq!(frame.rgb8_pixels(), rgb.as_slice());
+            let digest = frame_change_digest(&frame, None).expect("whole frame");
+            assert_eq!(digest.grid(), expected_grid);
+            assert_eq!(
+                frame_change_digest_from_pixels(width, height, bytes, format)
+                    .expect("valid pixels"),
+                Ok(digest)
+            );
+
+            for (w, h, invalid) in [
+                (width, height, &bytes[1..]),
+                (1, 1, bytes),
+                (0, height, &[]),
+                (u32::MAX, u32::MAX, &[]),
+            ] {
+                assert_eq!(
+                    frame_change_digest_from_pixels(w, h, invalid, format)
+                        .expect_err("invalid pixels, not a digest refusal"),
+                    Scene::from_pixels(w, h, invalid, format).expect_err("invalid scene")
+                );
+            }
+        }
+    }
 }
 
 // contracts/color-digest.md, "Input and geometry": `1 <= C <= min(32, width)` and
@@ -211,6 +252,11 @@ fn gate_e1_color_digest_region_outside_the_rule_is_refused() {
     ] {
         assert_eq!(
             code(ColorDigest::compute(&frame, region, grid(1, 1))),
+            REGION_INVALID,
+            "{region:?}"
+        );
+        assert_eq!(
+            code(frame_change_digest(&frame, Some(region))),
             REGION_INVALID,
             "{region:?}"
         );

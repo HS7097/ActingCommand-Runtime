@@ -192,7 +192,7 @@ impl HostShared {
     ) -> RuntimeHostResult<SilenceSources> {
         let (host, own, quiet_margin_ms, hard_quiet_ms) = {
             let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
-            let blackout = config.scheduling().map_err(config_fatal)?.blackout;
+            let blackout = config.scheduling_blackout().map_err(config_fatal)?;
             let own = config
                 .instance_blackouts(&identifier_text(&instance_id))
                 .map_err(config_fatal)?;
@@ -207,7 +207,11 @@ impl HostShared {
             Arc::clone(&lock(&self.blackout_silence, HostLocation::ReadRoutineGate)?.maintenance);
         Ok(SilenceSources {
             host: judged(host),
-            own: BTreeMap::from([(alias.to_owned(), judged(own))]),
+            own: if own.is_empty() {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from([(alias.to_owned(), judged(own))])
+            },
             catalog,
             quiet_margin_ms,
             hard_quiet_ms,

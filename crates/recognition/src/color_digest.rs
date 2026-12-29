@@ -7,7 +7,9 @@
 //! The algorithm, its golden values and its error codes are specified in
 //! `contracts/color-digest.md`.
 
-use crate::{Rect, Scene, validate_rect};
+use crate::{
+    Bounds, RecognitionResult, Rect, Scene, ScenePixelFormat, validate_pixels, validate_rect,
+};
 use std::error::Error;
 use std::fmt;
 
@@ -171,9 +173,19 @@ impl ColorDigest {
         let bounds = validate_rect(region, scene.width(), scene.height()).map_err(|error| {
             ColorDigestError::new(ColorDigestErrorCode::RegionInvalid, error.message())
         })?;
+        Self::compute_pixels::<3>(scene.width(), scene.rgb8_pixels(), bounds, grid)
+    }
+
+    // Both a scene and a validated capture have tightly packed, complete pixels. RGBA8
+    // contributes its first three channels, just as the scene's conversion to RGB8 does.
+    fn compute_pixels<const BPP: usize>(
+        width: u32,
+        pixels: &[u8],
+        bounds: Bounds,
+        grid: ColorDigestGrid,
+    ) -> ColorDigestResult<Self> {
         grid.ensure_fits(bounds.width, bounds.height)?;
-        let pixels = scene.rgb.as_raw();
-        let stride = scene.width() as usize * CHANNELS;
+        let (pixels, _) = pixels.as_chunks::<BPP>();
         let mut cells = Vec::with_capacity(grid.cell_count() as usize);
         for row in 0..grid.rows {
             let (y0, y1) = cell_span(bounds.y, bounds.height, grid.rows, row)?;
@@ -181,14 +193,11 @@ impl ColorDigest {
                 let (x0, x1) = cell_span(bounds.x, bounds.width, grid.columns, column)?;
                 let mut sum = [0_u64; 3];
                 for y in y0..y1 {
-                    let line = y as usize * stride;
-                    let (span, _) = pixels
-                        [line + x0 as usize * CHANNELS..line + x1 as usize * CHANNELS]
-                        .as_chunks::<CHANNELS>();
-                    for &[red, green, blue] in span {
-                        sum[0] += u64::from(red);
-                        sum[1] += u64::from(green);
-                        sum[2] += u64::from(blue);
+                    let line = y as usize * width as usize;
+                    for pixel in &pixels[line + x0 as usize..line + x1 as usize] {
+                        sum[0] += u64::from(pixel[0]);
+                        sum[1] += u64::from(pixel[1]);
+                        sum[2] += u64::from(pixel[2]);
                     }
                 }
                 let divisor = 8 * u64::from(x1 - x0) * u64::from(y1 - y0);
@@ -404,6 +413,36 @@ pub const FRAME_CHANGE_MAX_MILLI: u32 = 1500;
 /// [`FRAME_CHANGE_ROWS`] rows, each axis at most the region's size in pixels. A region that does
 /// not lie in the frame is `color_digest_region_invalid`.
 pub fn frame_change_digest(scene: &Scene, region: Option<Rect>) -> ColorDigestResult<ColorDigest> {
+    frame_change::<3>(scene.width(), scene.height(), scene.rgb8_pixels(), region)
+}
+
+/// The whole-frame [`frame_change_digest`] of a borrowed capture, without building a scene.
+/// The outer result is the scene's pixel validation; only the inner one can be a refusal
+/// by the digest measure.
+pub fn frame_change_digest_from_pixels(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    format: ScenePixelFormat,
+) -> RecognitionResult<ColorDigestResult<ColorDigest>> {
+    match format {
+        ScenePixelFormat::Rgb8 => {
+            validate_pixels(width, height, pixels.len(), 3, "RGB8")?;
+            Ok(frame_change::<3>(width, height, pixels, None))
+        }
+        ScenePixelFormat::Rgba8 => {
+            validate_pixels(width, height, pixels.len(), 4, "RGBA8")?;
+            Ok(frame_change::<4>(width, height, pixels, None))
+        }
+    }
+}
+
+fn frame_change<const BPP: usize>(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    region: Option<Rect>,
+) -> ColorDigestResult<ColorDigest> {
     let region = match region {
         Some(region) => region,
         None => {
@@ -418,19 +457,19 @@ pub fn frame_change_digest(scene: &Scene, region: Option<Rect>) -> ColorDigestRe
             Rect {
                 x: 0,
                 y: 0,
-                width: side(scene.width())?,
-                height: side(scene.height())?,
+                width: side(width)?,
+                height: side(height)?,
             }
         }
     };
-    let bounds = validate_rect(region, scene.width(), scene.height()).map_err(|error| {
+    let bounds = validate_rect(region, width, height).map_err(|error| {
         ColorDigestError::new(ColorDigestErrorCode::RegionInvalid, error.message())
     })?;
     let grid = ColorDigestGrid::new(
         bounds.width.min(FRAME_CHANGE_COLUMNS),
         bounds.height.min(FRAME_CHANGE_ROWS),
     )?;
-    ColorDigest::compute(scene, region, grid)
+    ColorDigest::compute_pixels::<BPP>(width, pixels, bounds, grid)
 }
 
 /// Workflow #411 B12: how much a region changed between two frames, the Runtime's one

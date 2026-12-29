@@ -1944,13 +1944,18 @@ fn quiet_horizon(reader: &Reader<'_>) -> Result<QuietHorizon, ConfigFailure> {
 pub(crate) fn instance_blackouts(
     value: &dyn Fn(&str) -> Option<FactScalar>,
     instance_id: &str,
-    index: usize,
+    index: impl FnOnce() -> usize,
 ) -> Result<Vec<BlackoutEntry>, ConfigFailure> {
     let key = instance_key(instance_id, INSTANCE_BLACKOUT);
     if value(&key).is_none() {
         return Ok(Vec::new());
     }
     let items = Reader { value }.list(&key)?;
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Only an entry's diagnostic pointer needs the instance's position in the file.
+    let index = index();
     blackout_entries(
         &BlackoutList {
             config_key: &key,
