@@ -49,9 +49,9 @@
 //! - **What an external step lends** (since 0.12.198; `contracts/linear-steps.md`, "External steps", "The
 //!   adb gate"; [`HostShared::step_at_gate`]). Right before the program of a step starts, the gate is told
 //!   the job it will run in and the one device it is lent, and forgets both once the program's tree has
-//!   ended, or this process has. A gate that does not take that stops no step: it is one warning, and the
-//!   watch tells it again every [`WATCH_TICK`] while the step runs, as it does a gate that came in place of
-//!   the one that was told.
+//!   ended, or this process has. Without a job visible across sessions the program is not started.
+//!   When the job has such a name but the gate does not answer, the watch tells it again every
+//!   [`WATCH_TICK`] while the step runs, as it does a gate that came in place of the one that was told.
 //!
 //! Nothing the gate says or does not say stops the Runtime, whose own adb does not go through it; only a
 //! failure of the ledger does, as everywhere.
@@ -66,7 +66,7 @@ use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
-use actingcommand_device::{NamedProcessTree, ProcessTreeSystem, ProcessTreeSystemError};
+use actingcommand_device::{NamedProcessTree, ProcessTreeSystemError};
 use actingcommand_execution_kernel::HandsetEndpoint;
 use actingcommand_runtime_config::adb_gate::{
     ALLOW, AdbGateConfig, CHECK_DEVICE_REGISTRATION, MODE,
@@ -145,7 +145,7 @@ struct Step {
 }
 
 /// One external step the watch has the gate know of; dropped, the gate forgets it.
-struct StepLoan<'a> {
+pub(super) struct StepLoan<'a> {
     watch: &'a AdbGateWatch,
     number: u64,
 }
@@ -158,19 +158,17 @@ impl Drop for StepLoan<'_> {
     }
 }
 
-/// An external step as the gate knows it, for as long as its program runs: its job, and what is lent
-/// there.
-pub(super) struct StepAtGate<'a> {
-    /// The gate forgets the loan before the job goes, and with it the name another step's may get.
-    _loan: Option<StepLoan<'a>>,
-    job: Option<NamedProcessTree>,
-}
-
-impl StepAtGate<'_> {
-    /// What the step's program is started among: the job the gate knows it by; none where there is none.
-    pub(super) fn system(&self) -> Option<&dyn ProcessTreeSystem> {
-        self.job.as_ref().map(|job| job as &dyn ProcessTreeSystem)
-    }
+/// Only a Runtime without a gate may start an external step in an unnamed job.
+pub(super) enum StepAtGate<'a> {
+    NoGate,
+    Named {
+        // The gate forgets the loan before the job goes, and with it the name another step may get.
+        _loan: StepLoan<'a>,
+        job: NamedProcessTree,
+    },
+    Refused {
+        os_error: Option<u32>,
+    },
 }
 
 /// A program and why it is refused: the program by its file's name and its bytes, wherever it lies.
@@ -310,11 +308,10 @@ impl AdbGateWatch {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Has the gate go by `loan` until what is given is dropped, and why it does not yet; none where there
-    /// is no gate.
-    fn lend(&self, loan: Loan) -> Option<(StepLoan<'_>, Option<Trouble>)> {
+    /// Has the gate go by `loan` until what is given is dropped, and why it does not yet.
+    fn lend(&self, gate: &dyn KeptGate, loan: Loan) -> (StepLoan<'_>, Option<Trouble>) {
         // Not under the lock: a gate that does not answer takes seconds.
-        let (held, trouble) = match self.gate.as_ref()?.lend(&loan) {
+        let (held, trouble) = match gate.lend(&loan) {
             Ok(held) => (Some(held), None),
             Err(trouble) => (None, Some(trouble)),
         };
@@ -326,7 +323,7 @@ impl AdbGateWatch {
             watch: self,
             number,
         };
-        Some((step, trouble))
+        (step, trouble)
     }
 
     /// Tells `gate` each loan again that it does not go by: one it did not take before, and one another
@@ -625,51 +622,41 @@ impl HostShared {
             })
     }
 
-    /// Has the external step `operation_label` of the runner `runner`, which is about to start its program
-    /// and lends it `device`, or no device, known to the gate until what is given is dropped; none where
-    /// the Runtime keeps no gate. A gate that cannot be told, or that may not see the job, stops no step,
-    /// whose program has the adb guard all the same: that is one warning under `links`, and only a failure
-    /// to record it is the error.
+    /// A gate in another session must be able to identify the job, even one that takes over later.
+    /// Refuse before lending or starting if no such job could be made. A gate that does not answer
+    /// for a globally named job is told again by the watch. Either trouble is a warning under `links`.
     pub(super) fn step_at_gate(
         &self,
         operation_label: &str,
         runner: &str,
         device: Option<&str>,
         links: &EventLinksDraft,
-    ) -> Result<Option<StepAtGate<'_>>, RequestFailure> {
-        if self.adb_gate.gate.is_none() {
-            return Ok(None);
-        }
-        let (at_gate, trouble) = match NamedProcessTree::new() {
+    ) -> Result<StepAtGate<'_>, RequestFailure> {
+        let Some(gate) = &self.adb_gate.gate else {
+            return Ok(StepAtGate::NoGate);
+        };
+        let named = NamedProcessTree::new().and_then(|job| match job.session_alone() {
+            Some(number) => Err(ProcessTreeSystemError::Os(number)),
+            None => Ok(job),
+        });
+        let (at_gate, trouble) = match named {
             Ok(job) => {
-                let (loan, trouble) = self
-                    .adb_gate
-                    .lend(Loan {
+                let (loan, trouble) = self.adb_gate.lend(
+                    gate.as_ref(),
+                    Loan {
                         job: job.number(),
                         device: device.map(str::to_owned),
-                    })
-                    .unzip();
-                // The gate that took it knows the step by that name; one in another session would not.
-                let unnamed = job.session_alone().map(|os_error| {
-                    Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(Some(os_error))
-                });
-                let at_gate = StepAtGate {
-                    _loan: loan,
-                    job: Some(job),
-                };
-                (at_gate, trouble.flatten().or(unnamed))
+                    },
+                );
+                (StepAtGate::Named { _loan: loan, job }, trouble)
             }
             Err(error) => {
                 let os_error = match error {
                     ProcessTreeSystemError::Os(number) => Some(number),
                     ProcessTreeSystemError::Io(_) | ProcessTreeSystemError::Unsupported => None,
                 };
-                let at_gate = StepAtGate {
-                    _loan: None,
-                    job: None,
-                };
                 let unnamed = Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(os_error);
-                (at_gate, Some(unnamed))
+                (StepAtGate::Refused { os_error }, Some(unnamed))
             }
         };
         if let Some(trouble) = trouble {
@@ -679,7 +666,7 @@ impl HostShared {
                 .external_runner(runner);
             self.warn_external_step(untold, links.clone())?;
         }
-        Ok(Some(at_gate))
+        Ok(at_gate)
     }
 
     /// One tick: what the gate does not know of the external steps that run, and a look at the gate when
@@ -1231,7 +1218,8 @@ impl RuntimeHost {
         during: impl FnOnce(Option<AdbGateTrouble>),
     ) -> RuntimeHostResult<()> {
         let shared = self.shared_ref(HostLocation::RecordAdbGate)?;
-        let (step, trouble) = shared.adb_gate.lend(loan).expect("a gate");
+        let gate = shared.adb_gate.gate.as_deref().expect("a gate");
+        let (step, trouble) = shared.adb_gate.lend(gate, loan);
         during(trouble.map(|trouble| trouble.kind));
         drop(step);
         Ok(())

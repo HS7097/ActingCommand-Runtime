@@ -2311,8 +2311,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "The host could not complete setup or startup of the external runner. A process may already have been created, except at the stages adb_guard and adb_server, where nothing was started.",
-      "common_causes": "Preparation of the working directory or greeting may fail, or the operating system may reject a process startup step. adb_guard: the adb guard of the installed Tools is missing or is not the one their manifest lists (state). adb_server: the process that is the adb server was not found.",
+      "description": "The host could not complete setup or startup of the external runner. A process may already have been created. Nothing was started at the stages adb_guard and adb_server, or at the job stage after adb_gate_step_untold with job_unnamed.",
+      "common_causes": "Preparation of the working directory or greeting may fail, or the operating system may reject a process startup step. adb_guard: the adb guard of the installed Tools is missing or is not the one their manifest lists (state). adb_server: the process that is the adb server was not found. job: the system could not create or configure the job, or the Runtime keeps an adb gate and could not obtain a job visible across sessions.",
       "handling": "Inspect external_run_stage and any os_error. Verify process cleanup, ownership and prior effects before requesting another run. For adb_guard install the Tools of this build again; for adb_server check that an adb server runs on this computer (external_adb_server_unknown in the daemon's log names the port). At either of these two stages then lift the pause of the scheduled task, which is held at this first failure."
     },
     "external_run_handshake_failed": {

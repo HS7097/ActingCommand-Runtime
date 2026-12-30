@@ -47,8 +47,8 @@ actingcommand_contract::outcome_codes! {
         AdbGateRelieved => "adb_gate_relieved": info / none,
         /// The gate had no room to keep `count` of what it did or first refused until it was recorded.
         AdbGateNewsLost => "adb_gate_news_lost": warning / none,
-        /// Since 0.12.198: the gate may not hold the program of an external step (`pack_operation_id`,
-        /// `external_runner`) to the one device it was lent (`adb_gate_trouble`).
+        /// The Runtime could not secure a machine-wide job or report an external step's loan
+        /// (`pack_operation_id`, `external_runner`, `adb_gate_trouble`). Only `job_unnamed` blocks startup.
         AdbGateStepUntold => "adb_gate_step_untold": warning / none,
     }
 }

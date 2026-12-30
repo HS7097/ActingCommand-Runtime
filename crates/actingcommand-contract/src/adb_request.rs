@@ -190,12 +190,24 @@ pub fn device_token(name: &str) -> Option<[u8; 32]> {
     Some(Sha256::digest(canonical_device(name)?.as_bytes()).into())
 }
 
-/// A serial is literal. For a TCP endpoint compare the host and the numeric port, not their
+/// A USB serial is literal. For a TCP endpoint compare the host and the numeric port, not their
 /// spelling. This never resolves a name or contacts a device.
 fn canonical_device(name: &str) -> Option<Cow<'_, str>> {
     if !name.contains(':') {
-        return (device_serial_valid(name)
-            && !name.contains(['[', ']', ';'])
+        if !device_serial_valid(name) {
+            return None;
+        }
+        // A local emulator's console serial names the adb port immediately after its console.
+        if let Some(console) = name.strip_prefix("emulator-")
+            && !console.is_empty()
+            && console.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            let port = console.parse::<u16>().ok()?.checked_add(1)?;
+            return Some(Cow::Owned(
+                SocketAddr::from((Ipv4Addr::LOCALHOST, port)).to_string(),
+            ));
+        }
+        return (!name.contains(['[', ']', ';'])
             && name.bytes().any(|byte| byte.is_ascii_alphanumeric())
             && !name.eq_ignore_ascii_case("localhost")
             && name.parse::<Ipv4Addr>().is_err())

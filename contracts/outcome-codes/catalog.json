@@ -13385,7 +13385,7 @@
           "description": "A pipe of the program's standard streams could not be made, or its inheritance set."
         },
         "job": {
-          "description": "The program's job could not be made, or its limits set."
+          "description": "The program's job could not be made or its limits set. Since 0.12.203, when the Runtime keeps an adb gate, the job must have a machine-wide name. If no such job is available, adb_gate_step_untold with job_unnamed precedes the failure and the program is not started."
         },
         "handle_list": {
           "description": "The list of the handles the program inherits could not be made."
@@ -13946,10 +13946,10 @@
           "description": "Nobody listens on the port configured for the adb server, and the gate, which does not have adb's own port, started no server: an adb stands on adb's own port (pid, program), or a process nobody can tell (pid, os_error where known), and two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
         },
         "job_unnamed": {
-          "description": "The Runtime could not give the external step a job visible across sessions. It may have used a session-local job or been unable to create a job at all."
+          "description": "The Runtime could not create the external step's job or obtained only a session-local name. Since 0.12.203, when the Runtime keeps an adb gate, this prevents startup in every mode: external_run_spawn_failed at the job stage."
         },
         "job_unseen": {
-          "description": "The gate could not open the external step's job and did not register a loan for it. os_error records the system's reason."
+          "description": "The gate could not open the external step's job and did not register a loan for it. os_error records the system's reason. The Runtime retries the loan while the step runs."
         },
         "elsewhere_close_refused": {
           "description": "The gate could not confirm termination of another program's ADB server on a different port. Retries for that process start after a minute and back off to at most an hour."

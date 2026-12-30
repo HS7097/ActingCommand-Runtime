@@ -361,7 +361,12 @@ mod tests {
             );
         }
         let token = device_token(LENT).expect("the device's endpoint");
-        for name in ["LOCALHOST:016384", "[::1]:16384", "tcp:127.0.0.1:16384"] {
+        for name in [
+            "LOCALHOST:016384",
+            "[::1]:16384",
+            "tcp:127.0.0.1:16384",
+            "emulator-16383",
+        ] {
             assert_eq!(device_token(name), Some(token));
         }
         assert_ne!(device_token("localhost:16416"), Some(token));
@@ -474,6 +479,8 @@ mod tests {
             "host:transport:SERIAL 01",
             "host:transport:127.0.0.1:0",
             "host:tport:serial:localhost:65536",
+            "host:transport:emulator-65535",
+            "host:tport:serial:emulator-65536",
         ] {
             let frame = request.as_bytes();
             assert!(

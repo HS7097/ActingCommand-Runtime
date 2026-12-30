@@ -2890,8 +2890,10 @@ which an adb prints and ends at.
 - **Device registration.** A direct client on `allow` by both path and SHA-256 needs no ownership
   inquiry. For an unlisted client the gate checks the target against the Runtime's current Android
   handset and emulator bindings, including idle and paused instances. A free slot, an iOS device
-  or a fixture claims no adb target. A serial is compared literally; `localhost`, `127.0.0.1` and
-  `[::1]` with the same port denote one local endpoint. The Runtime reads its live bindings without
+  or a fixture claims no adb target. A valid `emulator-<n>` serial names console port `n` and
+  matches the loopback adb endpoint on port `n + 1`. No port is inferred from an emulator index.
+  Other serials are compared literally. `localhost`, `127.0.0.1` and `[::1]` with the same port
+  denote one local endpoint. The Runtime reads its live bindings without
   contacting a device. A change to the list or a binding applies to subsequent requests on the same
   connection. It does not interrupt a service already handed to the device.
 - **Modes.** With `check_device_registration` on, an unlisted client reaches an unmanaged device.
@@ -2954,8 +2956,10 @@ Runtime's:
   failure to open or keep the registration channel, once until reconnection. It names the trouble
   and, where available, the system error. The gate itself may still be listening.
 
-Since 0.12.198 a run says one thing of the gate itself, under its own links: `adb_gate_step_untold`
-(warning), that the gate may not hold its external step's program to the one device it was lent
+The run records `adb_gate_step_untold` (warning) under its own links. Since 0.12.203
+`job_unnamed` means the Runtime could not obtain a job visible across sessions: the program is
+not started (`external_run_spawn_failed`, stage `job`). With a machine-wide job, a failure to tell
+the gate of the loan is a warning and the Runtime tries again while the step runs
 ([linear-steps.md](linear-steps.md), "The adb gate").
 
 The gate says each thing until it is told that it is recorded, so what it did while no Runtime ran is
