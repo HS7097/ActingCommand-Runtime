@@ -45,8 +45,8 @@ use super::host::Host;
 use super::journal::S0;
 use super::manifest::Speaks;
 use super::runtime::{
-    ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen, ResumeFailed, Resumed,
-    RuntimeLink, RuntimeSeen,
+    ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseReceipt, PauseSeen, PlanSeen,
+    ResumeFailed, Resumed, RuntimeLink, RuntimeSeen,
 };
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
@@ -759,7 +759,9 @@ fn pause_all(
                     stands = Some((alias, cause));
                 }
             }
-            Err(PauseFailed::Failed(cause)) => refused.push((alias, cause)),
+            Err(PauseFailed::Failed(cause) | PauseFailed::Unanswered(cause)) => {
+                refused.push((alias, cause))
+            }
         }
     }
     if let Some((alias, cause)) = stands {
@@ -795,6 +797,26 @@ fn pause_all(
             .map_err(|again| refused_by(&alias, again.into_outcome()))?;
         drained.insert(alias, result);
     }
+    checked_pauses(
+        runtime,
+        state_root,
+        operation,
+        intent,
+        s0_pauses,
+        keep_global,
+    )
+    .map(Some)
+}
+
+/// Check the result of a pause batch, including a single device pause sent without retries.
+pub(crate) fn checked_pauses(
+    runtime: &dyn RuntimeLink,
+    state_root: &Path,
+    operation: InstallLocation,
+    intent: &PauseIntent,
+    s0_pauses: &BTreeMap<String, String>,
+    keep_global: bool,
+) -> Result<RuntimeSeen, Outcome> {
     let seen = runtime
         .status(state_root)
         .map_err(|cause| stop_failed(operation, cause))?
@@ -818,7 +840,7 @@ fn pause_all(
             .count(unexpected.len())
             .aliases(unexpected));
     }
-    Ok(Some(seen))
+    Ok(seen)
 }
 
 /// The drains as the pause step's evidence records them.
@@ -1136,6 +1158,9 @@ pub(crate) struct OwnPauses {
     pub(crate) reason: SchedulingPauseReason,
     pub(crate) owner_epoch: String,
     pub(crate) revisions: BTreeMap<String, u64>,
+    /// A hot-only move must distinguish a receipt from an older status-only record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_receipt: bool,
     /// Workflow #421 INST-5b: the revision of the global pause the step set with `reason` (or an
     /// earlier run of it set), in `owner_epoch`; absent when the step set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1143,6 +1168,31 @@ pub(crate) struct OwnPauses {
 }
 
 impl OwnPauses {
+    pub(crate) fn answered(
+        alias: &str,
+        reason: &SchedulingPauseReason,
+        receipt: &PauseReceipt,
+    ) -> Self {
+        Self {
+            reason: reason.clone(),
+            owner_epoch: receipt.owner_epoch.clone(),
+            revisions: BTreeMap::from([(alias.to_owned(), receipt.revision)]),
+            from_receipt: true,
+            global: None,
+        }
+    }
+
+    pub(crate) fn matches(&self, seen: &RuntimeSeen, alias: &str) -> bool {
+        self.owner_epoch == seen.owner_epoch
+            && seen
+                .instance(alias)
+                .and_then(|instance| instance.pause.as_ref())
+                .is_some_and(|pause| {
+                    pause.reason == self.reason
+                        && self.revisions.get(alias) == Some(&pause.revision)
+                })
+    }
+
     /// The pauses with `reason` that `seen` shows on `instances`.
     pub(crate) fn seen(
         seen: &RuntimeSeen,
@@ -1152,6 +1202,7 @@ impl OwnPauses {
         Self {
             reason: reason.clone(),
             owner_epoch: seen.owner_epoch.clone(),
+            from_receipt: false,
             revisions: seen
                 .instances
                 .iter()
