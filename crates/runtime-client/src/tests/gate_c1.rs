@@ -306,7 +306,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             io,
         ),
         (
-            "window refresh",
+            "window refresh with the longer emulator check",
             window(Action::Refresh { control_id }),
             backend_open * 2
                 + io
@@ -416,6 +416,17 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             "{row}"
         );
     }
+
+    // With the default budgets a phone's retained session can take longer to close
+    // than the emulator check. Both paths still need capture, cleanup and transport.
+    assert_eq!(
+        receipt_response_timeout(
+            &window(Action::Refresh { control_id }),
+            Duration::from_secs(5),
+            Duration::from_secs(60),
+        ),
+        Ok(Duration::from_secs(185))
+    );
 
     // The frozen IPC read/write timeout is 5 000 ms.
     assert_eq!(

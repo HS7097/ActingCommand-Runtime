@@ -538,11 +538,12 @@ impl HostShared {
                 };
                 match backend_result {
                     Ok(outcome) => {
-                        if let Err(error) = self.append_backend_open_observations(
-                            &outcome.backend_open_observations,
+                        if let Err(error) = self.append_session_opens(
+                            Ok(&outcome.backend_open_observations),
                             lifecycle_links.clone(),
                             source,
                             module,
+                            live.is_some(),
                         ) {
                             return CriticalActionReport::Failed {
                                 error: ActionFailure::poison(error),
@@ -576,24 +577,23 @@ impl HostShared {
                         }
                     }
                     Err(error) => {
-                        // The ACIPB protocol knows whether Down was rejected without
-                        // execution. A reply to a later move or lift, even with the
-                        // same cause, cannot make that claim. Cleanup can still fail.
-                        let pressed_nothing = live.is_some()
-                            && error
-                                .failure_context()
-                                .acipb_failure()
-                                .is_some_and(|failure| failure.pressed_nothing);
-                        let backend_failure_effect = if pressed_nothing {
+                        // A confirmed open refusal has no gesture. Preserve the
+                        // opener's own report, cause and cleanup, just as for a
+                        // refusal of Down. No such inference on a move or lift.
+                        let no_press = live
+                            .as_ref()
+                            .and_then(|window| window.no_press(action, &error));
+                        let backend_failure_effect = if no_press.is_some() {
                             EffectDisposition::NotPerformed
                         } else {
                             backend_failure_effect
                         };
-                        if let Err(writer) = self.append_backend_open_failure_observations(
-                            &error,
+                        if let Err(writer) = self.append_session_opens(
+                            Err(&error),
                             lifecycle_links.clone(),
                             source,
                             module,
+                            live.is_some(),
                         ) {
                             return CriticalActionReport::Failed {
                                 error: ActionFailure::poison(writer),
@@ -647,7 +647,8 @@ impl HostShared {
                                         && error.lifecycle_causes().is_empty()
                                         && error.cleanup_cause().is_none();
                                     let refusal = match error.failure_context().acipb_failure() {
-                                        Some(failure) if pressed_nothing && refused_unsent
+                                        Some(failure) if refused_unsent
+                                            && no_press == Some(actingcommand_device::AcipbNoPress::Gesture)
                                             && failure.problem.landing() == actingcommand_device::AcipbLanding::FrameStale =>
                                         {
                                             Some(super::live_input::press_refusal(&error))
@@ -730,7 +731,7 @@ impl HostShared {
                                             )
                                         }));
                                     failure.destructive_started = false;
-                                    if pressed_nothing {
+                                    if no_press.is_some() {
                                         failure.effect = EffectDisposition::NotPerformed;
                                     }
                                     failure

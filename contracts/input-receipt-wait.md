@@ -15,7 +15,7 @@ segmented gesture). The client uses these finite response wait allowances:
 | LiveViewControl: take_over, poll | `max(B, I)` |
 | LiveViewControl: release; CloseLiveView on a device window | `B + I` |
 | CloseLiveView on an ordinary preview | `I` |
-| LiveViewControl: refresh | `22s + B + B + I` |
+| LiveViewControl: refresh | `max(22s, B) + B + B + I` |
 | LiveViewControl: input | `B + G + B + I` |
 | SafeReset, which includes input and resource release | `B + B + I + 3s` |
 | ReleaseLease | `B + I` |
@@ -46,13 +46,17 @@ With the existing defaults (`B = 60s`, `I = 5s`), tap waits at most 125s and
 ReleaseLease waits at most 65s for a response read. Explicit gesture duration is
 added without changing its requested execution time.
 
-For [window control](live-view.md), refresh allows for the emulator identity check before
-the first device access: two 10 s reads plus 1 s of cleanup each. The client does not know
-which instance needs that check, so every refresh has the allowance. The video window's
-ordinary reads do not wait for the Manager. `G` is zero for `tap` and `back`, and `duration_ms`
-for `long_tap` and `swipe`. A waiting receipt completes the current call; check the same
-takeover with `poll`. No wait extends the view, lease or input frame. A successful reply
-that does not match the requested window, control id or action latches the client.
+For [window control](live-view.md), a first refresh can require an emulator identity check
+(two 10 s reads plus 1 s of cleanup each) or closing a retained Android session (`B`) when
+a permanent pause prevented preparation. These paths are mutually exclusive. The client
+allows the longer one before capture, failure cleanup and transport on every refresh, since
+it cannot tell which call needs it. That is 185 s in total with the defaults. This is only
+a receipt wait: it extends neither the view, the lease nor the frame's validity.
+
+Ordinary video reads do not wait for the Manager. `G` is zero for `tap` and `back`, and
+`duration_ms` for `long_tap` and `swipe`. A waiting receipt completes the current call; check
+the same takeover with `poll`. A successful reply that does not match the requested window,
+control id or action latches the client.
 
 These are client waiting allowances. Host leases, fencing, backend command
 deadlines, geometry validation, recovery attempts and resource-close authority

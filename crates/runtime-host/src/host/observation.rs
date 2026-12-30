@@ -562,11 +562,13 @@ impl HostShared {
         );
         let (frame, producer) = match captured {
             Ok((mut frame, producer)) => {
-                self.append_backend_open_observations(
-                    &std::mem::take(&mut frame.backend_open_observations),
+                let opens = std::mem::take(&mut frame.backend_open_observations);
+                self.append_session_opens(
+                    Ok(&opens),
                     links.clone(),
                     EventSource::Device,
                     OriginModule::Capture,
+                    matches!(delivery, CaptureDelivery::Control),
                 )
                 .map_err(RequestFailure::poison_without_terminal)?;
                 // ISO-2b (#419 R1): the instance's session finished a capture.
@@ -577,11 +579,12 @@ impl HostShared {
                 (frame, producer)
             }
             Err(error) => {
-                self.append_backend_open_failure_observations(
-                    &error,
+                self.append_session_opens(
+                    Err(&error),
                     links.clone(),
                     EventSource::Device,
                     OriginModule::Capture,
+                    matches!(delivery, CaptureDelivery::Control),
                 )
                 .map_err(RequestFailure::poison_without_terminal)?;
                 let error = self

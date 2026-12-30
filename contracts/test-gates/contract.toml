@@ -293,8 +293,9 @@ tests = [
 incident = ["#308 SEL-L4a"]
 
 # Per-operation receipt waits by their contract values
-# Revision 48: LiveViewControl waits by action, including the first refresh's identity check,
-# the gesture duration and release cleanup. An ordinary preview keeps its close budget (gate_c1).
+# Revision 48: LiveViewControl waits by action, including the longer of emulator confirmation
+# and phone cleanup before refresh, gesture duration and release cleanup (gate_c1).
+# An ordinary preview keeps its close budget.
 [[gate]]
 key = "R1"
 coverage = "Y"

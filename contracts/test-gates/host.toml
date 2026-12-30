@@ -8627,9 +8627,11 @@ incident = ["live view S5"]
 # (h2), stale id and unsupported targets (h3), no work-frame fallback (h4), session ownership (h6),
 # unchanged work (h8), cancellation while opening (h9) and independent preview linger (h11).
 # Window control (runtime-client 48): a held window refreshes before input and resumes video
-# on release, while closing returns the lease without resuming video (h2);
-# binding, ownership, capability, geometry and expiry refusals (h3);
-# queue handoff, cancellation and disconnect (h8); no replay after an uncertain input (h9).
+# on release, while closing returns the lease without resuming video. A pause alone may defer
+# preparation, but a window cannot restore policy readiness or override a failed check (h2).
+# Binding, ownership, capability, geometry and expiry refusals; old video replies stay with
+# their viewing period (h3). Queue handoff, cancellation and disconnect (h8); distinguish
+# confirmed refusal on open or first press from an uncertain input without replay (h9).
 [[gate]]
 coverage = "Y"
 tests = [

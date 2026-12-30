@@ -772,6 +772,46 @@ impl HostShared {
         }
     }
 
+    /// Called after acquiring admission, before the capture opens any backend.
+    /// A phone kept unprepared solely by a member's permanent pause must start
+    /// this window's use afresh. Neither another member's session nor the
+    /// scheduler's preparation state is touched. A failed close aborts the refresh.
+    pub(super) fn prepare_live_control_capture(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        control: &Control,
+        token: &LeaseToken,
+        admission: &MutexGuard<'_, ()>,
+    ) -> Result<(), RequestFailure> {
+        use super::device_link::ControlReadiness;
+
+        if control.target_confirmed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut needs_fresh_session = false;
+        for &member in control.members() {
+            match self.control_readiness(member)? {
+                ControlReadiness::Prepared => {}
+                ControlReadiness::PausedOnly => needs_fresh_session = true,
+                ControlReadiness::Blocked => {
+                    return Err(control_refusal(LiveViewCode::ControlUnavailable));
+                }
+            }
+        }
+        if needs_fresh_session {
+            self.check_live_control(control, token)?;
+            let links = request.event_links(Some(control.instance), Some(token.lease_id()), None);
+            if let Err(failure) =
+                self.close_for_live_capture(token, control.connection, &links, admission)
+            {
+                control.revoke();
+                return Err(failure);
+            }
+            self.check_live_control(control, token)?;
+        }
+        Ok(())
+    }
+
     fn refresh_window_control(
         &self,
         request: &ValidatedRuntimeRequest<'_>,

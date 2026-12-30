@@ -432,7 +432,10 @@ fn acipb_keep_4_a_failure_after_the_press_closes_the_session_and_is_never_replay
         } else {
             let failure = error.acipb_failure().expect("typed gesture refusal");
             assert_eq!(failure.problem, AcipbProblem::LayoutChanged);
-            assert_eq!(failure.pressed_nothing, !after_down);
+            assert_eq!(
+                failure.no_press,
+                (!after_down).then_some(crate::AcipbNoPress::Gesture)
+            );
             assert_eq!(launcher.lines(3).len(), if after_down { 5 } else { 4 });
             assert_eq!(lock(&launcher.state(3)).input_closed, after_down);
         }

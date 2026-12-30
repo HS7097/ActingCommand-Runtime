@@ -229,6 +229,8 @@ impl HostShared {
             return Err(control_refusal(LiveViewCode::ControlInvalid));
         }
         let backend = self.control_pair(&registered)?;
+        self.prepare_live_control_capture(request, control, token, &admission)?;
+        self.check_live_control(control, token)?;
         let issued = self
             .events
             .issuer()
@@ -367,6 +369,35 @@ pub(super) struct LiveInput {
 }
 
 impl LiveInput {
+    /// A backend-open refusal and an in-session refusal are separate stages.
+    /// Neither implies a refusal from its error code alone.
+    pub(super) fn no_press(
+        &self,
+        action: &InputAction,
+        error: &ExecutionKernelError,
+    ) -> Option<actingcommand_device::AcipbNoPress> {
+        use actingcommand_device::AcipbNoPress;
+
+        if self.frame.backend != CaptureBackendName::Acipb
+            || !matches!(
+                action,
+                InputAction::Tap { .. } | InputAction::LongTap { .. } | InputAction::Swipe { .. }
+            )
+        {
+            return None;
+        }
+        let stage = error.failure_context().acipb_failure()?.no_press?;
+        if stage == AcipbNoPress::Opening
+            && (error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed)
+                || error.secondary_code().is_some()
+                || !error.lifecycle_causes().is_empty()
+                || error.cleanup_cause().is_some())
+        {
+            return None;
+        }
+        Some(stage)
+    }
+
     fn fits(&self, token: &LeaseToken, now: RuntimeClockSample, planned: Option<Duration>) -> bool {
         self.requested.max(planned).is_none_or(|length| {
             length

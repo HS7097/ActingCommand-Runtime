@@ -115,9 +115,18 @@ Offer a gesture only when its flag is true, including for Back.
 
 The grant discards this window's video confirmation. Before the first control capture of
 a discovered emulator, the Runtime checks the original registration again, independently
-of any video check before the grant. Returning to video requires its own check. Losing a
-handset link revokes the whole group's old control; seeing `device` again does not restore
-it. A new grant requires preparation of the current link.
+of any video check before the grant. Returning to video starts a new viewing period. Even a
+late result for the same stream and registration cannot authorize it or end it on failure.
+Other windows can keep using a shared stream.
+
+Losing a handset link revokes the whole group's control. Seeing `device` again does not
+restore it. Each member needs a stable current link and successful preparation or a complete
+self-check on that link. A stored result or one spanning a disconnect does not count.
+If preparation was skipped solely because of an existing `released` pause without a deadline,
+the first refresh under the grant closes any retained session of the target before capturing
+afresh. The host checks the grant again after the close. This exception does not cover a
+failed check. A window's successful opens are recorded but never restore scheduling readiness,
+lift a pause or prepare a sibling's session.
 
 While held, only this window leaves the stream. Its status is `following_work`, without
 `until_unix_ms`. The last image can still be visible. Ask for a refresh, then read a whole
@@ -140,9 +149,10 @@ before requesting another picture. A committed receipt identifies the action; it
 by itself establish the physical effect. On a timeout, disconnect, mismatched receipt or
 unknown effect, lock input and reconcile the original action. Never resend a gesture.
 Before first contact the Runtime checks the original connection and whether the actual
-gesture plan fits the remaining control and window time. A confirmed refusal of Down
-before execution is recorded as `not_performed`; a missing reply or the same rejection
-after contact does not establish that nothing ran.
+gesture plan fits the remaining control and window time. A confirmed ACIPB refusal during
+the initial input handshake or before Down executes is recorded as `not_performed`.
+An opening failure retains its original cause and cleanup. Missing replies, unconfirmed
+opening cleanup and failures after contact cannot establish that nothing ran.
 The [client wait](input-receipt-wait.md) does not extend any deadline on the host.
 
 **Refusals.** A zero `view_id`, `frame_seq` or `geometry_seq`, an unsigned coordinate above

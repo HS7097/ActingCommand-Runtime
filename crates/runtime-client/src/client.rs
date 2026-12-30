@@ -8007,9 +8007,10 @@ pub(super) fn receipt_response_timeout(
             // Refresh and input may open a backend and clean it up. These waits give the
             // client no additional frame, control or view lifetime.
             let extra = match action {
-                // The first refresh of a discovery-bound emulator must confirm its target.
-                // The client has no binding or evidence of which call will be the first.
-                Action::Refresh { .. } => EMULATOR_NAME_CHECK,
+                // Before its first capture a window may need an emulator identity check
+                // or a retained phone session closed, never both. The client knows neither
+                // the binding nor which refresh will need the extra work.
+                Action::Refresh { .. } => EMULATOR_NAME_CHECK.max(backend_open_timeout),
                 Action::Input { gesture, .. } => match gesture {
                     LiveViewGesture::LongTap { duration_ms, .. }
                     | LiveViewGesture::Swipe { duration_ms, .. } => {
