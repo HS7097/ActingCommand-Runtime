@@ -508,6 +508,12 @@ the Lab's MCP server:
   The installed Lab uses the selected configuration and its own salt; another root or state root,
   `--config`, `--key-salt` and `--key-salt-env` are refused. Discovery runs once as usual:
   `devices[].bound_aliases` always describes the file, never what the Runtime has taken in use.
+  For this comparison the adb listing must have exactly one `List of devices attached` heading
+  and complete lines (LF or CRLF). Blank lines and `* daemon …` notices are not device rows.
+  A heading with no rows is an empty list. Every row needs a serial and a state, but no optional
+  metadata. A missing heading, incomplete row, unterminated last line or UTF-8 replacement character
+  refuses the whole read (`device_list_failed` with `adb_path`, no adb text).
+  A plain listing retains its previous decoding and row handling.
   The additional `runtime_bindings` compares three separate observations:
   - `instances`: every registered handset, in alias order, even one not listed. Each row names
     `instance_id`, `instance_alias`, `system`, `device_group` (null for none), `effective_device_key`

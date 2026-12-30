@@ -749,31 +749,71 @@ fn parse_listing(text: &str) -> Vec<Listed> {
         .filter(|line| {
             !line.is_empty() && !line.starts_with("List of devices") && !line.starts_with('*')
         })
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let serial = words.next()?.to_owned();
-            let state = words.next()?.to_owned();
-            let mut usb_word = false;
-            let mut transport_id = None;
-            let mut model = None;
-            for word in words {
-                if word.starts_with("usb:") {
-                    usb_word = true;
-                } else if let Some(id) = word.strip_prefix("transport_id:") {
-                    transport_id = Some(id.to_owned());
-                } else if let Some(name) = word.strip_prefix("model:") {
-                    model = Some(name.to_owned());
-                }
-            }
-            Some(Listed {
-                transport: row_transport(&serial, usb_word),
-                serial,
-                state,
-                transport_id,
-                model,
-            })
-        })
+        .filter_map(listed_row)
         .collect()
+}
+
+fn listed_row(line: &str) -> Option<Listed> {
+    let mut words = line.split_whitespace();
+    let serial = words.next()?.to_owned();
+    let state = words.next()?.to_owned();
+    let mut usb_word = false;
+    let mut transport_id = None;
+    let mut model = None;
+    for word in words {
+        if word.starts_with("usb:") {
+            usb_word = true;
+        } else if let Some(id) = word.strip_prefix("transport_id:") {
+            transport_id = Some(id.to_owned());
+        } else if let Some(name) = word.strip_prefix("model:") {
+            model = Some(name.to_owned());
+        }
+    }
+    Some(Listed {
+        transport: row_transport(&serial, usb_word),
+        serial,
+        state,
+        transport_id,
+        model,
+    })
+}
+
+/// For a comparison every row must be accounted for. `run_adb` preserves the old listing's
+/// lossy decoding: a replacement character anywhere means we cannot establish that this was
+/// lossless, even on a line we would otherwise skip. `lines` accepts both LF and CRLF.
+fn complete_listing(text: &str) -> Option<Vec<Listed>> {
+    if !text.ends_with('\n') || text.contains(char::REPLACEMENT_CHARACTER) {
+        return None;
+    }
+    let mut header = false;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if line.chars().any(|c| c.is_control() && c != '\t') {
+            return None;
+        }
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("* daemon ") {
+            continue;
+        }
+        if !header {
+            if line != "List of devices attached" {
+                return None;
+            }
+            header = true;
+            continue;
+        }
+        if line.starts_with("List of devices") || line.starts_with('*') {
+            return None;
+        }
+        let row = listed_row(line)?;
+        // A key:value word where the state should be is not a state. No optional word
+        // (in particular usb: or transport_id:) is needed, including on a Windows host.
+        if row.state.contains(':') {
+            return None;
+        }
+        rows.push(row);
+    }
+    header.then_some(rows)
 }
 
 /// Workflow #515 DEVICE-ROW (`contracts/device-binding.md`, "Choosing a device"): the transport of
@@ -1123,9 +1163,21 @@ fn listing(
     bindings: &DeviceBindings,
     run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Vec<Listed>, Outcome> {
+    listing_for(tools, bindings, run, false)
+}
+
+fn listing_for(
+    tools: &Tools,
+    bindings: &DeviceBindings,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
+    with_runtime: bool,
+) -> Result<Vec<Listed>, Outcome> {
     let adb = tools.adb.as_path();
     let failed = Outcome::new(ActingctlCode::DeviceListFailed).adb_path(adb);
     match run(adb, tools.server_port) {
+        // The process succeeded but its listing is not usable. The text may contain serials;
+        // there is no foreign error message to attach.
+        AdbRun::Printed(text) if with_runtime => complete_listing(&text).ok_or(failed),
         AdbRun::Printed(text) => Ok(parse_listing(&text)),
         AdbRun::NotStarted(error) => {
             Err(failed.caused_by(Outcome::from_io_error(&error, IoOp::Spawn).path(adb)))
@@ -1318,7 +1370,12 @@ fn discovered(
     with_runtime: bool,
 ) -> Result<(Vec<Value>, Option<IosListProblem>), Outcome> {
     let unread = DeviceBindings::default();
-    let listed = listing(source.tools, bindings.unwrap_or(&unread), source.run)?;
+    let listed = listing_for(
+        source.tools,
+        bindings.unwrap_or(&unread),
+        source.run,
+        with_runtime,
+    )?;
     let mut devices = rows(&listed, bindings, keyer)?;
     let unlisted = match ios_listing(&source.tools.acib, ios_configured, salts, source.acib) {
         None => None,
@@ -3790,6 +3847,19 @@ mod tests {
         )
         .expect("bind the phone");
         let answer = list(state.path(), Some(install.path()), &listed).expect("the list");
+        // The ordinary listing keeps its old tolerance: no heading and a stray incomplete
+        // row leave exactly the same answer. Such output cannot support a comparison.
+        let partial = format!(
+            "{}TESTSERIAL0003\n",
+            LISTING.split_once('\n').expect("heading").1
+        );
+        assert_eq!(
+            list(state.path(), Some(install.path()), &|_, _| AdbRun::Printed(
+                partial.clone()
+            ))
+            .expect("the ordinary listing"),
+            answer
+        );
         assert_eq!(
             answer,
             json!({"devices": [
@@ -4036,21 +4106,21 @@ mod tests {
         );
         assert!(binding_file(&image, UNIX_EPOCH).is_err(), "a later file");
         let calls = std::cell::Cell::new(0);
-        let read = |root: &Path, state_root: &Path| {
+        let read = |root: &Path, state_root: &Path, output: &str| {
             list_with_runtime(
                 installed,
                 root,
                 state_root,
                 Connection::per_call(),
-                &|path, port| {
+                &|_, _| {
                     calls.set(calls.get() + 1);
-                    listed(path, port)
+                    AdbRun::Printed(output.to_owned())
                 },
                 &|_, _| panic!("no iOS handset"),
             )
         };
-        assert!(read(state.path(), state.path()).is_err());
-        assert!(read(installed, installed).is_err());
+        assert!(read(state.path(), state.path(), LISTING).is_err());
+        assert!(read(installed, installed, LISTING).is_err());
         assert_eq!(calls.get(), 0);
         for (range, why) in [
             (json!([18, 49]), "runtime_operation_unsupported"),
@@ -4068,7 +4138,7 @@ mod tests {
             )
             .expect("manifest");
             let count = calls.get();
-            let answer = read(installed, state.path()).expect("the ordinary listing");
+            let answer = read(installed, state.path(), LISTING).expect("the ordinary listing");
             assert_eq!(calls.get(), count + 1);
             assert_eq!(
                 answer["runtime_bindings"],
@@ -4076,6 +4146,42 @@ mod tests {
             );
             assert_eq!(answer["devices"][0]["bound_aliases"], json!([PHONE]));
             assert!(!json!(answer).to_string().contains("TESTSERIAL"));
+        }
+        for (text, count) in [
+            ("List of devices attached\n", 0),
+            ("List of devices attached\r\n\r\n", 0),
+            (
+                "* daemon not running; starting now at tcp:5037\r\n* daemon started successfully\r\nList of devices attached\r\nTESTSERIAL0001\tdevice\r\n\r\n",
+                1,
+            ),
+            (
+                "List of devices attached\nTESTSERIAL0002 offline\nTESTSERIAL0003 no permissions\n",
+                2,
+            ),
+        ] {
+            let answer = read(installed, state.path(), text).expect("complete listing");
+            assert_eq!(answer["devices"].as_array().expect("rows").len(), count);
+        }
+        let lossy = String::from_utf8_lossy(b"List of devices attached\nTESTSERIAL\xff device\n");
+        for text in [
+            "",
+            "* daemon started successfully\n",
+            "TESTSERIAL0001 device\n",
+            "List of devices\n",
+            "List of devices attached\nList of devices attached\n",
+            "List of devices attached\nTESTSERIAL0001 device",
+            "List of devices attached\nTESTSERIAL0001 device\nTESTSERIAL0002\n",
+            "List of devices attached\nTESTSERIAL0001 transport_id:7\n",
+            lossy.as_ref(),
+        ] {
+            let before = calls.get();
+            let failure = read(installed, state.path(), text).expect_err("an incomplete listing");
+            assert_eq!(calls.get(), before + 1);
+            assert!(failure.is(ActingctlCode::DeviceListFailed));
+            assert!(failure.value("adb_path").is_some());
+            assert!(failure.causes().is_empty());
+            let line = cli_line::outcome_value(&failure, Detail::Full).to_string();
+            assert!(!line.contains("TESTSERIAL") && !line.contains("List of devices"));
         }
         let bindings = read_device_bindings(state.path()).expect("the private file");
         assert_eq!(
