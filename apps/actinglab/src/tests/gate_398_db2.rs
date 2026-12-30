@@ -12,7 +12,8 @@
 //   `devices bind` takes `config` and `device_key`, its `handle` no longer required. Fix round 1
 //   (work order rd-1118/brief-398-db2-fix1.md, item 4): every option either row takes is among
 //   them, `devices bind`'s `root` too, and each parameter's written form (`params[].written`) is
-//   pinned.
+//   pinned. A binding ticket is opt-in. The conditional write has its own Windows rescue row:
+//   only an exact alias and the ticket are common to binding and unbinding.
 // The operation table this build embeds and the table file; no Runtime, no device, no clock.
 
 use super::gate_434_lab5b4::{Isolated, printed};
@@ -24,12 +25,13 @@ const TABLE: &str = include_str!("../../../../contracts/lab-operations.json");
 
 /// Fix round 1: each row's parameters as the command line writes them (row, parameter, written
 /// form), in the table's order.
-const WRITTEN: [(&str, &str, &str); 13] = [
+const WRITTEN: [(&str, &str, &str); 18] = [
     ("devices", "config", "--config <file>"),
     ("devices", "root", "--root <dir>"),
     ("devices", "key_salt", "--key-salt <string>"),
     ("devices", "key_salt_env", "--key-salt-env <string>"),
     ("devices", "with_runtime", "--with-runtime"),
+    ("devices", "binding_ticket", "--binding-ticket"),
     ("devices bind", "instance", "<instance>"),
     ("devices bind", "handle", "<handle>"),
     ("devices bind", "config", "--config <file>"),
@@ -38,6 +40,10 @@ const WRITTEN: [(&str, &str, &str); 13] = [
     ("devices bind", "key_salt", "--key-salt <string>"),
     ("devices bind", "key_salt_env", "--key-salt-env <string>"),
     ("devices bind", "root", "--root <dir>"),
+    ("instance binding", "alias", "<alias>"),
+    ("instance binding", "expect", "--expect <string>"),
+    ("instance binding", "device_key", "--device-key <string>"),
+    ("instance binding", "unbind", "--unbind"),
 ];
 
 /// A parameter's name, form, type and required, as data.
@@ -84,6 +90,8 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
     for (name, spoken) in [
         ("devices", &["devices"][..]),
         ("devices bind", &["devices", "bind"][..]),
+        #[cfg(windows)]
+        ("instance binding", &["instance", "binding"][..]),
     ] {
         let exit = printed(&[&["--json", "help"][..], spoken].concat());
         assert_eq!(exit.code, 0, "{name}: {:?}", exit.line);
@@ -106,12 +114,26 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
             .map(|(_, param, form)| (json!(param), json!(form)))
             .collect::<Vec<_>>();
         assert_eq!(written, pinned, "{name}: each parameter's written form");
+        if name == "instance binding" {
+            assert_eq!(command["runtime"], "required");
+            assert_eq!(command["writes"], true);
+            assert_eq!(params[0]["type"], "string", "alias only, not a selector");
+            assert_eq!(params[0]["required"], true);
+            assert_eq!(params[1]["required"], true);
+        }
         answered.push(params);
     }
 
     // What an installer looks for before it offers a phone.
     let devices = names(&answered[0]);
-    for name in ["root", "config", "key_salt", "key_salt_env", "with_runtime"] {
+    for name in [
+        "root",
+        "config",
+        "key_salt",
+        "key_salt_env",
+        "with_runtime",
+        "binding_ticket",
+    ] {
         assert!(devices.iter().any(|given| given == name), "devices: {name}");
     }
     let bind = names(&answered[1]);
@@ -130,4 +152,24 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
         handle["required"], false,
         "the device key may take its place"
     );
+
+    #[cfg(windows)]
+    {
+        use crate::cli_module::{self, words};
+
+        let table = cli_module::table().expect("embedded table");
+        let ticket = format!("b1:{}:{}", "a".repeat(64), "b".repeat(64));
+        let line = [
+            "instance", "binding", "node.a", "--expect", &ticket, "--unbind",
+        ];
+        let cli = words::parse(table, &line.map(str::to_owned)).expect("explicit unbind");
+        let mut request = json!({
+            "op": "instance binding",
+            "params": {"alias": "node.a", "expect": ticket, "unbind": true},
+        });
+        let served = words::from_json(table, &request.to_string()).expect("serve unbind");
+        assert_eq!(cli, served);
+        request["params"]["handle"] = json!("usb:7");
+        assert!(words::from_json(table, &request.to_string()).is_err());
+    }
 }

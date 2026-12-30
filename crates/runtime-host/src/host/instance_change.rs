@@ -79,7 +79,8 @@
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
 use actingcommand_contract::{
-    DEVICE_BINDING_MEMBER, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
+    DEVICE_BINDING_MEMBER, HandsetBindingExpectation, InstanceChange, InstanceChangeKind,
+    SchedulingPauseReason,
 };
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, EffectiveConfig, RECOGNITION_PACKAGE, RestoreNote,
@@ -345,13 +346,14 @@ impl InstanceChangeRefusal {
     }
 
     /// The request's refusal: Denied, with no record.
-    fn denied(self) -> RequestFailure {
+    pub(super) fn denied(self) -> RequestFailure {
         RequestFailure::request(self.error(), RuntimeReceiptState::Denied, None)
     }
 }
 
-/// The daemon's reader of its own configuration file (module documentation). The host calls it
-/// under no lock of its own but its instance change gate.
+/// The daemon's reader of its own configuration file (module documentation). Assembly runs
+/// under only the instance change gate. A guarded binding also rechecks the exact files before
+/// committing, under admission and the settings gate, never under the queue or registry locks.
 pub trait InstanceReassembler: Send + Sync {
     /// Reads the candidate `part` (a file name beside the configuration file, never a path) as
     /// the start reads its configuration file; the file's sha256 must be `config_sha256`. Then
@@ -389,6 +391,40 @@ pub trait InstanceReassembler: Send + Sync {
     /// when the reader holds no such file.
     fn adopt(&self, config_sha256: &str) -> bool {
         let _ = config_sha256;
+        false
+    }
+
+    /// Assemble just the indicated handset binding. Even the preview needs the real candidate
+    /// registration, but only an apply can leave a pending change for adoption.
+    fn reassemble_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetBindingExpectation,
+        dry_run: bool,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        let _ = (config_sha256, expected, dry_run, discovered);
+        Err(InstanceChangeRefusal::new(
+            InstanceChangeProblem::UnsupportedChange,
+        ))
+    }
+
+    /// Check that the configuration and binding files are still the ones just assembled.
+    fn verify_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetBindingExpectation,
+        dry_run: bool,
+    ) -> Result<(), InstanceChangeRefusal> {
+        let _ = (config_sha256, expected, dry_run);
+        Err(InstanceChangeRefusal::new(
+            InstanceChangeProblem::UnsupportedChange,
+        ))
+    }
+
+    /// Adopt only the pending binding matching this request, never a pending configuration.
+    fn adopt_binding(&self, config_sha256: &str, expected: &HandsetBindingExpectation) -> bool {
+        let _ = (config_sha256, expected);
         false
     }
 }

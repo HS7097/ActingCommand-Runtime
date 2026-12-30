@@ -880,7 +880,7 @@ impl HostShared {
     /// All registered handsets, including those with no phone or no link. A handset's audit
     /// label does not change on rebinding, so compare the actual provider and registration
     /// bindings too. Neither a missing endpoint nor a failed fingerprint means unbound.
-    fn status_handset_bindings(
+    pub(super) fn status_handset_bindings(
         &self,
         instances: &[(RegisteredInstance, crate::ResolvedExecutionInstance)],
         mut groups: BTreeMap<String, String>,

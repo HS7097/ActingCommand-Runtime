@@ -6,8 +6,8 @@
 //! - **Device kind.** [`check_device`] checks an instance's `device` member against the fields
 //!   the instance names: a handset names no endpoint, serial or discovery key, uses USB, and
 //!   selects only the backends a handset has.
-//! - **Bindings.** [`bind_handsets`] reads the private binding file once, through the contract's
-//!   reader, when the configuration is assembled (start and check-config), and only when the
+//! - **Bindings.** [`bind_handsets`] uses one bounded image of the private binding file, checked
+//!   by the contract's parser, when the configuration is assembled and only when the
 //!   configuration has a handset. A handset without a binding is registered unbound (a start
 //!   goes on without it; check-config refuses `device_binding_missing`); a file that cannot be
 //!   read or breaks its rules refuses the assembly (`device_binding_file_invalid`).
@@ -30,15 +30,20 @@ use super::InstanceConfig;
 use crate::codes::{ActingdCode, DeviceConfigProblem};
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    BoundDeviceKey, DeviceBindingProblem, DeviceBindings, DeviceSystem, MAX_HANDSET_ALIAS_BYTES,
-    Sha256Fingerprint, device_bindings_path, read_device_bindings, read_device_bindings_file,
+    BoundDeviceKey, DEVICE_BINDINGS_FILE, DeviceBindingProblem, DeviceBindings, DeviceSystem,
+    HandsetBindingFile, MAX_DEVICE_BINDINGS_FILE_BYTES, MAX_HANDSET_ALIAS_BYTES, PRIVATE_DIRECTORY,
+    Sha256Fingerprint, device_bindings_path, parse_device_bindings,
 };
 use actingcommand_device::{CaptureBackendChoice, DeviceKind, DeviceSerial, TouchBackendChoice};
 use actingcommand_runtime_host::{HandsetBinding, HandsetEndpoint, KeyedHandsetBinding};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// `device.kind` of an emulator (also the kind of an instance without `device`).
 const KIND_EMULATOR: &str = "emulator";
@@ -264,6 +269,77 @@ pub(crate) struct SupposedBindings {
     pub(crate) leaving: BTreeSet<String>,
 }
 
+/// One bounded read supplies both the version and the rows used by the assembly. A missing
+/// live file and an empty document bind the same phones, but are different versions.
+pub(crate) struct BindingImage {
+    pub(crate) rows: DeviceBindings,
+    pub(crate) version: HandsetBindingFile,
+}
+
+impl BindingImage {
+    fn read(path: &Path, live: bool) -> Result<Arc<Self>, DeviceBindingProblem> {
+        use DeviceBindingProblem::{Malformed, Unreadable};
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if live && error.kind() == ErrorKind::NotFound => {
+                return Ok(Arc::new(Self {
+                    rows: DeviceBindings::default(),
+                    version: HandsetBindingFile::Absent,
+                }));
+            }
+            Err(_) => return Err(Unreadable),
+        };
+        if !metadata.is_file() {
+            return Err(Unreadable);
+        }
+        if metadata.len() > MAX_DEVICE_BINDINGS_FILE_BYTES {
+            return Err(Malformed);
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .map_err(|_| Unreadable)?
+            .take(MAX_DEVICE_BINDINGS_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Unreadable)?;
+        if bytes.len() as u64 > MAX_DEVICE_BINDINGS_FILE_BYTES {
+            return Err(Malformed);
+        }
+        Ok(Arc::new(Self {
+            rows: parse_device_bindings(&bytes)?,
+            version: HandsetBindingFile::Present {
+                sha256: format!("{:x}", Sha256::digest(&bytes)),
+            },
+        }))
+    }
+}
+
+impl super::ActingdConfigFile {
+    /// A guarded change names only the number of an installer part, never a path. Both the
+    /// part and the live file must be ordinary files in this state root's private directory.
+    pub(crate) fn binding_image(
+        &self,
+        stage_ms: Option<u64>,
+    ) -> Result<Arc<BindingImage>, DeviceBindingProblem> {
+        use DeviceBindingProblem::Unreadable;
+        let mut path = device_bindings_path(&self.state_root);
+        if let Some(ms) = stage_ms {
+            path.set_file_name(format!("{DEVICE_BINDINGS_FILE}.new-{ms}.part"));
+        }
+        let private = fs::canonicalize(&self.state_root)
+            .map_err(|_| Unreadable)?
+            .join(PRIVATE_DIRECTORY);
+        if fs::canonicalize(path.parent().ok_or(Unreadable)?).map_err(|_| Unreadable)? != private {
+            return Err(Unreadable);
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {}
+            Err(error) if stage_ms.is_none() && error.kind() == ErrorKind::NotFound => {}
+            _ => return Err(Unreadable),
+        }
+        BindingImage::read(&path, stage_ms.is_none())
+    }
+}
+
 /// The handsets' bindings from the private binding file (§3.2, §3.6).
 pub(super) struct HandsetBindings {
     /// Per handset alias: its device, or unbound when the file has no binding for it.
@@ -282,7 +358,7 @@ pub(super) struct HandsetBindings {
     pub(super) devices: BTreeMap<String, BoundDeviceKey>,
     /// Workflow #513 B1-1a: the file's rows as read, which a dry run of an instance change
     /// compares with the rows the start bound by (compared, never shown).
-    pub(super) rows: DeviceBindings,
+    pub(super) image: Arc<BindingImage>,
 }
 
 /// Reads the private binding file of `state_root` once and binds each handset of `handsets`
@@ -302,6 +378,7 @@ pub(super) struct HandsetBindings {
 pub(super) fn bind_handsets(
     state_root: &Path,
     file: Option<&Path>,
+    checked: Option<&Arc<BindingImage>>,
     handsets: &[(String, DeviceSystem)],
     supposed: &SupposedBindings,
 ) -> Result<HandsetBindings, DeviceBindingRefusal> {
@@ -309,11 +386,13 @@ pub(super) fn bind_handsets(
         path: bindings_file(state_root, file),
         problem,
     };
-    let bindings = match file {
-        Some(file) => read_device_bindings_file(file),
-        None => read_device_bindings(state_root),
-    }
-    .map_err(refusal)?;
+    let image = match checked {
+        Some(image) => Arc::clone(image),
+        None => {
+            BindingImage::read(&bindings_file(state_root, file), file.is_none()).map_err(refusal)?
+        }
+    };
+    let bindings = &image.rows;
     let configured = |alias: &str| handsets.iter().any(|(handset, _)| handset == alias);
     if bindings.iter().any(|binding| {
         !configured(&binding.alias)
@@ -394,7 +473,7 @@ pub(super) fn bind_handsets(
         unused,
         mismatched,
         devices,
-        rows: bindings,
+        image,
     })
 }
 

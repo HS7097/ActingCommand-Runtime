@@ -79,6 +79,9 @@
 //!   member of a group of several bound to another phone than the others, or to none). Any other
 //!   difference beside it, a second row's among them, and a row of the other device system, are refused as
 //!   before.
+//! - **A guarded binding** additionally requires the exact configuration and private file in
+//!   use, one ungrouped handset and the requested transition. Its dry run reads the private
+//!   candidate; its apply reads only the live files. Only that apply can adopt its pending rows.
 //! - **An emulator and a phone** (Workflow #513, since 0.12.201; `contracts/runtime-interface.md`, "An
 //!   emulator and a phone"). One instance's entry that names an emulator by number or name in one file and
 //!   is a phone's in the other is that instance's change, whatever of the entry differs with it
@@ -134,23 +137,23 @@
 //!   Runtime runs with, so the next change of an instance is still judged against them and not
 //!   against rows no start has read.
 
-use crate::config::{self, ActingdConfigFile, DeviceGroups};
+use crate::config::{self, ActingdConfigFile, BindingImage, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, DEVICE_BINDING_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem,
-    EMULATOR_MEMBERS, InstanceChangeKind, InstanceId, handset_member_change,
-    instance_member_change, swap_member_change,
+    EMULATOR_MEMBERS, HandsetBindingExpectation, HandsetBindingFile, InstanceChangeKind,
+    InstanceId, handset_member_change, instance_member_change, swap_member_change,
 };
-use actingcommand_runtime_config::EXTERNAL_RUNNERS;
+use actingcommand_runtime_config::{DEVICE_GROUP, EXTERNAL_RUNNERS};
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
-    AppliedConfiguration, DiscoveredPlace, HostCode, InstanceChangeRefusal, InstanceReassembler,
-    ReassembledCandidate,
+    AddedInstance, AppliedConfiguration, DiscoveredPlace, HostCode, InstanceChangeRefusal,
+    InstanceReassembler, ReassembledCandidate,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// An entry's members, the configuration's list of entries, and an entry's alias.
 const INSTANCES: &str = "instances";
@@ -170,6 +173,7 @@ const MAX_CANDIDATE_DIGITS: usize = 20;
 /// documentation): the path the start read, its canonical form and its handsets.
 pub(crate) struct ReadConfig {
     config_path: PathBuf,
+    config_sha256: Option<String>,
     canonical: Option<Value>,
     handsets: BTreeMap<String, DeviceSystem>,
 }
@@ -178,6 +182,7 @@ impl ReadConfig {
     pub(crate) fn of(file: &ActingdConfigFile) -> Self {
         Self {
             config_path: file.config_path().to_path_buf(),
+            config_sha256: file.config_sha256().map(str::to_owned),
             canonical: file.canonical().cloned(),
             handsets: file.handset_systems(),
         }
@@ -188,17 +193,19 @@ impl ReadConfig {
     /// start's reader did not read (no canonical form).
     pub(crate) fn reassembler(
         self,
-        device_bindings: Option<DeviceBindings>,
+        device_bindings: Option<Arc<BindingImage>>,
         device_groups: &DeviceGroups,
     ) -> Option<ConfigReassembler> {
         let Self {
             config_path,
+            config_sha256,
             canonical,
             handsets,
         } = self;
         Some(ConfigReassembler {
             config_path,
             in_use: Mutex::new(ConfigInUse {
+                config_sha256: config_sha256?,
                 canonical: canonical?,
                 handsets,
                 device_bindings,
@@ -211,12 +218,13 @@ impl ReadConfig {
 
 /// What the reader keeps of the configuration in use (module documentation).
 struct ConfigInUse {
+    config_sha256: String,
     canonical: Value,
     /// The aliases of its handsets, each with its device system (Workflow #513 B1-H1).
     handsets: BTreeMap<String, DeviceSystem>,
     /// The private binding rows its assembly bound; `None` without a handset (the file is then
     /// not read).
-    device_bindings: Option<DeviceBindings>,
+    device_bindings: Option<Arc<BindingImage>>,
     /// Each entry's device key, by alias.
     device_keys: BTreeMap<String, InstanceId>,
 }
@@ -227,7 +235,7 @@ impl ConfigInUse {
     fn binds(&self, alias: &str, system: DeviceSystem) -> bool {
         self.device_bindings
             .as_ref()
-            .and_then(|rows| rows.get(alias))
+            .and_then(|image| image.rows.get(alias))
             .is_some_and(|row| row.system() == system)
     }
 
@@ -248,7 +256,13 @@ pub(crate) struct ConfigReassembler {
     in_use: Mutex<ConfigInUse>,
     /// Workflow #513 B1-1b: the configuration file an apply last read, by its sha256, which
     /// becomes the configuration in use once the host applied it (`adopt`).
-    pending: Mutex<Option<(String, Taken)>>,
+    pending: Mutex<Option<Pending>>,
+}
+
+struct Pending {
+    config_sha256: String,
+    binding: Option<Box<HandsetBindingExpectation>>,
+    next: Taken,
 }
 
 /// What an applied file changes of the configuration in use (`ConfigReassembler::adopt`).
@@ -313,27 +327,116 @@ impl ConfigReassembler {
         well_formed.then(|| self.config_path.with_file_name(part))
     }
 
-    /// The file at `path` read and assembled by the start's steps up to the comparison (module
-    /// documentation): its sha256 `config_sha256`, Workflow #437 AG-1: an instance added to a
-    /// group that has members, and one removed from such a group, refused before the assembly where
-    /// only a start makes the change ([`joining_members`], [`leaves_group`] and, since 0.12.201 of one
-    /// that moves between an emulator and a phone, [`swaps_in_group`], against the
-    /// configuration `in_use`), the start's assembly and adb requirement. `dry_run`: the private
-    /// binding file is read with what the change's own swap of it will leave
-    /// ([`config::SupposedBindings`]).
     fn read_file(
-        &self,
         path: &Path,
         config_sha256: &str,
-        in_use: &ConfigInUse,
-        dry_run: bool,
-    ) -> Result<Candidate, InstanceChangeRefusal> {
+    ) -> Result<ActingdConfigFile, InstanceChangeRefusal> {
         let file = config::load(path).map_err(|code| {
             refusal(InstanceChangeProblem::CandidateUnreadable).caused_by(Outcome::new(code))
         })?;
         if file.config_sha256() != Some(config_sha256) {
             return Err(refusal(InstanceChangeProblem::ConfigChanged));
         }
+        Ok(file)
+    }
+
+    /// The configuration must still be the one in use, byte for byte. Before the swap compare
+    /// the live file with that start or apply too. After it the live file must be the candidate,
+    /// even for an unbind: the disappearance of the whole file is never an unbind.
+    fn binding_file(
+        &self,
+        config_sha256: &str,
+        in_use: &ConfigInUse,
+        expected: &HandsetBindingExpectation,
+        dry_run: bool,
+    ) -> Result<ActingdConfigFile, InstanceChangeRefusal> {
+        let source = &expected.source;
+        let alias = &source.instance_alias;
+        let disagree = || refusal(InstanceChangeProblem::ChecksDisagree).with_alias(alias);
+        if !expected.is_well_formed(dry_run) {
+            return Err(refusal(InstanceChangeProblem::UnsupportedChange));
+        }
+        let file = Self::read_file(&self.config_path, config_sha256)?;
+        if in_use.config_sha256 != config_sha256 || file.canonical() != Some(&in_use.canonical) {
+            return Err(refusal(InstanceChangeProblem::ConfigChanged));
+        }
+        let entry = entries(&in_use.canonical)
+            .iter()
+            .find(|entry| entry_alias(entry) == Some(alias.as_str()))
+            .ok_or_else(disagree)?;
+        if entry.get(DEVICE_GROUP).is_some()
+            || in_use.handsets.get(alias) != Some(&source.system)
+            || entry_instance_id(&in_use.canonical, alias)? != source.instance_id
+        {
+            return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
+        }
+        let read = |stage| {
+            file.binding_image(stage).map_err(|problem| {
+                refusal(InstanceChangeProblem::CandidateInvalid).caused_by(
+                    Outcome::new(crate::codes::ActingdCode::DeviceBindingFileInvalid)
+                        .device_binding_problem(problem),
+                )
+            })
+        };
+        let before = in_use.device_bindings.as_ref().ok_or_else(disagree)?;
+        if before.version != expected.previous_file
+            || dry_run && read(None)?.version != before.version
+        {
+            return Err(disagree());
+        }
+        let after = read(expected.stage_ms)?;
+        if !matches!(&after.version, HandsetBindingFile::Present { sha256 } if *sha256 == expected.candidate_sha256)
+        {
+            return Err(disagree());
+        }
+        // A start ignores an unused row or a row of the other system. Neither is proof of an
+        // unbound phone. The host also checks both registrations against the installation keys.
+        if before
+            .rows
+            .iter()
+            .chain(after.rows.iter())
+            .any(|row| in_use.handsets.get(&row.alias) != Some(&row.system()))
+        {
+            return Err(disagree());
+        }
+        let old = before.rows.get(alias);
+        let new = after.rows.get(alias);
+        let matches_key = |row: Option<&DeviceBinding>, key: Option<&str>| match source.system {
+            // The host fingerprints the registered and staged serials with the G0 fingerprinter.
+            DeviceSystem::Android => row.is_some() == key.is_some(),
+            DeviceSystem::Ios => row.and_then(DeviceBinding::device_key) == key,
+        };
+        if !matches_key(old, source.device_key.as_deref())
+            || !matches_key(new, expected.target.device_key())
+            || old.map(DeviceBinding::bound_device) == new.map(DeviceBinding::bound_device)
+        {
+            return Err(disagree());
+        }
+        let other = |row: &&DeviceBinding| row.alias != *alias;
+        let other_rows = after.rows.iter().filter(other);
+        if before.rows.iter().filter(other).ne(other_rows)
+            || new.is_some_and(|row| {
+                let device = row.bound_device();
+                after
+                    .rows
+                    .iter()
+                    .filter(other)
+                    .any(|other| other.bound_device() == device)
+            })
+        {
+            return Err(refusal(InstanceChangeProblem::OtherInstancesAffected).with_alias(alias));
+        }
+        Ok(file.with_binding_image(after))
+    }
+
+    /// Assemble by the start's steps up to the comparison, including the group checks and adb
+    /// requirement. Only a dry run of a configuration edit supposes rows. A guarded binding
+    /// always carries the precise private image that was checked above.
+    fn assemble_file(
+        file: ActingdConfigFile,
+        in_use: &ConfigInUse,
+        suppose: bool,
+    ) -> Result<Candidate, InstanceChangeRefusal> {
         let Some(canonical) = file.canonical().cloned() else {
             return Err(refusal(InstanceChangeProblem::CandidateUnreadable));
         };
@@ -342,7 +445,7 @@ impl ConfigReassembler {
         let joining = joining_members(in_use, &canonical, &handsets)?;
         leaves_group(in_use, &canonical)?;
         swaps_in_group(in_use, &canonical, &handsets)?;
-        let file = if dry_run {
+        let file = if suppose {
             let leaving = in_use
                 .handsets
                 .keys()
@@ -453,8 +556,12 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
         }
     };
     let rebound = rows_differing(
-        in_use.device_bindings.as_ref(),
-        candidate.assembly.device_bindings.as_ref(),
+        in_use.device_bindings.as_ref().map(|image| &image.rows),
+        candidate
+            .assembly
+            .device_bindings
+            .as_ref()
+            .map(|image| &image.rows),
         change.alias.as_deref().map(|alias| {
             let row_kept = change.kind == InstanceChangeKind::Change && !swapped;
             (alias, row_kept)
@@ -680,8 +787,13 @@ fn rows_differing(
 /// binding row differs, when it is the only alias whose row does and the row it has now, if any, is of
 /// its own device system, as the assembly binds one.
 fn bound_anew(in_use: &ConfigInUse, candidate: &Candidate) -> Option<String> {
-    let rows = candidate.assembly.device_bindings.as_ref();
-    let mut differing = rows_differing(in_use.device_bindings.as_ref(), rows, None).into_iter();
+    let rows = candidate
+        .assembly
+        .device_bindings
+        .as_ref()
+        .map(|image| &image.rows);
+    let before = in_use.device_bindings.as_ref().map(|image| &image.rows);
+    let mut differing = rows_differing(before, rows, None).into_iter();
     let (Some(alias), None) = (differing.next(), differing.next()) else {
         return None;
     };
@@ -765,7 +877,8 @@ impl InstanceReassembler for ConfigReassembler {
             .candidate_path(part)
             .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
         let in_use = held(&self.in_use);
-        let candidate = self.read_file(&path, config_sha256, &in_use, true)?;
+        let file = Self::read_file(&path, config_sha256)?;
+        let candidate = Self::assemble_file(file, &in_use, true)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let finished = finish(candidate.assembly, change.entry_of())?;
@@ -786,9 +899,77 @@ impl InstanceReassembler for ConfigReassembler {
         config_sha256: &str,
         discovered: &[DiscoveredPlace],
     ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        self.application(config_sha256, discovered, None, false)
+    }
+
+    fn reassemble_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetBindingExpectation,
+        dry_run: bool,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        self.application(config_sha256, discovered, Some(expected), dry_run)
+    }
+
+    fn verify_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetBindingExpectation,
+        dry_run: bool,
+    ) -> Result<(), InstanceChangeRefusal> {
+        self.binding_file(config_sha256, &held(&self.in_use), expected, dry_run)
+            .map(drop)
+    }
+
+    fn adopt(&self, config_sha256: &str) -> bool {
+        self.take_pending(config_sha256, None)
+    }
+
+    fn adopt_binding(&self, config_sha256: &str, expected: &HandsetBindingExpectation) -> bool {
+        self.take_pending(config_sha256, Some(expected))
+    }
+}
+
+impl ConfigReassembler {
+    /// A binding preflight builds the same replacement registration as the apply, but does
+    /// not leave an adoptable change. Both must agree with the ordinary hot-change comparison.
+    fn application(
+        &self,
+        config_sha256: &str,
+        discovered: &[DiscoveredPlace],
+        binding: Option<&HandsetBindingExpectation>,
+        dry_run: bool,
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        if !dry_run {
+            *held(&self.pending) = None;
+        }
         let in_use = held(&self.in_use);
-        let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use, false)?;
+        let file = match binding {
+            Some(expected) => self.binding_file(config_sha256, &in_use, expected, dry_run)?,
+            None => Self::read_file(&self.config_path, config_sha256)?,
+        };
+        let mut candidate = Self::assemble_file(file, &in_use, false)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
+        if let Some(expected) = binding {
+            let source = &expected.source;
+            let assembly = &candidate.assembly;
+            let unbound = assembly.unbound_handsets.contains(&source.instance_alias);
+            let selection = actingcommand_contract::ConfigSelection {
+                config_generation: None,
+                config_sha256: config_sha256.to_owned(),
+                defaults_sha256: actingcommand_runtime_config::shipped_defaults_sha256(),
+            };
+            if !change.rebinds()
+                || instance != Some((source.instance_alias.clone(), source.instance_id))
+                || assembly.device_groups.device_keys_by_alias() != in_use.device_keys
+                || unbound != expected.target.device_key().is_none()
+                || assembly.config_selection.as_ref() != Some(&selection)
+            {
+                return Err(refusal(InstanceChangeProblem::ChecksDisagree)
+                    .with_alias(&source.instance_alias));
+            }
+        }
         drop(in_use);
         // Workflow #513 B1-4: the application a changed entry names, when it differs.
         let application_id = match &change.alias {
@@ -806,6 +987,7 @@ impl InstanceReassembler for ConfigReassembler {
             Taken::Canonical(candidate.canonical)
         } else {
             Taken::Whole(ConfigInUse {
+                config_sha256: config_sha256.to_owned(),
                 device_keys: candidate.assembly.device_groups.device_keys_by_alias(),
                 device_bindings: candidate.assembly.device_bindings.take(),
                 canonical: candidate.canonical,
@@ -839,7 +1021,16 @@ impl InstanceReassembler for ConfigReassembler {
             },
             _ => None,
         };
-        *held(&self.pending) = Some((config_sha256.to_owned(), next));
+        if binding.is_some() && !matches!(&added, Some(AddedInstance::Registered(_))) {
+            return Err(refusal(InstanceChangeProblem::UnsupportedChange));
+        }
+        if !dry_run {
+            *held(&self.pending) = Some(Pending {
+                config_sha256: config_sha256.to_owned(),
+                binding: binding.cloned().map(Box::new),
+                next,
+            });
+        }
         Ok(AppliedConfiguration {
             candidate: ReassembledCandidate {
                 config_sha256: config_sha256.to_owned(),
@@ -856,22 +1047,25 @@ impl InstanceReassembler for ConfigReassembler {
         })
     }
 
-    fn adopt(&self, config_sha256: &str) -> bool {
-        let mut pending = held(&self.pending);
-        match pending.take() {
-            Some((read, next)) if read == config_sha256 => {
-                let mut in_use = held(&self.in_use);
-                match next {
-                    Taken::Whole(next) => *in_use = next,
-                    Taken::Canonical(canonical) => in_use.canonical = canonical,
-                }
-                true
-            }
-            other => {
-                *pending = other;
-                false
+    fn take_pending(
+        &self,
+        config_sha256: &str,
+        binding: Option<&HandsetBindingExpectation>,
+    ) -> bool {
+        let Some(pending) = held(&self.pending).take_if(|pending| {
+            pending.config_sha256 == config_sha256 && pending.binding.as_deref() == binding
+        }) else {
+            return false;
+        };
+        let mut in_use = held(&self.in_use);
+        match pending.next {
+            Taken::Whole(next) => *in_use = next,
+            Taken::Canonical(canonical) => {
+                in_use.canonical = canonical;
+                in_use.config_sha256 = pending.config_sha256;
             }
         }
+        true
     }
 }
 
@@ -1467,6 +1661,7 @@ mod tests {
     /// keyed as `keys` says.
     fn used(canonical: &Value, handsets: &[&str], keys: &[(&str, InstanceId)]) -> ConfigInUse {
         ConfigInUse {
+            config_sha256: String::new(),
             canonical: canonical.clone(),
             handsets: handsets
                 .iter()

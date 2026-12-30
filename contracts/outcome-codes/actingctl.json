@@ -3877,6 +3877,14 @@
       "since": "0.12.117",
       "description": "Changing the device that drives a configured instance."
     },
+    "install_instance_binding": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.204",
+      "description": "Checking and applying a conditional bind, rebind or unbind of one ungrouped handset on the running installation without editing its configuration."
+    },
     "install_external_runner": {
       "owner": "actingctl",
       "layer": "process",

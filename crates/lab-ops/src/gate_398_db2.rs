@@ -407,6 +407,22 @@ fn db2_t1_a_root_with_only_its_tools_lists_its_rows_and_says_no_binding_was_read
         plain(json!({"with_runtime": true})).last(),
         Some(&OsString::from("--with-runtime"))
     );
+    assert_eq!(
+        plain(json!({"binding_ticket": false, "with_runtime": true})),
+        plain(json!({"with_runtime": true}))
+    );
+    assert!(
+        plain(json!({"binding_ticket": true, "with_runtime": true}))
+            .ends_with(&words(&["--with-runtime", "--binding-ticket"]))
+    );
+    assert_eq!(
+        usage(&core_ops::answer(
+            row,
+            &params(json!({"binding_ticket": true})),
+            &caller
+        )),
+        (json!("--binding-ticket"), json!("conflicting"))
+    );
 
     // With the candidate whose state root holds a binding, that row carries its alias.
     devices::bind_candidate_from(

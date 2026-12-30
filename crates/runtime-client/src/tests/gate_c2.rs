@@ -557,6 +557,89 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
         drop(client);
         assert!(runtime.finish().unscripted.is_empty());
     }
+
+    // A late outcome is a read on a fresh connection. A received command alone, another
+    // instance, or two terminals must never turn into a completed or rejected binding.
+    use crate::HandsetBindingTerminal;
+    use actingcommand_contract::{ChannelBinding, DiagnosticCode, RuntimeChannel};
+    for (terminals, rejected) in [(0, false), (1, false), (1, true), (2, false), (2, true)] {
+        let mut ledger = RunLedger::new();
+        let request_id = ledger.request_id;
+        let correlation = ledger.issuer.mint_correlation_id().unwrap();
+        let instance = ledger.issuer.mint_instance_id().unwrap();
+        let other = *ledger.issuer.mint_instance_id().unwrap().transport();
+        let links = ledger
+            .request_links
+            .clone()
+            .with_instance_id(instance)
+            .with_correlation_id(correlation);
+        ledger = ledger.record(
+            RunLedger::runtime_origin(),
+            links.clone(),
+            CommandPayloadDraft::received_on_channel(
+                EventAction::RuntimeAction,
+                Some(ChannelBinding::new(RuntimeChannel::Cli)),
+                AuditInput::new(),
+            )
+            .into(),
+        );
+        for index in 0..terminals {
+            let payload = if rejected {
+                CommandPayloadDraft::rejected_with_outcome(
+                    EventAction::RuntimeAction,
+                    DiagnosticCode::CommandRejected,
+                    EffectDisposition::NotPerformed,
+                    Outcome::new(RuntimeErrorCode::InvalidRequest),
+                    AuditInput::new(),
+                )
+            } else {
+                CommandPayloadDraft::validated(
+                    EventAction::RuntimeAction,
+                    EffectDisposition::Performed,
+                    AuditInput::new(),
+                )
+            };
+            let linked = if rejected && index > 0 {
+                // A second terminal of the same request carrying a conflicting correlation.
+                links
+                    .clone()
+                    .with_correlation_id(ledger.issuer.mint_correlation_id().unwrap())
+            } else {
+                links.clone()
+            };
+            ledger = ledger.record(RunLedger::runtime_origin(), linked, payload.into());
+        }
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), |_| {
+            vec![ScriptedConnection::new().ledger(ledger.events)]
+        });
+        let client = connect(root.path(), IO);
+        let read = |id| {
+            client
+                .handset_binding_terminal(
+                    runtime.owner_epoch(),
+                    request_id,
+                    *correlation.transport(),
+                    id,
+                )
+                .expect("complete query")
+        };
+        let answer = read(*instance.transport());
+        match (terminals, rejected) {
+            (1, false) => assert!(matches!(
+                answer,
+                Some(HandsetBindingTerminal::Applied { sequence: 2, .. })
+            )),
+            (1, true) => assert!(
+                matches!(answer, Some(HandsetBindingTerminal::Rejected { sequence: 2, cause, .. })
+                if cause.is(RuntimeErrorCode::InvalidRequest))
+            ),
+            _ => assert!(answer.is_none()),
+        }
+        assert!(read(other).is_none());
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
+    }
 }
 
 // G5 (R2), test plan §4 #7's replacement: an input whose receipt never came, past its finite

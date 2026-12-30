@@ -76,6 +76,8 @@ pub(crate) use player_hold::player_hold_receipt_waits;
 #[cfg(test)]
 pub(crate) use player_hold::tests_override as player_hold_waits_for_test;
 pub use player_hold::{PreparedPlayerHoldAcquire, PreparedPlayerHoldRelease};
+mod handset_binding;
+pub use handset_binding::{HandsetBindingTerminal, PreparedHandsetBinding};
 // Workflow #407 GPU-1 C: official OCR reads DirectML evidence.
 #[cfg(test)]
 mod gate_407_gpu1c;
@@ -309,6 +311,8 @@ impl fmt::Debug for RuntimeClientConfig {
 
 struct RuntimeConnection {
     stream: TcpStream,
+    /// Allocated only when preparing a binding. No prepared write survives a reconnect.
+    binding_transport: Option<Arc<()>>,
     ids: IdentifierIssuer,
     /// Workflow #389 U-2: the binding every connection of this session declares.
     channel: ChannelBinding,
@@ -1058,6 +1062,7 @@ impl RuntimeClient {
                 state_root: config.state_root,
                 connection: Mutex::new(RuntimeConnection {
                     stream,
+                    binding_transport: None,
                     ids: IdentifierIssuer::new().map_err(|_| {
                         RuntimeClientError::fatal(
                             ClientCode::RuntimeIdentifierIssuerFailed,
@@ -2250,6 +2255,7 @@ impl RuntimeClient {
                 dry_run,
                 with_paused_tasks,
                 with_device,
+                expected_binding: None,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
@@ -3230,6 +3236,7 @@ impl RuntimeClient {
                 RuntimeClientError::fatal(SharedCode::RuntimeInfoInvalid, operation)
             })?;
             connection.stream = connect_runtime_stream(address, connection.io_timeout, operation)?;
+            connection.binding_transport = None;
             connection.terminal_error = None;
         }
         // Workflow #389 U-2: the new connection binds the same channel.
@@ -3779,6 +3786,7 @@ impl RuntimeClient {
             )
             .map_err(|error| connection.latch(error))?;
             connection.stream = stream;
+            connection.binding_transport = None;
             connection.terminal_error = None;
         }
 
@@ -5159,6 +5167,22 @@ impl RuntimeClient {
                     operation_name,
                 )));
             }
+            // The guarded write and its refusal must both echo this Lab connection's recorded
+            // channel. An untagged or differently tagged answer is not a confirmed rejection.
+            if let RuntimeOperation::ApplyInstanceChange {
+                expected_binding: Some(_),
+                ..
+            } = &operation
+                && (receipt.channel()
+                    != Some(connection.channel.recorded(request.source()).channel)
+                    || receipt.via().is_some()
+                    || receipt.initiator().is_some())
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeReceiptIdentityMismatch,
+                    operation_name,
+                )));
+            }
             if matches!(receipt.result(), Some(RuntimeResult::MaterialRead { .. }))
                 && !matches!(&operation, RuntimeOperation::ReadMaterial { .. })
                 || matches!(
@@ -5226,7 +5250,9 @@ impl RuntimeClient {
             }
             // An older reply without the requested table cannot prove an empty registry.
             // Conversely no earlier read, including a plain Status, may receive these keys.
-            if !receipt.matches_handset_bindings(&operation) {
+            if !receipt.matches_handset_bindings(&operation)
+                || !receipt.matches_handset_binding_change(&operation)
+            {
                 return Err(connection.latch(RuntimeClientError::fatal(
                     ClientCode::RuntimeResultUnexpected,
                     operation_name,
