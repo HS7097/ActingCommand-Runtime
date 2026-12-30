@@ -3045,10 +3045,14 @@ impl HostShared {
             .map(|binding| binding.instance_name().to_owned());
         let endpoint = rebound.adb_endpoint().cloned();
         record.audit_endpoint = rebound.audit_endpoint().to_owned();
-        record.adb_endpoint = match expected_name {
+        let endpoint = match expected_name {
             Some(name) => endpoint.map(|endpoint| endpoint.with_instance_name(&name)),
             None => endpoint,
         };
+        if record.adb_endpoint != endpoint {
+            self.invalidate_display_binding(instance_id);
+            record.adb_endpoint = endpoint;
+        }
         record.emulator_state =
             EmulatorRunningState::observed(adb_port.is_some(), observed_at_unix_ms);
         Ok(record.clone())

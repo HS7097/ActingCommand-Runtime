@@ -13,6 +13,11 @@
 //!   of the device; the view reads the frame tap point of every application of the device
 //!   (`ExecutionKernel::frame_tap`), the named one's first, so a frame any of their sessions takes,
 //!   or the stream any of them handed, reaches the view, and its slot names that application.
+//! - **Device windows** (`window_for`) pin the named instance's binding and follow only video.
+//!   They use the same stream handles as previews, but never subscribe to a tap's frames,
+//!   including while the managed stream opens or retries. They answer `stream` and `scrcpy`
+//!   from the start and wait `paused` `backend_not_streaming` when no other pause applies.
+//!   Losing the binding ends the window as `instance_removed`.
 //! - **No frame is recorded or kept.** A frame goes from the tap's mailbox, or a picture from the
 //!   stream, resampled to RGBA8, into the surface and nowhere else: no file, frame store, artifact,
 //!   record or log. The table lives in memory and ends with the Runtime. Since S5 (0.12.194) a view
@@ -30,7 +35,7 @@
 //!   stream's picture into RGBA8 by the hub's own rule (item 9), in one buffer the view keeps. A
 //!   picture the stream numbered past the one written last, the cap's or the writer's, is counted
 //!   in `frames_dropped` (item 8). Once no point holds a live stream (withdrawn by its worker's
-//!   end, or ended), the mailbox joins the tap points again and the view goes on with the frames
+//!   end, or ended), a preview's mailbox rejoins the tap points and it goes on with the frames
 //!   sessions take: it never ends for that (item 4), and a stream handed later is followed again.
 //! - **The managed stream** (S6; the coordinator's rulings of 12-20 on S6). When no session of the
 //!   device hands a stream, a view whose configuration names an application of the device
@@ -438,6 +443,9 @@ fn shown_of(
         match (conditions.pause, idle.next_try_unix_ms) {
             (Some(pause), _) => Phase::Paused(pause),
             (None, Some(next_try_unix_ms)) => Phase::Retrying(next_try_unix_ms),
+            (None, None) if request.window_for.is_some() => {
+                Phase::Paused(LiveViewPause::BackendNotStreaming)
+            }
             (None, None) if conditions.working => Phase::FollowingWork(
                 conditions
                     .work_deadline_monotonic_ms
@@ -861,18 +869,42 @@ impl HostShared {
             return Err(stopping());
         }
         let registered = self.resolve_instance(instance_alias)?;
-        let resolved = self.resolve_registered_backend(&registered)?;
+        let instance_id = registered.instance_id();
+        if request
+            .window_for
+            .is_some_and(|expected| expected != instance_id)
+        {
+            return Err(denied(RuntimeHostError::request(
+                RuntimeErrorCode::InstanceUnknown,
+                HostLocation::ResolveRuntimeInstance,
+                RuntimeErrorCode::InstanceUnknown,
+            )));
+        }
+        let window = request.window_for.is_some();
         let kernel = self.execution().map_err(failed)?;
         let named_tap = kernel.frame_tap(instance_alias);
         let named_latest = named_tap.latest();
-        let capture_backend = view_capture_backend(named_latest, &resolved).ok_or_else(|| {
+        let unsupported = || {
             denied(
                 refusal(LiveViewCode::Unsupported, operation)
                     .with_outcome_values(|outcome| outcome.alias(instance_alias)),
             )
-        })?;
+        };
         let settings = self.live_view_settings().map_err(failed)?;
-        let instance_id = registered.instance_id();
+        let (capture_backend, display) = if window {
+            let display = self
+                .window_display(&registered, &settings.display_stream)
+                .map_err(failed)?
+                .ok_or_else(unsupported)?;
+            (RuntimeCaptureBackend::Scrcpy, Some(display))
+        } else {
+            let resolved = self.resolve_registered_backend(&registered)?;
+            let backend = view_capture_backend(named_latest, &resolved).ok_or_else(unsupported)?;
+            let display = self
+                .view_display(instance_id, &settings.display_stream)
+                .map_err(failed)?;
+            (backend, display)
+        };
         let mut taps = vec![named_tap];
         taps.extend(
             self.device_aliases(instance_id)
@@ -887,9 +919,6 @@ impl HostShared {
         let now = self.clock.sample().map_err(failed)?;
         // The rulings on S3, item 6: `stream` when the device has a live stream now, a session's or
         // (S6) the managed one; and its video size as it is now, for an original view (item 7).
-        let display = self
-            .view_display(instance_id, &settings.display_stream)
-            .map_err(failed)?;
         let managed = display
             .as_ref()
             .map(|display| self.peek_display(display, conditions.pause.is_none(), now))
@@ -945,7 +974,8 @@ impl HostShared {
         // very first frame's too. A view that follows the device's stream takes no frame of the tap
         // and makes none.
         let mailbox = Arc::new(FrameMailbox::new());
-        if !streaming {
+        let subscribe = !window && !streaming;
+        if subscribe {
             // One the memory is not given for now is made by the writer, or the view ends.
             let _ = ready_spares(&mailbox, &taps, &settings);
         }
@@ -994,16 +1024,16 @@ impl HostShared {
                 dropped: 0,
                 last_frame_unix_ms: None,
                 heartbeat_unix_ms: now.unix_ms,
-                subscribed: !streaming,
+                subscribed: subscribe,
             }),
             follow: Mutex::new(Follow::default()),
         });
-        if !streaming {
+        if subscribe {
             for tap in &view.taps {
                 tap.subscribe(&view.mailbox);
             }
         }
-        if shown.fps_cap > 0 {
+        if !window && shown.fps_cap > 0 {
             view.mailbox.open_gate();
         }
         let served = Arc::clone(&view);
@@ -1034,11 +1064,20 @@ impl HostShared {
         // S5: recorded under the table's lock, which every end takes before it is recorded, so the
         // open is always the first of the view's two records.
         self.record_live_view_opened(&view.record, view_id);
-        table.open.insert(view_id, view);
+        table.open.insert(view_id, Arc::clone(&view));
         let line = table.memory_line(LiveViewCode::SurfaceMapped);
         drop(table);
         self.live_views.keep_thread(handle);
         self.fatal.report_live_view_memory(&line);
+        // Count this view before answering, even if its writer has not run yet. Closing another
+        // window straight after this answer must not take down their shared stream. The keeper
+        // still performs the open, and the writer and request use the same idempotent demand.
+        if view.display.is_some()
+            && conditions.level_cap > 0
+            && session_stream(&view.taps).is_none()
+        {
+            self.managed_stream(&view, &conditions, false, true, now);
+        }
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,
@@ -1046,7 +1085,7 @@ impl HostShared {
                 opened: Box::new(LiveViewOpened {
                     view_id,
                     surface: answered,
-                    source: if streaming {
+                    source: if window || streaming {
                         LiveViewSource::Stream
                     } else {
                         LiveViewSource::Work
@@ -1329,6 +1368,11 @@ impl HostShared {
                 return None;
             }
         };
+        // Do not start a window's first open or a retry on a serve that expires it.
+        if view.request.window_for.is_some() && now.unix_ms >= view.state().expires_at_unix_ms {
+            self.end_live_view(view, LiveViewEnd::Expired, now.unix_ms, true);
+            return None;
+        }
         let conditions =
             match self.live_view_conditions(view.instance_id, &view.instance_alias, &view.settings)
             {
@@ -1343,6 +1387,21 @@ impl HostShared {
             return None;
         }
         let session = session_stream(&view.taps);
+        if let Some(display) = &view.display {
+            let alias = session
+                .as_ref()
+                .and_then(|source| source.session.as_ref())
+                .map(|tap| tap.alias());
+            let end = match self.window_current(display, alias) {
+                Ok(true) => None,
+                Ok(false) => Some(LiveViewEnd::InstanceRemoved),
+                Err(_) => Some(LiveViewEnd::InternalFailure),
+            };
+            if let Some(end) = end {
+                self.end_live_view(view, end, now.unix_ms, true);
+                return None;
+            }
+        }
         let managed = self.managed_stream(view, &conditions, session.is_some(), reads_stream, now);
         let idle = Idle {
             pause: view.idle_pause(),
@@ -1422,13 +1481,14 @@ impl HostShared {
             return Err(LiveViewEnd::Expired);
         }
         // A view that joins the tap points has its spares before the first frame can reach it.
-        if !streaming
+        let subscribe = view.request.window_for.is_none() && !streaming;
+        if subscribe
             && !state.subscribed
             && !ready_spares(&view.mailbox, &view.taps, &view.settings)
         {
             return Err(LiveViewEnd::InternalFailure);
         }
-        view.set_subscribed(&mut state, !streaming);
+        view.set_subscribed(&mut state, subscribe);
         let taken = view.mailbox.take();
         if taken.failed {
             return Err(LiveViewEnd::InternalFailure);

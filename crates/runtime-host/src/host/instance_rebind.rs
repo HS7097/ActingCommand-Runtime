@@ -24,10 +24,11 @@
 //!   phone may mend as other backends may (`HostShared::fence_kept_from_other_backends`); a handset bound
 //!   to no phone had nothing open that could be left. Nothing is waited for and nothing changed. The
 //!   handset need not be paused, and a pause it is under without a deadline stays as it is.
+//! - **A window's separate Android stream** must be closed before the binding can change. Keep
+//!   the display hold across replacement so neither an opening nor a retry can switch phones.
 //! - **The session** it keeps is closed under the guard, on a dedicated lease, as a changed application's
-//!   is (`HostShared::close_before_application`): the one step that reaches a phone, the one it leaves. A
-//!   close lease refused, and a close that leaves its resources unconfirmed, which fences the handset as
-//!   the current rules say, refuse the change.
+//!   is (`HostShared::close_before_application`). A close lease refused, and a close that leaves its
+//!   resources unconfirmed, which fences the handset as the current rules say, refuse the change.
 //! - **The records**: its `runtime.instance_bound`, then the configuration facts, as a start of the files
 //!   writes them. No record kind is new. From the first record on a failure is the Runtime's own (fatal):
 //!   it stops, and its next start reads the same two files, which were in place before the apply was
@@ -51,6 +52,7 @@
 //! - **Lock order**: the edit's (`instance_edit.rs`), with the policy's lock after the configuration's
 //!   gate, as an add takes it (`instance_add.rs`).
 
+use super::display_stream::DisplayHold;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_edit::EDIT_ADMISSION_WAIT;
 use super::instance_remove::not_quiet;
@@ -59,7 +61,7 @@ use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::{
     APPLICATION_FOREGROUND_FACT_KEY, DEVICE_BINDING_MEMBER, DEVICE_LINK_FACT_KEY, DeviceSystem,
-    InstanceChangeKind,
+    EmulatorInstanceAction, InstanceChangeKind,
 };
 use actingcommand_execution_kernel::ExecutionKernelCode;
 
@@ -96,8 +98,10 @@ type RebindPlanned = Result<Result<RebindPlan, InstanceChangeRefusal>, RequestFa
 
 /// What the checks under the configuration's gate found, or the refusal; the outer error is the
 /// Runtime's own failure.
-type RebindChecked =
-    Result<Result<(CheckedCandidate, AppliedConfigFacts), InstanceChangeRefusal>, RequestFailure>;
+type RebindChecked = Result<
+    Result<(CheckedCandidate, AppliedConfigFacts, Option<DisplayHold>), InstanceChangeRefusal>,
+    RequestFailure,
+>;
 
 /// The handset behind the registration of `instance`: its device system and whether it is bound to a
 /// phone; `None` for an emulator and a fixture.
@@ -172,14 +176,15 @@ impl HostShared {
             &self.config_override_gate,
             HostLocation::ApplyInstanceChange,
         )?;
-        let (checked, facts) = match self.check_rebound_handset(&plan, &admission, &links)? {
-            Ok(passed) => passed,
-            Err(refused) => {
-                drop(config_gate);
-                drop(admission);
-                return Err(self.refuse_instance_change(links, refused));
-            }
-        };
+        let (checked, facts, display) =
+            match self.check_rebound_handset(&plan, &admission, &links)? {
+                Ok(passed) => passed,
+                Err(refused) => {
+                    drop(config_gate);
+                    drop(admission);
+                    return Err(self.refuse_instance_change(links, refused));
+                }
+            };
         // From here on every failure is the Runtime's own.
         super::lifecycle::append_instance_binding_event(
             &self.ledger,
@@ -196,6 +201,9 @@ impl HostShared {
         let (system, is_bound) = (plan.system, plan.is_bound);
         let shared = self.own_host()?;
         self.rebind_memory(&shared, plan, checked)?;
+        if let Some(display) = display {
+            display.registration_changed();
+        }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;
         let adopted = self
@@ -350,6 +358,19 @@ impl HostShared {
         if let Some(refused) = self.phone_in_the_way(plan, admission)? {
             return Ok(Err(refused));
         }
+        let display = (plan.system == DeviceSystem::Android)
+            .then(|| self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop));
+        if let Some(held) = &display {
+            let kernel = self.execution()?;
+            if !held.closed()
+                || self
+                    .device_aliases(plan.instance_id)?
+                    .iter()
+                    .any(|alias| kernel.display_stream_left(alias) != 0)
+            {
+                return Ok(Err(not_quiet(&plan.alias)));
+            }
+        }
         if let Some(refused) = self.close_before_application(
             (plan.instance_id, &plan.alias),
             links.clone(),
@@ -369,7 +390,7 @@ impl HostShared {
                 ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
             ))));
         }
-        Ok(Ok((checked, facts)))
+        Ok(Ok((checked, facts, display)))
     }
 
     /// Module documentation ("Nobody has the phone"): what stands in the way of `plan`'s change, whose
@@ -443,8 +464,7 @@ impl HostShared {
             // An evaluation sees the handset with the phone before and what was known of it, or with the
             // one it has now and nothing known: it reads its facts and dispatches under this lock.
             let _policy = lock(self.policy()?, at)?;
-            registry.replace_registered(staged)?;
-            lock(&self.registered_instances, at)?.insert(instance_id, registered);
+            self.replace_instance_registration_live(registered, staged, registry.as_ref())?;
             self.withhold_policy_instance_availability(instance_id)?;
         }
         // The entry is the file's; an instruction on its backends stays in effect over it.

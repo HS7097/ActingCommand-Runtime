@@ -17,6 +17,36 @@ hub: `crates/runtime-host`, `host/live_view.rs`, `host/live_view_record.rs` and
 coordinator's rulings of 12-20 on S2 (items 1 to 11), on S3 (items 1 to 12) and on S6 (items 1 to 9),
 and of 12-25 on the S6 review, shaped what follows.
 
+## Read-only video windows (`runtime-client` 47)
+
+The console opens a separate connection for each window. On that connection it sends
+`OpenLiveView` with the selected application's `instance_alias` and `request.window_for` set to
+its `instance_id` from `Status`. The edge must be `scaled`; omitting it selects 1280. The other
+three requests, all four answers, the lease, the two records and the surface layout stay the
+same. Opening a window neither pauses work nor gives control of the device.
+
+- **Target.** The alias and id must still name the same instance (otherwise `instance_unknown`).
+  The Runtime must have a bound Android handset or a resolved emulator it considers running
+  (otherwise `live_view_unsupported`). The window stays on that binding. Removing the instance,
+  losing the binding or replacing the device ends the window `instance_removed`, even if the
+  alias is reused. This includes a changed emulator port or a discovered emulator that stops.
+- **Video only.** The open answers `source: stream` and `capture_backend: scrcpy`, even while
+  starting the stream. Wait for an actual picture on the surface. The window follows an existing
+  session stream when available, otherwise it asks for the device's shared read-only stream
+  without requiring an entry in `live_view.display_stream.instances`. It never subscribes to
+  work captures or shows `following_work`. While waiting for video the window is `paused` with
+  `backend_not_streaming`, or the applicable `host_busy`, `instance_fenced`, `device_lent` or
+  `capture_failed` (with the next try's `until_unix_ms`). There is no screenshot fallback.
+- **Withdrawal.** Closing, expiry, a lost connection and every other end withdraw this window's
+  demand. Once the last window lets go, the Runtime cancels an opening or starts closing the
+  managed stream immediately unless an ordinary preview still needs it or its own `linger_ms`
+  has not elapsed. A window does not extend that deadline and never closes a session's stream.
+
+Send `window_for` only to a Runtime whose manifest includes revision 47. An earlier one rejects
+the unknown member by closing the connection. An ordinary preview, including the Lab probe,
+omits the member and keeps its previous wire bytes and behaviour. The tap, original tier and
+configured stream rules below describe ordinary previews.
+
 ## Where the frames come from (S2)
 
 - Every frame a session of an application of the device takes (a run, a Lab operation, an
@@ -62,11 +92,11 @@ and of 12-25 on the S6 review, shaped what follows.
   device's applications.
 - The original tier is sized by the latest frame any session of the device took since the Runtime
   started, whether or not a view was open (item 5); none taken yet is `live_view_frame_size_unknown`.
-- `capture_backend` (item 4) is the backend the named application's session uses, read off its
-  latest frame, the very backend a run's record names for its frames; before the session's first
-  frame, the one its session's open selects (an iOS handset's `acib_screen_capture`, a
-  configuration's `adb` as `adb_screencap`). `live_view_unsupported` is kept for an application
-  that gives a view no frame it can name.
+- An ordinary preview's `capture_backend` (item 4) is the backend the named application's
+  session uses, read off its latest frame. Before the session's first frame it is the one its
+  open selects (an iOS handset's `acib_screen_capture`, a configuration's `adb` as
+  `adb_screencap`). An application that gives a preview no frame it can name is
+  `live_view_unsupported`.
 - The views' memory (item 3): each view's mapped bytes are its open's `surface.bytes`, and
   `LiveViewStatus` lists the views. The daemon's log has one line at each open and each end of a
   view, `live_view_surface_mapped` and `live_view_surface_released`, with `count` (the views open)
@@ -104,14 +134,15 @@ and of 12-25 on the S6 review, shaped what follows.
 - At a level whose cap is 0 the view is `paused` `host_busy` and the stream is not read; it stays
   off the tap while the stream lives. Fenced or lent while the stream lives, the view stays `live`:
   the stream shows the screen (item 3).
-- A stream withdrawn (its session's worker ended) or ended (`video_size` answers ended) is no end of
-  the view: it goes back to the tap and to S2's words at once, and follows the next stream a
-  session hands (item 4). `stream_failed` is not used by this slice.
+- A stream withdrawn (its session's worker ended) or ended (`video_size` answers ended) is no end
+  of the view: an ordinary preview goes back to the tap and to S2's words at once, while a video
+  window waits for a stream. Both follow the next stream a session hands (item 4).
 - A stream picture's geometry carries only what the backend knows without asking the device (item
   10): the display in the picture's orientation and what the picture is of it (the display, or the
   crop the server encodes), from the display's natural size and the crop its open read; no
   rotation and no insets. A picture whose size is neither carries none.
-- `source` is `stream` when the device has a live stream as the view opens, else `work` (item 6).
+- An ordinary preview's `source` is `stream` when the device has a live stream as the view opens,
+  else `work` (item 6).
   The original tier is sized by the largest of the stream's current video size, while there is a
   stream (item 7), the display its newest picture shows and the latest frame: a stream crops a
   display whose sides are no multiples of 8, and a view that goes back to the tap is not outgrown
@@ -124,34 +155,38 @@ captures through its vendor's library, which serves one call at a time and gives
 emulator is idle. For such a device the Runtime can open a second capture of its own, a scrcpy
 stream only the views read, and the work goes on with its own backend.
 
-- **When there is one** (items 1 and 3). A device has at most one, shared by all its views. It is
-  opened when a view of the device wants it: the view's configuration names an application of the
-  device in `live_view.display_stream.instances` (empty by default: the Runtime then opens none), no
+- **When there is one** (items 1 and 3). A device has at most one, shared by its eligible views.
+  For an ordinary preview the view's configuration must name an application of the
+  device in `live_view.display_stream.instances` (empty by default). The stream opens when no
   session of the device hands a stream, the device's level allows frames, no application of the
-  device is fenced or lent, and the named application's emulator is on. An emulator whose endpoint
+  device is fenced or lent, and, for an emulator, it is on. An emulator whose endpoint
   the configuration itself gives has no state the Runtime reads: it counts as on, so while it is off
-  an open is tried and fails every `retry_ms` for as long as a view wants it. **A handset never gets
-  one**, whatever the list names. Since 0.12.190 the latest reading of any application of the device
+  an open is tried and fails every `retry_ms` for as long as a view wants it. The list never enables
+  a handset stream. Since 0.12.190 the latest reading of any application of the device
   says whether its emulator is on, and nothing is tried while the Runtime itself starts or stops it.
 - **A list entry that does nothing** (since 0.12.190): one no application has, or whose application
   is on a handset or is a simulation. The configuration is taken as it is; `check-config` notes
   `config_live_view_stream_instance_unusable` (warning: `config_key`, `alias`,
   `config_value_problem` `instance_unknown` or `emulator_required`), and the daemon's log has the
   same line at each start and when an instruction sets the list.
-- **None for now.** An emulator that stopped, or an application removed, a moment before the Runtime
-  reads so has no endpoint to open: that is no failure. It has no line, the views show the words of
-  an emulator that is off, and it is asked again `retry_ms` later, or at once after the emulator was
-  read as off and on again.
-- **Until when.** Once no view has wanted it for `linger_ms` it is closed: its views ended, a
-  session of the device handed a stream of its own (the views follow that one from then on), or the
+- **The provider returns no stream.** For an ordinary preview this can mean the emulator just
+  stopped or the application was removed before the Runtime saw it. It is no failure: no line,
+  the words of an emulator that is off, and another try `retry_ms` later or as soon as the
+  emulator is seen off and on again. For a video window whose open was already accepted and
+  has not been cancelled, the same result is a failure: `live_view_stream_failed` with
+  `failure_code: live_view_unsupported`. The window shows `paused` `capture_failed` and the
+  next try's `until_unix_ms`; losing the binding still ends it.
+- **Until when.** Ordinary previews keep it for `linger_ms` after the last one lets go: the
+  previews ended, a session of the device handed a stream of its own, or the
   level allows no frame. A view that wants it meanwhile uses it again. It is closed at once when its
   application is removed and at the shutdown. A fence or a lend that comes while it is open closes
   nothing: it shows the screen, as a session's stream does (S3, item 3). Since 0.12.190 the Runtime
   closes it before it stops the device's emulator itself (a stop or a restart, a person's, the idle
   action's or the recovery ladder's): that is a close like any other, never a failure, and an open
   under way gives up without a line. The stop waits for it 5 seconds at most. Since 0.12.200 a changed
-  file that puts the application on another emulator closes it likewise, and one of the new emulator
-  opens after it ([runtime-interface.md](runtime-interface.md), "The emulator").
+  file that puts the application on another emulator closes it likewise. Ordinary previews may
+  follow the new emulator; a window on the old binding ends
+  ([runtime-interface.md](runtime-interface.md), "The emulator").
 - **For the views alone** (item 2). No run, no Lab operation, no observation and no monitor probe
   reads it. It takes no session, no lease and no admission, writes no record, and changes neither
   the schedule nor the idle action: an emulator with a view open is stopped as any other.
@@ -162,10 +197,10 @@ stream only the views read, and the work goes on with its own backend.
 - **A failure** (item 5). A stream that does not open or stops by itself ends no view. Until the
   next try the device's views that could have it are `paused` `capture_failed` with `until_unix_ms`,
   the time of that try, `retry_ms` after the failure (after its close, when that took longer), from
-  the moment it stopped and while it is still being closed; frames other readers take are still
-  shown. It is never tried before then, whichever views come and go. A view keeps the word while
-  the next try is under way; while the device may have no stream at all (fenced, lent, its emulator
-  off) it shows the words for that.
+  the moment it stopped and while it is still being closed; only ordinary previews still show
+  frames other readers take. It is never tried before then, whichever views come and go. A view
+  keeps the word while the next try is under way; while the device may have no stream at all
+  (fenced, lent, its emulator off) an ordinary preview shows the words for that.
 - **What it asks of its server** (item 4). H.264, the bit rate and the most frames a second of
   `display_stream.video_bit_rate` and `.max_fps`, and no control channel. Everything else is as a
   capture's scrcpy stream: never scaled, no device setting changed, the server's file deleted by the
@@ -216,7 +251,7 @@ name.
 
 | Request | Members | Answer |
 |---|---|---|
-| `OpenLiveView` | `{instance_alias, request: {edge?, max_fps?, ttl_ms?}}` | `LiveViewOpened {opened: {view_id, surface: {name, bytes, slots, slot_bytes, header_bytes, layout}, source, capture_backend, fps_cap, fps_cap_reason, expires_at_unix_ms}}` |
+| `OpenLiveView` | `{instance_alias, request: {edge?, max_fps?, ttl_ms?, window_for?}}` | `LiveViewOpened {opened: {view_id, surface: {name, bytes, slots, slot_bytes, header_bytes, layout}, source, capture_backend, fps_cap, fps_cap_reason, expires_at_unix_ms}}` |
 | `RenewLiveView` | `{view_id}` | `LiveViewRenewed {renewed: {view_id, expires_at_unix_ms}}` |
 | `CloseLiveView` | `{view_id}` | `LiveViewClosed {closed: {view_id, frames_delivered, frames_dropped}}` |
 | `LiveViewStatus` | `{view_id?}` | `LiveViewStatusRead {status: {views: [{view_id, instance_alias, state, pause?, end?, until_unix_ms?, fps_cap, fps_cap_reason, frames_delivered, frames_dropped, last_frame_age_ms?}]}}` |
@@ -230,9 +265,10 @@ name.
   `MAX_LIVE_VIEW_FPS`, `MIN_LIVE_VIEW_TTL_MS`, `MAX_LIVE_VIEW_TTL_MS`); how many views may be open
   at once, the original tier's largest size and the frame rate each performance level allows are
   the `live_view` section's keys (S2).
-- `surface.layout` is `actingcommand.live-view.v1` and `surface.slots` 3; `source` (where the
-  frames come from as the view opens) and `capture_backend` (the backend the instance's session
-  uses, above) are closed words.
+- `window_for`: an optional `InstanceId` (`instance_` followed by 32 lowercase hexadecimal digits).
+  Its presence asks for a read-only video window, as above.
+- `surface.layout` is `actingcommand.live-view.v1` and `surface.slots` 3; `source` and
+  `capture_backend` are closed words.
 - All four are general reads ([runtime-interface.md](runtime-interface.md), "New request kinds"); an
   open that opened is recorded since S5, the other three record nothing of their own. They are on the
   UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
@@ -250,8 +286,9 @@ name.
 
 ## Refusals
 
-- `invalid_live_view_request` (Denied): an `OpenLiveView` whose `request` is past a bound above;
-  the contract type names the member (`LiveViewRequestInvalid::member`: `edge.max_edge`,
+- `invalid_live_view_request` (Denied): an `OpenLiveView` asking for an original with `window_for`
+  or exceeding a bound above. The contract type names the member
+  (`LiveViewRequestInvalid::member`: `edge.kind` for that original, `edge.max_edge`,
   `max_fps`, `ttl_ms`). runtime-client refuses such a request before it sends it
   (`runtime_request_invalid`). An alias of the wrong form keeps `invalid_instance_alias`. A
   request with a member of the wrong type, or one its structure does not have, does not decode,
@@ -277,7 +314,7 @@ name.
 |---|---|---|
 | `live` | frames come at the cap | — |
 | `following_work` | work holds the device and its backend gives no second reader: frames come only when the work takes one | `until_unix_ms`, when known: the work's host deadline. **An upper bound, never an estimate** of when the work ends (the coordinator's rulings of 12-20, item 12) |
-| `paused` | the view's own source gives no frame; a frame another reader takes of the device meanwhile is still shown, within `fps_cap` (item 6) | `pause`: `host_busy`, `instance_fenced`, `device_lent`, `session_closed`, `backend_not_streaming`, `capture_failed` (with `until_unix_ms`, the next try) |
+| `paused` | the view's own source gives no frame; only ordinary previews can still show frames another reader takes, within `fps_cap` (item 6) | `pause`: `host_busy`, `instance_fenced`, `device_lent`, `session_closed`, `backend_not_streaming`, `capture_failed` (with `until_unix_ms`, the next try) |
 | `ended` | the view is over; nothing comes after it | `end`: `closed`, `expired`, `connection_closed`, `instance_removed`, `runtime_stopping`, `stream_failed`, `geometry_outgrew` (a frame grew past the surface: open a new view), `internal_failure` |
 
 - A pause comes only with `paused` and always with it, an end only with `ended` and always with
@@ -288,8 +325,8 @@ name.
 - `source`: `work` (frames work takes, given to the view as well), `stream` (the newest frame of a
   session's stream or, since S6, of the managed one), `idle` (frames taken for the view while no
   work holds the device); an open answers where the frames come from as the view opens.
-- Read at each wake of the view's writer and at each request. **While the device has a live
-  stream** (S3): `live`, or `paused` `host_busy` while the device's level allows 0 frames a second;
+- For an ordinary preview, at each wake of its writer and at each request: **while the device
+  has a live stream** (S3): `live`, or `paused` `host_busy` while the level allows 0 frames a second;
   no other word. **Without one**: `paused` `instance_fenced` while an application of the device is
   fenced, `device_lent` while one is lent, `host_busy` while the device's level allows 0 frames a
   second (by default `suspended` and `shutdown_requested`, the levels that defer dispatch);
@@ -307,9 +344,10 @@ name.
   such a deadline (a Lab operation, a client's own lease, a run that waits for its application's
   switch) has none, and a passed one stays where it was. The heartbeat a view shows never goes back.
 - A view ends `closed`, `expired`, `connection_closed`, `instance_removed` (the application it named
-  was removed), `geometry_outgrew`, `runtime_stopping` (the shutdown, before the connections end)
-  or `internal_failure` (its mailbox, its spares, its buffer, its writer or its thread failed, or a
-  lock of the tap was poisoned); the failure of one view ends that view alone. A stream that is
+  was removed, or a window's binding changed), `geometry_outgrew`, `runtime_stopping`
+  (the shutdown, before the connections end) or `internal_failure` (its mailbox, its spares,
+  its buffer, its writer or its thread failed, or a lock of the tap was poisoned). The failure
+  of one view ends that view alone. A stream that is
   withdrawn or ends ends no view, the managed one neither (S6, item 5); `stream_failed` is
   **reserved**: nothing ends a view with it yet. An ended view is told to `LiveViewStatus` until the
   connection that opened it closes.

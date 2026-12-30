@@ -487,6 +487,7 @@ fn probe_p1_a_live_view_answers_its_frames_and_renews_reads_and_closes_it() {
         panic!("the open: {:?}", connection.requests[3].operation());
     };
     assert_eq!(instance_alias, A);
+    assert_eq!(request.window_for, None);
     assert_eq!(
         (request.edge, request.max_fps, request.ttl_ms),
         (LiveViewEdge::Scaled { max_edge: 640 }, CAP, 6_000)

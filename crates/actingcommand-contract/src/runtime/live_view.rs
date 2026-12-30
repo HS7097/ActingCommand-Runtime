@@ -19,7 +19,7 @@
 //! may be open, how large the original tier may be and the frame rate each performance level allows
 //! are the configuration's `live_view` section (S2). Ids are numbers; no game is named here.
 
-use super::{RuntimeCaptureBackend, RuntimeContractError, validate_instance_alias};
+use super::{InstanceId, RuntimeCaptureBackend, RuntimeContractError, validate_instance_alias};
 use crate::codes::RuntimeContractCode;
 use crate::outcome::Code;
 use serde::{Deserialize, Serialize};
@@ -59,7 +59,7 @@ impl LiveViewRequestInvalid {
     }
 
     /// The member refused, by its name in [`LiveViewRequest`] (`edge.max_edge` for the edge of a
-    /// scaled view).
+    /// scaled view, `edge.kind` for a window that asks for an original).
     pub const fn member(self) -> &'static str {
         self.member
     }
@@ -117,6 +117,10 @@ pub struct LiveViewRequest {
     pub max_fps: u32,
     #[serde(default = "default_live_view_ttl_ms")]
     pub ttl_ms: u64,
+    /// `runtime-client` 47: ask for a read-only video window on the device of this instance.
+    /// The alias must still name this id. Omit for an ordinary preview, as before revision 47.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_for: Option<InstanceId>,
 }
 
 impl Default for LiveViewRequest {
@@ -125,6 +129,7 @@ impl Default for LiveViewRequest {
             edge: LiveViewEdge::default(),
             max_fps: MAX_LIVE_VIEW_FPS,
             ttl_ms: DEFAULT_LIVE_VIEW_TTL_MS,
+            window_for: None,
         }
     }
 }
@@ -138,6 +143,9 @@ impl LiveViewRequest {
         let edge_holds = match self.edge {
             LiveViewEdge::Scaled { max_edge } => {
                 (MIN_LIVE_VIEW_MAX_EDGE..=MAX_LIVE_VIEW_MAX_EDGE).contains(&max_edge)
+            }
+            LiveViewEdge::Original {} if self.window_for.is_some() => {
+                return Err(LiveViewRequestInvalid::at("edge.kind"));
             }
             LiveViewEdge::Original {} => true,
         };
@@ -188,9 +196,8 @@ pub enum LiveViewState {
     /// Work holds the device and its backend gives no second reader: frames come only when the
     /// work takes one; `until_unix_ms` is the work's host deadline when known.
     FollowingWork,
-    /// The view's own source gives no frame; `pause` says why. A frame another reader takes of the
-    /// device meanwhile is still shown, within the cap (the coordinator's rulings of 12-20 on S2,
-    /// item 6).
+    /// The view's own source gives no frame; `pause` says why. Only ordinary previews may still
+    /// show a frame another reader takes of the device, within the cap.
     Paused,
     /// The view is over; `end` says why. Nothing comes after it.
     Ended,
@@ -214,9 +221,9 @@ pub enum LiveViewPause {
     DeviceLent,
     /// The instance's session is closed, and nothing opens it for the view.
     SessionClosed,
-    /// The backend gives no frames between work's, and none are taken for the view.
+    /// A window is waiting for video, or a preview's backend gives no frames between work's.
     BackendNotStreaming,
-    /// Taking a frame for the view failed; `until_unix_ms` is the next try.
+    /// Getting frames for the view failed; `until_unix_ms` is the next try.
     CaptureFailed,
 }
 
@@ -244,7 +251,7 @@ pub enum LiveViewEnd {
     Expired,
     /// The connection that opened it closed.
     ConnectionClosed,
-    /// Its instance was removed.
+    /// Its instance was removed, or a video window's fixed binding was replaced.
     InstanceRemoved,
     /// The Runtime is stopping.
     RuntimeStopping,
@@ -323,8 +330,8 @@ impl LiveViewSurface {
 }
 
 /// `OpenLiveView`'s answer (`RuntimeResult::LiveViewOpened`): the view's id, its surface, where its
-/// frames come from as it opens, the instance's capture backend, the frame-rate cap with its reason
-/// and when its lease ends unless renewed.
+/// frames come from as it opens, the capture backend, the frame-rate cap with its reason and when
+/// its lease ends unless renewed. A video window answers `stream` and `scrcpy` even while opening.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveViewOpened {

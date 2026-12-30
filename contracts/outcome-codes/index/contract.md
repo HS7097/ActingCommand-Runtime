@@ -353,7 +353,7 @@ column means. 967 codes.
 | `invalid_ledger_migration` | error | none | 0.12.0 | active | settled | written | Ledger migration evidence is inconsistent with recovery or cutover. |
 | `invalid_lifecycle_failure_owner` | error | none | 0.12.0 | active | settled | written | Lifecycle failure detail appears outside a Runtime failure. |
 | `invalid_lifecycle_native_detail` | error | none | 0.12.0 | active | settled | written | Native detail on a lifecycle failure does not meet the protected-text contract. |
-| `invalid_live_view_request` | error | none | 0.12.181 | active | settled | written | The contract rejected a live view's requested dimensions, frame rate or lifetime before the Runtime opened the view. |
+| `invalid_live_view_request` | error | none | 0.12.181 | active | settled | written | The contract rejected a live view's edge, frame rate or lifetime before the Runtime opened the view. |
 | `invalid_machine_path` | error | none | 0.12.0 | active | settled | written | A machine path cannot be reduced to an acceptable stored basename. |
 | `invalid_maintenance_query` | error | none | 0.12.0 | active | settled | written | The maintenance query is not valid for the selected scope. |
 | `invalid_material_read_failure` | error | none | 0.12.0 | active | settled | written | A material failure code or operation is not a valid token. |

@@ -3,7 +3,7 @@
 // The console's live view, slice S0 (since 0.12.181; `runtime-client` 34; the coordinator's rulings
 // of 12-20; contracts/live-view.md), through the Runtime's own entry on a real host with a fake
 // device:
-// - h2: an open past a bound of the contract (an edge, a rate or a lease), sent as a client that
+// - h2: an invalid open (an edge, a rate, a lease or an original-size window), sent as a client that
 //   skipped the request's own check would send it, is Denied `invalid_live_view_request` on both
 //   connections and records nothing.
 // S0's h1 (each of the four requests answered `not_implemented`) left with S2, which serves them
@@ -70,12 +70,16 @@ const CONNECTIONS: [(RuntimeChannel, EventActor, EventSource); 2] = [
 fn live_view_s0_h2_an_open_past_a_bound_is_refused_and_records_nothing() {
     let root = TempDir::new().expect("tempdir");
     let host = host_with_state(&root, ALIAS, Arc::new(FakeState::default()));
-    let past_bounds: [PastBound; 6] = [
+    let past_bounds: [PastBound; 7] = [
         ("edge.max_edge", |request| {
             request["edge"]["max_edge"] = json!(319);
         }),
         ("edge.max_edge", |request| {
             request["edge"]["max_edge"] = json!(1281);
+        }),
+        ("edge.kind", |request| {
+            request["edge"] = json!({"kind": "original"});
+            request["window_for"] = json!(instance_id());
         }),
         ("max_fps", |request| request["max_fps"] = json!(0)),
         ("max_fps", |request| request["max_fps"] = json!(61)),

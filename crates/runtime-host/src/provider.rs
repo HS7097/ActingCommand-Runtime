@@ -1194,20 +1194,47 @@ impl ExecutionBackendEntry {
         ))
     }
 
-    /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): a scrcpy
-    /// stream of the entry's emulator for the live views alone, through the adb and the target of
-    /// its application commands; its own capture is not looked at. `None` for a handset, Android
-    /// or iOS, bound or not (this slice opens none on a phone, whatever the configuration names),
-    /// and while the endpoint is pending (a stopped emulator has no port).
+    /// The console's read-only scrcpy stream, through the adb and target of the application's
+    /// commands, independent of its capture. Only an explicit window can ask for a bound Android
+    /// handset. Take its target and check the binding under the same lock: a replacement between
+    /// the view's check and its keeper's open must never direct the open to the new device.
     fn open_display_stream(
         &self,
+        expected: Option<&ResolvedAdbEndpoint>,
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
         let target = {
             let endpoint = self.endpoint();
-            if endpoint.handset().is_some() || endpoint.state.bound().is_none() {
+            let Some(bound) = endpoint.state.bound() else {
                 return Ok(None);
+            };
+            // The host owns the current accepted emulator name (bind_observed_endpoint);
+            // the provider keeps the discovery's original name. Match the entire binding
+            // with that one host-owned member supplied by the pin.
+            if let Some(expected) = expected
+                && expected != bound
+                && !expected.discovered_binding().is_some_and(|binding| {
+                    endpoint
+                        .state
+                        .clone()
+                        .with_instance_name(binding.instance_name())
+                        .bound()
+                        == Some(expected)
+                })
+            {
+                return Ok(None);
+            }
+            if let Some(handset) = bound.handset() {
+                let Some(binding) = handset.binding() else {
+                    return Ok(None);
+                };
+                if expected.is_none()
+                    || endpoint.application_target.connect
+                    || endpoint.application_target.serial.as_ref() != Some(binding.serial())
+                {
+                    return Ok(None);
+                }
             }
             endpoint.application_target.clone()
         };
@@ -2656,6 +2683,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn open_display_stream(
         &self,
         instance_alias: &str,
+        expected: Option<&ResolvedAdbEndpoint>,
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
@@ -2663,7 +2691,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             return Ok(None);
         };
         match &*entry {
-            RegistryEntry::Real(entry) => entry.open_display_stream(settings, stopped),
+            RegistryEntry::Real(entry) => entry.open_display_stream(expected, settings, stopped),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Ok(None),
         }

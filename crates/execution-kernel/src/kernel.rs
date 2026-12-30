@@ -6,7 +6,8 @@ use crate::frame_tap::FrameTaps;
 use crate::{
     CaptureLinks, DisplayStreamFailure, ExecutionBackendProvider, ExecutionInputOutcome,
     ExecutionKernelError, ExecutionKernelResult, ExecutionResourceCloseOutcome, ExecutionSession,
-    FrameOwner, FrameTapPoint, InputFrameContext, PreparedInputAction, ResolvedExecutionInstance,
+    FrameOwner, FrameTapPoint, InputFrameContext, PreparedInputAction, ResolvedAdbEndpoint,
+    ResolvedExecutionInstance,
 };
 use actingcommand_contract::{
     ApplicationLifecycleAction, CaptureGeometryObservation, EmulatorInstanceAction, FencedWrite,
@@ -91,15 +92,22 @@ impl ExecutionKernel {
     /// every session, lease and record; its read-only handle, or `None` when the provider opens
     /// none for this application. Blocks as long as the open does, given up at its next step once
     /// `stopped` answers true. What the application's last stream left not confirmed closed is
-    /// tried again first, and while any of it remains no other is opened.
+    /// tried again first, and while any of it remains no other is opened. A device window pins
+    /// the target with `expected`; the provider checks it as it takes the target.
     pub fn open_display_stream(
         &self,
         instance_alias: &str,
+        expected: Option<&ResolvedAdbEndpoint>,
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<LiveStream>, DisplayStreamFailure> {
-        self.display_streams
-            .open(self.provider.as_ref(), instance_alias, settings, stopped)
+        self.display_streams.open(
+            self.provider.as_ref(),
+            instance_alias,
+            expected,
+            settings,
+            stopped,
+        )
     }
 
     /// The console's live view, S6: why the application's stream of the views stopped by itself;

@@ -261,6 +261,9 @@ pub use task_pause_lift::*;
 // `ApplyInstanceChange.with_device` and the answer member `InstanceChange.device`
 // (`instance_change.rs`), which only an apply that asks for the device sends and gets (a request without
 // it is byte for byte that of 45, its answer too); `min` stays 18, declared [18, 46].
+// Revision 47 (a read-only device window): `OpenLiveView.request.window_for` asks for video of
+// the named instance's device on demand. Without it the request and answer are byte for byte
+// those of 46; `min` stays 18, declared [18, 47].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -5055,7 +5058,8 @@ pub enum RuntimeOperation {
     /// Opens a live view of the device of the application `instance_alias` (`OpenLiveView`): any
     /// application on the device may name it, and the view shows that device whichever
     /// application's session takes a frame. `request` is the size of the pictures, the most frames
-    /// a second and the lease.
+    /// a second and the lease. With `window_for` (`runtime-client` 47) the view is a scaled video
+    /// window on that instance's device, never a feed of frames taken for work.
     OpenLiveView {
         instance_alias: String,
         request: LiveViewRequest,

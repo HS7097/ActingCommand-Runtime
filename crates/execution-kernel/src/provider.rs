@@ -2150,11 +2150,13 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): opens a
     /// stream of the application's device for the live views alone, beside whatever backend its
     /// session captures with, and given up at its next step once `_stopped` answers true. It
-    /// touches no session's backend. `None`: this provider opens no such stream for the
-    /// application (the default, and every application that is not on an Android emulator).
+    /// touches no session's backend. For a device window, check `_expected` against the binding
+    /// at the point of taking its target. Without one only emulators are eligible. `None`: this
+    /// provider opens no such stream for the application (the default).
     fn open_display_stream(
         &self,
         _instance_alias: &str,
+        _expected: Option<&ResolvedAdbEndpoint>,
         _settings: &DisplayStreamSettings,
         _stopped: &dyn Fn() -> bool,
     ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
