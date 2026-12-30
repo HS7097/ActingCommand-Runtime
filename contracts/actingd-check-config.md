@@ -615,6 +615,9 @@ The members of `report`:
   as that adb; an identical copy elsewhere does not. iOS and fixtures count as
   neither. This is the selection made by this check, not a running process survey.
   An older report without this member gives no evidence of the selection.
+  If a valid alias in `other_aliases` contains `/` or `\`, the Lab's direct
+  `check-config` answer sets all of `adb_usage` to `null` to avoid showing a path;
+  this does not mean every instance selected the installation's adb.
 - `vision` is always present: `null` without a `vision` section, otherwise
   the listed vision root `{ root, execution_provider, onnxruntime_library,
   ocr_models, nn_models }`, and for `execution_provider` `directml` also
