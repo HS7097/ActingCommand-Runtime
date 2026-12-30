@@ -368,6 +368,92 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
             record.unscripted
         );
     }
+
+    // The requested empty registry is a real answer. A missing or unsolicited one, or a
+    // different owner behind the same connection, latches before a caller can use the data.
+    for (ask, answer, stale) in [
+        (true, true, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), move |owner| {
+            vec![ScriptedConnection::new().request(move |request| {
+                let epoch = if stale {
+                    *IdentifierIssuer::new()
+                        .expect("issuer")
+                        .mint_owner_epoch()
+                        .expect("another epoch")
+                        .transport()
+                } else {
+                    owner
+                };
+                let status =
+                    RuntimeControlPlaneStatus::new(epoch, Vec::new()).expect("empty registry");
+                let status = if ask {
+                    assert_eq!(
+                        request.operation(),
+                        &RuntimeOperation::status_with_handset_bindings()
+                    );
+                    status
+                        .with_handset_bindings(Vec::new())
+                        .expect("no handsets")
+                } else {
+                    assert_eq!(request.operation(), &RuntimeOperation::status());
+                    status
+                };
+                let reply = ScriptedAnswer::completed(request, RuntimeResult::Status { status });
+                if ask == answer {
+                    return reply;
+                }
+                // Corrupt only the returned member, after the Runtime's own check.
+                let ScriptedAnswer::Receipt(receipt) = reply else {
+                    panic!("a receipt")
+                };
+                let mut wire = serde_json::to_value(receipt).expect("receipt");
+                let status = &mut wire["result"]["status"];
+                if answer {
+                    status["handset_bindings"] = serde_json::json!([]);
+                } else {
+                    status.as_object_mut().unwrap().remove("handset_bindings");
+                }
+                ScriptedAnswer::Receipt(Box::new(
+                    serde_json::from_value(wire).expect("wrong selection"),
+                ))
+            })]
+        });
+        let client = connect(root.path(), IO);
+        client
+            .verify_current_owner(root.path())
+            .expect("same owner");
+        let result = if ask {
+            client.status_with_handset_bindings()
+        } else {
+            client.status()
+        };
+        if ask == answer && !stale {
+            let status = result.expect("an explicit empty list");
+            assert_eq!(status.owner_epoch(), runtime.owner_epoch());
+            assert!(status.handset_bindings().expect("asked").is_empty());
+            assert!(
+                client
+                    .verify_current_owner(&root.path().join("other"))
+                    .is_err()
+            );
+        } else {
+            let expected = if stale {
+                ClientCode::RuntimeOwnerEpochChanged
+            } else {
+                ClientCode::RuntimeResultUnexpected
+            };
+            let error = result.expect_err("no usable registry");
+            assert_eq!(error.code(), expected.code());
+            assert_eq!(client.health().expect_err("latched"), error);
+        }
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
+    }
 }
 
 // G5 (R2), test plan §4 #7's replacement: an input whose receipt never came, past its finite

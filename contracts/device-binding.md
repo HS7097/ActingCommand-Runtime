@@ -497,12 +497,36 @@ the Lab's MCP server:
 | CLI | MCP | Answer |
 |---|---|---|
 | `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
+| `actinglab devices --with-runtime [--root <same install root>]` | `ac_devices {with_runtime: true}` | the same listing and `runtime_bindings` (below) |
 | `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, changed_aliases?, restart_required: true}`; by key `{alias, device_key, handle?, model?, changed_aliases?, restart_required: true}` |
 | `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required, warnings?}` |
 
 - They never start the Runtime and record nothing in the ledger; the next start records a binding
   by fingerprint in `runtime.instance_bound`, so a change takes effect at the next start
   (`restart_required`).
+- **Comparing effective bindings** (`runtime-client` 50). Only `--with-runtime` asks for this read.
+  The installed Lab uses the selected configuration and its own salt; another root or state root,
+  `--config`, `--key-salt` and `--key-salt-env` are refused. Discovery runs once as usual:
+  `devices[].bound_aliases` always describes the file, never what the Runtime has taken in use.
+  The additional `runtime_bindings` compares three separate observations:
+  - `instances`: every registered handset, in alias order, even one not listed. Each row names
+    `instance_id`, `instance_alias`, `system`, `device_group` (null for none), `effective_device_key`
+    from the running registry and `file_device_key` from the same file image that supplied the
+    listing. A null key means unbound. Each key uses the installation's device fingerprint.
+    `effective_usb` and `file_usb` are `unbound`, `listed` or `not_listed` for the respective key.
+    Neither absence from USB nor an offline device implies an unbound handset.
+  - `usb`: each USB row in listing order, by `system` and `device_key`, with `effective_aliases`
+    and `file_aliases` in alias order (empty when unused). Presence says nothing about readiness:
+    the ordinary row's transport and state, the self-check and the usual binding rules still apply.
+  - `state` is `matched` or `different` for each pair of keys and each pair of alias sets. The
+    overall state is `matched` only when every instance agrees. `owner_epoch` identifies the single
+    Status read. `file_state` is `present` or `absent`: a confirmed absent file binds nothing,
+    which can differ from the running registrations. The file must be absent at both checks:
+    this agrees with an entirely unbound first installation, not one still using an earlier phone.
+  - If the comparison cannot be verified, the command refuses or gives
+    `runtime_bindings: {state: "unavailable", why}` without a partial comparison. A missing member,
+    truncated answer, help text or earlier epoch proves no match. This read grants no permission
+    to change anything and is not a version check for a later write.
 - **The Runtime that runs** (Workflow #513 hot slice 6, since 0.12.200). `bind` and `unbind` write the
   file, then ask the Runtime that runs on the state root to take it
   ([runtime-interface.md](runtime-interface.md), "A handset bound anew"). A member `binding_file` says

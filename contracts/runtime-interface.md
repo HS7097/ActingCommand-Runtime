@@ -365,7 +365,7 @@ one would be (section Records).
 
 | Kind | Block | Class | Sent by | G14 |
 |---|---|---|---|---|
-| Status, MonitorStatus, RuntimeFactSnapshot, ProjectInterface, QueryEvents, SubscribeEvents, ReadMaterial, ResourceTargetView | general | read (`Status` takes two independent booleans, omitted when false: `with_pending_move` asks for `emulator_host.pending_move` (revision 25); `with_pause_expiry` asks for instance pause deadlines on `ui` (revision 49; [scheduling-pause.md](scheduling-pause.md), "Status"). Send each only to a Runtime declaring its revision. With neither, the request is revision 24's. FACT-PREFIX, `runtime-client` 27: `RuntimeFactSnapshot` takes the optional `key_prefixes`, which keeps the records whose key starts with one of them and adds `records_total` to the answer, its header and `config_version` the whole read's; absent, the request is revision 26's, [runtime-fact-store.md](runtime-fact-store.md), "Read operation") | cli, mcp, ui; the Lab channel too | no (a failed ReadMaterial is recorded as today) |
+| Status, MonitorStatus, RuntimeFactSnapshot, ProjectInterface, QueryEvents, SubscribeEvents, ReadMaterial, ResourceTargetView | general | read (`Status` takes three independent booleans, omitted when false: `with_pending_move` asks for `emulator_host.pending_move` (revision 25); `with_pause_expiry` asks for instance pause deadlines on `ui` (revision 49; [scheduling-pause.md](scheduling-pause.md), "Status"); `with_handset_bindings` asks for [effective handset bindings](#effective-handset-bindings) (revision 50). Send each only to a Runtime declaring its revision. With none, the request is revision 24's. FACT-PREFIX, `runtime-client` 27: `RuntimeFactSnapshot` takes the optional `key_prefixes`, which keeps the records whose key starts with one of them and adds `records_total` to the answer, its header and `config_version` the whole read's; absent, the request is revision 26's, [runtime-fact-store.md](runtime-fact-store.md), "Read operation") | cli, mcp, ui; the Lab channel too | no (a failed ReadMaterial is recorded as today) |
 | ObserveReadonly, CaptureSequence | general | read (frames) | cli `observe`, `stream`; mcp `ac_observe`, `ac_stream` (new); both pin `Explicit`. Lab channel: actinglab's capture commands and `runtime observe`, pinned `Lab` | yes |
 | DiscoverInstances | general | read (instance discovery) | cli `emulator discover` (and acsetup's instance step); mcp `ac_emulator_discover` (new); ui instance discovery | yes (the request only; a successful discovery appends no observation record, Workflow #383 AO-4q) |
 
@@ -1099,6 +1099,30 @@ not refused: each page's `lifted`, `pressed` and `evaluated_at_unix_ms` are thos
 that answered it, and so are a pool row's `goal` numbers (`stock`, `held`, `gap` and the rest): two
 pages under one identity may show the holdings of two evaluations. A moved declaration is
 `goal_page_view_declaration_moved` as for every part.
+
+### Effective handset bindings
+
+`RuntimeClient::status_with_handset_bindings()` sends `Status` with `with_handset_bindings: true`
+only on an explicit call. The caller first checks that the selected Runtime supports
+`runtime-client` 50. Earlier readers reject unknown status members. The Runtime omits
+`handset_bindings` unless this request asks for it, including on later reads of the same
+connection. The project interface never asks for it.
+
+On success, `handset_bindings` is an array in instance alias order. It comes from the same
+registration sample as `instances`, under the same `owner_epoch`. Each physical handset instance
+has one row with the following five required members:
+
+- `instance_id` and `instance_alias` match the same instance in `instances`.
+- `system` is `android` or `ios`.
+- `device_group` is the registered group name, or `null` if none.
+- `device_key` is the installation's [device fingerprint](device-binding.md), or `null` if unbound.
+  Each member of a group of several carries the same system and bound key.
+
+A disconnected phone retains its key. The read neither enumerates devices nor reads a binding
+file. Failure to establish a binding fails the read; `[]` means no registered handset instances.
+The client rejects a missing or unsolicited array and an answer from another owner epoch. When
+comparing against a file, `verify_current_owner(state_root)` checks the client's root and the
+complete Runtime discovery record again without switching owners. A read grants no write access.
 
 ### Changing one instance while the Runtime runs
 

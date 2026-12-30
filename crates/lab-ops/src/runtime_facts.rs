@@ -71,6 +71,27 @@ pub(crate) fn manifest_of(root: &Path) -> PathBuf {
 /// whose `interfaces.schema_version` is the component interfaces' schema. `None` when there is no
 /// such file or it declares none; the failure when the file cannot be read or is no JSON.
 pub fn runtime_client_max(root: &Path) -> Result<Option<u64>, Outcome> {
+    Ok(runtime_manifest(root)?
+        .as_ref()
+        .and_then(|manifest| manifest.pointer("/interfaces/speaks/runtime-client/1"))
+        .and_then(Value::as_u64))
+}
+
+/// Return the very manifest that declares the requested revision, so a caller can also check
+/// its executable. A high maximum alone is not a declaration of that revision.
+pub(crate) fn runtime_manifest_for(root: &Path, revision: u64) -> Result<Option<Value>, Outcome> {
+    Ok(runtime_manifest(root)?.filter(|manifest| {
+        matches!(
+            manifest.pointer("/interfaces/speaks/runtime-client")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice),
+            Some([min, max]) if min.as_u64().is_some_and(|n| n <= revision)
+                && max.as_u64().is_some_and(|n| revision <= n)
+        )
+    }))
+}
+
+fn runtime_manifest(root: &Path) -> Result<Option<Value>, Outcome> {
     let manifest = manifest_of(root);
     if !manifest.is_file() {
         return Ok(None);
@@ -90,9 +111,7 @@ pub fn runtime_client_max(root: &Path) -> Result<Option<u64>, Outcome> {
     {
         return Ok(None);
     }
-    Ok(interfaces
-        .and_then(|interfaces| interfaces.pointer("/speaks/runtime-client/1"))
-        .and_then(Value::as_u64))
+    Ok(Some(document))
 }
 
 /// How the Runtime of the program root `root` is read ([`Reading`]): by prefixes when its manifest

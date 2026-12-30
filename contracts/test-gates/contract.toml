@@ -571,6 +571,7 @@ incident = ["#336 PKG-S4"]
 
 # Latch rules (#382 C-2 G5, ScriptedRuntime): a fatal rejection, a receipt-header timeout, an end of stream before the deadline and another owner epoch on the reconnect latch the client, and its next call never reaches the Runtime; a non-fatal rejection does not latch. An input whose receipt never came keeps its request context and is sent once (replaces test plan §4 #7)
 # Revision 48: no second window input after a lost reply; a reply for another view latches the client.
+# Revision 50: an empty handset registry is explicit; a missing, unsolicited or stale registry latches the client.
 [[gate]]
 key = "R2"
 coverage = "Y"
@@ -916,6 +917,7 @@ tests = [
 incident = ["#463 S3-3"]
 
 # Workflow #437 G1 fix round 2 (0.12.67; register §1.433; brief rd-1116/brief-437-g1-fix3.md; contracts/component-interfaces.md, the runtime-client row 10; contracts/runtime-interface.md, RuntimeInstanceStatus.device_held): the status member device_held {device_group_wait: close_unconfirmed, alias} round-trips in its instance's row of a Status result, and a row without it has no device_held key; an unknown member of it and a word other than close_unconfirmed are refused
+# Revision 50: handset bindings name their registered instances and one bound phone per group. An unbound handset is explicit, missing data and mismatched request selections are refused.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1461,6 +1463,7 @@ incident = ["FACT-PREFIX"]
 
 # PAUSE-EXPIRY (the coordinator's work order of 12-16; runtime-client 28; contracts/scheduling-pause.md, "Operations and origin gate", "Persistence and expiry", "Status"; contracts/component-interfaces.md, the runtime-client row of revision 28): a PauseScheduling without expires_at_unix_ms encodes as revision 27's members alone, in both modes and both scopes, without the member's name, and decodes back to the same bytes (c1); a deadline on an instance pause of quiet_or_lift validates and round-trips under expires_at_unix_ms, on the global scope it is invalid_scheduling_pause_expiry_scope and on stand or the mode absent invalid_scheduling_pause_expiry_mode, and the declared bounds are 60 000 and 86 400 000 ms (c2); an instance's status pause without a deadline is revision 27's members alone and one with it carries expires_at_unix_ms and round-trips (c3)
 # Revision 49: c3 also checks both earlier Status encodings and the two ways to ask for pause deadlines.
+# Revision 50: c3 also checks the explicit handset read and the unchanged bytes for all four earlier requests.
 [[gate]]
 coverage = "Y"
 tests = [

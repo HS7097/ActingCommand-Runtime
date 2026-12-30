@@ -125,7 +125,7 @@ pub const SERVED: &[Served] = &[
     served!("wake-test" => wake_test::queue),
     // LAB-1.
     served!("gap" => capability_gap::record),
-    served!("devices" => devices::list),
+    served!("devices" => devices::dispatch_on),
     served!("devices bind" => devices::bind),
     served!("devices unbind" => devices::unbind),
     served!("packs" => packs::read_with_tables),

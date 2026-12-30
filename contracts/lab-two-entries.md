@@ -1848,6 +1848,24 @@ live view ([live-view.md](live-view.md)) has frames, and how many a second, wher
   `ended`, the probe returns `end` and the surface's counts without renewing, querying status
   or closing the view. A failed close after a complete read returns its error and the full answer.
 
+#### Comparing handset bindings
+
+The core row `devices` (`ac_devices`) connects only for `--with-runtime` (`with_runtime: true`).
+Without it even the MCP server opens no Runtime connection for this row. With it, the installed
+front checks the requested root and state root before listing. It requires the unique listener
+at the connected `127.0.0.1` port to be the discovered Runtime process. Its executable and manifest
+must predate that process. The same manifest must include `runtime-client` 50 and list that
+executable once with its exact size and SHA-256. Only the explicit comparison hashes the executable,
+once. It checks the process, file times, manifest, owner epoch and the versioned `config.selection`
+fact around one `Status` with `with_handset_bindings`. The selected configuration's bytes must
+match the recorded hash, and the registration identities and file images must agree with that
+sample. It neither asks an older Runtime for the extension nor uses an ordinary Status or a previous
+result in its place.
+
+The [device listing](device-binding.md#choosing-a-device-rd-1c) defines `runtime_bindings`, including
+the unbound and unlisted cases. The read is whole: an over-budget MCP refusal or a job summary
+cannot establish a match. It does not apply a binding or open any write operation.
+
 ### 9.4 Changing the table
 
 A slice that builds, changes or opens an operation edits its row in the same pull request. A

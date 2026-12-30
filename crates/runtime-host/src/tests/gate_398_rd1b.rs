@@ -7,11 +7,12 @@
 // refuses a handset. The registrations are the registry's own; the serials are neutral fakes,
 // distinct from the other test modules' so the process-wide label of each stays its own.
 
+use super::gate_369_s6c::send;
 use super::*;
 use crate::codes::HostCode;
 use actingcommand_contract::{
-    DeviceBoundVia, EmulatorInstanceAction, FactPayload, InstanceDeviceKind, RuntimePayload,
-    SecretField, SecretFingerprinter,
+    DeviceBoundVia, DeviceSystem, EmulatorInstanceAction, FactPayload, InstanceDeviceKind,
+    RuntimePayload, SecretField, SecretFingerprinter,
 };
 use actingcommand_device::{
     AdbConfig, CaptureBackendChoice, CaptureBackendConfig, DeviceSerial, DeviceTarget,
@@ -95,15 +96,78 @@ fn rd1b_t2_a_handset_binding_records_its_device_by_fingerprint_without_host_or_p
         instance_id,
         bound(POLICY_INSTANCE_ALIAS, SERIAL),
     );
-    let host = RuntimeHost::start(
-        config(&root),
-        Arc::new(
-            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id, state)
-                .with_resolved_for(POLICY_INSTANCE_ALIAS, resolved),
-        ),
-    )
-    .expect("runtime host");
+    let provider = Arc::new(
+        FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id, state)
+            .with_resolved_for(POLICY_INSTANCE_ALIAS, resolved.clone()),
+    );
+    let host = RuntimeHost::start(config(&root), provider.clone()).expect("runtime host");
+    let ordinary = send(&host, RuntimeOperation::status(), 398);
+    let Some(RuntimeResult::Status { status }) = ordinary.result() else {
+        panic!("ordinary status");
+    };
+    assert_eq!(status.handset_bindings(), None);
+    assert!(
+        serde_json::to_value(status)
+            .expect("the status")
+            .get("handset_bindings")
+            .is_none()
+    );
+    let read = send(&host, RuntimeOperation::status_with_handset_bindings(), 398);
+    let Some(RuntimeResult::Status { status }) = read.result() else {
+        panic!("status with handset bindings");
+    };
+    assert_eq!(status.owner_epoch(), host.runtime_info().owner_epoch());
+    assert!(status.source().is_some());
+    let [row] = status.handset_bindings().expect("asked for bindings") else {
+        panic!("one registered handset");
+    };
+    assert_eq!(row.instance_id, instance_id);
+    assert_eq!(row.instance_alias, POLICY_INSTANCE_ALIAS);
+    assert_eq!(row.system, DeviceSystem::Android);
+    assert_eq!(row.device_group, None);
+    assert!(
+        !serde_json::to_string(&read)
+            .expect("the reply")
+            .contains(SERIAL)
+    );
+    assert!(
+        host.query_persisted_events_for_test(EventQuery {
+            request_id: Some(read.request_id()),
+            ..EventQuery::default()
+        })
+        .expect("the ledger")
+        .is_empty()
+    );
     let events = all_events(&host);
+    let project = send(
+        &host,
+        RuntimeOperation::ProjectInterface {
+            request: ProjectInterfaceRequest::current(),
+        },
+        398,
+    );
+    assert_eq!(project.state(), RuntimeReceiptState::Completed);
+    assert!(
+        !serde_json::to_string(&project)
+            .expect("the project interface")
+            .contains("\"handset_bindings\":")
+    );
+
+    // Even though the alias and audit label agree, a different provider binding cannot prove
+    // which handset is current. The read alone fails and returns no partial list.
+    provider.replace_resolution(
+        POLICY_INSTANCE_ALIAS,
+        resolved_handset(POLICY_INSTANCE_ALIAS, instance_id, HandsetEndpoint::Unbound),
+    );
+    let failed = send(&host, RuntimeOperation::status_with_handset_bindings(), 398);
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed);
+    assert!(failed.result().is_none());
+    assert_eq!(
+        failed.outcome().code().as_str(),
+        HostCode::RuntimeInstanceIdentityMismatch.as_str()
+    );
+    provider.replace_resolution(POLICY_INSTANCE_ALIAS, resolved);
+    assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
 
     let bindings = events
@@ -126,6 +190,7 @@ fn rd1b_t2_a_handset_binding_records_its_device_by_fingerprint_without_host_or_p
         .expect("fingerprint");
     assert_eq!(device.kind(), InstanceDeviceKind::Handset);
     assert_eq!(device.fingerprint(), Some(&expected));
+    assert_eq!(row.device_key.as_deref(), Some(expected.as_str()));
     assert_eq!(device.bound_at_unix_ms(), Some(BOUND_AT_UNIX_MS));
     assert_eq!(device.bound_via(), Some(DeviceBoundVia::Cli));
 }
@@ -192,6 +257,17 @@ fn rd1b_t4_an_unbound_handset_is_unavailable_and_the_other_instance_runs() {
     )
     .expect("the start goes on with an unbound handset");
     assert!(host.fatal_error().expect("runtime health").is_none());
+    let read = send(&host, RuntimeOperation::status_with_handset_bindings(), 398);
+    let Some(RuntimeResult::Status { status }) = read.result() else {
+        panic!("status with handset bindings");
+    };
+    assert_eq!(status.instances().len(), 2);
+    let [row] = status.handset_bindings().expect("asked for bindings") else {
+        panic!("the unbound handset, not the emulator");
+    };
+    assert_eq!(row.instance_id, handset);
+    assert_eq!(row.system, DeviceSystem::Android);
+    assert_eq!(row.device_key, None);
     let events = all_events(&host);
     host.close().expect("close host");
 
