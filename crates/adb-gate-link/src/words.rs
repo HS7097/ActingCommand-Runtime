@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a program and the gate say to each other over the control channel, a line of JSON each. A
-//! program asks ([`Ask`]), the gate answers each ask with one [`Answer`]. The gate says no device's name
+//! program asks ([`Ask`]), the gate answers each ask with one [`Answer`]. After [`Ask::ServeDevices`] the
+//! gate asks instead, about one target digest at a time. The gate says no device's name
 //! and nothing of a request but its class; the one device it is told of, which an external step lends
 //! ([`Loan`]), it says to nobody.
 
@@ -31,6 +32,8 @@ pub enum Ask {
     /// Since 0.12.198: have the processes of an external step's job reach the device of `loan` alone, for
     /// as long as this line lasts.
     Lend { loan: Loan },
+    /// Let this installation's Runtime answer questions of device ownership on this line alone.
+    ServeDevices,
     /// Leave the port to the gate that asks: listen no more and end every connection. The gate takes
     /// its place back when the one that asks goes away without having said [`Self::Taken`].
     HandOver,
@@ -66,6 +69,8 @@ pub enum Answer {
     },
     /// Since 0.12.198: the gate goes by the loan until the line ends.
     Lent,
+    /// From here on this line carries only questions from the gate and the Runtime's answers.
+    ServingDevices,
     /// Since 0.12.198: the gate keeps no loan, since the system does not show it the job; the system's
     /// number.
     JobUnseen {
@@ -77,6 +82,15 @@ pub enum Answer {
     /// [`Place::Pending`] when nobody.
     Leaving(Box<Status>),
     NotUnderstood,
+}
+
+/// What the Runtime can say about a single target now. Only `Unmanaged` rules out ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceOwnership {
+    Managed,
+    Unmanaged,
+    Unknown,
 }
 
 /// Which gate answers and how it stands.
@@ -97,6 +111,9 @@ pub struct Status {
     pub mode: Mode,
     /// The programs that pass beside the protected adb.
     pub allow: Vec<AllowedProgram>,
+    /// An older gate can still hand over its port; only a successful handshake proves support.
+    #[serde(default = "check_by_default")]
+    pub check_device_registration: bool,
     /// Whether the gate has its port.
     pub stand: Place,
     /// Whether the protected adb's server listens on the server's port.
@@ -115,12 +132,17 @@ pub struct Status {
     pub protected_elsewhere: Vec<ProtectedServer>,
 }
 
+fn check_by_default() -> bool {
+    Rules::default().check_device_registration
+}
+
 impl Status {
     /// What the gate judges by.
     pub fn rules(&self) -> Rules {
         Rules {
             mode: self.mode,
             allow: self.allow.clone(),
+            check_device_registration: self.check_device_registration,
         }
     }
 }

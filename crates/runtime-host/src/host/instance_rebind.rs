@@ -443,8 +443,7 @@ impl HostShared {
             // An evaluation sees the handset with the phone before and what was known of it, or with the
             // one it has now and nothing known: it reads its facts and dispatches under this lock.
             let _policy = lock(self.policy()?, at)?;
-            registry.replace_registered(staged)?;
-            lock(&self.registered_instances, at)?.insert(instance_id, registered);
+            self.replace_instance_registration_live(registered, staged, registry.as_ref())?;
             self.withhold_policy_instance_availability(instance_id)?;
         }
         // The entry is the file's; an instruction on its backends stays in effect over it.
