@@ -28,11 +28,12 @@
 
 use super::InstanceConfig;
 use crate::codes::{ActingdCode, DeviceConfigProblem};
+use actingcommand_contract::adb_request::device_token;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    BoundDeviceKey, DEVICE_BINDINGS_FILE, DeviceBindingProblem, DeviceBindings, DeviceSystem,
-    HandsetBindingFile, MAX_DEVICE_BINDINGS_FILE_BYTES, MAX_HANDSET_ALIAS_BYTES, PRIVATE_DIRECTORY,
-    Sha256Fingerprint, device_bindings_path, parse_device_bindings,
+    BoundDeviceKey, DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem, DeviceBindings,
+    DeviceSystem, HandsetBindingFile, MAX_DEVICE_BINDINGS_FILE_BYTES, MAX_HANDSET_ALIAS_BYTES,
+    PRIVATE_DIRECTORY, Sha256Fingerprint, device_bindings_path, parse_device_bindings,
 };
 use actingcommand_device::{CaptureBackendChoice, DeviceKind, DeviceSerial, TouchBackendChoice};
 use actingcommand_runtime_host::{HandsetBinding, HandsetEndpoint, KeyedHandsetBinding};
@@ -314,6 +315,48 @@ impl BindingImage {
 }
 
 impl super::ActingdConfigFile {
+    /// An older explicit entry may address the same phone without a handset binding. Compare
+    /// both ends of a guarded change by the adb gate's identity rule. No selector leaves here.
+    pub(crate) fn explicit_adb_overlap(
+        &self,
+        old: Option<&DeviceBinding>,
+        new: Option<&DeviceBinding>,
+    ) -> Option<bool> {
+        let phones = [old, new]
+            .into_iter()
+            .flatten()
+            .map(|row| row.serial().and_then(device_token))
+            .collect::<Option<Vec<_>>>();
+        for entry in &self.instances {
+            if entry.fixture_backend.is_some()
+                || entry.instance_index.is_some()
+                || entry.instance_name.is_some()
+                || check_device(entry).ok()? == DeviceKind::Handset
+            {
+                continue;
+            }
+            // As DeviceTarget::adb_arg: a serial takes precedence over the default endpoint.
+            let token = if let Some(serial) = &entry.serial {
+                device_token(serial)?
+            } else {
+                let host = entry
+                    .host
+                    .clone()
+                    .unwrap_or_else(super::default_device_host);
+                let port = entry.port.unwrap_or_else(super::default_device_port);
+                if host.parse::<std::net::Ipv6Addr>().is_ok() {
+                    device_token(&format!("[{host}]:{port}"))?
+                } else {
+                    device_token(&format!("{host}:{port}"))?
+                }
+            };
+            if phones.as_ref()?.contains(&token) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
     /// A guarded change names only the number of an installer part, never a path. Both the
     /// part and the live file must be ordinary files in this state root's private directory.
     pub(crate) fn binding_image(

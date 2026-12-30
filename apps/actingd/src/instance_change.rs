@@ -412,6 +412,19 @@ impl ConfigReassembler {
         {
             return Err(disagree());
         }
+        if source.system == DeviceSystem::Android {
+            match file.explicit_adb_overlap(old, new) {
+                Some(false) => {}
+                Some(true) => {
+                    return Err(
+                        refusal(InstanceChangeProblem::OtherInstancesAffected).with_alias(alias)
+                    );
+                }
+                None => {
+                    return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
+                }
+            }
+        }
         let other = |row: &&DeviceBinding| row.alias != *alias;
         let other_rows = after.rows.iter().filter(other);
         if before.rows.iter().filter(other).ne(other_rows)
