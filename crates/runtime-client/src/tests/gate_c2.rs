@@ -368,6 +368,109 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
             record.unscripted
         );
     }
+
+    // A dropped receipt on a dedicated window is not an unsupported operation. A clone of
+    // the same handle must see the first error before it can reach the wire again.
+    use actingcommand_contract::{
+        LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewControlAction, LiveViewFpsCapReason,
+        LiveViewOpened, LiveViewRequest, LiveViewSource, LiveViewSurface, RuntimeCaptureBackend,
+    };
+    for lost in [
+        RuntimeOperation::CloseLiveView { view_id: 7 },
+        RuntimeOperation::RenewLiveView { view_id: 7 },
+        RuntimeOperation::LiveViewStatus { view_id: Some(7) },
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), |_| {
+            vec![
+                ScriptedConnection::new()
+                    .request(|request| {
+                        let RuntimeOperation::OpenLiveView { request: view, .. } =
+                            request.operation()
+                        else {
+                            panic!("expected a window");
+                        };
+                        assert!(view.window_for.is_some());
+                        ScriptedAnswer::completed(
+                            request,
+                            RuntimeResult::LiveViewOpened {
+                                opened: Box::new(LiveViewOpened {
+                                    view_id: 7,
+                                    surface: LiveViewSurface {
+                                        name: "window".to_owned(),
+                                        bytes: 11_075_584,
+                                        slots: LIVE_VIEW_SLOTS,
+                                        slot_bytes: 3_690_496,
+                                        header_bytes: 4_096,
+                                        layout: LIVE_VIEW_LAYOUT.to_owned(),
+                                    },
+                                    source: LiveViewSource::Stream,
+                                    capture_backend: RuntimeCaptureBackend::Scrcpy,
+                                    fps_cap: 30,
+                                    fps_cap_reason: LiveViewFpsCapReason::Requested,
+                                    expires_at_unix_ms: 30_000,
+                                }),
+                            },
+                        )
+                    })
+                    .request(|_| ScriptedAnswer::Close),
+            ]
+        });
+        let client = connect(root.path(), IO);
+        let peer = client.clone();
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let window = client
+            .open_live_view(
+                INSTANCE,
+                LiveViewRequest {
+                    window_for: Some(*ids.mint_instance_id().expect("instance").transport()),
+                    ..LiveViewRequest::default()
+                },
+            )
+            .expect("opened window");
+        let id = window.view_id;
+        let first = match &lost {
+            RuntimeOperation::CloseLiveView { .. } => {
+                client.close_device_window(id).expect_err("close")
+            }
+            RuntimeOperation::RenewLiveView { .. } => {
+                client.renew_live_view(id).expect_err("renew")
+            }
+            RuntimeOperation::LiveViewStatus { .. } => {
+                client.live_view_status(Some(id)).expect_err("status")
+            }
+            _ => unreachable!(),
+        };
+        assert_code(
+            &first,
+            ClientCode::RuntimeReceiptHeaderFailed.code(),
+            "window",
+        );
+        assert_eq!(first.disposition(), RuntimeClientErrorClass::Uncertain);
+        assert_eq!(
+            peer.close_device_window(id).expect_err("latched close"),
+            first
+        );
+        assert_eq!(
+            peer.live_view_control(INSTANCE, id, LiveViewControlAction::TakeOver {})
+                .expect_err("latched control"),
+            first
+        );
+        drop((client, peer));
+        let record = runtime.finish();
+        assert!(record.unscripted.is_empty(), "{lost:?} reconnected");
+        let [_, _, _, sent] = record.connections[0].requests.as_slice() else {
+            panic!("expected only the handshake, open and one {lost:?}");
+        };
+        assert_eq!(sent.operation(), &lost);
+        assert_eq!(
+            first
+                .receipt_header_io()
+                .expect("the original receipt")
+                .request_id(),
+            Some(&sent.request_id())
+        );
+    }
 }
 
 // G5 (R2), test plan §4 #7's replacement: an input whose receipt never came, past its finite

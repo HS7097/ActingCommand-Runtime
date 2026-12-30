@@ -14,7 +14,8 @@ use actingcommand_contract::{
     LiveViewGesture,
 };
 use actingcommand_device::{
-    DeviceError, DeviceResult, InputCheckPhase, InputCheckStop, InputOperationCheck,
+    DeviceError, DeviceResult, InputBridgeGesture, InputCheckPhase, InputCheckStop,
+    InputOperationCheck,
 };
 use actingcommand_execution_kernel::{
     CaptureDelivery, CaptureGeometrySessionRef, FrameOwner, HandsetEndpoint,
@@ -319,17 +320,24 @@ impl HostShared {
         control: &Arc<Control>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let action = frame.action(gesture)?;
-        let duration_ms = match gesture {
-            LiveViewGesture::LongTap { duration_ms, .. }
-            | LiveViewGesture::Swipe { duration_ms, .. } => duration_ms,
-            _ => 0,
+        // Nemu's tap hold belongs to the paired backend, not the host. Its
+        // worker checks the configured value in the actual plan before Down.
+        let requested = match action {
+            InputAction::Tap { x, y } if frame.backend == CaptureBackendName::Acipb => {
+                Some(InputBridgeGesture::Tap { at: (x, y) }.planned().0)
+            }
+            InputAction::Tap { .. } => None,
+            InputAction::LongTap { duration_ms, .. } | InputAction::Swipe { duration_ms, .. } => {
+                Some(Duration::from_millis(duration_ms))
+            }
+            _ => return Err(unsupported()),
         };
         let context = RuntimeInputContext {
             input_frame: Some(frame.reference),
             live: Some(LiveInput {
                 frame: Arc::new(frame),
                 control: Arc::clone(control),
-                duration_ms,
+                requested,
                 host: self
                     .own_handle
                     .get()
@@ -354,14 +362,22 @@ impl HostShared {
 pub(super) struct LiveInput {
     pub(super) frame: Arc<ControlFrame>,
     control: Arc<Control>,
-    duration_ms: u64,
+    requested: Option<Duration>,
     host: Weak<HostShared>,
 }
 
 impl LiveInput {
-    fn fits(&self, token: &LeaseToken, now: RuntimeClockSample) -> bool {
-        now.monotonic_ms.saturating_add(self.duration_ms) < token.expires_at_monotonic_ms()
-            && now.unix_ms.saturating_add(self.duration_ms) < self.control.view_expiry()
+    fn fits(&self, token: &LeaseToken, now: RuntimeClockSample, planned: Option<Duration>) -> bool {
+        self.requested.max(planned).is_none_or(|length| {
+            length
+                < Duration::from_millis(
+                    token
+                        .expires_at_monotonic_ms()
+                        .saturating_sub(now.monotonic_ms),
+                )
+                && length
+                    < Duration::from_millis(self.control.view_expiry().saturating_sub(now.unix_ms))
+        })
     }
 
     pub(super) fn validate(
@@ -379,7 +395,7 @@ impl LiveInput {
         {
             return Err(stale());
         }
-        if !self.fits(token, now) {
+        if !self.fits(token, now, None) {
             return Err(control_refusal(LiveViewCode::ControlUnavailable));
         }
         Ok(())
@@ -418,7 +434,7 @@ impl InputOperationCheck for PressCheck {
             .check(phase)
     }
 
-    fn before_press(&self) -> DeviceResult<()> {
+    fn before_press(&self, planned: Option<Duration>) -> DeviceResult<()> {
         // This callback runs on the worker, after a possible backend open,
         // without re-entering the host's admission, session or view locks.
         let stopped = |why| {
@@ -434,17 +450,18 @@ impl InputOperationCheck for PressCheck {
         // A handset can disconnect or become unavailable during the touch
         // handshake. Read each in-memory hold alone, before taking the scheduler.
         let failure = |error: RuntimeHostError| DeviceError::fatal(error.to_string());
-        if host
-            .device_link_hold(control.instance_id())
-            .map_err(failure)?
-            .is_some()
-            || host
-                .device_state_hold(control.instance_id())
-                .map_err(failure)?
-                .is_some()
-        {
-            return Err(stopped(InputCheckStop::Cancelled));
+        for &member in control.members() {
+            if !host.control_link_ready(member).map_err(failure)?
+                || host.device_state_hold(member).map_err(failure)?.is_some()
+            {
+                control.revoke();
+                return Err(stopped(InputCheckStop::Cancelled));
+            }
         }
+        control.check_peer().map_err(|error| {
+            DeviceError::input_check_stopped(InputCheckStop::Cancelled, error.to_string())
+                .with_input_unsupported()
+        })?;
         let scheduler = host
             .scheduler
             .lock()
@@ -461,7 +478,8 @@ impl InputOperationCheck for PressCheck {
         if !self.live.frame.fresh(now) {
             return Err(stopped(InputCheckStop::Deadline));
         }
-        if !self.live.fits(self.witness.token(), now) {
+        if !self.live.fits(self.witness.token(), now, planned) {
+            control.revoke();
             return Err(stopped(InputCheckStop::Lease));
         }
         scheduler

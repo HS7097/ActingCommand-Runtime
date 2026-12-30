@@ -1462,6 +1462,7 @@ impl HostShared {
             state.beat(now.unix_ms);
         }
         if let Some(display) = &view.display {
+            display.reset_window_video();
             self.leave_display(view.id, display, now.monotonic_ms);
         }
         *view.follow() = Follow::default();

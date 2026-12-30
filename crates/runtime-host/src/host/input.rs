@@ -576,6 +576,19 @@ impl HostShared {
                         }
                     }
                     Err(error) => {
+                        // The ACIPB protocol knows whether Down was rejected without
+                        // execution. A reply to a later move or lift, even with the
+                        // same cause, cannot make that claim. Cleanup can still fail.
+                        let pressed_nothing = live.is_some()
+                            && error
+                                .failure_context()
+                                .acipb_failure()
+                                .is_some_and(|failure| failure.pressed_nothing);
+                        let backend_failure_effect = if pressed_nothing {
+                            EffectDisposition::NotPerformed
+                        } else {
+                            backend_failure_effect
+                        };
                         if let Err(writer) = self.append_backend_open_failure_observations(
                             &error,
                             lifecycle_links.clone(),
@@ -634,6 +647,11 @@ impl HostShared {
                                         && error.lifecycle_causes().is_empty()
                                         && error.cleanup_cause().is_none();
                                     let refusal = match error.failure_context().acipb_failure() {
+                                        Some(failure) if pressed_nothing && refused_unsent
+                                            && failure.problem.landing() == actingcommand_device::AcipbLanding::FrameStale =>
+                                        {
+                                            Some(super::live_input::press_refusal(&error))
+                                        }
                                         Some(failure)
                                             if refused_unsent
                                                 && acipb_refuses_unsent(failure.problem) =>
@@ -712,6 +730,9 @@ impl HostShared {
                                             )
                                         }));
                                     failure.destructive_started = false;
+                                    if pressed_nothing {
+                                        failure.effect = EffectDisposition::NotPerformed;
+                                    }
                                     failure
                                 }
                                 Err(error) => ActionFailure::poison(error),

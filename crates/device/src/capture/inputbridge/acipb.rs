@@ -50,7 +50,9 @@
 use super::InputBridgeSource;
 use super::answer::{InputBridgeAnswer, InputBridgeCapabilities};
 use super::check::{InputBridgeCheckNote, InputBridgeCheckProblem, inputbridge_self_check};
-use super::class::{InputBridgeStep, InputBridgeTouchFailure, InputBridgeTouchProblem};
+use super::class::{
+    InputBridgeStep, InputBridgeTouchClass, InputBridgeTouchFailure, InputBridgeTouchProblem,
+};
 use super::command::InputBridgeCommand;
 use super::frame::InputBridgeFrameFormat;
 use super::gesture::{
@@ -492,7 +494,7 @@ impl AcipbInputBackend {
             // A control frame buys one ask. The open or screen read can outlive it.
             let (screened, started) = self.screen(frame);
             if screened.is_ok()
-                && let Err(error) = context.check.before_press()
+                && let Err(error) = context.check.before_press(Some(plan.duration()))
             {
                 self.session = screened.ok();
                 return Err(error);
@@ -514,13 +516,15 @@ impl AcipbInputBackend {
             None => AcipbProblem::NotEnded,
             Some(failure) => problem_of(failure),
         };
-        let error = acipb_error(
-            "input",
-            AcipbFailure::of(problem, self.label.as_str()),
-            unconfirmed,
-        );
+        let mut detail = AcipbFailure::of(problem, self.label.as_str());
+        let pressed_nothing = context.is_some()
+            && failure.is_some_and(|failed| failed.class == InputBridgeTouchClass::PressedNothing);
+        if pressed_nothing {
+            detail = detail.with_pressed_nothing();
+        }
+        let error = acipb_error("input", detail, unconfirmed);
         match context {
-            Some(context) if problem == AcipbProblem::FrameStale => {
+            Some(context) if pressed_nothing && problem == AcipbProblem::FrameStale => {
                 Err(context.check.stale_frame(error))
             }
             _ => Err(error),

@@ -21,7 +21,8 @@ use super::{
 use crate::{
     AcipbLanding, AcipbProblem, AdbConfig, CaptureRotation, DeviceCloseAuthority, DeviceError,
     DeviceResourceCloseOutcome, DeviceResourceQuiescence, DeviceResult, InputBackend,
-    InputFrameShape,
+    InputBridgeGesture, InputCheckPhase, InputCheckStop, InputExecutionContext, InputFrameShape,
+    InputOperationCheck,
 };
 use actingcommand_contract::{
     BackendInputGeometryObservation, BackendObservationStatus, FencedWrite,
@@ -385,6 +386,60 @@ fn acipb_keep_3_an_ended_child_an_unasked_line_a_closing_answer_or_the_count_ope
 /// one down written; the next tap opens a session of its own and sends its own frames alone.
 #[test]
 fn acipb_keep_4_a_failure_after_the_press_closes_the_session_and_is_never_replayed() {
+    // On a window the same refusal of Down and of a later frame has different
+    // effects. A veto after the screen read must write no Down at all.
+    struct Window(bool);
+    impl InputOperationCheck for Window {
+        fn check(&self, _: InputCheckPhase) -> DeviceResult<Duration> {
+            panic!("a window gate does not drive the gesture's moves or lift")
+        }
+
+        fn before_press(&self, planned: Option<Duration>) -> DeviceResult<()> {
+            let tap = InputBridgeGesture::Tap { at: (1200, 540) };
+            assert_eq!(planned, Some(tap.planned().0));
+            if self.0 {
+                return Err(DeviceError::input_check_stopped(
+                    InputCheckStop::Cancelled,
+                    "window ended",
+                ));
+            }
+            Ok(())
+        }
+    }
+    for (blocked, after_down) in [(true, false), (false, false), (false, true)] {
+        let mut replies = vec![Reply::done(samples::SCREEN)];
+        if after_down {
+            replies.push(Reply::done(samples::DOWN_DONE));
+        }
+        replies.push(Reply::done(samples::DOWN_LAYOUT_CHANGED));
+        let (launcher, mut backend) = kept(replies, Vec::new());
+        backend.rest_on(Some(InputFrameShape {
+            width: 2400,
+            height: 1080,
+            rotation: Some(CaptureRotation::R90),
+        }));
+        let context = InputExecutionContext {
+            geometry: None,
+            check: Arc::new(Window(blocked)),
+        };
+        let error = backend
+            .tap_in_frame(&witness(), 1200, 540, &context)
+            .expect_err("the window gesture was refused");
+        assert_eq!(launcher.launches(), 4);
+        if blocked {
+            assert_eq!(error.input_check_stop(), Some(InputCheckStop::Cancelled));
+            assert_eq!(launcher.lines(3).len(), 3);
+        } else {
+            let failure = error.acipb_failure().expect("typed gesture refusal");
+            assert_eq!(failure.problem, AcipbProblem::LayoutChanged);
+            assert_eq!(failure.pressed_nothing, !after_down);
+            assert_eq!(launcher.lines(3).len(), if after_down { 5 } else { 4 });
+            assert_eq!(lock(&launcher.state(3)).input_closed, after_down);
+        }
+        backend
+            .close_once(DeviceCloseAuthority::LocalOnly)
+            .expect("window session closed");
+    }
     let cases = [
         (
             vec![

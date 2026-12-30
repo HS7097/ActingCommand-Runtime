@@ -12,8 +12,10 @@ segmented gesture). The client uses these finite response wait allowances:
 | Operation | Response wait |
 | --- | --- |
 | Input, including tap, key, text and reset | `B + G + B + I` |
-| LiveViewControl: take_over, poll, release | `max(B, I)` |
-| LiveViewControl: refresh | `B + B + I` |
+| LiveViewControl: take_over, poll | `max(B, I)` |
+| LiveViewControl: release; CloseLiveView on a device window | `B + I` |
+| CloseLiveView on an ordinary preview | `I` |
+| LiveViewControl: refresh | `22s + B + B + I` |
 | LiveViewControl: input | `B + G + B + I` |
 | SafeReset, which includes input and resource release | `B + B + I + 3s` |
 | ReleaseLease | `B + I` |
@@ -37,13 +39,17 @@ half-second pause, sharing the same transport check. Every vendor or ADB command
 and 695.5 s for a restart. An earlier reply ends the wait. An explicit session deadline
 still caps it, and a timeout does not resubmit the request or extend the lease.
 
-ReleaseLease needs the close allowance and transport margin.
+ReleaseLease, returning a control grant and closing its window all need the close allowance
+and transport margin. A window close cancels its wait or returns its grant in that same request.
 All duration sums are checked; overflow is a visible error before submission.
 With the existing defaults (`B = 60s`, `I = 5s`), tap waits at most 125s and
 ReleaseLease waits at most 65s for a response read. Explicit gesture duration is
 added without changing its requested execution time.
 
-For [window control](live-view.md), `G` is zero for `tap` and `back`, and `duration_ms`
+For [window control](live-view.md), refresh allows for the emulator identity check before
+the first device access: two 10 s reads plus 1 s of cleanup each. The client does not know
+which instance needs that check, so every refresh has the allowance. The video window's
+ordinary reads do not wait for the Manager. `G` is zero for `tap` and `back`, and `duration_ms`
 for `long_tap` and `swipe`. A waiting receipt completes the current call; check the same
 takeover with `poll`. No wait extends the view, lease or input frame. A successful reply
 that does not match the requested window, control id or action latches the client.

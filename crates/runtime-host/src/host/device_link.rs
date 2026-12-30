@@ -17,6 +17,9 @@
 //!   once per state, writes `device.link` and `device.connected = false`, closes the retained
 //!   session and drops the self-check facts, so the instance is available again only after a
 //!   preparation passes (§4.2).
+//! - **Window control.** Leaving `device` revokes the physical device's old control before the
+//!   transition leaves the links lock. Seeing `device` again does not restore that permission.
+//!   A new grant requires the current link's preparation, not merely a clear availability hold.
 //! - **Restore.** Back at `device`, after `device_link.settle_ms` the handset's preparation runs
 //!   on a self-check claim of its queue (`HostClaimWork::LinkRestore`, today's connection
 //!   preparation; no new claim kind). Passed: `device_link_restored` and
@@ -147,6 +150,8 @@ struct HandsetLink {
     /// The state `device_link_waiting` was last recorded for, until the link is restored.
     waiting: Option<DeviceLinkState>,
     restore: Restore,
+    /// Positive evidence for this link only. An exhausted restore is also Idle, but not ready.
+    control_prepared: bool,
     /// Since 0.12.198: why the preparation the restore waits for is not asked for, as the last tick
     /// found it.
     owed: Option<Owed>,
@@ -163,6 +168,7 @@ impl HandsetLink {
             state: None,
             waiting: None,
             restore: Restore::Idle,
+            control_prepared: false,
             owed: None,
             kicked: false,
         }
@@ -171,6 +177,7 @@ impl HandsetLink {
     /// The handset is back: the one action of a restore that ended well.
     fn restored(&mut self, instance_id: InstanceId) -> LinkAction {
         self.restore = Restore::Idle;
+        self.control_prepared = true;
         self.owed = None;
         self.waiting = None;
         LinkAction::Restored { instance_id }
@@ -599,12 +606,14 @@ impl LinkMachine {
             if previous == Some(state) {
                 continue;
             }
+            handset.control_prepared = false;
             handset.owed = None;
             if state == DeviceLinkState::Device {
                 handset.kicked = false;
                 if previous.is_none() && handset.waiting.is_none() && prepared.contains(instance_id)
                 {
                     handset.restore = Restore::Idle;
+                    handset.control_prepared = true;
                     actions.links.push(LinkAction::Linked {
                         instance_id: *instance_id,
                     });
@@ -859,6 +868,7 @@ impl LinkMachine {
 /// have made the handset available since.
 fn unwatch(instance_id: InstanceId, handset: &mut HandsetLink, links: &mut Vec<LinkAction>) {
     let was = handset.state.replace(DeviceLinkState::Unwatched);
+    handset.control_prepared = false;
     handset.restore = Restore::Idle;
     handset.owed = None;
     handset.kicked = false;
@@ -1293,10 +1303,13 @@ pub(super) fn tick(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     shared.apply_link_actions(&found, listed)?;
     let (actions, listed) = {
         let mut links = lock(&shared.device_links, HostLocation::DeviceLinkApply)?;
-        (
-            links.machine.on_tick(now_ms, &config),
-            links.machine.additions,
-        )
+        let actions = links.machine.on_tick(now_ms, &config);
+        if matches!(actions.watch, Some(WatchAction::Failed { .. })) {
+            for member in links.machine.handsets.keys() {
+                shared.revoke_live_control_member(*member)?;
+            }
+        }
+        (actions, links.machine.additions)
     };
     apply(shared, actions, listed)
 }
@@ -1345,6 +1358,27 @@ impl HostShared {
             let mut links = lock(&self.device_links, HostLocation::DeviceLinkApply)?;
             if links.generation != generation {
                 return Ok(());
+            }
+            // Only the accepted generation can revoke. A relisted alias may refer to a new
+            // phone, so ignore the old watch's unlisted entries just as on_links does. The
+            // control registry is a leaf here: revoke the frozen group atomically, without
+            // entering a scheduler, a session, or the code that returns the claim.
+            for (member, handset) in &links.machine.handsets {
+                if handset.state != Some(DeviceLinkState::Device)
+                    || links.machine.unlisted.contains(member)
+                {
+                    continue;
+                }
+                let lost = match &event {
+                    DeviceLinkWatchEvent::Links(states) => states
+                        .get(&handset.alias)
+                        .is_some_and(|state| *state != DeviceLinkState::Device),
+                    DeviceLinkWatchEvent::Ended | DeviceLinkWatchEvent::ProtocolInvalid => true,
+                    DeviceLinkWatchEvent::LinesSkipped(_) => false,
+                };
+                if lost {
+                    self.revoke_live_control_member(*member)?;
+                }
             }
             let actions = match &event {
                 DeviceLinkWatchEvent::Links(states) => {
@@ -1409,6 +1443,34 @@ impl HostShared {
     #[cfg(test)]
     pub(super) fn device_link_generation(&self) -> RuntimeHostResult<u64> {
         Ok(lock(&self.device_links, HostLocation::DeviceLinkRead)?.generation)
+    }
+
+    /// A control must not mistake `hold == None` for a confirmed link. This is also read on
+    /// the input worker before a press. Do not take the registry under the link lock.
+    pub(super) fn control_link_ready(&self, member: InstanceId) -> RuntimeHostResult<bool> {
+        {
+            let links = lock(&self.device_links, HostLocation::DeviceLinkRead)?;
+            let machine = &links.machine;
+            if let Some(handset) = machine.handsets.get(&member) {
+                return Ok(links.stopper.is_some()
+                    && machine.watch == Some(WatchState::Running)
+                    && machine.first_list == FirstList::Settled
+                    && !machine.unlisted.contains(&member)
+                    && handset.state == Some(DeviceLinkState::Device)
+                    && handset.control_prepared
+                    && handset.restore == Restore::Idle
+                    && handset.owed.is_none()
+                    && handset.waiting.is_none());
+            }
+        }
+        // Only an emulator with a real endpoint has no handset watch. In particular the
+        // gap while replacing a phone's registration does not make it an emulator.
+        Ok(
+            lock(&self.registered_instances, HostLocation::DeviceLinkRead)?
+                .get(&member)
+                .and_then(RegisteredInstance::bound_adb_endpoint)
+                .is_some_and(|endpoint| endpoint.handset().is_none()),
+        )
     }
 
     /// The link state that holds the instance (A9, the availability gate): a watched handset's

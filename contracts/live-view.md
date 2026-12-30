@@ -80,13 +80,20 @@ group. Renew the view separately: its heartbeat and `RenewLiveView` extend neith
 Control never changes existing scheduling pauses, including `instance.added`. A hold awaiting
 handoff, an expiring pause, a fence or a loan on a member can prevent control of the group.
 
-For **Hand back** (交还) or closing the window, disable input first and send `CloseLiveView`
-once on the owning connection. Closing withdraws this window's video demand and cancels its
+For **Hand back** (交还) or closing the window, disable input first and call
+`RuntimeClient::close_device_window(view_id)` once on the owning connection. It sends one
+`CloseLiveView`, allowing for backend close and transport. Closing withdraws this window's video demand and cancels its
 own queue entry or returns its lease. Do not send `release` first: that would resume video.
 Use `LiveViewControl` with `release` only to cancel control and explicitly keep watching.
 Window expiry, disconnect, rebinding, loss or expiry of the grant and host shutdown also
 revoke this authority. Cleanup cannot cancel another holder, resume a paused application
 or close another viewer's stream.
+
+After the dedicated connection opens a window, a dropped renewal, status or close receipt
+leaves the original transport error latched. The client neither reconnects nor infers that
+the operation is unsupported. Keep input disabled, discard the failed connection and do not
+resend an unconfirmed command. A new window needs a new connection and a new takeover.
+An ordinary preview keeps its previous compatibility handling.
 
 **Which picture to use.** A grant lists four booleans in `capabilities`: `tap`, `long_tap`,
 `swipe`, `back`. At least one must be true. Capture and input must be paired on the same

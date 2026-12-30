@@ -787,6 +787,9 @@ pub struct AcipbFailure {
     pub problem: crate::AcipbProblem,
     pub device_label: String,
     pub sizes: Option<AcipbFrameSizes>,
+    /// A control gesture whose position in the protocol proves that no press
+    /// happened. The cause by itself is not enough to decide that.
+    pub pressed_nothing: bool,
 }
 
 impl AcipbFailure {
@@ -796,7 +799,13 @@ impl AcipbFailure {
             problem,
             device_label: device_label.into(),
             sizes: None,
+            pressed_nothing: false,
         }
+    }
+
+    pub fn with_pressed_nothing(mut self) -> Self {
+        self.pressed_nothing = true;
+        self
     }
 }
 

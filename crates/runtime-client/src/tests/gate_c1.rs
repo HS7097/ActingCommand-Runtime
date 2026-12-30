@@ -298,12 +298,19 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
         (
             "window release",
             window(Action::Release { control_id }),
-            backend_open,
+            backend_open + io,
+        ),
+        (
+            "ordinary preview close",
+            RuntimeOperation::CloseLiveView { view_id: 7 },
+            io,
         ),
         (
             "window refresh",
             window(Action::Refresh { control_id }),
-            backend_open * 2 + io,
+            backend_open * 2
+                + io
+                + 2 * (actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT + Duration::from_secs(1)),
         ),
         (
             "window gesture",
