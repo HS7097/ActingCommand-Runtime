@@ -18,9 +18,12 @@
 mod support;
 
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, LOG_FILE, Line, Loan,
-    Mode, News, Place, ProtectedServer, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, DeviceOwnership,
+    DeviceQueries, InstalledGate, KeptGate, LOG_FILE, Line, Loan, Mode, News, Place,
+    ProtectedServer, Rules, Status, Trouble,
 };
+use actingcommand_contract::adb_child::ADB_GATE_FILE;
+use actingcommand_contract::adb_request::device_token;
 use actingcommand_device::{
     NamedProcessTree, ProcessTreeEnd, ProcessTreeRequest, ProcessTreeStdio, run_process_tree,
 };
@@ -336,14 +339,23 @@ fn answer(port: u16, request: &str) -> Vec<u8> {
     answer
 }
 
+/// A choice or service the fake server answers with just OKAY. The gate may first ask the Runtime.
+fn ask(mut stream: &TcpStream, request: &str, at_the_gate: impl FnOnce()) -> Vec<u8> {
+    stream.write_all(&framed(request)).expect("it is taken");
+    at_the_gate();
+    let mut answer = vec![0; 4];
+    stream.read_exact(&mut answer).expect("an answer");
+    if answer == b"FAIL" {
+        stream.read_to_end(&mut answer).expect("the refusal ends");
+    }
+    answer
+}
+
 /// A client that has a service of a device through the gate on `port` and holds on to it.
 fn held_connection(port: u16) -> TcpStream {
-    let mut stream = connect(port);
-    for request in ["host:transport-any", "exec:made-up"] {
-        stream.write_all(&framed(request)).expect("it is taken");
-        let mut okay = [0; 4];
-        stream.read_exact(&mut okay).expect("an answer");
-        assert_eq!(&okay, b"OKAY");
+    let stream = connect(port);
+    for request in ["host:transport:SERIAL01", "exec:made-up"] {
+        assert_eq!(ask(&stream, request, || {}), b"OKAY");
     }
     stream
 }
@@ -400,8 +412,15 @@ fn the_server_and_the_port_outlive_the_gate_and_the_next_one_takes_them_on() {
     let adb = bench.adb("protected");
     let server_port = free_port();
     let behind = (adb.as_path(), server_port);
-    let mut first = Gate::start(&bench, gate_program(), 0, behind, &["--mode", "off"]);
+    let mut first = Gate::start(
+        &bench,
+        gate_program(),
+        0,
+        behind,
+        &["--check-device-registration", "false"],
+    );
     let stood = first.once_it_stands();
+    assert!(!stood.check_device_registration);
     assert!(stood.server_started);
     assert_eq!(
         bench.starts(),
@@ -415,6 +434,8 @@ fn the_server_and_the_port_outlive_the_gate_and_the_next_one_takes_them_on() {
     assert_eq!(answer(server_port, "host:version"), VERSION);
     let next = Gate::start(&bench, gate_program(), first.port, behind, &[]);
     let stands = next.once_it_stands();
+    assert!(stands.check_device_registration);
+    assert!(ask(&connect(next.port), "host:transport:SERIAL01", || {}).starts_with(b"FAIL"));
     assert_eq!(stands.server, stood.server);
     assert!(!stands.server_started);
     assert_eq!(bench.starts().len(), 1);
@@ -605,7 +626,7 @@ fn a_gate_that_is_switched_off_leaves_another_adbs_server_until_it_is_switched_o
 
     let rules = Rules {
         mode: Mode::Observe,
-        allow: Vec::new(),
+        ..Rules::default()
     };
     let mut line = channel(port).expect("the gate's channel");
     let told = line.ask(Ask::JudgeBy { rules }, Instant::now() + WAIT);
@@ -947,6 +968,7 @@ fn a_gate_is_started_from_a_job_nobody_may_leave_and_outlives_it() {
         assert_eq!(stands.server, Place::Held { process_id }, "{job}");
         let rules = Rules {
             mode: Mode::Observe,
+            check_device_registration: false,
             allow: vec![AllowedProgram {
                 program: root.join("speaker.exe"),
                 sha256: digest.clone(),
@@ -1095,6 +1117,51 @@ fn a_program_in_an_external_steps_job_reaches_the_lent_device_alone() {
     assert_eq!(made, "OKAYOKAY000541234");
     assert_eq!(removed, "OKAY");
 
+    // A loan never admits a second adb, even a byte-for-byte copy. Neither observing nor turning
+    // off registration or the gate gives the job the other device or its row.
+    let copy = bench.adb("other");
+    assert_eq!(sha256(&copy), sha256(&adb));
+    let mut control = channel(gate.port).expect("the gate's channel");
+    for (mode, check_device_registration) in [
+        (Mode::Observe, true),
+        (Mode::Enforce, false),
+        (Mode::Off, true),
+        (Mode::Enforce, true),
+    ] {
+        let rules = Rules {
+            mode,
+            check_device_registration,
+            allow: Vec::new(),
+        };
+        let told = control.ask(Ask::JudgeBy { rules }, Instant::now() + WAIT);
+        assert!(matches!(told, Ok(Answer::Status(_))), "{told:?}");
+        let copied = asked_in(
+            &job,
+            &copy,
+            gate.port,
+            &["host:version", choices[0].as_str()],
+        );
+        assert_eq!(copied.len(), 2);
+        for answer in copied {
+            refused_for(&answer, &format!("use {}", adb.display()));
+        }
+        let answers = asked_in(
+            &job,
+            &adb,
+            gate.port,
+            &[choices[0].as_str(), choices[1].as_str(), "host:devices"],
+        );
+        assert_eq!(answers[0], "OKAY");
+        refused_for(&answers[1], "device_not_lent");
+        assert_eq!(answers[2], *devices);
+    }
+    assert!(
+        counts(gate.port)
+            .rows
+            .iter()
+            .any(|row| row.refusal == Some(AdbGateRefusal::OtherAdb) && !row.passed)
+    );
+
     drop(line);
     // The gate hears of the line's end on a thread of its own.
     let after = within_the_wait(|| {
@@ -1122,22 +1189,96 @@ fn a_program_in_an_external_steps_job_reaches_the_lent_device_alone() {
     assert_eq!(answers.lines().collect::<Vec<_>>(), ["OKAY", "OKAY"]);
 }
 
-// Over the control channel: what was judged is read, and what is to be recorded until it is said to be;
-// the rules are set and go from the next request on, `off` still refusing what touches the whole server,
-// and are what the gate says it goes by; and what is no ask, one out of its turn, or a list the gate could
-// not go by is answered as that and changes nothing.
+// The gate and the Runtime check where each other runs. In the test's installation this very test
+// program stands for the Runtime, answering the gate on a line of its own. It is also the program
+// that speaks to the gate's port, at first not on its list.
 #[test]
 fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
-    let bench = Bench::new();
-    let adb = bench.adb("protected");
-    let gate = Gate::start(&bench, gate_program(), 0, (adb.as_path(), free_port()), &[]);
-    assert_eq!(gate.once_it_stands().mode, Mode::Enforce);
-    assert!(answer(gate.port, "host:version").starts_with(b"FAIL"));
-
-    let soon = || Instant::now() + WAIT;
-    let mut line = channel(gate.port).expect("the gate's channel");
-    let Counts { rows, news, .. } = counts(gate.port);
+    const THIS: &str = stringify!(the_mode_is_set_and_the_counts_are_read_over_the_channel);
+    const PORT: &str = "ACTINGCOMMAND_TEST_GATE_PORT";
+    const RUNTIME: &str = r"runtime\actingcommand-actingd.exe";
     let this = std::env::current_exe().expect("this test program");
+    let Some(port) = std::env::var_os(PORT) else {
+        let bench = Bench::new();
+        let root = bench.folder.path();
+        let adb = bench.adb(r"tools\platform-tools");
+        bench.installation("", &sha256(&adb));
+        let program = root.join("tools").join(ADB_GATE_FILE);
+        fs::copy(gate_program(), &program).expect("the installed gate");
+        let runtime = root.join(RUNTIME);
+        fs::copy(this, &runtime).expect("the test program as the Runtime");
+        let gate = Gate::start(&bench, &program, 0, (&adb, free_port()), &[]);
+        let stood = gate.once_it_stands();
+        assert_eq!(stood.mode, Mode::Enforce);
+        assert!(stood.check_device_registration);
+        let again = Command::new(runtime)
+            .args(["--exact", THIS])
+            .env(PORT, gate.port.to_string())
+            .output()
+            .expect("the test in the installation");
+        let printed = String::from_utf8_lossy(&again.stdout);
+        assert!(
+            again.status.success() && printed.contains("1 passed"),
+            "{printed}{}; {}",
+            String::from_utf8_lossy(&again.stderr),
+            gate.said()
+        );
+        // Look at the actual reply, including any fields an older reader would discard.
+        let mut line = channel(gate.port).expect("the gate's channel");
+        line.say(&Ask::Counts).expect("ask for the counts");
+        let receipt = line
+            .line(Some(Instant::now() + WAIT))
+            .expect("an answer")
+            .expect("a line");
+        assert!(matches!(
+            serde_json::from_str::<Answer>(&receipt),
+            Ok(Answer::Counts(_))
+        ));
+        let log = gate.said();
+        assert!(log.contains("refused"), "{log}");
+        for device in [LENT, OTHER] {
+            assert!(!receipt.contains(device) && !log.contains(device));
+        }
+        gate.once_it_stands();
+        return;
+    };
+
+    let port = port
+        .to_str()
+        .expect("a port")
+        .parse::<u16>()
+        .expect("a port");
+    assert_ne!(port, ADBS_OWN_PORT);
+    let root = this
+        .parent()
+        .and_then(Path::parent)
+        .expect("an installation");
+    assert_eq!(this, root.join(RUNTIME));
+    let gate = InstalledGate::on(root, port);
+    let mut devices = gate.device_queries().expect("the Runtime's line");
+    let soon = || Instant::now() + WAIT;
+    let query = |devices: &mut dyn DeviceQueries, device: &str| {
+        assert_eq!(
+            devices.next(soon()).expect("the gate asks"),
+            Some(device_token(device).expect("a device"))
+        );
+    };
+    let mut checked = |stream: &TcpStream, request: &str, device: &str, ownership| {
+        ask(stream, request, || {
+            query(&mut *devices, device);
+            devices.answer(ownership).expect("the gate hears");
+        })
+    };
+    let [choice, other] = [LENT, OTHER].map(|device| format!("host:transport:{device}"));
+    let first = checked(&connect(port), &choice, LENT, DeviceOwnership::Managed);
+    assert!(first.starts_with(b"FAIL"));
+    let advice = String::from_utf8(first).expect("a refusal");
+    let adb = root.join(r"tools\platform-tools\adb.exe");
+    assert!(advice.contains(&adb.display().to_string()), "{advice}");
+    assert!(!advice.contains(LENT), "{advice}");
+
+    let mut line = channel(port).expect("the gate's channel");
+    let Counts { rows, news, .. } = counts(port);
     let [row] = rows.as_slice() else {
         panic!("{rows:?}");
     };
@@ -1158,11 +1299,27 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     );
     let recorded = Ask::Recorded { news: 2, lost: 0 };
     assert!(matches!(line.ask(recorded, soon()), Ok(Answer::Status(_))));
-    assert!(counts(gate.port).news.is_empty());
+    assert!(counts(port).news.is_empty());
 
-    for mode in [Mode::Observe, Mode::Off] {
+    // The next request on the same connection sees both a change of ownership and a new choice.
+    assert_eq!(answer(port, "host:version"), VERSION);
+    for (request, device) in [("exec:made-up", LENT), (other.as_str(), OTHER)] {
+        let client = connect(port);
+        assert_eq!(
+            checked(&client, &choice, LENT, DeviceOwnership::Unmanaged),
+            b"OKAY"
+        );
+        assert!(checked(&client, request, device, DeviceOwnership::Managed).starts_with(b"FAIL"));
+    }
+
+    for (mode, check_device_registration) in [
+        (Mode::Observe, true),
+        (Mode::Off, true),
+        (Mode::Enforce, false),
+    ] {
         let rules = Rules {
             mode,
+            check_device_registration,
             allow: Vec::new(),
         };
         let Ok(Answer::Status(told)) = line.ask(
@@ -1174,11 +1331,27 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
             panic!("the rules are set");
         };
         assert_eq!(told.rules(), rules);
-        assert_eq!(answer(gate.port, "host:version"), VERSION);
-        assert!(
-            answer(gate.port, "host:kill").starts_with(b"FAIL"),
-            "{mode}"
-        );
+        assert_eq!(answer(port, "host:version"), VERSION);
+        assert!(answer(port, "host:kill").starts_with(b"FAIL"), "{mode}");
+        assert!(ask(&connect(port), "host:transport-any", || {}).starts_with(b"FAIL"));
+        if mode == Mode::Observe {
+            assert_eq!(
+                checked(&connect(port), &choice, LENT, DeviceOwnership::Managed),
+                b"OKAY"
+            );
+            assert!(
+                counts(port)
+                    .rows
+                    .iter()
+                    .any(|row| row.passed && row.refusal == Some(AdbGateRefusal::NotListed))
+            );
+            assert!(
+                checked(&connect(port), &choice, LENT, DeviceOwnership::Unknown)
+                    .starts_with(b"FAIL")
+            );
+        } else {
+            assert_eq!(ask(&connect(port), &choice, || {}), b"OKAY");
+        }
     }
     let allow = vec![AllowedProgram {
         program: row.program.clone().expect("this test program"),
@@ -1186,6 +1359,7 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     }];
     let listed = Rules {
         mode: Mode::Enforce,
+        check_device_registration: true,
         allow,
     };
     let mut not_told = listed.clone();
@@ -1198,8 +1372,48 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
             "{told:?}"
         );
         assert_eq!(told == Ok(Answer::NotUnderstood), !understood);
-        assert_eq!(answer(gate.port, "host:version"), VERSION);
+        assert_eq!(ask(&connect(port), &choice, || {}), b"OKAY");
     }
+
+    // Removing this program from the list takes effect even after the server took its choice.
+    let client = connect(port);
+    assert_eq!(ask(&client, &choice, || {}), b"OKAY");
+    let rules = Rules::default();
+    let told = line.ask(Ask::JudgeBy { rules }, soon());
+    assert!(matches!(told, Ok(Answer::Status(_))), "{told:?}");
+    assert!(checked(&client, "exec:made-up", LENT, DeviceOwnership::Managed).starts_with(b"FAIL"));
+
+    // The Runtime goes away with a question outstanding. Nothing passes on the strength of the
+    // preceding answer. A new line can serve the same gate.
+    let client = connect(port);
+    assert_eq!(
+        checked(&client, &choice, LENT, DeviceOwnership::Unmanaged),
+        b"OKAY"
+    );
+    let refused = ask(&client, "exec:made-up", || {
+        query(&mut *devices, LENT);
+        drop(devices);
+    });
+    assert!(refused.starts_with(b"FAIL"));
+    let counted = counts(port);
+    let refusals = |why| {
+        counted
+            .rows
+            .iter()
+            .filter(|row| row.refusal == Some(why) && !row.passed)
+            .map(|row| row.count)
+            .sum::<u64>()
+    };
+    assert_eq!(refusals(AdbGateRefusal::RegistryUnavailable), 2);
+    assert_eq!(refusals(AdbGateRefusal::TargetUnknown), 3);
+    let mut devices = gate.device_queries().expect("the new line");
+    let allowed = ask(&connect(port), &other, || {
+        query(&mut *devices, OTHER);
+        devices
+            .answer(DeviceOwnership::Unmanaged)
+            .expect("the gate hears");
+    });
+    assert_eq!(allowed, b"OKAY");
 
     line.say(&"no ask").expect("the gate takes it");
     let answered = line.line(Some(soon())).expect("an answer").expect("a line");
@@ -1208,5 +1422,4 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
         Answer::NotUnderstood
     );
     assert_eq!(line.ask(Ask::Taken, soon()), Ok(Answer::NotUnderstood));
-    gate.once_it_stands();
 }

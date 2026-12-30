@@ -9,10 +9,13 @@
 //! - **No gate, no watch.** While the adb server is on adb's own port, the default, and in a Runtime
 //!   that runs from no installation, actingd hands the host no gate ([`RuntimeHostConfig::with_adb_gate`])
 //!   and there is no thread, no question and no record.
-//! - **The rules.** `adb_gate.mode` and `adb_gate.allow` in effect are compared with what the gate says
+//! - **The rules.** The mode, program list and device check in effect are compared with what the gate says
 //!   it goes by at every look, one every [`LOOK_MS`], and at once after an instruction changed one of
 //!   them; the gate is told them where they differ. So a gate that was started anew, which begins with
 //!   the configuration file's, has them within a look, and nothing has to be remembered of it.
+//! - **The devices.** On a line of its own the gate asks about one target at a time, by digest alone.
+//!   Each answer is of the registered set then, even under a pause. Neither a device nor a previous
+//!   answer is consulted. Losing the line leaves the gate without an answer until it takes another.
 //! - **What it did.** Each first refusal of a program for a reason, each adb server it ended on adb's own
 //!   port, since 0.12.198 the first one it ended of each program on another, each one of another program's
 //!   it left there (once a day at most for each program and reason), the real server it started or took on
@@ -46,9 +49,9 @@
 //! - **What an external step lends** (since 0.12.198; `contracts/linear-steps.md`, "External steps", "The
 //!   adb gate"; [`HostShared::step_at_gate`]). Right before the program of a step starts, the gate is told
 //!   the job it will run in and the one device it is lent, and forgets both once the program's tree has
-//!   ended, or this process has. A gate that does not take that stops no step: it is one warning, and the
-//!   watch tells it again every [`WATCH_TICK`] while the step runs, as it does a gate that came in place of
-//!   the one that was told.
+//!   ended, or this process has. Without a job visible across sessions the program is not started.
+//!   When the job has such a name but the gate does not answer, the watch tells it again every
+//!   [`WATCH_TICK`] while the step runs, as it does a gate that came in place of the one that was told.
 //!
 //! Nothing the gate says or does not say stops the Runtime, whose own adb does not go through it; only a
 //! failure of the ledger does, as everywhere.
@@ -56,15 +59,18 @@
 use super::*;
 use crate::codes::ConfigHostLocation;
 use actingcommand_adb_gate_link::{
-    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts, HeldLoan,
-    KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
+    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts,
+    DeviceOwnership, HeldLoan, KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
 };
-use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
-use actingcommand_device::{NamedProcessTree, ProcessTreeSystem, ProcessTreeSystemError};
-use actingcommand_runtime_config::adb_gate::{ALLOW, AdbGateConfig, MODE};
+use actingcommand_device::{NamedProcessTree, ProcessTreeSystemError};
+use actingcommand_execution_kernel::HandsetEndpoint;
+use actingcommand_runtime_config::adb_gate::{
+    ALLOW, AdbGateConfig, CHECK_DEVICE_REGISTRATION, MODE,
+};
 use std::ffi::OsString;
 
 /// How often the watch looks whether there is something to do and whether the Runtime stops.
@@ -116,7 +122,7 @@ const COUNTS_INCOMPLETE: &str = "counts_incomplete";
 pub(super) struct AdbGateWatch {
     /// The gate the Runtime keeps; none where there is to be none.
     gate: Option<Arc<dyn KeptGate>>,
-    thread: Mutex<Option<JoinHandle<RuntimeHostResult<()>>>>,
+    threads: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
     /// An instruction changed the rules: the next tick looks at once.
     changed: AtomicBool,
     /// Held by the watch alone, while it records.
@@ -139,7 +145,7 @@ struct Step {
 }
 
 /// One external step the watch has the gate know of; dropped, the gate forgets it.
-struct StepLoan<'a> {
+pub(super) struct StepLoan<'a> {
     watch: &'a AdbGateWatch,
     number: u64,
 }
@@ -152,19 +158,17 @@ impl Drop for StepLoan<'_> {
     }
 }
 
-/// An external step as the gate knows it, for as long as its program runs: its job, and what is lent
-/// there.
-pub(super) struct StepAtGate<'a> {
-    /// The gate forgets the loan before the job goes, and with it the name another step's may get.
-    _loan: Option<StepLoan<'a>>,
-    job: Option<NamedProcessTree>,
-}
-
-impl StepAtGate<'_> {
-    /// What the step's program is started among: the job the gate knows it by; none where there is none.
-    pub(super) fn system(&self) -> Option<&dyn ProcessTreeSystem> {
-        self.job.as_ref().map(|job| job as &dyn ProcessTreeSystem)
-    }
+/// Only a Runtime without a gate may start an external step in an unnamed job.
+pub(super) enum StepAtGate<'a> {
+    NoGate,
+    Named {
+        // The gate forgets the loan before the job goes, and with it the name another step may get.
+        _loan: StepLoan<'a>,
+        job: NamedProcessTree,
+    },
+    Refused {
+        os_error: Option<u32>,
+    },
 }
 
 /// A program and why it is refused: the program by its file's name and its bytes, wherever it lies.
@@ -290,7 +294,7 @@ impl AdbGateWatch {
     pub(super) fn new(gate: Option<Arc<dyn KeptGate>>) -> Self {
         Self {
             gate,
-            thread: Mutex::new(None),
+            threads: Mutex::default(),
             changed: AtomicBool::new(false),
             memory: Mutex::default(),
             steps: Mutex::default(),
@@ -304,11 +308,10 @@ impl AdbGateWatch {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Has the gate go by `loan` until what is given is dropped, and why it does not yet; none where there
-    /// is no gate.
-    fn lend(&self, loan: Loan) -> Option<(StepLoan<'_>, Option<Trouble>)> {
+    /// Has the gate go by `loan` until what is given is dropped, and why it does not yet.
+    fn lend(&self, gate: &dyn KeptGate, loan: Loan) -> (StepLoan<'_>, Option<Trouble>) {
         // Not under the lock: a gate that does not answer takes seconds.
-        let (held, trouble) = match self.gate.as_ref()?.lend(&loan) {
+        let (held, trouble) = match gate.lend(&loan) {
             Ok(held) => (Some(held), None),
             Err(trouble) => (None, Some(trouble)),
         };
@@ -320,7 +323,7 @@ impl AdbGateWatch {
             watch: self,
             number,
         };
-        Some((step, trouble))
+        (step, trouble)
     }
 
     /// Tells `gate` each loan again that it does not go by: one it did not take before, and one another
@@ -351,7 +354,7 @@ impl AdbGateWatch {
 
     /// An instruction set or cleared `keys`: where one is a rule of the gate's, the next tick tells it.
     pub(super) fn settings_changed<'k>(&self, mut keys: impl Iterator<Item = &'k str>) {
-        if keys.any(|key| key == MODE || key == ALLOW) {
+        if keys.any(|key| matches!(key, MODE | ALLOW | CHECK_DEVICE_REGISTRATION)) {
             self.changed.store(true, Ordering::Release);
         }
     }
@@ -363,37 +366,107 @@ pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     if shared.adb_gate.gate.is_none() {
         return shared.forget_adb_gate();
     }
-    let mut thread = lock(&shared.adb_gate.thread, HostLocation::RecordAdbGate)?;
-    if thread.is_some() {
+    let mut threads = lock(&shared.adb_gate.threads, HostLocation::RecordAdbGate)?;
+    if !threads.is_empty() {
         return Ok(());
     }
-    let watched = Arc::clone(shared);
-    let started = thread::Builder::new()
-        .name("actingcommand-runtime-adb-gate-watch".to_string())
-        .spawn(move || watch_loop(&watched))
-        .map_err(|_| {
-            RuntimeHostError::fatal(
+    // A look at the gate may take seconds. A device question never waits behind it, and cannot
+    // hold up a loan or the next look.
+    type Watch = fn(&HostShared) -> RuntimeHostResult<()>;
+    for (name, run) in [
+        ("actingcommand-runtime-adb-gate-watch", watch_loop as Watch),
+        ("actingcommand-runtime-adb-gate-devices", device_loop),
+    ] {
+        let watched = Arc::clone(shared);
+        let started = thread::Builder::new().name(name.to_owned()).spawn(move || {
+            let result = run(&watched);
+            if let Err(error) = &result {
+                watched.fatal.mark(error.clone())?;
+            }
+            result
+        });
+        let Ok(started) = started else {
+            drop(threads);
+            let error = RuntimeHostError::fatal(
                 HostCode::RuntimeMonitorSpawnFailed,
                 HostLocation::RecordAdbGate,
                 RuntimeErrorCode::RuntimeHalted,
-            )
-        })?;
-    *thread = Some(started);
+            );
+            shared.fatal.mark(error.clone())?;
+            return Err(error);
+        };
+        threads.push(started);
+    }
     Ok(())
 }
 
 /// Joins the watch, which ends with the shutdown request.
 pub(super) fn stop(shared: &HostShared) -> RuntimeHostResult<()> {
-    let thread = lock(&shared.adb_gate.thread, HostLocation::RecordAdbGate)?.take();
-    join_runtime_thread(thread, HostLocation::RecordAdbGate)
+    let threads = std::mem::take(&mut *lock(
+        &shared.adb_gate.threads,
+        HostLocation::RecordAdbGate,
+    )?);
+    let mut result = Ok(());
+    for thread in threads {
+        result = result.and(join_runtime_thread(
+            Some(thread),
+            HostLocation::RecordAdbGate,
+        ));
+    }
+    result
 }
 
 /// Only a failure the Runtime does not survive ends the watch early, and marks the Runtime.
 fn watch_loop(shared: &HostShared) -> RuntimeHostResult<()> {
     while !shared.fatal.is_shutdown_requested() {
-        if let Err(error) = shared.adb_gate_tick() {
-            shared.fatal.mark(error.clone())?;
-            return Err(error);
+        shared.adb_gate_tick()?;
+        thread::sleep(WATCH_TICK);
+    }
+    Ok(())
+}
+
+/// Serve one line at a time, dropping it on any failure. Report the first trouble until a new
+/// line answers; a gate started anew gets the registered set at its very first question.
+fn device_loop(shared: &HostShared) -> RuntimeHostResult<()> {
+    let Some(gate) = &shared.adb_gate.gate else {
+        return Ok(());
+    };
+    let mut reported = false;
+    while !shared.fatal.is_shutdown_requested() {
+        let trouble = match gate.device_queries() {
+            Ok(mut line) => {
+                reported = false;
+                loop {
+                    if shared.fatal.is_shutdown_requested() {
+                        return Ok(());
+                    }
+                    let target = match line.next(Instant::now() + WATCH_TICK) {
+                        Ok(Some(target)) => target,
+                        Ok(None) => continue,
+                        Err(trouble) => break trouble,
+                    };
+                    let ownership = shared.adb_device_ownership(target)?;
+                    if shared.fatal.is_shutdown_requested() {
+                        return Ok(());
+                    }
+                    if let Err(trouble) = line.answer(ownership) {
+                        break trouble;
+                    }
+                }
+            }
+            Err(trouble) => trouble,
+        };
+        if shared.fatal.is_shutdown_requested() {
+            return Ok(());
+        }
+        if !reported {
+            let mut warning = Outcome::new(AdbGateCode::AdbGateRegistryUnavailable)
+                .adb_gate_trouble(trouble.kind);
+            if let Some(number) = trouble.os_error {
+                warning = warning.os_error(number);
+            }
+            shared.record_adb_gate(warning)?;
+            reported = true;
         }
         thread::sleep(WATCH_TICK);
     }
@@ -408,8 +481,12 @@ fn asked(gate: &dyn KeptGate, rules: &Rules) -> Result<(Status, Counts), Trouble
     };
     let mut stands = status(gate.ask(Ask::Status)?)?;
     if stands.rules() != *rules {
-        let rules = rules.clone();
-        stands = status(gate.ask(Ask::JudgeBy { rules })?)?;
+        stands = status(gate.ask(Ask::JudgeBy {
+            rules: rules.clone(),
+        })?)?;
+        if stands.rules() != *rules {
+            return Err(Trouble::of(AdbGateTrouble::Silent));
+        }
     }
     match gate.ask(Ask::Counts)? {
         Answer::Counts(counts) => Ok((stands, *counts)),
@@ -477,6 +554,60 @@ fn is_new<T: Ord>(known: &mut BTreeSet<T>, who: T) -> bool {
 }
 
 impl HostShared {
+    /// The same short registration lock as admission, removal and rebinding. No pipe or device
+    /// operation under it. A pause, a missing lease or a disconnected phone releases no binding.
+    fn adb_device_ownership(&self, target: [u8; 32]) -> RuntimeHostResult<DeviceOwnership> {
+        let registered = match self.registered_instances.try_lock() {
+            Ok(registered) => registered,
+            Err(TryLockError::WouldBlock) => return Ok(DeviceOwnership::Unknown),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(lock_poison_error(HostLocation::RecordAdbGate));
+            }
+        };
+        let mut other = DeviceOwnership::Unmanaged;
+        for instance in registered.values() {
+            if instance.provenance() == ExecutionBackendProvenance::FixtureSimulation {
+                continue;
+            }
+            if instance.unresolved_emulator().is_some() {
+                other = DeviceOwnership::Unknown;
+                continue;
+            }
+            let Some(endpoint) = instance.bound_adb_endpoint() else {
+                // A stopped emulator has no assigned port. Do not guess one from its index.
+                if !instance.endpoint_pending()
+                    || !matches!(
+                        instance.emulator_state,
+                        actingcommand_contract::EmulatorRunningState::Off { .. }
+                    )
+                {
+                    other = DeviceOwnership::Unknown;
+                }
+                continue;
+            };
+            let bound = match endpoint.handset() {
+                Some(HandsetEndpoint::Ios(_) | HandsetEndpoint::Unbound) => continue,
+                Some(HandsetEndpoint::Bound(phone)) => device_token(phone.serial().adb_arg()),
+                // An explicit serial predating handset bindings is redacted in the host's
+                // audit label. Only the provider's in-memory application target has its value.
+                None if endpoint.serial_configured() => self
+                    .execution()?
+                    .external_runner_device(&instance.instance_alias)
+                    .and_then(|device| device_token(&device.address)),
+                None if endpoint.host().parse::<std::net::Ipv6Addr>().is_ok() => {
+                    device_token(&format!("[{}]:{}", endpoint.host(), endpoint.port()))
+                }
+                None => device_token(&format!("{}:{}", endpoint.host(), endpoint.port())),
+            };
+            match bound {
+                Some(token) if token == target => return Ok(DeviceOwnership::Managed),
+                Some(_) => {}
+                None => other = DeviceOwnership::Unknown,
+            }
+        }
+        Ok(other)
+    }
+
     /// The section in effect; a failure of it is the Runtime's, since every change of it is checked.
     fn adb_gate_section(&self) -> RuntimeHostResult<AdbGateConfig> {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
@@ -491,51 +622,41 @@ impl HostShared {
             })
     }
 
-    /// Has the external step `operation_label` of the runner `runner`, which is about to start its program
-    /// and lends it `device`, or no device, known to the gate until what is given is dropped; none where
-    /// the Runtime keeps no gate. A gate that cannot be told, or that may not see the job, stops no step,
-    /// whose program has the adb guard all the same: that is one warning under `links`, and only a failure
-    /// to record it is the error.
+    /// A gate in another session must be able to identify the job, even one that takes over later.
+    /// Refuse before lending or starting if no such job could be made. A gate that does not answer
+    /// for a globally named job is told again by the watch. Either trouble is a warning under `links`.
     pub(super) fn step_at_gate(
         &self,
         operation_label: &str,
         runner: &str,
         device: Option<&str>,
         links: &EventLinksDraft,
-    ) -> Result<Option<StepAtGate<'_>>, RequestFailure> {
-        if self.adb_gate.gate.is_none() {
-            return Ok(None);
-        }
-        let (at_gate, trouble) = match NamedProcessTree::new() {
+    ) -> Result<StepAtGate<'_>, RequestFailure> {
+        let Some(gate) = &self.adb_gate.gate else {
+            return Ok(StepAtGate::NoGate);
+        };
+        let named = NamedProcessTree::new().and_then(|job| match job.session_alone() {
+            Some(number) => Err(ProcessTreeSystemError::Os(number)),
+            None => Ok(job),
+        });
+        let (at_gate, trouble) = match named {
             Ok(job) => {
-                let (loan, trouble) = self
-                    .adb_gate
-                    .lend(Loan {
+                let (loan, trouble) = self.adb_gate.lend(
+                    gate.as_ref(),
+                    Loan {
                         job: job.number(),
                         device: device.map(str::to_owned),
-                    })
-                    .unzip();
-                // The gate that took it knows the step by that name; one in another session would not.
-                let unnamed = job.session_alone().map(|os_error| {
-                    Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(Some(os_error))
-                });
-                let at_gate = StepAtGate {
-                    _loan: loan,
-                    job: Some(job),
-                };
-                (at_gate, trouble.flatten().or(unnamed))
+                    },
+                );
+                (StepAtGate::Named { _loan: loan, job }, trouble)
             }
             Err(error) => {
                 let os_error = match error {
                     ProcessTreeSystemError::Os(number) => Some(number),
                     ProcessTreeSystemError::Io(_) | ProcessTreeSystemError::Unsupported => None,
                 };
-                let at_gate = StepAtGate {
-                    _loan: None,
-                    job: None,
-                };
                 let unnamed = Trouble::of(AdbGateTrouble::JobUnnamed).with_os_error(os_error);
-                (at_gate, Some(unnamed))
+                (StepAtGate::Refused { os_error }, Some(unnamed))
             }
         };
         if let Some(trouble) = trouble {
@@ -545,7 +666,7 @@ impl HostShared {
                 .external_runner(runner);
             self.warn_external_step(untold, links.clone())?;
         }
-        Ok(Some(at_gate))
+        Ok(at_gate)
     }
 
     /// One tick: what the gate does not know of the external steps that run, and a look at the gate when
@@ -995,6 +1116,10 @@ fn standing_row(status: &Status, totals: &Totals, incomplete: bool, closers: &Cl
             FactScalar::String(status.mode.word().to_owned()),
         ),
         (
+            "check_device_registration".to_owned(),
+            FactScalar::Boolean(status.check_device_registration),
+        ),
+        (
             "allowed_programs".to_owned(),
             integer(status.allow.len() as u64),
         ),
@@ -1093,7 +1218,8 @@ impl RuntimeHost {
         during: impl FnOnce(Option<AdbGateTrouble>),
     ) -> RuntimeHostResult<()> {
         let shared = self.shared_ref(HostLocation::RecordAdbGate)?;
-        let (step, trouble) = shared.adb_gate.lend(loan).expect("a gate");
+        let gate = shared.adb_gate.gate.as_deref().expect("a gate");
+        let (step, trouble) = shared.adb_gate.lend(gate, loan);
         during(trouble.map(|trouble| trouble.kind));
         drop(step);
         Ok(())

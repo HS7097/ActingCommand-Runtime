@@ -22,6 +22,8 @@ actingcommand-runtime-config = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+# The process at the other end of the Runtime's device line.
+actingcommand-host-metrics = { workspace = true }
 serde_json = { workspace = true }
 # The named pipe and the descriptor that opens it to the current user alone.
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_IO", "Win32_System_Pipes"] }

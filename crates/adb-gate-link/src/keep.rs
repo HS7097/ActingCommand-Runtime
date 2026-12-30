@@ -19,7 +19,7 @@
 //! file's. One that stands is told them too while no Runtime runs ([`RulesFor`]); a Runtime tells it the
 //! ones in effect itself (`crates/runtime-host/src/host/adb_gate.rs`), over [`InstalledGate`].
 
-use crate::asked::{HeldLoan, KeptGate};
+use crate::asked::{DeviceQueries, HeldLoan, KeptGate};
 use crate::codes::{AdbGateCode, AdbGateTrouble};
 use crate::pipe::{Line, Unanswered};
 use crate::start::{GateStart, same_place};
@@ -98,30 +98,39 @@ impl Gates for InstalledGates {
     }
 }
 
-/// The gate on adb's own port, where it is the one of the installation it is made for.
+/// A gate of this installation, normally on adb's own port.
 pub struct InstalledGate {
     program: PathBuf,
+    port: u16,
 }
 
 impl InstalledGate {
     /// The gate of the installation at `install_root`.
     pub fn of(install_root: &Path) -> Self {
+        Self::on(install_root, DEFAULT_ADB_SERVER_PORT)
+    }
+
+    /// The same installation's gate on an explicitly chosen port.
+    pub fn on(install_root: &Path, port: u16) -> Self {
         Self {
             program: install_root.join("tools").join(ADB_GATE_FILE),
+            port,
         }
     }
 }
 
 impl KeptGate for InstalledGate {
     fn ask(&self, ask: Ask) -> Result<Answer, Trouble> {
-        ask_own(&self.program, ask, |ask| {
-            answer(DEFAULT_ADB_SERVER_PORT, ask)
-        })
+        // Only device_queries can verify and hold the dedicated line.
+        if ask == Ask::ServeDevices {
+            return Err(untold(Unanswered::Garbled));
+        }
+        ask_own(&self.program, ask, |ask| answer(self.port, ask))
     }
 
     fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
         let until = Instant::now() + ANSWER;
-        let mut line = Line::open(DEFAULT_ADB_SERVER_PORT, until).map_err(untold)?;
+        let mut line = Line::open(self.port, until).map_err(untold)?;
         let ask = Ask::Lend { loan: loan.clone() };
         match ask_own(&self.program, ask, |ask| line.ask(ask, until))? {
             Answer::Lent => Ok(Box::new(HeldLine(line))),
@@ -130,6 +139,13 @@ impl KeptGate for InstalledGate {
             }
             _ => Err(untold(Unanswered::Garbled)),
         }
+    }
+
+    fn device_queries(&self) -> Result<Box<dyn DeviceQueries>, Trouble> {
+        let until = Instant::now() + ANSWER;
+        Line::open(self.port, until)
+            .map_err(untold)?
+            .device_queries(&self.program, until)
     }
 }
 
@@ -163,7 +179,7 @@ pub(crate) fn ask_own(
 }
 
 /// What it means that the gate gave no answer.
-fn untold(why: Unanswered) -> Trouble {
+pub(crate) fn untold(why: Unanswered) -> Trouble {
     match why {
         Unanswered::Nobody => Trouble::of(AdbGateTrouble::Absent),
         Unanswered::Refused(os_error) => {
@@ -229,10 +245,11 @@ impl Kept {
             return self;
         }
         match gates.tell(rules) {
-            Ok(status) => Self {
+            Ok(status) if status.rules() == *rules => Self {
                 status: Some(status),
                 ..self
             },
+            Ok(_) => self.but(&untold(Unanswered::Garbled)),
             Err(why) => self.but(&untold(why)),
         }
     }

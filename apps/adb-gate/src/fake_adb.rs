@@ -146,6 +146,7 @@ fn start_a_gate(lets_go: bool, install_root: &Path, gate: &[String]) -> ExitCode
     };
     let rules = Rules {
         mode: Mode::Observe,
+        check_device_registration: false,
         allow: vec![AllowedProgram {
             program: install_root.join("speaker.exe"),
             sha256: sha256.clone(),
