@@ -90,10 +90,18 @@ impl HostShared {
                 if record.other_emulator.is_some() {
                     continue;
                 }
-                record.emulator_state = instances
+                let reported = instances
                     .iter()
-                    .find(|instance| instance.instance_index == index)
-                    .map_or(EmulatorRunningState::Unknown, |instance| {
+                    .find(|instance| instance.instance_index == index);
+                if let Some(instance) = reported {
+                    self.observe_display_binding(
+                        record,
+                        instance.adb_port,
+                        Some(&instance.instance_name),
+                    );
+                }
+                record.emulator_state =
+                    reported.map_or(EmulatorRunningState::Unknown, |instance| {
                         EmulatorRunningState::observed(instance.running, observed_at_unix_ms)
                     });
             }

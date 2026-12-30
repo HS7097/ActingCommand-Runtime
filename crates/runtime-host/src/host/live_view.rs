@@ -14,6 +14,7 @@
 //!   (`ExecutionKernel::frame_tap`), the named one's first, so a frame any of their sessions takes,
 //!   or the stream any of them handed, reaches the view, and its slot names that application.
 //! - **Device windows** (`window_for`) pin the named instance's binding and follow only video.
+//!   Other sources are the device's current members, including those added after the open.
 //!   They use the same stream handles as previews, but never subscribe to a tap's frames,
 //!   including while the managed stream opens or retries. They answer `stream` and `scrcpy`
 //!   from the start and wait `paused` `backend_not_streaming` when no other pause applies.
@@ -105,8 +106,9 @@
 //! view's open to the ledger's capture queue (S5; the queue's lock, a leaf no commit is waited for
 //! under), so that no end of the view is recorded before it. A view's follow
 //! lock (the stream it follows, its buffer) is taken by a serve that reads the stream, with no
-//! other lock held, and under it the view's state lock and the stream's own; a grant also takes
-//! it alone to forget the old stream. An end and a serve of the tap only try it, so ending a view never
+//! other lock held, and under it the view's state lock, the stream's own and, before a window
+//! publishes, the tap's stream lock alone to confirm the handover. A grant takes the follow
+//! lock alone to forget the old stream. An end and a serve of the tap only try it, so a close never
 //! waits for its writer, and the writer holds no lock while it waits on the stream. A view's state
 //! lock is taken with no table lock held, and under it only the tap points' lists of mailboxes (to
 //! subscribe or unsubscribe the view) and the mailbox's own locks (its slot and its spares,
@@ -1112,11 +1114,16 @@ impl HostShared {
         // Count this view before answering, even if its writer has not run yet. Closing another
         // window straight after this answer must not take down their shared stream. The keeper
         // still performs the open, and the writer and request use the same idempotent demand.
-        if view.display.is_some()
-            && conditions.level_cap > 0
-            && session_stream(&view.taps).is_none()
-        {
-            self.managed_stream(&view, &conditions, false, true, now);
+        if view.display.is_some() && conditions.level_cap > 0 {
+            match self.live_view_session(&view) {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    self.managed_stream(&view, &conditions, false, true, now);
+                }
+                Err(end) => {
+                    self.end_live_view(&view, end, now.unix_ms, true);
+                }
+            }
         }
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
@@ -1641,6 +1648,42 @@ impl HostShared {
         })
     }
 
+    /// A preview has fixed mailbox subscriptions. A window has none: prefer its own tap, then
+    /// look at the current members, including applications that joined after the open. Check
+    /// the actual membership again after taking a handle. A departing source loses only its
+    /// place as a source; losing the window's own registration ends the window.
+    fn live_view_session(&self, view: &View) -> Result<Option<Followed>, LiveViewEnd> {
+        if view.request.window_for.is_none() {
+            return Ok(session_stream(&view.taps));
+        }
+        let display = view.display.as_ref().ok_or(LiveViewEnd::InternalFailure)?;
+        let named = view.taps.first().ok_or(LiveViewEnd::InternalFailure)?;
+        let own = session_stream(std::slice::from_ref(named));
+        if own.is_none() && self.in_group_of_several(view.instance_id) {
+            let kernel = self.execution().map_err(|_| LiveViewEnd::InternalFailure)?;
+            let others = self
+                .others_on_device(view.instance_id)
+                .map_err(|_| LiveViewEnd::InternalFailure)?;
+            for (id, alias) in others {
+                let tap = kernel.frame_tap(&alias);
+                if let Some(followed) = session_stream(std::slice::from_ref(&tap))
+                    && self
+                        .window_current(display, Some((id, &alias)))
+                        .map_err(|_| LiveViewEnd::InternalFailure)?
+                {
+                    return Ok(Some(followed));
+                }
+            }
+        }
+        if !self
+            .window_current(display, None)
+            .map_err(|_| LiveViewEnd::InternalFailure)?
+        {
+            return Err(LiveViewEnd::InstanceRemoved);
+        }
+        Ok(own)
+    }
+
     /// Serves `view` now: its lease, its state, whether it follows the device's stream or the
     /// tap, the frame or the picture due, its counts, its heartbeat, its spares and its gate.
     /// `reads_stream`: whether this serve may read the device's stream (the writer and a request
@@ -1676,27 +1719,22 @@ impl HostShared {
             return None;
         }
         let held = view.request.window_for.is_some() && view.state().held();
-        let session = if held {
-            None
-        } else {
-            session_stream(&view.taps)
-        };
-        if let Some(display) = &view.display {
-            let alias = session
+        if held {
+            // While held only validate the pin. Neither a newly joined member's stream nor
+            // the managed stream may replace the controller's published frame.
+            let end = match view
+                .display
                 .as_ref()
-                .and_then(|source| source.session.as_ref())
-                .map(|tap| tap.alias());
-            let end = match self.window_current(display, alias) {
-                Ok(true) => None,
-                Ok(false) => Some(LiveViewEnd::InstanceRemoved),
-                Err(_) => Some(LiveViewEnd::InternalFailure),
+                .map(|display| self.window_current(display, None))
+            {
+                Some(Ok(true)) => None,
+                Some(Ok(false)) => Some(LiveViewEnd::InstanceRemoved),
+                Some(Err(_)) | None => Some(LiveViewEnd::InternalFailure),
             };
             if let Some(end) = end {
                 self.end_live_view(view, end, now.unix_ms, true);
                 return None;
             }
-        }
-        if held {
             let mut state = view.state();
             if state.held() {
                 state.beat(now.unix_ms);
@@ -1705,6 +1743,13 @@ impl HostShared {
             // Released while checking the binding. Start afresh with the current session.
             return Some(Wake::Mailbox(Duration::ZERO));
         }
+        let session = match self.live_view_session(view) {
+            Ok(session) => session,
+            Err(end) => {
+                self.end_live_view(view, end, now.unix_ms, true);
+                return None;
+            }
+        };
         let managed = self.managed_stream(view, &conditions, session.is_some(), reads_stream, now);
         let idle = Idle {
             pause: view.idle_pause(),
@@ -1964,6 +2009,11 @@ impl HostShared {
             }
             LiveStreamWait::Ended => {
                 drop(follow);
+                if view.request.window_for.is_some() {
+                    // Another member may already be streaming. Select again before starting
+                    // a managed stream for this window.
+                    return Ok(Some(Wake::Mailbox(Duration::ZERO)));
+                }
                 // The managed stream as it is now: it may be the one that ended.
                 let managed = self.managed_stream(view, conditions, false, true, now);
                 let idle = Idle {
@@ -1998,11 +2048,29 @@ impl HostShared {
             geometry: picture.geometry().map(placed_by_stream),
             pixels: &follow.pixels,
         };
+        // The worker may have withdrawn the handle while we were sampling. Tap points are
+        // keyed by alias and outlive removal, so check this exact stream, not just its alias.
+        if view.request.window_for.is_some()
+            && followed.session.as_ref().is_some_and(|tap| {
+                tap.stream()
+                    .is_none_or(|current| !current.same_stream(stream))
+            })
+        {
+            *follow = Follow::default();
+            return Ok(Some(Wake::Mailbox(Duration::ZERO)));
+        }
         let mut state = view.state();
         if matches!(state.shown.phase, Phase::Ended(_)) {
             drop(state);
             *follow = Follow::default();
             return Ok(None);
+        }
+        if view
+            .display
+            .as_ref()
+            .is_some_and(ViewDisplay::window_revoked)
+        {
+            return Err(LiveViewEnd::InstanceRemoved);
         }
         // The grant may have arrived while the video was being sampled outside this lock.
         if state.held() {
