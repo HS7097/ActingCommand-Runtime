@@ -77,8 +77,9 @@ pub static READ_HERE: [Reads; 32] = [
             "mumu_index",
             "touch_backend",
             "capture_backend",
-            // Fix round 1: the emulator's entry put back as it was, alone.
+            // Restore takes no device parameters. Either form can forbid a restart.
             "restore",
+            "hot_only",
         ],
     ),
     // Workflow #513 B1-3b: the instance taken out while the Runtime runs.
