@@ -1839,8 +1839,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     operation interrupted. With **no Runtime**, once the owner lock and process check prove it stopped,
     an unconfirmed move is never advanced: put the files back in reverse order, including before the first
     send, and refuse `runtime_not_running`. Another writer's version is never overwritten. No pause is
-    lifted or asserted; `next` names `up` and `instance_device` for after a person checks the instance and
-    its pause. A second stop during this return resumes the return unless a Runtime proves the new selection.
+    lifted or asserted. Only the default mode offers `next.up`. After a person checks the instance
+    and its pause, `next.instance_device` names the command to use, retaining `--hot-only` when given.
+    A second stop during this return resumes the return unless a Runtime proves the new selection.
     `undo`
     puts both files back until the apply is sent, or once no Runtime runs; after that it is `change_applied`,
     `next` naming `op resume`, or of an ended operation the change back. `config replace` and `config restore` of
