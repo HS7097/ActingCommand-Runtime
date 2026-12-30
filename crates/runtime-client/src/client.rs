@@ -1222,8 +1222,28 @@ impl RuntimeClient {
     /// `runtime-client` 25 or later; a Runtime that does not know the member and drops the
     /// connection is reported as `runtime_operation_unsupported`, as `pool_view` reports it.
     pub fn status_with_pending_move(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_pending_move())
+    }
+
+    /// Asks for each instance pause's deadline, if any, on a console connection. Set
+    /// `with_pending_move` to ask for the pending move in the same read. Call only when the
+    /// connected Runtime's manifest includes `runtime-client` 49. An older Runtime that drops
+    /// the request is reported as for [`Self::status_with_pending_move`]; no read is replayed.
+    pub fn status_with_pause_expiry(
+        &self,
+        with_pending_move: bool,
+    ) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_pause_expiry(
+            with_pending_move,
+        ))
+    }
+
+    fn extended_status(
+        &self,
+        request: RuntimeOperation,
+    ) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
         const OPERATION: Location = ClientLocation::RuntimeStatus.location();
-        match self.send_or_dropped(OPERATION, RuntimeOperation::status_with_pending_move())? {
+        match self.send_or_dropped(OPERATION, request)? {
             SentOutcome::Answered(result) => match *result {
                 RuntimeResult::Status { status } => Ok(status),
                 _ => Err(self.unexpected_result(OPERATION)),

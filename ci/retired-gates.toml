@@ -5007,3 +5007,18 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Device window control (contracts/component-interfaces.md, runtime-client revision 48: LiveViewControl)"
 reason = "Renamed for the declared range [18, 48] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so, in the same apps.toml row."
+
+# Pause deadlines on request (runtime-client [18, 49]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_48"
+ruling = "Status with pause expiry (contracts/component-interfaces.md, runtime-client revision 49: Status.with_pause_expiry)"
+reason = "Renamed for the declared range [18, 49]; the previous console [18, 48] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_49, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so"
+ruling = "Status with pause expiry (contracts/component-interfaces.md, runtime-client revision 49: Status.with_pause_expiry)"
+reason = "Renamed for the declared range [18, 49] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_49_and_its_rows_say_so, in the same apps.toml row."

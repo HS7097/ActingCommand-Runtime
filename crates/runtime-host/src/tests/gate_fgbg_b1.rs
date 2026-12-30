@@ -17,7 +17,7 @@
 //!   what it read.
 
 use super::gate_369_s6c::{GATE_WAIT, instance_scope, send};
-use super::gate_511_hostdesk1::{bound, status_of, status_with_pending_move_of};
+use super::gate_511_hostdesk1::{bound, status_asked, status_of, status_with_pending_move_of};
 use super::gate_511_hostdesk2::{
     answer, configure, hostdesk_host, manifest, on, read, script, side,
 };
@@ -429,6 +429,18 @@ fn fgbg_b1_t4_asked_every_connection_gets_pending_move_the_console_from_the_kept
             .expect("the console is answered the kept read");
         assert_eq!(shown.observed_at_unix_ms, 1_000, "the kept read's time");
         assert_eq!(shown.pending_move, Some(elsewhere_move()));
+        // Asking for deadlines neither enables nor suppresses the pending move.
+        for with_move in [false, true] {
+            let status = status_asked(
+                client,
+                actor,
+                source,
+                RuntimeOperation::status_with_pause_expiry(with_move),
+            );
+            let shown = status.emulator_host().expect("the same kept read");
+            assert_eq!(shown.observed_at_unix_ms, 1_000);
+            assert_eq!(shown.pending_move, with_move.then(elsewhere_move));
+        }
     }
     assert_eq!(
         count.load(Ordering::Acquire),
