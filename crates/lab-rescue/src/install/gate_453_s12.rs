@@ -357,6 +357,84 @@ fn op_status_names_the_state_root_and_its_installation_state() {
         assert_eq!(tree(&root), root_before, "{state}: read only");
         assert_eq!(tree(&state_root), state_before, "{state}: read only");
     }
+    // Only the direct check reports adb choices. Do not enlarge op status, the installation
+    // summary or a journal, or send through a path as an alias.
+    let Prepared {
+        _temp,
+        host,
+        root,
+        state_root,
+    } = prepared();
+    let before = (tree(&root), tree(&state_root));
+    let direct = || {
+        let (answer, exit) = rescue_line(&host, &root, "check-config", json!({}));
+        assert_eq!(exit, 0, "{answer}");
+        answer
+    };
+    let old = direct();
+    assert_eq!(old.get("adb_usage"), Some(&Value::Null));
+    let report = &host.programs.check_config_report;
+    let usage = json!({"instance_count": 2, "other_aliases": ["phone"]});
+    report.borrow_mut().extend([
+        ("instance_count", json!(4)),
+        (
+            "instances",
+            json!([
+                {"alias": "phone", "mode": "device_registry"},
+                {"alias": "emulator", "mode": "device_registry"},
+                {"alias": "ios", "mode": "device_registry"},
+                {"alias": "fixture", "mode": "fixture_simulation"}
+            ]),
+        ),
+        (
+            "config_manifest",
+            json!({"parameters": [{
+                "key": "instance.example.device_system", "value": {"type": "string", "value": "ios"}
+            }]}),
+        ),
+        (
+            "adb_default",
+            json!({"state": "ok", "path": "private-example/adb.exe"}),
+        ),
+        ("adb_usage", usage.clone()),
+    ]);
+    let checked = direct();
+    assert_eq!(checked["adb_usage"], usage);
+    assert_eq!(checked["check_config"], old["check_config"]);
+    assert!(!checked.to_string().contains("private-example"));
+    let all_installed = json!({"instance_count": 2, "other_aliases": []});
+    report
+        .borrow_mut()
+        .insert("adb_usage", all_installed.clone());
+    assert_eq!(direct()["adb_usage"], all_installed);
+    let (status, exit) = rescue_line(&host, &root, "op status", json!({SWITCH: true}));
+    assert_eq!(exit, 0, "{status}");
+    assert!(!status.to_string().contains("adb_usage"));
+    for bad in [
+        json!({"instance_count": 2}),
+        json!({"instance_count": 2, "other_aliases": [], "path": "private-example"}),
+        json!({"instance_count": 2, "other_aliases": ["private-example/adb.exe"]}),
+        json!({"instance_count": 2, "other_aliases": ["fixture"]}),
+        json!({"instance_count": 2, "other_aliases": ["unregistered"]}),
+        json!({"instance_count": 2, "other_aliases": [null]}),
+        json!({"instance_count": 2, "other_aliases": ["phone", "phone"]}),
+        json!({"instance_count": 0, "other_aliases": []}),
+        json!({"instance_count": 0, "other_aliases": ["phone"]}),
+    ] {
+        report.borrow_mut().insert("adb_usage", bad);
+        let checked = direct();
+        assert_eq!(checked.get("adb_usage"), Some(&Value::Null));
+        assert!(!checked.to_string().contains("private-example"));
+    }
+    report.borrow_mut().insert("adb_usage", usage);
+    host.programs
+        .refuse_install_root
+        .replace(vec!["live".to_owned()]);
+    let fallback = direct();
+    assert_eq!(fallback["install_root"], json!(false));
+    assert_eq!(fallback.get("adb_usage"), Some(&Value::Null));
+    assert_eq!((tree(&root), tree(&state_root)), before);
+
     // The two states check-config refuses with the start's codes, at stage config_state_root.
     let refusals = [
         check_config(

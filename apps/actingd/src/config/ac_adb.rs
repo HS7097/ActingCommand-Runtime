@@ -175,11 +175,12 @@ impl InstanceAdb {
     }
 }
 
-/// What `assemble` hands to `require`: the install root's adb, if any, and the aliases of the
-/// instances that use it. Not a configuration field; nothing of it reaches the ledger.
+/// What `assemble` hands to `require`: the install root's adb, if any, and which instances
+/// use it or another adb. Not a configuration field; nothing of it reaches the ledger.
 pub(crate) struct AdbRequirement {
     installed: Option<InstalledAdb>,
     users: Vec<String>,
+    other_aliases: Vec<String>,
 }
 
 impl AdbRequirement {
@@ -187,6 +188,7 @@ impl AdbRequirement {
         Self {
             installed,
             users: Vec::new(),
+            other_aliases: Vec::new(),
         }
     }
 
@@ -196,9 +198,24 @@ impl AdbRequirement {
         self.installed.as_ref().map(InstalledAdb::root)
     }
 
-    /// Records an instance that uses the install root's adb.
-    pub(super) fn add_user(&mut self, alias: &str) {
-        self.users.push(alias.to_owned());
+    /// Record the assembly's choice, including one made before emulator discovery.
+    pub(super) fn add_user(&mut self, alias: &str, installed: bool) {
+        if installed {
+            self.users.push(alias.to_owned());
+        } else if self.installed.is_some() {
+            self.other_aliases.push(alias.to_owned());
+        }
+    }
+
+    /// Only check-config reports this. A clean pin alone says nothing about who selected it.
+    pub(crate) fn usage(&self) -> serde_json::Value {
+        if self.installed.is_none() {
+            return serde_json::Value::Null;
+        }
+        serde_json::json!({
+            "instance_count": self.users.len() + self.other_aliases.len(),
+            "other_aliases": self.other_aliases,
+        })
     }
 }
 

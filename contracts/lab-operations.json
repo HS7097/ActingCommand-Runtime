@@ -4378,7 +4378,7 @@
         {"name": "file", "form": "positional", "type": "file", "required": false, "note": "absent: the selected configuration"}
       ],
       "help": "Runs the live build's check-config of this root's configuration and answers its report.",
-      "output": "the check-config report",
+      "output": "check_config summary, install_root, and adb_usage {instance_count, other_aliases} or null when unavailable",
       "writes": false,
       "irreversible": false,
       "runtime": "offline",
@@ -4387,7 +4387,7 @@
       "source": ["actingd check-config", "acsetup: check-config child"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: the live build's check-config with --install-root <root>"
+      "notes": "LAB-3: the live build's check-config with --install-root <root>. Only this direct answer includes adb_usage: the number of Android handset and emulator entries, and the aliases selecting another adb. No other adb path is returned. A child without the option or the member, or an inconsistent report, provides no evidence (null), never an assumed empty list. The installation summaries and journals do not include this member."
     },
     {
       "name": "ledger verify",

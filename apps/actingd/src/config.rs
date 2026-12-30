@@ -1506,8 +1506,8 @@ struct InstanceAssemblyContext<'a> {
 struct AssembledInstance {
     /// Workflow #398 RD-1b: the entry's device system when it is a handset.
     handset_system: Option<DeviceSystem>,
-    /// Workflow #337: whether the entry uses the install root's adb.
-    uses_installed_adb: bool,
+    /// Whether the entry uses the install root's adb; none for a fixture or an iOS handset.
+    uses_installed_adb: Option<bool>,
     /// Workflow #369 S6a: whether the daemon starts the entry's emulator at its start.
     emulator_autostart: bool,
     /// The registry id as the configuration keys name it (`instance.<id>.<member>`).
@@ -1542,12 +1542,13 @@ fn assemble_instance(
     // Workflow #479 F-2: an iOS handset reaches no adb, so it uses none.
     let system = device_binding::device_system(instance);
     instance.device_paths = context.device_paths.clone();
-    let mut uses_installed_adb = false;
-    if instance.fixture_backend.is_none() && system != DeviceSystem::Ios {
+    let uses_installed_adb = if instance.fixture_backend.is_none() && system != DeviceSystem::Ios {
         instance.adb =
             ac_adb::InstanceAdb::resolve(context.installed_adb, instance.adb_path.as_deref());
-        uses_installed_adb = instance.adb.selected().is_some();
-    }
+        Some(instance.adb.selected().is_some())
+    } else {
+        None
+    };
     // A cool-down the file names is checked here, as before; one it leaves out is the
     // `recovery_ladder` section's (Workflow #387 D1c), resolved by the assembly.
     if let Some(cooldown_secs) = instance.stuck_recovery_cooldown_secs {
@@ -2122,8 +2123,8 @@ impl ActingdConfigFile {
             if let Some(system) = assembled.handset_system {
                 handsets.push((instance.alias.clone(), system));
             }
-            if assembled.uses_installed_adb {
-                adb_requirement.add_user(&instance.alias);
+            if let Some(installed) = assembled.uses_installed_adb {
+                adb_requirement.add_user(&instance.alias, installed);
             }
             if assembled.emulator_autostart {
                 emulator_autostart.push(instance.alias.clone());

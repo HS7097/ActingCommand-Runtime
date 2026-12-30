@@ -207,6 +207,10 @@ fn f2_config_an_ios_handset_loads_and_reports_its_system_and_an_android_one_as_b
         .assemble()
         .expect("an Android handset assembles");
     assert!(
+        assembly.adb_requirement.usage().is_null(),
+        "no install root"
+    );
+    assert!(
         assembly
             .manifest
             .parameters
@@ -218,6 +222,51 @@ fn f2_config_an_ios_handset_loads_and_reports_its_system_and_an_android_one_as_b
         handset_of(assembly, PHONE),
         HandsetEndpoint::Bound(_)
     ));
+
+    // The installation's adb, selected implicitly or by its full path, and a byte-identical
+    // copy at another path. Only the two adb entries count, even before emulator discovery.
+    let install = std::fs::canonicalize(root.path()).expect("the root");
+    let tools = install.join("tools").join("platform-tools");
+    std::fs::create_dir_all(&tools).expect("the tools");
+    let own = tools.join("adb.exe");
+    let other = install.join("other.exe");
+    for path in [&own, &other] {
+        std::fs::write(path, b"same bytes").expect("fixture bytes");
+    }
+    let fixture = json!({
+        "alias": "neutral.fixture", "instance_id": instance_id(),
+        "fixture_backend": {
+            "frames": [{"width": 1, "height": 1, "rgb": [1, 2, 3]}], "max_inputs": 0
+        }
+    });
+    bindings(
+        root.path(),
+        "actingcommand.device-bindings.v2",
+        vec![ios_row(IPHONE), android_row(PHONE)],
+    );
+    for declared in [Value::Null, json!(own)] {
+        let mut android = android_entry(phone);
+        android["adb_path"] = declared;
+        let mut emulator = emulator_entry(instance_id());
+        emulator["port"] = Value::Null;
+        emulator["instance_index"] = json!(1);
+        emulator["adb_path"] = json!(other);
+        let assembled = config(
+            root.path(),
+            vec![ios_entry(iphone), android, emulator, fixture.clone()],
+        )
+        .with_install_root(install.clone())
+        .assemble()
+        .expect("the four entries assemble");
+        assert_eq!(
+            assembled.adb_requirement.usage(),
+            json!({"instance_count": 2, "other_aliases": [EMULATOR]})
+        );
+        let Err(refused) = ac_adb::require(&assembled.adb_requirement) else {
+            panic!("the installed adb still needs its pinned files");
+        };
+        assert_eq!(refused.outcome().value("aliases"), Some(&json!([PHONE])));
+    }
 
     let (row, _) = actingcommand_runtime_config::find_row(&key(iphone, "device_system"))
         .expect("the key table row");

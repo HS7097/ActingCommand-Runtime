@@ -76,6 +76,10 @@ fn inst1_it_13_check_config_install_root_judges_adb_and_vision_against_the_named
     // `tools\platform-tools`) is what a pin that decodes gives; one that does not decode would
     // give `sha256_mismatch` (`adb_install_pin_invalid`'s finding).
     assert_eq!(report["adb_default"]["state"], "missing", "{report}");
+    assert_eq!(
+        report["adb_usage"],
+        json!({"instance_count": 0, "other_aliases": []})
+    );
     let vision = fs::canonicalize(root.join("vision")).expect("the canonical vision root");
     assert_eq!(
         report["vision"]["root"],
