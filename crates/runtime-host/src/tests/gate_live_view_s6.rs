@@ -71,6 +71,7 @@
 //   closed before its registration is replaced. The preview follows it; the fixed window ends.
 //   Under a pause a poll or an explicit discovery can see a different port before the binding
 //   changes. Neither an existing view nor a new window may use the old port then.
+//   Between polls a window checks the name and port on each open and before borrowing a stream.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -3226,6 +3227,9 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         let ids = IdentifierIssuer::new().expect("issuer");
         let owner = connection(4_655);
         let request = window_request(&host);
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT));
         let window = open_of(&host, &ids, owner, ALIAS, request);
         let status = |id| status_of(&host, &ids, owner, id);
         let becomes = |phase| {
@@ -3318,9 +3322,17 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         assert_eq!(selfcheck.failure_code, None);
         assert_eq!(state.emulator.bound_port(), Some(shifted));
         assert_eq!(host.scheduling_pauses_for_test().expect("pause"), pauses);
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(shifted));
         let next = open_of(&host, &ids, owner, ALIAS, request);
         becomes(DisplayStreamForTest::Open);
-        writer_served(&clock, next.view_id);
+        // A preview may have opened first. The borrowing window then has its own async check.
+        wait_until_or(
+            "the new window's first checked picture",
+            || status(next.view_id).frames_delivered > 0,
+            || format!("{:?}", status(next.view_id)),
+        );
         assert_eq!(status(next.view_id).state, LiveViewState::Live);
         assert_eq!(
             status(window.view_id).end,
@@ -3329,4 +3341,104 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         assert_eq!(displays.opens(), if retry { 1 } else { 2 });
         host.close().expect("close host");
     }
+
+    // Same number and port, but a different emulator, on a first attempt or on reopening.
+    let running = || emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT);
+    let other = || crate::InstanceState {
+        instance_name: Some("replacement".to_owned()),
+        ..running()
+    };
+    let ended_without_picture = |managed: &Managed, view: &LiveViewOpened, expected| {
+        wait_until_or(
+            "the window's target verdict",
+            || managed.status(view).end.is_some(),
+            || format!("{:?}", managed.status(view)),
+        );
+        let status = managed.status(view);
+        assert_eq!(status.end, Some(expected));
+        assert_eq!(status.frames_delivered, 0);
+    };
+    for retry in [false, true] {
+        let managed = Managed::start(4_659, named());
+        managed.on_controlled_emulator();
+        if retry {
+            managed.state.emulator.script_read(running());
+            managed.displays.script().failing = 1;
+        }
+        managed.state.emulator.script_read(other());
+        managed.state.emulator.script_read(other());
+        let window = managed.window(managed.console);
+        if retry {
+            managed.becomes(DisplayStreamForTest::Failed);
+            managed.clock.advance(RETRY_MS);
+        }
+        ended_without_picture(&managed, &window, LiveViewEnd::InstanceRemoved);
+        assert_eq!(
+            managed.displays.steps(),
+            vec![Step::Refused; usize::from(retry)]
+        );
+        assert_eq!(
+            managed.state.emulator.bound_port(),
+            Some(FAKE_EMULATOR_ADB_PORT)
+        );
+        managed.host.close().expect("close host");
+    }
+
+    // The preview needs no Manager call. An uncertain result blocks only the borrower, and
+    // the next window gets a fresh check rather than inheriting the previous answer.
+    let managed = Managed::start(4_660, named());
+    managed.on_controlled_emulator();
+    let preview = managed.open();
+    managed.live(&preview);
+    managed.state.emulator.script_read(crate::InstanceState {
+        instance_name: None,
+        ..running()
+    });
+    let refused = managed.window(connection(4_661));
+    ended_without_picture(&managed, &refused, LiveViewEnd::StreamFailed);
+    assert_eq!(managed.status(&preview).state, LiveViewState::Live);
+    assert_eq!(managed.displays.closes(), 0);
+    // A contrary name requires a second reading. Only that answer's port is used.
+    managed.state.emulator.script_read(crate::InstanceState {
+        adb_port: Some(FAKE_EMULATOR_ADB_PORT + 1),
+        ..other()
+    });
+    managed.state.emulator.script_read(running());
+    let accepted = managed.window(connection(4_662));
+    wait_until_or(
+        "the checked shared picture",
+        || managed.status(&accepted).frames_delivered > 0,
+        || format!("{:?}", managed.status(&accepted)),
+    );
+    managed.displays.stream().publish(FRAME, 43);
+    managed.clock.advance(INTERVAL_AT_60);
+    managed.served(&accepted);
+    assert_eq!(managed.status(&accepted).state, LiveViewState::Live);
+    assert!(all_of(&latest_frame(&reader_of(&accepted)), 43));
+    assert_eq!(
+        managed
+            .state
+            .emulator
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, emulator_controller::EmulatorCall::ReadState))
+            .count(),
+        3,
+        "one read and one confirmed name, not a read per picture"
+    );
+    managed.host.close().expect("close host");
+
+    // A session's stream is borrowed too. The window sees no picture from the replacement,
+    // and never closes the session.
+    let managed = Managed::start(4_663, named());
+    managed.on_controlled_emulator();
+    let session = FakeStream::handed_by(&managed.state, FRAME, 72);
+    observe(&managed.host, &managed.ids, managed.console, ALIAS);
+    managed.state.emulator.script_read(other());
+    managed.state.emulator.script_read(other());
+    let refused = managed.window(managed.console);
+    ended_without_picture(&managed, &refused, LiveViewEnd::InstanceRemoved);
+    assert!(!session.has_ended());
+    assert!(managed.displays.steps().is_empty());
+    managed.host.close().expect("close host");
 }

@@ -255,8 +255,8 @@ pub enum LiveViewEnd {
     InstanceRemoved,
     /// The Runtime is stopping.
     RuntimeStopping,
-    /// The stream it followed failed. Reserved: nothing ends a view so yet, since a stream that
-    /// fails ends no view.
+    /// A window could not verify the emulator behind a video source. An ordinary stream
+    /// interruption still ends no view.
     StreamFailed,
     /// A frame grew larger than the surface holds; the console opens a new view.
     GeometryOutgrew,

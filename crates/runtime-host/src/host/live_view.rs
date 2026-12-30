@@ -88,8 +88,9 @@
 //!   `closed` by `CloseLiveView`, `instance_removed` once the application it named is removed,
 //!   `geometry_outgrew` when a frame or a picture needs more than a slot holds, `runtime_stopping`
 //!   at the shutdown and `internal_failure` when its mailbox, its spares, its buffer, its writer or
-//!   its thread failed. `stream_failed` is not used: a stream that ends is no end of the view (the
-//!   rulings on S3, item 4). Only the connection that opened a view renews or closes it; another
+//!   its thread failed. A window whose emulator cannot be verified ends `stream_failed`; a
+//!   stream that merely ends is no end of the view (the rulings on S3, item 4). Only the
+//!   connection that opened a view renews or closes it; another
 //!   one's request finds it unknown (the rulings on S2, item 8). An ended view is told to
 //!   `LiveViewStatus` until the connection that opened it closes.
 //!
@@ -967,7 +968,8 @@ impl HostShared {
         let streamed = session_stream(&taps)
             .map(|followed| followed.stream)
             .or(managed.stream);
-        let streaming = streamed.is_some();
+        let streaming =
+            streamed.is_some() && !display.as_ref().is_some_and(ViewDisplay::checks_video);
         let bound = match request.edge {
             LiveViewEdge::Scaled { max_edge } => SurfaceBound::LongestEdge(max_edge),
             LiveViewEdge::Original {} => {
@@ -1658,6 +1660,9 @@ impl HostShared {
             return Ok(session_stream(&view.taps));
         }
         let display = view.display.as_ref().ok_or(LiveViewEnd::InternalFailure)?;
+        if display.video_refused() {
+            return Err(LiveViewEnd::StreamFailed);
+        }
         let named = view.taps.first().ok_or(LiveViewEnd::InternalFailure)?;
         let own = session_stream(std::slice::from_ref(named));
         if own.is_none() && self.in_group_of_several(view.instance_id) {
@@ -1762,6 +1767,19 @@ impl HostShared {
                 session: None,
             })
         });
+        let followed = match (followed, &view.display) {
+            (Some(source), Some(display)) if reads_stream && conditions.level_cap > 0 => {
+                match self.window_video_ready(display, &source.stream) {
+                    Ok(true) => Some(source),
+                    Ok(false) => None,
+                    Err(end) => {
+                        self.end_live_view(view, end, now.unix_ms, true);
+                        return None;
+                    }
+                }
+            }
+            (source, _) => source,
+        };
         let served = match followed {
             // At a cap of 0 the stream is not read (the rulings on S3, item 3).
             Some(followed) if reads_stream && conditions.level_cap > 0 => {
@@ -2131,6 +2149,7 @@ impl HostShared {
         };
         // Said after the end is marked, so that no serve under way takes the stream again.
         if let Some(display) = &view.display {
+            display.forget_video();
             let now_ms = self.clock.sample().map_or(0, |now| now.monotonic_ms);
             self.leave_display(view.id, display, now_ms);
         }
