@@ -3052,6 +3052,8 @@ impl HostShared {
         if record.adb_endpoint != endpoint {
             self.invalidate_display_binding(instance_id);
             record.adb_endpoint = endpoint;
+        } else if adb_port.is_some() {
+            self.confirm_display_binding(instance_id);
         }
         record.emulator_state =
             EmulatorRunningState::observed(adb_port.is_some(), observed_at_unix_ms);

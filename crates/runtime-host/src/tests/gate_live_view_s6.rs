@@ -61,6 +61,8 @@
 // Since 0.12.200 (Workflow #513, an emulator renumbered):
 // - s6_h26: a changed file gives the application another emulator: the stream of the one before is
 //   closed before its registration is replaced. The preview follows it; the fixed window ends.
+//   Under a pause a poll or an explicit discovery can see a different port before the binding
+//   changes. Neither an existing view nor a new window may use the old port then.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -168,7 +170,7 @@ struct Script {
 
 /// The streams the fake emulator opens for the views, their first picture all `10` × their number.
 #[derive(Clone, Default)]
-struct FakeDisplays {
+pub(super) struct FakeDisplays {
     script: Arc<(Mutex<Script>, Condvar)>,
 }
 
@@ -2348,4 +2350,154 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         opened_then_ended(&events, window.view_id).end(),
         LiveViewEnd::InstanceRemoved
     );
+
+    // Same index and name, new port. The watch leaves a paused binding alone. Exercise both
+    // sources of a reading with a live stream and with a retry due on the old port.
+    for (watch, retry) in [(true, false), (false, false), (true, true), (false, true)] {
+        let root = TempDir::new().expect("tempdir");
+        let clock = manual_clock();
+        let state = configured_state();
+        state.emulator_control.store(true, Ordering::Release);
+        state.observed_open.store(true, Ordering::Release);
+        let displays = FakeDisplays::default();
+        displays.script().failing = usize::from(retry);
+        *state.display_streams.lock().expect("streams") = Some(Arc::new(displays.clone()));
+        let shifted = FAKE_EMULATOR_ADB_PORT + 1;
+        let provider = FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state)).with_discovery(
+            ProviderInstanceDiscovery {
+                provider_version: "fake.provider.1".to_owned(),
+                instances: vec![ProviderDiscoveredInstance {
+                    instance_index: FAKE_EMULATOR_INDEX,
+                    instance_name: emulator_controller::FAKE_EMULATOR_NAME.to_owned(),
+                    adb_host: Some("127.0.0.1".to_owned()),
+                    adb_port: Some(shifted),
+                    running: true,
+                    android_version: None,
+                }],
+            },
+        );
+        let host = RuntimeHost::start(
+            config(&root)
+                .with_runtime_clock(clock.clone())
+                .with_config_manifest(manifest(named())),
+            Arc::new(provider),
+        )
+        .expect("host with a discovery binding");
+        let paused = pause(&host, instance_scope(ALIAS), 4_654);
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+        let pauses = host
+            .scheduling_pauses_for_test()
+            .expect("the original pause");
+        assert!(pauses.1.contains_key(ALIAS));
+        if watch {
+            host.start_emulator_watch().expect("start the watch");
+            // Open just before the default poll, within both views' leases.
+            clock.advance(60_000 - 1);
+        }
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let owner = connection(4_655);
+        let request = window_request(&host);
+        let window = open_of(&host, &ids, owner, ALIAS, request);
+        let status = |id| status_of(&host, &ids, owner, id);
+        let becomes = |phase| {
+            assert!(
+                host.display_stream_becomes_for_test(ALIAS, phase)
+                    .expect("stream"),
+                "{phase:?}, watch={watch}, retry={retry}: {:?}",
+                displays.steps()
+            );
+        };
+        becomes(if retry {
+            DisplayStreamForTest::Failed
+        } else {
+            DisplayStreamForTest::Open
+        });
+        writer_served(&clock, window.view_id);
+        if retry {
+            assert_eq!(
+                status(window.view_id).pause,
+                Some(LiveViewPause::CaptureFailed)
+            );
+        } else {
+            assert_eq!(status(window.view_id).state, LiveViewState::Live);
+        }
+        let preview = open_of(&host, &ids, connection(4_656), ALIAS, longest_lease());
+        status(preview.view_id);
+        if watch {
+            state
+                .emulator
+                .script_read(emulator_controller::running_state(shifted));
+            clock.advance(1);
+            host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
+                .expect("poll");
+        } else {
+            let found = send(
+                &host,
+                &ids,
+                connection(4_657),
+                RuntimeOperation::DiscoverInstances,
+            );
+            assert_eq!(found.state(), RuntimeReceiptState::Completed, "{found:?}");
+        }
+        assert_eq!(
+            status(window.view_id).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        if !retry {
+            becomes(DisplayStreamForTest::Closed);
+        }
+        let refused = send(
+            &host,
+            &ids,
+            owner,
+            RuntimeOperation::OpenLiveView {
+                instance_alias: ALIAS.to_owned(),
+                request,
+            },
+        );
+        assert_refused(&refused, "live_view_unsupported");
+        clock.advance(RETRY_MS);
+        writer_served(&clock, preview.view_id);
+        assert_off(&status(preview.view_id));
+        assert_eq!(state.emulator.bound_port(), Some(FAKE_EMULATOR_ADB_PORT));
+        assert_eq!(host.scheduling_pauses_for_test().expect("pause"), pauses);
+        if retry {
+            assert_eq!(displays.steps(), [Step::Refused]);
+        } else {
+            assert!(matches!(
+                displays.steps().as_slice(),
+                [Step::Opened(_), Step::Closed]
+            ));
+        }
+
+        // Only the normal self-check binds the new port. No resume is needed or requested.
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(shifted));
+        let checked = send(
+            &host,
+            &ids,
+            connection(4_658),
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: ALIAS.to_owned(),
+                accept_name: None,
+            },
+        );
+        let Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) = checked.result() else {
+            panic!("self-check: {checked:?}");
+        };
+        assert_eq!(selfcheck.failure_code, None);
+        assert_eq!(state.emulator.bound_port(), Some(shifted));
+        assert_eq!(host.scheduling_pauses_for_test().expect("pause"), pauses);
+        let next = open_of(&host, &ids, owner, ALIAS, request);
+        becomes(DisplayStreamForTest::Open);
+        writer_served(&clock, next.view_id);
+        assert_eq!(status(next.view_id).state, LiveViewState::Live);
+        assert_eq!(
+            status(window.view_id).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        assert_eq!(displays.opens(), if retry { 1 } else { 2 });
+        host.close().expect("close host");
+    }
 }

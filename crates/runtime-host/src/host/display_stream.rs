@@ -115,8 +115,12 @@ struct DeviceState {
     users: BTreeMap<u64, Demand>,
     /// Only the last preview to leave sets this deadline. A window neither shortens nor extends it.
     preview_until_ms: u64,
-    /// Replaced with the registration, even if the new endpoint looks like the old one.
-    registration: Arc<()>,
+    /// Mark the old pin withdrawn before replacing it. A writer may be sampling outside its
+    /// view lock and must not take this state lock to check its pin at publication.
+    registration: Arc<AtomicBool>,
+    /// A poll can see a new port while a pause prevents recognition. Block the whole device
+    /// until each conflicting application has had its binding checked, even with no view open.
+    awaiting_binding: BTreeSet<InstanceId>,
     /// A phone's video is for explicit windows only, even if a preview lists the alias.
     handset: bool,
     /// After a failure, or an open the provider gave none for, when the next one is tried; it
@@ -188,7 +192,8 @@ pub(super) struct ViewDisplay {
 struct WindowTarget {
     key: InstanceId,
     endpoint: ResolvedAdbEndpoint,
-    registration: Arc<()>,
+    instance: Arc<()>,
+    registration: Arc<AtomicBool>,
 }
 
 impl ViewDisplay {
@@ -203,10 +208,17 @@ impl ViewDisplay {
     }
 
     fn matches(&self, state: &DeviceState) -> bool {
-        match &self.window {
-            Some(target) => Arc::ptr_eq(&state.registration, &target.registration),
-            None => !state.handset,
-        }
+        state.awaiting_binding.is_empty()
+            && match &self.window {
+                Some(target) => Arc::ptr_eq(&state.registration, &target.registration),
+                None => !state.handset,
+            }
+    }
+
+    pub(super) fn window_revoked(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|target| target.registration.load(Ordering::Acquire))
     }
 }
 
@@ -224,7 +236,7 @@ impl DisplayHold {
 
     /// No window or retry delay transfers to the new registration.
     pub(super) fn registration_changed(&self) {
-        self.device.invalidate_binding();
+        self.device.invalidate_binding(BindingChange::Replaced);
     }
 }
 
@@ -260,6 +272,15 @@ impl DisplayStreams {
     }
 }
 
+enum BindingChange {
+    /// The registration was replaced under a display hold.
+    Replaced,
+    /// The registered endpoint changed or was retired.
+    Changed(InstanceId),
+    /// A different endpoint was reported, but has not been bound.
+    Conflict(InstanceId),
+}
+
 impl DeviceStream {
     fn state(&self) -> MutexGuard<'_, DeviceState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -267,10 +288,22 @@ impl DeviceStream {
 
     /// Fence the previous stream *before* the new endpoint becomes visible. The keeper, never
     /// the registry writer, finishes any close. A preview may ask again on the new device.
-    fn invalidate_binding(&self) {
+    fn invalidate_binding(&self, change: BindingChange) {
         let mut state = self.state();
+        match change {
+            BindingChange::Replaced => state.awaiting_binding.clear(),
+            BindingChange::Changed(id) => {
+                state.awaiting_binding.remove(&id);
+            }
+            BindingChange::Conflict(id) => {
+                if !state.awaiting_binding.insert(id) {
+                    return;
+                }
+            }
+        }
         state.taken_down = true;
-        state.registration = Arc::new(());
+        state.registration.store(true, Ordering::Release);
+        state.registration = Arc::default();
         state.users.clear();
         state.preview_until_ms = 0;
         state.handset = false;
@@ -408,20 +441,55 @@ fn keep_stream(host: &Weak<HostShared>, display: &ViewDisplay) {
 }
 
 impl HostShared {
-    /// A discovery or a removal can change a binding without a display hold. Do not create a
-    /// stream place on such a change; if one exists, invalidate it without waiting for its keeper.
-    pub(super) fn invalidate_display_binding(&self, instance_id: InstanceId) {
+    fn known_display(&self, instance_id: InstanceId) -> Option<Arc<DeviceStream>> {
         let key = self.device_key(instance_id);
-        let device = self
-            .live_views
+        self.live_views
             .streams
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&key)
-            .cloned();
-        if let Some(device) = device {
-            device.invalidate_binding();
+            .cloned()
+    }
+
+    /// A discovery or a removal can change a binding without a display hold.
+    pub(super) fn invalidate_display_binding(&self, instance_id: InstanceId) {
+        if let Some(device) = self.known_display(instance_id) {
+            device.invalidate_binding(BindingChange::Changed(instance_id));
+        }
+    }
+
+    /// Called under the registry lock. An observation can withdraw a target, not bind the new
+    /// one or undo an earlier withdrawal. In particular this takes no admission guard and makes
+    /// no change to the scheduling pause that may be holding recognition back.
+    pub(super) fn observe_display_binding(
+        &self,
+        instance: &RegisteredInstance,
+        port: Option<u16>,
+        name: Option<&str>,
+    ) {
+        let Some(endpoint) = instance.bound_adb_endpoint() else {
+            return;
+        };
+        let Some(binding) = endpoint.discovered_binding() else {
+            return;
+        };
+        if port.is_some_and(|port| port != endpoint.port())
+            || name.is_some_and(|name| name != binding.instance_name())
+        {
+            let id = instance.instance_id();
+            self.live_views
+                .streams
+                .device(self.device_key(id))
+                .invalidate_binding(BindingChange::Conflict(id));
+        }
+    }
+
+    /// A formal bind or a self-check confirmed the already registered endpoint. Old windows
+    /// keep their withdrawn pins; only a new one can use this confirmation.
+    pub(super) fn confirm_display_binding(&self, instance_id: InstanceId) {
+        if let Some(device) = self.known_display(instance_id) {
+            device.state().awaiting_binding.remove(&instance_id);
         }
     }
 
@@ -463,7 +531,7 @@ impl HostShared {
         let device = self.live_views.streams.device(key);
         let registration = {
             let state = device.state();
-            if state.controls != 0 {
+            if state.controls != 0 || !state.awaiting_binding.is_empty() {
                 return Ok(None);
             }
             Arc::clone(&state.registration)
@@ -476,6 +544,7 @@ impl HostShared {
             window: Some(WindowTarget {
                 key,
                 endpoint: endpoint.clone(),
+                instance: Arc::clone(&registered.window_registration),
                 registration,
             }),
         };
@@ -487,27 +556,43 @@ impl HostShared {
     pub(super) fn window_current(
         &self,
         display: &ViewDisplay,
-        session_alias: Option<&str>,
+        session: Option<(InstanceId, &str)>,
     ) -> RuntimeHostResult<bool> {
         let Some(target) = &display.window else {
             return Ok(true);
         };
-        if self.device_key(display.instance_id) != target.key {
-            return Ok(false);
-        }
-        let members = self.device_members(display.instance_id);
         let current = {
+            // Admission and removal update the instance table under the registry lock. Look
+            // up the group in that same order so a reused alias cannot pass an old member list.
             let registry = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?;
+            if self.device_key(display.instance_id) != target.key {
+                return Ok(false);
+            }
+            let members = self.device_members(display.instance_id);
             let Some(named) = registry.get(&display.instance_id) else {
                 return Ok(false);
             };
             let applications = || members.iter().filter_map(|member| registry.get(member));
             named.instance_alias == display.alias
+                && Arc::ptr_eq(&named.window_registration, &target.instance)
                 && named.provenance() == ExecutionBackendProvenance::PhysicalDevice
                 && named.unresolved_emulator().is_none()
                 && named.bound_adb_endpoint() == Some(&target.endpoint)
-                && session_alias.is_none_or(|alias| {
-                    applications().any(|application| application.instance_alias == alias)
+                && session.is_none_or(|(id, alias)| {
+                    applications().any(|application| {
+                        application.instance_id() == id
+                            && application.instance_alias == alias
+                            && application.provenance()
+                                == ExecutionBackendProvenance::PhysicalDevice
+                            && application.unresolved_emulator().is_none()
+                            && application.bound_adb_endpoint().is_some_and(|endpoint| {
+                                match (target.endpoint.handset(), endpoint.handset()) {
+                                    (Some(_), Some(phone)) => phone.binding().is_some(),
+                                    (None, None) => endpoint == &target.endpoint,
+                                    _ => false,
+                                }
+                            })
+                    })
                 })
                 && match target.endpoint.handset() {
                     Some(handset) => handset.binding().is_some(),

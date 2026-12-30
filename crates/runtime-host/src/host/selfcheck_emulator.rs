@@ -183,7 +183,7 @@ impl HostShared {
             }
         };
         if !state.process_started {
-            self.note_emulator_reading(instance_id, false)?;
+            self.note_emulator_reading(instance_id, false, None)?;
             // #486 ASLEEP-4 (register §1.520, ruling 4; `emulator-control.md`, "An instance asleep
             // by its idle action"): the emulator its idle action stopped is not running, which is
             // no failure: the check ends `instance_not_running` as before (the instance stays
@@ -200,7 +200,7 @@ impl HostShared {
             );
         }
         let Some(adb_port) = state.adb_port.filter(|port| *port != 0 && state.running()) else {
-            self.note_emulator_reading(instance_id, false)?;
+            self.note_emulator_reading(instance_id, false, None)?;
             return self.end_selfcheck(
                 unrecognized(
                     instance_id,
@@ -217,7 +217,7 @@ impl HostShared {
                 .bound_adb_endpoint()
                 .is_some_and(|endpoint| endpoint.port() == adb_port);
         if recognized {
-            self.note_emulator_reading(instance_id, true)?;
+            self.note_emulator_reading(instance_id, true, state.instance_name.as_deref())?;
             return Ok(None);
         }
         self.recognize_running_emulator(&record, &state, adb_port, links, started)
@@ -396,6 +396,7 @@ impl HostShared {
         &self,
         instance_id: InstanceId,
         running: bool,
+        confirmed_name: Option<&str>,
     ) -> RuntimeHostResult<()> {
         let observed_at_unix_ms = self.clock.sample()?.unix_ms;
         if let Some(record) = lock(
@@ -404,6 +405,9 @@ impl HostShared {
         )?
         .get_mut(&instance_id)
         {
+            if running && confirmed_name.is_some() {
+                self.confirm_display_binding(instance_id);
+            }
             record.emulator_state = EmulatorRunningState::observed(running, observed_at_unix_ms);
         }
         Ok(())

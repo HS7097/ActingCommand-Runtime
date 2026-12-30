@@ -12,7 +12,8 @@
 // without the workers' names (`same_state`).
 //
 // - hot5_h1: C joins B's phone: B's kept session closed once, the watch relisted, the device's worker
-//   kept; the two then take turns, and a pause of B holds B's claim alone.
+//   kept; the two then take turns, and a pause of B holds B's claim alone. A window B already
+//   had follows C's session only while that application shares the phone.
 // - hot5_h2: C joined, then a restart: the same state; the join stopped after any step, then a restart:
 //   the state of a restart after the completed one.
 // - hot5_h3: C leaves the phone: the watch is not touched, B's link does not move and nothing of C is
@@ -426,6 +427,103 @@ fn hot5_h1_a_second_application_joins_its_phone_and_the_two_take_turns() {
     assert!(!paused.instance_pauses.contains_key(C), "{paused:?}");
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+
+    // B's window predates C's membership. A keyless observation of a shared device closes its
+    // session before returning, so hold C's actual run after it has handed over its stream.
+    #[cfg(windows)]
+    {
+        use crate::host::DisplayStreamForTest;
+        use crate::tests::gate_live_view_s2::{
+            FRAME, connection, latest_frame, longest_lease, manual_clock, open_of, reader_of,
+            status_of, writer_served,
+        };
+        use crate::tests::gate_live_view_s3::{FakeStream, INTERVAL_AT_60, all_of};
+        use crate::tests::gate_live_view_s6::FakeDisplays;
+        use actingcommand_contract::{LiveViewRequest, LiveViewState};
+        use actingcommand_live_view_surface::FrameSource;
+
+        let root = TempDir::new().expect("tempdir");
+        let states = applications();
+        *states[1].display_streams.lock().expect("B's streams") =
+            Some(Arc::new(FakeDisplays::default()));
+        let clock = manual_clock();
+        let bench = start_file(
+            &root,
+            ids,
+            &states,
+            &Phone::default(),
+            ONE,
+            Some(clock.clone()),
+        );
+        let host = &bench.host;
+        list(host, &[(B, DeviceLinkState::Device)]);
+        let client = IdentifierIssuer::new().expect("window client");
+        let owner = connection(5_471);
+        let window = open_of(
+            host,
+            &client,
+            owner,
+            B,
+            LiveViewRequest {
+                window_for: Some(ids[1]),
+                ..longest_lease()
+            },
+        );
+        let reader = reader_of(&window);
+        let picture = |phase| {
+            clock.advance(INTERVAL_AT_60);
+            status_of(host, &client, owner, window.view_id);
+            assert!(
+                host.display_stream_becomes_for_test(B, phase)
+                    .expect("B's stream")
+            );
+            writer_served(&clock, window.view_id);
+            let status = status_of(host, &client, owner, window.view_id);
+            assert_eq!(status.state, LiveViewState::Live, "{status:?}");
+            let frame = latest_frame(&reader);
+            assert_eq!(frame.meta.source, FrameSource::Stream);
+            frame
+        };
+        assert_eq!(picture(DisplayStreamForTest::Open).meta.session_alias, None);
+        applied(host, APPLIED);
+        list(
+            host,
+            &[(B, DeviceLinkState::Device), (C, DeviceLinkState::Device)],
+        );
+        let resumed = resume(host, instance_scope(C), 5_472);
+        assert_eq!(
+            resumed.state(),
+            RuntimeReceiptState::Completed,
+            "{resumed:?}"
+        );
+        let stream = FakeStream::handed_by(&states[2], FRAME, 71);
+        let (pressed, reached) = mpsc::channel();
+        let (release, proceed) = mpsc::channel();
+        *states[2].input_hook.lock().expect("C's input hook") = Some(Box::new(move || {
+            pressed.send(()).expect("C took its frame");
+            proceed.recv_timeout(GATE_WAIT).expect("finish C's input");
+        }));
+        thread::scope(|scope| {
+            let run = scope.spawn(|| runs(host, &root, C, &states[2]));
+            reached.recv_timeout(GATE_WAIT).expect("C's first input");
+            let shared = picture(DisplayStreamForTest::Closed);
+            assert_eq!(shared.meta.session_alias.as_deref(), Some(C));
+            assert!(all_of(&shared, 71));
+            release.send(()).expect("let C finish");
+            run.join().expect("C's run");
+        });
+        pause_released(host, C, 5_473);
+        bench
+            .reader
+            .answer(answer(InstanceChangeKind::Remove, 2, C_LEFT, &root, ids));
+        applied(host, LEFT);
+        stream.publish(FRAME, 72);
+        let alone = picture(DisplayStreamForTest::Open);
+        assert_eq!(alone.meta.session_alias, None);
+        assert!(!all_of(&alone, 72));
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
 }
 
 /// The state C's join left on a root of its own, and the state of a restart after it.
