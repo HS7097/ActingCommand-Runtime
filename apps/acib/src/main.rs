@@ -38,6 +38,7 @@ mod redact;
 mod stages;
 mod stopping;
 mod tap;
+mod usb_video;
 
 use answer::{Failure, Line, Problem};
 use args::Invocation;
@@ -97,7 +98,11 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            let failure = Failure::library(Problem::AsyncRuntimeFailed, &error);
+            let failure = if request.target().is_some_and(args::Target::usb_only) {
+                Failure::own(Problem::AsyncRuntimeFailed)
+            } else {
+                Failure::library(Problem::AsyncRuntimeFailed, &error)
+            };
             let line = Line::refused_on(Some(command), device, via, failure);
             return Printed::line(line.on_stop_way(stop_way).on_service_way(service_way));
         }
@@ -215,7 +220,7 @@ mod tests {
     /// (ACIB-3d, fix round 2) Every source file of `acib`, by its path under `src/`, with its text.
     /// A file added under `src/` is added here (its path and `include_str!` of it), or
     /// [`the_source_names_none_of_the_calls_this_program_never_makes`] fails, naming it.
-    const SOURCES: [(&str, &str); 17] = [
+    const SOURCES: [(&str, &str); 18] = [
         ("answer.rs", include_str!("answer.rs")),
         ("args.rs", include_str!("args.rs")),
         ("bridge.rs", include_str!("bridge.rs")),
@@ -233,6 +238,7 @@ mod tests {
         ("stages.rs", include_str!("stages.rs")),
         ("stopping.rs", include_str!("stopping.rs")),
         ("tap.rs", include_str!("tap.rs")),
+        ("usb_video.rs", include_str!("usb_video.rs")),
     ];
 
     /// Whether the line of code `code` names the method `method` as a call is written: `.method(`

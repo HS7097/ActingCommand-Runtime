@@ -29,24 +29,25 @@
 //! steps after the display service's connection are written once, against a [`Screen`]: the phone
 //! ([`Phone`]) or, in the tests, a screen that records what each way asks.
 //!
-//! Of the stream nothing is read: the datagrams the phone sends to its two sockets inside the
+//! Except for the bounded `--usb-only` format sample, the datagrams sent to the two sockets inside the
 //! tunnel are taken off them and counted, their bytes dropped unread, every [`DRAIN_INTERVAL`]
-//! while the command waits and around the stop. Of the display service's answers only their shape
-//! leaves this module (`answer.rs`, `Shape`); of a HID surface its number and usages, never its
+//! while the command waits and around the stop. The display answers give their shape or, on the
+//! USB-only path, only the occupancy, counts and video evidence. Of a HID surface its number and usages, never its
 //! product's name; of an error only its kind. The library's hardware buttons, keyboard, scrolling,
 //! edge gestures and its whole Indigo client, and its raw HID reports, are never called (README,
 //! "Calls this program never makes"): every report goes through `send_multitouch` to the main
 //! touchscreen.
 
 use crate::answer::{
-    CommandName, ErrorKind, Failure, HidProbe, Line, Part, PartOutcome, Problem, ReleaseLine,
-    Stage, StreamFacts, StreamLine, Surface, Surfaces, Touch, whole_milliseconds,
+    CommandName, ErrorKind, Failure, HidProbe, Line, Occupancy, Part, PartOutcome, Problem,
+    ReleaseLine, Stage, StreamFacts, StreamLine, Surface, Surfaces, Touch, whole_milliseconds,
 };
 use crate::args::Target;
 use crate::bridge::{self, Context};
 use crate::gesture::{
     self, Leg, Pad, Phase, Report, StreamWay, StreamWays, Streams, TouchRequest, Unsent,
 };
+use crate::usb_video::{VideoEvidence, VideoSample};
 use idevice::provider::RsdProvider;
 use idevice::services::core_device::hid::{
     DIGITIZER_SURFACE_MAIN_TOUCHSCREEN, HidSurface, TouchscreenContact, UniversalHidServiceClient,
@@ -199,15 +200,15 @@ async fn connected<C: RsdService>(
     handshake: &RsdHandshake,
 ) -> Result<C, Part> {
     if Instant::now() >= by {
-        return Err(Part::unanswered(PartOutcome::NotAsked, None));
+        return Err(Part::outcome_only(PartOutcome::NotAsked, None));
     }
     match tokio::time::timeout_at(by, connect::<C>(tunnel, handshake)).await {
         Ok(Ok(client)) => Ok(client),
         Ok(Err(unconnected)) => {
             let (outcome, kind) = unconnected.outcome();
-            Err(Part::unanswered(outcome, kind))
+            Err(Part::outcome_only(outcome, kind))
         }
-        Err(_) => Err(Part::unanswered(PartOutcome::NoAnswer, None)),
+        Err(_) => Err(Part::outcome_only(PartOutcome::NoAnswer, None)),
     }
 }
 
@@ -227,31 +228,85 @@ async fn read_value<V: serde::Serialize>(
     by: Instant,
     request: impl Future<Output = Result<V, IdeviceError>>,
 ) -> (Part, Option<serde_json::Value>) {
-    if Instant::now() >= by {
-        return (Part::unanswered(PartOutcome::NotAsked, None), None);
-    }
-    match tokio::time::timeout_at(by, request).await {
-        Ok(Ok(answer)) => match serde_json::to_value(answer) {
+    match read_by(by, request).await {
+        Ok(answer) => match serde_json::to_value(answer) {
             Ok(value) => (Part::answered(&value), Some(value)),
             Err(_) => (
-                Part::unanswered(PartOutcome::Failed, Some(ErrorKind::AnswerUnreadable)),
+                Part::outcome_only(PartOutcome::Failed, Some(ErrorKind::AnswerUnreadable)),
                 None,
             ),
         },
-        Ok(Err(error)) => (
-            Part::unanswered(
-                PartOutcome::Failed,
-                Some(bridge::service_error_kind(&error)),
-            ),
-            None,
-        ),
-        Err(_) => (Part::unanswered(PartOutcome::NoAnswer, None), None),
+        Err(part) => (part, None),
+    }
+}
+
+async fn read_by<V>(
+    by: Instant,
+    request: impl Future<Output = Result<V, IdeviceError>>,
+) -> Result<V, Part> {
+    if Instant::now() >= by {
+        return Err(Part::outcome_only(PartOutcome::NotAsked, None));
+    }
+    match tokio::time::timeout_at(by, request).await {
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(error)) => Err(Part::outcome_only(
+            PartOutcome::Failed,
+            Some(bridge::service_error_kind(&error)),
+        )),
+        Err(_) => Err(Part::outcome_only(PartOutcome::NoAnswer, None)),
+    }
+}
+
+/// Check the native plist types: an empty Data value would also become [] through JSON.
+/// No session entry, key or arbitrary field of this response crosses the USB boundary.
+async fn usb_status(display: &mut Display, by: Instant) -> Part {
+    let status = match read_by(by, display.get_media_stream_server_status()).await {
+        Ok(status) => status,
+        Err(mut part) => {
+            part.occupancy = Some(Occupancy::Unknown);
+            return part;
+        }
+    };
+    let fields = status.as_dictionary();
+    let running = fields
+        .and_then(|d| d.get("running"))
+        .and_then(|v| v.as_boolean());
+    let sessions = fields
+        .and_then(|d| d.get("sessions"))
+        .and_then(|v| v.as_array())
+        .map(Vec::len);
+    let clear = fields.and_then(|d| d.get(STREAM_CONFIG)).is_none_or(|v| {
+        v.as_dictionary().is_some_and(|d| d.is_empty()) || v.as_array().is_some_and(Vec::is_empty)
+    });
+    occupancy(running, sessions, clear)
+}
+
+fn occupancy(running: Option<bool>, sessions: Option<usize>, config_clear: bool) -> Part {
+    let state = match (running, sessions) {
+        (Some(false), Some(0)) if config_clear => Occupancy::Idle,
+        (Some(true), Some(1..)) => Occupancy::Occupied,
+        _ => Occupancy::Unknown,
+    };
+    Part {
+        outcome: PartOutcome::Answered,
+        error_kind: None,
+        shape: None,
+        occupancy: Some(state),
+        sessions,
+    }
+}
+
+fn preflight_problem(status: &Part) -> Option<Problem> {
+    match status.occupancy {
+        Some(Occupancy::Idle) if status.outcome == PartOutcome::Answered => None,
+        Some(Occupancy::Occupied) => Some(Problem::StreamOccupied),
+        _ => Some(Problem::StreamStatusUnknown),
     }
 }
 
 /// The HID service's list of surfaces, by `by`: each surface's number and usages, of its product's
 /// name only that it has one, and whether the main touchscreen (257) is among them.
-async fn surfaces(by: Instant, hid: &mut Hid) -> Surfaces {
+async fn surfaces(by: Instant, hid: &mut Hid, usb_only: bool) -> Surfaces {
     let unread = |outcome, error_kind| Surfaces {
         outcome,
         error_kind,
@@ -266,7 +321,7 @@ async fn surfaces(by: Instant, hid: &mut Hid) -> Surfaces {
             outcome: PartOutcome::Answered,
             error_kind: None,
             touchscreen: Some(listed.iter().any(is_main_touchscreen)),
-            surfaces: Some(listed.iter().map(surface).collect()),
+            surfaces: (!usb_only).then(|| listed.iter().map(surface).collect()),
         },
         Ok(Err(error)) => unread(
             PartOutcome::Failed,
@@ -298,6 +353,7 @@ fn surface(listed: &HidSurface) -> Surface {
 /// is its part's word, and the steps after it go on.
 pub async fn probe(target: &Target, wait_ms: u64, context: &Context) -> Result<Line, Failure> {
     let (device, mut tunnel, handshake) = tunnel_to(target, context).await?;
+    let usb_only = target.usb_only();
     let wait = Duration::from_millis(wait_ms);
     let last = Deadlines::of(context).last;
     let by = || (Instant::now() + wait).min(last);
@@ -306,18 +362,33 @@ pub async fn probe(target: &Target, wait_ms: u64, context: &Context) -> Result<L
         match connected::<Display>(by(), &mut tunnel, &handshake).await {
             Ok(mut display) => {
                 context.enter(Stage::MediaSupport);
-                let support = read(by(), display.get_media_support_info()).await;
+                let support = if usb_only {
+                    match read_by(by(), display.get_media_support_info()).await {
+                        Ok(_) => Part::outcome_only(PartOutcome::Answered, None),
+                        Err(part) => part,
+                    }
+                } else {
+                    read(by(), display.get_media_support_info()).await
+                };
                 context.enter(Stage::StreamStatus);
-                let status = read(by(), display.get_media_stream_server_status()).await;
+                let status = if usb_only {
+                    usb_status(&mut display, by()).await
+                } else {
+                    read(by(), display.get_media_stream_server_status()).await
+                };
                 (support, status)
             }
-            Err(part) => (part.clone(), part),
+            Err(part) => {
+                let mut status = part.clone();
+                status.occupancy = usb_only.then_some(Occupancy::Unknown);
+                (part, status)
+            }
         };
     context.enter(Stage::HidConnection);
     let hid_surfaces = match connected::<Hid>(by(), &mut tunnel, &handshake).await {
         Ok(mut hid) => {
             context.enter(Stage::HidSurfaces);
-            surfaces(by(), &mut hid).await
+            surfaces(by(), &mut hid, usb_only).await
         }
         Err(part) => Surfaces {
             outcome: part.outcome,
@@ -328,9 +399,15 @@ pub async fn probe(target: &Target, wait_ms: u64, context: &Context) -> Result<L
     };
     Ok(Line::HidProbe(HidProbe {
         command: CommandName::HidProbe,
-        device: device.device_id,
+        device: (!usb_only).then_some(device.device_id),
+        usb_only: usb_only.then_some(true),
         wait_ms,
         media_support,
+        problem: if usb_only {
+            preflight_problem(&stream_status)
+        } else {
+            None
+        },
         stream_status,
         hid_surfaces,
         stage_ms: None,
@@ -350,8 +427,7 @@ trait Screen {
     /// Returns once `at` has come (at once when it has), the stream's sockets emptied every
     /// [`DRAIN_INTERVAL`] meanwhile, their datagrams counted in `facts`.
     async fn idle_until(&mut self, at: Instant, facts: &mut StreamFacts);
-    /// The datagrams the stream's sockets hold, taken off them and counted in `facts`, their bytes
-    /// dropped unread.
+    /// Count the queued datagrams in `facts`, sampling only an explicit USB video request.
     async fn drain(&mut self, facts: &mut StreamFacts);
     /// A socket inside the tunnel for the stream of `leg`, kept for the command.
     async fn bind(&mut self, leg: Leg) -> Result<(), Trouble>;
@@ -363,6 +439,7 @@ trait Screen {
     async fn stop(&mut self) -> Result<(), ErrorKind>;
     /// The display service's status of its media stream server, by `by` ([`read_value`]).
     async fn status(&mut self, by: Instant) -> (Part, Option<serde_json::Value>);
+    fn video_evidence(&self) -> Option<VideoEvidence>;
     /// The HID service connected (`hid_connection`) and its list of surfaces read
     /// (`hid_surfaces`), which must hold the main touchscreen.
     async fn touchscreen(&mut self) -> Result<(), Trouble>;
@@ -381,6 +458,7 @@ struct Phone<'a> {
     context: &'a Context,
     audio: Option<UdpSocketHandle>,
     video: Option<UdpSocketHandle>,
+    video_sample: Option<VideoSample>,
     session: Option<String>,
     hid: Option<Hid>,
 }
@@ -399,6 +477,7 @@ impl<'a> Phone<'a> {
             context,
             audio: None,
             video: None,
+            video_sample: None,
             session: None,
             hid: None,
         }
@@ -426,8 +505,8 @@ impl Screen for Phone<'_> {
     }
 
     async fn drain(&mut self, facts: &mut StreamFacts) {
-        facts.audio_datagrams += taken(self.audio.as_ref()).await;
-        facts.video_datagrams += taken(self.video.as_ref()).await;
+        facts.audio_datagrams += taken(self.audio.as_ref(), None).await;
+        facts.video_datagrams += taken(self.video.as_ref(), self.video_sample.as_mut()).await;
     }
 
     async fn bind(&mut self, leg: Leg) -> Result<(), Trouble> {
@@ -446,7 +525,7 @@ impl Screen for Phone<'_> {
     }
 
     /// As the library's example takes it, each offer describing this program as the example's
-    /// does ([`call_info`]); the answer is dropped unread.
+    /// does ([`call_info`]); only the USB sample reads the video answer.
     async fn start(&mut self, leg: Leg, facts: &mut StreamFacts) -> Result<(), Trouble> {
         let failed = |error: IdeviceError| {
             (
@@ -507,7 +586,17 @@ impl Screen for Phone<'_> {
                 self.display.start_media_stream(video_start).await
             }
         };
-        answered.map_err(failed)?;
+        let answer = answered.map_err(failed)?;
+        if leg == Leg::Video
+            && let Some(sample) = &mut self.video_sample
+        {
+            sample.answer(
+                answer
+                    .as_dictionary()
+                    .and_then(|fields| fields.get("negotiatorAnswer"))
+                    .and_then(|value| value.as_data()),
+            );
+        }
         match leg {
             Leg::Audio => facts.audio_started = true,
             Leg::Video => facts.video_started = true,
@@ -526,7 +615,15 @@ impl Screen for Phone<'_> {
     }
 
     async fn status(&mut self, by: Instant) -> (Part, Option<serde_json::Value>) {
-        read_value(by, self.display.get_media_stream_server_status()).await
+        if self.video_sample.is_some() {
+            (usb_status(&mut self.display, by).await, None)
+        } else {
+            read_value(by, self.display.get_media_stream_server_status()).await
+        }
+    }
+
+    fn video_evidence(&self) -> Option<VideoEvidence> {
+        self.video_sample.as_ref().map(VideoSample::evidence)
     }
 
     async fn touchscreen(&mut self) -> Result<(), Trouble> {
@@ -661,10 +758,10 @@ fn stream_on(status: &serde_json::Value) -> bool {
     }
 }
 
-/// The datagrams `socket` holds now, taken off it and counted, their bytes dropped unread: each
+/// The datagrams `socket` holds now, counted and, on the USB video socket alone, sampled: each
 /// one ready is taken; when none is, the task yields once (the tunnel's own task may hold more)
 /// and takes on, and stops at the next that is not ready, or at [`MOST_TAKEN`].
-async fn taken(socket: Option<&UdpSocketHandle>) -> u64 {
+async fn taken(socket: Option<&UdpSocketHandle>, mut sample: Option<&mut VideoSample>) -> u64 {
     let Some(socket) = socket else {
         return 0;
     };
@@ -672,11 +769,19 @@ async fn taken(socket: Option<&UdpSocketHandle>) -> u64 {
     let mut yielded = false;
     while count < MOST_TAKEN {
         match tokio::time::timeout(Duration::ZERO, socket.recv()).await {
-            Ok(Ok(_)) => {
+            Ok(Ok(datagram)) => {
+                if let Some(sample) = &mut sample {
+                    sample.datagram(&datagram.data);
+                }
                 count += 1;
                 yielded = false;
             }
-            Ok(Err(_)) => break,
+            Ok(Err(_)) => {
+                if let Some(sample) = &mut sample {
+                    sample.read_failed();
+                }
+                break;
+            }
             Err(_) if yielded => break,
             Err(_) => {
                 tokio::task::yield_now().await;
@@ -722,7 +827,7 @@ pub async fn stream(
 ) -> Result<Line, Failure> {
     let (device, mut tunnel, handshake) = tunnel_to(target, context).await?;
     let deadlines = Deadlines::of(context);
-    let mut line = stream_line(device.device_id, hold_ms, ways);
+    let mut line = stream_line(device.device_id, hold_ms, ways, target.usb_only());
     context.enter(Stage::DisplayConnection);
     let display = match connect::<Display>(&mut tunnel, &handshake).await {
         Ok(display) => display,
@@ -732,21 +837,25 @@ pub async fn stream(
         }
     };
     let mut phone = Phone::new(display, &mut tunnel, &handshake, context);
+    phone.video_sample = target.usb_only().then(VideoSample::default);
     streamed(&mut phone, ways, deadlines, &mut line).await;
     Ok(Line::Stream(line))
 }
 
 /// The line of `stream` before its steps: (ACIB-WAYS) naming `streams` when it is not the default,
 /// and `leave_on` when it was given.
-fn stream_line(device: u32, hold_ms: u64, ways: StreamWays) -> StreamLine {
+fn stream_line(device: u32, hold_ms: u64, ways: StreamWays, usb_only: bool) -> StreamLine {
     StreamLine {
         command: CommandName::Stream,
-        device,
+        device: (!usb_only).then_some(device),
+        usb_only: usb_only.then_some(true),
         hold_ms,
         streams: gesture::unless_default(ways.streams),
         leave_on: ways.leave_on.then_some(true),
         held_ms: None,
         stream: StreamFacts::default(),
+        preflight: None,
+        video_evidence: None,
         status: None,
         stopped_status: None,
         problem: None,
@@ -768,6 +877,16 @@ async fn streamed<S: Screen>(
     deadlines: Deadlines,
     line: &mut StreamLine,
 ) {
+    let usb_only = line.usb_only == Some(true);
+    if usb_only {
+        screen.enter(Stage::StreamPreflight);
+        let status = screen.status(deadlines.gesture).await.0;
+        line.problem = preflight_problem(&status);
+        line.preflight = Some(status);
+        if line.problem.is_some() {
+            return;
+        }
+    }
     let mut facts = StreamFacts::default();
     let started = if screen.now() >= deadlines.gesture {
         Err((Problem::NoTimeLeft, None))
@@ -789,6 +908,10 @@ async fn streamed<S: Screen>(
         ));
         screen.enter(Stage::StreamStatus);
         line.status = Some(screen.status(deadlines.lift).await.0);
+        // Never let packets first observed during teardown complete the sample.
+        if usb_only {
+            line.video_evidence = screen.video_evidence();
+        }
     }
     let left_on = ways.leave_on && started.is_ok();
     let stopped = if left_on {
@@ -803,6 +926,26 @@ async fn streamed<S: Screen>(
     }
     line.stream = facts;
     (line.problem, line.error_kind) = split(started.err().or(stopped));
+    if usb_only && line.problem.is_none() {
+        line.problem = if !line.status.as_ref().is_some_and(|part| {
+            part.occupancy == Some(Occupancy::Occupied)
+                && part.sessions == Some(ways.streams.legs().len())
+        }) {
+            Some(Problem::StreamActivityUnconfirmed)
+        } else if line.stopped_status.as_ref().and_then(|part| part.occupancy)
+            != Some(Occupancy::Idle)
+        {
+            Some(Problem::StreamIdleUnconfirmed)
+        } else if !line
+            .video_evidence
+            .as_ref()
+            .is_some_and(VideoEvidence::confirmed)
+        {
+            Some(Problem::VideoEvidenceIncomplete)
+        } else {
+            None
+        };
+    }
 }
 
 /// The problem and the error's kind of `trouble`, apart.
@@ -1091,6 +1234,8 @@ mod tests {
         base: Instant,
         passed: Duration,
         status: Option<serde_json::Value>,
+        usb_statuses: std::collections::VecDeque<Part>,
+        video: Option<VideoEvidence>,
         asked: Vec<Asked>,
         stages: Vec<Stage>,
         sent: Vec<Report>,
@@ -1103,6 +1248,8 @@ mod tests {
                 base: Instant::now(),
                 passed: Duration::ZERO,
                 status,
+                usb_statuses: Default::default(),
+                video: None,
                 asked: Vec::new(),
                 stages: Vec::new(),
                 sent: Vec::new(),
@@ -1161,13 +1308,20 @@ mod tests {
 
         async fn status(&mut self, _by: Instant) -> (Part, Option<serde_json::Value>) {
             self.asked.push(Status);
+            if let Some(part) = self.usb_statuses.pop_front() {
+                return (part, None);
+            }
             match &self.status {
                 Some(value) => (Part::answered(value), Some(value.clone())),
                 None => (
-                    Part::unanswered(PartOutcome::Failed, Some(ErrorKind::ConnectionFailed)),
+                    Part::outcome_only(PartOutcome::Failed, Some(ErrorKind::ConnectionFailed)),
                     None,
                 ),
             }
+        }
+
+        fn video_evidence(&self) -> Option<VideoEvidence> {
+            self.video
         }
 
         async fn touchscreen(&mut self) -> Result<(), Trouble> {
@@ -1235,7 +1389,7 @@ mod tests {
             panic!("not a stream: {line:?}");
         };
         let mut screen = TestScreen::new(Some(serde_json::json!({})));
-        let mut answer = stream_line(4, hold_ms, ways);
+        let mut answer = stream_line(4, hold_ms, ways, false);
         let deadlines = screen.deadlines();
         on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
         (screen, answer)
@@ -1320,6 +1474,129 @@ mod tests {
         assert!(!line.stream.audio_started && line.stream.video_started);
         assert_eq!(line.streams, Some(Streams::Video));
         assert_eq!(line.problem, None);
+        let legacy = value(&line);
+        assert_eq!(legacy["device"], 4);
+        for key in ["usb_only", "preflight", "video_evidence"] {
+            assert!(legacy.get(key).is_none());
+        }
+
+        // USB evidence is opt-in and must not start, stop or touch a busy or uncertain screen.
+        let ways = StreamWays {
+            streams: Streams::Video,
+            leave_on: false,
+        };
+        let idle = occupancy(Some(false), Some(0), true);
+        let busy = occupancy(Some(true), Some(1), true);
+        for (status, problem) in [
+            (busy.clone(), Problem::StreamOccupied),
+            (occupancy(None, Some(0), true), Problem::StreamStatusUnknown),
+            (
+                occupancy(Some(false), None, true),
+                Problem::StreamStatusUnknown,
+            ),
+            (
+                occupancy(Some(false), Some(1), true),
+                Problem::StreamStatusUnknown,
+            ),
+            (
+                occupancy(Some(false), Some(0), false),
+                Problem::StreamStatusUnknown,
+            ),
+            (
+                Part::outcome_only(PartOutcome::NoAnswer, None),
+                Problem::StreamStatusUnknown,
+            ),
+        ] {
+            let mut screen = TestScreen::new(None);
+            screen.usb_statuses.push_back(status);
+            let mut answer = stream_line(4, 100, ways, true);
+            let deadlines = screen.deadlines();
+            on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
+            assert_eq!(screen.asked, [Status]);
+            assert_eq!(answer.problem, Some(problem));
+            assert!(!Line::Stream(answer).answered());
+        }
+
+        // This tests framing, not decodability. The fixture supplies an already parsed screen
+        // group; a missing answer, PT 123 or parameter sets alone must not pass.
+        let packet = |seq: u8, pt: u8, nal: u8| {
+            let mut bytes = [0_u8; 16];
+            bytes[..4].copy_from_slice(&[0x80, pt, 0, seq]);
+            bytes[11..].copy_from_slice(&[7, nal << 1, 1, 0x80, 1]);
+            bytes
+        };
+        let group = idevice::services::core_device::MediaNegotiationBlob::video_offer(7);
+        let mut unknown = VideoSample::default();
+        unknown.answer(Some(&[1, 2, 3]));
+        let mut unsupported = VideoSample::default();
+        unsupported.negotiated(&group);
+        unsupported.datagram(&packet(1, 123, 32));
+        assert!(!unsupported.evidence().confirmed());
+        let mut sample = VideoSample::default();
+        sample.negotiated(&group);
+        let no_packets = sample.evidence();
+        for sample in [&mut sample, &mut unknown] {
+            sample.datagram(&packet(1, 100, 32));
+            sample.datagram(&packet(2, 100, 33));
+            sample.datagram(&packet(3, 100, 34));
+        }
+        let no_picture = sample.evidence();
+        sample.datagram(&packet(4, 100 | 0x80, 19));
+        unknown.datagram(&packet(4, 100 | 0x80, 19));
+        assert!(!unknown.evidence().confirmed());
+        let headers = sample.evidence();
+        assert!(headers.confirmed());
+        for (video, active, after, problem) in [
+            (
+                no_packets,
+                busy.clone(),
+                idle.clone(),
+                Some(Problem::VideoEvidenceIncomplete),
+            ),
+            (
+                no_picture,
+                busy.clone(),
+                idle.clone(),
+                Some(Problem::VideoEvidenceIncomplete),
+            ),
+            (
+                headers,
+                idle.clone(),
+                idle.clone(),
+                Some(Problem::StreamActivityUnconfirmed),
+            ),
+            (
+                headers,
+                busy.clone(),
+                busy.clone(),
+                Some(Problem::StreamIdleUnconfirmed),
+            ),
+            (headers, busy.clone(), idle.clone(), None),
+        ] {
+            let mut screen = TestScreen::new(None);
+            screen.usb_statuses = [idle.clone(), active, after].into();
+            screen.video = Some(video);
+            let mut answer = stream_line(4, 100, ways, true);
+            let deadlines = screen.deadlines();
+            on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
+            assert_eq!(
+                screen.asked,
+                [
+                    Status,
+                    Bind(Leg::Video),
+                    Start(Leg::Video),
+                    Status,
+                    Stop,
+                    Status
+                ]
+            );
+            assert_eq!(answer.problem, problem);
+            let shown = value(&answer);
+            assert!(shown.get("device").is_none());
+            assert_eq!(shown["usb_only"], true);
+            assert_eq!(shown["preflight"]["occupancy"], "idle");
+            assert_eq!(Line::Stream(answer).answered(), problem.is_none());
+        }
 
         let Request::Release { streams, .. } =
             parsed(&["release", "--device", "4", "--streams", "video"])
@@ -1565,7 +1842,7 @@ mod tests {
         assert_eq!(line.problem, None);
         assert_eq!(
             line.stream_status,
-            Some(Part::unanswered(
+            Some(Part::outcome_only(
                 PartOutcome::Failed,
                 Some(ErrorKind::ConnectionFailed)
             ))

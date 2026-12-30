@@ -82,8 +82,9 @@ dictionary, which can name other applications), and (ACIB-APPSVC) of `launch` an
 `--via appservice`; of the application service's answer to a launch only the pid is shown, and of
 its answer to a signal nothing (the executable's location and the audit token they hold are never
 printed, logged or kept). (ACIB-TOUCH) The screen's media stream that
-`stream` and the gestures start is never read, kept or decoded: its datagrams are counted as they
-are taken off their sockets, their bytes dropped unread. Of the display service's answers only
+`stream` and the gestures start is never stored or decoded. By default its datagrams are counted
+as they are taken off their sockets, their bytes dropped unread. Only `stream --usb-only` examines
+a bounded sample in memory ("USB-only observations", below). By default, of the display answers only
 their shape is shown (kinds, counts, booleans, member names cut as a service's name is), of a HID
 surface its number and usages and never its product's name, and of every error of these services
 only its kind. (ACIB-FRONT) The application state notifications `app-state-probe` (and,
@@ -140,7 +141,8 @@ key, and a key holds neither the identifier nor the salt, only their digest.
   without the other, or a key not written as `sha256:` and 64 lowercase hexadecimal digits is
   `command_line_invalid`. No listed device with that key answers `device_key_unknown`. The
   line's `device` stays the session number of the connection the device was found on (it
-  identifies nobody), and the line gains nothing else.
+  identifies nobody), and the line gains nothing else. USB-only observations instead require
+  a unique matching USB row and withhold its number.
 
 ## The commands
 
@@ -1234,11 +1236,11 @@ this section.
   describing this program with the values of the library's example: a model and versions of
   Apple's software, not this computer's), held `--hold-ms` (0 to 60000, default 3000; `held_ms`
   how long it was), the server's status read while it is on (`status`), the stream stopped (the
-  library's `stop_media_stream`, every stream of the session) and the status read again
+  library's `stop_media_stream`, a `stopAll` with no session selector) and the status read again
   (`stopped_status`), each read a part as above. `stream` names `start_sent`, `audio_started`,
   `video_started`, `stopped` (named once a start was sent), `stop_error_kind`, and
   `audio_datagrams` and `video_datagrams`: how many datagrams the phone sent to the two sockets,
-  counted as they are taken off them, their bytes dropped unread. A start that was sent is
+  counted as they are taken off them, their bytes dropped unread by default. A start that was sent is
   stopped, whatever came after it. What the phone shows while the stream is on is to be seen
   (T2).
 - `acib tap --device <n> --frame <W>x<H> --orientation <o> --at <x>,<y>`: one tap, the press held
@@ -1300,6 +1302,48 @@ this section.
   `command_line_invalid`. It goes through `usbmuxd`, `proxy_tunnel`, `discovery_handshake`,
   `display_connection`, `stream_start`, `stream_settle`, `hid_connection`, `hid_surfaces`,
   `release_all`, `stream_stop`, `stopped_status`.
+
+**USB-only observations.** Only `hid-probe` and `stream` take `--usb-only`, once, with
+`--device-key <key> --key-salt-env <NAME>`, never with `--device` or `--leave-on`. The caller
+supplies the installation's binding key and the variable holding its salt. The bridge reads no
+installation settings. It requires exactly one USB row matching that key on the listing used
+for the tunnel. Zero matches (`usb_device_missing`) or more than one (`usb_device_ambiguous`)
+refuse before pairing lookup. Network and unknown rows never qualify.
+
+USB answers name `usb_only: true` and omit the mux number, service response shapes, surface list
+and library text. A display status gives `occupancy` and, for a list, the count `sessions`. Only
+a boolean `running` false with an empty session list and no `streamConfig` (or an empty list or
+dictionary there) means `idle`. True and a nonempty session list means `occupied`. Other
+combinations, including an unread status, mean `unknown`. An occupied or unknown initial status
+answers `stream_occupied` or `stream_status_unknown`, status 1. The read-only `hid-probe` uses
+its usual `stream_status` read and still reports the other two parts.
+
+`stream` reads `preflight` (stage `stream_preflight`) on its display connection before any
+start. Only idle allows the usual short start, hold and stop. There is no additional start,
+stop, retry or change to the selected legs. This command changes device state and requires
+an independently exclusive window: a status read is **not** a lock. The library's stop is
+still `stopAll`. The in-stream `status` must show occupied with one session per requested
+leg (an observation to check, not an ownership test) and the `stopped_status` idle,
+otherwise `stream_activity_unconfirmed` or `stream_idle_unconfirmed`. Start and stop errors
+keep their precedence. Neither a session count nor a successful stop proves ownership.
+
+The `video_evidence` of that same run is a format observation:
+
+- `negotiation.state` is `missing`, `too_large` (over 64 KiB), `unreadable`, `inconclusive`,
+  or `screen` with one `payload_type`. Only the video start's `negotiatorAnswer` data goes
+  through idevice's answer reader. A single screen group with a single clear payload and
+  stream in the library's supported form is required. An empty or ambiguous parse does not
+  confirm a format. The offer includes PT 123 and PT 100; it is never used as an answer.
+- The sample examines at most 4,096 datagrams and 4 MiB from the video socket. It counts
+  `rtcp_packets` separately from `rtp_packets`, gives the observed RTP `payload_type` and
+  `source_matches` when comparable, never the source. `sample: hevc_headers` requires contiguous
+  PT 100 RTP from one source, the three HEVC parameter sets (`parameter_sets`), a first
+  random-access slice and a marker at that timestamp. Sampling ends there or on a refusal
+  (`unsupported_payload`, `invalid_packet`, `discontinuity`, `limit`, `read_failed`); a short
+  or empty sample is `incomplete`. PT 123 is not evidence of supported AVC video.
+- Missing or conflicting evidence, including a different source or payload, answers
+  `video_evidence_incomplete`, status 1. Status 0 establishes only the observed framing and
+  status checks, never decoded pixels, orientation, input eligibility or a live view.
 
 **The ways (ACIB-WAYS).** Three options change how these commands go about the stream and the
 clearing, so that each step can be swapped in turn on the phone. None is the default: a command line
@@ -1778,7 +1822,9 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `release_all_failed`, `touch_send_failed`, `gesture_deadline_reached`, `release_failed`,
 `stream_stop_failed`, `stream_stop_unanswered`, `orientation_unknown`,
 `notifications_enable_failed`, `notifications_read_failed`, `state_not_heard`,
-`state_unrecognized`, `stream_not_on`. The error kinds:
+`state_unrecognized`, `stream_not_on`, `usb_device_missing`, `usb_device_ambiguous`,
+`stream_occupied`, `stream_status_unknown`, `stream_activity_unconfirmed`,
+`stream_idle_unconfirmed`, `video_evidence_incomplete`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
 with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of
 the touch commands, `device_refused` is the display service's or the HID service's own refusal,
@@ -1808,7 +1854,7 @@ state notifications give, whose source does not show whether turning them on bri
 of the present; ACIB-FRONT2: `front` reads the application's own notification too, which tells
 `Suspended` apart, and a view over the application is not known to: "Is it in front", above),
 keys and text (ACIB-TOUCH: touches are in it), pairing, mounting an image, the pictures of the
-screen's media stream (`stream` and the gestures start it and never read it), and a mode that
+screen's media stream (the USB sample checks only format evidence), and a mode that
 stays up between requests.
 
 ## Clean room
@@ -1838,4 +1884,5 @@ appservice`, and the members of what they send, were derived from the library's 
 `services/core_device/app_service.rs` and `services/core_device/mod.rs`), the coordinator's ruling
 on the member the library fixes, and nothing else. (ACIB-DEFAULT) Their being the default of
 `launch` and `stop` adds no request: a command line without `--via` sends what `--via appservice`
-sends.
+sends. USB-only observations use this bridge's commands and status shapes and idevice 0.1.68's
+`usbmuxd` and `services/core_device/display_stream` clients, negotiation, RTP and HEVC framing.

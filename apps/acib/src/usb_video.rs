@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Format evidence for the existing short `stream --usb-only` command. No packet bytes, device
+//! values, timestamps or synchronization sources are in the answer. An offer is not an answer;
+//! an RTP payload type is not a codec. This checks framing, never decodes a picture.
+
+use idevice::services::core_device::display_stream::{
+    HevcDepacketizer, MediaNegotiationBlob, RtpPacket, is_rtcp, negotiation::STREAM_GROUP_SCREEN,
+    parse_answer_media_blob,
+};
+use serde::Serialize;
+
+const MAX_ANSWER: usize = 64 * 1024;
+const MAX_PACKETS: u32 = 4096;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+// idevice 0.1.68, display_stream/{negotiation,hevc}.rs. PT 123 also occurs in the offer,
+// but this library provides no corresponding evidence of AVC framing on the wire.
+const HEVC_PT: u8 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case", tag = "state")]
+enum Negotiation {
+    #[default]
+    Missing,
+    TooLarge,
+    Unreadable,
+    Inconclusive,
+    Screen {
+        payload_type: u8,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum Sample {
+    #[default]
+    Incomplete,
+    UnsupportedPayload,
+    InvalidPacket,
+    Discontinuity,
+    Limit,
+    ReadFailed,
+    HevcHeaders,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+pub struct VideoEvidence {
+    negotiation: Negotiation,
+    sample: Sample,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payload_type: Option<u8>,
+    rtp_packets: u32,
+    rtcp_packets: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_matches: Option<bool>,
+    parameter_sets: bool,
+}
+
+impl VideoEvidence {
+    pub fn confirmed(&self) -> bool {
+        self.negotiation
+            == (Negotiation::Screen {
+                payload_type: HEVC_PT,
+            })
+            && self.payload_type == Some(HEVC_PT)
+            && self.source_matches == Some(true)
+            && self.parameter_sets
+            && self.sample == Sample::HevcHeaders
+    }
+}
+
+/// Private to a single socket. Bound the input to the library's fragment and reorder buffers;
+/// drain complete NALs immediately. Stop sampling at the first marked random-access picture.
+#[derive(Default)]
+pub struct VideoSample {
+    evidence: VideoEvidence,
+    expected_source: Option<u32>,
+    source: Option<u32>,
+    next: Option<u16>,
+    bytes: usize,
+    hevc: HevcDepacketizer,
+    irap: Option<u32>,
+}
+
+impl VideoSample {
+    pub fn evidence(&self) -> VideoEvidence {
+        self.evidence
+    }
+
+    pub fn answer(&mut self, answer: Option<&[u8]>) {
+        let Some(bytes) = answer else { return };
+        if bytes.len() > MAX_ANSWER {
+            self.evidence.negotiation = Negotiation::TooLarge;
+            return;
+        }
+        match parse_answer_media_blob(bytes) {
+            Ok(blob) => self.negotiated(&blob),
+            Err(_) => self.evidence.negotiation = Negotiation::Unreadable,
+        }
+    }
+
+    pub(crate) fn negotiated(&mut self, blob: &MediaNegotiationBlob) {
+        self.evidence.negotiation = Negotiation::Inconclusive;
+        let [group] = blob.stream_groups.as_slice() else {
+            return;
+        };
+        let ([payload], [stream]) = (group.payloads.as_slice(), group.streams.as_slice()) else {
+            return;
+        };
+        if group.stream_group != STREAM_GROUP_SCREEN
+            || payload.cipher_suite != 0
+            || payload.codec_type != 1
+            || payload.rtp_payload > 127
+            || stream.rtp_ssrc == 0
+        {
+            return;
+        }
+        if let Some(settings) = &group.settings_u1
+            && (settings.rtp_ssrc != stream.rtp_ssrc
+                || settings
+                    .encode_decode_features
+                    .iter()
+                    .any(|f| f.rtp_payload != payload.rtp_payload))
+        {
+            return;
+        }
+        self.evidence.negotiation = Negotiation::Screen {
+            payload_type: payload.rtp_payload as u8,
+        };
+        self.expected_source = Some(stream.rtp_ssrc);
+    }
+
+    pub fn read_failed(&mut self) {
+        self.evidence.sample = Sample::ReadFailed;
+    }
+
+    pub fn datagram(&mut self, data: &[u8]) {
+        let evidence = &mut self.evidence;
+        if evidence.sample != Sample::Incomplete {
+            return;
+        }
+        if evidence.rtp_packets + evidence.rtcp_packets >= MAX_PACKETS
+            || data.len() > MAX_BYTES - self.bytes
+        {
+            evidence.sample = Sample::Limit;
+            return;
+        }
+        self.bytes += data.len();
+        if is_rtcp(data) {
+            evidence.rtcp_packets += 1;
+            return;
+        }
+        let Some(packet) = RtpPacket::parse(data) else {
+            evidence.sample = Sample::InvalidPacket;
+            return;
+        };
+        evidence.rtp_packets += 1;
+        evidence.payload_type = Some(packet.payload_type);
+        evidence.source_matches = self.expected_source.map(|source| source == packet.ssrc);
+        if packet.payload_type != HEVC_PT {
+            evidence.sample = Sample::UnsupportedPayload;
+            return;
+        }
+        if self.source.is_some_and(|source| source != packet.ssrc)
+            || self.next.is_some_and(|next| next != packet.sequence_number)
+        {
+            evidence.sample = Sample::Discontinuity;
+            return;
+        }
+        // A forbidden bit, temporal_id_plus1 of zero, header without payload or an
+        // unsupported packetization must not turn a later marker into a positive result.
+        let data = packet.payload;
+        if data.len() <= 2
+            || data[0] & 0x80 != 0
+            || data[1] & 7 == 0
+            || data[0] >> 1 > 49
+            || (data[0] >> 1 == 49 && (data.len() == 3 || data[2] & 0xc0 == 0xc0))
+        {
+            evidence.sample = Sample::InvalidPacket;
+            return;
+        }
+        self.source = Some(packet.ssrc);
+        self.next = Some(packet.sequence_number.wrapping_add(1));
+        self.hevc
+            .push(packet.sequence_number, packet.timestamp, packet.payload);
+        let units = self.hevc.take_output();
+        evidence.parameter_sets = self.hevc.has_parameter_sets();
+        // A complete, non-empty first slice (first_slice_segment_in_pic_flag) following all
+        // three parameter sets, and a frame boundary at that same timestamp. An inserted AUD
+        // or a partial fragment alone is not a picture.
+        if evidence.parameter_sets
+            && units.windows(8).any(|header| {
+                header[..4] == [0, 0, 0, 1]
+                    && (16..=21).contains(&(header[4] >> 1))
+                    && header[5] & 7 != 0
+                    && header[6] & 0x80 != 0
+            })
+        {
+            self.irap = Some(packet.timestamp);
+        }
+        if packet.marker && self.irap == Some(packet.timestamp) && !units.is_empty() {
+            evidence.sample = Sample::HevcHeaders;
+        }
+    }
+}

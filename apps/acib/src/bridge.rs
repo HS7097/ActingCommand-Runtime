@@ -325,6 +325,7 @@ impl Context {
 /// Runs one request and gives what it prints.
 pub async fn answer(request: Request, context: &Context) -> Printed {
     let (command, given, via) = (request.name(), request.device(), request.via());
+    let usb_only = request.target().is_some_and(Target::usb_only);
     // (ACIB-3d) Every line of `stop`, its answer and its refusal alike, names the way of its kill
     // requests; (ACIB-APPSVC) every line of `launch` and `stop` given `--via appservice`
     // (ACIB-DEFAULT: or no `--via`) that way.
@@ -451,6 +452,12 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
             .map(|line| Printed::line(context.timed(line))),
     };
     answered.unwrap_or_else(|failure| {
+        // A USB observation carries neither the mux handle nor library text, even on failure.
+        let failure = if usb_only {
+            Failure::own(failure.problem)
+        } else {
+            failure
+        };
         let device = given.or(context.device.get());
         Printed::line(
             Line::refused_on(Some(command), device, via, failure)
@@ -2556,16 +2563,36 @@ async fn find(number: u32) -> Result<UsbmuxdDevice, Failure> {
 /// The device `target` names: the listed device with its number (`device_not_listed`), or the
 /// row [`keyed`] takes of the listed devices whose key under the salt of its variable is the key
 /// named (`key_salt_unusable` before usbmuxd is asked, `device_key_unknown`). The device's
-/// number is kept in the context once it is found.
+/// number is kept in the context once it is found, except on the USB-only path.
 pub async fn locate(target: &Target, context: &Context) -> Result<UsbmuxdDevice, Failure> {
     let device = match target {
         Target::Number(number) => find(*number).await?,
-        Target::Key { key, salt_variable } => {
+        Target::Key {
+            key,
+            salt_variable,
+            usb_only,
+        } => {
             let salt = salt_of(salt_variable, Problem::KeySaltUnusable)?;
+            if *usb_only {
+                return keyed_usb(list().await?, &salt, key).map_err(Failure::own);
+            }
             keyed(list().await?, &salt, key).ok_or(Failure::own(Problem::DeviceKeyUnknown))?
         }
     };
     context.device.set(Some(device.device_id));
+    Ok(device)
+}
+
+/// Decide on the same listing and row used to open the tunnel. An earlier listing is no proof
+/// of its transport, and a network row of the right phone never stands in for a missing USB row.
+fn keyed_usb(listed: Vec<UsbmuxdDevice>, salt: &Salt, key: &str) -> Result<UsbmuxdDevice, Problem> {
+    let mut matching = listed.into_iter().filter(|device| {
+        device.connection_type == Connection::Usb && DeviceKey::of(salt, &device.udid).matches(key)
+    });
+    let device = matching.next().ok_or(Problem::UsbDeviceMissing)?;
+    if matching.next().is_some() {
+        return Err(Problem::UsbDeviceAmbiguous);
+    }
     Ok(device)
 }
 
@@ -2737,7 +2764,19 @@ mod tests {
             row(2, Connection::Usb, OTHER_IDENTIFIER),
             row(3, Connection::Usb, VECTOR_IDENTIFIER),
         ];
-        assert_eq!(taken(listed), Some(3));
+        assert_eq!(taken(listed.clone()), Some(3));
+        let mut duplicate = listed.clone();
+        duplicate.push(row(4, Connection::Usb, VECTOR_IDENTIFIER));
+        assert_eq!(
+            keyed_usb(duplicate, &salt(VECTOR_SALT), VECTOR_KEY).unwrap_err(),
+            Problem::UsbDeviceAmbiguous
+        );
+        assert_eq!(
+            keyed_usb(listed, &salt(VECTOR_SALT), VECTOR_KEY)
+                .unwrap()
+                .device_id,
+            3
+        );
     }
 
     /// A phone usbmuxd lists only over the network is found by its network row, and another
@@ -2748,7 +2787,11 @@ mod tests {
             row(2, Connection::Usb, OTHER_IDENTIFIER),
             row(7, network(), VECTOR_IDENTIFIER),
         ];
-        assert_eq!(taken(listed), Some(7));
+        assert_eq!(taken(listed.clone()), Some(7));
+        assert_eq!(
+            keyed_usb(listed, &salt(VECTOR_SALT), VECTOR_KEY).unwrap_err(),
+            Problem::UsbDeviceMissing
+        );
     }
 
     /// Each value of the library's `InterfaceOrientation` has its word of [`Orientation`], one
