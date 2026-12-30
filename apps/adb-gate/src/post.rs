@@ -521,6 +521,7 @@ impl Post {
     }
 
     pub(crate) fn status(&self) -> Status {
+        let rules = self.gate.rules();
         let mut now = lock(&self.now);
         now.listens();
         Status {
@@ -532,8 +533,9 @@ impl Post {
             protected_adb: self.start.protected_adb.clone(),
             protected_sha256: self.start.protected_sha256.clone(),
             began_ms: self.began_ms,
-            mode: self.gate.mode(),
-            allow: self.gate.known().allowed(),
+            mode: rules.mode,
+            allow: rules.allow,
+            check_device_registration: rules.check_device_registration,
             stand: now.stand.clone(),
             server: now.server.clone(),
             server_started: matches!(

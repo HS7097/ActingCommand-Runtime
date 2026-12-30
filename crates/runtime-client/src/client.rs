@@ -315,6 +315,9 @@ struct RuntimeConnection {
     /// Workflow #389 U-2: the Runtime dropped the connection on `BindChannel` (an actingd
     /// before U-2); later reconnects of this client send no `BindChannel`.
     channel_unsupported: bool,
+    /// A confirmed `window_for` open dedicates this connection to that window. A dropped
+    /// receipt here is not evidence of an old decoder and must not clear the failure latch.
+    device_window: bool,
     actor: EventActor,
     source: EventSource,
     io_timeout: Duration,
@@ -1063,6 +1066,7 @@ impl RuntimeClient {
                     })?,
                     channel,
                     channel_unsupported: false,
+                    device_window: false,
                     actor: config.actor,
                     source: config.source,
                     io_timeout: config.io_timeout,
@@ -2617,6 +2621,39 @@ impl RuntimeClient {
         }
     }
 
+    /// Hands back and closes a device window with one `CloseLiveView` on its own connection.
+    /// The Runtime may have to close a held backend. Preserve an uncertain receipt as such;
+    /// never reconnect, replay the close or precede it with a release that would resume video.
+    pub fn close_device_window(
+        &self,
+        view_id: u64,
+    ) -> RuntimeClientResult<actingcommand_contract::LiveViewClosed> {
+        const OPERATION: Location = ContractLocation::LiveViewClose.location();
+        let mut connection = self.connection(OPERATION)?;
+        let operation = RuntimeOperation::CloseLiveView { view_id };
+        let request = connection.request(OPERATION, operation.clone(), self.correlation)?;
+        let wait = release_response_timeout(
+            connection.io_timeout,
+            connection.backend_open_timeout,
+            OPERATION,
+        )?;
+        let receipt =
+            self.exchange_receipt(&mut connection, OPERATION, operation, request, Some(wait))?;
+        match receipt.result() {
+            Some(RuntimeResult::LiveViewClosed { closed })
+                if closed.view_id == view_id
+                    && receipt.state()
+                        == actingcommand_contract::RuntimeReceiptState::Completed =>
+            {
+                Ok(*closed)
+            }
+            _ => Err(connection.latch(RuntimeClientError::fatal(
+                ClientCode::RuntimeResultUnexpected,
+                OPERATION,
+            ))),
+        }
+    }
+
     /// Closes the view `view_id` (`CloseLiveView`, the console's live view S0, `runtime-client`
     /// 34). Answers how many frames the view wrote and left out; an answer for another view is
     /// unexpected; the Runtime's refusals come with their code (a view another connection opened is
@@ -2627,6 +2664,10 @@ impl RuntimeClient {
         view_id: u64,
     ) -> RuntimeClientResult<actingcommand_contract::LiveViewClosed> {
         const OPERATION: Location = ContractLocation::LiveViewClose.location();
+        let window = self.connection(OPERATION)?.device_window;
+        if window {
+            return self.close_device_window(view_id);
+        }
         match self.send_or_dropped(OPERATION, RuntimeOperation::CloseLiveView { view_id })? {
             SentOutcome::Answered(result) => match *result {
                 RuntimeResult::LiveViewClosed { closed } if closed.view_id == view_id => Ok(closed),
@@ -3154,6 +3195,10 @@ impl RuntimeClient {
         let mut connection = self.connection(operation_name)?;
         let request = connection.request(operation_name, operation.clone(), self.correlation)?;
         let request_id = request.request_id();
+        let window_open = matches!(
+            &operation,
+            RuntimeOperation::OpenLiveView { request, .. } if request.window_for.is_some()
+        );
         let receipt = match self.exchange_receipt(
             &mut connection,
             operation_name,
@@ -3162,11 +3207,16 @@ impl RuntimeClient {
             response_timeout,
         ) {
             Ok(receipt) => receipt,
-            Err(error) if dropped_before_receipt(&error, request_id) => {
+            Err(error)
+                if !connection.device_window && dropped_before_receipt(&error, request_id) =>
+            {
                 return Ok(SentReceipt::Dropped(error));
             }
             Err(error) => return Err(error),
         };
+        if window_open && matches!(receipt.result(), Some(RuntimeResult::LiveViewOpened { .. })) {
+            connection.device_window = true;
+        }
         drop(connection);
         Ok(SentReceipt::Answered(Box::new(receipt)))
     }
@@ -8020,19 +8070,33 @@ pub(super) fn receipt_response_timeout(
             use actingcommand_contract::{LiveViewControlAction as Action, LiveViewGesture};
             // Refresh and input may open a backend and clean it up. These waits give the
             // client no additional frame, control or view lifetime.
-            let duration_ms = match action {
-                Action::Refresh { .. } => 0,
+            let extra = match action {
+                // Before its first capture a window may need an emulator identity check
+                // or a retained phone session closed, never both. The client knows neither
+                // the binding nor which refresh will need the extra work.
+                Action::Refresh { .. } => EMULATOR_NAME_CHECK.max(backend_open_timeout),
                 Action::Input { gesture, .. } => match gesture {
                     LiveViewGesture::LongTap { duration_ms, .. }
-                    | LiveViewGesture::Swipe { duration_ms, .. } => *duration_ms,
-                    LiveViewGesture::Tap { .. } | LiveViewGesture::Back {} => 0,
+                    | LiveViewGesture::Swipe { duration_ms, .. } => {
+                        Duration::from_millis(*duration_ms)
+                    }
+                    LiveViewGesture::Tap { .. } | LiveViewGesture::Back {} => Duration::ZERO,
                 },
-                _ => return Ok(backend_open_timeout.max(io_timeout)),
+                Action::Release { .. } => {
+                    return release_response_timeout(
+                        io_timeout,
+                        backend_open_timeout,
+                        ContractLocation::LiveViewControl.location(),
+                    );
+                }
+                Action::TakeOver {} | Action::Poll { .. } => {
+                    return Ok(backend_open_timeout.max(io_timeout));
+                }
             };
             bounded_input_wait(
                 io_timeout,
                 backend_open_timeout,
-                duration_ms,
+                extra,
                 ContractLocation::LiveViewControl.location(),
             )
         }
@@ -8075,14 +8139,11 @@ pub(super) fn receipt_response_timeout(
                     ClientLocation::ApplicationLifecycle.location(),
                 )
             }),
-        RuntimeOperation::ReleaseLease { .. } => {
-            backend_open_timeout.checked_add(io_timeout).ok_or_else(|| {
-                RuntimeClientError::fatal(
-                    ClientCode::RuntimeReceiptTimeoutOverflow,
-                    ContractLocation::ReleaseLease.location(),
-                )
-            })
-        }
+        RuntimeOperation::ReleaseLease { .. } => release_response_timeout(
+            io_timeout,
+            backend_open_timeout,
+            ContractLocation::ReleaseLease.location(),
+        ),
         // Workflow #317 sc3: the preparation phase closes a session the instance still holds
         // and opens the backends (first frame included) before it answers; since Workflow #191 H
         // the new session stays open unless the open failed or the multi-Nemu gate closes it.
@@ -8376,6 +8437,17 @@ fn contained_task_recovery_outcome(
     }
 }
 
+/// Closing a retained backend precedes the release receipt, including for a device window.
+fn release_response_timeout(
+    io_timeout: Duration,
+    backend_open_timeout: Duration,
+    operation: Location,
+) -> RuntimeClientResult<Duration> {
+    backend_open_timeout.checked_add(io_timeout).ok_or_else(|| {
+        RuntimeClientError::fatal(ClientCode::RuntimeReceiptTimeoutOverflow, operation)
+    })
+}
+
 fn input_response_timeout(
     io_timeout: Duration,
     backend_open_timeout: Duration,
@@ -8419,7 +8491,7 @@ fn input_response_timeout(
     bounded_input_wait(
         io_timeout,
         backend_open_timeout,
-        duration_ms,
+        Duration::from_millis(duration_ms),
         ClientLocation::RuntimeInput.location(),
     )
 }
@@ -8427,14 +8499,14 @@ fn input_response_timeout(
 fn bounded_input_wait(
     io_timeout: Duration,
     backend_open_timeout: Duration,
-    duration_ms: u64,
+    extra: Duration,
     operation: Location,
 ) -> RuntimeClientResult<Duration> {
     // Opening and failure cleanup are sequential backend work before the receipt.
     // These are client wait allowances; they grant no extra Host execution time.
     backend_open_timeout
         .checked_mul(2)
-        .and_then(|timeout| timeout.checked_add(Duration::from_millis(duration_ms)))
+        .and_then(|timeout| timeout.checked_add(extra))
         .and_then(|timeout| timeout.checked_add(io_timeout))
         .ok_or_else(|| {
             RuntimeClientError::fatal(ClientCode::RuntimeInputTimeoutOverflow, operation)

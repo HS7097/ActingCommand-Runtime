@@ -48,9 +48,14 @@
 //! phone answered or its serial.
 
 use super::InputBridgeSource;
-use super::answer::{InputBridgeAnswer, InputBridgeCapabilities};
+use super::answer::{
+    InputBridgeAnswer, InputBridgeCapabilities, InputBridgeDisposition, InputBridgeFailure,
+};
 use super::check::{InputBridgeCheckNote, InputBridgeCheckProblem, inputbridge_self_check};
-use super::class::{InputBridgeStep, InputBridgeTouchFailure, InputBridgeTouchProblem};
+use super::class::{
+    InputBridgeSessionExit, InputBridgeStep, InputBridgeTouchClass, InputBridgeTouchFailure,
+    InputBridgeTouchProblem,
+};
 use super::command::InputBridgeCommand;
 use super::frame::InputBridgeFrameFormat;
 use super::gesture::{
@@ -215,15 +220,32 @@ fn note_into(report: &mut BackendOpenReport, words: String) {
     }
 }
 
+/// The host only consumes this evidence for window input. A failed handshake
+/// can have the same cause with and without an explicit rejection.
+fn open_error(
+    source: &InputBridgeSource,
+    problem: AcipbProblem,
+    refused: bool,
+    unconfirmed: Option<Box<DeviceError>>,
+) -> DeviceError {
+    let mut detail = AcipbFailure::of(problem, source.serial.label());
+    if refused && unconfirmed.is_none() {
+        detail = detail.with_open_refusal();
+    }
+    acipb_error("open", detail, unconfirmed)
+}
+
+fn rejected(answer: InputBridgeFailure) -> bool {
+    answer.word.is_some() && answer.disposition == InputBridgeDisposition::RejectedNotExecuted
+}
+
 /// The open's handshake on `source`: one session, its hello and its handshake's `ping`
 /// ([`inputbridge_open`]), and the session's `capabilities`. Workflow #515 ACIPB-KEEP: the session
 /// is not closed: with the screen it read and the idle time its hello gave (`idle_timeout_ms`) it
 /// is the touch's first kept session. Or the cause it did not, with what of a child could not be
 /// confirmed; a session whose `capabilities` were refused is closed, as a handshake not done keeps
 /// none.
-fn handshake(
-    source: &InputBridgeSource,
-) -> Result<HandshakeRead, (AcipbProblem, Option<Box<DeviceError>>)> {
+fn handshake(source: &InputBridgeSource) -> DeviceResult<HandshakeRead> {
     let session = match inputbridge_open(source) {
         Ok(session) => session,
         Err(failed) => {
@@ -232,7 +254,24 @@ fn handshake(
                 .failure
                 .as_ref()
                 .map_or(AcipbProblem::HandshakeRefused, problem_of);
-            return Err((problem, end.unconfirmed));
+            let refused = end.closing.is_none()
+                && end
+                    .failure
+                    .is_some_and(|failure| match (failure.answered, failure.runner) {
+                        (Some(answer), _) => rejected(answer),
+                        (
+                            _,
+                            Some(
+                                InputBridgeProblem::InputUnavailable
+                                | InputBridgeProblem::VersionUnsupported,
+                            ),
+                        ) => true,
+                        (_, Some(InputBridgeProblem::HandshakeEnded { exit })) => {
+                            InputBridgeSessionExit::of(exit) == InputBridgeSessionExit::Refused
+                        }
+                        _ => false,
+                    });
+            return Err(open_error(source, problem, refused, end.unconfirmed));
         }
     };
     let idle_timeout = session.idle_timeout();
@@ -243,7 +282,7 @@ fn handshake(
             }
             _ => AcipbProblem::CapabilitiesUnanswered,
         };
-        (problem, refused.unconfirmed)
+        open_error(source, problem, false, refused.unconfirmed)
     })?;
     match answer {
         InputBridgeAnswer::Done(capabilities) => Ok(HandshakeRead {
@@ -251,10 +290,20 @@ fn handshake(
             screen: Screen::of(&capabilities),
             idle_timeout,
         }),
-        InputBridgeAnswer::Failed(_) => match inputbridge_close(session, None).unconfirmed {
-            Some(unconfirmed) => Err((AcipbProblem::NotEnded, Some(unconfirmed))),
-            None => Err((AcipbProblem::CapabilitiesUnanswered, None)),
-        },
+        InputBridgeAnswer::Failed(answer) => {
+            let end = inputbridge_close(session, None);
+            let problem = if end.unconfirmed.is_some() {
+                AcipbProblem::NotEnded
+            } else {
+                AcipbProblem::CapabilitiesUnanswered
+            };
+            Err(open_error(
+                source,
+                problem,
+                end.closing.is_none() && rejected(answer),
+                end.unconfirmed,
+            ))
+        }
     }
 }
 
@@ -323,10 +372,18 @@ pub fn open_acipb_touch(
             for note in &not_ready.notes {
                 note_into(&mut report, note_words(note));
             }
-            let failure = AcipbFailure::of(self_check_problem(not_ready.problem), label);
+            let refused = !matches!(
+                not_ready.problem,
+                InputBridgeCheckProblem::Unconfirmed { .. }
+            );
             return Err(crate::observe_open_failure(
                 report,
-                acipb_error("open", failure, not_ready.unconfirmed),
+                open_error(
+                    &source,
+                    self_check_problem(not_ready.problem),
+                    refused,
+                    not_ready.unconfirmed,
+                ),
             ));
         }
     };
@@ -339,15 +396,11 @@ pub fn open_acipb_touch(
         idle_timeout,
     } = match handshake(&source) {
         Ok(read) => read,
-        Err((problem, unconfirmed)) => {
+        Err(error) => {
             // The handshake is the connection's check. The input check stays unknown: a failed
             // open selected no backend, and the record's check reads it of the one selected.
             report.connection = BackendObservationStatus::Failed;
-            let failure = AcipbFailure::of(problem, label);
-            return Err(crate::observe_open_failure(
-                report,
-                acipb_error("open", failure, unconfirmed),
-            ));
+            return Err(crate::observe_open_failure(report, error));
         }
     };
     passed(&mut report, screen);
@@ -492,7 +545,7 @@ impl AcipbInputBackend {
             // A control frame buys one ask. The open or screen read can outlive it.
             let (screened, started) = self.screen(frame);
             if screened.is_ok()
-                && let Err(error) = context.check.before_press()
+                && let Err(error) = context.check.before_press(Some(plan.duration()))
             {
                 self.session = screened.ok();
                 return Err(error);
@@ -514,13 +567,15 @@ impl AcipbInputBackend {
             None => AcipbProblem::NotEnded,
             Some(failure) => problem_of(failure),
         };
-        let error = acipb_error(
-            "input",
-            AcipbFailure::of(problem, self.label.as_str()),
-            unconfirmed,
-        );
+        let mut detail = AcipbFailure::of(problem, self.label.as_str());
+        let pressed_nothing = context.is_some()
+            && failure.is_some_and(|failed| failed.class == InputBridgeTouchClass::PressedNothing);
+        if pressed_nothing {
+            detail = detail.with_pressed_nothing();
+        }
+        let error = acipb_error("input", detail, unconfirmed);
         match context {
-            Some(context) if problem == AcipbProblem::FrameStale => {
+            Some(context) if pressed_nothing && problem == AcipbProblem::FrameStale => {
                 Err(context.check.stale_frame(error))
             }
             _ => Err(error),

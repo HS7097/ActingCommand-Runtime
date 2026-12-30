@@ -11,7 +11,7 @@
 //! (`actingcommand_contract::adb_lent`).
 
 use crate::peer::Machine;
-use actingcommand_contract::adb_lent::{LentDevice, LentRequest, held};
+use actingcommand_contract::adb_lent::{LentDevice, LentRequest, held, plain_end};
 use actingcommand_contract::external_adb::AdbRefusal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
@@ -67,36 +67,68 @@ impl Loan {
             name: device,
             server_ports: &server_ports,
         };
-        // A list that does not come says of no port forward whose it is.
-        let forwards = || {
-            machine
-                .forwards(server_ports[0])
-                .ok_or(AdbRefusal::DeviceNotLent)
-        };
-        let another = |holder: &str| holder != device;
         match lent.judge(request, chosen)? {
             LentRequest::Passes => Ok(None),
             LentRequest::OwnRows => Ok(Some(Narrowed::Rows {
                 device: device.clone(),
             })),
             LentRequest::ForwardMade(local) => {
-                if held(&forwards()?, &local, another) {
+                if !may_forward(machine, server_ports[0], device, &local, false) {
                     return Err(AdbRefusal::DeviceNotLent);
                 }
                 let loan = Arc::downgrade(self);
                 Ok(Some(Narrowed::Forward { loan, local }))
             }
             LentRequest::ForwardRemoved(local) => {
-                if !self.made().contains(&local) {
+                if !self.made().contains(&local)
+                    || !may_forward(machine, server_ports[0], device, &local, true)
+                {
                     return Err(AdbRefusal::DeviceNotLent);
                 }
-                let forwards = forwards()?;
-                let own = held(&forwards, &local, |holder| holder == device)
-                    && !held(&forwards, &local, another);
-                own.then_some(None).ok_or(AdbRefusal::DeviceNotLent)
+                Ok(None)
             }
         }
     }
+}
+
+/// A direct client's forward can affect an existing binding even when the request names a different
+/// device. Use the loan table's parser for the local end and check its actual owner as well.
+pub(crate) fn forward_for(
+    machine: &dyn Machine,
+    server_ports: [u16; 2],
+    request: &[u8],
+    device: &str,
+    chosen: bool,
+) -> bool {
+    let target = LentDevice {
+        name: device,
+        server_ports: &server_ports,
+    };
+    match target.judge(request, chosen) {
+        Ok(LentRequest::ForwardMade(local)) => {
+            may_forward(machine, server_ports[0], device, &local, false)
+        }
+        Ok(LentRequest::ForwardRemoved(local)) => {
+            may_forward(machine, server_ports[0], device, &local, true)
+        }
+        _ => false,
+    }
+}
+
+/// Making a forward needs a free end or the same holder. Removing one needs that holder.
+/// Neither an unreadable list nor a malformed row proves an end is free.
+fn may_forward(machine: &dyn Machine, port: u16, device: &str, local: &str, remove: bool) -> bool {
+    let Some(rows) = machine.forwards(port) else {
+        return false;
+    };
+    let Ok(list) = std::str::from_utf8(&rows) else {
+        return false;
+    };
+    list.lines().all(|row| {
+        let mut parts = row.split_ascii_whitespace();
+        (0..3).all(|_| parts.next().is_some_and(plain_end)) && parts.next().is_none()
+    }) && !held(&rows, local, |holder| holder != device)
+        && (!remove || held(&rows, local, |holder| holder == device))
 }
 
 /// The loans there are, by the number of the step's job. A line of the control channel holds each; here
@@ -141,7 +173,7 @@ impl Loans {
 /// adb's list of port forwards, asked of the server on `server_port` of this machine now; `None` where
 /// it answers something else.
 pub(crate) fn forwards(server_port: u16) -> io::Result<Option<Vec<u8>>> {
-    let mut server = TcpStream::connect((Ipv4Addr::LOCALHOST, server_port))?;
+    let mut server = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, server_port).into(), LIST)?;
     server.set_read_timeout(Some(LIST))?;
     server.set_write_timeout(Some(LIST))?;
     let request = "host:list-forward";

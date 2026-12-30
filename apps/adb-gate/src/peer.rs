@@ -13,16 +13,16 @@
 //! It is told as the process that listens on the server's port; where nobody can say which that is,
 //! who would pass is a stranger.
 //!
-//! One program is told by who started it, whatever file it runs, the protected adb too: that of an
-//! external step of the Runtime's and whatever it starts (since 0.12.198). The Runtime starts it in a job
+//! An external step of the Runtime's and whatever it starts (since 0.12.198) must pass those checks
+//! too, and even the protected adb in such a step is bound by its loan. The Runtime starts it in a job
 //! with one of a few names (`actingcommand_contract::adb_lent::step_job_name`), which a gate in another
 //! session sees too, and the system says whether a process is in such a job: none leaves it, and one whose
 //! parent is gone is in it still.
 
 use crate::loans::{self, Loan};
 use crate::record::KEPT;
-use actingcommand_adb_gate_link::AllowedProgram;
 pub(crate) use actingcommand_adb_gate_link::is_adb;
+use actingcommand_adb_gate_link::{AllowedProgram, Mode, Rules};
 use actingcommand_host_metrics::LoopbackListener;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +31,7 @@ use std::fs::{self, File};
 use std::io;
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The SHA-256 of a file.
@@ -93,36 +93,53 @@ impl NamedProgram {
     }
 }
 
-/// The programs that pass.
+/// The mutable rules change together. A request takes a snapshot before any file or pipe I/O.
+#[derive(Debug, Clone)]
+pub(crate) struct Policy {
+    pub(crate) mode: Mode,
+    pub(crate) check_device_registration: bool,
+    pub(crate) listed: Arc<[NamedProgram]>,
+}
+
+impl Policy {
+    pub(crate) fn lists(&self, machine: &dyn Machine, program: &NamedProgram) -> bool {
+        self.listed.iter().any(|named| {
+            named.digest == program.digest
+                && machine.resolved(&named.path).as_ref() == Some(&program.path)
+        })
+    }
+
+    pub(crate) fn rules(&self) -> Rules {
+        Rules {
+            mode: self.mode,
+            check_device_registration: self.check_device_registration,
+            allow: self.listed.iter().map(NamedProgram::allowed).collect(),
+        }
+    }
+}
+
+/// The protected adb and the current rules for direct clients.
 #[derive(Debug)]
 pub(crate) struct Known {
     /// The one adb.
     pub(crate) protected: NamedProgram,
-    /// The programs that speak to the adb server themselves and may, which can change while the gate
-    /// runs.
-    listed: Mutex<Vec<NamedProgram>>,
+    policy: Mutex<Policy>,
 }
 
 impl Known {
     pub(crate) fn new(protected: NamedProgram, listed: Vec<NamedProgram>) -> Self {
         Self {
             protected,
-            listed: Mutex::new(listed),
+            policy: Mutex::new(Policy {
+                mode: Mode::default(),
+                check_device_registration: true,
+                listed: listed.into(),
+            }),
         }
     }
 
-    fn listed(&self) -> MutexGuard<'_, Vec<NamedProgram>> {
-        self.listed.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whoever connects from now on is told by `listed`.
-    pub(crate) fn list(&self, listed: Vec<NamedProgram>) {
-        *self.listed() = listed;
-    }
-
-    /// The list as it is told over the control channel.
-    pub(crate) fn allowed(&self) -> Vec<AllowedProgram> {
-        self.listed().iter().map(NamedProgram::allowed).collect()
+    pub(crate) fn policy(&self) -> MutexGuard<'_, Policy> {
+        self.policy.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -271,22 +288,20 @@ pub(crate) enum Unusable {
 }
 
 /// What the program on the other end is to the gate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Standing {
     /// It is the protected adb: that file, with the expected bytes.
     Protected,
-    /// It is on the list of the programs that speak to the server themselves.
-    Listed,
+    /// A direct client's actual file at acceptance. Its permission is checked anew for each request.
+    Direct(NamedProgram),
     /// It is an adb at another place, while the protected one is there to be used.
     OtherAdb,
     /// It is an adb, at the protected place or at another, while nobody passes as the protected one.
     NoProtectedAdb(Unusable),
     /// It is the adb server itself: its process listens on the server's port.
     TheServer,
-    /// It is a program of the external step whose job has this number, whatever file it runs.
+    /// It is a program of the external step whose job has this number.
     OfAStep(u32),
-    /// It is neither an adb nor on the list.
-    NotListed,
     Untold(Untold),
 }
 
@@ -320,15 +335,17 @@ pub(crate) fn tell(
     let file = machine.resolved(&behind.image);
     let digest = file.as_deref().and_then(|file| machine.digest(file));
     let by_file = match (file, digest) {
-        (Some(file), Some(digest)) => standing(machine, known, &file, digest),
+        (Some(file), Some(digest)) => standing(machine, known, file, digest),
         _ => Standing::Untold(Untold::File),
     };
-    let passes = matches!(by_file, Standing::Protected | Standing::Listed);
-    let standing = match (behind.is_the_server, behind.step_job) {
-        (Ok(true), _) => Standing::TheServer,
-        (_, Ok(Some(job))) => Standing::OfAStep(job),
-        (Err(untold), _) | (_, Err(untold)) if passes => Standing::Untold(untold),
-        _ => by_file,
+    let standing = match (by_file, behind.is_the_server, behind.step_job) {
+        (_, Ok(true), _) => Standing::TheServer,
+        (denied @ (Standing::OtherAdb | Standing::NoProtectedAdb(_) | Standing::Untold(_)), ..) => {
+            denied
+        }
+        (_, Err(untold), _) | (_, _, Err(untold)) => Standing::Untold(untold),
+        (_, _, Ok(Some(job))) => Standing::OfAStep(job),
+        (program, _, _) => program,
     };
     Peer {
         program: Program {
@@ -381,21 +398,14 @@ fn process_behind(
     })
 }
 
-fn standing(machine: &dyn Machine, known: &Known, file: &Path, digest: Digest) -> Standing {
-    let is = |named: &NamedProgram| {
-        named.digest == digest && machine.resolved(&named.path).as_deref() == Some(file)
-    };
-    if is(&known.protected) {
+fn standing(machine: &dyn Machine, known: &Known, file: PathBuf, digest: Digest) -> Standing {
+    let protected = machine.resolved(&known.protected.path).as_ref() == Some(&file);
+    if protected && digest == known.protected.digest {
         Standing::Protected
-    } else if is_adb(file)
-        || digest == known.protected.digest
-        || machine.resolved(&known.protected.path).as_deref() == Some(file)
-    {
+    } else if is_adb(&file) || digest == known.protected.digest || protected {
         unusable(machine, &known.protected).map_or(Standing::OtherAdb, Standing::NoProtectedAdb)
-    } else if known.listed().iter().any(is) {
-        Standing::Listed
     } else {
-        Standing::NotListed
+        Standing::Direct(NamedProgram { path: file, digest })
     }
 }
 

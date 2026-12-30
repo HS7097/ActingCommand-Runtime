@@ -21,12 +21,23 @@ impl HostShared {
         request: &RuntimeRequest,
         connection_id: ConnectionId,
     ) -> RuntimeHostResult<RuntimeReceipt> {
-        self.process_request_observed(
+        let receipt = self.process_request_observed(
             request,
             connection_id,
             None,
             MaterialReadContext::for_request(request, DEFAULT_RUNTIME_MAX_FRAME_BYTES)?,
-        )
+        )?;
+        if matches!(
+            request.operation(),
+            RuntimeOperation::LiveViewControl {
+                action: actingcommand_contract::LiveViewControlAction::TakeOver {},
+                ..
+            }
+        ) && receipt.state() == RuntimeReceiptState::Completed
+        {
+            self.direct_control_for_test(connection_id, request.request_id())?;
+        }
+        Ok(receipt)
     }
 
     pub(super) fn process_request_observed(
@@ -1648,13 +1659,15 @@ fn connection_loop(
             Ok(Some(receipt)) => Ok(receipt),
             Ok(None) => {
                 context.stage = Some(ConnectionFailureStage::Dispatch);
-                shared
-                    .process_request_observed(
-                        &request,
-                        connection_id,
-                        Some(&mut context.timing),
-                        None,
-                    )
+                controls
+                    .dispatch(&request, connection_id, stream, || {
+                        shared.process_request_observed(
+                            &request,
+                            connection_id,
+                            Some(&mut context.timing),
+                            None,
+                        )
+                    })
                     .inspect(|receipt| {
                         cache.insert(request.clone(), receipt.clone());
                     })

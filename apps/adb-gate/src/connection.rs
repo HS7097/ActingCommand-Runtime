@@ -127,7 +127,7 @@ fn converse(
         if !choice_taken(client, &server, transport_id_follows(&frame[LENGTH..])) {
             return relay(client, &server, false);
         }
-        caller.chose();
+        caller.chose(&frame[LENGTH..]);
         chosen = Some(server);
     }
 }

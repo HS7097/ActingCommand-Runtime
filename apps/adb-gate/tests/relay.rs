@@ -48,8 +48,8 @@ struct Server {
 
 impl Server {
     /// A server in a process of its own, as adb's is: the gate refuses the process that listens on
-    /// the server's port, and this program is the client. That process is a second gate, in the mode
-    /// that lets everyone through, which hands on to this program what the gate under test sends it.
+    /// the server's port, and this program is the client. That process is a second gate, with the
+    /// gate under test as its protected program, which hands on to this program what that gate sends.
     fn new() -> Self {
         let here = Self::in_this_process();
         let process = RunningGate::new(
@@ -286,9 +286,9 @@ fn a_slow_a_silent_and_a_half_closed_connection_hold_up_no_other() {
     let silent = gate.connect();
 
     let half = gate.connect();
-    send(&half, &framed("host:transport-any"));
+    send(&half, &framed("host:transport:SERIAL01"));
     let half_server = server.reached();
-    receives(&half_server, &framed("host:transport-any"));
+    receives(&half_server, &framed("host:transport:SERIAL01"));
     send(&half_server, b"OKAY");
     receives(&half, b"OKAY");
     send(&half, &framed("exec:made-up"));
@@ -300,9 +300,9 @@ fn a_slow_a_silent_and_a_half_closed_connection_hold_up_no_other() {
     assert_eq!(rest(&half), b"OKAYdone");
 
     let quick = gate.connect();
-    send(&quick, &framed("host:features"));
+    send(&quick, &framed("host:host-features"));
     let quick_server = server.reached();
-    receives(&quick_server, &framed("host:features"));
+    receives(&quick_server, &framed("host:host-features"));
     send(&quick_server, b"OKAY0000");
     drop(quick_server);
     assert_eq!(rest(&quick), b"OKAY0000");
@@ -317,10 +317,9 @@ fn a_slow_a_silent_and_a_half_closed_connection_hold_up_no_other() {
     drop(silent);
 }
 
-// A program that is neither the protected adb nor on the list is refused at its first question, the
-// server's version as an adb asks it, in adb's own form of a failure and with the adb it may use;
-// nothing of it reaches the server. The first refusal, and only that, is one line on the gate's
-// standard error, which names the program.
+// No Runtime answers for this device. A program that is neither the protected adb nor on the list
+// is refused in adb's own form of a failure; nothing reaches the server. The first refusal, and
+// only that, is one line on the gate's standard error, naming the program but not the device.
 #[test]
 fn a_program_on_no_list_is_refused_at_its_first_question() {
     let server = Server::new();
@@ -328,10 +327,11 @@ fn a_program_on_no_list_is_refused_at_its_first_question() {
     let mut gate = RunningGate::new(&server, protected, &[]);
     for _ in 0..2 {
         let client = gate.connect();
-        send(&client, &framed("host:version"));
+        send(&client, &framed("host:transport:SERIAL01"));
         let text = failure(&client);
         assert!(text.contains("refused"), "{text}");
-        assert!(text.contains(&protected.display().to_string()), "{text}");
+        assert!(text.contains("device registration"), "{text}");
+        assert!(!text.contains("SERIAL01"), "{text}");
     }
     assert!(server.connections.try_recv().is_err());
 
@@ -347,6 +347,7 @@ fn a_program_on_no_list_is_refused_at_its_first_question() {
     let name = program.file_name().expect("its name").to_string_lossy();
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains("refused") && text.contains(&*name), "{text}");
+    assert!(!text.contains("SERIAL01"), "{text}");
 }
 
 // The adb server is no client of its own gate: the process that listens on the server's port is

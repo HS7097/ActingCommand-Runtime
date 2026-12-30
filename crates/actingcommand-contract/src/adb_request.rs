@@ -10,7 +10,13 @@
 //! begins with `host:`, or with `host-serial:`, `host-transport-id:`, `host-usb:` or `host-local:`
 //! where it names a device; any other is a service of the device the connection chose before.
 //!
-//! Pure: the text in, the class out. Not re-exported at the crate root.
+//! The class alone does not identify the device. A direct client needs one unambiguous target
+//! for each request, including the one behind a choice. Not re-exported at the crate root.
+
+use crate::device_binding::device_serial_valid;
+use sha2::{Digest, Sha256};
+use std::borrow::Cow;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 crate::outcome_vocabulary! {
     /// What one request asks of adb, whoever asks it (vocabulary `adb_request`), which is also how
@@ -60,6 +66,9 @@ pub(crate) const BEHIND_A_SERIAL: &str = "host-serial:";
 /// What it begins with when the number of a device's transport does.
 pub(crate) const BEHIND_A_NUMBER: &str = "host-transport-id:";
 
+/// Kinds of selector that have no port and do not give a device's own name.
+const KINDS: [&str; 5] = ["usb:", "product:", "model:", "device:", "localfilesystem:"];
+
 /// The class of `request`, a request of adb's protocol without its length. `server_ports` are the
 /// ports of this machine by which the server is reached.
 pub fn request_class(request: &[u8], server_ports: &[u16]) -> AdbRequestClass {
@@ -71,6 +80,181 @@ pub fn request_class(request: &[u8], server_ports: &[u16]) -> AdbRequestClass {
         return AdbRequestClass::WholeServer;
     }
     class_of(&text, server_ports)
+}
+
+/// What one direct request is for. A device's name stays on this connection, out of records and
+/// off the gate's control channel. A port forward also needs its local end's owner checked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RequestTarget<'a> {
+    /// A read-only question that needs no particular device.
+    Query,
+    /// One device by name, to be looked up afresh, even after a choice of this same device.
+    Device(&'a str),
+    /// No single target can be established.
+    Unknown,
+}
+
+/// The target of a request of the given class, after the whole-server check. Only a choice the
+/// server took counts as selected. An explicit selector never falls back to that earlier choice.
+pub fn request_target<'a>(
+    request: &'a [u8],
+    class: AdbRequestClass,
+    selected: Option<&'a str>,
+) -> RequestTarget<'a> {
+    use RequestTarget::{Device, Query, Unknown};
+    if matches!(
+        class,
+        AdbRequestClass::WholeServer | AdbRequestClass::Unrecognised
+    ) {
+        return Unknown;
+    }
+    let Ok(text) = std::str::from_utf8(request) else {
+        return Unknown;
+    };
+    if text.is_empty() || text.contains('\0') {
+        return Unknown;
+    }
+    let device = |name: Option<&'a str>| match name {
+        Some(name) if canonical_device(name).is_some() => Device(name),
+        _ => Unknown,
+    };
+    let (name, asked) = if let Some(asked) = text.strip_prefix("host:") {
+        if matches!(
+            asked,
+            "version"
+                | "host-features"
+                | "server-status"
+                | "mdns:check"
+                | "mdns:services"
+                | "devices"
+                | "devices-l"
+                | "list-forward"
+                | "track-devices"
+                | "track-devices-l"
+                | "track-devices-proto-binary"
+                | "track-devices-proto-text"
+        ) {
+            return Query;
+        }
+        if class == AdbRequestClass::Choice {
+            return device(choice_name(asked));
+        }
+        if let Some(address) = asked
+            .strip_prefix("connect:")
+            .or_else(|| asked.strip_prefix("disconnect:"))
+        {
+            return device(address.contains(':').then_some(address));
+        }
+        (selected, asked)
+    } else if let Some(named) = text.strip_prefix(BEHIND_A_SERIAL) {
+        let Some(asked) = behind_a_serial(named) else {
+            return Unknown;
+        };
+        (
+            named
+                .strip_suffix(asked)
+                .and_then(|prefix| prefix.strip_suffix(':')),
+            asked,
+        )
+    } else {
+        // A transport id, a kind of connection or an unfamiliar host selector is not a serial.
+        return match class {
+            AdbRequestClass::DeviceService | AdbRequestClass::DeviceMode
+                if !text.starts_with("host-") =>
+            {
+                device(selected)
+            }
+            _ => Unknown,
+        };
+    };
+    // In particular, features asks about a device; host-features asks about the server.
+    // A second selector or address behind a name makes it unclear which one is meant.
+    match asked {
+        "features" | "get-state" | "get-serialno" | "get-devpath" | "list-forward"
+        | "reconnect" | "attach" | "detach" => device(name),
+        _ if asked.starts_with("wait-for-") || class == AdbRequestClass::Forward => device(name),
+        _ => Unknown,
+    }
+}
+
+/// The two ways of choosing by name rather than leaving a choice to adb.
+pub(crate) fn choice_name(asked: &str) -> Option<&str> {
+    asked
+        .strip_prefix("transport:")
+        .or_else(|| asked.strip_prefix("tport:serial:"))
+}
+
+/// The gate and the Runtime compare only this digest. An unrecognised name is not evidence
+/// that the device is outside the Runtime.
+pub fn device_token(name: &str) -> Option<[u8; 32]> {
+    Some(Sha256::digest(canonical_device(name)?.as_bytes()).into())
+}
+
+/// A USB serial is literal. For a TCP endpoint compare the host and the numeric port, not their
+/// spelling. This never resolves a name or contacts a device.
+fn canonical_device(name: &str) -> Option<Cow<'_, str>> {
+    if !name.contains(':') {
+        if !device_serial_valid(name) {
+            return None;
+        }
+        // A local emulator's console serial names the adb port immediately after its console.
+        if let Some(console) = name.strip_prefix("emulator-")
+            && !console.is_empty()
+            && console.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            let port = console.parse::<u16>().ok()?.checked_add(1)?;
+            return Some(Cow::Owned(
+                SocketAddr::from((Ipv4Addr::LOCALHOST, port)).to_string(),
+            ));
+        }
+        return (!name.contains(['[', ']', ';'])
+            && name.bytes().any(|byte| byte.is_ascii_alphanumeric())
+            && !name.eq_ignore_ascii_case("localhost")
+            && name.parse::<Ipv4Addr>().is_err())
+        .then_some(Cow::Borrowed(name));
+    }
+    if name.len() > 320
+        || KINDS.iter().any(|kind| name.starts_with(kind))
+        || name.starts_with("udp:")
+        || name.starts_with("vsock:")
+    {
+        return None;
+    }
+    let (host, port) = name.strip_prefix("tcp:").unwrap_or(name).rsplit_once(':')?;
+    if !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let ip = if host.eq_ignore_ascii_case("localhost") {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else if let Some(address) = host.strip_prefix('[') {
+        IpAddr::V6(address.strip_suffix(']')?.parse::<Ipv6Addr>().ok()?).to_canonical()
+    } else if let Ok(address) = host.parse::<Ipv4Addr>() {
+        IpAddr::V4(address)
+    } else {
+        // Do not take a number in another spelling for a different host.
+        if host.len() > 253
+            || !host.bytes().any(|b| b.is_ascii_alphabetic())
+            || !host.split('.').all(|part| {
+                !part.is_empty()
+                    && part.len() <= 63
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
+                    && !part.to_ascii_lowercase().starts_with("0x")
+                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return None;
+        }
+        return Some(Cow::Owned(format!("{}:{port}", host.to_ascii_lowercase())));
+    };
+    let ip = if ip.is_loopback() {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        ip
+    };
+    Some(Cow::Owned(SocketAddr::new(ip, port).to_string()))
 }
 
 /// Whether the server answers `request`, one that chooses a device, with eight bytes behind its
@@ -122,8 +306,6 @@ fn named_class(named: &str, asked: Option<&str>, server_ports: &[u16]) -> AdbReq
 /// it where it has one, an address in brackets as it stands, and the port behind it when that is all
 /// digits. `None` where adb finds no request.
 pub(crate) fn behind_a_serial(named: &str) -> Option<&str> {
-    /// The kinds of name that have no port.
-    const KINDS: [&str; 5] = ["usb:", "product:", "model:", "device:", "localfilesystem:"];
     let asked = if let Some(name) = KINDS.iter().find_map(|kind| named.strip_prefix(kind)) {
         name.split_once(':')?.1
     } else {

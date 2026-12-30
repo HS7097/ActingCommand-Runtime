@@ -464,9 +464,12 @@ budget; the Runtime is started without a gate too. The log gets one line for a g
 (`adb_gate_server_closed`, WARN; on another port than 5037 it says the first of each program alone) and,
 at every tick for as long as it lasts, one for whatever keeps the gate from standing or its adb server
 from its port (`adb_gate_not_standing`, `adb_gate_server_unready`, WARN). Since 0.12.197 the gate is
-started with the configuration file's `adb_gate.mode` and `adb_gate.allow`, and while no process holds
-the owner lock the one that stands is told them where it goes by others; the `status` of the gate's own
-answer has them (`mode`, `allow`), and whether that gate
+started with the configuration file's `adb_gate.mode` and `adb_gate.allow`, and since 0.12.203 also
+`adb_gate.check_device_registration` (default `true`). While no process holds the owner lock, a tick
+restores those rules from the file if they differ. It does not answer device ownership questions:
+until the Runtime can answer, a request that needs a check is refused even under `observe`.
+Mode `off` skips that check and leaves other servers alone; the caller, target, whole-server and
+external step rules still apply. The gate's `status` reports the three rules and whether that gate
 started its adb server (`server_started`) and when it began (`began_ms`); since 0.12.198 also what it
 left of other programs' adb servers on other ports (`left_servers`) and which servers of the protected adb
 it found there (`protected_elsewhere`), neither of which is a line of this log. The

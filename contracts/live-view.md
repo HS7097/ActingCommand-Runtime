@@ -32,6 +32,17 @@ same. Opening a window neither pauses work nor gives control of the device.
   (otherwise `live_view_unsupported`). The window stays on that binding. Removing the instance,
   losing the binding or replacing the device ends the window `instance_removed`, even if the
   alias is reused. This includes a changed emulator port or a discovered emulator that stops.
+- **Discovered emulators.** Before opening or reopening video for a window, and before a window
+  first displays a stream that another view or a session already has, the Runtime checks the
+  emulator's current name, running state and port against the same registration. A different
+  name needs an immediate second reading; the second answer replaces the whole first one.
+  A conflicting port is decisive even without a name. A confirmed stop or conflict retires
+  the old windows and revokes their control on that binding. A new window can verify a
+  restart under the same name and port without
+  resuming work or requiring a self-check. An inconclusive check ends only the requesting
+  window `stream_failed`. This read does not change work, pauses or any session.
+  Video checks run off the request and writer threads, at most one at a time per device. Concurrent
+  first readers of the same source and registration share a check; later windows check anew.
 - **While watching.** The open answers `source: stream` and `capture_backend: scrcpy`, even while
   starting the stream. Wait for an actual picture on the surface. The window follows an existing
   session stream when available, otherwise it asks for the device's shared read-only stream
@@ -80,19 +91,42 @@ group. Renew the view separately: its heartbeat and `RenewLiveView` extend neith
 Control never changes existing scheduling pauses, including `instance.added`. A hold awaiting
 handoff, an expiring pause, a fence or a loan on a member can prevent control of the group.
 
-For **Hand back** (交还) or closing the window, disable input first and send `CloseLiveView`
-once on the owning connection. Closing withdraws this window's video demand and cancels its
-own queue entry or returns its lease. Do not send `release` first: that would resume video.
+For **Hand back** (交还) or closing the window, disable input first and call
+`RuntimeClient::close_device_window(view_id)` once on the owning connection. It sends one
+`CloseLiveView`, allowing for backend close and transport. Closing withdraws this window's
+video demand and cancels its own queue entry or returns its lease. Do not send `release` first:
+that would resume video.
 Use `LiveViewControl` with `release` only to cancel control and explicitly keep watching.
 Window expiry, disconnect, rebinding, loss or expiry of the grant and host shutdown also
 revoke this authority. Cleanup cannot cancel another holder, resume a paused application
 or close another viewer's stream.
+
+After the dedicated connection opens a window, a dropped renewal, status or close receipt
+leaves the original transport error latched. The client neither reconnects nor infers that
+the operation is unsupported. Keep input disabled, discard the failed connection and do not
+resend an unconfirmed command. A new window needs a new connection and a new takeover.
+An ordinary preview keeps its previous compatibility handling.
 
 **Which picture to use.** A grant lists four booleans in `capabilities`: `tap`, `long_tap`,
 `swipe`, `back`. At least one must be true. Capture and input must be paired on the same
 display (MuMu `nemu_ipc` or an Android handset's `acipb`). Neither equal sizes nor a display
 number alone establishes that. The grant applies only to this Runtime epoch and binding.
 Offer a gesture only when its flag is true, including for Back.
+
+The grant discards this window's video confirmation. Before the first control capture of
+a discovered emulator, the Runtime checks the original registration again, independently
+of any video check before the grant. Returning to video starts a new viewing period. Even a
+late result for the same stream and registration cannot authorize it or end it on failure.
+Other windows can keep using a shared stream.
+
+Losing a handset link revokes the whole group's control. Seeing `device` again does not
+restore it. Each member needs a stable current link and successful preparation or a complete
+self-check on that link. A stored result or one spanning a disconnect does not count.
+If preparation was skipped solely because of an existing `released` pause without a deadline,
+the first refresh under the grant closes any retained session of the target before capturing
+afresh. The host checks the grant again after the close. This exception does not cover a
+failed check. A window's successful opens are recorded but never restore scheduling readiness,
+lift a pause or prepare a sibling's session.
 
 While held, only this window leaves the stream. Its status is `following_work`, without
 `until_unix_ms`. The last image can still be visible. Ask for a refresh, then read a whole
@@ -114,6 +148,11 @@ Keep only one control operation in flight. After input, check the original termi
 before requesting another picture. A committed receipt identifies the action; it does not
 by itself establish the physical effect. On a timeout, disconnect, mismatched receipt or
 unknown effect, lock input and reconcile the original action. Never resend a gesture.
+Before first contact the Runtime checks the original connection and whether the actual
+gesture plan fits the remaining control and window time. A confirmed ACIPB refusal during
+the initial input handshake or before Down executes is recorded as `not_performed`.
+An opening failure retains its original cause and cleanup. Missing replies, unconfirmed
+opening cleanup and failures after contact cannot establish that nothing ran.
 The [client wait](input-receipt-wait.md) does not extend any deadline on the host.
 
 **Refusals.** A zero `view_id`, `frame_seq` or `geometry_seq`, an unsigned coordinate above
@@ -437,8 +476,8 @@ showing a frame adds no record and gives no authority to act on it.
   (the shutdown, before the connections end) or `internal_failure` (its mailbox, its spares,
   its buffer, its writer or its thread failed, or a lock of the tap was poisoned). The failure
   of one view ends that view alone. A stream that is
-  withdrawn or ends ends no view, the managed one neither (S6, item 5); `stream_failed` is
-  **reserved**: nothing ends a view with it yet. An ended view is told to `LiveViewStatus` until the
+  withdrawn or ends ends no view, the managed one neither (S6, item 5). Only a window whose
+  emulator could not be verified ends `stream_failed`. An ended view is told to `LiveViewStatus` until the
   connection that opened it closes.
 - **A word added to `end` raises two interfaces in the same change** (since `ledger` 20):
   `runtime-client`, whose status answers it, and `ledger`, whose record of a view's end holds it
@@ -479,7 +518,7 @@ receipt. While no view is opened the ledger is byte for byte what it was.
 - **Every way to end a view is recorded**, once, with its word: a close, a lease that ran out, the
   connection that ended, the application removed, a frame that outgrew the surface, a failure of the
   view, the shutdown. They all pass the hub's one end of a view. No view replaces another, so there
-  is no word for that, and `stream_failed` is reserved (above).
+  is no word for that.
 - **The two counts nothing writes yet** mean this from the start, since the slice that writes them
   raises no revision. `idle_captures`: the tries, while no work held the device, to take a frame of
   it for its views alone, made while this view was open; every try counts, whether it gave a frame

@@ -543,7 +543,8 @@
   "adb_gate": {
     "server_port": 5037,
     "mode": "enforce",
-    "allow": []
+    "allow": [],
+    "check_device_registration": true
   },
   "touch": {
     "sampling": {

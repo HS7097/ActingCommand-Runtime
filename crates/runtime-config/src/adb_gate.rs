@@ -6,16 +6,18 @@
 //!
 //! - `server_port`: the TCP port of this machine the adb server listens on, `1..=65535`; adb's own,
 //!   5037, unless the configuration names another.
-//! - `mode` (since 0.12.197): what becomes of a program that does not pass ([`Mode`]).
-//! - `allow` (since 0.12.197): the programs that speak to the adb server themselves and pass, each its
+//! - `mode` (since 0.12.197): how the gate handles an unlisted program on a managed device ([`Mode`]).
+//! - `allow` (since 0.12.197): programs registered to speak to the adb server directly, each its
 //!   full path and its file's SHA-256, with `sha256:` before it or without ([`AllowedProgram`]), at most
 //!   [`MAX_ALLOWED_PROGRAMS`]. An adb is none: only the protected one passes, and it needs no entry.
+//! - `check_device_registration`: whether the gate checks if a device an unlisted program wants
+//!   to reach is managed by the Runtime. Turning this off changes no other check.
 //!
 //! The Runtime reads the port once, at its assembly, so an instruction may not change it: every adb
 //! connection it holds is on the server it started with. The Lab, the deploy check and the watchdog
 //! read it from the configuration document they have before them ([`server_port`], [`of_file`]). It
 //! reaches an adb child in that child's environment alone (`actingcommand_contract::adb_child`). The
-//! two others an instruction changes while the Runtime runs, which tells the gate at once; where no
+//! other rules an instruction changes while the Runtime runs, which tells the gate at once; where no
 //! Runtime runs the watchdog tells it the file's. The defaults live in the defaults file. A value of
 //! another type is `config_value_invalid` (`wrong_type`), one outside the range, 0 included,
 //! `config_value_invalid` (`out_of_range`), each naming the key; an entry of `allow` is refused the
@@ -40,10 +42,12 @@ use std::path::{Path, PathBuf};
 pub const SECTION: &str = "adb_gate";
 /// The TCP port of this machine the adb server listens on.
 pub const SERVER_PORT: &str = "adb_gate.server_port";
-/// What becomes of a program that does not pass the gate.
+/// How the gate handles an unlisted program on a managed device.
 pub const MODE: &str = "adb_gate.mode";
-/// The programs that speak to the adb server themselves and pass.
+/// Programs registered to speak to the adb server directly.
 pub const ALLOW: &str = "adb_gate.allow";
+/// Whether the gate checks device registration for unlisted programs.
+pub const CHECK_DEVICE_REGISTRATION: &str = "adb_gate.check_device_registration";
 /// The most programs `allow` names. Schema.
 pub const MAX_ALLOWED_PROGRAMS: usize = 64;
 
@@ -56,7 +60,7 @@ const SERVER_PORT_RANGE: KeyRange = KeyRange::Integer {
     max: 65_535,
 };
 
-/// The section as the configuration file and the defaults file write it: its member may be left
+/// The section as the configuration file and the defaults file write it: its members may be left
 /// out and none is unknown (M387 §5.3).
 // Interface anchor `actingd-config` revision 72 (contracts/component-interfaces.md): a Runtime
 // before it refuses a file that names the section, because the file denies unknown members; a file
@@ -64,6 +68,8 @@ const SERVER_PORT_RANGE: KeyRange = KeyRange::Integer {
 // Interface anchor `actingd-config` revision 76 (contracts/component-interfaces.md): a Runtime
 // before it refuses a section that names `mode` or `allow`, because the section denies unknown
 // members; a file that names neither keeps its revision.
+// Interface anchor `actingd-config` revision 79 (contracts/component-interfaces.md): the same
+// applies to `check_device_registration`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdbGateFile {
@@ -73,6 +79,8 @@ pub struct AdbGateFile {
     mode: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     allow: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check_device_registration: Option<Value>,
 }
 
 const SERVER_PORT_ROW: KeyRow = KeyRow {
@@ -111,20 +119,36 @@ const ALLOW_ROW: KeyRow = KeyRow {
     since: "0.12.197",
 };
 
-/// One row per key of the section.
-pub(crate) static ROWS: &[KeyRow] = &[SERVER_PORT_ROW, MODE_ROW, ALLOW_ROW];
+const CHECK_DEVICE_REGISTRATION_ROW: KeyRow = KeyRow {
+    name: KeyName::Exact(CHECK_DEVICE_REGISTRATION),
+    file_path: FilePath::Key,
+    value_type: ValueType::Boolean,
+    range: KeyRange::Any,
+    default: DefaultSource::File,
+    settable: Settable::Yes,
+    reader: "adb gate device registration",
+    since: "0.12.203",
+};
 
-/// What becomes of who does not pass the gate. What nobody may stays refused in each of them.
+/// One row per key of the section.
+pub(crate) static ROWS: &[KeyRow] = &[
+    SERVER_PORT_ROW,
+    MODE_ROW,
+    ALLOW_ROW,
+    CHECK_DEVICE_REGISTRATION_ROW,
+];
+
+/// Device registration policy. The protected adb, caller identity, server and external step
+/// restrictions apply in every mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Refuses who does not pass.
+    /// Refuses unlisted programs on managed devices when the check is on.
     #[default]
     Enforce,
-    /// Lets everyone through and counts who would be refused.
+    /// Counts such requests instead of refusing them.
     Observe,
-    /// Lets everyone through, and ends no adb server that has adb's own port: a person switched the
-    /// gate off.
+    /// Skips the registration check and leaves other adb servers running.
     Off,
 }
 
@@ -150,7 +174,7 @@ impl fmt::Display for Mode {
     }
 }
 
-/// A program that speaks to the adb server itself and passes the gate: an entry of `allow`.
+/// A program registered to speak to the adb server directly: an entry of `allow`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AllowedProgram {
@@ -161,11 +185,28 @@ pub struct AllowedProgram {
 }
 
 /// What the gate judges by, as the Runtime and the watchdog tell it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
     pub mode: Mode,
     pub allow: Vec<AllowedProgram>,
+    #[serde(default = "check_by_default")]
+    pub check_device_registration: bool,
+}
+
+// Rules sent by an earlier keeper omit the switch. Only an explicit false disables it.
+const fn check_by_default() -> bool {
+    true
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            mode: Mode::default(),
+            allow: Vec::new(),
+            check_device_registration: check_by_default(),
+        }
+    }
 }
 
 /// The `adb_gate` section in effect.
@@ -201,6 +242,16 @@ fn mode(value: Option<FactScalar>) -> Result<Mode, ConfigFailure> {
             Mode::named(&word).ok_or_else(|| invalid(ConfigValueProblem::OutOfRange))
         }
         _ => Err(invalid(ConfigValueProblem::WrongType)),
+    }
+}
+
+fn check_device_registration(value: Option<FactScalar>) -> Result<bool, ConfigFailure> {
+    match value {
+        Some(FactScalar::Boolean(enabled)) => Ok(enabled),
+        _ => Err(ConfigFailure::invalid_value(
+            CHECK_DEVICE_REGISTRATION,
+            ConfigValueProblem::WrongType,
+        )),
     }
 }
 
@@ -283,6 +334,7 @@ pub(crate) fn in_effect(
         rules: Rules {
             mode: mode(value(MODE))?,
             allow: allow(value(ALLOW))?,
+            check_device_registration: check_device_registration(value(CHECK_DEVICE_REGISTRATION))?,
         },
     })
 }
@@ -311,6 +363,11 @@ pub fn of_file(file: &Value) -> Result<AdbGateConfig, ConfigFailure> {
         rules: Rules {
             mode: mode(scalar_of(&MODE_ROW, MODE, file)?)?,
             allow: allow(scalar_of(&ALLOW_ROW, ALLOW, file)?)?,
+            check_device_registration: check_device_registration(scalar_of(
+                &CHECK_DEVICE_REGISTRATION_ROW,
+                CHECK_DEVICE_REGISTRATION,
+                file,
+            )?)?,
         },
     })
 }
@@ -318,8 +375,8 @@ pub fn of_file(file: &Value) -> Result<AdbGateConfig, ConfigFailure> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALLOW, AdbGateConfig, AllowedProgram, MODE, Mode, ROWS, Rules, SERVER_PORT, of_file,
-        server_port,
+        ALLOW, AdbGateConfig, AllowedProgram, CHECK_DEVICE_REGISTRATION, MODE, Mode, ROWS, Rules,
+        SERVER_PORT, of_file, server_port,
     };
     use crate::codes::{ConfigCode, ConfigValueProblem};
     use crate::defaults::DefaultsFile;
@@ -355,6 +412,10 @@ mod tests {
             (json!({"adb_gate": null}), DEFAULT_ADB_SERVER_PORT),
             (json!({"adb_gate": {"server_port": 1}}), 1),
             (json!({"adb_gate": {"server_port": 25_037}}), 25_037),
+            (
+                json!({"adb_gate": {"server_port": 25_037, "check_device_registration": false}}),
+                25_037,
+            ),
             (json!({"adb_gate": {"server_port": 65_535}}), 65_535),
         ] {
             assert_eq!(started(&file), Ok(port), "{file}");
@@ -370,10 +431,9 @@ mod tests {
         );
     }
 
-    // The rules the gate judges by: without a word in the file it refuses who does not pass, and nobody
-    // is on its list; a file's mode and list are read as they are written, by the start and by the
-    // watchdog alike. A digest written as the record of a refused program writes it, with `sha256:` before
-    // it, is the same digest.
+    // The start and the watchdog read the same rules. Without a word in the file the gate checks
+    // managed devices, enforces the check and has an empty list. A digest with `sha256:` before it,
+    // as the record of a refused program writes it, is the same digest.
     #[test]
     fn the_gate_refuses_strangers_unless_the_file_says_otherwise() {
         let listed = AllowedProgram {
@@ -386,11 +446,20 @@ mod tests {
         for (written, rules) in [
             (json!({}), Rules::default()),
             (json!({"mode": "enforce", "allow": []}), Rules::default()),
+            (json!({"check_device_registration": true}), Rules::default()),
+            (json!({"check_device_registration": null}), Rules::default()),
+            (
+                json!({"check_device_registration": false}),
+                Rules {
+                    check_device_registration: false,
+                    ..Rules::default()
+                },
+            ),
             (
                 json!({"mode": "off"}),
                 Rules {
                     mode: Mode::Off,
-                    allow: Vec::new(),
+                    ..Rules::default()
                 },
             ),
             (
@@ -398,13 +467,14 @@ mod tests {
                 Rules {
                     mode: Mode::Observe,
                     allow: vec![listed.clone()],
+                    check_device_registration: true,
                 },
             ),
             (
                 json!({"allow": [as_recorded]}),
                 Rules {
-                    mode: Mode::Enforce,
                     allow: vec![listed],
+                    ..Rules::default()
                 },
             ),
         ] {
@@ -418,6 +488,10 @@ mod tests {
             }
         }
         assert_eq!(Rules::default().mode, Mode::Enforce);
+        assert!(Rules::default().check_device_registration);
+        let earlier: Rules = serde_json::from_value(json!({"mode": "enforce", "allow": []}))
+            .expect("rules from an earlier keeper");
+        assert!(earlier.check_device_registration);
     }
 
     // A word that is no mode, and an entry the gate could not tell a program by, are refused with what is
@@ -435,6 +509,11 @@ mod tests {
         for (key, value, problem) in [
             (MODE, json!("refuse"), ConfigValueProblem::OutOfRange),
             (MODE, json!(true), ConfigValueProblem::WrongType),
+            (
+                CHECK_DEVICE_REGISTRATION,
+                json!("false"),
+                ConfigValueProblem::WrongType,
+            ),
             (ALLOW, json!("all"), ConfigValueProblem::WrongType),
             (
                 ALLOW,
