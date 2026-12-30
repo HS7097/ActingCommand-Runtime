@@ -18,7 +18,8 @@
 // - c3: the four answers round-trip; an opened view's surface holds the layout's name and three
 //   slots; a status's pause comes only with `paused`, its end only with `ended`, `until_unix_ms`
 //   only under `following_work` or `paused`, a cap is at most 60 and no view is listed twice; an
-//   unknown member of each answer is refused.
+//   unknown member of each answer is refused. Only a video window requires both a stream
+//   and scrcpy in the open answer.
 // - c4: the words of the state, the pause, the end, the cap's reason and the source are exactly
 //   the contract's, each encodes as its spelling and decodes back, and a device another
 //   application holds is no pause (`device_held_by_member` is refused).
@@ -483,6 +484,23 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
         }),
     );
     assert!(opened().is_well_formed());
+    let preview = LiveViewRequest::default();
+    let video = window();
+    assert!(opened().matches_request(&preview));
+    assert!(opened().matches_request(&video));
+    for ordinary in [
+        LiveViewOpened {
+            source: LiveViewSource::Work,
+            ..opened()
+        },
+        LiveViewOpened {
+            capture_backend: RuntimeCaptureBackend::NemuIpc,
+            ..opened()
+        },
+    ] {
+        assert!(ordinary.matches_request(&preview), "{ordinary:?}");
+        assert!(!ordinary.matches_request(&video), "{ordinary:?}");
+    }
     let ill_formed_opened = [
         LiveViewOpened {
             fps_cap: 61,
@@ -540,6 +558,8 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
     ];
     for opened in &ill_formed_opened {
         assert!(!opened.is_well_formed(), "{opened:?}");
+        assert!(!opened.matches_request(&preview), "{opened:?}");
+        assert!(!opened.matches_request(&video), "{opened:?}");
     }
 
     let renewed = RuntimeResult::LiveViewRenewed {
