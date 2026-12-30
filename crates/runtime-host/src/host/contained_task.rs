@@ -7188,6 +7188,7 @@ impl RuntimeContainedTask<'_> {
                     before_frame_id: None,
                     input_frame: frame.map(|frame| frame.reference()),
                     input_control: Some(Arc::clone(&self.control)),
+                    live: None,
                 },
             )?;
             self.ensure_active()?;

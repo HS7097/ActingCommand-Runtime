@@ -130,7 +130,11 @@ fn expect_health(request: &actingcommand_contract::RuntimeRequest) {
     );
 }
 
-fn latch_rows() -> [LatchRow; 5] {
+fn latch_rows() -> [LatchRow; 7] {
+    use actingcommand_contract::{
+        LiveViewControlAction as Action, LiveViewControlAnswer, LiveViewGesture,
+    };
+
     [
         LatchRow {
             row: "non-fatal rejection",
@@ -192,6 +196,76 @@ fn latch_rows() -> [LatchRow; 5] {
             code: ClientCode::RuntimeReceiptHeaderFailed.code(),
             class: RuntimeClientErrorClass::Uncertain,
             latched: Some(ClientCode::RuntimeReceiptHeaderFailed.code()),
+            frames: &[3],
+        },
+        LatchRow {
+            row: "window input disconnected before receipt",
+            io_timeout: IO,
+            connections: |_| {
+                vec![ScriptedConnection::new().request(|request| {
+                    assert!(matches!(
+                        request.operation(),
+                        RuntimeOperation::LiveViewControl {
+                            action: Action::Input { .. },
+                            ..
+                        }
+                    ));
+                    ScriptedAnswer::Close
+                })]
+            },
+            call: |client| {
+                let ids = IdentifierIssuer::new().expect("issuer");
+                client
+                    .live_view_control(
+                        INSTANCE,
+                        7,
+                        Action::Input {
+                            control_id: *ids.mint_request_id().expect("control").transport(),
+                            frame_id: *ids.mint_frame_id().expect("frame").transport(),
+                            frame_seq: 2,
+                            geometry_seq: 1,
+                            gesture: LiveViewGesture::Tap { x: 2, y: 3 },
+                        },
+                    )
+                    .map(drop)
+            },
+            code: ClientCode::RuntimeReceiptHeaderFailed.code(),
+            class: RuntimeClientErrorClass::Uncertain,
+            latched: Some(ClientCode::RuntimeReceiptHeaderFailed.code()),
+            frames: &[3],
+        },
+        LatchRow {
+            row: "takeover receipt names another window",
+            io_timeout: IO,
+            connections: |_| {
+                vec![ScriptedConnection::new().request(|request| {
+                    let result = RuntimeResult::LiveViewControlled {
+                        answer: LiveViewControlAnswer::Waiting {
+                            view_id: 7,
+                            control_id: request.request_id(),
+                            expires_at_unix_ms: 1234,
+                        },
+                    };
+                    let ScriptedAnswer::Receipt(receipt) =
+                        ScriptedAnswer::completed(request, result)
+                    else {
+                        panic!("a completed receipt");
+                    };
+                    let mut wire = serde_json::to_value(receipt).expect("receipt");
+                    wire["result"]["answer"]["view_id"] = serde_json::json!(8);
+                    ScriptedAnswer::Receipt(Box::new(
+                        serde_json::from_value(wire).expect("another window"),
+                    ))
+                })]
+            },
+            call: |client| {
+                client
+                    .live_view_control(INSTANCE, 7, Action::TakeOver {})
+                    .map(drop)
+            },
+            code: ClientCode::RuntimeResultUnexpected.code(),
+            class: RuntimeClientErrorClass::Uncertain,
+            latched: Some(ClientCode::RuntimeResultUnexpected.code()),
             frames: &[3],
         },
         LatchRow {

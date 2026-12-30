@@ -18,6 +18,10 @@
 //!   including while the managed stream opens or retries. They answer `stream` and `scrcpy`
 //!   from the start and wait `paused` `backend_not_streaming` when no other pause applies.
 //!   Losing the binding ends the window as `instance_removed`.
+//! - **A held window** shows only the frames its holder explicitly refreshes. Waiting for the
+//!   device does not change the video. A grant withdraws this window's demand alone and switches
+//!   it to `following_work`. The stream writer checks the switch under the same lock that publishes
+//!   a picture. An end revokes the holder under that lock; the control path releases the lease.
 //! - **No frame is recorded or kept.** A frame goes from the tap's mailbox, or a picture from the
 //!   stream, resampled to RGBA8, into the surface and nowhere else: no file, frame store, artifact,
 //!   record or log. The table lives in memory and ends with the Runtime. Since S5 (0.12.194) a view
@@ -101,8 +105,8 @@
 //! view's open to the ledger's capture queue (S5; the queue's lock, a leaf no commit is waited for
 //! under), so that no end of the view is recorded before it. A view's follow
 //! lock (the stream it follows, its buffer) is taken by a serve that reads the stream, with no
-//! other lock held, and under it the view's state lock and the stream's own; nothing else waits
-//! for it (an end and a serve of the tap only try it, to let the buffer go), so ending a view never
+//! other lock held, and under it the view's state lock and the stream's own; a grant also takes
+//! it alone to forget the old stream. An end and a serve of the tap only try it, so ending a view never
 //! waits for its writer, and the writer holds no lock while it waits on the stream. A view's state
 //! lock is taken with no table lock held, and under it only the tap points' lists of mailboxes (to
 //! subscribe or unsubscribe the view) and the mailbox's own locks (its slot and its spares,
@@ -112,6 +116,7 @@
 //! other.
 
 use super::display_stream::{DisplayRead, DisplayStreams, ViewDisplay};
+use super::live_control::{Control, control_refusal};
 use super::live_view_record::ViewRecord;
 use super::*;
 use crate::codes::{HostCode, LiveViewCode, LiveViewSurfaceStep};
@@ -294,6 +299,8 @@ struct View {
 struct ViewState {
     /// `None` once the view ended (the surface was ended and given up).
     surface: Option<surface::ViewSurface>,
+    /// A waiting controller still sees video. Once held, only an explicit refresh can publish.
+    control: Option<WindowControl>,
     shown: ShownStatus,
     expires_at_unix_ms: u64,
     /// When, on the Runtime's monotonic clock, the cap lets the next frame in.
@@ -309,7 +316,26 @@ struct ViewState {
     subscribed: bool,
 }
 
+struct WindowControl {
+    owner: Arc<Control>,
+    held: bool,
+}
+
 impl ViewState {
+    fn open_at(&self, now_unix_ms: u64) -> bool {
+        self.surface.is_some() && now_unix_ms < self.expires_at_unix_ms
+    }
+
+    fn held(&self) -> bool {
+        self.control.as_ref().is_some_and(|control| control.held)
+    }
+
+    fn controlled_by(&self, id: RequestId) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|control| control.owner.id() == id && !control.owner.revoked())
+    }
+
     /// The heartbeat of a serve at `now_unix_ms`, never earlier than one written before.
     fn beat(&mut self, now_unix_ms: u64) {
         self.heartbeat_unix_ms = self.heartbeat_unix_ms.max(now_unix_ms);
@@ -376,6 +402,14 @@ fn refusal(code: LiveViewCode, operation: ContractLocation) -> RuntimeHostError 
 /// `live_view_unknown` at `operation`.
 fn unknown(operation: ContractLocation) -> RequestFailure {
     denied(refusal(LiveViewCode::Unknown, operation))
+}
+
+fn invalid_control() -> RequestFailure {
+    control_refusal(LiveViewCode::ControlInvalid)
+}
+
+fn invalid_control_frame() -> RequestFailure {
+    control_refusal(LiveViewCode::ControlFrameStale)
 }
 
 /// `runtime_stopping`: the shutdown began, and no view opens.
@@ -465,7 +499,7 @@ fn shown_of(
 
 /// The instant `monotonic_ms` of the Runtime's monotonic clock, past or to come, in Unix
 /// milliseconds as the two clocks stand at `now`.
-const fn unix_ms_at(monotonic_ms: u64, now: RuntimeClockSample) -> u64 {
+pub(super) const fn unix_ms_at(monotonic_ms: u64, now: RuntimeClockSample) -> u64 {
     if monotonic_ms >= now.monotonic_ms {
         now.unix_ms.saturating_add(monotonic_ms - now.monotonic_ms)
     } else {
@@ -653,21 +687,26 @@ fn picture_size(width: u32, height: u32, edge: LiveViewEdge) -> (u32, u32, (u32,
     }
 }
 
-/// `frame`'s pixels resampled to `width` × `height` RGBA8 (nearest neighbour); `None` when its
-/// pixels do not fit its size and format, or the memory is not given.
-fn resampled(frame: &TappedFrame, width: u32, height: u32) -> Option<Vec<u8>> {
-    let channels: usize = match frame.pixel_format {
+/// A tap or a committed control frame, already in display order, resampled to RGBA8 by
+/// nearest neighbour. `None` when the pixels do not fit or the memory is not given.
+fn resampled(
+    source: &[u8],
+    format: PixelFormat,
+    source_size: (u32, u32),
+    image_size: (u32, u32),
+) -> Option<Vec<u8>> {
+    let channels: usize = match format {
         PixelFormat::Rgb8 => 3,
         PixelFormat::Rgba8 => 4,
     };
-    let (source_width, source_height) = (frame.width as usize, frame.height as usize);
+    let (source_width, source_height) = (source_size.0 as usize, source_size.1 as usize);
     let expected = source_width
         .checked_mul(source_height)?
         .checked_mul(channels)?;
-    if frame.pixels.len() != expected || source_width == 0 || source_height == 0 {
+    if source.len() != expected || source_width == 0 || source_height == 0 {
         return None;
     }
-    let (width, height) = (width as usize, height as usize);
+    let (width, height) = (image_size.0 as usize, image_size.1 as usize);
     let mut pixels = Vec::new();
     pixels
         .try_reserve_exact(width.checked_mul(height)?.checked_mul(4)?)
@@ -679,7 +718,7 @@ fn resampled(frame: &TappedFrame, width: u32, height: u32) -> Option<Vec<u8>> {
         let source_row = (row * source_height / height) * source_width;
         for column in &columns {
             let at = (source_row + column) * channels;
-            let pixel = frame.pixels.get(at..at + channels)?;
+            let pixel = source.get(at..at + channels)?;
             pixels.extend_from_slice(pixel.get(..3)?);
             pixels.push(pixel.get(3).copied().unwrap_or(u8::MAX));
         }
@@ -1017,6 +1056,7 @@ impl HostShared {
             capture_backend,
             state: Mutex::new(ViewState {
                 surface: Some(surface),
+                control: None,
                 shown,
                 expires_at_unix_ms,
                 next_frame_at_monotonic_ms: now.monotonic_ms,
@@ -1119,7 +1159,15 @@ impl HostShared {
             if matches!(state.shown.phase, Phase::Ended(_)) {
                 return Err(unknown(operation));
             }
+            if state.control.is_some() && !state.open_at(now.unix_ms) {
+                drop(state);
+                self.end_live_view(&view, LiveViewEnd::Expired, now.unix_ms, true);
+                return Err(unknown(operation));
+            }
             state.expires_at_unix_ms = now.unix_ms.saturating_add(view.request.ttl_ms);
+            if let Some(control) = &state.control {
+                control.owner.set_view_expiry(state.expires_at_unix_ms);
+            }
             state.expires_at_unix_ms
         };
         Ok(OperationSuccess {
@@ -1148,8 +1196,19 @@ impl HostShared {
         let view = self
             .open_live_view_of(connection_id, view_id)
             .ok_or_else(|| unknown(operation))?;
+        // A close may need host reads before the final counts. Disallow writes first.
+        if let Some(control) = &view.state().control {
+            control.owner.revoke();
+        }
         self.pump_live_view(&view, false);
-        let now = self.clock.sample().map_err(failed)?;
+        let now = self.clock.sample().map_err(|error| {
+            // Returning the claim detaches it. Even if this final read fails, the window must
+            // already be ended so that detaching cannot restart its video.
+            if view.request.window_for.is_some() {
+                self.end_live_view(&view, LiveViewEnd::InternalFailure, 0, true);
+            }
+            failed(error)
+        })?;
         let (frames_delivered, frames_dropped) = self
             .end_live_view(&view, LiveViewEnd::Closed, now.unix_ms, true)
             .ok_or_else(|| unknown(operation))?;
@@ -1290,6 +1349,227 @@ impl HostShared {
             .cloned()
     }
 
+    /// The owning connection's dedicated window, on the same device as at its open. This is
+    /// deliberately not a serve: no request for control can start a stream or renew the window.
+    fn control_view(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+    ) -> Result<Arc<View>, RequestFailure> {
+        if self.live_views.table().stopping {
+            return Err(invalid_control());
+        }
+        let view = self
+            .open_live_view_of(connection_id, view_id)
+            .filter(|view| view.request.window_for == Some(view.instance_id))
+            .ok_or_else(invalid_control)?;
+        let display = view.display.as_ref().ok_or_else(invalid_control)?;
+        if !self.window_current(display, None).map_err(failed)? {
+            return Err(invalid_control());
+        }
+        Ok(view)
+    }
+
+    /// Verify the window separately from the scheduler's grant: neither confers the other.
+    /// A valid window at a level that permits no frame is unavailable (`None`), distinct
+    /// from a window the caller does not own or whose binding has gone.
+    pub(super) fn control_window(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        alias: &str,
+    ) -> Result<Option<(InstanceId, u64)>, RequestFailure> {
+        let view = self.control_view(connection_id, view_id)?;
+        let level = self.live_view_level(view.instance_id).map_err(failed)?;
+        let now = self.clock.sample().map_err(failed)?;
+        let state = view.state();
+        if view.instance_alias != alias || !state.open_at(now.unix_ms) {
+            return Err(invalid_control());
+        }
+        if view.settings.level_cap(level) == 0 {
+            return Ok(None);
+        }
+        Ok(Some((view.instance_id, state.expires_at_unix_ms)))
+    }
+
+    /// Attach the revocation handle before queuing. While waiting, the video runs as usual.
+    pub(super) fn attach_control(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control: Arc<Control>,
+    ) -> Result<(), RequestFailure> {
+        let view = self.control_view(connection_id, view_id)?;
+        let display = view.display.as_ref().ok_or_else(invalid_control)?;
+        let now = self.clock.sample().map_err(failed)?;
+        if control.connection_id() != connection_id
+            || control.view_id() != view_id
+            || control.instance_id() != view.instance_id
+            || view.instance_alias != control.alias()
+            || !display.watch_control(&control)
+        {
+            return Err(invalid_control());
+        }
+        let mut state = view.state();
+        if !state.open_at(now.unix_ms) || state.control.is_some() || control.revoked() {
+            control.revoke();
+            return Err(invalid_control());
+        }
+        control.set_view_expiry(state.expires_at_unix_ms);
+        state.control = Some(WindowControl {
+            owner: control,
+            held: false,
+        });
+        Ok(())
+    }
+
+    /// A grant replaces video in this window alone. The state lock serializes the switch with
+    /// the last possible stream write; the follow buffer is released without holding that lock.
+    pub(super) fn hold_control_window(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control_id: RequestId,
+    ) -> Result<(), RequestFailure> {
+        let view = self.control_view(connection_id, view_id)?;
+        let now = self.clock.sample().map_err(failed)?;
+        {
+            let mut state = view.state();
+            if !state.open_at(now.unix_ms) || !state.controlled_by(control_id) {
+                return Err(invalid_control());
+            }
+            if state.held() {
+                return Ok(());
+            }
+            let shown = ShownStatus {
+                phase: Phase::FollowingWork(None),
+                ..state.shown
+            };
+            let surface = state.surface.as_mut().ok_or_else(invalid_control)?;
+            if let Err(error) = surface.set_status(shown) {
+                drop(state);
+                return Err(self.control_surface_failure(&view, error, now.unix_ms));
+            }
+            state.control.as_mut().ok_or_else(invalid_control)?.held = true;
+            state.shown = shown;
+            state.beat(now.unix_ms);
+        }
+        if let Some(display) = &view.display {
+            self.leave_display(view.id, display, now.monotonic_ms);
+        }
+        *view.follow() = Follow::default();
+        Ok(())
+    }
+
+    /// The next serve resumes video. A late cleanup of a previous holder cannot disturb a new one.
+    pub(super) fn detach_control(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control_id: RequestId,
+    ) {
+        let Some(view) = self.open_live_view_of(connection_id, view_id) else {
+            return;
+        };
+        let mut state = view.state();
+        if let Some(control) = state
+            .control
+            .take_if(|control| control.owner.id() == control_id)
+        {
+            control.owner.revoke();
+            if control.held {
+                state.next_frame_at_monotonic_ms = 0;
+            }
+        }
+    }
+
+    /// Publish a committed frame from the controller's own session, never a stream picture or
+    /// a mailbox copy. Resample outside the lock; check the grant and binding again afterwards.
+    pub(super) fn publish_live_control(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control_id: RequestId,
+        alias: &str,
+        frame_id: FrameId,
+        frame: &Frame,
+    ) -> Result<(u64, u64, u32, u32), RequestFailure> {
+        let view = self.control_view(connection_id, view_id)?;
+        let now = self.clock.sample().map_err(failed)?;
+        {
+            let state = view.state();
+            if view.instance_alias != alias
+                || !state.open_at(now.unix_ms)
+                || !state.held()
+                || !state.controlled_by(control_id)
+            {
+                return Err(invalid_control());
+            }
+        }
+        let device =
+            CaptureExtent::new(frame.width, frame.height).ok_or_else(invalid_control_frame)?;
+        let geometry = TappedGeometry::of(&frame.geometry)
+            .filter(|geometry| geometry.transform.is_some() && geometry.logical_display == device)
+            .ok_or_else(invalid_control_frame)?;
+        frame
+            .validate_layout()
+            .map_err(|_| invalid_control_frame())?;
+        let (width, height, scale) = picture_size(frame.width, frame.height, view.request.edge);
+        let image = CaptureExtent::new(width, height).ok_or_else(invalid_control_frame)?;
+        let pixels = resampled(
+            &frame.pixels,
+            frame.pixel_format,
+            (frame.width, frame.height),
+            (width, height),
+        )
+        .ok_or_else(|| self.control_surface_failure(&view, WriteRefusal::Failed, now.unix_ms))?;
+        self.control_window(connection_id, view_id, alias)?
+            .ok_or_else(|| control_refusal(LiveViewCode::ControlUnavailable))?;
+        let now = self.clock.sample().map_err(failed)?;
+        let picture = Picture {
+            source: LiveViewSource::Work,
+            source_seq: None,
+            session_alias: Some(alias),
+            links: CaptureLinks::from(Some(frame_id)),
+            captured_at_unix_ms: unix_ms_of(frame.captured_at),
+            written_at_unix_ms: now.unix_ms,
+            device,
+            image,
+            scale,
+            geometry: Some(geometry),
+            pixels: &pixels,
+        };
+        let mut state = view.state();
+        if !state.open_at(now.unix_ms) || !state.held() || !state.controlled_by(control_id) {
+            return Err(invalid_control());
+        }
+        let surface = state.surface.as_mut().ok_or_else(invalid_control)?;
+        let (frame_seq, geometry_seq) = match surface.write(&picture) {
+            Ok(sequences) => sequences,
+            Err(error) => {
+                drop(state);
+                return Err(self.control_surface_failure(&view, error, now.unix_ms));
+            }
+        };
+        state.delivered = state.delivered.saturating_add(1);
+        state.last_frame_unix_ms = Some(now.unix_ms);
+        state.beat(now.unix_ms);
+        Ok((frame_seq, geometry_seq, width, height))
+    }
+
+    fn control_surface_failure(&self, view: &View, error: WriteRefusal, at: u64) -> RequestFailure {
+        let end = match error {
+            WriteRefusal::Outgrew => LiveViewEnd::GeometryOutgrew,
+            WriteRefusal::Failed => LiveViewEnd::InternalFailure,
+        };
+        self.end_live_view(view, end, at, true);
+        failed(RuntimeHostError::request(
+            LiveViewCode::ControlUnavailable,
+            ContractLocation::LiveViewControl,
+            RuntimeErrorCode::RuntimeUnavailable,
+        ))
+    }
+
     /// The aliases of the applications of `instance_id`'s device, itself included.
     pub(super) fn device_aliases(&self, instance_id: InstanceId) -> RuntimeHostResult<Vec<String>> {
         let members = self.device_members(instance_id);
@@ -1299,6 +1579,18 @@ impl HostShared {
             .filter_map(|member| registry.get(member))
             .map(|registered| registered.instance_alias.clone())
             .collect())
+    }
+
+    /// The same device-wide limit for video and a controller, without taking the scheduler lock.
+    fn live_view_level(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<PerformanceControlLevel> {
+        let mut level = PerformanceControlLevel::Normal;
+        for alias in self.device_aliases(instance_id)? {
+            level = level.max(self.performance_control_directive(&alias)?.level);
+        }
+        Ok(level)
     }
 
     /// What a view of the application `instance_alias` (`instance_id`) follows now, each read
@@ -1317,14 +1609,11 @@ impl HostShared {
             .any(|registered| registered.instance_alias == instance_alias);
         let mut fenced = false;
         let mut lent = false;
-        let mut level = PerformanceControlLevel::Normal;
         for member in self.device_members(instance_id) {
             fenced |= self.resource_fenced(member)?;
             lent |= self.instance_lent(member)?;
         }
-        for alias in self.device_aliases(instance_id)? {
-            level = level.max(self.performance_control_directive(&alias)?.level);
-        }
+        let level = self.live_view_level(instance_id)?;
         let lease_id = lock(&self.scheduler, operation)?
             .active_lease(instance_id)
             .map(|lease| lease.token().lease_id());
@@ -1386,7 +1675,12 @@ impl HostShared {
             self.end_live_view(view, LiveViewEnd::InstanceRemoved, now.unix_ms, true);
             return None;
         }
-        let session = session_stream(&view.taps);
+        let held = view.request.window_for.is_some() && view.state().held();
+        let session = if held {
+            None
+        } else {
+            session_stream(&view.taps)
+        };
         if let Some(display) = &view.display {
             let alias = session
                 .as_ref()
@@ -1401,6 +1695,15 @@ impl HostShared {
                 self.end_live_view(view, end, now.unix_ms, true);
                 return None;
             }
+        }
+        if held {
+            let mut state = view.state();
+            if state.held() {
+                state.beat(now.unix_ms);
+                return Some(Wake::Mailbox(WAKE_INTERVAL));
+            }
+            // Released while checking the binding. Start afresh with the current session.
+            return Some(Wake::Mailbox(Duration::ZERO));
         }
         let managed = self.managed_stream(view, &conditions, session.is_some(), reads_stream, now);
         let idle = Idle {
@@ -1453,7 +1756,8 @@ impl HostShared {
             return DisplayRead::default();
         }
         self.use_display(view.id, display, free, now, &|| {
-            matches!(view.state().shown.phase, Phase::Ended(_))
+            let state = view.state();
+            state.held() || matches!(state.shown.phase, Phase::Ended(_))
         })
     }
 
@@ -1479,6 +1783,10 @@ impl HostShared {
         }
         if now.unix_ms >= state.expires_at_unix_ms {
             return Err(LiveViewEnd::Expired);
+        }
+        if state.held() {
+            state.beat(now.unix_ms);
+            return Ok(Some(Wake::Mailbox(WAKE_INTERVAL)));
         }
         // A view that joins the tap points has its spares before the first frame can reach it.
         let subscribe = view.request.window_for.is_none() && !streaming;
@@ -1511,8 +1819,13 @@ impl HostShared {
             } else {
                 let (width, height, scale) =
                     picture_size(frame.width, frame.height, view.request.edge);
-                let pixels =
-                    resampled(&frame, width, height).ok_or(LiveViewEnd::InternalFailure)?;
+                let pixels = resampled(
+                    &frame.pixels,
+                    frame.pixel_format,
+                    (frame.width, frame.height),
+                    (width, height),
+                )
+                .ok_or(LiveViewEnd::InternalFailure)?;
                 let picture = Picture {
                     source: LiveViewSource::Work,
                     source_seq: None,
@@ -1601,6 +1914,11 @@ impl HostShared {
             if now.unix_ms >= state.expires_at_unix_ms {
                 return Err(LiveViewEnd::Expired);
             }
+            if state.held() {
+                *follow = Follow::default();
+                state.beat(now.unix_ms);
+                return Ok(Some(Wake::Mailbox(WAKE_INTERVAL)));
+            }
             view.set_subscribed(&mut state, false);
             // A frame the tap gave before the view left it is not written.
             let taken = view.mailbox.take();
@@ -1686,6 +2004,12 @@ impl HostShared {
             *follow = Follow::default();
             return Ok(None);
         }
+        // The grant may have arrived while the video was being sampled outside this lock.
+        if state.held() {
+            *follow = Follow::default();
+            state.beat(now.unix_ms);
+            return Ok(Some(Wake::Mailbox(WAKE_INTERVAL)));
+        }
         let state = &mut *state;
         let surface = state.surface.as_mut().ok_or(LiveViewEnd::InternalFailure)?;
         surface.write(&written).map_err(|refused| match refused {
@@ -1729,6 +2053,9 @@ impl HostShared {
             let mut state = view.state();
             if matches!(state.shown.phase, Phase::Ended(_)) {
                 return None;
+            }
+            if let Some(control) = state.control.take() {
+                control.owner.revoke();
             }
             state.shown.phase = Phase::Ended(end);
             state.surface.take()
@@ -2040,7 +2367,7 @@ mod surface {
         }
 
         /// Writes `picture` into the next slot.
-        pub(super) fn write(&mut self, picture: &Picture<'_>) -> Result<(), WriteRefusal> {
+        pub(super) fn write(&mut self, picture: &Picture<'_>) -> Result<(u64, u64), WriteRefusal> {
             let (num, den) = picture.scale;
             let meta = FrameMeta {
                 source: source_word(picture.source),
@@ -2056,8 +2383,7 @@ mod surface {
                 frame_id: picture.links.frame_id,
             };
             self.writer
-                .write_frame(&meta, picture.pixels)
-                .map(|_| ())
+                .write_frame_with_sequences(&meta, picture.pixels)
                 .map_err(|error| match error {
                     WriteError::OverCapacity { .. } => WriteRefusal::Outgrew,
                     _ => WriteRefusal::Failed,
@@ -2122,7 +2448,7 @@ mod surface {
             match *self {}
         }
 
-        pub(super) fn write(&mut self, _picture: &Picture<'_>) -> Result<(), WriteRefusal> {
+        pub(super) fn write(&mut self, _picture: &Picture<'_>) -> Result<(u64, u64), WriteRefusal> {
             match *self {}
         }
 

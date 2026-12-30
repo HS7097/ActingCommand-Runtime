@@ -60,6 +60,7 @@
 //! whether it lives. The list of keepers is taken alone. The kernel is called, and the registry
 //! read, with none of them held.
 
+use super::live_control::Control;
 use super::*;
 use crate::codes::LiveViewCode;
 use actingcommand_contract::{EmulatorInstanceAction, EmulatorRunningState};
@@ -117,6 +118,8 @@ struct DeviceState {
     preview_until_ms: u64,
     /// Replaced with the registration, even if the new endpoint looks like the old one.
     registration: Arc<()>,
+    /// Revocation only: the control owner and its lease live in the host's control path.
+    window_control: Weak<Control>,
     /// A phone's video is for explicit windows only, even if a preview lists the alias.
     handset: bool,
     /// After a failure, or an open the provider gave none for, when the next one is tried; it
@@ -208,6 +211,23 @@ impl ViewDisplay {
             None => !state.handset,
         }
     }
+
+    /// Register for synchronous revocation on a binding change. No view lock is held here.
+    pub(super) fn watch_control(&self, control: &Arc<Control>) -> bool {
+        let mut state = self.device.state();
+        if self.window.is_none()
+            || !self.matches(&state)
+            || state.controls != 0
+            || state
+                .window_control
+                .upgrade()
+                .is_some_and(|previous| !previous.revoked())
+        {
+            return false;
+        }
+        state.window_control = Arc::downgrade(control);
+        true
+    }
 }
 
 /// A control of a device's emulator the Runtime drives ([`HostShared::withhold_display`]): until
@@ -269,6 +289,9 @@ impl DeviceStream {
     /// the registry writer, finishes any close. A preview may ask again on the new device.
     fn invalidate_binding(&self) {
         let mut state = self.state();
+        if let Some(control) = state.window_control.upgrade() {
+            control.revoke();
+        }
         state.taken_down = true;
         state.registration = Arc::new(());
         state.users.clear();

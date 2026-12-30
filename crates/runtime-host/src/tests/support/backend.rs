@@ -331,6 +331,17 @@ impl FakeState {
             .unwrap_or_else(|| "neutral.application".to_owned())
     }
 
+    /// A window on an ACIPB phone uses the frame header of that capture session.
+    fn acipb_capture(&self) -> bool {
+        self.capture_selection
+            .lock()
+            .expect("capture selection")
+            .as_ref()
+            .is_some_and(|selection| {
+                selection.requested == actingcommand_device::CaptureBackendChoice::Acipb
+            })
+    }
+
     /// The frame and display extent of `physical_task_geometry` (Workflow #392 DA-A); after an
     /// input, the extent `physical_task_extent_after_input` gives, when set (Workflow #392 DA-2a).
     /// Workflow #479 IOS-ENTRY: within the first `turned_after_application` captures after an
@@ -742,6 +753,11 @@ impl CaptureBackend for FakeCapture {
             pixels,
             PixelFormat::Rgb8,
             match self.provenance {
+                ExecutionBackendProvenance::PhysicalDevice
+                    if physical_task_geometry && self.state.acipb_capture() =>
+                {
+                    CaptureBackendName::Acipb
+                }
                 // Workflow #522 S5b: an emulator's screenshot source names its own backend.
                 ExecutionBackendProvenance::PhysicalDevice
                     if physical_task_geometry
@@ -865,6 +881,11 @@ impl CaptureBackend for FakeCapture {
         // The existing fake supplies these dimensions and binding; no device is queried.
         let (width, height) = self.state.physical_task_extent();
         let extent = CaptureExtent::new(width, height).expect("positive fake Task extent");
+        if self.state.acipb_capture() {
+            return Ok(CaptureGeometryObservation::Observed(
+                actingcommand_device::acipb_frame_geometry(extent, 0, std::time::SystemTime::now()),
+            ));
+        }
         let safe_insets = *self
             .state
             .physical_task_safe_insets

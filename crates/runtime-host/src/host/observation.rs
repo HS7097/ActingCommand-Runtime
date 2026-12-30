@@ -7,11 +7,22 @@ use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::{
     CaptureExtent, CaptureGeometryObservation, CaptureRotationObservation,
 };
-use actingcommand_execution_kernel::{CaptureLinks, FrameOwner};
+use actingcommand_execution_kernel::{
+    CaptureDelivery, CaptureGeometrySessionRef, CaptureLinks, FrameOwner,
+};
 // #411 A35 (A35-S2): the Runtime's one frame-change measure (#411 B12), through the kernel.
 use actingcommand_execution_kernel::{
     ColorDigest, ScenePixelFormat, frame_change_digest_from_pixels,
 };
+
+/// The device read before any recognition or material publication. A control window
+/// takes the frame and the producer, never the artifact path of an observation.
+pub(super) struct SessionCapture {
+    pub(super) frame: Frame,
+    pub(super) producer: CaptureGeometrySessionRef,
+    frame_store: actingcommand_artifact_store::FrameStore,
+    requested_sequence: u64,
+}
 
 /// Workflow #375 R5c: an observe frame is compared only with the previous observe frame of
 /// its instance and origin, and only when that one was captured less than 50 s earlier, so
@@ -422,17 +433,18 @@ impl HostShared {
             RuntimeErrorCode::CaptureFailed,
         )
         .with_native_failure_detail(error.native_detail());
-        self.readonly_frame_invalid(runtime, links)
+        self.invalid_session_frame(runtime, links, true)
     }
 
     /// A captured frame the observation cannot use (`runtime`, `capture_frame_invalid`): the
     /// capture's failure, its required failure record and the recognition's failure, then the
     /// request's failure with the last as its terminal. #411 A35 (A35-S2): also a frame without
     /// a frame-change digest.
-    fn readonly_frame_invalid(
+    fn invalid_session_frame(
         &self,
         runtime: RuntimeHostError,
         links: EventLinksDraft,
+        recognizes: bool,
     ) -> RequestFailure {
         let recorded = (|| {
             let failed = self.append_event_raw(
@@ -449,6 +461,9 @@ impl HostShared {
                 ),
             )?;
             self.record_required_failure(&runtime, &failed, links.clone())?;
+            if !recognizes {
+                return Ok(failed);
+            }
             self.append_event_raw(
                 EventSeverity::Error,
                 EventSource::Runtime,
@@ -475,15 +490,13 @@ impl HostShared {
         }
     }
 
-    pub(super) fn capture_observation_with_links(
+    pub(super) fn capture_session_frame(
         &self,
-        request: &ValidatedRuntimeRequest<'_>,
         instance_alias: &str,
-        links: EventLinksDraft,
-        artifact_links: ArtifactLinksDraft,
-        owner: FrameOwner,
+        links: &EventLinksDraft,
+        delivery: CaptureDelivery,
         admission: &MutexGuard<'_, ()>,
-    ) -> Result<CompletedReadonlyObservation, RequestFailure> {
+    ) -> Result<SessionCapture, RequestFailure> {
         // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): a
         // capture of an instance whose device system has no backend of it in this build is
         // refused here, before it is requested or any backend of its stand-in registration is
@@ -506,14 +519,20 @@ impl HostShared {
                 CapturePayloadDraft::requested(EventAction::CaptureObserve, AuditInput::new()),
             )?
             .sequence();
-        self.append_event(
-            EventSeverity::Info,
-            EventSource::Runtime,
-            OriginModule::Recognition,
-            EventActor::Runtime,
-            links.clone(),
-            RecognitionPayloadDraft::requested(EventAction::RecognitionObserve, AuditInput::new()),
-        )?;
+        let recognizes = matches!(delivery, CaptureDelivery::Shared(_));
+        if recognizes {
+            self.append_event(
+                EventSeverity::Info,
+                EventSource::Runtime,
+                OriginModule::Recognition,
+                EventActor::Runtime,
+                links.clone(),
+                RecognitionPayloadDraft::requested(
+                    EventAction::RecognitionObserve,
+                    AuditInput::new(),
+                ),
+            )?;
+        }
         let frame_id = links.frame_id().ok_or_else(|| {
             online_observation::observation_integrity_failure(
                 HostCode::ObservationFrameIdentityMissing,
@@ -529,22 +548,20 @@ impl HostShared {
         let registration = self
             .mark_resources_in_use()
             .map_err(RequestFailure::poison_without_terminal)?;
-        let captured = self
-            .execution()?
-            .capture_frame_retained_with_registration_guard(
-                instance_alias,
-                // Since 0.12.198 with the run its records name (a Lab debug run's), if any: a live
-                // view's slot names what they name.
-                CaptureLinks {
-                    frame_id: links.frame_id().copied(),
-                    run_id: links.run_id().copied(),
-                },
-                owner,
-                registration,
-                memory,
-            );
-        let frame = match captured {
-            Ok(mut frame) => {
+        let captured = self.execution()?.capture_for_observation(
+            instance_alias,
+            // Since 0.12.198 with the run its records name (a Lab debug run's), if any: a live
+            // view's slot names what they name.
+            CaptureLinks {
+                frame_id: links.frame_id().copied(),
+                run_id: links.run_id().copied(),
+            },
+            delivery,
+            registration,
+            memory,
+        );
+        let (frame, producer) = match captured {
+            Ok((mut frame, producer)) => {
                 self.append_backend_open_observations(
                     &std::mem::take(&mut frame.backend_open_observations),
                     links.clone(),
@@ -557,7 +574,7 @@ impl HostShared {
                     self.session_alive(*instance, HostLocation::ExecuteCaptureBackend)
                         .map_err(RequestFailure::poison_without_terminal)?;
                 }
-                frame
+                (frame, producer)
             }
             Err(error) => {
                 self.append_backend_open_failure_observations(
@@ -624,19 +641,23 @@ impl HostShared {
                     payload,
                 )?;
                 self.record_required_failure(&runtime_error, &failed, links.clone())?;
-                let event = self.append_event(
-                    EventSeverity::Error,
-                    EventSource::Runtime,
-                    OriginModule::Recognition,
-                    EventActor::Runtime,
-                    links.clone(),
-                    RecognitionPayloadDraft::failed(
-                        EventAction::RecognitionObserve,
-                        DiagnosticCode::CaptureFailed,
-                        EffectDisposition::NotPerformed,
-                        AuditInput::new(),
-                    ),
-                )?;
+                let event = if recognizes {
+                    self.append_event(
+                        EventSeverity::Error,
+                        EventSource::Runtime,
+                        OriginModule::Recognition,
+                        EventActor::Runtime,
+                        links.clone(),
+                        RecognitionPayloadDraft::failed(
+                            EventAction::RecognitionObserve,
+                            DiagnosticCode::CaptureFailed,
+                            EffectDisposition::NotPerformed,
+                            AuditInput::new(),
+                        ),
+                    )?
+                } else {
+                    failed
+                };
                 let failure = RequestFailure::request(
                     runtime_error,
                     RuntimeReceiptState::Failed,
@@ -650,11 +671,48 @@ impl HostShared {
                 return Err(failure);
             }
         };
+        if !recognizes && let Err(error) = frame.validate_layout() {
+            let invalid = RuntimeHostError::request(
+                SharedCode::CaptureFrameInvalid,
+                ContractLocation::LiveViewControl,
+                RuntimeErrorCode::CaptureFailed,
+            )
+            .with_native_detail(error.to_string());
+            return Err(self.invalid_session_frame(invalid, links.clone(), false));
+        }
+        Ok(SessionCapture {
+            frame,
+            producer,
+            frame_store,
+            requested_sequence,
+        })
+    }
+
+    pub(super) fn capture_observation_with_links(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        instance_alias: &str,
+        links: EventLinksDraft,
+        artifact_links: ArtifactLinksDraft,
+        owner: FrameOwner,
+        admission: &MutexGuard<'_, ()>,
+    ) -> Result<CompletedReadonlyObservation, RequestFailure> {
+        let SessionCapture {
+            frame,
+            frame_store,
+            requested_sequence,
+            ..
+        } = self.capture_session_frame(
+            instance_alias,
+            &links,
+            CaptureDelivery::Shared(owner),
+            admission,
+        )?;
         // #411 A35 (A35-S2): the frame-change digest, taken before the frame moves into the
         // pipeline and kept in memory with the observation.
         let change_digest = match frame_change_digest_of(&frame) {
             Ok(digest) => digest,
-            Err(invalid) => return Err(self.readonly_frame_invalid(invalid, links)),
+            Err(invalid) => return Err(self.invalid_session_frame(invalid, links, true)),
         };
         let write_context = ArtifactWriteContext::new(
             artifact_links.clone(),
@@ -929,7 +987,7 @@ impl HostShared {
             })
     }
 
-    fn append_capture_completed(
+    pub(super) fn append_capture_completed(
         &self,
         links: EventLinksDraft,
         width: u32,

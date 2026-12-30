@@ -73,10 +73,16 @@ zero. Times are Unix milliseconds, 0 for none.
 
 `run_id` and `frame_id` lie in bytes that were zero before 0.12.198, so the layout keeps its name: a
 reader that does not know them reads every other member as before, and one that does reads a surface
-an earlier Runtime writes as naming neither. The frame reaches the surface before its
+an earlier Runtime writes as naming neither. A frame from the work tap reaches the surface before its
 `capture.completed` is recorded, so a reader that asks the ledger at once may find the frame's
 records a moment later. Bytes that are neither all zero nor such a text are reported, never read as an
 identifier.
+
+For [window control](live-view.md) (`runtime-client` 48) the layout stays v1. A successful
+refresh publishes a `work` slot with the target's `session_alias` and its capture's `frame_id`,
+no `run_id` and no `source_seq`. Compare the whole read's `frame_id`, `frame_seq` and
+`geometry_seq` with the refresh receipt. Neither a slot alone nor `following_work` grants
+input. The last slot may still show an earlier picture after its authority has expired.
 
 ## Words
 

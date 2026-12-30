@@ -4964,6 +4964,7 @@ tests = [
 incident = ["#434 LAB-6S1b"]
 
 # Workflow #434 LAB-6S3 (0.12.58; register §1.287, "Slice LAB-6S3"; brief rd-1113/brief-lab6s3.md; contracts/lab-two-entries.md §2.3 step 5, §2.6, §3): the ui part of gate_two_entries and ui_settings_within_tiers. For every kind of RuntimeOperationKind::ALL the ui channel takes it exactly when it is a handshake kind (Health, BindChannel) or on the list of §3, which ui_allows is (the identity card is refused; since Workflow #455 T1-R, 0.12.60, register §1.351, the list holds ApplyResourceTargets, and the test's list was adapted), every kind the released console sends and the two its next release adds are taken, and every kind names a registered location as the refusal's operation. On a connection bound ui by BindChannel and on one bound by its first (User, Ui) request, Status is taken; LoadPack is Denied channel_request_refused (channel ui, operation load_pack, no config_key) with one command.rejected of channel ui whose outcome is the refusal; ProjectPolicyInputIdentity (UpgradeStateStatus until Workflow #434 LAB-6S4a deleted it) is refused with no record; DebugPackage, a read that records, is refused and recorded like a write. For every key of the key table ui may change it exactly when its tier is daily or advanced and its row settable; the console's eleven keys are among them, an instance's stuck_recovery, mumu_root, lab_module_debugging and an unknown key are not. On ui a request naming an allowed key then a refused one is refused naming the refused one (config_key, in the receipt and the record) and applies nothing (the settings' version stays, no override), a clear of the refused key and an unknown key are refused, the same request on cli completes, and a clear of an allowed key on ui completes. The eleven keys, set and cleared on ui, are not refused and are answered as on cli. On lab, cli, mcp and an unbound connection LoadPack and UnloadPack (UpgradeStateStatus until Workflow #434 LAB-6S4a) answer not_implemented with no record, the stuck_recovery change completes and an unknown key is config_key_unknown
+# Revision 48: LiveViewControl joins the UI list; direct Input and lease requests stay off it.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -8625,6 +8626,10 @@ incident = ["live view S5"]
 # Device windows (runtime-client 47): on-demand video and withdrawal on close, expiry and disconnect
 # (h2), stale id and unsupported targets (h3), no work-frame fallback (h4), session ownership (h6),
 # unchanged work (h8), cancellation while opening (h9) and independent preview linger (h11).
+# Window control (runtime-client 48): a held window refreshes before input and resumes video
+# on release, while closing returns the lease without resuming video (h2);
+# binding, ownership, capability, geometry and expiry refusals (h3);
+# queue handoff, cancellation and disconnect (h8); no replay after an uncertain input (h9).
 [[gate]]
 coverage = "Y"
 tests = [

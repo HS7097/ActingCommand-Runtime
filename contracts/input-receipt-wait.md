@@ -1,8 +1,8 @@
 # Input receipt wait
 
 The RuntimeClient receipt selector is the budget owner for direct and debug
-input, SafeReset, and ReleaseLease. Callers submit one request and await its
-original terminal receipt; a timeout or disconnected transport remains latched
+input, LiveViewControl, SafeReset and ReleaseLease. Callers submit one request
+and await its original terminal receipt; a timeout or disconnected transport remains latched
 and does not authorize replay.
 
 Let `B` be the existing configured `backend_open_timeout`, `I` the configured
@@ -12,6 +12,9 @@ segmented gesture). The client uses these finite response wait allowances:
 | Operation | Response wait |
 | --- | --- |
 | Input, including tap, key, text and reset | `B + G + B + I` |
+| LiveViewControl: take_over, poll, release | `max(B, I)` |
+| LiveViewControl: refresh | `B + B + I` |
+| LiveViewControl: input | `B + G + B + I` |
 | SafeReset, which includes input and resource release | `B + B + I + 3s` |
 | ReleaseLease | `B + I` |
 | ApplicationLifecycle, launch or stop | `3s + 22s + B + 4 * 121s + I` |
@@ -39,6 +42,11 @@ All duration sums are checked; overflow is a visible error before submission.
 With the existing defaults (`B = 60s`, `I = 5s`), tap waits at most 125s and
 ReleaseLease waits at most 65s for a response read. Explicit gesture duration is
 added without changing its requested execution time.
+
+For [window control](live-view.md), `G` is zero for `tap` and `back`, and `duration_ms`
+for `long_tap` and `swipe`. A waiting receipt completes the current call; check the same
+takeover with `poll`. No wait extends the view, lease or input frame. A successful reply
+that does not match the requested window, control id or action latches the client.
 
 These are client waiting allowances. Host leases, fencing, backend command
 deadlines, geometry validation, recovery attempts and resource-close authority

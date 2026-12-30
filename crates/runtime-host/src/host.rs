@@ -281,6 +281,9 @@ mod lifecycle;
 mod display_stream;
 #[cfg(test)]
 pub(crate) use display_stream::DisplayStreamForTest;
+// A window's control is bound to its own connection and one scheduler claim.
+mod live_control;
+mod live_input;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -2914,6 +2917,7 @@ impl RuntimeHost {
             pause_carry_ons: Mutex::new(Vec::new()),
             own_handle: OnceLock::new(),
             live_views: live_view::LiveViews::default(),
+            live_controls: Mutex::default(),
         });
         // #480 PG-2c: the handle a standing pause's request gives the thread that carries its
         // stages on; weak, so that the host's close still owns the last reference.
@@ -9222,6 +9226,8 @@ struct HostShared {
     /// threads and (S6, `display_stream.rs`) the streams managed for them (memory only; the
     /// modules say which lock is taken under which).
     live_views: live_view::LiveViews,
+    /// One window intent per device, including those waiting in the scheduler. A leaf lock.
+    live_controls: Mutex<BTreeMap<InstanceId, Arc<live_control::Control>>>,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -153,6 +153,18 @@ pub enum InputCheckPhase {
 /// touch protocol carries that answer to its caller unchanged.
 pub trait InputOperationCheck: Send + Sync {
     fn check(&self, phase: InputCheckPhase) -> DeviceResult<Duration>;
+
+    /// An extra check of a window's one-use frame immediately before first contact.
+    /// It must not interrupt an admitted contact's moves or final lift.
+    fn before_press(&self) -> DeviceResult<()> {
+        Ok(())
+    }
+
+    /// The native screen check failed before any contact. A window can refuse
+    /// this frame without treating a changed display as a failed device.
+    fn stale_frame(&self, error: DeviceError) -> DeviceError {
+        error
+    }
 }
 
 /// ISO-2b (#419 R1, ISO-M row E08): why an input's operation check stopped it. The device was
@@ -1188,9 +1200,9 @@ fn frame_fence<P: NemuTouchPort>(
         || (width, height) != geometry.dimensions()
     {
         input.invalidate()?;
-        return Err(DeviceError::fatal(
+        return Err(context.check.stale_frame(DeviceError::fatal(
             "Nemu input frame target or geometry changed",
-        ));
+        )));
     }
     if matches!(input.contact, Contact::MayBeDown | Contact::UpAttempted) {
         return Err(contact_unconfirmed("Nemu input contact is unresolved"));
@@ -1276,7 +1288,9 @@ fn finger_down<P: NemuTouchPort>(
     let call = NemuTouchCall::Down(x, y);
     port.touch_require(call)?;
     input_check(context.check.as_ref(), InputCheckPhase::Continue, stopped)?;
-    port.touch_input().ok_or_else(unsupported)?;
+    if port.touch_input().ok_or_else(unsupported)?.contact != Contact::MayBeDown {
+        context.check.before_press()?;
+    }
     port.touch_resume()?;
     port.touch_input().ok_or_else(unsupported)?.contact = Contact::MayBeDown;
     let native = port.touch_native(call).and_then(|result| {

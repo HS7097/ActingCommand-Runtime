@@ -65,7 +65,7 @@ use crate::{
     CaptureExtent, CaptureFrameTransform, CaptureGeometry, CaptureGeometrySource, CaptureRotation,
     CaptureRotationObservation, CaptureRotationSource, DeviceCloseAuthority, DeviceError,
     DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome, DeviceResult, InputBackend,
-    InputFrameShape, PreparedSegmentedSwipePlan,
+    InputExecutionContext, InputFrameShape, PreparedSegmentedSwipePlan,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendInputGeometryObservation, BackendObservationStatus, BackendOpenEntry,
@@ -458,10 +458,12 @@ impl AcipbInputBackend {
     /// One gesture on the frame the input rests on: none, and nothing is pressed
     /// (`frame_missing`). Workflow #515 FREE-TOUCH: no application is bound, and the window in
     /// front is not asked. Workflow #515 ACIPB-KEEP: a point outside the
-    /// frame or a plan that is none presses nothing and leaves the kept session as it is; each ask
-    /// is [`Self::ask`]'s, and the asks again [`inputbridge_asks`]'s, within the input's own time
-    /// limit.
-    fn gesture(&mut self, gesture: &InputBridgeGesture) -> DeviceResult<()> {
+    /// frame or a plan that is none presses nothing and leaves the kept session as it is.
+    fn gesture(
+        &mut self,
+        gesture: &InputBridgeGesture,
+        context: Option<&InputExecutionContext>,
+    ) -> DeviceResult<()> {
         let Some(frame) = self.frame.take() else {
             return Err(acipb_error(
                 "input",
@@ -486,24 +488,47 @@ impl AcipbInputBackend {
                 ));
             }
         };
-        let bounds = self.source.bounds;
-        let within = input_time_limit(&self.source, gesture);
-        let end = inputbridge_asks(bounds, within, || self.ask(frame, &plan));
-        let problem = match &end.result {
-            Ok(()) if end.unconfirmed.is_none() => return Ok(()),
-            // Done, but a child of it could not be confirmed ended: its resources are named.
-            Ok(()) => AcipbProblem::NotEnded,
-            Err(failure) => problem_of(failure),
+        let (failure, unconfirmed) = if let Some(context) = context {
+            // A control frame buys one ask. The open or screen read can outlive it.
+            let (screened, started) = self.screen(frame);
+            if screened.is_ok()
+                && let Err(error) = context.check.before_press()
+            {
+                self.session = screened.ok();
+                return Err(error);
+            }
+            let end = self.stroke(screened, started, &plan);
+            (end.failure, end.unconfirmed)
+        } else {
+            let bounds = self.source.bounds;
+            let within = input_time_limit(&self.source, gesture);
+            let end = inputbridge_asks(bounds, within, || {
+                let (screened, started) = self.screen(frame);
+                self.stroke(screened, started, &plan)
+            });
+            (end.result.err(), end.unconfirmed)
         };
-        Err(acipb_error(
+        let problem = match &failure {
+            None if unconfirmed.is_none() => return Ok(()),
+            // Done, but a child of it could not be confirmed ended: its resources are named.
+            None => AcipbProblem::NotEnded,
+            Some(failure) => problem_of(failure),
+        };
+        let error = acipb_error(
             "input",
             AcipbFailure::of(problem, self.label.as_str()),
-            end.unconfirmed,
-        ))
+            unconfirmed,
+        );
+        match context {
+            Some(context) if problem == AcipbProblem::FrameStale => {
+                Err(context.check.stale_frame(error))
+            }
+            _ => Err(error),
+        }
     }
 
     /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 1, 2 and
-    /// 12): one ask of `plan` on `frame`. On the kept session when it may still be used
+    /// 12): one ask on `frame`. On the kept session when it may still be used
     /// ([`InputBridgeSession::reusable`]): its `capabilities` asked once, the screen checked, the
     /// gesture. Else that session is closed first, nothing pressed on it, and one opened by its
     /// handshake alone ([`Self::reopen`]); a kept session whose child could not be confirmed ended
@@ -512,12 +537,15 @@ impl AcipbInputBackend {
     /// been pressed was closed in its step, and one whose connection is closing has its end read
     /// here: neither is kept, and the next gesture opens another. What the ask spent is its own
     /// time on the child's clock, from the ask's start.
-    fn ask(&mut self, frame: InputBridgeFrameSize, plan: &InputBridgePlan) -> AskEnd {
+    fn screen(
+        &mut self,
+        frame: InputBridgeFrameSize,
+    ) -> (Result<InputBridgeSession, InputBridgeStepFailed>, Duration) {
         let reusable = self
             .session
             .as_mut()
             .is_some_and(InputBridgeSession::reusable);
-        let (screened, started) = match self.session.take() {
+        match self.session.take() {
             Some(kept) if reusable => {
                 let started = kept.elapsed();
                 let screened = inputbridge_screen(kept, frame).map(|(session, _)| session);
@@ -527,12 +555,23 @@ impl AcipbInputBackend {
                 if let Some(stale) = stale {
                     let closed = inputbridge_close(stale, None);
                     if closed.unconfirmed.is_some() {
-                        return not_closed(closed);
+                        return (
+                            Err(InputBridgeStepFailed::Over(Box::new(not_closed(closed)))),
+                            Duration::ZERO,
+                        );
                     }
                 }
                 (self.reopen(frame), Duration::ZERO)
             }
-        };
+        }
+    }
+
+    fn stroke(
+        &mut self,
+        screened: Result<InputBridgeSession, InputBridgeStepFailed>,
+        started: Duration,
+        plan: &InputBridgePlan,
+    ) -> AskEnd {
         match screened.and_then(|session| inputbridge_stroke(session, plan)) {
             Ok(session) => {
                 let spent = session.elapsed().saturating_sub(started);
@@ -615,7 +654,17 @@ impl InputBackend for AcipbInputBackend {
     }
 
     fn tap(&mut self, _witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
-        self.gesture(&InputBridgeGesture::Tap { at: (x, y) })
+        self.gesture(&InputBridgeGesture::Tap { at: (x, y) }, None)
+    }
+
+    fn tap_in_frame(
+        &mut self,
+        _witness: &FencedWrite,
+        x: i32,
+        y: i32,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.gesture(&InputBridgeGesture::Tap { at: (x, y) }, Some(context))
     }
 
     fn long_tap(
@@ -625,10 +674,30 @@ impl InputBackend for AcipbInputBackend {
         y: i32,
         duration_ms: u64,
     ) -> DeviceResult<()> {
-        self.gesture(&InputBridgeGesture::LongTap {
-            at: (x, y),
-            hold_ms: duration_ms,
-        })
+        self.gesture(
+            &InputBridgeGesture::LongTap {
+                at: (x, y),
+                hold_ms: duration_ms,
+            },
+            None,
+        )
+    }
+
+    fn long_tap_in_frame(
+        &mut self,
+        _witness: &FencedWrite,
+        x: i32,
+        y: i32,
+        duration_ms: u64,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.gesture(
+            &InputBridgeGesture::LongTap {
+                at: (x, y),
+                hold_ms: duration_ms,
+            },
+            Some(context),
+        )
     }
 
     fn swipe(
@@ -640,11 +709,32 @@ impl InputBackend for AcipbInputBackend {
         y2: i32,
         duration_ms: u64,
     ) -> DeviceResult<()> {
-        self.gesture(&InputBridgeGesture::Swipe {
-            from: (x1, y1),
-            to: (x2, y2),
-            duration_ms,
-        })
+        self.gesture(
+            &InputBridgeGesture::Swipe {
+                from: (x1, y1),
+                to: (x2, y2),
+                duration_ms,
+            },
+            None,
+        )
+    }
+
+    fn swipe_in_frame(
+        &mut self,
+        _witness: &FencedWrite,
+        from: (i32, i32),
+        to: (i32, i32),
+        duration_ms: u64,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.gesture(
+            &InputBridgeGesture::Swipe {
+                from,
+                to,
+                duration_ms,
+            },
+            Some(context),
+        )
     }
 
     fn supports_segmented_swipe(&self) -> bool {
@@ -656,7 +746,7 @@ impl InputBackend for AcipbInputBackend {
         _witness: &FencedWrite,
         plan: &PreparedSegmentedSwipePlan,
     ) -> DeviceResult<()> {
-        self.gesture(&InputBridgeGesture::Drag(plan.clone()))
+        self.gesture(&InputBridgeGesture::Drag(plan.clone()), None)
     }
 
     /// The back key alone, as the system's `input keyevent KEYCODE_BACK` through adb's shell (the

@@ -460,12 +460,12 @@ impl HostShared {
             } => {
                 self.require_physical_instance_alias(instance_alias)?;
                 self.queue_lease(
-                    request,
-                    validated,
+                    (request, validated),
                     instance_alias,
                     *holder_id,
                     *policy,
                     connection_id,
+                    None,
                 )
             }
             RuntimeOperation::PollQueuedLease { queued_request_id } => {
@@ -1025,11 +1025,31 @@ impl HostShared {
                 self.renew_live_view(connection_id, *view_id)
             }
             RuntimeOperation::CloseLiveView { view_id } => {
-                self.close_live_view(connection_id, *view_id)
+                let closed = self.close_live_view(connection_id, *view_id);
+                match (closed, self.return_closed_window(connection_id, *view_id)) {
+                    (closed, Ok(())) => closed,
+                    (Ok(_), Err(cleanup)) => Err(cleanup),
+                    (Err(first), Err(cleanup)) if cleanup.poison_runtime => {
+                        Err(first.replace_with_poison(*cleanup.error))
+                    }
+                    (Err(first), Err(cleanup)) => Err(first.with_cleanup_failure(*cleanup.error)),
+                }
             }
             RuntimeOperation::LiveViewStatus { view_id } => {
                 self.live_view_status(connection_id, *view_id)
             }
+            RuntimeOperation::LiveViewControl {
+                instance_alias,
+                view_id,
+                action,
+            } => self.live_view_control(
+                request,
+                validated,
+                connection_id,
+                instance_alias,
+                *view_id,
+                *action,
+            ),
             // A pause lifted by hand (`runtime-client` 36; `task_lift.rs`): the pair's pause, the
             // one the request names, recorded once as lifted and lifted in memory.
             RuntimeOperation::LiftTaskPause {
@@ -1533,12 +1553,19 @@ fn connection_loop(
         .set_nodelay(true)
         .map_err(|_| protocol_error(HostLocation::SetTcpNodelay))?;
     let mut cache = RequestCache::default();
+    let mut controls = live_control::ControlWatch::new();
     while !shared.fatal.is_shutdown_requested() {
-        context.stage = Some(ConnectionFailureStage::RequestRead);
         context.links = EventLinksDraft::default();
         context.timing = ConnectionTiming::default();
+        if controls.due() {
+            context.stage = Some(ConnectionFailureStage::Dispatch);
+            controls.check(shared, connection_id)?;
+        }
+        context.stage = Some(ConnectionFailureStage::RequestRead);
         context.timing.receive.begin();
-        let received = match wait_frame_start(stream, || shared.fatal.is_shutdown_requested()) {
+        let received = match wait_frame_start(stream, || {
+            shared.fatal.is_shutdown_requested() || controls.due()
+        }) {
             Ok(FrameStart::Ready) => {
                 // Time the frame itself, not the idle wait before it.
                 context.timing.receive.begin();
@@ -1551,7 +1578,7 @@ fn connection_loop(
         context.timing.receive.finish(received.is_ok());
         let frame = match received {
             Ok(FrameRead::Data(frame)) => frame,
-            // Only after FrameStart::Stopped: the loop condition then ends the connection.
+            // A control return runs on this connection before the next frame.
             Ok(FrameRead::Idle) => continue,
             Ok(FrameRead::Closed) => {
                 #[cfg(feature = "test-observation")]
@@ -1627,6 +1654,12 @@ fn connection_loop(
             }
             Err(error) => Err(error),
         };
+        if matches!(
+            request.operation(),
+            RuntimeOperation::LiveViewControl { .. } | RuntimeOperation::CloseLiveView { .. }
+        ) {
+            controls.track(shared, connection_id)?;
+        }
         // The line of the requests' times (`request_timing.rs`): counted whatever its answer, once
         // every lock of its handling is let go.
         shared

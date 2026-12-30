@@ -54,7 +54,7 @@ const SERIAL: &str = "TESTSERIAL5151";
 const QUIET_MS: u64 = 3_600_000;
 
 /// The device failure of an ACIPB operation with `problem` on the handset `alias`.
-fn acipb_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
+pub(super) fn acipb_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
     DeviceError::transient("neutral acipb failure")
         .with_acipb_failure(AcipbFailure::of(problem, handset_label(alias)))
 }

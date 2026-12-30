@@ -276,11 +276,50 @@ fn recognize_artifact(ids: &IdentifierIssuer) -> RuntimeOperation {
 
 #[test]
 fn gate_documented_operations_wait_their_contract_receipt_budget() {
+    use actingcommand_contract::{LiveViewControlAction as Action, LiveViewGesture};
+
     let io = Duration::from_millis(100);
     let backend_open = Duration::from_secs(2);
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let holder_id = *ids.mint_holder_id().expect("holder id").transport();
+    let control_id = *ids.mint_request_id().expect("takeover id").transport();
+    let window = |action| RuntimeOperation::LiveViewControl {
+        instance_alias: "node-01".to_owned(),
+        view_id: 7,
+        action,
+    };
     for (row, operation, expected) in [
+        ("window takeover", window(Action::TakeOver {}), backend_open),
+        (
+            "window poll",
+            window(Action::Poll { control_id }),
+            backend_open,
+        ),
+        (
+            "window release",
+            window(Action::Release { control_id }),
+            backend_open,
+        ),
+        (
+            "window refresh",
+            window(Action::Refresh { control_id }),
+            backend_open * 2 + io,
+        ),
+        (
+            "window gesture",
+            window(Action::Input {
+                control_id,
+                frame_id: *ids.mint_frame_id().expect("frame id").transport(),
+                frame_seq: 3,
+                geometry_seq: 1,
+                gesture: LiveViewGesture::LongTap {
+                    x: 8,
+                    y: 9,
+                    duration_ms: 650,
+                },
+            }),
+            backend_open * 2 + Duration::from_millis(650) + io,
+        ),
         // saved-artifact-ocr.md: the 120-second request deadline plus the receipt I/O allowance.
         (
             "recognize_artifact",

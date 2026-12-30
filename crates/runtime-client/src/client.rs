@@ -2528,6 +2528,27 @@ impl RuntimeClient {
         }
     }
 
+    /// Controls a video window opened on this very connection (`runtime-client` 48). A
+    /// completed `Waiting` is not a grant. Only `Held` permits a refresh; only the resulting
+    /// frame permits a single input. The full receipt preserves an input's action and terminal.
+    /// A lost or invalid reply latches the connection. Never reconnect or replay to settle it.
+    pub fn live_view_control(
+        &self,
+        instance_alias: &str,
+        view_id: u64,
+        action: actingcommand_contract::LiveViewControlAction,
+    ) -> RuntimeClientResult<RuntimeReceipt> {
+        self.execute_receipt(
+            ContractLocation::LiveViewControl.location(),
+            RuntimeOperation::LiveViewControl {
+                instance_alias: instance_alias.to_owned(),
+                view_id,
+                action,
+            },
+            None,
+        )
+    }
+
     /// Renews the lease of the view `view_id` (`RenewLiveView`, the console's live view S0,
     /// `runtime-client` 34). Answers when the lease ends now; an answer for another view is
     /// unexpected; the Runtime's refusals come with their code (a view another connection opened is
@@ -5103,6 +5124,18 @@ impl RuntimeClient {
             if receipt.result().is_none() {
                 return Err(connection.latch(RuntimeClientError::fatal(
                     ClientCode::RuntimeResultMissing,
+                    operation_name,
+                )));
+            }
+            // Reject a reply for another window, takeover or action before another caller
+            // sharing this connection can write.
+            if let RuntimeOperation::LiveViewControl {
+                view_id, action, ..
+            } = &operation
+                && !receipt.matches_live_view_control(*view_id, action)
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeResultUnexpected,
                     operation_name,
                 )));
             }
@@ -7919,6 +7952,26 @@ pub(super) fn receipt_response_timeout(
         RuntimeOperation::Input { action, .. } => {
             input_response_timeout(io_timeout, backend_open_timeout, action)
         }
+        RuntimeOperation::LiveViewControl { action, .. } => {
+            use actingcommand_contract::{LiveViewControlAction as Action, LiveViewGesture};
+            // Refresh and input may open a backend and clean it up. These waits give the
+            // client no additional frame, control or view lifetime.
+            let duration_ms = match action {
+                Action::Refresh { .. } => 0,
+                Action::Input { gesture, .. } => match gesture {
+                    LiveViewGesture::LongTap { duration_ms, .. }
+                    | LiveViewGesture::Swipe { duration_ms, .. } => *duration_ms,
+                    LiveViewGesture::Tap { .. } | LiveViewGesture::Back {} => 0,
+                },
+                _ => return Ok(backend_open_timeout.max(io_timeout)),
+            };
+            bounded_input_wait(
+                io_timeout,
+                backend_open_timeout,
+                duration_ms,
+                ContractLocation::LiveViewControl.location(),
+            )
+        }
         // Workflow #369 W-3: a safe reset and an application lifecycle command first wait up to
         // `INPUT_LIFECYCLE_CLAIM_WAIT_MS` for their turn in the instance's queue.
         RuntimeOperation::SafeReset { .. } => {
@@ -8299,6 +8352,20 @@ fn input_response_timeout(
             })?,
         _ => 0,
     };
+    bounded_input_wait(
+        io_timeout,
+        backend_open_timeout,
+        duration_ms,
+        ClientLocation::RuntimeInput.location(),
+    )
+}
+
+fn bounded_input_wait(
+    io_timeout: Duration,
+    backend_open_timeout: Duration,
+    duration_ms: u64,
+    operation: Location,
+) -> RuntimeClientResult<Duration> {
     // Opening and failure cleanup are sequential backend work before the receipt.
     // These are client wait allowances; they grant no extra Host execution time.
     backend_open_timeout
@@ -8306,10 +8373,7 @@ fn input_response_timeout(
         .and_then(|timeout| timeout.checked_add(Duration::from_millis(duration_ms)))
         .and_then(|timeout| timeout.checked_add(io_timeout))
         .ok_or_else(|| {
-            RuntimeClientError::fatal(
-                ClientCode::RuntimeInputTimeoutOverflow,
-                ClientLocation::RuntimeInput.location(),
-            )
+            RuntimeClientError::fatal(ClientCode::RuntimeInputTimeoutOverflow, operation)
         })
 }
 
