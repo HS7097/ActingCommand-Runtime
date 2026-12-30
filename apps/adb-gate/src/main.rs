@@ -7,10 +7,9 @@
 //! comes back (`connection.rs`). A refused one is answered in adb's own form of a failure, before
 //! anything reaches the server.
 //!
-//! It judges which program asks, never what the program does on a device: whoever uses the one
-//! protected adb passes, whatever started it, and only what touches the server every device is
-//! reached through is refused to everyone. The one exception is the program of an external step of the
-//! Runtime's, which reaches the device that step lends it and no other (`loans.rs`).
+//! It judges the program and each request. Only the protected adb may pass as adb. For an unlisted
+//! program speaking directly it can ask the Runtime whether it manages the target. An external step's
+//! program reaches the device that step lends it and no other (`loans.rs`).
 //!
 //! The watchdog's tick and the Runtime start it and look whether it runs, over its control channel
 //! (`control.rs`); one gate at a time stands on a port, and a later build takes an earlier one's place
@@ -191,6 +190,7 @@ fn run(settings: Settings) -> Result<(), Fault> {
         Box::new(unix_ms),
         Box::new(|said: &Said| say(&said.to_string())),
     ));
+    gate.set_check_device_registration(settings.check_device_registration);
     // The gate stands all the same: with it the port is no other adb's. Nobody passes as the
     // protected adb until its file is the expected one, and each refusal of an adb says so.
     if let Some(refusal) = gate.no_protected_adb() {

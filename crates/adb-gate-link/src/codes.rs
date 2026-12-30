@@ -11,6 +11,9 @@ actingcommand_contract::outcome_codes! {
         AdbGateStarted => "adb_gate_started": info / none,
         /// The installation's gate does not stand on adb's own port (`adb_gate_trouble`).
         AdbGateNotStanding => "adb_gate_not_standing": warning / none,
+        /// The Runtime could not open or keep the gate's device registration channel
+        /// (`adb_gate_trouble`, `os_error` where known).
+        AdbGateRegistryUnavailable => "adb_gate_registry_unavailable": warning / none,
         /// The gate found no adb server of its own on the configured port and could not start one
         /// (`adb_gate_trouble`).
         AdbGateServerUnready => "adb_gate_server_unready": warning / none,
@@ -44,8 +47,8 @@ actingcommand_contract::outcome_codes! {
         AdbGateRelieved => "adb_gate_relieved": info / none,
         /// The gate had no room to keep `count` of what it did or first refused until it was recorded.
         AdbGateNewsLost => "adb_gate_news_lost": warning / none,
-        /// Since 0.12.198: the gate may not hold the program of an external step (`pack_operation_id`,
-        /// `external_runner`) to the one device it was lent (`adb_gate_trouble`).
+        /// The Runtime could not secure a machine-wide job or report an external step's loan
+        /// (`pack_operation_id`, `external_runner`, `adb_gate_trouble`). Only `job_unnamed` blocks startup.
         AdbGateStepUntold => "adb_gate_step_untold": warning / none,
     }
 }
@@ -65,8 +68,12 @@ actingcommand_contract::outcome_vocabulary! {
         NoProtectedAdb => "no_protected_adb",
         /// The adb server itself asks, for a device with a way back to the gate.
         TheServer => "the_server",
-        /// A program that is no adb asks and is not on the list.
+        /// An unlisted direct client asks for a device the Runtime manages.
         NotListed => "not_listed",
+        /// The request cannot be tied to one device.
+        TargetUnknown => "target_unknown",
+        /// The gate needs to know whether the Runtime manages that device and cannot tell.
+        RegistryUnavailable => "registry_unavailable",
         /// Nobody can say which program asks.
         Untold => "untold",
         /// Since 0.12.198: a program of an external step asks for what the step does not lend it
@@ -79,9 +86,8 @@ actingcommand_contract::outcome_vocabulary! {
 }
 
 actingcommand_contract::outcome_vocabulary! {
-    /// What keeps the gate from its place, the adb server from its port, or the gate from knowing an
-    /// external step's program, or why another program's adb server elsewhere was left (vocabulary
-    /// `adb_gate_trouble`).
+    /// What keeps the gate, server, device registration channel or external step from working,
+    /// or why another program's adb server elsewhere was left (vocabulary `adb_gate_trouble`).
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum AdbGateTrouble: "adb_gate_trouble" {
