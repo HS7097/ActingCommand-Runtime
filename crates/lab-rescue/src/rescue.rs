@@ -3861,7 +3861,7 @@ fn pause_own(
                 ..failed(Some(cause), result.value())
             }
         }
-        Err(PauseFailed::Failed(cause)) => {
+        Err(PauseFailed::Failed(cause) | PauseFailed::Unanswered(cause)) => {
             let result = PauseAddedResult { from_hold, ..unset };
             failed(Some(cause), result.value())
         }

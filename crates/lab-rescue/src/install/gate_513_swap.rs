@@ -850,6 +850,122 @@ fn swap_t3_every_stop_goes_on_and_goes_back() {
         }
     }
 
+    // A lost pause receipt can precede every swap, come between them or come just before
+    // apply. None permits a second pause, an apply or a hand-back by reason alone.
+    for (case, stop, way) in [
+        ("initial", None, Way::ToPhone),
+        ("between", Some(FIRST_SWAP), Way::Back),
+        ("before-apply", Some(SECOND_SWAP), Way::ToPhone),
+    ] {
+        let (host, root) = ready(temp.path(), case, way);
+        let old = files(&root);
+        let before = journals(&root);
+        let mut asked = request_words(&host).len();
+        answers(
+            &host,
+            [FakeChange::Moved(TARGET), FakeChange::Moved(TARGET)],
+        );
+        host.crash_after.set(stop);
+        host.runtime.lose_pause_answer.set(stop.is_none());
+        let (line, exit) = change_with(&host, &root, way, true);
+        assert_ne!(exit, 0, "{case}: {line}");
+        let (id, _) = the_operation(&root, &before);
+        let resume = || rescue_line(&host, &root, "op resume", json!({"op": id}));
+        let at_stop = files(&root);
+        let line = if stop.is_some() {
+            resumed_by_hand(&host, TARGET);
+            host.runtime.lose_pause_answer.set(true);
+            asked = request_words(&host).len();
+            let (line, exit) = resume();
+            assert_ne!(exit, 0, "{case}: {line}");
+            line
+        } else {
+            assert_eq!(at_stop, old);
+            asked += 1; // the dry run
+            line
+        };
+        assert_eq!(since(&host, asked), [format!("pause {TARGET} {HELD}")]);
+        let interrupted = |line: &Value| {
+            assert_eq!(
+                top_code(line),
+                "install_operation_interrupted",
+                "{case}: {line}"
+            );
+            assert_eq!(top_value(line, "install_operation_id"), &json!(id));
+            assert!(
+                link_of(&line["outcome"], "shutdown_wait_timeout").is_some(),
+                "{case}: {line}"
+            );
+            assert!(unfinished(&root));
+            assert_eq!(files(&root), at_stop);
+        };
+        interrupted(&line);
+        let journal = journal_of(&root, &id);
+        assert_eq!(step_of(&journal, "apply_change")["state"], "planned");
+        let asked = request_words(&host).len();
+        // The same reason, a different revision, then no pause at all.
+        host.runtime.pause_as(TARGET, HELD);
+        for action in ["op resume", "undo"] {
+            let (line, exit) = rescue_line(&host, &root, action, json!({"op": id}));
+            assert_ne!(exit, 0, "{case}: {line}");
+            interrupted(&line);
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+        }
+        resumed_by_hand(&host, TARGET);
+        interrupted(&resume().0);
+        host.runtime.running.set(false);
+        let (line, exit) = resume();
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(files(&root), old);
+        assert!(!unfinished(&root));
+        assert!(since(&host, asked).is_empty());
+    }
+
+    // A reply to the one replacement pause permits the next step: apply after a
+    // confirmed drain, exact return of the first swap after an explicit refusal.
+    for refused in [false, true] {
+        let (host, root) = ready(temp.path(), &format!("repause-{refused}"), Way::ToPhone);
+        let old = files(&root);
+        let before = journals(&root);
+        host.crash_after.set(Some(FIRST_SWAP));
+        answers(
+            &host,
+            [FakeChange::Moved(TARGET), FakeChange::Moved(TARGET)],
+        );
+        let (line, exit) = change_with(&host, &root, Way::ToPhone, true);
+        assert_ne!(exit, 0, "{line}");
+        let (id, _) = the_operation(&root, &before);
+        resumed_by_hand(&host, TARGET);
+        if refused {
+            host.runtime
+                .refuse_pause
+                .borrow_mut()
+                .push(TARGET.to_owned());
+        }
+        let asked = request_words(&host).len();
+        let resume = || rescue_line(&host, &root, "op resume", json!({"op": id}));
+        let (line, exit) = resume();
+        if refused {
+            assert_ne!(exit, 0, "{line}");
+            let (line, exit) = resume();
+            assert_eq!(exit, 1, "{line}");
+            assert_eq!(top_value(&line, "install_refusal"), "runtime_stop_failed");
+            assert_eq!(files(&root), old);
+            assert_eq!(
+                since(&host, asked),
+                [format!("pause {TARGET} {HELD} refused")]
+            );
+        } else {
+            assert_eq!(exit, 0, "{line}");
+            assert_moved(&host, &root, Way::ToPhone, &line, "replacement receipt");
+            assert_eq!(
+                since(&host, asked),
+                [format!("pause {TARGET} {HELD}"), "apply".to_owned()]
+            );
+        }
+        assert!(!unfinished(&root));
+    }
+
     // The first binding file of a root, in place and its swap not recorded so.
     let host = FakeHost::new(&temp.path().join("work-first"));
     let root = phone_root(temp.path(), "first", &host, ASKED);
@@ -1173,6 +1289,24 @@ fn swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo() {
         assert_eq!(line["next"], json!({"resume": ["op", "resume", id]}));
         assert!(unfinished(&root));
         let asked = request_words(&host).len();
+        // An old selection on a fully capable Runtime is not a receipt either. Neither
+        // a still-held nor a lifted pause permits another request.
+        let installed = files(&root);
+        for lifted in [false, true] {
+            if lifted {
+                resumed_by_hand(&host, TARGET);
+            }
+            let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+            assert_ne!(exit, 0, "{line}");
+            assert_eq!(top_value(&line, "install_operation_id"), &json!(id));
+            assert!(
+                link_of(&line["outcome"], "shutdown_wait_timeout").is_some(),
+                "{line}"
+            );
+            assert_eq!(files(&root), installed);
+            assert!(since(&host, asked).is_empty());
+        }
+        host.runtime.pause_as(TARGET, HELD);
         *host.runtime.selection.borrow_mut() = None;
         let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
         assert_ne!(exit, 0, "{line}");
@@ -1199,6 +1333,38 @@ fn swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo() {
         assert_eq!(files(&root), old);
         assert!(since(&host, asked).is_empty());
         assert_eq!(restarts(&host), 0);
+
+        // A delayed hot-only apply can still settle after the client has seen the old
+        // selection. A later resume verifies it, preserving the original failure.
+        let (host, root) = ready(temp.path(), &format!("late-hot-{back}"), way);
+        let before = journals(&root);
+        answers(&host, [FakeChange::Moved(TARGET), FakeChange::Late]);
+        let (line, exit) = change_with(&host, &root, way, true);
+        assert_ne!(exit, 0, "{line}");
+        let (id, _) = the_operation(&root, &before);
+        let asked = request_words(&host).len();
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_ne!(exit, 0, "{line}");
+        assert!(unfinished(&root));
+        assert!(since(&host, asked).is_empty());
+        host.runtime.settle();
+        if back {
+            host.runtime.pause_as(TARGET, HELD);
+        }
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_eq!(exit, 0, "{line}");
+        if back {
+            assert_eq!(line["device"]["pause_reason"], HELD);
+            assert!(line.get("hold").is_none(), "{line}");
+            assert!(line["next"].get("resume").is_none(), "{line}");
+        } else {
+            assert_moved(&host, &root, way, &line, "late hot-only apply");
+        }
+        assert_eq!(
+            line["post_check"]["unconfirmed"]["code"],
+            "shutdown_wait_timeout"
+        );
+        assert!(since(&host, asked).is_empty());
 
         // The Runtime runs on the new files: checked, nothing sent.
         let (host, root) = ready(temp.path(), &format!("in-use-{back}"), way);
@@ -1849,6 +2015,30 @@ fn swap_t10_a_pause_lost_with_the_change_fails_the_checks() {
 #[test]
 fn swap_t11_another_partys_pause_is_neither_taken_nor_ended() {
     let temp = TempDir::new().expect("tempdir");
+    // The status after a successful pause may show a new pause with exactly the same reason.
+    // Only the receipt's revision is ours.
+    let (host, root) = ready(temp.path(), "replaced", Way::Back);
+    let old = files(&root);
+    let asked = request_words(&host).len();
+    host.runtime.replace_pause.set(true);
+    answers(
+        &host,
+        [
+            FakeChange::Moved(TARGET),
+            FakeChange::Refused("unsupported_change"),
+        ],
+    );
+    let (line, exit) = change_with(&host, &root, Way::Back, true);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_value(&line, "install_refusal"), "hold_not_owned");
+    assert_eq!(
+        since(&host, asked),
+        ["dry run".to_owned(), format!("pause {TARGET} {HELD}")]
+    );
+    assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+    assert_eq!(files(&root), old);
+    assert!(line.get("hold").is_none());
+
     let (host, root) = ready(temp.path(), "theirs", Way::ToPhone);
     host.runtime.pause_as(TARGET, PERSON);
     let old = files(&root);

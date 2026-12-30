@@ -1822,15 +1822,24 @@ restore` ([lab-operations.json](lab-operations.json)).
     hand's configuration is in place that has the change, or may have it, the pause stays instead, `device.note`
     saying so: the next start reads that file. **Recovery.** Before continuing a move, `op resume` reads
     `config.selection`. With the new file in use it restores the selected pair from the operation's parts
-    if a put-back was interrupted, then checks it without resending. Only the exact old selection permits
-    resending an unanswered apply. With `--hot-only`, continuing from that old selection still requires
-    revision 46 or later; a missing declaration cannot downgrade the apply. Before continuing the file swaps, even between them, a completed
+    if a put-back was interrupted, then checks it without resending. Only in the default mode does
+    the exact old selection permit resending an unanswered apply.
+    **With `--hot-only`**, the first pause, a replacement pause and the apply are each sent at
+    most once. An unanswered pause or apply keeps the operation interrupted with its original
+    error and id. Neither an empty queue nor a pause of the same reason is a receipt. A pause
+    this operation takes is identified by the answering owner's epoch and the receipt's revision;
+    a replacement with the same reason is not its own. While the Runtime runs, an unconfirmed
+    pause blocks both continuation and undo, even before the apply step starts. A confirmed
+    refusal of a replacement pause allows the operation's own files to be returned on resume.
+    An apply that already started is never sent again: the old selection may precede a late
+    success. The first send still requires revision 46 or later; a missing declaration cannot
+    downgrade it. Before continuing the file swaps, even between them, a completed
     pause step is checked against live status. A takeover, an active lease, a withheld device or a
     pause not yet at `released` prevents the move. Status counts queued requests without their
     kinds. The Runtime judges them under the device's queue-order lock on apply: a startup package
     or ladder waiting behind the pause does not block it. Other requests for the instance refuse
     `instance_not_quiet`; the Lab returns the files and hands back only its own pause as above.
-    A lifted pause is set again and drained first;
+    Before the first apply (or a default-mode replay), a lifted pause is set again and drained first;
     only then are the selection, files and current instructions checked against the complete
     candidate. A device move can hand back only the pause it recorded taking, with its owner
     epoch and revision still current. A deadline or conflicting instruction prevents the send.
