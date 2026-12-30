@@ -12,13 +12,14 @@
 //   what the answer says; both files byte for byte after there and back;
 // - `swap_t2_a_runtime_that_does_not_take_it_restarts_as_before`: refused by the dry run, not known to it
 //   or not answered: files, journals, requests and answer are those of a Runtime that is not asked, but
-//   for the dry run itself;
+//   for the dry run itself; --hot-only instead refuses before a hold;
 // - `swap_t3_every_stop_goes_on_and_goes_back`: after each step, and between the two renames of the
 //   binding file: no handset is ever left without its row, `op resume` ends the change with the pause
 //   kept, `undo` puts both files back and hands the pause back, and offline recovery never advances;
 // - `swap_t4_a_refused_apply_puts_both_files_back_and_ends_its_own_pause_alone`: and says the way on; an
 //   application another change left waiting stays held, the moved one too when it was held before;
-// - `swap_t5_an_apply_refused_unsupported_restarts_with_the_same_files`;
+// - `swap_t5_an_apply_refused_unsupported_restarts_with_the_same_files`: --hot-only stops after
+//   putting the files back and handing back only its own pause;
 // - `swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo`: in use, sent again after the
 //   pause was lifted, refused, with no Runtime, and undone;
 // - `swap_t7_another_hands_file_that_has_the_change_keeps_the_pause`: one that has not lets it go;
@@ -165,28 +166,30 @@ fn phone_key(root: &Path, listing: &str) -> String {
 }
 
 /// `instance device` of [`TARGET`] to the phone of `listing` with the touch backend `touch`.
-fn to_phone(host: &FakeHost, root: &Path, listing: &str, touch: &str) -> (Value, u8) {
-    let params = json!({
+fn phone_params(root: &Path, listing: &str, touch: &str) -> Value {
+    json!({
         "alias": TARGET,
         "handset": "android",
         "device_key": phone_key(root, listing),
         "touch_backend": touch,
         "capture_backend": "adb",
-    });
-    rescue_line(host, root, "instance device", params)
+    })
 }
 
 /// `instance device` of [`TARGET`]: to the listed phone, or back by its restore form.
 fn change(host: &FakeHost, root: &Path, way: Way) -> (Value, u8) {
-    match way {
-        Way::ToPhone => to_phone(host, root, LISTING, "adb_shell_input"),
-        Way::Back => rescue_line(
-            host,
-            root,
-            "instance device",
-            json!({"alias": TARGET, "restore": true}),
-        ),
+    change_with(host, root, way, false)
+}
+
+fn change_with(host: &FakeHost, root: &Path, way: Way, hot_only: bool) -> (Value, u8) {
+    let mut params = match way {
+        Way::ToPhone => phone_params(root, LISTING, "adb_shell_input"),
+        Way::Back => json!({"alias": TARGET, "restore": true}),
+    };
+    if hot_only {
+        params["hot_only"] = json!(true);
     }
+    rescue_line(host, root, "instance device", params)
 }
 
 /// The command of [`change`] again, as an answer names it: no device key is kept.
@@ -194,6 +197,13 @@ fn again(way: Way) -> Value {
     match way {
         Way::ToPhone => json!(["instance", "device", TARGET]),
         Way::Back => json!(["instance", "device", TARGET, "--restore"]),
+    }
+}
+
+fn again_hot_only(way: Way) -> Value {
+    match way {
+        Way::ToPhone => json!(["instance", "device", TARGET, "--hot-only"]),
+        Way::Back => json!(["instance", "device", TARGET, "--restore", "--hot-only"]),
     }
 }
 
@@ -448,10 +458,23 @@ fn swap_t1_there_and_back_holds_the_application_and_gives_both_files_again() {
     assert_eq!(config, first_config);
     assert!(bindings.is_some());
 
-    // There and back once more: both files byte for byte.
-    moved(&host, &root, Way::ToPhone);
-    assert_ne!(files(&root), (config.clone(), bindings.clone()));
-    moved(&host, &root, Way::Back);
+    // There and back once more, forbidding a restart: both files byte for byte.
+    for way in [Way::ToPhone, Way::Back] {
+        answers(
+            &host,
+            [FakeChange::Moved(TARGET), FakeChange::Moved(TARGET)],
+        );
+        let (line, exit) = change_with(&host, &root, way, true);
+        assert_eq!(exit, 0, "{line}");
+        assert_moved(&host, &root, way, &line, "hot-only");
+        assert_eq!(line["runtime_restarted"], json!(false), "{line}");
+        if way == Way::ToPhone {
+            assert_ne!(files(&root), (config.clone(), bindings.clone()));
+            assert_eq!(line["device"]["change_back"], again_hot_only(Way::Back));
+        } else {
+            assert_eq!(line["device"]["change_back"], again_hot_only(Way::ToPhone));
+        }
+    }
     assert_eq!(files(&root), (config, bindings));
     assert_eq!(restarts(&host), 0);
     assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(HELD));
@@ -558,6 +581,40 @@ fn restarted(client: [u64; 2], answer: FakeChange) -> (usize, Left) {
 // otherwise, or leaves another file, journal or answer than before the dry run was asked.
 #[test]
 fn swap_t2_a_runtime_that_does_not_take_it_restarts_as_before() {
+    let refuses_hot_only = |client, answer| {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let root = phone_root(temp.path(), "hot-only", &host, client);
+        let old = files(&root);
+        let before = journals(&root);
+        answers(&host, [answer]);
+        let (line, exit) = change_with(&host, &root, Way::ToPhone, true);
+        assert_ne!(exit, 0, "{answer:?}: {line}");
+        if client == ASKED {
+            assert_eq!(request_words(&host), ["dry run"]);
+            let dry = step_named(&line, "dry_run");
+            let code = match answer {
+                FakeChange::Moved(_) => "runtime_result_unexpected",
+                FakeChange::Unsupported => "runtime_operation_unsupported",
+                FakeChange::Lost { .. } => "shutdown_wait_timeout",
+                _ => "instance_change_refused",
+            };
+            assert_eq!(dry["outcome"]["code"], code, "{line}");
+            assert!(link_of(&line["outcome"], code).is_some(), "{line}");
+            if let FakeChange::RefusedNaming(_, keys) = answer {
+                assert_eq!(dry["result"]["restart_keys"], json!(keys));
+            }
+        } else {
+            assert!(request_words(&host).is_empty());
+            assert_eq!(top_value(&line, "install_refusal"), "interface_edge");
+        }
+        assert!(line.get("next").is_none(), "{line}");
+        assert_eq!(files(&root), old);
+        assert_eq!(journals(&root), before);
+        assert_eq!(host.runtime.pause_of(TARGET), None);
+        assert!(host.runtime.global_pause.borrow().is_none());
+    };
+    refuses_hot_only(NOT_ASKED, FakeChange::Refused("unsupported_change"));
     let (asked, before) = restarted(NOT_ASKED, FakeChange::Refused("unsupported_change"));
     assert_eq!(asked, 0);
     for answer in [
@@ -568,6 +625,7 @@ fn swap_t2_a_runtime_that_does_not_take_it_restarts_as_before() {
         FakeChange::Lost { applied: false },
         FakeChange::Moved(OTHER),
     ] {
+        refuses_hot_only(ASKED, answer);
         let (asked, left) = restarted(ASKED, answer);
         assert_eq!(asked, 2, "{answer:?}");
         assert_eq!(left, before, "{answer:?}");
@@ -977,14 +1035,43 @@ fn swap_t5_an_apply_refused_unsupported_restarts_with_the_same_files() {
             &format!("unsupported-{}", way == Way::Back),
             way,
         );
+        let unsupported = [
+            FakeChange::Moved(TARGET),
+            FakeChange::Refused("unsupported_change"),
+        ];
         let before = journals(&root);
-        answers(
-            &host,
-            [
-                FakeChange::Moved(TARGET),
-                FakeChange::Refused("unsupported_change"),
-            ],
+        let old = files(&root);
+        if way == Way::Back {
+            host.runtime.pause_as(TARGET, PERSON);
+        }
+        answers(&host, unsupported);
+        let (line, exit) = change_with(&host, &root, way, true);
+        assert_eq!(exit, 1, "{way:?}: {line}");
+        let (id, journal) = the_operation(&root, &before);
+        assert_eq!(top_value(&line, "install_operation_id"), &json!(id));
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "config_refused_by_target"
         );
+        let evidence = &step_of(&journal, "apply_change")["evidence"];
+        assert_eq!(evidence["put_back"], json!(true));
+        assert_eq!(
+            evidence["refused"]["values"]["instance_change_problem"],
+            "unsupported_change"
+        );
+        assert_eq!(line["runtime_restarted"], json!(false));
+        assert_eq!(line["next"]["instance_device"], again_hot_only(way));
+        assert_eq!(files(&root), old);
+        assert_eq!(
+            host.runtime.pause_of(TARGET).as_deref(),
+            (way == Way::Back).then_some(PERSON)
+        );
+        assert_eq!(restarts(&host), 0);
+        assert!(!unfinished(&root));
+        resumed_by_hand(&host, TARGET);
+
+        let before = journals(&root);
+        answers(&host, unsupported);
         let (line, exit) = change(&host, &root, way);
         assert_eq!(exit, 0, "{way:?}: {line}");
         assert_eq!(
@@ -1063,6 +1150,55 @@ fn swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo() {
     let temp = TempDir::new().expect("tempdir");
     for way in [Way::ToPhone, Way::Back] {
         let back = way == Way::Back;
+
+        // No second command after an unanswered apply. Even a later offline return keeps the switch.
+        let (host, root) = ready(temp.path(), &format!("hot-only-{back}"), way);
+        let before = journals(&root);
+        let old = files(&root);
+        let selection = file_hash(&root);
+        answers(
+            &host,
+            [
+                FakeChange::Moved(TARGET),
+                FakeChange::Lost { applied: false },
+            ],
+        );
+        let (line, exit) = change_with(&host, &root, way, true);
+        assert_ne!(exit, 0, "{line}");
+        let (id, journal) = the_operation(&root, &before);
+        assert_eq!(
+            journal["inputs"]["instance_device"]["hot_only"],
+            json!(true)
+        );
+        assert_eq!(line["next"], json!({"resume": ["op", "resume", id]}));
+        assert!(unfinished(&root));
+        let asked = request_words(&host).len();
+        *host.runtime.selection.borrow_mut() = None;
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_ne!(exit, 0, "{line}");
+        assert!(unfinished(&root));
+        assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+        // Even the exact old selection cannot authorize a downgraded apply on resume.
+        *host.runtime.selection.borrow_mut() = Some(selection);
+        let path = root.join("runtime").join("BUILD-MANIFEST.json");
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&path).expect("manifest")).expect("JSON");
+        manifest["interfaces"]["speaks"]["runtime-client"] = json!(NOT_ASKED);
+        write_json(&path, &manifest);
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_ne!(exit, 0, "{line}");
+        assert!(unfinished(&root));
+        assert!(since(&host, asked).is_empty());
+        host.runtime.running.set(false);
+        let (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id}));
+        assert_eq!(exit, 1, "{line}");
+        assert_eq!(
+            line["next"],
+            json!({"instance_device": again_hot_only(way)})
+        );
+        assert_eq!(files(&root), old);
+        assert!(since(&host, asked).is_empty());
+        assert_eq!(restarts(&host), 0);
 
         // The Runtime runs on the new files: checked, nothing sent.
         let (host, root) = ready(temp.path(), &format!("in-use-{back}"), way);
@@ -1629,7 +1765,18 @@ fn swap_t9_config_restore_and_another_phone_restart_as_before() {
     let (host, root) = ready(temp.path(), "phones", Way::Back);
     let asked = request_words(&host).len();
     *host.adb_listing.borrow_mut() = Some(OTHER_LISTING.to_owned());
-    let (line, exit) = to_phone(&host, &root, OTHER_LISTING, "maatouch");
+    let mut params = phone_params(&root, OTHER_LISTING, "maatouch");
+    let old = files(&root);
+    let before = journals(&root);
+    params["hot_only"] = json!(true);
+    let (line, exit) = rescue_line(&host, &root, "instance device", params.clone());
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_value(&line, "config_key"), "device_binding");
+    assert!(since(&host, asked).is_empty());
+    assert_eq!(files(&root), old);
+    assert_eq!(journals(&root), before);
+    params["hot_only"] = json!(false);
+    let (line, exit) = rescue_line(&host, &root, "instance device", params);
     assert_eq!(exit, 0, "{line}");
     assert_eq!(line["runtime_restarted"], json!(true), "{line}");
     let words = since(&host, asked);

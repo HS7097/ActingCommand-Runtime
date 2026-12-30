@@ -126,7 +126,7 @@
 //!   rulings of 12-28; `contracts/install-cli.md`, "Between an emulator and a handset without a
 //!   restart"): `instance device` asks a Runtime that answers devices ([`DEVICE_REVISION`]) for its dry
 //!   run ([`dry_run_device`]); one that takes the change applies it ([`moves_device`]), any other answer
-//!   takes the restart path as before. Its operation holds the instance with
+//!   takes the restart path unless `--hot-only` forbids it. Its operation holds the instance with
 //!   `instance.device_changed` before a file is moved and never releases it: a person's resume does,
 //!   which opens the new device for the first time. To a handset the binding file goes in before the
 //!   configuration, back to an emulator after it, and a refused apply puts them back the other way
@@ -289,7 +289,7 @@ const WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that p
                             put in place while no Runtime runs";
 /// Since 0.12.200: the `runtime-client` revision whose apply answers the device a changed instance had
 /// and the one it has now, when it is asked.
-const DEVICE_REVISION: u64 = 46;
+pub(crate) const DEVICE_REVISION: u64 = 46;
 /// Since 0.12.200: the member of an answer that says both emulators of a changed entry
 /// ([`DeviceSaid`]), its member that says whether they have one name, and what it says of itself when
 /// they do not or it is not known.
@@ -338,6 +338,8 @@ const HELD_ON_NOTE: &str = "the application stays paused though the Runtime refu
                             the application is resumed";
 /// Since 0.12.201: the `next` forms of `instance device`, and of the pause of an instance it moved.
 const INSTANCE_DEVICE: &str = "instance_device";
+/// The switch and the journal input that keep a device move on the single-instance path.
+pub(crate) const HOT_ONLY: &str = "hot_only";
 const PAUSE_CHANGED: &str = "pause_changed";
 const RESUME: &str = "resume";
 /// Since 0.12.201: [`BUSY_NOTE`] and [`WAY_OUT_NOTE`] of `instance device`.
@@ -917,6 +919,9 @@ pub(crate) fn resume_device(
             if let Some(changed) = changed_since(operation, &intent)? {
                 return Err(changed);
             }
+            // A different installation may now be answering. Only forward progress needs
+            // device support; never block verification or the return of the original files.
+            require_hot_device(operation)?;
             // A completed pause is not a live lease on the instance. Before continuing even
             // the first staged file, recover a lifted hold or refuse another party's takeover.
             let paused = operation
@@ -977,7 +982,7 @@ pub(crate) fn resume_device(
         DEVICE.to_owned(),
         json!({"alias": intent.alias, "note": MOVED_OFFLINE_NOTE}),
     );
-    if !running {
+    if !running && !device_record(operation.journal()).is_some_and(hot_only) {
         next_form(&mut members, "up", json!(["up"]));
     }
     let (name, words) = again_words(operation.journal(), &intent);
@@ -1156,6 +1161,7 @@ pub(crate) fn apply_step(
             )
             .path(file));
         }
+        require_hot_device(operation)?;
     }
     if first {
         operation.start(n)?;
@@ -1836,8 +1842,11 @@ fn send(
     };
     let runtime = operation.host().runtime();
     let journal = operation.journal();
-    let asks_for_the_device = (emulator_record(journal).is_some() || moves_device(journal))
-        && declares(operation.paths(), DEVICE_REVISION);
+    // The hot-only request was checked before marking it sent. Never downgrade it to a
+    // different request if the manifest changes between that check and this send.
+    let asks_for_the_device = device_record(journal).is_some_and(hot_only)
+        || ((emulator_record(journal).is_some() || moves_device(journal))
+            && declares(operation.paths(), DEVICE_REVISION));
     let answered = if asks_for_the_device {
         runtime.apply_instance_change_with_device(state_root, &intent.config_sha256)
     } else {
@@ -2194,6 +2203,21 @@ fn device_record(journal: &Journal) -> Option<&Value> {
         .filter(|_| is_hot(journal))
 }
 
+fn hot_only(record: &Value) -> bool {
+    record.get(HOT_ONLY) == Some(&Value::Bool(true))
+}
+
+fn require_hot_device(operation: &Operation<'_>) -> Result<(), Outcome> {
+    let journal = operation.journal();
+    if device_record(journal).is_some_and(hot_only) && !declares(operation.paths(), DEVICE_REVISION)
+    {
+        return Err(
+            super::refusal(journal.kind.location(), InstallRefusal::InterfaceEdge).count(1_u32),
+        );
+    }
+    Ok(())
+}
+
 /// Since 0.12.201: whether a journal is an `instance device`'s applied without a restart.
 pub(crate) fn moves_device(journal: &Journal) -> bool {
     device_record(journal).is_some()
@@ -2316,6 +2340,10 @@ pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
     }
     if let Some(words) = device_back(journal, record) {
         said["change_back"] = words;
+    } else if hot_only(record) && note.is_some() && verified.get("due_at_unix_ms").is_none() {
+        said["note"] = json!(
+            "Check the device and the application's pause before resuming. Restoring the entire configuration could restart the Runtime."
+        );
     }
     members.insert(DEVICE.to_owned(), said);
     if let Some(kept) = record.get(KEPT_MEMBERS) {
@@ -2326,21 +2354,35 @@ pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
 /// Since 0.12.201: the way back from the change of the `instance device` `journal` records in `record`:
 /// to the emulator the instance was on its restore form; to a handset the command and the alias alone,
 /// since no journal keeps a device key; between two of one kind `config restore` of the file replaced,
-/// whose binding file did not change.
+/// whose binding file did not change. Never suggest that restart-capable command for a hot-only move.
 fn device_back(journal: &Journal, record: &Value) -> Option<Value> {
     let kind = |member: &str| record.get(member).and_then(Value::as_str);
     let alias = record.get("alias")?;
-    match (kind("from")?, kind("to")?) {
-        (EMULATOR_KIND, HANDSET_KIND) => Some(json!(["instance", "device", alias, "--restore"])),
-        (HANDSET_KIND, EMULATOR_KIND) => Some(json!(["instance", "device", alias])),
-        _ => restore_words(journal),
+    let words = match (kind("from")?, kind("to")?) {
+        (EMULATOR_KIND, HANDSET_KIND) => vec![
+            json!("instance"),
+            json!("device"),
+            alias.clone(),
+            json!("--restore"),
+        ],
+        (HANDSET_KIND, EMULATOR_KIND) => vec![json!("instance"), json!("device"), alias.clone()],
+        _ if hot_only(record) => return None,
+        _ => return restore_words(journal),
+    };
+    Some(device_command(record, words))
+}
+
+fn device_command(record: &Value, mut words: Vec<Value>) -> Value {
+    if hot_only(record) {
+        words.push(json!("--hot-only"));
     }
+    Value::Array(words)
 }
 
 /// Since 0.12.201: `instance device` that made the change `record` records again, as the rescue row's
 /// words: the restore form, or an emulator by its index and backends; of a handset the command and the
 /// alias alone, as [`device_back`] names one.
-pub(crate) fn device_again(record: &Value) -> Value {
+fn device_again(record: &Value) -> Value {
     let mut words = vec![
         json!("instance"),
         json!("device"),
@@ -2360,19 +2402,20 @@ pub(crate) fn device_again(record: &Value) -> Value {
             ],
         );
     }
-    Value::Array(words)
+    device_command(record, words)
 }
 
-/// Since 0.12.201: the ways on of an `instance device` refused with `refusal` that `again`, its words,
+/// Since 0.12.201: the ways on of an `instance device` refused with `refusal` that its command
 /// answers later, in the answer's `members`: who has the instance and until when ([`waits_for`]), and
 /// for a fence the way out of one no self-check ends ([`WAY_OUT`]); a refusal that names nobody, and one
 /// only a restart answers (found by `op resume`), the command again alone. Whether there is such a way.
 pub(crate) fn device_way_on(
     members: &mut Map<String, Value>,
     refusal: &Outcome,
-    again: Value,
+    record: &Value,
 ) -> bool {
-    if fenced(refusal) {
+    let again = device_again(record);
+    if !hot_only(record) && fenced(refusal) {
         members.insert(
             WAY_OUT.to_owned(),
             json!({"steps": [["restart"], again], "note": DEVICE_WAY_OUT_NOTE}),
@@ -2641,7 +2684,7 @@ fn refused_apply(
     // in the same call ([`restarts`]).
     if let Some(record) = device_record(operation.journal()) {
         if again || problem(&refused) != Some(APPLY_RESTART_PROBLEM) {
-            device_way_on(&mut members, &refused, device_again(record));
+            device_way_on(&mut members, &refused, record);
         }
         return Ok(StepEnd::Ends(refusal, members));
     }

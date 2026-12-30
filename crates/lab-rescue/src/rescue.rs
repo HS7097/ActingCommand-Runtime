@@ -74,7 +74,7 @@
 //!   `contracts/install-cli.md`, "Between an emulator and a handset without a restart"): a running
 //!   Runtime that takes an application moved between an emulator and a handset is asked to apply it
 //!   ([`hot_device`]): that application held before a file is moved and left held, for a person to
-//!   resume; what the Runtime takes only with a restart is committed as before.
+//!   resume; what requires a restart is refused with `--hot-only`, committed as before otherwise.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -156,7 +156,9 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
-use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{
+    DEVICE_BINDING_MEMBER, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
+};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
@@ -165,6 +167,7 @@ use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::{self, Initiator};
 use actingcommand_lab_ops::locate::{self, Location};
 use actingcommand_lab_ops::packs::ROOT_CONFIG_FILE;
+use actingcommand_runtime_client::ClientCode;
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -1672,6 +1675,7 @@ struct Adding {
 struct Moved {
     record: Value,
     between_handsets: bool,
+    hot_only: bool,
     kept: Option<Value>,
 }
 
@@ -1720,7 +1724,7 @@ impl Adding {
 
     /// Workflow #479 INST-H: what `instance device` composed, staged as `part`. Since 0.12.201 its path
     /// without a restart is asked by [`commit`] of its own, `hot` being `instance add`'s.
-    fn changed(part: String, changed: &instance_device::Changed) -> Self {
+    fn changed(part: String, changed: &instance_device::Changed, hot_only: bool) -> Self {
         let binding = match &changed.asked.change {
             instance_device::Change::To(instance_add::DeviceAsked::Handset(handset)) => {
                 BindingChange::Bind(handset.clone())
@@ -1744,6 +1748,7 @@ impl Adding {
             moved: Some(Moved {
                 record: changed.moved_value(),
                 between_handsets: changed.between_handsets(),
+                hot_only,
                 kept: (!changed.screen_kept.is_empty())
                     .then(|| instance_device::kept_answer(&json!(changed.screen_kept))),
             }),
@@ -1998,13 +2003,13 @@ fn commit(
     }
     // Since 0.12.201 (`contracts/install-cli.md`, "Between an emulator and a handset without a restart"):
     // `instance device`'s candidate is asked of the Runtime too. One that takes it applies it
-    // ([`hot_device`]); every other answer takes the restart below as if it had not been asked. An
+    // ([`hot_device`]); every other answer requires a restart, forbidden by --hot-only. An
     // application moved from one phone to another is not asked: the dry run reads the binding file as it
     // stands, so it would judge the phone before.
-    let asked = commit
+    let moving = commit
         .adding
-        .and_then(|adding| Some((adding, adding.moved.as_ref()?)))
-        .filter(|(_, moved)| !(moved.between_handsets && bindings.is_some()));
+        .and_then(|adding| Some((adding, adding.moved.as_ref()?)));
+    let asked = moving.filter(|(_, moved)| !(moved.between_handsets && bindings.is_some()));
     if let Some((adding, moved)) = asked
         && let Some(judged) = instance_change::dry_run_device(
             context.host,
@@ -2036,10 +2041,40 @@ fn commit(
                 }
             }
             instance_change::ReplaceDryRun::Restart(outcome, result) => {
+                if moved.hot_only {
+                    // A successful answer naming a different change is not permission to pause.
+                    let cause = outcome
+                        .unwrap_or_else(|| Outcome::new(ClientCode::RuntimeResultUnexpected));
+                    steps.push(step("dry_run", &cause, result));
+                    let refusal = install::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                        .path(&candidate.path)
+                        .joined(CauseRelation::CausedBy, cause);
+                    return Ok(composite_exit(context, steps, refusal, Map::new()));
+                }
                 let outcome = outcome.unwrap_or_else(|| install::done(command));
                 steps.push(step("dry_run", &outcome, result));
             }
         }
+    } else if let Some((adding, moved)) = moving
+        && moved.hot_only
+    {
+        // No dry run: a different phone's binding, or no declared support for this request.
+        let mut members = Map::new();
+        let refusal = if asked.is_none() {
+            install::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                .alias(adding.alias.clone())
+                .config_key(DEVICE_BINDING_MEMBER)
+        } else {
+            members.insert(
+                "edges".to_owned(),
+                json!([instance_change::apply_edge_at(
+                    paths,
+                    instance_change::DEVICE_REVISION
+                )]),
+            );
+            install::refusal(command, InstallRefusal::InterfaceEdge).count(1_u32)
+        };
+        return Ok(composite_exit(context, steps, refusal, members));
     }
     // Workflow #513 B1-4: the file of `config replace` or `config restore`, staged beside the live one
     // for its dry run. A Runtime that declares less is not asked, and one not running has nothing to
@@ -2589,7 +2624,7 @@ fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// file and committed by [`commit`] with the private binding file: the handset's row written, or
 /// the emulator's taken out; after the start the instance is paused with its own reason. Since 0.12.201
 /// a running Runtime that takes the change applies it without a restart ([`hot_device`]), the instance
-/// paused with that reason before a file is moved.
+/// paused with that reason before a file is moved. `--hot-only` forbids a restart on every form.
 fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
     const DEVICE: InstallLocation = instance_device::DEVICE;
     let run = || -> Result<Exit, Outcome> {
@@ -2615,7 +2650,11 @@ fn instance_device(context: &Context<'_>, params: Params<'_>) -> Exit {
             instance_device::compose(context.host, &paths, &loaded, &asked, &instructions)?;
         let part = instance_add::stage(context.host, &paths, &composed.bytes)?;
         let file = paths.root.join(&part);
-        let adding = Adding::changed(part, &composed.changed);
+        let adding = Adding::changed(
+            part,
+            &composed.changed,
+            switch(params, instance_change::HOT_ONLY),
+        );
         commit(
             context,
             &paths,
@@ -3175,16 +3214,16 @@ fn hot_change(
 /// the restart path's order; then the apply with its checks (`install::instance_change`). Nothing ends the
 /// hold: the answer keeps it and `next` names the resume a person ends it with
 /// (`install::instance_change::say_moved`). The steps so far gain `pause` and `apply` ([`applied_steps`]).
-/// `None` when the Runtime refused the apply `unsupported_change`, both files are put back and nothing of
-/// the hold stays: the caller's restart path follows with the same pair of parts; every other end is the
-/// command's answer, which says that the Runtime was not restarted; an apply with no answer names `op
-/// resume`.
+/// `None` only when restarts are allowed, the Runtime refused the apply `unsupported_change`, both files
+/// are put back and nothing of the hold stays: the caller restarts with the same pair of parts.
+/// Every other end is the command's answer, which says that the Runtime was not restarted; an apply
+/// with no answer names `op resume`.
 fn hot_device(
     context: &Context<'_>,
     paths: &Paths,
     loaded: &Loaded,
     adding: &Adding,
-    record: Value,
+    mut record: Value,
     inputs: &HotInputs<'_>,
     steps: &mut Vec<Value>,
 ) -> Result<Option<Exit>, Outcome> {
@@ -3211,7 +3250,10 @@ fn hot_device(
     if let Err(refusal) = config_swap::base_unchanged(paths, candidate, command) {
         return ends(steps, refusal, Map::new());
     }
-    let again = || instance_change::device_again(&adding.record);
+    let hot_only = adding.moved.as_ref().is_some_and(|moved| moved.hot_only);
+    if hot_only {
+        record[instance_change::HOT_ONLY] = Value::Bool(true);
+    }
     let hold = HoldInputs {
         reason: adding.reason.clone(),
         known: BTreeMap::new(),
@@ -3236,7 +3278,7 @@ fn hot_device(
         }
         Err(refusal) => {
             let mut members = Map::new();
-            if !instance_change::device_way_on(&mut members, &refusal, again()) {
+            if !instance_change::device_way_on(&mut members, &refusal, &record) {
                 return Err(refusal);
             }
             return ends(steps, refusal, members);
@@ -3307,7 +3349,7 @@ fn hot_device(
         let evidence = instance_change::applied(context.host, paths, &operation_id);
         // The restart path holds every instance itself: nothing of this hold may stay under it.
         let nothing_held = begun.held.is_empty() || deploy::handed_back(&applied.members);
-        if nothing_held && instance_change::restarts(&applied.outcome, &evidence) {
+        if !hot_only && nothing_held && instance_change::restarts(&applied.outcome, &evidence) {
             return Ok(None);
         }
         // Another party's hold set between the hold's reads and its pause step refuses the operation
@@ -3316,7 +3358,7 @@ fn hot_device(
             .iter()
             .any(|member| applied.members.contains_key(*member));
         if !said {
-            instance_change::device_way_on(&mut applied.members, &applied.outcome, again());
+            instance_change::device_way_on(&mut applied.members, &applied.outcome, &staged.added);
         }
         let applied = module_answer(context, applied);
         return ends(steps, applied.outcome, applied.members);
