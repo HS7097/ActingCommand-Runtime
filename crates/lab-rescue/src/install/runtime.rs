@@ -9,13 +9,15 @@
 //! [`SystemRuntime`] over `actingcommand-runtime-client` and the watchdog's start; the tests
 //! (`gate_inst2_*`) use a fake Runtime.
 
-use crate::watchdog::decide::{LiveOwner, OwnerLock};
+use super::instance_hot::{Member, Owner, Pause, Reply, View};
+use crate::watchdog::decide::{Journal as OwnerJournal, LiveOwner, OwnerLock};
 use crate::watchdog::observe;
 use crate::watchdog::start::{self, StartedProcess, Target, TickSeams};
-use actingcommand_contract::outcome::{Category, CodeStr, IoOp, Outcome};
+use actingcommand_contract::codes::ReceiptCode;
+use actingcommand_contract::outcome::{Category, CodeStr, Detail, IoOp, Outcome};
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
-    CONFIG_START_FACT_KEY, ContainedRunState, ControlGateCode, DEVICE_LINK_FACT_KEY,
+    CONFIG_START_FACT_KEY, ContainedRunState, ControlGateCode, CorrelationId, DEVICE_LINK_FACT_KEY,
     ExternalDeviceAccess, FactScalar, FactValue, InstanceChange, InstanceId, InstancePauseStage,
     MAX_QUERY_RUNS_ROWS, OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow,
     RequestId, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
@@ -24,7 +26,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{
-    ClientCode, RuntimeClient, RuntimeClientError, SchedulingPauseAnswer,
+    ClientCode, InstallInstanceWrite, RuntimeClient, RuntimeClientError, SchedulingPauseAnswer,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use serde::Serialize;
@@ -531,6 +533,14 @@ pub(crate) struct Closed {
 /// What the root's Runtime is asked. Every method answers for the Runtime of `state_root`; a
 /// failure is the client's or the watchdog's own outcome.
 pub(crate) trait RuntimeLink {
+    fn hot_view(&self, root: &Path, state_root: &Path) -> Result<View, Outcome>;
+    fn hot_write(
+        &self,
+        state_root: &Path,
+        owner: &Owner,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
+    ) -> Result<Reply, Outcome>;
     /// The answering Runtime; `None` when no Runtime holds the state root's owner lock.
     fn status(&self, state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome>;
     /// The configuration facts. FACT-PREFIX (`runtime-client` 27): only the records
@@ -745,7 +755,195 @@ fn resume_seen(
         .map_err(|error| ResumeFailed::of(&error))
 }
 
+/// A connection alone does not identify the installed owner. Its epoch, process and
+/// start must agree with the locked, active owner record for the selected state root.
+fn instance_client(
+    state_root: &Path,
+    initiator: Option<Initiator>,
+) -> Result<(RuntimeClient, Owner), Outcome> {
+    let unavailable = || {
+        super::refusal(
+            crate::codes::InstallLocation::ConfigReplace,
+            crate::codes::InstallRefusal::RuntimeNotRunning,
+        )
+        .path(state_root)
+    };
+    let (lock, journal) = observe::owner_journal(state_root)?;
+    let record = match (lock, journal) {
+        (OwnerLock::Locked, OwnerJournal::Record { record, .. }) if record.active => record,
+        (_, OwnerJournal::Unrecognised { failure }) => return Err(unavailable().caused_by(failure)),
+        _ => return Err(unavailable()),
+    };
+    let client = connect(state_root, initiator)?;
+    let info = client.runtime_info();
+    if record.owner_epoch != epoch_text(info.owner_epoch())
+        || record.pid != info.pid()
+        || record.started_at_unix_ms != info.started_at_unix_ms()
+        || client
+            .channel_unsupported()
+            .map_err(|error| error.outcome())?
+    {
+        return Err(unavailable());
+    }
+    Ok((
+        client,
+        Owner {
+            epoch: record.owner_epoch,
+            pid: record.pid,
+            started: record.started_at_unix_ms,
+        },
+    ))
+}
+
+fn unexpected() -> Outcome {
+    Outcome::new(ClientCode::RuntimeResultUnexpected)
+}
+
 impl RuntimeLink for SystemRuntime {
+    fn hot_view(&self, root: &Path, state_root: &Path) -> Result<View, Outcome> {
+        let (client, owner) = instance_client(state_root, self.initiator)?;
+        let status = client.status().map_err(|error| error.outcome())?;
+        if epoch_text(status.owner_epoch()) != owner.epoch {
+            return Err(unexpected());
+        }
+        let read =
+            actingcommand_lab_ops::runtime_facts::read(&client, &CONFIG_FACT_PREFIXES, Some(root))
+                .map_err(|error| error.outcome())?;
+        let records = &read.snapshot.records;
+        let observed = |key: &str| -> Result<Option<u64>, Outcome> {
+            let mut found = records.iter().filter(|record| record.key == key);
+            let Some(record) = found.next() else {
+                return Ok(None);
+            };
+            if found.next().is_some()
+                || record.scope != RuntimeFactScope::Runtime
+                || record.source != actingcommand_contract::OriginModule::Runtime
+                || record.ttl_ms.is_some()
+                || !matches!(&record.value,FactValue::RecordList(rows) if key != CONFIG_SELECTION_FACT_KEY || rows.len()==1)
+            {
+                return Err(unexpected());
+            }
+            Ok(Some(record.observed_at_unix_ms))
+        };
+        let config = config_seen(records)?;
+        let mut instances = BTreeMap::new();
+        for row in status.instances() {
+            let id = serde_json::to_value(row.instance_id())
+                .map_err(|error| super::files::json_failure(&error))?;
+            let member = Member {
+                id: id.as_str().ok_or_else(unexpected)?.to_owned(),
+                pause: row.pause().map(|pause| Pause {
+                    reason: pause.pause_reason.as_str().to_owned(),
+                    revision: pause.revision,
+                    deadline: pause.expires_at_unix_ms,
+                    released: pause.stage == InstancePauseStage::Released,
+                }),
+            };
+            if instances
+                .insert(row.instance_alias().to_owned(), member)
+                .is_some()
+            {
+                return Err(unexpected());
+            }
+        }
+        Ok(View {
+            owner,
+            instances,
+            global: status.scheduling_pause().map(|pause| Pause {
+                reason: pause.pause_reason.as_str().to_owned(),
+                revision: pause.revision,
+                deadline: None,
+                released: false,
+            }),
+            pause_rows: config.paused,
+            selection: config.selection.ok_or_else(unexpected)?,
+            selected_at: observed(CONFIG_SELECTION_FACT_KEY)?.ok_or_else(unexpected)?,
+            version: read.config_version.ok_or_else(unexpected)?,
+            overrides_at: observed(CONFIG_OVERRIDES_FACT_KEY)?,
+            instructions: super::instance_hot::digest(&config.instruction_rows)?,
+        })
+    }
+
+    fn hot_write(
+        &self,
+        state_root: &Path,
+        owner: &Owner,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
+    ) -> Result<Reply, Outcome> {
+        let (client, current) = instance_client(state_root, self.initiator)?;
+        if &current != owner {
+            return Err(unexpected());
+        }
+        let receipt = client.install_instance_once(write, record)?;
+        if receipt.state() == RuntimeReceiptState::Denied {
+            return Ok(Reply::Denied {
+                terminal: receipt.terminal(),
+                cause: receipt.outcome().envelope(Detail::Full),
+            });
+        }
+        if receipt.state() != RuntimeReceiptState::Completed {
+            return Err(unexpected());
+        }
+        match (write, receipt.result()) {
+            (
+                InstallInstanceWrite::Apply { .. },
+                Some(RuntimeResult::InstanceChangeApplied { change }),
+            ) if receipt
+                .outcome()
+                .is(ReceiptCode::ApplyInstanceChangeCompleted) =>
+            {
+                Ok(Reply::Applied {
+                    terminal: receipt.terminal().ok_or_else(unexpected)?,
+                    change: Box::new(change.clone()),
+                })
+            }
+            (
+                InstallInstanceWrite::Pause { alias, .. },
+                Some(
+                    result @ RuntimeResult::SchedulingPaused {
+                        scope: SchedulingPauseScope::Instance { instance_alias },
+                        revision,
+                        drained: Some(_),
+                    },
+                ),
+            ) if instance_alias == alias
+                && receipt.outcome().is(ReceiptCode::PauseSchedulingCompleted) =>
+            {
+                quiet_hold(SchedulingPauseAnswer {
+                    result: result.clone(),
+                    outcome: receipt.outcome().clone(),
+                })
+                .map_err(|cause| {
+                    cause.joined(
+                        actingcommand_contract::outcome::CauseRelation::Related,
+                        receipt.outcome().clone(),
+                    )
+                })?;
+                Ok(Reply::Paused {
+                    revision: *revision,
+                })
+            }
+            (
+                InstallInstanceWrite::Return { alias, .. },
+                Some(RuntimeResult::SchedulingResumed {
+                    scope: SchedulingPauseScope::Instance { instance_alias },
+                    revision,
+                    selfcheck,
+                }),
+            ) if instance_alias == alias
+                && receipt.outcome().is(ReceiptCode::ResumeSchedulingCompleted)
+                && selfcheck
+                    .as_ref()
+                    .is_none_or(|check| check.failure_code.is_none()) =>
+            {
+                Ok(Reply::Returned {
+                    revision: *revision,
+                })
+            }
+            _ => Err(unexpected().caused_by(receipt.outcome().clone())),
+        }
+    }
     fn status(&self, state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome> {
         let (lock, _) = observe::owner_journal(state_root)?;
         if lock != OwnerLock::Locked {

@@ -1,0 +1,1203 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Opt-in add/remove of a single ungrouped emulator. The installer owns the same
+//! config_replace, stage, swap, backup, and current marker as ordinary instance edits.
+//! GuardInstance makes older Labs reject the whole journal. A recovered operation can
+//! check an answered apply or return an unsent/refused one; it can never send it.
+
+use super::config_swap::{self, ADDED_INPUT, REMOVED_INPUT};
+use super::host::Host;
+use super::instance_change::{self, HOT_ONLY};
+use super::journal::{self, Journal, Operation, StepKind, StepState};
+use super::lock::WriterLock;
+use super::manifest::{self, Half};
+use super::plan::{self, Loaded};
+use super::state::{self, CurrentState, OperationKind, Paths};
+use super::update::SwapIntent;
+use super::{Answer, Face, external_runner, files, instance_add, instance_remove};
+use crate::cli_line;
+use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
+use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
+use actingcommand_contract::{
+    CorrelationId, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind, RequestId,
+    TerminalEvent, validate_instance_alias,
+};
+use actingcommand_lab_ops::core_reads::Params;
+use actingcommand_lab_ops::diagnose::same_directory;
+use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_runtime_client::InstallInstanceWrite;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const GUARD: usize = 1;
+const STAGE: usize = 2;
+const SWAP: usize = 3;
+const APPLY: usize = 4;
+const BEFORE: &str = "hot_before";
+const CONFIG: &str = "actingd.config.json";
+
+pub(crate) fn requested(params: Params<'_>) -> Result<bool, Outcome> {
+    match params.get(HOT_ONLY) {
+        None => Ok(false),
+        Some(Value::Bool(yes)) => Ok(*yes),
+        Some(_) => Err(cli_line::usage_invalid(
+            Some("--hot-only"),
+            ArgumentProblem::WrongType,
+        )),
+    }
+}
+
+pub(crate) fn guarded(log: &Journal) -> bool {
+    log.steps
+        .iter()
+        .any(|step| step.kind == StepKind::GuardInstance)
+        || [ADDED_INPUT, REMOVED_INPUT].iter().any(|key| {
+            log.inputs.get(*key).is_some_and(|record| {
+                record.get(HOT_ONLY).is_some() || record.get(BEFORE).is_some()
+            })
+        })
+}
+
+pub(crate) enum Edit<'a> {
+    Add(&'a instance_add::Asked),
+    Remove(&'a instance_remove::Asked),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Owner {
+    pub epoch: String,
+    pub pid: u32,
+    pub started: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pause {
+    pub reason: String,
+    pub revision: u64,
+    pub deadline: Option<u64>,
+    pub released: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Member {
+    pub id: String,
+    pub pause: Option<Pause>,
+}
+
+pub(crate) struct View {
+    pub owner: Owner,
+    pub instances: BTreeMap<String, Member>,
+    pub global: Option<Pause>,
+    pub pause_rows: Option<BTreeSet<String>>,
+    pub selection: String,
+    pub selected_at: u64,
+    pub version: u64,
+    pub overrides_at: Option<u64>,
+    pub instructions: String,
+}
+
+/// The peer comparison deliberately excludes dynamic lease/queue counts. No
+/// unrelated application needs to drain or wait for this transaction.
+impl View {
+    fn peers(&self, alias: &str) -> Result<String, Outcome> {
+        let others = self
+            .instances
+            .iter()
+            .filter(|(name, _)| name.as_str() != alias)
+            .collect::<Vec<_>>();
+        digest(&(&self.global, others))
+    }
+}
+
+pub(crate) fn digest(value: &impl Serialize) -> Result<String, Outcome> {
+    let bytes = serde_json::to_vec(value).map_err(|error| files::json_failure(&error))?;
+    Ok(files::sha256_bytes(&bytes))
+}
+
+fn changed() -> Outcome {
+    super::refusal(
+        InstallLocation::ConfigReplace,
+        InstallRefusal::ConfigBaseChanged,
+    )
+}
+
+fn unresolved() -> Outcome {
+    super::refusal(
+        InstallLocation::ConfigReplace,
+        InstallRefusal::OperationUnfinished,
+    )
+}
+
+fn observe(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    command: InstallLocation,
+) -> Result<View, Outcome> {
+    let manifest = manifest::read_manifest(&paths.root.join(Half::Runtime.dir()))?;
+    if manifest
+        .speaks()
+        .and_then(|ranges| ranges.get("runtime-client").copied())
+        .is_none_or(|[_, max]| max < instance_change::APPLY_REVISION)
+    {
+        return Err(super::refusal(command, InstallRefusal::InterfaceEdge).count(1_u32));
+    }
+    if loaded
+        .state
+        .live
+        .as_ref()
+        .is_none_or(|build| build.commit != manifest.commit_sha)
+    {
+        return Err(changed());
+    }
+    let view = host.runtime().hot_view(&paths.root, &loaded.state_root)?;
+    let expected = format!("{}\\runtime\\{}", paths.plain, super::programs::DAEMON);
+    let images = host.processes_under(&paths.root).map_err(|cause| {
+        super::refusal(command, InstallRefusal::ProcessesUnreadable)
+            .joined(CauseRelation::CausedBy, cause)
+    })?;
+    if !images
+        .iter()
+        .any(|image| image.pid == view.owner.pid && image.path.eq_ignore_ascii_case(&expected))
+        || view.owner.epoch.is_empty()
+        || view.owner.pid == 0
+        || view.owner.started == 0
+        || view.selected_at == 0
+        || view.overrides_at == Some(0)
+    {
+        return Err(changed());
+    }
+    Ok(view)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guard {
+    owner: Owner,
+    peers: String,
+    pause: Option<Pause>,
+    selected_at: u64,
+    version: u64,
+    overrides_at: Option<u64>,
+    instructions: String,
+    state_root: String,
+    alias: String,
+    id: String,
+    remove: bool,
+    original: String,
+    candidate: String,
+}
+
+impl Guard {
+    fn command(&self) -> InstallLocation {
+        if self.remove {
+            instance_remove::REMOVE
+        } else {
+            instance_add::ADD
+        }
+    }
+
+    fn input(&self) -> &'static str {
+        if self.remove {
+            REMOVED_INPUT
+        } else {
+            ADDED_INPUT
+        }
+    }
+
+    fn kind(&self) -> InstanceChangeKind {
+        if self.remove {
+            InstanceChangeKind::Remove
+        } else {
+            InstanceChangeKind::Add
+        }
+    }
+
+    fn check(&self, view: &View, applied: bool, own_pause: Option<u64>) -> Result<(), Outcome> {
+        if self.owner != view.owner
+            || self.peers != view.peers(&self.alias)?
+            || self.instructions != view.instructions
+            || self.overrides_at != view.overrides_at
+        {
+            return Err(changed());
+        }
+        let target = view.instances.get(&self.alias);
+        if applied {
+            let yes = if self.remove {
+                target.is_none()
+                    && view
+                        .pause_rows
+                        .as_ref()
+                        .is_some_and(|rows| !rows.contains(&self.alias))
+            } else {
+                target.is_some_and(|member| {
+                    member.id == self.id
+                        && member.pause.as_ref().is_some_and(|pause| {
+                            pause.reason == INSTANCE_ADDED_PAUSE_REASON
+                                && pause.released
+                                && pause.deadline.is_none()
+                        })
+                }) && view
+                    .pause_rows
+                    .as_ref()
+                    .is_some_and(|rows| rows.contains(&self.alias))
+            };
+            if !yes || view.selection != self.candidate || view.selected_at <= self.selected_at {
+                return Err(
+                    super::refusal(self.command(), InstallRefusal::PostCheckFailed)
+                        .alias(self.alias.clone())
+                        .count(1_u32),
+                );
+            }
+        } else {
+            if view.selection != self.original
+                || view.selected_at != self.selected_at
+                || view.version != self.version
+                || target.map(|row| row.id.as_str()) != self.remove.then_some(&self.id[..])
+            {
+                return Err(changed());
+            }
+            let expected = own_pause.map(|revision| Pause {
+                reason: instance_remove::REMOVING_PAUSE_REASON.to_owned(),
+                revision,
+                deadline: None,
+                released: true,
+            });
+            let actual = target.and_then(|member| member.pause.as_ref());
+            if actual != expected.as_ref().or(self.pause.as_ref())
+                || (actual.is_some()
+                    && view
+                        .pause_rows
+                        .as_ref()
+                        .is_none_or(|rows| !rows.contains(&self.alias)))
+            {
+                return Err(super::refusal(self.command(), InstallRefusal::HoldNotOwned)
+                    .alias(self.alias.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn require_file(path: &Path, expected: &str) -> Result<(), Outcome> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| files::os_failure(path, &error, IoOp::Read))?;
+    if !metadata.is_file() {
+        return Err(changed().path(path));
+    }
+    let (sha, _) =
+        files::sha256_file(path).map_err(|error| files::os_failure(path, &error, IoOp::Read))?;
+    if sha != expected {
+        return Err(changed().path(path));
+    }
+    Ok(())
+}
+
+fn absent(path: &Path) -> Result<bool, Outcome> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(files::os_failure(path, &error, IoOp::Read)),
+    }
+}
+
+/// The first load only supplies the wait. Re-read the installation under its
+/// writer, then hold the same lock through check-config, dry run and delivery.
+pub(crate) fn change(
+    host: &dyn Host,
+    paths: &Paths,
+    first: &Loaded,
+    state_root: &Path,
+    initiator: Initiator,
+    edit: Edit<'_>,
+) -> Result<Answer, Outcome> {
+    let (command, alias, remove) = match edit {
+        Edit::Add(asked) => {
+            if !matches!(asked.device, instance_add::DeviceAsked::Emulator(_)) {
+                return Err(
+                    super::refusal(instance_add::ADD, InstallRefusal::InstanceInvalid)
+                        .alias(asked.alias.clone()),
+                );
+            }
+            (instance_add::ADD, &asked.alias, false)
+        }
+        Edit::Remove(asked) => (instance_remove::REMOVE, &asked.alias, true),
+    };
+    let _writer = WriterLock::take(paths, first.settings.lock_wait_ms, command)?;
+    journal::refuse_unfinished(command, paths)?;
+    let loaded = plan::load(paths, command)?;
+    if loaded.config_sha256 != first.config_sha256
+        || !same_directory(state_root, &loaded.state_root)
+    {
+        return Err(changed());
+    }
+    let view = observe(host, paths, &loaded, command)?;
+    if view.selection != loaded.config_sha256 {
+        return Err(changed());
+    }
+    let invalid = || super::refusal(command, InstallRefusal::InstanceInvalid).alias(alias.clone());
+    let entries = loaded
+        .config
+        .get("instances")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    if entries.len() != view.instances.len()
+        || entries.iter().any(|entry| {
+            let member = entry["alias"]
+                .as_str()
+                .and_then(|name| view.instances.get(name));
+            member.is_none_or(|member| entry["instance_id"].as_str() != Some(member.id.as_str()))
+        })
+    {
+        return Err(changed());
+    }
+    let previous = view.instances.get(alias);
+    let pause = previous.and_then(|member| member.pause.clone());
+    if pause
+        .as_ref()
+        .is_some_and(|pause| !pause.released || pause.deadline.is_some())
+    {
+        return Err(invalid());
+    }
+    let (mut record, bytes, id) = match edit {
+        Edit::Add(asked) => {
+            let composed = instance_add::compose_starting_paused(host, paths, &loaded, asked)?;
+            (
+                composed.added.value(),
+                composed.bytes,
+                composed.added.instance_id,
+            )
+        }
+        Edit::Remove(asked) => {
+            let entry = entries
+                .iter()
+                .find(|entry| entry["alias"].as_str() == Some(alias.as_str()))
+                .ok_or_else(invalid)?;
+            if !instance_add::emulator_entry(entry)
+                || !entry[actingcommand_runtime_config::DEVICE_GROUP].is_null()
+                || (entry["instance_index"].as_u64().is_none()
+                    && entry["instance_name"].as_str().is_none_or(str::is_empty))
+                || !external_runner::attached_to(&loaded.config, alias).is_empty()
+            {
+                return Err(invalid());
+            }
+            let composed = instance_remove::compose(paths, &loaded, asked)?;
+            (
+                composed.removed.value(),
+                composed.bytes,
+                composed.removed.instance_id,
+            )
+        }
+    };
+    let part = instance_add::stage(host, paths, &bytes)?;
+    let sha = files::sha256_bytes(&bytes);
+    let candidate = config_swap::candidate(
+        host,
+        paths,
+        &loaded,
+        command,
+        &paths.root.join(&part),
+        Some(&sha),
+        None,
+    )?;
+    let guard = Guard {
+        peers: view.peers(alias)?,
+        pause,
+        owner: view.owner,
+        selected_at: view.selected_at,
+        version: view.version,
+        overrides_at: view.overrides_at,
+        instructions: view.instructions,
+        state_root: files::plain(&loaded.state_root),
+        alias: alias.clone(),
+        id,
+        remove,
+        original: loaded.config_sha256.clone(),
+        candidate: format!("sha256:{sha}"),
+    };
+    let dry = match instance_change::dry_run(
+        host,
+        &loaded,
+        &candidate,
+        &part,
+        &record,
+        guard.kind(),
+        command,
+    )? {
+        instance_change::DryRun::Applies(change) => change,
+        instance_change::DryRun::Restart(refused) => {
+            return Err(
+                super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                    .joined(CauseRelation::CausedBy, refused),
+            );
+        }
+    };
+    guard.check(&observe(host, paths, &loaded, command)?, false, None)?;
+    config_swap::base_unchanged(paths, &candidate, command)?;
+    require_file(&paths.root.join(&part), &sha)?;
+    record[HOT_ONLY] = Value::Bool(true);
+    record[BEFORE] = json!(guard);
+    let staged = config_swap::Staged {
+        part,
+        input: Some(guard.input()),
+        added: record,
+        bindings: None,
+        apply: true,
+    };
+    let operation = config_swap::open(
+        host,
+        paths,
+        &loaded,
+        &candidate,
+        None,
+        Some(initiator),
+        Some(&staged),
+    )?;
+    let mut answer = transact(operation, &loaded, &guard, Action::Submit)?;
+    let mut steps = vec![
+        crate::rescue::step(
+            "check_config",
+            &super::done(InstallLocation::CheckConfig),
+            json!({"file":files::plain(&candidate.path), "sha256":sha}),
+        ),
+        crate::rescue::step("dry_run", &super::done(command), json!(dry)),
+    ];
+    if let Some(pause) = answer.members.get("pause") {
+        let done = super::done(command);
+        let outcome = if pause["reply"].get("paused").is_some() {
+            &done
+        } else {
+            &answer.outcome
+        };
+        steps.push(crate::rescue::step("pause", outcome, pause.clone()));
+    }
+    if let Some(apply) = answer.members.get("apply") {
+        steps.push(crate::rescue::step("apply", &answer.outcome, apply.clone()));
+    }
+    answer
+        .members
+        .insert("steps".to_owned(), Value::Array(steps));
+    Ok(answer)
+}
+
+/// Successful holds and hand-backs carry the revision answered by their own
+/// connection. An apply needs a command terminal in addition to its typed result.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub(crate) enum Reply {
+    Paused {
+        revision: u64,
+    },
+    Returned {
+        revision: u64,
+    },
+    Applied {
+        terminal: TerminalEvent,
+        change: Box<InstanceChange>,
+    },
+    Denied {
+        terminal: Option<TerminalEvent>,
+        cause: OutcomeEnvelope,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Attempt {
+    request_id: RequestId,
+    correlation_id: CorrelationId,
+    reply: Option<Reply>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Progress {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pause: Option<Attempt>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    apply: Option<Attempt>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    hand_back: Option<Attempt>,
+    returning: bool,
+    first_error: Option<OutcomeEnvelope>,
+}
+
+impl Progress {
+    fn load(operation: &Operation<'_>) -> Result<Self, Outcome> {
+        let step = operation
+            .journal()
+            .steps
+            .first()
+            .filter(|step| step.kind == StepKind::GuardInstance)
+            .ok_or_else(unresolved)?;
+        if step.state != StepState::Planned && step.evidence.is_none() {
+            return Err(unresolved());
+        }
+        Ok(step
+            .evidence
+            .as_ref()
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()
+            .map_err(|error| files::json_failure(&error))?
+            .unwrap_or_default())
+    }
+
+    fn save(&self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
+        operation.progress(
+            GUARD,
+            serde_json::to_value(self).map_err(|error| files::json_failure(&error))?,
+        )
+    }
+
+    fn own(&self) -> Result<Option<u64>, Outcome> {
+        match self.pause.as_ref().map(|pause| &pause.reply) {
+            None | Some(Some(Reply::Denied { .. })) => Ok(None),
+            Some(Some(Reply::Paused { revision })) if *revision > 0 => Ok(Some(*revision)),
+            _ => Err(unresolved()),
+        }
+    }
+
+    fn attempt(&mut self, write: InstallInstanceWrite<'_>) -> &mut Option<Attempt> {
+        match write {
+            InstallInstanceWrite::Pause { .. } => &mut self.pause,
+            InstallInstanceWrite::Apply { .. } => &mut self.apply,
+            InstallInstanceWrite::Return { .. } => &mut self.hand_back,
+        }
+    }
+
+    fn send(
+        &mut self,
+        operation: &mut Operation<'_>,
+        loaded: &Loaded,
+        owner: &Owner,
+        write: InstallInstanceWrite<'_>,
+    ) -> Result<(), Outcome> {
+        if self.attempt(write).is_some() {
+            return Err(unresolved());
+        }
+        let runtime = operation.host().runtime();
+        let reply = runtime.hot_write(
+            &loaded.state_root,
+            owner,
+            write,
+            &mut |request_id, correlation_id| {
+                if self.attempt(write).is_some() {
+                    return Err(unresolved());
+                }
+                *self.attempt(write) = Some(Attempt {
+                    request_id,
+                    correlation_id,
+                    reply: None,
+                });
+                self.save(operation)
+            },
+        )?;
+        self.attempt(write).as_mut().ok_or_else(unresolved)?.reply = Some(reply);
+        self.save(operation)
+    }
+
+    fn error(&self) -> Option<Outcome> {
+        self.first_error.clone().map(OutcomeEnvelope::into_outcome)
+    }
+
+    fn interrupted(&self, operation: &Operation<'_>, cause: Outcome) -> Answer {
+        let mut outcome = operation
+            .interrupted(unresolved())
+            .joined(CauseRelation::Related, cause.clone());
+        if let Some(first) = self.error()
+            && first != cause
+        {
+            outcome = outcome.joined(CauseRelation::Related, first);
+        }
+        if let Some(Reply::Denied { cause: refusal, .. }) =
+            self.apply.as_ref().and_then(|sent| sent.reply.as_ref())
+            && refusal.outcome() != &cause
+        {
+            outcome = outcome.joined(CauseRelation::Related, refusal.clone().into_outcome());
+        }
+        self.pending(operation.id(), outcome)
+    }
+
+    fn pending(&self, id: &str, outcome: Outcome) -> Answer {
+        let mut answer = self.answer(id, outcome);
+        answer
+            .members
+            .insert("next".to_owned(), json!({"resume":["op","resume",id]}));
+        answer
+    }
+
+    fn answer(&self, id: &str, outcome: Outcome) -> Answer {
+        let mut answer = Answer::new(outcome);
+        answer.members.insert("operation_id".to_owned(), json!(id));
+        answer
+            .members
+            .insert(HOT_ONLY.to_owned(), Value::Bool(true));
+        answer
+            .members
+            .insert("runtime_restarted".to_owned(), Value::Bool(false));
+        for (name, sent) in [
+            ("pause", &self.pause),
+            ("apply", &self.apply),
+            ("hand_back", &self.hand_back),
+        ] {
+            if let Some(attempt) = sent {
+                answer.members.insert(name.to_owned(), json!(attempt));
+            }
+        }
+        answer
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Submit,
+    Resume,
+    Undo(Face),
+}
+
+pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Answer, Outcome> {
+    let command = if undo.is_some() {
+        InstallLocation::Undo
+    } else {
+        InstallLocation::Resume
+    };
+    let paths = original.paths();
+    let invalid = || journal::state_invalid(command, paths.journal(original.id()), None);
+    let prior = Progress::load(&original).map_err(|_| invalid())?;
+    let lock = || {
+        let first = plan::load(paths, command)?;
+        let lock = WriterLock::take(paths, first.settings.lock_wait_ms, command)?;
+        Ok((lock, plan::load(paths, command)?))
+    };
+    let (_lock, loaded) = match lock() {
+        Ok(locked) => locked,
+        Err(cause) => return Ok(prior.interrupted(&original, cause)),
+    };
+    let operation = Operation::load(original.host(), paths, original.id(), command)?;
+    let log = operation.journal();
+    let input = log
+        .steps
+        .first()
+        .and_then(|step| step.intent["input"].as_str())
+        .ok_or_else(invalid)?;
+    let record = log.inputs.get(input).ok_or_else(invalid)?;
+    let guard: Guard = serde_json::from_value(record[BEFORE].clone()).map_err(|_| invalid())?;
+    if input != guard.input()
+        || record[BEFORE] != json!(guard)
+        || record[HOT_ONLY] != true
+        || log.kind != OperationKind::ConfigReplace
+        || log.root != paths.plain
+        || log.initiator.is_none()
+        || log.rollback.is_some()
+        || log.s0.is_some()
+        || !log.inputs["hold"].is_null()
+        || record["alias"] != guard.alias
+        || record["instance_id"] != guard.id
+        || validate_instance_alias(&guard.alias).is_err()
+        || log.inputs["config_sha256"] != guard.candidate
+        || log.inputs["replaced_sha256"] != guard.original
+        || log.steps.len() != APPLY
+        || log
+            .steps
+            .iter()
+            .zip([
+                StepKind::GuardInstance,
+                StepKind::StageFile,
+                StepKind::SwapFile,
+                StepKind::ApplyChange,
+            ])
+            .enumerate()
+            .any(|(index, (step, kind))| step.n != index + 1 || step.kind != kind)
+        || log.steps[APPLY - 1].intent["swap"] != SWAP
+        || log.steps[APPLY - 1].intent["alias"] != guard.alias
+        || log.steps[APPLY - 1].intent["instance_id"] != guard.id
+        || log.steps[APPLY - 1].intent["config_sha256"] != guard.candidate
+        || log.steps[APPLY - 1].intent["replaced_sha256"] != guard.original
+        || log.steps[APPLY - 1]
+            .intent
+            .get("remove")
+            .is_some_and(|remove| remove != true)
+        || log.steps[APPLY - 1].intent.get("remove").is_some() != guard.remove
+        || log.steps[APPLY - 1].intent.get("bindings_swap").is_some()
+    {
+        return Err(invalid());
+    }
+    if operation.ended() && undo.is_some() {
+        if !matches!(
+            prior.apply.as_ref().and_then(|call| call.reply.as_ref()),
+            Some(Reply::Applied { .. })
+        ) {
+            return Err(super::unusable("--operation"));
+        }
+        return Err(super::refusal(command, InstallRefusal::ChangeApplied)
+            .install_operation_id(operation.id())
+            .alias(guard.alias));
+    }
+    match state::read_current(paths) {
+        CurrentState::Unfinished(current)
+            if current.operation_id == operation.id()
+                && current.kind == log.kind
+                && current.started_at_unix_ms == operation.ms() => {}
+        CurrentState::Unreadable(cause) => return Ok(prior.interrupted(&operation, cause)),
+        _ => return Err(super::unusable("--operation")),
+    }
+    let action = match (undo, log.undo.is_some()) {
+        (Some(face), _) => Action::Undo(face),
+        (None, true) => Action::Undo(Face::of(log)),
+        (None, false) => Action::Resume,
+    };
+    transact(operation, &loaded, &guard, action)
+}
+
+struct Transaction<'a> {
+    guard: &'a Guard,
+    loaded: &'a Loaded,
+    swap: SwapIntent,
+    progress: Progress,
+}
+
+impl Transaction<'_> {
+    fn check(
+        &self,
+        operation: &Operation<'_>,
+        applied: bool,
+        own: Option<u64>,
+    ) -> Result<(), Outcome> {
+        let view = observe(
+            operation.host(),
+            operation.paths(),
+            self.loaded,
+            self.guard.command(),
+        )?;
+        self.guard.check(&view, applied, own)
+    }
+
+    fn check_backup(&self, paths: &Paths) -> Result<(), Outcome> {
+        let backup = self.swap.old.as_ref().ok_or_else(changed)?;
+        require_file(
+            &paths.step(backup),
+            self.swap.old_sha256.as_deref().ok_or_else(changed)?,
+        )
+    }
+
+    fn installed(&self, paths: &Paths) -> Result<(), Outcome> {
+        self.check_backup(paths)?;
+        require_file(&paths.config(), &self.swap.sha256)?;
+        if !absent(&paths.step(&self.swap.part))? {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    fn submit(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
+        let guard = self.guard;
+        let paths = operation.paths().clone();
+        let original = self.swap.old_sha256.as_deref().ok_or_else(changed)?;
+        let part = paths.step(&self.swap.part);
+        let backup = paths.step(self.swap.old.as_deref().ok_or_else(changed)?);
+        require_file(&part, &self.swap.sha256)?;
+        require_file(&paths.config(), original)?;
+        self.check(operation, false, None)?;
+        operation.start(GUARD)?;
+        if guard.remove && guard.pause.is_none() {
+            self.progress.send(
+                operation,
+                self.loaded,
+                &guard.owner,
+                InstallInstanceWrite::Pause {
+                    alias: &guard.alias,
+                    drain_ms: self.loaded.settings.stop_drain_timeout_ms,
+                },
+            )?;
+            if self.progress.own()?.is_none() {
+                return Ok(());
+            }
+        }
+        let own = self.progress.own()?;
+        self.check(operation, false, own)?;
+        operation.done(GUARD, Some(json!(self.progress)))?;
+        operation.start(STAGE)?;
+        require_file(&part, &self.swap.sha256)?;
+        operation.done(STAGE, None)?;
+        self.check(operation, false, own)?;
+        operation.start(SWAP)?;
+        // Keep the old bytes in the normal .prev file, then replace in one
+        // rename: a crash never needs an unguarded start to get a readable root.
+        require_file(&paths.config(), original)?;
+        let bytes = files::read_all(&paths.config())?;
+        if files::sha256_bytes(&bytes) != original || !files::create_new(&backup, &bytes)? {
+            return Err(changed().path(&backup));
+        }
+        operation.host().between_renames(operation.id(), SWAP)?;
+        self.check(operation, false, own)?;
+        self.check_backup(&paths)?;
+        require_file(&part, &self.swap.sha256)?;
+        require_file(&paths.config(), original)?;
+        files::rename(&part, &paths.config())?;
+        self.installed(&paths)?;
+        operation.done(SWAP, None)?;
+        self.check(operation, false, own)?;
+        self.installed(&paths)?;
+        operation.start(APPLY)?;
+        self.progress.send(
+            operation,
+            self.loaded,
+            &guard.owner,
+            InstallInstanceWrite::Apply {
+                config_sha256: &guard.candidate,
+            },
+        )
+    }
+
+    fn applied(
+        &self,
+        operation: &Operation<'_>,
+        change: &InstanceChange,
+        terminal: TerminalEvent,
+    ) -> Result<String, Outcome> {
+        let guard = self.guard;
+        let id = serde_json::to_value(change.instance_id)
+            .map_err(|error| files::json_failure(&error))?;
+        if self.progress.returning
+            || self.progress.hand_back.is_some()
+            || operation.journal().undo.is_some()
+            || operation.journal().steps[SWAP - 1].state != StepState::Done
+            || change.dry_run
+            || !change.is_well_formed()
+            || change.kind != guard.kind()
+            || change.config_sha256 != guard.candidate
+            || change.instance_alias.as_deref() != Some(guard.alias.as_str())
+            || id.as_str() != Some(guard.id.as_str())
+            || !change.paused_tasks.is_empty()
+            || change.device.is_some()
+            || terminal.sequence == 0
+        {
+            return Err(unresolved());
+        }
+        let view = observe(
+            operation.host(),
+            operation.paths(),
+            self.loaded,
+            guard.command(),
+        )?;
+        guard.check(&view, true, None)?;
+        self.installed(operation.paths())?;
+        digest(&(
+            view.selected_at,
+            view.version,
+            view.instances.get(&guard.alias),
+        ))
+    }
+
+    /// Only a provably unsent request or a Denied receipt can come here. A
+    /// return that started but lost its receipt is never sent a second time.
+    fn restore(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
+        let paths = operation.paths().clone();
+        let part = paths.step(&self.swap.part);
+        let original = self.swap.old_sha256.as_deref().ok_or_else(changed)?;
+        let state = operation.journal().steps[SWAP - 1].state;
+        let returned = match &self.progress.hand_back {
+            None => false,
+            Some(Attempt {
+                reply: Some(Reply::Returned { .. }),
+                ..
+            }) => true,
+            Some(_) => return Err(unresolved()),
+        };
+        let own = if returned { None } else { self.progress.own()? };
+        self.check(operation, false, own)?;
+        if config_swap::file_is(&paths.config(), Some(&self.swap.sha256)) {
+            if returned || !matches!(state, StepState::Started | StepState::Done) {
+                return Err(changed());
+            }
+            self.check_backup(&paths)?;
+            if !self.progress.returning {
+                self.installed(&paths)?;
+                self.progress.returning = true;
+                self.progress.save(operation)?;
+            }
+            if !absent(&part)? {
+                require_file(&part, &self.swap.sha256)?;
+            }
+            self.check(operation, false, own)?;
+            self.check_backup(&paths)?;
+            require_file(&paths.config(), &self.swap.sha256)?;
+            config_swap::put_back(operation, SWAP)?;
+        } else if state == StepState::Done && !self.progress.returning {
+            return Err(changed());
+        }
+        require_file(&paths.config(), original)?;
+        require_file(&part, &self.swap.sha256)?;
+        if matches!(state, StepState::Started | StepState::Done) {
+            operation.undone(SWAP, Some(config_swap::put_back_record(false)))?;
+            operation.host().after_undone(operation.id(), SWAP)?;
+        }
+        if let Some(revision) = own {
+            self.check(operation, false, own)?;
+            require_file(&paths.config(), original)?;
+            self.progress.send(
+                operation,
+                self.loaded,
+                &self.guard.owner,
+                InstallInstanceWrite::Return {
+                    alias: &self.guard.alias,
+                    revision,
+                },
+            )?;
+            match self
+                .progress
+                .hand_back
+                .as_ref()
+                .and_then(|call| call.reply.as_ref())
+            {
+                Some(Reply::Returned { .. }) => {}
+                Some(Reply::Denied { cause, .. }) => return Err(cause.clone().into_outcome()),
+                _ => return Err(unresolved()),
+            }
+        }
+        self.check(operation, false, None)?;
+        require_file(&paths.config(), original)
+    }
+
+    fn run(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
+        if matches!(action, Action::Submit) {
+            self.submit(operation)?;
+        }
+        self.progress.own()?;
+        let reply = self
+            .progress
+            .apply
+            .as_ref()
+            .and_then(|call| call.reply.as_ref());
+        let refusal = match reply {
+            Some(Reply::Applied { change, terminal }) => {
+                return self.applied(operation, change, *terminal).map(End::Applied);
+            }
+            Some(Reply::Denied {
+                terminal: Some(terminal),
+                cause,
+            }) if terminal.sequence != 0 => Some(
+                super::refusal(self.guard.command(), InstallRefusal::ConfigRefusedByTarget)
+                    .joined(CauseRelation::CausedBy, cause.clone().into_outcome()),
+            ),
+            None if self.progress.apply.is_none()
+                && operation.journal().steps[APPLY - 1].state == StepState::Planned =>
+            {
+                match self
+                    .progress
+                    .pause
+                    .as_ref()
+                    .and_then(|call| call.reply.as_ref())
+                {
+                    Some(Reply::Denied { cause, .. }) => Some(
+                        super::refusal(self.guard.command(), InstallRefusal::RuntimeStopFailed)
+                            .joined(CauseRelation::CausedBy, cause.clone().into_outcome()),
+                    ),
+                    _ => None,
+                }
+            }
+            _ => return Err(unresolved()),
+        };
+        if let Action::Undo(face) = action {
+            operation.begin_undo(face.initiator())?;
+        }
+        self.restore(operation)?;
+        if operation.journal().undo.is_some() {
+            return Ok(End::Undone);
+        }
+        Ok(End::Refused(refusal.unwrap_or_else(|| {
+            super::refusal(self.guard.command(), InstallRefusal::GuardFailed)
+        })))
+    }
+}
+
+enum End {
+    Applied(String),
+    Refused(Outcome),
+    Undone,
+}
+
+fn transact(
+    mut operation: Operation<'_>,
+    loaded: &Loaded,
+    guard: &Guard,
+    action: Action,
+) -> Result<Answer, Outcome> {
+    let log = operation.journal();
+    let id = operation.id().to_owned();
+    let progress = Progress::load(&operation).map_err(|cause| operation.interrupted(cause))?;
+    let swap: SwapIntent = operation.intent(SWAP)?;
+    if swap.dst != CONFIG
+        || swap.old != Some(format!("{CONFIG}.prev-{}", operation.ms()))
+        || swap.old_sha256.as_deref().is_none_or(|old| {
+            !files::is_sha256_hex(old) || guard.original != format!("sha256:{old}")
+        })
+        || !files::is_sha256_hex(&swap.sha256)
+        || guard.candidate != format!("sha256:{}", swap.sha256)
+        || guard.original == guard.candidate
+        || !files::is_plain_relative(&swap.part)
+        || swap
+            .part
+            .strip_prefix("actingd.config.json.new-")
+            .and_then(|name| name.strip_suffix(".part"))
+            .is_none_or(|ms| ms.parse::<u64>().is_err())
+        || log.steps[STAGE - 1].target != swap.part
+        || log.steps[SWAP - 1].target != CONFIG
+        || guard.state_root != files::plain(&loaded.state_root)
+        || log.previous.live.as_ref() != loaded.state.live.as_ref().map(|build| &build.commit)
+    {
+        return Ok(progress.interrupted(&operation, changed()));
+    }
+    let mut record = log.inputs[guard.input()].clone();
+    record.as_object_mut().ok_or_else(changed)?.remove(BEFORE);
+    let backup = files::plain(
+        &operation
+            .paths()
+            .root
+            .join(format!("{CONFIG}.prev-{}", operation.ms())),
+    );
+    let mut work = Transaction {
+        guard,
+        loaded,
+        swap,
+        progress,
+    };
+    let complete =
+        |progress: &Progress, outcome: Outcome, applied: bool| -> Result<Answer, Outcome> {
+            let mut answer = progress.answer(&id, outcome).with("applied", applied)?;
+            if progress.apply.is_none() {
+                answer = answer.with("not_submitted", true)?;
+            }
+            if applied {
+                answer = answer
+                    .with("runtime_running", true)?
+                    .with("backup", &backup)?
+                    .with(if guard.remove { "removed" } else { "added" }, &record)?;
+            }
+            Ok(answer)
+        };
+    if operation.ended() {
+        // A stop between the journal's end and retiring current.json still
+        // requires the recorded receipt and the same live state.
+        let evidence = log.steps[APPLY - 1]
+            .evidence
+            .as_ref()
+            .ok_or_else(unresolved)?;
+        if log.steps[APPLY - 1].state != StepState::Done
+            || log.result.is_none()
+            || evidence["receipt"] != json!(work.progress.apply)
+            || evidence["sent"] != work.progress.apply.is_some()
+            || work.progress.own().is_err()
+            || work
+                .progress
+                .hand_back
+                .as_ref()
+                .is_some_and(|sent| !matches!(sent.reply, Some(Reply::Returned { .. })))
+        {
+            return Ok(work.progress.interrupted(&operation, unresolved()));
+        }
+        let applied = match work
+            .progress
+            .apply
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+        {
+            Some(Reply::Applied { terminal, change }) => {
+                match work.applied(&operation, change, *terminal) {
+                    Ok(post) if evidence["post"] == post => {}
+                    Ok(_) => return Ok(work.progress.interrupted(&operation, changed())),
+                    Err(cause) => return Ok(work.progress.interrupted(&operation, cause)),
+                }
+                true
+            }
+            _ => {
+                if work.progress.apply.as_ref().is_some_and(|sent| {
+                    !matches!(
+                        sent.reply,
+                        Some(Reply::Denied {
+                            terminal: Some(_),
+                            ..
+                        })
+                    )
+                }) || (work.progress.own()?.is_some() && work.progress.hand_back.is_none())
+                {
+                    return Ok(work.progress.interrupted(&operation, unresolved()));
+                }
+                if let Err(cause) = work.check(&operation, false, None).and_then(|()| {
+                    require_file(
+                        &operation.paths().config(),
+                        work.swap.old_sha256.as_deref().ok_or_else(changed)?,
+                    )
+                }) {
+                    return Ok(work.progress.interrupted(&operation, cause));
+                }
+                false
+            }
+        };
+        if evidence["verified"] != applied || evidence["put_back"] != !applied {
+            return Ok(work.progress.interrupted(&operation, unresolved()));
+        }
+        return complete(&work.progress, operation.retire_ended()?, applied);
+    }
+    if matches!(action, Action::Undo(_)) && work.progress.apply.is_some() {
+        return Ok(work.progress.interrupted(&operation, unresolved()));
+    }
+    let end = match work.run(&mut operation, action) {
+        Ok(end) => end,
+        Err(mut cause) => {
+            if work.progress.first_error.is_none() {
+                work.progress.first_error = Some(cause.envelope(Detail::Full));
+                if let Err(failed) = work.progress.save(&mut operation) {
+                    cause = cause.joined(CauseRelation::Related, failed);
+                }
+            }
+            return Ok(work.progress.interrupted(&operation, cause));
+        }
+    };
+    let post = match &end {
+        End::Applied(digest) => Some(digest.clone()),
+        _ => None,
+    };
+    let applied = post.is_some();
+    let undo = matches!(end, End::Undone);
+    let outcome = match end {
+        End::Applied(_) => super::done(guard.command())
+            .install_operation_id(id.clone())
+            .installation_changed(true)
+            .alias(guard.alias.clone()),
+        End::Undone => super::done(InstallLocation::Undo)
+            .install_operation_id(id.clone())
+            .installation_changed(true),
+        End::Refused(cause) => {
+            let failure = cause.install_operation_id(id.clone());
+            match work.progress.error() {
+                Some(first) => failure.joined(CauseRelation::Related, first),
+                None => failure,
+            }
+        }
+    };
+    operation.close_with_end(GUARD, json!(work.progress));
+    operation.close_with_end(
+        APPLY,
+        json!({
+            "sent": work.progress.apply.is_some(),
+            "verified": applied,
+            "post": post,
+            "put_back": !applied,
+            "receipt": work.progress.apply,
+        }),
+    );
+    let finished = if undo {
+        operation.finish_undo(&outcome)
+    } else {
+        operation.finish(&outcome)
+    };
+    if let Err(cause) = finished {
+        return Ok(work.progress.pending(&id, cause));
+    }
+    complete(&work.progress, outcome, applied)
+}

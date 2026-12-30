@@ -89,6 +89,20 @@ fn compare(operation: &Operation, names: &[&str], failures: &mut Vec<String>) {
 fn rescue_read_here_rows_read_what_they_declare() {
     let table = table();
     let mut failures = Vec::new();
+    for name in ["instance add", "instance remove", "instance device"] {
+        let row = served_row(&table, name, &mut failures).expect("a served instance row");
+        let switch = row
+            .params
+            .iter()
+            .find(|param| param.name == "hot_only")
+            .expect("hot-only");
+        assert_eq!(switch.form, actingcommand_lab_ops::table::ParamForm::Switch);
+        assert_eq!(
+            switch.value_type,
+            actingcommand_lab_ops::table::ParamType::Boolean
+        );
+        assert!(!switch.required);
+    }
     for reads in &READ_HERE {
         if let Some(operation) = served_row(&table, reads.row, &mut failures) {
             compare(operation, reads.names, &mut failures);

@@ -471,6 +471,15 @@ pub struct SchedulingResumeAnswer {
     pub outcome: Outcome,
 }
 
+/// The only writes made by the Lab's hot-only emulator installer. The wire requests
+/// are the existing ones. A return can lift only a specific pause in this epoch.
+#[derive(Clone, Copy)]
+pub enum InstallInstanceWrite<'a> {
+    Pause { alias: &'a str, drain_ms: u64 },
+    Apply { config_sha256: &'a str },
+    Return { alias: &'a str, revision: u64 },
+}
+
 /// Since 0.12.197 (no wire change): what `realtime_control_as` answers, in the shape of
 /// [`SchedulingPauseAnswer`]: the Runtime's answer and its completed receipt's outcome, unchanged. A
 /// `hand_over` completed with a warning (`realtime_hand_over_unresumed`,
@@ -2178,6 +2187,98 @@ impl RuntimeClient {
         config_sha256: &str,
     ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
         self.apply_instance_change_asking(config_sha256, None, false, false, true)
+    }
+
+    /// For an installed Lab transaction only. Record both original ids before writing
+    /// the frame. No reconnect, fallback, or retry. The caller needs the complete
+    /// receipt (including a Denied answer), not just a decoded change.
+    pub fn install_instance_once(
+        &self,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
+    ) -> Result<RuntimeReceipt, Outcome> {
+        let scope = |alias: &str| SchedulingPauseScope::Instance {
+            instance_alias: alias.to_owned(),
+        };
+        let (name, operation) = match write {
+            InstallInstanceWrite::Pause { alias, drain_ms } => (
+                ContractLocation::PauseScheduling.location(),
+                RuntimeOperation::PauseScheduling {
+                    scope: scope(alias),
+                    pause_reason: SchedulingPauseReason::new("instance.removing")
+                        .map_err(|error| Outcome::new(error.code()))?,
+                    drain_timeout_ms: drain_ms,
+                    pause_mode: SchedulingPauseMode::QuietOrLift,
+                    expires_at_unix_ms: None,
+                },
+            ),
+            InstallInstanceWrite::Apply { config_sha256 } => (
+                ClientLocation::RuntimeApplyInstanceChange.location(),
+                RuntimeOperation::ApplyInstanceChange {
+                    config_sha256: config_sha256.to_owned(),
+                    part: None,
+                    dry_run: false,
+                    with_paused_tasks: false,
+                    with_device: false,
+                },
+            ),
+            InstallInstanceWrite::Return { alias, revision } => (
+                ContractLocation::ResumeScheduling.location(),
+                RuntimeOperation::ResumeScheduling {
+                    scope: scope(alias),
+                    expected: Some(SchedulingPauseExpectation {
+                        owner_epoch: self.runtime_info().owner_epoch(),
+                        revision,
+                    }),
+                    person_dealt_with: false,
+                },
+            ),
+        };
+        let mut connection = self.connection(name).map_err(|error| error.outcome())?;
+        if let Some(error) = &connection.terminal_error {
+            return Err(error.outcome());
+        }
+        if connection.channel_unsupported
+            || connection.actor != EventActor::Cli
+            || connection.source != EventSource::Cli
+            || !matches!(
+                connection.channel,
+                ChannelBinding {
+                    channel: RuntimeChannel::Lab,
+                    via: None,
+                    initiator: Some(
+                        Initiator::LabCli
+                            | Initiator::LabRescue
+                            | Initiator::LabMcp
+                            | Initiator::LabAuthoring
+                    ),
+                }
+            )
+        {
+            return Err(Outcome::new(ClientCode::RuntimeRequestInvalid).operation(name));
+        }
+        let wait = match write {
+            InstallInstanceWrite::Pause { drain_ms, .. } => Some(
+                pause_scheduling_response_timeout(drain_ms, connection.io_timeout)
+                    .map_err(|error| error.outcome())?,
+            ),
+            _ => None,
+        };
+        let request = connection
+            .request(name, operation.clone(), self.correlation)
+            .map_err(|error| error.outcome())?;
+        record(request.request_id(), request.correlation_id())?;
+        match self.exchange_receipt(&mut connection, name, operation, request, wait) {
+            Ok(receipt) => Ok(receipt),
+            Err(error) => match error.received_receipt() {
+                Some(receipt)
+                    if receipt.state() == actingcommand_contract::RuntimeReceiptState::Denied =>
+                {
+                    Ok(receipt.clone())
+                }
+                _ => Err(error.outcome()),
+            },
+        }
     }
 
     /// The change of the file whose hash is `config_sha256`, the paused tasks and the device asked for

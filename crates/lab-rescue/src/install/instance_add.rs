@@ -919,7 +919,7 @@ pub(crate) fn handset_system(entry: &Value) -> Option<DeviceSystem> {
 
 /// Workflow #513 B0: whether `entry` is an emulator's (`contracts/device-binding.md`, "Device
 /// kind"): one without `device` (or with `device` `null`), or whose `device.kind` is `emulator`.
-fn emulator_entry(entry: &Value) -> bool {
+pub(crate) fn emulator_entry(entry: &Value) -> bool {
     entry
         .get("device")
         .filter(|device| !device.is_null())

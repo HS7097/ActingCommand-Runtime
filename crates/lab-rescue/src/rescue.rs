@@ -933,7 +933,7 @@ fn duration_ms(text: &str) -> Option<u64> {
 }
 
 /// One step of a composite as its answer lists it: its name, its outcome and its members.
-fn step(name: &str, outcome: &Outcome, members: Value) -> Value {
+pub(crate) fn step(name: &str, outcome: &Outcome, members: Value) -> Value {
     json!({
         "step": name,
         "outcome": cli_line::outcome_value(outcome, cli_line::detail().unwrap_or(actingcommand_contract::outcome::Detail::Full)),
@@ -2573,10 +2573,28 @@ fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
 fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
     const ADD: InstallLocation = instance_add::ADD;
     let run = || -> Result<Exit, Outcome> {
+        let hot_only = install::instance_hot::requested(params)?;
+        if hot_only && params.get("handset").is_some() {
+            return Err(cli_line::usage_invalid(
+                Some("--handset"),
+                ArgumentProblem::Conflicting,
+            ));
+        }
         let asked = instance_add::Asked::of(params)?;
         let paths = context.paths(ADD)?;
         journal::refuse_unfinished(ADD, &paths)?;
         let loaded = plan::load(&paths, ADD)?;
+        if hot_only {
+            let answer = install::instance_hot::change(
+                context.host,
+                &paths,
+                &loaded,
+                &context.location.state_root,
+                context.initiator,
+                install::instance_hot::Edit::Add(&asked),
+            )?;
+            return Ok(line(context, answer));
+        }
         let (composed, hot) = if running(context, &loaded, ADD)? {
             let hot = applies_without_restart(&asked.device) && instance_change::applies(&paths);
             let composed = if hot {
@@ -2691,6 +2709,17 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
         let paths = context.paths(REMOVE)?;
         journal::refuse_unfinished(REMOVE, &paths)?;
         let loaded = plan::load(&paths, REMOVE)?;
+        if install::instance_hot::requested(params)? {
+            let answer = install::instance_hot::change(
+                context.host,
+                &paths,
+                &loaded,
+                &context.location.state_root,
+                context.initiator,
+                install::instance_hot::Edit::Remove(&asked),
+            )?;
+            return Ok(line(context, answer));
+        }
         let composed = instance_remove::compose(&paths, &loaded, &asked)?;
         // External runners L1: a runner attached to the instance would name one the file no longer
         // has, which every start refuses: refused before anything is written, `next` naming the

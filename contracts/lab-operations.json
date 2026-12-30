@@ -4217,9 +4217,10 @@
         {"name": "device_key", "form": "option", "type": "string", "required": false, "note": "#479 INST-H, required with handset: the phone's device key from devices (#479 INST-HA: an Android phone's, its adb row's); its row is written into the private binding file in the same operation, by devices bind's rules"},
         {"name": "key_salt_env", "form": "option", "type": "string", "required": false, "note": "#479 INST-H, a handset's only: the name of an environment variable of the Lab's own process holding the salt device_key was listed under; absent, the installation's own secret. Not offered through MCP"},
         {"name": "android_user_id", "form": "option", "type": "unsigned", "required": false, "note": "#515 T3, beside handset android only (else conflicting): the Android user the application is installed for, 0 to 4294967295 (a clone's user, for example 999), written as the entry's android_user_id; absent, none is written and the user is 0"},
-        {"name": "launch_component", "form": "option", "type": "string", "required": false, "note": "#515 T3, beside handset android only (else conflicting): the launcher activity as <package>/<activity> of the application id, written as the entry's launch_component and started as it is; absent, the phone resolves it at each launch. Its form is check-config's to judge"}
+        {"name": "launch_component", "form": "option", "type": "string", "required": false, "note": "#515 T3, beside handset android only (else conflicting): the launcher activity as <package>/<activity> of the application id, written as the entry's launch_component and started as it is; absent, the phone resolves it at each launch. Its form is check-config's to judge"},
+        {"name": "hot_only", "form": "switch", "type": "boolean", "required": false, "note": "One ungrouped emulator only. Require the running installation to accept the exact addition with start_paused. Never take the stopped or restart path. An unanswered apply stays interrupted by operation id and is never sent again."}
       ],
-      "help": "Adds an emulator or a handset (iOS or Android, by key), --like copying a sibling's packages; hot if the Runtime applies it, else under a hold; stopped: paused.",
+      "help": "Adds an emulator or handset, --like copying a sibling's packages. --hot-only requires a live add of one ungrouped emulator, without a restart.",
       "output": "the operation id, the instance added, the backup kept and each step's result; never the file's content",
       "writes": true,
       "irreversible": true,
@@ -4263,9 +4264,10 @@
       "name": "instance remove",
       "module": "rescue",
       "params": [
-        {"name": "alias", "form": "positional", "type": "string", "required": true, "note": "the instance's alias, registered by the running Runtime: an emulator or fixture instance in no device group, or (Runtime 0.12.197) a handset, alone on its phone or beside others but the one whose id is the smallest; its entry and its policy.facts.instances row are taken out of the configuration and a handset's row out of the private binding file, nothing else of it"}
+        {"name": "alias", "form": "positional", "type": "string", "required": true, "note": "the instance's alias, registered by the running Runtime: an emulator or fixture instance in no device group, or (Runtime 0.12.197) a handset, alone on its phone or beside others but the one whose id is the smallest; its entry and its policy.facts.instances row are taken out of the configuration and a handset's row out of the private binding file, nothing else of it"},
+        {"name": "hot_only", "form": "switch", "type": "boolean", "required": false, "note": "One ungrouped emulator only. Pin the installed owner and instance id. No restart or config replace fallback. Never resend an unanswered pause, apply or hand-back. Inspect the original operation by id."}
       ],
-      "help": "Removes an instance, a handset with its binding row, from this root's configuration while the Runtime runs; what needs a restart is refused, naming the way.",
+      "help": "Removes an instance while the Runtime runs. --hot-only limits removal to one ungrouped emulator and never suggests a restart.",
       "output": "the operation id, the backup kept and each step's result; never the file's content",
       "writes": true,
       "irreversible": true,

@@ -79,6 +79,62 @@ fn send_every_kind(host: &SystemHost, state: &std::path::Path, owner_epoch: &str
 
 #[test]
 fn lab6s2b1_rescue_module_client_binds_lab_with_its_word_and_the_cli_envelope() {
+    // Each guarded write records the actual pair of ids before the peer sees its
+    // first frame. A closed connection must not result in another connection.
+    use actingcommand_runtime_client::{InstallInstanceWrite, RuntimeClient};
+    use std::sync::{Arc, Mutex};
+    let sha = format!("sha256:{}", "a".repeat(64));
+    for write in [
+        InstallInstanceWrite::Pause {
+            alias: ALIAS,
+            drain_ms: 60_000,
+        },
+        InstallInstanceWrite::Apply {
+            config_sha256: &sha,
+        },
+        InstallInstanceWrite::Return {
+            alias: ALIAS,
+            revision: 3,
+        },
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let recorded = Arc::new(Mutex::new(None));
+        let sent = Arc::clone(&recorded);
+        let runtime = ScriptedRuntime::start(temp.path(), move |_| {
+            vec![ScriptedConnection::new().request(move |request| {
+                assert_eq!(
+                    *sent.lock().expect("record"),
+                    Some((request.request_id(), request.correlation_id()))
+                );
+                assert_eq!(
+                    (request.actor(), request.source()),
+                    (EventActor::Cli, EventSource::Cli)
+                );
+                ScriptedAnswer::Close
+            })]
+        });
+        let client = RuntimeClient::connect(crate::runtime_start::client_config(
+            temp.path(),
+            Some(Initiator::LabRescue),
+        ))
+        .expect("client");
+        let delivered = client.install_instance_once(write, &mut |request, correlation| {
+            assert!(
+                recorded
+                    .lock()
+                    .expect("record")
+                    .replace((request, correlation))
+                    .is_none()
+            );
+            Ok(())
+        });
+        assert!(delivered.is_err());
+        drop(client);
+        let record = runtime.finish();
+        assert!(record.unscripted.is_empty());
+        assert_eq!(record.connections.len(), 1);
+        assert_eq!(record.connections[0].requests.len(), 3);
+    }
     // The module's word (a command line's, and the MCP server's), and `actingctl install`'s none
     // (until LAB-6S2-B2; no product caller declares none since).
     for (initiator, binding) in [

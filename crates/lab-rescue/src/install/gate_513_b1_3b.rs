@@ -424,9 +424,40 @@ fn assert_dry_run_refused(problem: &'static str) {
     assert!(registered(&host, TARGET));
 }
 
+fn remove_only(host: &FakeHost, root: &Path) -> (Value, u8) {
+    rescue_line(
+        host,
+        root,
+        "instance remove",
+        json!({"alias":TARGET,"hot_only":true}),
+    )
+}
+
 #[test]
 fn b13b_t1_the_removal_holds_its_target_alone_and_applies() {
     let temp = TempDir::new().expect("tempdir");
+    for held in [false, true] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{held}")));
+        let root = running(temp.path(), &format!("guarded-{held}"), &host, APPLIES);
+        let old = config_of(&root);
+        host.runtime.pause_as(OTHER, PERSON);
+        if held {
+            host.runtime.pause_as(TARGET, PERSON);
+        }
+        let (line, exit) = remove_only(&host, &root);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["runtime_restarted"], false);
+        assert_eq!(config_of(&root), without(&old, TARGET));
+        assert!(!registered(&host, TARGET));
+        assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(PERSON));
+        let mut expected = vec!["dry run".to_owned()];
+        if !held {
+            expected.push(format!("pause {TARGET} {REMOVING}"));
+        }
+        expected.push("apply".to_owned());
+        assert_eq!(request_words(&host), expected);
+        assert!(!unfinished(&root));
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "removed", &host, APPLIES);
     let old = config_of(&root);
@@ -550,6 +581,42 @@ fn b13b_t4_a_dry_run_refused_subsystems_changed_is_refused() {
 #[test]
 fn b13b_t5_a_runtime_that_cannot_be_asked_is_refused() {
     let temp = TempDir::new().expect("tempdir");
+    for case in ["offline", "old", "handset", "group", "identity", "denied"] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{case}")));
+        let client = if case == "old" { BEFORE } else { APPLIES };
+        let root = running(temp.path(), &format!("guarded-{case}"), &host, client);
+        match case {
+            "offline" => host.runtime.running.set(false),
+            "handset" | "group" => {
+                let mut config = config_of(&root);
+                if case == "group" {
+                    config["instances"][0]["device_group"] = json!("neutral.group");
+                } else {
+                    config["instances"][0]["device"] = json!({"kind":"handset","transport":"usb"});
+                }
+                write_json(&root.join("actingd.config.json"), &config);
+                *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+            }
+            "identity" => {
+                host.runtime
+                    .instance_ids
+                    .borrow_mut()
+                    .insert(TARGET.to_owned(), ID_B.to_owned());
+            }
+            "denied" => host
+                .runtime
+                .changes
+                .borrow_mut()
+                .push_back(FakeChange::Refused("not_single_instance")),
+            _ => {}
+        }
+        let before = (file_hash(&root), journals(&root));
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{case}: {line}");
+        assert!(line.get("next").is_none());
+        assert_eq!((file_hash(&root), journals(&root)), before);
+        assert!(request_words(&host).iter().all(|word| word == "dry run"));
+    }
     // A Runtime that does not know the request: the client's `runtime_operation_unsupported`.
     let host = FakeHost::new(&temp.path().join("work-unknown"));
     let root = running(temp.path(), "unknown", &host, APPLIES);
@@ -629,6 +696,47 @@ fn b13b_t5_a_runtime_that_cannot_be_asked_is_refused() {
 #[test]
 fn b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pause() {
     let temp = TempDir::new().expect("tempdir");
+    for lost in [false, true] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{lost}")));
+        let root = running(
+            temp.path(),
+            &format!("guard-refusal-{lost}"),
+            &host,
+            APPLIES,
+        );
+        let old = file_hash(&root);
+        host.runtime.pause_as(OTHER, REMOVING);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Refused("instance_not_quiet"),
+        ]);
+        if lost {
+            host.runtime
+                .unanswered_resume
+                .borrow_mut()
+                .push(TARGET.to_owned());
+        }
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(file_hash(&root), old);
+        assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(REMOVING));
+        assert_eq!(unfinished(&root), lost);
+        if lost {
+            let id = &line["operation_id"];
+            for command in ["op resume", "undo", "op resume"] {
+                let (answer, exit) = rescue_line(&host, &root, command, json!({"op":id}));
+                assert_ne!(exit, 0, "{answer}");
+                assert_eq!(answer["hand_back"], line["hand_back"]);
+                assert!(link_of(&answer["outcome"], "shutdown_wait_timeout").is_some());
+            }
+        } else {
+            assert!(link_of(&line["outcome"], "instance_change_refused").is_some());
+            assert_eq!(host.runtime.pause_of(TARGET), None);
+        }
+        let calls = request_words(&host);
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert!(calls[3].starts_with(&format!("resume {TARGET}")));
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "not-quiet", &host, APPLIES);
     let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
@@ -713,6 +821,45 @@ fn b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pa
 #[test]
 fn b13b_t7_an_apply_with_no_answer_leaves_the_file_and_the_pause() {
     let temp = TempDir::new().expect("tempdir");
+    for case in ["pause", "replacement", "apply", "late"] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{case}")));
+        let root = running(temp.path(), &format!("guard-lost-{case}"), &host, APPLIES);
+        let old = file_hash(&root);
+        let sent = matches!(case, "apply" | "late");
+        host.runtime.lose_pause_answer.set(case == "pause");
+        host.runtime.replace_pause.set(case == "replacement");
+        if sent {
+            host.runtime.changes.borrow_mut().extend([
+                FakeChange::Judged(Skip::Nothing),
+                FakeChange::Lost {
+                    applied: case == "late",
+                },
+            ]);
+        }
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{case}: {line}");
+        let id = &line["operation_id"];
+        let installed = file_hash(&root);
+        assert_eq!(installed != old, sent);
+        let calls = request_words(&host);
+        assert_eq!(calls.len(), if sent { 3 } else { 2 }, "{calls:?}");
+        assert!(line["pause"]["request_id"].is_string());
+        assert!(line["pause"]["correlation_id"].is_string());
+        // A later pause under the same spelling grants neither release nor a retry.
+        if case != "late" {
+            host.runtime.pause_as(TARGET, REMOVING);
+        }
+        for command in ["op resume", "undo", "op resume"] {
+            let (answer, exit) = rescue_line(&host, &root, command, json!({"op":id}));
+            assert_ne!(exit, 0, "{answer}");
+            assert_eq!(answer["next"], json!({"resume":["op","resume",id]}));
+            assert_eq!(answer["pause"], line["pause"]);
+            assert_eq!(answer["apply"], line["apply"]);
+            assert!(unfinished(&root));
+            assert_eq!(file_hash(&root), installed);
+        }
+        assert_eq!(request_words(&host), calls);
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "lost", &host, APPLIES);
     let old = config_of(&root);
@@ -979,6 +1126,43 @@ fn b13b_t10_op_resume_with_no_runtime_ends_by_what_the_journal_holds() {
 #[test]
 fn b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause() {
     let temp = TempDir::new().expect("tempdir");
+    for replaced in [false, true] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{replaced}")));
+        let root = running(
+            temp.path(),
+            &format!("guard-rollback-{replaced}"),
+            &host,
+            APPLIES,
+        );
+        let old = file_hash(&root);
+        host.crash_after.set(Some(3));
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        let id = &line["operation_id"];
+        let current = file_hash(&root);
+        if replaced {
+            host.runtime.pause_as(TARGET, REMOVING);
+        }
+        let (answer, exit) = rescue_line(&host, &root, "undo", json!({"op":id}));
+        if replaced {
+            assert_ne!(exit, 0, "{answer}");
+            assert_eq!(file_hash(&root), current);
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+            assert_eq!(request_words(&host).len(), 2);
+        } else {
+            assert_eq!(exit, 0, "{answer}");
+            assert_eq!(file_hash(&root), old);
+            assert_eq!(host.runtime.pause_of(TARGET), None);
+            assert_eq!(
+                request_words(&host),
+                [
+                    "dry run".to_owned(),
+                    format!("pause {TARGET} {REMOVING}"),
+                    format!("resume {TARGET}")
+                ]
+            );
+        }
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "undo-before", &host, APPLIES);
     let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
