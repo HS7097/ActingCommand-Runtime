@@ -47,6 +47,7 @@ use crate::bridge::{self, Context};
 use crate::gesture::{
     self, Leg, Pad, Phase, Report, StreamWay, StreamWays, Streams, TouchRequest, Unsent,
 };
+use crate::usb_decode::{DecodeEvidence, DecodeInput};
 use crate::usb_video::{VideoEvidence, VideoSample};
 use idevice::provider::RsdProvider;
 use idevice::services::core_device::hid::{
@@ -439,7 +440,8 @@ trait Screen {
     async fn stop(&mut self) -> Result<(), ErrorKind>;
     /// The display service's status of its media stream server, by `by` ([`read_value`]).
     async fn status(&mut self, by: Instant) -> (Part, Option<serde_json::Value>);
-    fn video_evidence(&self) -> Option<VideoEvidence>;
+    /// Freeze the format result and the optional verification input before the stop.
+    fn finish_sample(&mut self) -> (Option<VideoEvidence>, Option<DecodeInput>);
     /// The HID service connected (`hid_connection`) and its list of surfaces read
     /// (`hid_surfaces`), which must hold the main touchscreen.
     async fn touchscreen(&mut self) -> Result<(), Trouble>;
@@ -622,8 +624,11 @@ impl Screen for Phone<'_> {
         }
     }
 
-    fn video_evidence(&self) -> Option<VideoEvidence> {
-        self.video_sample.as_ref().map(VideoSample::evidence)
+    fn finish_sample(&mut self) -> (Option<VideoEvidence>, Option<DecodeInput>) {
+        match &mut self.video_sample {
+            Some(sample) => (Some(sample.evidence()), sample.take_decode_input()),
+            None => (None, None),
+        }
     }
 
     async fn touchscreen(&mut self) -> Result<(), Trouble> {
@@ -823,11 +828,13 @@ pub async fn stream(
     target: &Target,
     hold_ms: u64,
     ways: StreamWays,
+    verify_decode: bool,
     context: &Context,
 ) -> Result<Line, Failure> {
     let (device, mut tunnel, handshake) = tunnel_to(target, context).await?;
     let deadlines = Deadlines::of(context);
     let mut line = stream_line(device.device_id, hold_ms, ways, target.usb_only());
+    line.decode = verify_decode.then(DecodeEvidence::default);
     context.enter(Stage::DisplayConnection);
     let display = match connect::<Display>(&mut tunnel, &handshake).await {
         Ok(display) => display,
@@ -837,7 +844,7 @@ pub async fn stream(
         }
     };
     let mut phone = Phone::new(display, &mut tunnel, &handshake, context);
-    phone.video_sample = target.usb_only().then(VideoSample::default);
+    phone.video_sample = target.usb_only().then(|| VideoSample::new(verify_decode));
     streamed(&mut phone, ways, deadlines, &mut line).await;
     Ok(Line::Stream(line))
 }
@@ -856,6 +863,7 @@ fn stream_line(device: u32, hold_ms: u64, ways: StreamWays, usb_only: bool) -> S
         stream: StreamFacts::default(),
         preflight: None,
         video_evidence: None,
+        decode: None,
         status: None,
         stopped_status: None,
         problem: None,
@@ -878,6 +886,7 @@ async fn streamed<S: Screen>(
     line: &mut StreamLine,
 ) {
     let usb_only = line.usb_only == Some(true);
+    let mut decode_input = None;
     if usb_only {
         screen.enter(Stage::StreamPreflight);
         let status = screen.status(deadlines.gesture).await.0;
@@ -910,9 +919,30 @@ async fn streamed<S: Screen>(
         line.status = Some(screen.status(deadlines.lift).await.0);
         // Never let packets first observed during teardown complete the sample.
         if usb_only {
-            line.video_evidence = screen.video_evidence();
+            (line.video_evidence, decode_input) = screen.finish_sample();
         }
     }
+    let active = line.status.as_ref().is_some_and(|part| {
+        part.occupancy == Some(Occupancy::Occupied)
+            && part.sessions == Some(ways.streams.legs().len())
+    });
+    let format = line
+        .video_evidence
+        .as_ref()
+        .is_some_and(VideoEvidence::confirmed);
+    // Preserve the first failed check of the verification run, even if stopping also fails.
+    // Always run the usual teardown; the stop result and readback have their own fields.
+    let before_stop = if line.decode.is_some() && started.is_ok() {
+        if !format || !decode_input.as_ref().is_some_and(DecodeInput::complete) {
+            Some((Problem::VideoEvidenceIncomplete, None))
+        } else if !active {
+            Some((Problem::StreamActivityUnconfirmed, None))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let left_on = ways.leave_on && started.is_ok();
     let stopped = if left_on {
         facts.stopped = Some(false);
@@ -925,26 +955,27 @@ async fn streamed<S: Screen>(
         line.stopped_status = Some(screen.status(deadlines.last).await.0);
     }
     line.stream = facts;
-    (line.problem, line.error_kind) = split(started.err().or(stopped));
+    (line.problem, line.error_kind) = split(started.err().or(before_stop).or(stopped));
     if usb_only && line.problem.is_none() {
-        line.problem = if !line.status.as_ref().is_some_and(|part| {
-            part.occupancy == Some(Occupancy::Occupied)
-                && part.sessions == Some(ways.streams.legs().len())
-        }) {
+        line.problem = if !active {
             Some(Problem::StreamActivityUnconfirmed)
         } else if line.stopped_status.as_ref().and_then(|part| part.occupancy)
             != Some(Occupancy::Idle)
         {
             Some(Problem::StreamIdleUnconfirmed)
-        } else if !line
-            .video_evidence
-            .as_ref()
-            .is_some_and(VideoEvidence::confirmed)
-        {
+        } else if !format {
             Some(Problem::VideoEvidenceIncomplete)
         } else {
             None
         };
+        if line.problem.is_none() && line.decode.is_some() {
+            screen.enter(Stage::VideoDecode);
+            let evidence = DecodeEvidence::verify(decode_input, deadlines.last.into_std());
+            if !evidence.confirmed() {
+                line.problem = Some(Problem::VideoDecodeFailed);
+            }
+            line.decode = Some(evidence);
+        }
     }
 }
 
@@ -1236,6 +1267,7 @@ mod tests {
         status: Option<serde_json::Value>,
         usb_statuses: std::collections::VecDeque<Part>,
         video: Option<VideoEvidence>,
+        decode_input: Option<DecodeInput>,
         asked: Vec<Asked>,
         stages: Vec<Stage>,
         sent: Vec<Report>,
@@ -1250,6 +1282,7 @@ mod tests {
                 status,
                 usb_statuses: Default::default(),
                 video: None,
+                decode_input: None,
                 asked: Vec::new(),
                 stages: Vec::new(),
                 sent: Vec::new(),
@@ -1320,8 +1353,8 @@ mod tests {
             }
         }
 
-        fn video_evidence(&self) -> Option<VideoEvidence> {
-            self.video
+        fn finish_sample(&mut self) -> (Option<VideoEvidence>, Option<DecodeInput>) {
+            (self.video, self.decode_input.take())
         }
 
         async fn touchscreen(&mut self) -> Result<(), Trouble> {
@@ -1476,7 +1509,7 @@ mod tests {
         assert_eq!(line.problem, None);
         let legacy = value(&line);
         assert_eq!(legacy["device"], 4);
-        for key in ["usb_only", "preflight", "video_evidence"] {
+        for key in ["usb_only", "preflight", "video_evidence", "decode"] {
             assert!(legacy.get(key).is_none());
         }
 
@@ -1595,8 +1628,90 @@ mod tests {
             assert!(shown.get("device").is_none());
             assert_eq!(shown["usb_only"], true);
             assert_eq!(shown["preflight"]["occupancy"], "idle");
+            assert!(shown.get("decode").is_none());
             assert_eq!(Line::Stream(answer).answered(), problem.is_none());
         }
+
+        // The exact same framing fixture is deliberately not a valid HEVC bitstream. A
+        // verifier must feed it to the decoder only after the stop and idle readback.
+        for after in [busy.clone(), idle.clone()] {
+            let mut verify = VideoSample::new(true);
+            verify.negotiated(&group);
+            verify.datagram(&packet(1, 100, 32));
+            verify.datagram(&packet(2, 100, 33));
+            verify.datagram(&packet(3, 100, 34));
+            verify.datagram(&packet(4, 100 | 0x80, 19));
+            assert!(verify.evidence().confirmed());
+            let mut screen = TestScreen::new(None);
+            screen.usb_statuses = [idle.clone(), busy.clone(), after.clone()].into();
+            screen.video = Some(verify.evidence());
+            screen.decode_input = verify.take_decode_input();
+            let mut answer = stream_line(4, 100, ways, true);
+            answer.decode = Some(DecodeEvidence::default());
+            let deadlines = screen.deadlines();
+            on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
+            assert_eq!(
+                screen.asked,
+                [
+                    Status,
+                    Bind(Leg::Video),
+                    Start(Leg::Video),
+                    Status,
+                    Stop,
+                    Status
+                ]
+            );
+            let decode = value(&answer.decode);
+            if after == idle {
+                assert_eq!(answer.problem, Some(Problem::VideoDecodeFailed));
+                assert!(
+                    screen
+                        .stages
+                        .ends_with(&[Stage::StoppedStatus, Stage::VideoDecode])
+                );
+                assert_eq!(decode["state"], "invalid_bitstream");
+                assert_eq!(decode["measurement"]["output_frames"], 0);
+                assert_eq!(decode["measurement"]["flush_frames"], 0);
+                assert!(decode["measurement"].get("layout").is_none());
+            } else {
+                assert_eq!(answer.problem, Some(Problem::StreamIdleUnconfirmed));
+                assert_eq!(screen.stages.last(), Some(&Stage::StoppedStatus));
+                assert_eq!(decode["state"], "not_run");
+                assert!(decode.get("measurement").is_none());
+            }
+            assert!(!Line::Stream(answer).answered());
+        }
+        let mut unverified = VideoSample::new(true);
+        unverified.datagram(&packet(1, 100, 32));
+        assert_eq!(value(&unverified.evidence())["sample"], "unverified_source");
+        let mut wrong_source = VideoSample::new(true);
+        wrong_source.negotiated(&group);
+        let mut other = packet(1, 100, 32);
+        other[11] = 8;
+        wrong_source.datagram(&other);
+        assert_eq!(value(&wrong_source.evidence())["source_matches"], false);
+        assert_eq!(
+            value(&wrong_source.evidence())["sample"],
+            "unverified_source"
+        );
+        let mut partial = VideoSample::new(true);
+        partial.negotiated(&group);
+        for (seq, kind) in [(1, 32), (2, 33), (3, 34)] {
+            partial.datagram(&packet(seq, 100, kind));
+        }
+        partial.datagram(&packet(4, 100 | 0x80, 19));
+        assert!(partial.evidence().confirmed());
+        let mut unfinished = packet(5, 100, 1);
+        unfinished[7] = 1;
+        partial.datagram(&unfinished);
+        assert!(!partial.evidence().confirmed());
+        assert_eq!(value(&partial.evidence())["sample"], "incomplete");
+        let mut gap = VideoSample::new(true);
+        gap.negotiated(&group);
+        gap.datagram(&packet(1, 100, 32));
+        gap.datagram(&packet(3, 100, 34));
+        gap.read_failed();
+        assert_eq!(value(&gap.evidence())["sample"], "discontinuity");
 
         let Request::Release { streams, .. } =
             parsed(&["release", "--device", "4", "--streams", "video"])

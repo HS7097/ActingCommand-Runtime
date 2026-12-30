@@ -82,9 +82,10 @@ dictionary, which can name other applications), and (ACIB-APPSVC) of `launch` an
 `--via appservice`; of the application service's answer to a launch only the pid is shown, and of
 its answer to a signal nothing (the executable's location and the audit token they hold are never
 printed, logged or kept). (ACIB-TOUCH) The screen's media stream that
-`stream` and the gestures start is never stored or decoded. By default its datagrams are counted
+`stream` and the gestures start is never written to disk. By default its datagrams are counted
 as they are taken off their sockets, their bytes dropped unread. Only `stream --usb-only` examines
-a bounded sample in memory ("USB-only observations", below). By default, of the display answers only
+a bounded sample in memory, decoded only with `--verify-decode` ("USB-only observations",
+below). By default, of the display answers only
 their shape is shown (kinds, counts, booleans, member names cut as a service's name is), of a HID
 surface its number and usages and never its product's name, and of every error of these services
 only its kind. (ACIB-FRONT) The application state notifications `app-state-probe` (and,
@@ -1324,8 +1325,8 @@ stop, retry or change to the selected legs. This command changes device state an
 an independently exclusive window: a status read is **not** a lock. The library's stop is
 still `stopAll`. The in-stream `status` must show occupied with one session per requested
 leg (an observation to check, not an ownership test) and the `stopped_status` idle,
-otherwise `stream_activity_unconfirmed` or `stream_idle_unconfirmed`. Start and stop errors
-keep their precedence. Neither a session count nor a successful stop proves ownership.
+otherwise `stream_activity_unconfirmed` or `stream_idle_unconfirmed`. Without decode verification,
+start and stop errors keep their precedence. Neither a session count nor a successful stop proves ownership.
 
 The `video_evidence` of that same run is a format observation:
 
@@ -1338,12 +1339,44 @@ The `video_evidence` of that same run is a format observation:
   `rtcp_packets` separately from `rtp_packets`, gives the observed RTP `payload_type` and
   `source_matches` when comparable, never the source. `sample: hevc_headers` requires contiguous
   PT 100 RTP from one source, the three HEVC parameter sets (`parameter_sets`), a first
-  random-access slice and a marker at that timestamp. Sampling ends there or on a refusal
+  random-access slice and a marker at that timestamp. Format-only sampling ends there or on a refusal
   (`unsupported_payload`, `invalid_packet`, `discontinuity`, `limit`, `read_failed`); a short
   or empty sample is `incomplete`. PT 123 is not evidence of supported AVC video.
 - Missing or conflicting evidence, including a different source or payload, answers
-  `video_evidence_incomplete`, status 1. Status 0 establishes only the observed framing and
-  status checks, never decoded pixels, orientation, input eligibility or a live view.
+  `video_evidence_incomplete`, status 1. Without `--verify-decode`, status 0 establishes only
+  the observed framing and status checks.
+
+**Verifying a short sample.** Only `stream --usb-only` takes `--verify-decode`, once, with
+`--timeout-ms` no greater than its default of 30000. It uses the same start and stop and
+the same video socket. It sends nothing to a second stream and does not keep a stream on.
+
+- The sample requires an unambiguous screen answer and a matching RTP source before
+  reassembly (`unverified_source` otherwise). Within the same packet and byte limits, take
+  at most four complete, separately marked pictures, beginning with an IRAP after the
+  parameter sets. Keep at most 512 NAL units and 4 MiB of NAL data in memory. Reject a
+  sequence gap, incomplete fragment, malformed aggregation, reused picture timestamp,
+  missing first slice or unfinished last picture. Freeze the sample before cleanup.
+- The first failure stands; the stop result and the status after it are reported separately.
+  Decode only after successful sampling, activity checks, stop and idle readback. The
+  ordinary USB command has no `decode` field; when requested, `decode.state` remains
+  `not_run` if any prerequisite fails. A failure in verification is `video_decode_failed`,
+  status 1. No original service data, packet, decoded picture or image hash is returned.
+- One short-lived worker runs `rust_h265` single-threaded in display order. Its limit is
+  two seconds or the remaining command budget less the final 100 ms, whichever is shorter.
+  The worker owns only the sample. On timeout this one-shot command fails and exits. The
+  decoder limits each coded picture to 2,359,296 luma samples and an estimated 24 MiB of
+  picture state. These are per-picture limits, not a measured process footprint.
+- `decode.measurement`, when available, gives `output_frames` from normal display output,
+  `flush_frames` from draining at the end, and `elapsed_us` spent on this decode. Only an
+  observed frame supplies `layout`: cropped width and height, luma bit depth and chroma
+  format id. Count only frames with matching plane lengths and a stable layout. The sum
+  must match the completed pictures and there must be normal output. Only `decoded` passes;
+  `flush_only`, `incomplete`, `unexpected_output`, `invalid_bitstream`, `unsupported`,
+  `resource_limit`, `timed_out` and `worker_failed` do not.
+
+This checks whether the sample produces frames. The library can conceal damaged blocks.
+The result proves neither pixel accuracy nor sustained frame rate, orientation, ownership
+of another session, input eligibility or availability of a live window.
 
 **The ways (ACIB-WAYS).** Three options change how these commands go about the stream and the
 clearing, so that each step can be swapped in turn on the phone. None is the default: a command line
@@ -1824,7 +1857,7 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `notifications_enable_failed`, `notifications_read_failed`, `state_not_heard`,
 `state_unrecognized`, `stream_not_on`, `usb_device_missing`, `usb_device_ambiguous`,
 `stream_occupied`, `stream_status_unknown`, `stream_activity_unconfirmed`,
-`stream_idle_unconfirmed`, `video_evidence_incomplete`. The error kinds:
+`stream_idle_unconfirmed`, `video_evidence_incomplete`, `video_decode_failed`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
 with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of
 the touch commands, `device_refused` is the display service's or the HID service's own refusal,
@@ -1853,16 +1886,17 @@ front; ACIB-FRONT: `front` reads what agrees with it, and `app-state-probe` what
 state notifications give, whose source does not show whether turning them on brings an account
 of the present; ACIB-FRONT2: `front` reads the application's own notification too, which tells
 `Suspended` apart, and a view over the application is not known to: "Is it in front", above),
-keys and text (ACIB-TOUCH: touches are in it), pairing, mounting an image, the pictures of the
-screen's media stream (the USB sample checks only format evidence), and a mode that
+keys and text (ACIB-TOUCH: touches are in it), pairing, mounting an image, output of pictures
+from the screen's media stream, and a mode that
 stays up between requests.
 
 ## Clean room
 
 `acib` is built on the MIT-licensed Rust library `idevice` (pinned to one exact version in
 `Cargo.toml`), which the owner allowed as a dependency (board #479), and on public
-documentation. No code of another project is in it, and no build of another project is run by
-it or for it. (ACIB-3c) Which way `running`, `launch` and `stop` take, what they send and how
+documentation. The optional in-memory decode uses the unmodified `rust_h265` 0.5.0 crate
+under MIT ([notices](../../distribution/windows/acib-third-party-notices.md)). No other
+project's executable is used. (ACIB-3c) Which way `running`, `launch` and `stop` take, what they send and how
 they read the answers were derived from nothing but the library's own source and Apple's public
 documentation. (ACIB-3d) The ways of `stop`, and the reading of what the phone showed, were
 derived from the library's own source (0.1.68, and its repository's main branch for comparison),

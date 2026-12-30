@@ -2,8 +2,10 @@
 
 //! Format evidence for the existing short `stream --usb-only` command. No packet bytes, device
 //! values, timestamps or synchronization sources are in the answer. An offer is not an answer;
-//! an RTP payload type is not a codec. This checks framing, never decodes a picture.
+//! an RTP payload type is not a codec. Only an explicit request keeps a short prefix for
+//! verification, after the stop, by `usb_decode`.
 
+use crate::usb_decode::DecodeInput;
 use idevice::services::core_device::display_stream::{
     HevcDepacketizer, MediaNegotiationBlob, RtpPacket, is_rtcp, negotiation::STREAM_GROUP_SCREEN,
     parse_answer_media_blob,
@@ -12,7 +14,7 @@ use serde::Serialize;
 
 const MAX_ANSWER: usize = 64 * 1024;
 const MAX_PACKETS: u32 = 4096;
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 4 * 1024 * 1024;
 // idevice 0.1.68, display_stream/{negotiation,hevc}.rs. PT 123 also occurs in the offer,
 // but this library provides no corresponding evidence of AVC framing on the wire.
 const HEVC_PT: u8 = 100;
@@ -32,10 +34,11 @@ enum Negotiation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
-enum Sample {
+pub(crate) enum Sample {
     #[default]
     Incomplete,
     UnsupportedPayload,
+    UnverifiedSource,
     InvalidPacket,
     Discontinuity,
     Limit,
@@ -70,7 +73,7 @@ impl VideoEvidence {
 }
 
 /// Private to a single socket. Bound the input to the library's fragment and reorder buffers;
-/// drain complete NALs immediately. Stop sampling at the first marked random-access picture.
+/// drain complete NALs immediately. Format-only sampling ends at the first marked IRAP.
 #[derive(Default)]
 pub struct VideoSample {
     evidence: VideoEvidence,
@@ -80,11 +83,30 @@ pub struct VideoSample {
     bytes: usize,
     hevc: HevcDepacketizer,
     irap: Option<u32>,
+    decode: Option<DecodeInput>,
 }
 
 impl VideoSample {
+    pub fn new(verify_decode: bool) -> Self {
+        Self {
+            decode: verify_decode.then(DecodeInput::default),
+            ..Self::default()
+        }
+    }
+
+    /// Freeze the same prefix as the format evidence before any teardown drain.
+    pub fn take_decode_input(&mut self) -> Option<DecodeInput> {
+        self.decode.take()
+    }
+
     pub fn evidence(&self) -> VideoEvidence {
-        self.evidence
+        let mut evidence = self.evidence;
+        if evidence.sample == Sample::HevcHeaders
+            && self.decode.as_ref().is_some_and(|input| !input.complete())
+        {
+            evidence.sample = Sample::Incomplete;
+        }
+        evidence
     }
 
     pub fn answer(&mut self, answer: Option<&[u8]>) {
@@ -131,13 +153,22 @@ impl VideoSample {
     }
 
     pub fn read_failed(&mut self) {
-        self.evidence.sample = Sample::ReadFailed;
+        if self.decode.is_none()
+            || matches!(
+                self.evidence.sample,
+                Sample::Incomplete | Sample::HevcHeaders
+            )
+        {
+            self.evidence.sample = Sample::ReadFailed;
+        }
     }
 
     pub fn datagram(&mut self, data: &[u8]) {
         let evidence = &mut self.evidence;
-        if evidence.sample != Sample::Incomplete {
-            return;
+        match (&self.decode, evidence.sample) {
+            (Some(input), _) if input.full() => return,
+            (_, Sample::Incomplete) | (Some(_), Sample::HevcHeaders) => {}
+            _ => return,
         }
         if evidence.rtp_packets + evidence.rtcp_packets >= MAX_PACKETS
             || data.len() > MAX_BYTES - self.bytes
@@ -161,6 +192,16 @@ impl VideoSample {
             evidence.sample = Sample::UnsupportedPayload;
             return;
         }
+        if self.decode.is_some()
+            && (evidence.source_matches != Some(true)
+                || evidence.negotiation
+                    != (Negotiation::Screen {
+                        payload_type: HEVC_PT,
+                    }))
+        {
+            evidence.sample = Sample::UnverifiedSource;
+            return;
+        }
         if self.source.is_some_and(|source| source != packet.ssrc)
             || self.next.is_some_and(|next| next != packet.sequence_number)
         {
@@ -181,9 +222,21 @@ impl VideoSample {
         }
         self.source = Some(packet.ssrc);
         self.next = Some(packet.sequence_number.wrapping_add(1));
+        if let Some(input) = &mut self.decode
+            && let Err(failure) = input.packet(packet.timestamp, packet.marker, data)
+        {
+            evidence.sample = failure;
+            return;
+        }
         self.hevc
             .push(packet.sequence_number, packet.timestamp, packet.payload);
         let units = self.hevc.take_output();
+        if let Some(input) = &mut self.decode
+            && let Err(failure) = input.collect(&units, packet.marker)
+        {
+            evidence.sample = failure;
+            return;
+        }
         evidence.parameter_sets = self.hevc.has_parameter_sets();
         // A complete, non-empty first slice (first_slice_segment_in_pic_flag) following all
         // three parameter sets, and a frame boundary at that same timestamp. An inserted AUD

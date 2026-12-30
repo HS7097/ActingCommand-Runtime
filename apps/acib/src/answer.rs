@@ -45,6 +45,7 @@ use crate::matching::Look;
 use crate::redact;
 use crate::stopping::Verdict;
 use crate::tap::{PhoneSent, Reads};
+use crate::usb_decode::DecodeEvidence;
 use crate::usb_video::VideoEvidence;
 use serde::{Serialize, Serializer};
 use std::time::Duration;
@@ -312,6 +313,8 @@ pub enum Problem {
     StreamIdleUnconfirmed,
     /// The answer and the media sample do not establish a video format together.
     VideoEvidenceIncomplete,
+    /// The requested USB sample did not pass decoding; `decode` tells why.
+    VideoDecodeFailed,
 }
 
 /// How a request failed, by this program's own words: what the library's error tells apart, and
@@ -1173,6 +1176,8 @@ pub enum Stage {
     StreamStatus,
     /// `stream --usb-only`: read the status before any start.
     StreamPreflight,
+    /// In-memory verification after the USB stream has stopped and the display answered idle.
+    VideoDecode,
     /// (ACIB-TOUCH) `stream` and the gestures: the stream's two sockets inside the tunnel, then the
     /// start of the audio stream and of the video stream, each answered.
     StreamStart,
@@ -2233,6 +2238,8 @@ pub struct StreamLine {
     pub preflight: Option<Part>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_evidence: Option<VideoEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode: Option<DecodeEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<Part>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4158,6 +4165,7 @@ mod tests {
                 "stream_activity_unconfirmed",
             ),
             (Problem::StreamIdleUnconfirmed, "stream_idle_unconfirmed"),
+            (Problem::VideoDecodeFailed, "video_decode_failed"),
             (
                 Problem::VideoEvidenceIncomplete,
                 "video_evidence_incomplete",

@@ -421,7 +421,8 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
             device: target,
             hold_ms,
             ways,
-        } => hid::stream(&target, hold_ms, ways, context)
+            verify_decode,
+        } => hid::stream(&target, hold_ms, ways, verify_decode, context)
             .await
             .map(|line| Printed::line(context.timed(line))),
         Request::Touch {

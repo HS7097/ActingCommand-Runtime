@@ -17,7 +17,8 @@
 //! acib stop        <device> --bundle <id> --via <kill> [--wait-ms <ms>] [--timeout-ms <ms>]
 //! acib probe       <device> [--wait-ms <ms>]               [--timeout-ms <ms>]
 //! acib hid-probe   <device> [--usb-only] [--wait-ms <ms>]  [--timeout-ms <ms>]
-//! acib stream      <device> [--hold-ms <ms>] [--streams <s>] [--leave-on|--usb-only] [--timeout-ms <ms>]
+//! acib stream      <device> [--hold-ms <ms>] [--streams <s>]
+//!                  [--leave-on|--usb-only [--verify-decode]] [--timeout-ms <ms>]
 //! acib tap         <device> <frame> --at <x,y> [--repeat <n> [--every-ms <ms>]] [<ways>]
 //!                  [--timeout-ms <ms>]
 //! acib long-tap    <device> <frame> --at <x,y> [--hold-ms <ms>] [<ways>] [--timeout-ms <ms>]
@@ -84,7 +85,7 @@
 //! variable name that cannot be one, a bundle identifier that cannot be one, an option the
 //! command does not take.
 //! `--usb-only` requires the key and salt variable on `hid-probe` or `stream`, never
-//! a mux number or `--leave-on`.
+//! a mux number or `--leave-on`. Only `stream --usb-only` takes `--verify-decode`.
 
 use crate::answer::{CommandName, Expected, Reader, ServiceWay, Signal, StopWay, Way};
 use crate::gesture::{self, StreamWays, Streams, TouchOptions, TouchRequest};
@@ -248,6 +249,7 @@ pub enum Request {
         device: Target,
         hold_ms: u64,
         ways: StreamWays,
+        verify_decode: bool,
     },
     /// (ACIB-TOUCH) `tap`, `long-tap`, `swipe` or `drag`: one gesture.
     Touch {
@@ -430,6 +432,7 @@ pub struct Invocation {
 #[derive(Default)]
 struct Options {
     usb_only: bool,
+    verify_decode: bool,
     device: Option<u32>,
     device_key: Option<String>,
     key_salt: Option<String>,
@@ -470,13 +473,20 @@ struct Options {
 /// ACIB-APPSVC: `launch`'s `--via` of a word other than `instruments` and `appservice`, `--signal`
 /// of a word not [`Signal`]'s or beside anything but `stop` of the application service,
 /// ACIB-DEFAULT: without `--via` or with `--via appservice`). Every option but
-/// `--relaunch`, `--usb-only` and (ACIB-WAYS) `--leave-on` takes the argument after it
+/// `--relaunch`, `--usb-only`, `--verify-decode` and (ACIB-WAYS) `--leave-on` takes the argument after it
 /// as its value, whatever it is.
 pub fn parse(arguments: &[String]) -> Option<Invocation> {
     let (command, given) = arguments.split_first()?;
     let mut options = Options::default();
     let mut rest = given.iter();
     while let Some(option) = rest.next() {
+        if option == "--verify-decode" {
+            if options.verify_decode || command != "stream" {
+                return None;
+            }
+            options.verify_decode = true;
+            continue;
+        }
         if option == "--usb-only" {
             if options.usb_only || !matches!(command.as_str(), "hid-probe" | "stream") {
                 return None;
@@ -553,6 +563,7 @@ pub fn parse(arguments: &[String]) -> Option<Invocation> {
 fn devices(options: Options) -> Option<Request> {
     let Options {
         usb_only: false,
+        verify_decode: false,
         device: None,
         device_key: None,
         key_salt,
@@ -588,6 +599,7 @@ fn devices(options: Options) -> Option<Request> {
 fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Request> {
     let Options {
         usb_only,
+        verify_decode,
         device,
         device_key,
         key_salt,
@@ -614,6 +626,9 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
         None => None,
         Some(word) => Some(Signal::from_word(&word)?),
     };
+    if verify_decode && (!usb_only || timeout_ms > DEFAULT_TIMEOUT_MS) {
+        return None;
+    }
     let target = match (device, device_key, key_salt) {
         (Some(number), None, None) if !usb_only => Target::Number(number),
         (None, Some(key), Some(salt_variable)) if !usb_only || !touch.leave_on => Target::Key {
@@ -742,6 +757,7 @@ fn on_a_device(command: &str, options: Options, timeout_ms: u64) -> Option<Reque
             device: target,
             hold_ms: gesture::stream_hold(&touch, timeout_ms)?,
             ways: gesture::stream_ways(&touch)?,
+            verify_decode,
         },
         (
             "tap" | "long-tap" | "swipe" | "drag",
@@ -2820,6 +2836,22 @@ mod tests {
             assert!(request(&[verb, "--device", "4", "--usb-only"]).is_none());
             assert!(request(&with(&line, &["--leave-on"])).is_none());
             assert!(request(&with(&line, &["--usb-only"])).is_none());
+            let verify = with(&line, &["--verify-decode"]);
+            if verb == "stream" {
+                assert!(matches!(
+                    request(&verify),
+                    Some(Request::Stream {
+                        verify_decode: true,
+                        ..
+                    })
+                ));
+                assert!(request(&with(&verify, &["--leave-on"])).is_none());
+                assert!(request(&with(&verify, &["--verify-decode"])).is_none());
+                assert!(request(&with(&verify, &["--timeout-ms", "30001"])).is_none());
+                assert!(request(&with(&["stream", "--verify-decode"], &line[2..])).is_none());
+            } else {
+                assert!(request(&verify).is_none());
+            }
             line[0] = "release";
             assert!(request(&line).is_none());
         }
@@ -2828,6 +2860,7 @@ mod tests {
             Some(Request::Stream {
                 device: Target::Number(4),
                 hold_ms: gesture::DEFAULT_STREAM_HOLD_MS,
+                verify_decode: false,
                 ways: StreamWays {
                     streams: Streams::AudioVideo,
                     leave_on: false,
@@ -2846,6 +2879,7 @@ mod tests {
             Some(Request::Stream {
                 device: Target::Number(4),
                 hold_ms: 0,
+                verify_decode: false,
                 ways: StreamWays {
                     streams: Streams::Video,
                     leave_on: true,
@@ -2857,6 +2891,7 @@ mod tests {
             Some(Request::Stream {
                 device: Target::Number(4),
                 hold_ms: gesture::DEFAULT_STREAM_HOLD_MS,
+                verify_decode: false,
                 ways: StreamWays {
                     streams: Streams::AudioVideo,
                     leave_on: true,

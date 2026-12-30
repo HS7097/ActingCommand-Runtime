@@ -38,6 +38,7 @@ mod redact;
 mod stages;
 mod stopping;
 mod tap;
+mod usb_decode;
 mod usb_video;
 
 use answer::{Failure, Line, Problem};
@@ -220,7 +221,7 @@ mod tests {
     /// (ACIB-3d, fix round 2) Every source file of `acib`, by its path under `src/`, with its text.
     /// A file added under `src/` is added here (its path and `include_str!` of it), or
     /// [`the_source_names_none_of_the_calls_this_program_never_makes`] fails, naming it.
-    const SOURCES: [(&str, &str); 18] = [
+    const SOURCES: [(&str, &str); 19] = [
         ("answer.rs", include_str!("answer.rs")),
         ("args.rs", include_str!("args.rs")),
         ("bridge.rs", include_str!("bridge.rs")),
@@ -238,6 +239,7 @@ mod tests {
         ("stages.rs", include_str!("stages.rs")),
         ("stopping.rs", include_str!("stopping.rs")),
         ("tap.rs", include_str!("tap.rs")),
+        ("usb_decode.rs", include_str!("usb_decode.rs")),
         ("usb_video.rs", include_str!("usb_video.rs")),
     ];
 
@@ -457,7 +459,14 @@ mod tests {
         );
         assert_eq!(
             dependencies(include_str!("../Cargo.toml")),
-            ["idevice", "serde", "serde_json", "sha2", "tokio"]
+            [
+                "idevice",
+                "rust_h265",
+                "serde",
+                "serde_json",
+                "sha2",
+                "tokio"
+            ]
         );
     }
 }
