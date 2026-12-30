@@ -34,8 +34,10 @@ same. Opening a window neither pauses work nor gives control of the device.
   first displays a stream that another view or a session already has, the Runtime checks the
   emulator's current name, running state and port against the same registration. A different
   name needs an immediate second reading; the second answer replaces the whole first one.
-  A confirmed change invalidates the binding for video. An inconclusive check ends only the
-  requesting window `stream_failed`. This read does not change work, pauses or any session.
+  A conflicting port is decisive even without a name. A confirmed stop also retires all windows
+  on that binding. A new window can verify a restart under the same name and port without
+  resuming work or requiring a self-check. An inconclusive check ends only the requesting
+  window `stream_failed`. This read does not change work, pauses or any session.
   Checks run off the request and writer threads, at most one at a time per device. Concurrent
   first readers of the same source and registration share a check; later windows check anew.
 - **Video only.** The open answers `source: stream` and `capture_backend: scrcpy`, even while

@@ -120,6 +120,9 @@ struct DeviceState {
     /// A poll can see a new port while a pause prevents recognition. Block the whole device
     /// until each conflicting application has had its binding checked, even with no view open.
     awaiting_binding: BTreeSet<InstanceId>,
+    /// Unlike a changed port, a stopped emulator needs no new binding. A new window can
+    /// verify its return directly; a preview must not reopen on the old cached On reading.
+    awaiting_restart: bool,
     /// One bounded Manager read per device at a time, even across a change of binding.
     checking: Weak<WindowRead>,
     /// A phone's video is for explicit windows only, even if a preview lists the alias.
@@ -222,6 +225,7 @@ struct WindowRead {
 #[derive(Clone, Copy)]
 enum TargetReading {
     Same,
+    Stopped,
     Conflict,
     Unknown,
     Failed,
@@ -255,7 +259,7 @@ impl ViewDisplay {
         state.awaiting_binding.is_empty()
             && match &self.window {
                 Some(target) => Arc::ptr_eq(&state.registration, &target.registration),
-                None => !state.handset,
+                None => !state.handset && !state.awaiting_restart,
             }
     }
 
@@ -343,6 +347,8 @@ enum BindingChange {
     Changed(InstanceId),
     /// A different endpoint was reported, but has not been bound.
     Conflict(InstanceId),
+    /// The process ended; the next process needs a fresh identity check even at the same port.
+    Stopped,
 }
 
 impl DeviceStream {
@@ -354,8 +360,14 @@ impl DeviceStream {
     /// the registry writer, finishes any close. A preview may ask again on the new device.
     fn invalidate_binding(&self, change: BindingChange) {
         let mut state = self.state();
+        self.invalidate_held_binding(&mut state, change);
+    }
+
+    fn invalidate_held_binding(&self, state: &mut DeviceState, change: BindingChange) {
+        state.awaiting_restart = matches!(change, BindingChange::Stopped);
         match change {
             BindingChange::Replaced => state.awaiting_binding.clear(),
+            BindingChange::Stopped => {}
             BindingChange::Changed(id) => {
                 state.awaiting_binding.remove(&id);
             }
@@ -569,6 +581,11 @@ impl HostShared {
                 .streams
                 .device(self.device_key(id))
                 .invalidate_binding(BindingChange::Conflict(id));
+        } else if port == Some(endpoint.port())
+            && name == Some(binding.instance_name())
+            && let Some(device) = self.known_display(instance.instance_id())
+        {
+            device.state().awaiting_restart = false;
         }
     }
 
@@ -576,7 +593,9 @@ impl HostShared {
     /// keep their withdrawn pins; only a new one can use this confirmation.
     pub(super) fn confirm_display_binding(&self, instance_id: InstanceId) {
         if let Some(device) = self.known_display(instance_id) {
-            device.state().awaiting_binding.remove(&instance_id);
+            let mut state = device.state();
+            state.awaiting_binding.remove(&instance_id);
+            state.awaiting_restart = false;
         }
     }
 
@@ -650,24 +669,31 @@ impl HostShared {
         let Some(first) = sample() else {
             return Ok(TargetReading::Unknown);
         };
-        let Some(name) = first.instance_name.as_deref() else {
-            return Ok(TargetReading::Unknown);
-        };
-        let state = if name == binding.instance_name() {
-            first
-        } else {
+        let state = if let Some(name) = first.instance_name.as_deref()
+            && name != binding.instance_name()
+        {
             let Some(second) = sample() else {
                 return Ok(TargetReading::Unknown);
             };
-            match second.instance_name.as_deref() {
-                Some(again) if again == name => return Ok(TargetReading::Conflict),
-                Some(again) if again == binding.instance_name() => second,
-                _ => return Ok(TargetReading::Unknown),
+            if second.instance_name.as_deref() == Some(name) {
+                return Ok(TargetReading::Conflict);
             }
+            second
+        } else {
+            first
         };
+        // An absent or unsettled name cannot prove identity. It does not erase a definite
+        // stop or a conflicting port in the effective (possibly second) status.
         Ok(match state.adb_port {
             Some(port) if port != 0 && port != read.endpoint.port() => TargetReading::Conflict,
-            Some(port) if port != 0 && state.running() => TargetReading::Same,
+            _ if !state.process_started => TargetReading::Stopped,
+            Some(port)
+                if port != 0
+                    && state.running()
+                    && state.instance_name.as_deref() == Some(binding.instance_name()) =>
+            {
+                TargetReading::Same
+            }
             _ => TargetReading::Unknown,
         })
     }
@@ -695,19 +721,26 @@ impl HostShared {
         {
             return Ok(false);
         }
+        // Check and retire the very same generation under one lock, never a successor
+        // opened between testing the pin and applying a late result.
+        let mut state = device.state();
+        if !Arc::ptr_eq(&state.registration, &read.registration)
+            || state.controls != 0
+            || (read.stream.is_none()
+                && matches!(state.phase, StreamPhase::Opening)
+                && state.taken_down)
         {
-            let state = device.state();
-            if !Arc::ptr_eq(&state.registration, &read.registration)
-                || state.controls != 0
-                || (read.stream.is_none()
-                    && matches!(state.phase, StreamPhase::Opening)
-                    && state.taken_down)
-            {
-                return Ok(false);
-            }
+            return Ok(false);
         }
-        if matches!(result, TargetReading::Conflict) {
-            device.invalidate_binding(BindingChange::Conflict(instance_id));
+        match result {
+            TargetReading::Same => state.awaiting_restart = false,
+            TargetReading::Stopped => {
+                device.invalidate_held_binding(&mut state, BindingChange::Stopped);
+            }
+            TargetReading::Conflict => {
+                device.invalidate_held_binding(&mut state, BindingChange::Conflict(instance_id));
+            }
+            TargetReading::Unknown | TargetReading::Failed => {}
         }
         Ok(matches!(result, TargetReading::Same))
     }

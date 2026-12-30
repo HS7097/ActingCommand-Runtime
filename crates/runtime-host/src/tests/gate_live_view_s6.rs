@@ -64,6 +64,8 @@
 //   Under a pause a poll or an explicit discovery can see a different port before the binding
 //   changes. Neither an existing view nor a new window may use the old port then.
 //   Between polls a window checks the name and port on each open and before borrowing a stream.
+//   A confirmed stop retires all old windows even if a new process later reuses the port;
+//   an absent name does not hide a conflicting port.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -2612,4 +2614,54 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
     assert!(!session.has_ended());
     assert!(managed.displays.steps().is_empty());
     managed.host.close().expect("close host");
+
+    // A later window observes a stop that the periodic watch missed. Even while paused, an
+    // actual fresh read can prove the same emulator is running on its registered port again.
+    // Exercise each observation both directly and as the whole replacement for an alien name.
+    for confirming in [false, true] {
+        let managed = Managed::start(4_664, named());
+        managed.on_controlled_emulator();
+        let paused = pause(&managed.host, instance_scope(ALIAS), 4_665);
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+        let pauses = managed.host.scheduling_pauses_for_test().expect("pause");
+        let emulator = &managed.state.emulator;
+        emulator.script_read(running());
+        let old = managed.window(managed.console);
+        managed.live(&old);
+        if confirming {
+            emulator.script_read(other());
+        }
+        emulator.script_read(emulator_controller::stopped_state());
+        let stopped = managed.window(connection(4_666));
+        ended_without_picture(&managed, &stopped, LiveViewEnd::InstanceRemoved);
+        assert_eq!(managed.status(&old).end, Some(LiveViewEnd::InstanceRemoved));
+        managed.becomes(DisplayStreamForTest::Closed);
+
+        emulator.script_read(running());
+        let fresh = managed.window(connection(4_667));
+        managed.live(&fresh);
+        assert_eq!(managed.displays.opens(), 2);
+        assert_eq!(managed.status(&old).end, Some(LiveViewEnd::InstanceRemoved));
+        if confirming {
+            emulator.script_read(other());
+        }
+        emulator.script_read(crate::InstanceState {
+            instance_name: None,
+            adb_port: Some(FAKE_EMULATOR_ADB_PORT + 1),
+            ..running()
+        });
+        let shifted = managed.window(connection(4_668));
+        ended_without_picture(&managed, &shifted, LiveViewEnd::InstanceRemoved);
+        assert_eq!(
+            managed.status(&fresh).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        managed.becomes(DisplayStreamForTest::Closed);
+        assert_eq!(managed.displays.opens(), 2);
+        assert_eq!(
+            managed.host.scheduling_pauses_for_test().expect("pause"),
+            pauses
+        );
+        managed.host.close().expect("close host");
+    }
 }
