@@ -30,6 +30,14 @@ same. Opening a window neither pauses work nor gives control of the device.
   (otherwise `live_view_unsupported`). The window stays on that binding. Removing the instance,
   losing the binding or replacing the device ends the window `instance_removed`, even if the
   alias is reused. This includes a changed emulator port or a discovered emulator that stops.
+- **Discovered emulators.** Before opening or reopening video for a window, and before a window
+  first displays a stream that another view or a session already has, the Runtime checks the
+  emulator's current name, running state and port against the same registration. A different
+  name needs an immediate second reading; the second answer replaces the whole first one.
+  A confirmed change invalidates the binding for video. An inconclusive check ends only the
+  requesting window `stream_failed`. This read does not change work, pauses or any session.
+  Checks run off the request and writer threads, at most one at a time per device. Concurrent
+  first readers of the same source and registration share a check; later windows check anew.
 - **Video only.** The open answers `source: stream` and `capture_backend: scrcpy`, even while
   starting the stream. Wait for an actual picture on the surface. The window follows an existing
   session stream when available, otherwise it asks for the device's shared read-only stream
@@ -348,8 +356,8 @@ name.
   (the shutdown, before the connections end) or `internal_failure` (its mailbox, its spares,
   its buffer, its writer or its thread failed, or a lock of the tap was poisoned). The failure
   of one view ends that view alone. A stream that is
-  withdrawn or ends ends no view, the managed one neither (S6, item 5); `stream_failed` is
-  **reserved**: nothing ends a view with it yet. An ended view is told to `LiveViewStatus` until the
+  withdrawn or ends ends no view, the managed one neither (S6, item 5). Only a window whose
+  emulator could not be verified ends `stream_failed`. An ended view is told to `LiveViewStatus` until the
   connection that opened it closes.
 - **A word added to `end` raises two interfaces in the same change** (since `ledger` 20):
   `runtime-client`, whose status answers it, and `ledger`, whose record of a view's end holds it
@@ -390,7 +398,7 @@ receipt. While no view is opened the ledger is byte for byte what it was.
 - **Every way to end a view is recorded**, once, with its word: a close, a lease that ran out, the
   connection that ended, the application removed, a frame that outgrew the surface, a failure of the
   view, the shutdown. They all pass the hub's one end of a view. No view replaces another, so there
-  is no word for that, and `stream_failed` is reserved (above).
+  is no word for that.
 - **The two counts nothing writes yet** mean this from the start, since the slice that writes them
   raises no revision. `idle_captures`: the tries, while no work held the device, to take a frame of
   it for its views alone, made while this view was open; every try counts, whether it gave a frame
