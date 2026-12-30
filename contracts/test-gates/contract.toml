@@ -293,7 +293,9 @@ tests = [
 incident = ["#308 SEL-L4a"]
 
 # Per-operation receipt waits by their contract values
-# Revision 48: LiveViewControl waits by action, including the gesture's own duration (gate_c1).
+# Revision 48: LiveViewControl waits by action, including the longer of emulator confirmation
+# and phone cleanup before refresh, gesture duration and release cleanup (gate_c1).
+# An ordinary preview keeps its close budget.
 [[gate]]
 key = "R1"
 coverage = "Y"
@@ -571,6 +573,7 @@ incident = ["#336 PKG-S4"]
 
 # Latch rules (#382 C-2 G5, ScriptedRuntime): a fatal rejection, a receipt-header timeout, an end of stream before the deadline and another owner epoch on the reconnect latch the client, and its next call never reaches the Runtime; a non-fatal rejection does not latch. An input whose receipt never came keeps its request context and is sent once (replaces test plan §4 #7)
 # Revision 48: no second window input after a lost reply; a reply for another view latches the client.
+# A dropped window close, renew or status keeps its original transport error without a reconnect.
 [[gate]]
 key = "R2"
 coverage = "Y"

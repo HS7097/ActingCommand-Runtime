@@ -134,6 +134,8 @@ pub(super) struct FakeState {
     // other result, the state reads and the binding come from the scripted controller
     // (HOST-I1).
     emulator_control: AtomicBool,
+    // The configured backend pair's real profile when the scripted emulator serves a window.
+    emulator_profile: Option<actingcommand_contract::EmulatorCapabilityProfile>,
     emulator_stopped: AtomicBool,
     hold_android_boot: AtomicBool,
     android_down: AtomicBool,
@@ -490,6 +492,20 @@ impl InputBackend for FakeBackend {
 
     fn tap(&mut self, _witness: &actingcommand_contract::FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
         self.input(InputAction::Tap { x, y })
+    }
+
+    fn tap_in_frame(
+        &mut self,
+        witness: &actingcommand_contract::FencedWrite,
+        x: i32,
+        y: i32,
+        context: &actingcommand_device::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        if self.state.acipb_capture() {
+            let tap = actingcommand_device::InputBridgeGesture::Tap { at: (x, y) };
+            context.check.before_press(Some(tap.planned().0))?;
+        }
+        self.tap(witness, x, y)
     }
 
     fn long_tap(
@@ -1913,11 +1929,15 @@ impl FakeProvider {
     fn resolve_registered(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
         let entry = self.entries.get(instance_alias)?;
         if entry.state.emulator_control.load(Ordering::Acquire) {
-            return Some(fake_placed_instance(
+            let mut resolved = fake_placed_instance(
                 entry.instance_id,
                 entry.state.emulator.placed(),
                 entry.state.emulator.bound_port(),
-            ));
+            );
+            if let Some(profile) = &entry.state.emulator_profile {
+                resolved = resolved.with_capabilities(profile.clone());
+            }
+            return Some(resolved);
         }
         let replaced = self.replaced.lock().expect("the replaced entries");
         if let Some(resolved) = replaced

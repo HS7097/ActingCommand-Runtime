@@ -19,6 +19,9 @@ use actingcommand_contract::{
     LiveViewControlAnswer,
 };
 use actingcommand_scheduler::ActiveLease;
+use std::io;
+use std::net::TcpStream;
+use std::sync::Weak;
 
 const CONTROL: ContractLocation = ContractLocation::LiveViewControl;
 
@@ -70,6 +73,7 @@ pub(super) struct Control {
     instance: InstanceId,
     alias: String,
     device: InstanceId,
+    members: Vec<InstanceId>,
     queue_id: RequestId,
     cause: IssuedCausationId,
     holder: HolderId,
@@ -78,10 +82,23 @@ pub(super) struct Control {
     view_expiry: AtomicU64,
     deadline: AtomicU64,
     held: AtomicBool,
+    target_confirmed: AtomicBool,
+    peer: Mutex<InputPeer>,
     frame: Mutex<Option<ControlFrame>>,
     // After an idle expiry the owner can still learn why it lost control. At most
     // one such answer per device, replaced at the next takeover.
     ended: OnceLock<LiveViewCode>,
+}
+
+/// Only the connection thread owns the socket, and only during the dispatch of
+/// one input. A late worker cannot keep the connection alive after dispatch.
+#[derive(Default)]
+enum InputPeer {
+    #[default]
+    Missing,
+    Socket(Weak<TcpStream>),
+    #[cfg(test)]
+    Direct,
 }
 
 struct Invocation<'a>(&'a Control);
@@ -115,6 +132,10 @@ impl Control {
         self.instance
     }
 
+    pub(super) fn members(&self) -> &[InstanceId] {
+        &self.members
+    }
+
     pub(super) fn alias(&self) -> &str {
         &self.alias
     }
@@ -134,6 +155,42 @@ impl Control {
 
     pub(super) fn revoked(&self) -> bool {
         self.revoked.load(Ordering::Acquire)
+    }
+
+    /// There is only one outstanding operation on a control connection. Seeing
+    /// another byte cannot prove that EOF is not queued behind it. Never consume it.
+    fn peer_eof(&self) -> io::Result<bool> {
+        let peer = self
+            .peer
+            .try_lock()
+            .map_err(|_| io::Error::other("control peer busy"))?;
+        let socket = match &*peer {
+            InputPeer::Socket(peer) => peer.upgrade(),
+            InputPeer::Missing => None,
+            #[cfg(test)]
+            InputPeer::Direct => return Ok(false),
+        }
+        .ok_or(io::ErrorKind::NotConnected)?;
+        match socket.peek(&mut [0; 1]) {
+            Ok(0) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+            Ok(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected pending control frame",
+            )),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// A final check before the first contact, never on a move or the lift.
+    pub(super) fn check_peer(&self) -> io::Result<()> {
+        let failure = match self.peer_eof() {
+            Ok(false) => return Ok(()),
+            Ok(true) => io::ErrorKind::UnexpectedEof.into(),
+            Err(error) => error,
+        };
+        self.revoke();
+        Err(failure)
     }
 
     fn enter(&self) -> Result<Invocation<'_>, RequestFailure> {
@@ -415,6 +472,7 @@ impl HostShared {
             instance,
             alias: alias.to_owned(),
             device,
+            members: self.device_members(instance),
             queue_id: queued.request_id(),
             cause,
             holder,
@@ -423,6 +481,8 @@ impl HostShared {
             view_expiry: AtomicU64::new(expires),
             deadline: AtomicU64::new(0),
             held: AtomicBool::new(false),
+            target_confirmed: AtomicBool::new(false),
+            peer: Mutex::default(),
             frame: Mutex::default(),
             ended: OnceLock::new(),
         });
@@ -469,6 +529,18 @@ impl HostShared {
 }
 
 impl HostShared {
+    /// Called in the link transition, before a later report can restore the
+    /// device. Only the control registry's leaf lock and atomic revocation here:
+    /// no registry resolution, view, scheduler, or device access.
+    pub(super) fn revoke_live_control_member(&self, member: InstanceId) -> RuntimeHostResult<()> {
+        for control in lock(&self.live_controls, CONTROL)?.values() {
+            if control.members().contains(&member) {
+                control.revoke();
+            }
+        }
+        Ok(())
+    }
+
     /// This checks the window's pin, not merely a mutable alias. A pre-existing
     /// released pause has no owner to transfer to this window: leave it untouched.
     fn control_site(&self, control: &Control) -> Result<(), RequestFailure> {
@@ -493,10 +565,11 @@ impl HostShared {
             return Err(invalid());
         }
         let members = self.members_on_device(instance)?;
-        if !members
-            .iter()
-            .map(|(id, _)| *id)
-            .eq(self.device_members(instance))
+        if self.device_members(instance).as_slice() != control.members()
+            || !members
+                .iter()
+                .map(|(id, _)| *id)
+                .eq(control.members().iter().copied())
             || !members
                 .iter()
                 .any(|(id, alias)| *id == instance && alias == &control.alias)
@@ -526,7 +599,7 @@ impl HostShared {
         for (member, _) in members {
             if self.resource_fenced(member)?
                 || self.instance_lent(member)?
-                || self.device_link_hold(member)?.is_some()
+                || !self.control_link_ready(member)?
                 || self.device_state_hold(member)?.is_some()
                 || self.resume_reconnect_deferred(member)?
                 || !self.performance_released(member)?
@@ -699,12 +772,64 @@ impl HostShared {
         }
     }
 
+    /// Called after acquiring admission, before the capture opens any backend.
+    /// A phone kept unprepared solely by a member's permanent pause must start
+    /// this window's use afresh. Neither another member's session nor the
+    /// scheduler's preparation state is touched. A failed close aborts the refresh.
+    pub(super) fn prepare_live_control_capture(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        control: &Control,
+        token: &LeaseToken,
+        admission: &MutexGuard<'_, ()>,
+    ) -> Result<(), RequestFailure> {
+        use super::device_link::ControlReadiness;
+
+        if control.target_confirmed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut needs_fresh_session = false;
+        for &member in control.members() {
+            match self.control_readiness(member)? {
+                ControlReadiness::Prepared => {}
+                ControlReadiness::PausedOnly => needs_fresh_session = true,
+                ControlReadiness::Blocked => {
+                    return Err(control_refusal(LiveViewCode::ControlUnavailable));
+                }
+            }
+        }
+        if needs_fresh_session {
+            self.check_live_control(control, token)?;
+            let links = request.event_links(Some(control.instance), Some(token.lease_id()), None);
+            if let Err(failure) =
+                self.close_for_live_capture(token, control.connection, &links, admission)
+            {
+                control.revoke();
+                return Err(failure);
+            }
+            self.check_live_control(control, token)?;
+        }
+        Ok(())
+    }
+
     fn refresh_window_control(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         control: &Arc<Control>,
         token: &LeaseToken,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // A discovery number and port can be reused while the window waits in
+        // the queue. Check on the grant's first actual access, outside all locks
+        // (in particular before the capture takes the admission guard). The
+        // caller checked the pin and key; check them again after the live read.
+        if !control.target_confirmed.load(Ordering::Acquire) {
+            let confirmed = self.confirm_window_target(control.instance, &control.alias)?;
+            self.check_live_control(control, token)?;
+            if !confirmed {
+                control.revoke();
+                return Err(control_refusal(LiveViewCode::ControlUnavailable));
+            }
+        }
         let frame = self.capture_control_frame(request, token, control.connection, control)?;
         self.check_live_control(control, token)?;
         if self.runtime_clock_sample()?.unix_ms >= frame.expires_at_unix_ms {
@@ -719,6 +844,7 @@ impl HostShared {
             expires_at_unix_ms: frame.expires_at_unix_ms,
         };
         *lock(&control.frame, CONTROL)? = Some(frame);
+        control.target_confirmed.store(true, Ordering::Release);
         Ok(completed(answer))
     }
 }
@@ -863,6 +989,56 @@ impl ControlWatch {
         }
     }
 
+    /// The connection loop has finished reading the request. It does not touch
+    /// this socket again until dispatch returns. A clone shares its socket mode;
+    /// restore that mode before the receipt, even when dispatch failed. Unwind
+    /// ends the connection and drops the only strong reference to the clone.
+    pub(super) fn dispatch(
+        &self,
+        request: &RuntimeRequest,
+        connection: ConnectionId,
+        stream: &TcpStream,
+        submit: impl FnOnce() -> RuntimeHostResult<RuntimeReceipt>,
+    ) -> RuntimeHostResult<RuntimeReceipt> {
+        let RuntimeOperation::LiveViewControl {
+            instance_alias,
+            view_id,
+            action: LiveViewControlAction::Input { control_id, .. },
+        } = request.operation()
+        else {
+            return submit();
+        };
+        let Some(control) = self.active.iter().find(|control| {
+            control.connection == connection
+                && control.view_id == *view_id
+                && control.id == *control_id
+                && &control.alias == instance_alias
+        }) else {
+            // The handler writes its normal rejection of an unknown window or grant.
+            return submit();
+        };
+        let socket_error = |error: io::Error| {
+            control.revoke();
+            RuntimeHostError::request(
+                HostCode::RuntimeSocketModeFailed,
+                HostLocation::RuntimeLocalIpc,
+                RuntimeErrorCode::ProtocolInvalid,
+            )
+            .with_native_detail(error.to_string())
+        };
+        let socket = Arc::new(stream.try_clone().map_err(socket_error)?);
+        socket.set_nonblocking(true).map_err(socket_error)?;
+        *lock(&control.peer, CONTROL)? = InputPeer::Socket(Arc::downgrade(&socket));
+        let receipt = submit();
+        // Clearing the weak reference also joins any nonblocking peek in progress.
+        *lock(&control.peer, CONTROL)? = InputPeer::Missing;
+        match (receipt, socket.set_nonblocking(false).map_err(socket_error)) {
+            (result, Ok(())) => result,
+            (Ok(_), Err(error)) => Err(error),
+            (Err(first), Err(error)) => Err(first.with_related_failure("cleanup", &error)),
+        }
+    }
+
     pub(super) fn track(
         &mut self,
         host: &HostShared,
@@ -913,5 +1089,42 @@ impl ControlWatch {
         }
         self.checked = Instant::now();
         self.track(host, connection)
+    }
+}
+
+#[cfg(test)]
+impl HostShared {
+    /// Only the in-process request fixture has no TCP peer. The TCP fixtures go
+    /// through the real socket loop, and a missing binding there still refuses.
+    pub(super) fn direct_control_for_test(
+        &self,
+        connection: ConnectionId,
+        id: RequestId,
+    ) -> RuntimeHostResult<()> {
+        let found = lock(&self.live_controls, CONTROL)?
+            .values()
+            .find(|control| control.connection == connection && control.id == id)
+            .cloned();
+        if let Some(control) = found {
+            *lock(&control.peer, CONTROL)? = InputPeer::Direct;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+impl RuntimeHost {
+    /// Observe receipt of the peer's FIN while the existing input-open fixture
+    /// is held. This read never consumes a byte or revokes the window.
+    pub(crate) fn control_peer_eof_for_test(&self, view_id: u64) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(CONTROL)?;
+        let found = lock(&shared.live_controls, CONTROL)?
+            .values()
+            .find(|control| control.view_id == view_id)
+            .cloned()
+            .ok_or_else(|| protocol_error(CONTROL))?;
+        found
+            .peer_eof()
+            .map_err(|error| protocol_error(CONTROL).with_native_detail(error.to_string()))
     }
 }

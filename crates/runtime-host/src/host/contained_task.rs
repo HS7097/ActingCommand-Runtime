@@ -7607,6 +7607,7 @@ impl RuntimeContainedTask<'_> {
         &mut self,
         request: &actingcommand_execution_kernel::ExternalStepRequest,
     ) -> Result<actingcommand_execution_kernel::ExternalStepAnswer, RequestFailure> {
+        use super::adb_gate::StepAtGate;
         use super::external_adb as adb;
         use super::external_step::{self as external, StepDisposition};
         use actingcommand_contract::external_proxy::{self as proxy, Hello, ServerState};
@@ -7791,6 +7792,16 @@ impl RuntimeContainedTask<'_> {
             lent_device,
             &links,
         )?;
+        let system: &dyn actingcommand_device::ProcessTreeSystem = match &at_gate {
+            StepAtGate::NoGate => &actingcommand_device::SystemProcessTree,
+            StepAtGate::Named { job, .. } => job,
+            StepAtGate::Refused { os_error } => {
+                return Ok(spawn_failed(
+                    actingcommand_execution_kernel::ExternalRunStage::Job,
+                    *os_error,
+                ));
+            }
+        };
         // Fix round 1 (the review's sixth finding, its first point; the coordinator's eighth
         // item): the limit takes the time the run has left before its deadline too, less the
         // margin the end of a tree takes, so the program never runs past the package's timeout
@@ -7879,10 +7890,6 @@ impl RuntimeContainedTask<'_> {
             };
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
-        let system: &dyn actingcommand_device::ProcessTreeSystem = at_gate
-            .as_ref()
-            .and_then(|at_gate| at_gate.system())
-            .unwrap_or(&actingcommand_device::SystemProcessTree);
         // External runners R2, tests only: the processes a test gives the step in place of this
         // machine's.
         #[cfg(test)]

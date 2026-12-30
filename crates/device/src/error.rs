@@ -776,6 +776,14 @@ struct StoredDeviceEvidence {
     stream_capture: Option<crate::StreamCaptureCode>,
 }
 
+/// Where the protocol proved that the gesture never began. An open can
+/// fail before a session exists; a re-open within a gesture is that gesture's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcipbNoPress {
+    Opening,
+    Gesture,
+}
+
 /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): why an Android
 /// handset's touch open, input or frame through ACIPB failed or was refused: the one cause
 /// (`acipb_problem`, which also says the code it lands on), the handset's label
@@ -787,6 +795,9 @@ pub struct AcipbFailure {
     pub problem: crate::AcipbProblem,
     pub device_label: String,
     pub sizes: Option<AcipbFrameSizes>,
+    /// An explicit refusal at open or a control gesture whose position in the
+    /// protocol proves that no press happened. The cause alone cannot say so.
+    pub no_press: Option<AcipbNoPress>,
 }
 
 impl AcipbFailure {
@@ -796,7 +807,18 @@ impl AcipbFailure {
             problem,
             device_label: device_label.into(),
             sizes: None,
+            no_press: None,
         }
+    }
+
+    pub fn with_open_refusal(mut self) -> Self {
+        self.no_press = Some(AcipbNoPress::Opening);
+        self
+    }
+
+    pub fn with_pressed_nothing(mut self) -> Self {
+        self.no_press = Some(AcipbNoPress::Gesture);
+        self
     }
 }
 

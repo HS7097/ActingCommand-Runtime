@@ -179,6 +179,7 @@ fn on_a_port_of_its_own_the_gate_comes_first_and_its_trouble_stops_nothing() {
     let section = json!({
         "server_port": 25_037,
         "mode": "observe",
+        "check_device_registration": false,
         "allow": [{"program": r"C:\apps\speaker.exe", "sha256": sha256}],
     });
     let root = installation(base.path(), Some(section));
@@ -201,6 +202,7 @@ fn on_a_port_of_its_own_the_gate_comes_first_and_its_trouble_stops_nothing() {
         server_port: 25_037,
         rules: Rules {
             mode: Mode::Observe,
+            check_device_registration: false,
             allow: vec![AllowedProgram { program, sha256 }],
         },
     };
@@ -303,6 +305,7 @@ fn an_adb_server_the_gate_ended_is_in_the_log_once() {
         began_ms: 1,
         mode: Mode::Enforce,
         allow: Vec::new(),
+        check_device_registration: true,
         stand: Place::Held { process_id: 12 },
         server: Place::Held { process_id: 25 },
         server_started: true,

@@ -2075,7 +2075,7 @@ fn execute_input(
         let started = Instant::now();
         let executed = context
             .as_ref()
-            .map_or(Ok(()), |context| context.check.before_press())
+            .map_or(Ok(()), |context| context.check.before_press(None))
             .and_then(|()| execute_action(backend, witness, &action, context.as_ref()));
         let touch_response_us = Instant::now()
             .checked_duration_since(started)

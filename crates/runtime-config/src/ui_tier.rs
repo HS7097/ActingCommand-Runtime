@@ -125,6 +125,10 @@ pub static UI_TIERS: &[(KeyName, UiTier)] = &[
     (KeyName::Exact(adb_gate::SERVER_PORT), UiTier::Developer),
     (KeyName::Exact(adb_gate::MODE), UiTier::Developer),
     (KeyName::Exact(adb_gate::ALLOW), UiTier::Developer),
+    (
+        KeyName::Exact(adb_gate::CHECK_DEVICE_REGISTRATION),
+        UiTier::Developer,
+    ),
 ];
 
 /// The console tier of `key`, as `config.parameters` names it (a per-instance key

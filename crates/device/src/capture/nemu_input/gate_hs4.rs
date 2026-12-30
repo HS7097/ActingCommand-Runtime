@@ -39,11 +39,22 @@ pub(super) enum Call {
 }
 
 /// The input's check: it always answers the same remaining time.
-struct Remaining(Duration);
+struct Remaining(Duration, Option<Duration>);
 
 impl InputOperationCheck for Remaining {
     fn check(&self, _phase: InputCheckPhase) -> DeviceResult<Duration> {
         Ok(self.0)
+    }
+
+    fn before_press(&self, planned: Option<Duration>) -> DeviceResult<()> {
+        if let Some(expected) = self.1 {
+            assert_eq!(planned, Some(expected));
+            return Err(DeviceError::input_check_stopped(
+                InputCheckStop::Lease,
+                "short window",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -191,7 +202,7 @@ impl NemuTouchPort for FakeDevice {
 pub(super) fn context(geometry: Option<Arc<NemuFrameGeometry>>) -> InputExecutionContext {
     InputExecutionContext {
         geometry,
-        check: Arc::new(Remaining(Duration::from_millis(REMAINING_MS))),
+        check: Arc::new(Remaining(Duration::from_millis(REMAINING_MS), None)),
     }
 }
 
@@ -277,6 +288,21 @@ fn hs4_nemu_reset_noop_when_released() {
 // lift's reserve, it is refused before anything is pressed.
 #[test]
 fn hs4_nemu_long_tap_in_frame() {
+    // A window's last check must see the actual non-default tap hold and
+    // may veto it even when the native command deadline would cover it.
+    let mut stopped = FakeDevice::new();
+    let hold = Duration::from_millis(87);
+    stopped.input.as_mut().expect("pair").config.tap_hold = hold;
+    let operation = InputExecutionContext {
+        geometry: Some(stopped.frame()),
+        check: Arc::new(Remaining(Duration::from_millis(REMAINING_MS), Some(hold))),
+    };
+    let events = stopped.input().tap_events((120, 80)).expect("tap plan");
+    let refusal =
+        perform_events(&mut stopped, &events, &operation, &running()).expect_err("short window");
+    assert_eq!(refusal.input_check_stop(), Some(InputCheckStop::Lease));
+    assert!(stopped.calls.is_empty());
+
     let mut device = FakeDevice::new();
     let frame = device.frame();
     perform_events(

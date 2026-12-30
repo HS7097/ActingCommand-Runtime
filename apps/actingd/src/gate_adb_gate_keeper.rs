@@ -125,6 +125,7 @@ fn status() -> Status {
         began_ms: 1,
         mode: Mode::Enforce,
         allow: Vec::new(),
+        check_device_registration: true,
         stand: Place::Pending,
         server: Place::Pending,
         server_started: false,

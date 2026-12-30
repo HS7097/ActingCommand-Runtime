@@ -894,6 +894,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   flat. Always there: `answers` (boolean: whether the gate answers), `server_port` (integer) and `stand` (who has adb's own port: `held` the gate, `pending`, or `trouble`
   with `stand_trouble`, a word of `adb_gate_trouble`; `stand_process_id` where one is known). While it
   answers also `mode` (`enforce`, `observe` or `off`), `allowed_programs` (how many are on its list),
+  `check_device_registration` (since 0.12.203, boolean: the gate's current rule, not confirmation
+  that the Runtime can answer; `off` skips the check even when the rule is `true`),
   `server`, `server_trouble` and `server_process_id` of the real adb server in the same form,
   `server_started` (boolean: whether this gate started that server; it found it there otherwise),
   `began_at_unix_ms`, and since then `refused_programs` and `refused_requests` with
@@ -915,13 +917,16 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the reason, the last one refused first; past 20 the one refused longest ago is left out. `program` (its
   full path, where it lay the last time) and `sha256` (`sha256:` and 64 digits), both just as an entry of
   `adb_gate.allow` takes them, each absent where it could not be told; `refusal` (a word of
-  `adb_gate_refusal`), for a program of an external step with `adb_refusal` (since 0.12.198: what the
+  `adb_gate_refusal`), for the reason `external_step` with `adb_refusal` (since 0.12.198: what the
   step does not lend it, a word of `adb_refusal`); `request` (what it asked the last time, a word of
-  `adb_request`);
+  `adb_request`), never the device, its address or the digest used to check ownership;
   `first_refused_at_unix_ms`, `last_refused_at_unix_ms` and `refused_requests` (how often). A file of the
   same name and bytes at another place is the same program, and one refused for two reasons has two rows.
   One that found no room in the gate's full table has none (`counts_incomplete`), and whom `observe` lets
-  through is no refused one. **This is where to read who was refused**: a page of the ledger shows it in
+  through is no refused one. Since 0.12.203 `not_listed` means a managed target and no matching
+  registration, `target_unknown` no single target and `registry_unavailable` a known target whose
+  ownership could not be established. Only `not_listed` can be observed instead of refused.
+  **This is where to read who was refused**: a page of the ledger shows it in
   the `forensic` profile alone. The rows are for this machine: a path has the user's folder name in it, so
   they are copied into no report, issue or document.
 

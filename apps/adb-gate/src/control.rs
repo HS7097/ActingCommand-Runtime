@@ -6,8 +6,9 @@
 
 use crate::post::Post;
 use crate::say;
-use actingcommand_adb_gate_link::{Answer, Ask, Channel, Line};
+use actingcommand_adb_gate_link::{Answer, Ask, Channel, DeviceOwnership, Line};
 use std::sync::Arc;
+use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 const TAKING: Duration = Duration::from_secs(10);
 /// How long the gate waits after the system gave it no client, before it asks again.
 const PAUSE: Duration = Duration::from_millis(100);
+/// One budget for the first handoff, if still under way, and the Runtime's answer.
+const DEVICE_ANSWER: Duration = Duration::from_secs(1);
 
 /// Answers whoever asks for as long as the process runs.
 pub(crate) fn serve(post: &Arc<Post>, mut channel: Channel) {
@@ -43,6 +46,7 @@ pub(crate) fn serve(post: &Arc<Post>, mut channel: Channel) {
 }
 
 fn converse(post: &Post, mut line: Line) {
+    let mut fresh = true;
     let mut handed_over = false;
     // What an external step lends, with its job: held here, so that it ends with the line.
     let mut loan = None;
@@ -52,6 +56,7 @@ fn converse(post: &Post, mut line: Line) {
         let Ok(Some(asked)) = line.line(until) else {
             break;
         };
+        let first = std::mem::take(&mut fresh);
         let answer = match serde_json::from_str::<Ask>(&asked) {
             Ok(Ask::Status) => Answer::Status(Box::new(post.status())),
             Ok(Ask::JudgeBy { rules }) => {
@@ -70,6 +75,19 @@ fn converse(post: &Post, mut line: Line) {
                 }
             }
             Ok(Ask::Counts) => Answer::Counts(Box::new(post.counts())),
+            // Never take over a loan, a handover or any other conversation.
+            Ok(Ask::ServeDevices) if first => {
+                if line
+                    .prepare_runtime(&post.gate().known().protected.path)
+                    .is_ok()
+                {
+                    serve_devices(post, line);
+                } else {
+                    // Give no details about the expected peer. The line ends either way.
+                    let _ = line.say(&Answer::NotUnderstood);
+                }
+                return;
+            }
             Ok(Ask::Recorded { news, lost }) => {
                 let news = usize::try_from(news).unwrap_or(usize::MAX);
                 post.gate().recorded(news, lost);
@@ -111,7 +129,7 @@ fn converse(post: &Post, mut line: Line) {
                 }
                 None => Answer::Busy,
             },
-            Ok(Ask::Taken) | Err(_) => Answer::NotUnderstood,
+            Ok(Ask::Taken | Ask::ServeDevices) | Err(_) => Answer::NotUnderstood,
         };
         if line.say(&answer).is_err() {
             break;
@@ -123,5 +141,34 @@ fn converse(post: &Post, mut line: Line) {
     }
     if handed_over {
         post.take_back();
+    }
+}
+
+/// Install before acknowledging, but write the acknowledgement before the first question. Only
+/// the line changes hands here, once; no requests queue up and no thread waits for an idle Runtime.
+fn serve_devices(post: &Post, mut line: Line) {
+    let (ready, waiting) = sync_channel::<Line>(1);
+    let mut first = Some(waiting);
+    let mut active = None;
+    let mut number = 0_u64;
+    post.gate().register_devices(move |token| {
+        let until = Instant::now() + DEVICE_ANSWER;
+        let Some(line) = active
+            .take()
+            .or_else(|| first.take()?.recv_timeout(DEVICE_ANSWER).ok())
+        else {
+            return DeviceOwnership::Unknown;
+        };
+        number = number.wrapping_add(1);
+        let Some((line, answer)) = line.ask_device(number, token, until) else {
+            // Never let a late answer stand for another request. The Runtime sees the line end.
+            return DeviceOwnership::Unknown;
+        };
+        active = Some(line);
+        answer
+    });
+    if line.say(&Answer::ServingDevices).is_ok() {
+        // If already replaced or timed out, the receiver is gone and this line closes here.
+        let _ = ready.send(line);
     }
 }

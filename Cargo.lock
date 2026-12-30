@@ -133,6 +133,7 @@ name = "actingcommand-adb-gate-link"
 version = "0.1.0"
 dependencies = [
  "actingcommand-contract",
+ "actingcommand-host-metrics",
  "actingcommand-runtime-config",
  "serde",
  "serde_json",

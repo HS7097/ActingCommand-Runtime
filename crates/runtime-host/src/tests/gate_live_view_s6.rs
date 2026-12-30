@@ -12,11 +12,16 @@
 //   after it the stream is closed. One line at its open and one at its close.
 // - s6_h2: with the shipped defaults a preview opens no stream; windows of an emulator or a bound
 //   Android phone do, until the last close, disconnect, expiry or change of binding. On the UI
-//   connection a held phone shows the frame its gestures name and keeps its prior pause.
+//   connection a held phone shows the frame its gestures name and keeps its prior pause. An EOF
+//   during the input open prevents the first press and gives the phone back. A first-start
+//   pause can leave this member or its sibling unprepared; a failed self-check cannot.
 // - s6_h3: no stream is opened, and the view shows S2's words, for an application not named, on a
 //   handset, at the level of no frames, fenced, lent, on an emulator that is off, and on one the
 //   Runtime could not read. A window refuses a stale instance id and unsupported targets. A stale
-//   or foreign control, wrong frame or geometry, or unsupported gesture sends nothing.
+//   or foreign control, wrong frame or geometry, or unsupported gesture sends nothing. Neither
+//   a short remaining grant nor a link that went down and back permits a press. An emulator
+//   replaced while a control waits cannot supply the new holder's first control frame. A late
+//   open from before takeover cannot authorize video after release.
 // - s6_h4: an open that fails: `paused` `capture_failed` until `retry_ms` later, the view not ended;
 //   nothing is tried a millisecond before then, and one open then makes it `live`. A window never
 //   falls back to work frames.
@@ -31,7 +36,9 @@
 //   a run; cancelling it leaves the run alone, and disconnecting releases a granted one.
 // - s6_h9: the shutdown closes an open stream, and has an open under way give up; while one is under
 //   way the view's requests are answered. A last window closing cancels its own pending open.
-//   An input whose effect is uncertain is recorded once and never sent again.
+//   An input whose effect is uncertain is recorded once and never sent again. A refusal of
+//   the first press is distinguished from a failure with the same cause after contact. At the
+//   first touch open too, only a confirmed refusal says nothing was pressed.
 // - s6_h10: the keys set by an instruction: the views opened before keep what they read, the next one
 //   has its stream opened with the values set.
 // - s6_h11: views of two applications on one device share its one stream, which stays open for the
@@ -67,6 +74,9 @@
 //   closed before its registration is replaced. The preview follows it; the fixed window ends.
 //   Under a pause a poll or an explicit discovery can see a different port before the binding
 //   changes. Neither an existing view nor a new window may use the old port then.
+//   Between polls a window checks the name and port on each open and before borrowing a stream.
+//   A confirmed stop retires all old windows even if a new process later reuses the port;
+//   an absent name does not hide a conflicting port.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -77,7 +87,7 @@ use super::gate_369_s6c::{instance_scope, of_request, pause};
 use super::gate_398_rd1b::bound;
 use super::gate_479_f3a::bound_ios;
 use super::gate_513_b1_1b::spec_of;
-use super::gate_515_acipb_wire::{acipb_failure, acipb_handset};
+use super::gate_515_acipb_wire::{acipb_failure, acipb_handset, acipb_open_failure};
 use super::gate_live_view_s2::{
     ALIAS, FRAME, assert_refused, assert_same_run, configured_state, connection, ended_header_of,
     header_of, latest_frame, longest_lease, manual_clock, observe, open_of, reader_of,
@@ -85,21 +95,23 @@ use super::gate_live_view_s2::{
 };
 use super::gate_live_view_s3::{FakeStream, INTERVAL_AT_60, all_of, defer_dispatch};
 use super::gate_live_view_s5::opened_then_ended;
-use super::instance_workers::closed_ledger_events;
+use super::instance_workers::{closed_ledger_events, wait_until_or};
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use crate::host::DisplayStreamForTest;
 use actingcommand_contract::outcome::{Category, Location, Outcome};
 use actingcommand_contract::{
-    ConfigSettingChange, EmulatorInstanceAction, EmulatorRunningState, InstanceChangeKind,
-    LiveViewControlAction as Control, LiveViewControlAnswer as Answer, LiveViewEdge, LiveViewEnd,
-    LiveViewGesture as Gesture, LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource,
-    LiveViewState, LiveViewStatusEntry, RequestId, RuntimeChannel, RuntimeConfigManifest,
+    ConfigSettingChange, DeviceLinkState, EmulatorInstanceAction, EmulatorRunningState,
+    InstanceChangeKind, LiveViewControlAction as Control, LiveViewControlAnswer as Answer,
+    LiveViewEdge, LiveViewEnd, LiveViewGesture as Gesture, LiveViewOpened, LiveViewPause,
+    LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry, RequestId, RuntimeChannel,
+    RuntimeConfigManifest,
 };
 use actingcommand_device::codes::DeviceStage;
 use actingcommand_device::{
-    DisplayStream, DisplayStreamFault, DisplayStreamOpenFailure, DisplayStreamSettings,
-    MumuDiscoveryReport, OpenedDisplayStream, StreamCaptureCode,
+    AcipbFailure, AcipbProblem, DisplayStream, DisplayStreamFault, DisplayStreamOpenFailure,
+    DisplayStreamSettings, InputBridgeGesture, MumuDiscoveryReport, OpenedDisplayStream,
+    StreamCaptureCode, handset_label,
 };
 use actingcommand_execution_kernel::{
     HandsetEndpoint, ResolvedAdbEndpoint, ResolvedInstanceEndpoint,
@@ -137,7 +149,7 @@ enum Step {
     Declined,
     /// An open that panicked.
     Panicked,
-    /// An open that goes on until it is given up.
+    /// An open held until the script lets it finish or its owner gives it up.
     Held,
     /// An owner told to close that waits before it does ([`Script::holding_close`]).
     Closing,
@@ -159,7 +171,7 @@ struct Script {
     panicking: usize,
     /// The step the opens that fail fail at, when it is not the push of the server.
     failing_at: Option<Location>,
-    /// Whether an open goes on until it is given up.
+    /// Whether to hold an open until this flag is cleared or the open is given up.
     held: bool,
     /// The size of the pictures of each stream opened, [`FRAME`] when not set, and the display they
     /// are cropped from.
@@ -267,10 +279,12 @@ impl FakeDisplayStreams for FakeDisplays {
         };
         if held {
             self.step(Step::Held);
-            while !stopped() {
+            while self.script().held {
+                if stopped() {
+                    return Err(start_failed(failing_at));
+                }
                 thread::yield_now();
             }
-            return Err(start_failed(failing_at));
         }
         if let Some(instead) = instead {
             self.step(instead);
@@ -473,12 +487,80 @@ fn on_frame(frame: Answer, gesture: Gesture) -> Control {
     }
 }
 
+/// The watch's actual list entry, as in the handset link gate.
+fn phone_link(host: &RuntimeHost, state: DeviceLinkState) {
+    use actingcommand_execution_kernel::DeviceLinkWatchEvent;
+
+    host.device_link_event_for_test(DeviceLinkWatchEvent::Links(BTreeMap::from([(
+        ALIAS.to_owned(),
+        state,
+    )])))
+    .expect("the handset's link");
+}
+
+/// A failure after admission has exactly one input outcome, the receipt's terminal.
+fn failed_press(
+    host: &RuntimeHost,
+    receipt: &RuntimeReceipt,
+    effect: EffectDisposition,
+) -> Outcome {
+    let records = of_request(host, receipt.request_id());
+    let writes = records
+        .iter()
+        .filter(|record| matches!(record.payload(), EventPayload::Input(_)))
+        .collect::<Vec<_>>();
+    let [intent, terminal] = writes.as_slice() else {
+        panic!("one intent and one outcome: {writes:?}");
+    };
+    assert_eq!(intent.event_type(), EventType::InputIntent);
+    let EventPayload::Input(InputPayload::Failed(failed)) = terminal.payload() else {
+        panic!("one failed input: {terminal:?}");
+    };
+    assert_eq!(intent.links().action_id(), terminal.links().action_id());
+    assert_eq!(
+        receipt.terminal().expect("failure terminal").sequence,
+        terminal.sequence()
+    );
+    assert_eq!(failed.effect_disposition(), effect);
+    failed.outcome().clone()
+}
+
 const ON: EmulatorRunningState = EmulatorRunningState::On {
     observed_at_unix_ms: POLICY_NOW_UNIX_MS,
 };
 const OFF: EmulatorRunningState = EmulatorRunningState::Off {
     observed_at_unix_ms: POLICY_NOW_UNIX_MS,
 };
+
+fn phone_registration(
+    alias: &str,
+    id: InstanceId,
+    state: &FakeState,
+    clock: &Arc<ManualRuntimeClock>,
+) -> ResolvedExecutionInstance {
+    let resolved = acipb_handset(alias, id);
+    let config = resolved.configuration().expect("the ACIPB pair");
+    *state.backends.lock().expect("use the registration") = None;
+    *state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(clock));
+    *state.input_selection.lock().expect("input selection") =
+        Some(actingcommand_device::InputSelectionContext {
+            backend: actingcommand_device::TouchBackendName::Acipb,
+            serial: config.resolved_serial.clone(),
+        });
+    *state.capture_selection.lock().expect("capture selection") =
+        Some(actingcommand_device::CaptureSelectionContext {
+            requested: actingcommand_device::CaptureBackendChoice::Acipb,
+            configured_adb: config.capture_adb.clone(),
+            configured_serial: config.configured_serial.clone(),
+            resolved_adb: config.capture_adb.clone(),
+            selected_serial: config.resolved_serial.clone(),
+            mumu: None,
+            nemu_frame: None,
+        });
+    state.acipb_idle_ms.store(10_000, Ordering::Release);
+    state.observed_open.store(true, Ordering::Release);
+    resolved
+}
 
 /// A host of `ALIAS` alone on a running emulator or a bound ACIPB handset. Its read-only
 /// video comes from `displays`, independently of the registered capture and input backends.
@@ -496,28 +578,9 @@ fn host_of(
     let id = instance_id();
     let mut provider = FakeProvider::one(ALIAS, id, Arc::clone(&state));
     if phone {
-        let resolved = acipb_handset(ALIAS, id);
-        let config = resolved.configuration().expect("the ACIPB pair");
-        *state.backends.lock().expect("use the registration") = None;
-        *state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(clock));
-        *state.input_selection.lock().expect("input selection") =
-            Some(actingcommand_device::InputSelectionContext {
-                backend: actingcommand_device::TouchBackendName::Acipb,
-                serial: config.resolved_serial.clone(),
-            });
-        *state.capture_selection.lock().expect("capture selection") =
-            Some(actingcommand_device::CaptureSelectionContext {
-                requested: actingcommand_device::CaptureBackendChoice::Acipb,
-                configured_adb: config.capture_adb.clone(),
-                configured_serial: config.configured_serial.clone(),
-                resolved_adb: config.capture_adb.clone(),
-                selected_serial: config.resolved_serial.clone(),
-                mumu: None,
-                nemu_frame: None,
-            });
-        state.acipb_idle_ms.store(10_000, Ordering::Release);
         provider = provider
-            .with_resolved_for(ALIAS, resolved)
+            .with_resolved_for(ALIAS, phone_registration(ALIAS, id, &state, clock))
+            .with_link_watch(Arc::new(FakeLinkWatches::default()))
             .with_handset(ALIAS, Arc::new(FakeHandset::default()));
     }
     let reporter: Arc<dyn RuntimeDaemonReporter> = Arc::clone(log) as _;
@@ -530,7 +593,9 @@ fn host_of(
         Arc::new(provider),
     )
     .expect("runtime host");
-    if !phone {
+    if phone {
+        phone_link(&host, DeviceLinkState::Device);
+    } else {
         // Addressed by the configuration itself, no state read yet: taken as running.
         host.set_emulator_for_test(
             ALIAS,
@@ -1361,8 +1426,276 @@ fn s6_h2_the_shipped_defaults_open_no_stream() {
             end: EndWord::Closed
         }
     );
+
+    // The owner disconnects after admission, while the worker is still opening the touch
+    // backend. Half-close only the request direction so the actual refusal can be read.
+    host.close_session_for_test(ALIAS)
+        .expect("fresh touch open");
+    let opened = send_ui(RuntimeOperation::OpenLiveView {
+        instance_alias: ALIAS.to_owned(),
+        request: window_request(host),
+    });
+    let Some(RuntimeResult::LiveViewOpened { opened }) = opened.result() else {
+        panic!("UI window: {opened:?}");
+    };
+    let view_id = opened.view_id;
+    let control_id = held(&send_ui(control(view_id, Control::TakeOver {})));
+    let basis = answer(&send_ui(control(view_id, Control::Refresh { control_id })));
+    let target = on_frame(basis, Gesture::Tap { x: 1, y: 1 });
+    let input = request_of(&managed.ids, control(view_id, target));
+    let attempts = || {
+        managed
+            .state
+            .input_actions
+            .lock()
+            .expect("gesture attempts")
+            .len()
+    };
+    let previous = attempts();
+    let (entered, in_open) = mpsc::channel();
+    let (release, go_on) = mpsc::channel();
+    *managed.state.open_hold.lock().expect("hold open") = Some((entered, go_on));
+    write_frame(&mut ui.stream, &input, DEFAULT_RUNTIME_MAX_FRAME_BYTES)
+        .expect("one gesture request");
+    in_open.recv_timeout(GATE_WAIT).expect("inside touch open");
+    ui.stream
+        .shutdown(std::net::Shutdown::Write)
+        .expect("send EOF");
+    wait_until_or(
+        "the control connection to see EOF before pressing",
+        || host.control_peer_eof_for_test(view_id).expect("peer state"),
+        || format!("window {view_id}, claims: {:?}", managed.claims()),
+    );
+    release.send(()).expect("finish touch open");
+    let FrameRead::Data(bytes) =
+        read_frame(&mut ui.stream, DEFAULT_RUNTIME_MAX_FRAME_BYTES).expect("the refusal frame")
+    else {
+        panic!("missing refusal after write EOF");
+    };
+    let denied: RuntimeReceipt = serde_json::from_slice(&bytes).expect("the refusal");
+    denied.validate().expect("a valid refusal");
+    assert_eq!(denied.request_id(), input.request_id());
+    assert_refused(&denied, "live_view_control_invalid");
+    failed_press(host, &denied, EffectDisposition::NotPerformed);
+    assert_eq!(attempts(), previous);
+    assert_eq!(managed.claims(), (None, vec![]));
+    assert_eq!(host.scheduling_pauses_for_test().expect("pause"), before);
     drop(ui);
     managed.host.close().expect("close host");
+
+    // A first-start pause prevented preparation, on this application or on a sibling sharing
+    // the phone. The window must not lift the pause, nor turn its own proof into an automatic
+    // preparation. A failed self-check is different from one omitted solely for the pause.
+    for grouped in [false, true] {
+        use super::gate_398_rd1b::last_availability;
+        use super::gate_398_rd2::instance_facts;
+        use super::instance_workers::{all_events, phases};
+        use actingcommand_contract::RuntimeLifecyclePhase;
+
+        let root = TempDir::new().expect("tempdir");
+        let clock = manual_clock();
+        let aliases: &[&str] = if grouped {
+            &[POLICY_INSTANCE_ALIAS, POLICY_INSTANCE_ALIAS_B]
+        } else {
+            &[POLICY_INSTANCE_ALIAS]
+        };
+        let target = aliases[0];
+        let paused = *aliases.last().expect("a paused application");
+        let members = aliases
+            .iter()
+            .map(|&alias| (alias, (instance_id(), configured_state())))
+            .collect::<BTreeMap<_, _>>();
+        let (paused_id, skipped) = &members[paused];
+        let mut settings = config(&root)
+            .with_runtime_clock(clock.clone())
+            .with_stuck_recovery(recovery_off(aliases))
+            .with_start_paused(BTreeSet::from([*paused_id]));
+        if grouped {
+            let key = members[target].0.min(members[paused].0);
+            settings = settings
+                .with_policy_inputs(PolicyInputSnapshot::new(
+                    pending_policy_facts(),
+                    pending_policy_resources(),
+                ))
+                .with_device_keys(members.values().map(|(id, _)| (*id, key)).collect())
+                .with_device_group_names(
+                    aliases
+                        .iter()
+                        .map(|alias| (alias.to_string(), "phone.one".to_owned()))
+                        .collect(),
+                );
+        }
+        let handset = Arc::new(FakeHandset::default());
+        let mut provider = FakeProvider::from_entries(
+            members
+                .iter()
+                .map(|(&alias, (id, state))| (alias.to_owned(), *id, Arc::clone(state))),
+        )
+        .with_link_watch(Arc::new(FakeLinkWatches::default()));
+        for (&alias, (id, state)) in &members {
+            let package = if alias == target {
+                "neutral.a"
+            } else {
+                "neutral.b"
+            };
+            *state.application_id.lock().expect("application") = Some(package.to_owned());
+            provider = provider
+                .with_resolved_for(alias, phone_registration(alias, *id, state, &clock))
+                .with_handset(alias, Arc::clone(&handset));
+        }
+        *members[target].1.display_streams.lock().expect("video") =
+            Some(Arc::new(FakeDisplays::default()));
+        let host = RuntimeHost::start(settings, Arc::new(provider)).expect("paused phone");
+        let prior = host.scheduling_pauses_for_test().expect("original pause");
+        assert_eq!(
+            prior.1[paused].stage,
+            actingcommand_contract::InstancePauseStage::Released
+        );
+        assert_eq!(
+            prior.1[paused].pause_reason.as_str(),
+            actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON
+        );
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let owner = connection(4_673);
+        let window = open_of(
+            &host,
+            &ids,
+            owner,
+            target,
+            LiveViewRequest {
+                window_for: Some(members[target].0),
+                ..longest_lease()
+            },
+        );
+        let call = |action| {
+            send(
+                &host,
+                &ids,
+                owner,
+                RuntimeOperation::LiveViewControl {
+                    instance_alias: target.to_owned(),
+                    view_id: window.view_id,
+                    action,
+                },
+            )
+        };
+        let take = || call(Control::TakeOver {});
+        assert_refused(&take(), "live_view_control_unavailable");
+        host.device_link_event_for_test(
+            actingcommand_execution_kernel::DeviceLinkWatchEvent::Links(
+                aliases
+                    .iter()
+                    .map(|alias| (alias.to_string(), DeviceLinkState::Device))
+                    .collect(),
+            ),
+        )
+        .expect("the phone is listed");
+        clock.advance(2_999);
+        assert_refused(&take(), "live_view_control_unavailable");
+        clock.advance(1);
+        host.device_link_tick_for_test().expect("settled");
+        assert!(
+            host.device_link_waits_out_a_pause_for_test(*paused_id)
+                .expect("restore held")
+        );
+        assert_eq!(skipped.open_count.load(Ordering::Acquire), 0);
+        assert_eq!(skipped.capture_open_count.load(Ordering::Acquire), 0);
+        let unprepared = || {
+            assert_eq!(
+                last_availability(&all_events(&host), paused),
+                (false, "backend_selfcheck:unchecked".to_owned())
+            );
+            assert!(
+                !instance_facts(&host, *paused_id)
+                    .iter()
+                    .any(|fact| fact.key.starts_with("backend.selfcheck."))
+            );
+        };
+        unprepared();
+        let control_id = held(&take());
+        let refresh = call(Control::Refresh { control_id });
+        let action = on_frame(answer(&refresh), Gesture::Tap { x: 1, y: 1 });
+        let input = call(action);
+        assert!(
+            input.matches_live_view_control(window.view_id, &action),
+            "{input:?}"
+        );
+        for reply in [&refresh, &input] {
+            let events = of_request(&host, reply.request_id());
+            assert!(
+                phases(&events)
+                    .iter()
+                    .any(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::BackendOpenObserved)),
+                "the window's own open: {events:?}"
+            );
+        }
+        assert!(matches!(
+            answer(&call(Control::Release { control_id })),
+            Answer::Released { .. }
+        ));
+        assert_eq!(host.scheduling_pauses_for_test().expect("pause"), prior);
+        unprepared();
+        assert!(
+            host.device_link_waits_out_a_pause_for_test(*paused_id)
+                .expect("still held")
+        );
+        if grouped {
+            assert_eq!(skipped.open_count.load(Ordering::Acquire), 0);
+            assert_eq!(skipped.capture_open_count.load(Ordering::Acquire), 0);
+        }
+
+        let check = || {
+            let checked = send(
+                &host,
+                &ids,
+                connection(4_674),
+                RuntimeOperation::SelfCheckInstance {
+                    instance_alias: paused.to_owned(),
+                    accept_name: None,
+                },
+            );
+            let Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) = checked.result()
+            else {
+                panic!("the paused member's self-check: {checked:?}");
+            };
+            selfcheck.clone()
+        };
+        host.close_session_for_test(paused)
+            .expect("fresh self-check");
+        *skipped.capture_open_error.lock().expect("capture open") = Some(
+            DeviceError::fatal("fixture capture backend does not open").with_resource_summary(
+                actingcommand_device::DeviceResourceQuiescence::Confirmed,
+                1,
+            ),
+        );
+        let failed = check();
+        assert!(
+            !failed.capture.ok && failed.failure_code.is_some(),
+            "{failed:?}"
+        );
+        assert_refused(&take(), "live_view_control_unavailable");
+        *skipped.capture_open_error.lock().expect("capture open") = None;
+        let passed = check();
+        assert!(
+            passed.capture.ok && passed.touch.ok && passed.failure_code.is_none(),
+            "{passed:?}"
+        );
+        let control_id = held(&take());
+        assert!(matches!(
+            answer(&call(Control::Refresh { control_id })),
+            Answer::Refreshed { .. }
+        ));
+        assert!(matches!(
+            answer(&call(Control::Release { control_id })),
+            Answer::Released { .. }
+        ));
+        assert_eq!(host.scheduling_pauses_for_test().expect("pause"), prior);
+        assert_eq!(
+            host.instance_claims_for_test(target).expect("unclaimed"),
+            (None, vec![])
+        );
+        host.close().expect("close host");
+    }
 }
 
 #[test]
@@ -1527,6 +1860,240 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
     );
     assert_eq!(managed.claims(), (None, vec![]));
     managed.host.close().expect("close host");
+
+    // A tap is not instantaneous. In the last two cases admission has enough time, but the
+    // open spends it. The frame and the grant are still current, with just one millisecond left.
+    let plan = InputBridgeGesture::Tap { at: (1, 1) }.planned().0;
+    let hold_ms = u64::try_from(plan.as_millis()).expect("tap duration");
+    for (ttl_ms, during_open) in [(30_000, false), (30_000, true), (2_000, true)] {
+        let managed = Managed::start_on(4_667, json!({}), true);
+        let host = &managed.host;
+        host.close_session_for_test(ALIAS)
+            .expect("fresh touch open");
+        let window = open_of(
+            host,
+            &managed.ids,
+            managed.console,
+            ALIAS,
+            LiveViewRequest {
+                ttl_ms,
+                ..window_request(host)
+            },
+        );
+        let call = |action| managed.command(window.view_id, action);
+        let taken = call(Control::TakeOver {});
+        let control_id = held(&taken);
+        let Answer::Held {
+            expires_at_unix_ms, ..
+        } = answer(&taken)
+        else {
+            unreachable!();
+        };
+        let end = expires_at_unix_ms.min(window.expires_at_unix_ms);
+        let through_open = if during_open { hold_ms } else { 0 };
+        let now = managed.clock.sample().expect("time").unix_ms;
+        managed.clock.advance(end - now - through_open - 1);
+        let ready = answer(&call(Control::Refresh { control_id }));
+        let input = on_frame(ready, Gesture::Tap { x: 1, y: 1 });
+        if during_open {
+            let denied = thread::scope(|scope| {
+                let (entered, in_open) = mpsc::channel();
+                let (release, go_on) = mpsc::channel();
+                *managed.state.open_hold.lock().expect("hold open") = Some((entered, go_on));
+                let press = scope.spawn(|| call(input));
+                in_open.recv_timeout(GATE_WAIT).expect("inside touch open");
+                managed.clock.advance(through_open);
+                release.send(()).expect("finish touch open");
+                press.join().expect("input request")
+            });
+            assert_refused(&denied, "live_view_control_lost");
+            failed_press(host, &denied, EffectDisposition::NotPerformed);
+            assert_eq!(managed.claims(), (None, vec![]));
+        } else {
+            let denied = call(input);
+            assert_refused(&denied, "live_view_control_unavailable");
+            assert!(
+                !of_request(host, denied.request_id())
+                    .iter()
+                    .any(|record| record.event_type() == EventType::InputIntent)
+            );
+        }
+        assert!(
+            managed
+                .state
+                .input_actions
+                .lock()
+                .expect("writes")
+                .is_empty()
+        );
+        managed.host.close().expect("close host");
+    }
+
+    // No command was made during the loss. A new device list alone cannot restore the key or
+    // its old frame, even though the device's current link level is already back to 'device'.
+    let managed = Managed::start_on(4_668, json!({}), true);
+    let host = &managed.host;
+    let paused = pause(host, instance_scope(ALIAS), 4_669);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    let prior = host.scheduling_pauses_for_test().expect("the pause");
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    let control_id = held(&call(Control::TakeOver {}));
+    let old = answer(&call(Control::Refresh { control_id }));
+    phone_link(host, DeviceLinkState::Offline);
+    phone_link(host, DeviceLinkState::Device);
+    let refused = call(on_frame(old, Gesture::Tap { x: 1, y: 1 }));
+    assert_refused(&refused, "live_view_control_invalid");
+    assert_eq!(managed.claims(), (None, vec![]));
+    assert_refused(&call(Control::TakeOver {}), "live_view_control_unavailable");
+    assert_eq!(managed.claims(), (None, vec![]));
+    assert!(
+        managed
+            .state
+            .input_actions
+            .lock()
+            .expect("writes")
+            .is_empty()
+    );
+    assert_eq!(host.scheduling_pauses_for_test().expect("pause"), prior);
+    managed.host.close().expect("close host");
+
+    // A paired emulator changes name under the same number and port while the window waits.
+    // Its video was opened successfully; the first actual access on the grant must check again.
+    let pair = super::gate_hs3::registration(actingcommand_device::TouchBackendChoice::NemuIpc);
+    let resolved = ExecutionBackendRegistry::new([pair])
+        .expect("paired registry")
+        .resolve(super::gate_hs3::ALIAS)
+        .expect("paired emulator");
+    let registration = resolved.configuration().expect("the configured backends");
+    let state = Arc::new(FakeState {
+        emulator_profile: Some(resolved.capabilities().expect("paired profile").clone()),
+        ..FakeState::default()
+    });
+    *state.backends.lock().expect("the pair") = Some((
+        registration.input_backend.clone(),
+        registration.capture_backend.clone(),
+    ));
+    state.emulator_control.store(true, Ordering::Release);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    state.observed_open.store(true, Ordering::Release);
+    let displays = FakeDisplays::default();
+    *state.display_streams.lock().expect("video") = Some(Arc::new(displays.clone()));
+    let root = TempDir::new().expect("tempdir");
+    let clock = manual_clock();
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(clock.clone())
+            .with_config_manifest(manifest(named())),
+        Arc::new(FakeProvider::one(
+            ALIAS,
+            resolved.instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("host with a paired emulator");
+    let ids = IdentifierIssuer::new().expect("issuer");
+    let owner = connection(4_670);
+    let running = || emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT);
+    // The first open has checked the running emulator, but its video has not arrived yet.
+    // A preview joins so that taking control cannot cancel that open. The reply arrives
+    // during control and belongs to the old viewing period, even on the same registration.
+    displays.script().held = true;
+    state.emulator.script_read(running());
+    let waiting = open_of(&host, &ids, owner, ALIAS, window_request(&host));
+    displays.wait_steps(|steps| steps.contains(&Step::Held));
+    let observer = connection(4_671);
+    let preview = open_of(&host, &ids, observer, ALIAS, longest_lease());
+    let watching = || status_of(&host, &ids, observer, preview.view_id);
+    assert_off(&watching());
+    let command = |action| send(&host, &ids, owner, control(waiting.view_id, action));
+    let control_id = held(&command(Control::TakeOver {}));
+    displays.script().held = false;
+    assert!(
+        host.display_stream_becomes_for_test(ALIAS, DisplayStreamForTest::Open)
+            .expect("the preview's stream")
+    );
+    writer_served(&clock, preview.view_id);
+    assert_eq!(watching().state, LiveViewState::Live);
+    state.emulator.script_read(crate::InstanceState {
+        instance_name: None,
+        ..running()
+    });
+    assert!(matches!(
+        answer(&command(Control::Release { control_id })),
+        Answer::Released { .. }
+    ));
+    let returned = || status_of(&host, &ids, owner, waiting.view_id);
+    wait_until_or(
+        "the returned window to check the shared stream afresh",
+        || {
+            let status = returned();
+            status.end.is_some() || status.frames_delivered > 0
+        },
+        || format!("{:?}", returned()),
+    );
+    let ended = returned();
+    assert_eq!(ended.end, Some(LiveViewEnd::StreamFailed), "{ended:?}");
+    assert_eq!(ended.frames_delivered, 0);
+    displays.stream().publish(FRAME, 45);
+    clock.advance(INTERVAL_AT_60);
+    writer_served(&clock, preview.view_id);
+    assert_eq!(watching().state, LiveViewState::Live);
+    assert!(all_of(&latest_frame(&reader_of(&preview)), 45));
+    assert_eq!((displays.opens(), displays.closes()), (1, 0));
+    host.end_connection_for_test(observer)
+        .expect("close preview");
+    clock.advance(LINGER_MS);
+    assert!(
+        host.display_stream_becomes_for_test(ALIAS, DisplayStreamForTest::Closed)
+            .expect("the preview's linger")
+    );
+
+    // The next window gets a new stream and its own check.
+    state.emulator.script_read(running());
+    let window = open_of(&host, &ids, owner, ALIAS, window_request(&host));
+    assert!(
+        host.display_stream_becomes_for_test(ALIAS, DisplayStreamForTest::Open)
+            .expect("open")
+    );
+    writer_served(&clock, window.view_id);
+    assert_eq!(
+        status_of(&host, &ids, owner, window.view_id).state,
+        LiveViewState::Live
+    );
+    let task = host
+        .request_host_claim_for_test(ALIAS, ClaimKind::DirectTaskRun)
+        .expect("task");
+    let command = |action| send(&host, &ids, owner, control(window.view_id, action));
+    let Answer::Waiting { control_id, .. } = answer(&command(Control::TakeOver {})) else {
+        panic!("the window waits for the task");
+    };
+    for _ in 0..2 {
+        state.emulator.script_read(crate::InstanceState {
+            instance_name: Some("another-emulator".to_owned()),
+            ..running()
+        });
+    }
+    host.release_host_claim_for_test(&task, task.granted.as_ref().expect("held task"))
+        .expect("the task gives the key back");
+    assert_eq!(held(&command(Control::Poll { control_id })), control_id);
+    let captures = state.capture_count.load(Ordering::Acquire);
+    let refused = command(Control::Refresh { control_id });
+    assert_refused(&refused, "live_view_control_invalid");
+    assert_eq!(state.capture_count.load(Ordering::Acquire), captures);
+    assert!(
+        !of_request(&host, refused.request_id()).iter().any(|event| {
+            matches!(
+                event.event_type(),
+                EventType::CaptureRequested | EventType::InputIntent
+            )
+        })
+    );
+    assert_eq!(
+        host.instance_claims_for_test(ALIAS).expect("unclaimed"),
+        (None, vec![])
+    );
+    host.close().expect("close host");
 
     let managed = Managed::start_on(4_662, json!({}), true);
     let window = managed.window(managed.console);
@@ -2049,53 +2616,119 @@ fn s6_h9_the_shutdown_closes_the_stream_and_has_an_open_under_way_give_up() {
     assert!(managed.log.lines().is_empty());
     managed.host.close().expect("close host");
 
-    // A missing touch acknowledgement is not an invitation to send the gesture again.
-    let managed = Managed::start_on(4_666, json!({}), true);
-    let window = managed.window(managed.console);
-    let call = |action| managed.command(window.view_id, action);
-    let control_id = held(&call(Control::TakeOver {}));
-    let ready = answer(&call(Control::Refresh { control_id }));
-    *managed.state.input_error_once.lock().expect("lost reply") = Some(acipb_failure(
-        actingcommand_device::AcipbProblem::OutcomeUnknown,
-        ALIAS,
-    ));
-    let failed = call(on_frame(ready, Gesture::Tap { x: 1, y: 1 }));
-    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
-    let records = of_request(&managed.host, failed.request_id());
-    let effects = records
-        .iter()
-        .filter_map(|record| match record.payload() {
-            EventPayload::Input(InputPayload::Failed(outcome)) => {
-                Some((record.sequence(), outcome.effect_disposition()))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        effects,
-        [(
-            failed.terminal().expect("failure terminal").sequence,
-            EffectDisposition::Indeterminate
-        )]
-    );
-    assert!(
-        !records
-            .iter()
-            .any(|record| record.event_type() == EventType::InputCommitted)
-    );
-    assert_eq!(
+    // The same error after contact and at an explicitly rejected Down has different effects.
+    // A missing acknowledgement is not an invitation to send the gesture again either.
+    for (problem, pressed_nothing) in [
+        (AcipbProblem::OutcomeUnknown, false),
+        (AcipbProblem::LayoutChanged, false),
+        (AcipbProblem::LayoutChanged, true),
+    ] {
+        let managed = Managed::start_on(4_666, json!({}), true);
+        let window = managed.window(managed.console);
+        let call = |action| managed.command(window.view_id, action);
+        let control_id = held(&call(Control::TakeOver {}));
+        let ready = answer(&call(Control::Refresh { control_id }));
+        let error = if pressed_nothing {
+            DeviceError::transient("the first Down was refused").with_acipb_failure(
+                AcipbFailure::of(problem, handset_label(ALIAS)).with_pressed_nothing(),
+            )
+        } else {
+            acipb_failure(problem, ALIAS)
+        };
+        *managed.state.input_error_once.lock().expect("touch error") = Some(error);
+        let failed = call(on_frame(ready, Gesture::Tap { x: 1, y: 1 }));
+        if pressed_nothing {
+            assert_refused(&failed, "live_view_control_frame_stale");
+            let recorded = failed_press(&managed.host, &failed, EffectDisposition::NotPerformed);
+            assert!(
+                recorded.causes().iter().any(|link| {
+                    link.outcome().code().as_str() == "capture_frame_stale"
+                        && outcome_str(link.outcome(), "acipb_problem") == Some(problem.as_str())
+                }),
+                "{recorded:?}"
+            );
+            assert_eq!(held(&call(Control::Poll { control_id })), control_id);
+            managed.close(&window);
+        } else {
+            assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+            let recorded = failed_press(&managed.host, &failed, EffectDisposition::Indeterminate);
+            assert_eq!(
+                outcome_str(&recorded, "acipb_problem"),
+                Some(problem.as_str())
+            );
+        }
+        assert_eq!(
+            managed
+                .state
+                .input_actions
+                .lock()
+                .expect("writes")
+                .iter()
+                .filter(|input| matches!(input, InputAction::Tap { .. }))
+                .count(),
+            1,
+            "a single attempt at the backend"
+        );
+        assert_eq!(managed.claims(), (None, vec![]));
+        managed.host.close().expect("close host");
+    }
+
+    // A refused first open can prove the device never saw a press. The same failure word
+    // without that evidence, or no reply, does not. Preserve the open's own code and cause.
+    for (problem, proved, code) in [
+        (AcipbProblem::WriterBusy, true, "device_in_use"),
+        (AcipbProblem::InputUnavailable, true, "device_asleep"),
+        (AcipbProblem::WriterBusy, false, "device_in_use"),
+        (AcipbProblem::NoHello, false, "input_backend_open_failed"),
+    ] {
+        let managed = Managed::start_on(4_672, json!({}), true);
         managed
-            .state
-            .input_actions
-            .lock()
-            .expect("writes")
-            .iter()
-            .filter(|input| matches!(input, InputAction::Tap { .. }))
-            .count(),
-        1
-    );
-    assert_eq!(managed.claims(), (None, vec![]));
-    managed.host.close().expect("close host");
+            .host
+            .close_session_for_test(ALIAS)
+            .expect("fresh session");
+        let window = managed.window(managed.console);
+        let call = |action| managed.command(window.view_id, action);
+        let control_id = held(&call(Control::TakeOver {}));
+        let frame = answer(&call(Control::Refresh { control_id }));
+        let mut error = acipb_open_failure(problem, ALIAS);
+        let effect = if proved {
+            let refusal = error
+                .acipb_failure()
+                .expect("open")
+                .clone()
+                .with_open_refusal();
+            error = error.with_acipb_failure(refusal);
+            EffectDisposition::NotPerformed
+        } else {
+            EffectDisposition::Indeterminate
+        };
+        let attempts = managed.state.open_count.load(Ordering::Acquire);
+        *managed.state.input_open_error.lock().expect("first open") = Some(error);
+        let failed = call(on_frame(frame, Gesture::Tap { x: 1, y: 1 }));
+        assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+        assert_eq!(failed.outcome().code().as_str(), code);
+        let recorded = failed_press(&managed.host, &failed, effect);
+        assert_eq!(recorded.code().as_str(), code);
+        assert_eq!(
+            outcome_str(&recorded, "acipb_problem"),
+            Some(problem.as_str())
+        );
+        assert_eq!(
+            managed.state.open_count.load(Ordering::Acquire),
+            attempts + 1
+        );
+        assert!(
+            managed
+                .state
+                .input_actions
+                .lock()
+                .expect("writes")
+                .is_empty()
+        );
+        assert_eq!(managed.claims(), (None, vec![]));
+        assert!(managed.host.fatal_error().expect("health").is_none());
+        managed.host.close().expect("close host");
+    }
 }
 
 #[test]
@@ -2939,6 +3572,9 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         let ids = IdentifierIssuer::new().expect("issuer");
         let owner = connection(4_655);
         let request = window_request(&host);
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT));
         let window = open_of(&host, &ids, owner, ALIAS, request);
         let status = |id| status_of(&host, &ids, owner, id);
         let becomes = |phase| {
@@ -3031,9 +3667,17 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         assert_eq!(selfcheck.failure_code, None);
         assert_eq!(state.emulator.bound_port(), Some(shifted));
         assert_eq!(host.scheduling_pauses_for_test().expect("pause"), pauses);
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(shifted));
         let next = open_of(&host, &ids, owner, ALIAS, request);
         becomes(DisplayStreamForTest::Open);
-        writer_served(&clock, next.view_id);
+        // A preview may have opened first. The borrowing window then has its own async check.
+        wait_until_or(
+            "the new window's first checked picture",
+            || status(next.view_id).frames_delivered > 0,
+            || format!("{:?}", status(next.view_id)),
+        );
         assert_eq!(status(next.view_id).state, LiveViewState::Live);
         assert_eq!(
             status(window.view_id).end,
@@ -3041,5 +3685,155 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         );
         assert_eq!(displays.opens(), if retry { 1 } else { 2 });
         host.close().expect("close host");
+    }
+
+    // Same number and port, but a different emulator, on a first attempt or on reopening.
+    let running = || emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT);
+    let other = || crate::InstanceState {
+        instance_name: Some("replacement".to_owned()),
+        ..running()
+    };
+    let ended_without_picture = |managed: &Managed, view: &LiveViewOpened, expected| {
+        wait_until_or(
+            "the window's target verdict",
+            || managed.status(view).end.is_some(),
+            || format!("{:?}", managed.status(view)),
+        );
+        let status = managed.status(view);
+        assert_eq!(status.end, Some(expected));
+        assert_eq!(status.frames_delivered, 0);
+    };
+    for retry in [false, true] {
+        let managed = Managed::start(4_659, named());
+        managed.on_controlled_emulator();
+        if retry {
+            managed.state.emulator.script_read(running());
+            managed.displays.script().failing = 1;
+        }
+        managed.state.emulator.script_read(other());
+        managed.state.emulator.script_read(other());
+        let window = managed.window(managed.console);
+        if retry {
+            managed.becomes(DisplayStreamForTest::Failed);
+            managed.clock.advance(RETRY_MS);
+        }
+        ended_without_picture(&managed, &window, LiveViewEnd::InstanceRemoved);
+        assert_eq!(
+            managed.displays.steps(),
+            vec![Step::Refused; usize::from(retry)]
+        );
+        assert_eq!(
+            managed.state.emulator.bound_port(),
+            Some(FAKE_EMULATOR_ADB_PORT)
+        );
+        managed.host.close().expect("close host");
+    }
+
+    // The preview needs no Manager call. An uncertain result blocks only the borrower, and
+    // the next window gets a fresh check rather than inheriting the previous answer.
+    let managed = Managed::start(4_660, named());
+    managed.on_controlled_emulator();
+    let preview = managed.open();
+    managed.live(&preview);
+    managed.state.emulator.script_read(crate::InstanceState {
+        instance_name: None,
+        ..running()
+    });
+    let refused = managed.window(connection(4_661));
+    ended_without_picture(&managed, &refused, LiveViewEnd::StreamFailed);
+    assert_eq!(managed.status(&preview).state, LiveViewState::Live);
+    assert_eq!(managed.displays.closes(), 0);
+    // A contrary name requires a second reading. Only that answer's port is used.
+    managed.state.emulator.script_read(crate::InstanceState {
+        adb_port: Some(FAKE_EMULATOR_ADB_PORT + 1),
+        ..other()
+    });
+    managed.state.emulator.script_read(running());
+    let accepted = managed.window(connection(4_662));
+    wait_until_or(
+        "the checked shared picture",
+        || managed.status(&accepted).frames_delivered > 0,
+        || format!("{:?}", managed.status(&accepted)),
+    );
+    managed.displays.stream().publish(FRAME, 43);
+    managed.clock.advance(INTERVAL_AT_60);
+    managed.served(&accepted);
+    assert_eq!(managed.status(&accepted).state, LiveViewState::Live);
+    assert!(all_of(&latest_frame(&reader_of(&accepted)), 43));
+    assert_eq!(
+        managed
+            .state
+            .emulator
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, emulator_controller::EmulatorCall::ReadState))
+            .count(),
+        3,
+        "one read and one confirmed name, not a read per picture"
+    );
+    managed.host.close().expect("close host");
+
+    // A session's stream is borrowed too. The window sees no picture from the replacement,
+    // and never closes the session.
+    let managed = Managed::start(4_663, named());
+    managed.on_controlled_emulator();
+    let session = FakeStream::handed_by(&managed.state, FRAME, 72);
+    observe(&managed.host, &managed.ids, managed.console, ALIAS);
+    managed.state.emulator.script_read(other());
+    managed.state.emulator.script_read(other());
+    let refused = managed.window(managed.console);
+    ended_without_picture(&managed, &refused, LiveViewEnd::InstanceRemoved);
+    assert!(!session.has_ended());
+    assert!(managed.displays.steps().is_empty());
+    managed.host.close().expect("close host");
+
+    // A later window observes a stop that the periodic watch missed. Even while paused, an
+    // actual fresh read can prove the same emulator is running on its registered port again.
+    // Exercise each observation both directly and as the whole replacement for an alien name.
+    for confirming in [false, true] {
+        let managed = Managed::start(4_664, named());
+        managed.on_controlled_emulator();
+        let paused = pause(&managed.host, instance_scope(ALIAS), 4_665);
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+        let pauses = managed.host.scheduling_pauses_for_test().expect("pause");
+        let emulator = &managed.state.emulator;
+        emulator.script_read(running());
+        let old = managed.window(managed.console);
+        managed.live(&old);
+        if confirming {
+            emulator.script_read(other());
+        }
+        emulator.script_read(emulator_controller::stopped_state());
+        let stopped = managed.window(connection(4_666));
+        ended_without_picture(&managed, &stopped, LiveViewEnd::InstanceRemoved);
+        assert_eq!(managed.status(&old).end, Some(LiveViewEnd::InstanceRemoved));
+        managed.becomes(DisplayStreamForTest::Closed);
+
+        emulator.script_read(running());
+        let fresh = managed.window(connection(4_667));
+        managed.live(&fresh);
+        assert_eq!(managed.displays.opens(), 2);
+        assert_eq!(managed.status(&old).end, Some(LiveViewEnd::InstanceRemoved));
+        if confirming {
+            emulator.script_read(other());
+        }
+        emulator.script_read(crate::InstanceState {
+            instance_name: None,
+            adb_port: Some(FAKE_EMULATOR_ADB_PORT + 1),
+            ..running()
+        });
+        let shifted = managed.window(connection(4_668));
+        ended_without_picture(&managed, &shifted, LiveViewEnd::InstanceRemoved);
+        assert_eq!(
+            managed.status(&fresh).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        managed.becomes(DisplayStreamForTest::Closed);
+        assert_eq!(managed.displays.opens(), 2);
+        assert_eq!(
+            managed.host.scheduling_pauses_for_test().expect("pause"),
+            pauses
+        );
+        managed.host.close().expect("close host");
     }
 }

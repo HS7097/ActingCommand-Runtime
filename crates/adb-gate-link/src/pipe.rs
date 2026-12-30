@@ -4,6 +4,8 @@
 //! current user can open (`owner`) and no other machine reaches. The gate holds the name for as long
 //! as it runs, so the name tells whether one is there, and a second gate of the port cannot take it.
 
+mod devices;
+
 use crate::owner::CurrentUserOnly;
 use crate::words::{Answer, Ask};
 use serde::Serialize;
@@ -169,19 +171,27 @@ impl Line {
     /// The next line of the other end, `None` once it is closed. Past `until` the wait is given up
     /// (`TimedOut`); without one it lasts until something comes.
     pub fn line(&mut self, until: Option<Instant>) -> io::Result<Option<String>> {
+        self.line_up_to(until, LONGEST)
+    }
+
+    fn line_up_to(&mut self, until: Option<Instant>, limit: usize) -> io::Result<Option<String>> {
         loop {
             if let Some(end) = self.read.iter().position(|byte| *byte == b'\n') {
+                if end > limit {
+                    return Err(ErrorKind::InvalidData.into());
+                }
                 let line = self.read.drain(..=end).collect::<Vec<_>>();
                 return Ok(Some(String::from_utf8_lossy(&line[..end]).into_owned()));
             }
-            if self.read.len() > LONGEST {
+            if self.read.len() > limit {
                 return Err(ErrorKind::InvalidData.into());
             }
             if until.is_some_and(|until| !self.something_comes(until)) {
                 return Err(ErrorKind::TimedOut.into());
             }
             let mut chunk = [0; 4096];
-            match self.pipe.read(&mut chunk) {
+            let size = chunk.len().min(limit + 1 - self.read.len());
+            match self.pipe.read(&mut chunk[..size]) {
                 Ok(0) => return Ok(None),
                 Ok(read) => self.read.extend_from_slice(&chunk[..read]),
                 Err(error)
@@ -280,6 +290,7 @@ mod tests {
         let ask = || Ask::JudgeBy {
             rules: Rules {
                 mode: Mode::Observe,
+                check_device_registration: false,
                 allow: vec![AllowedProgram {
                     program: "C:/apps/speaker.exe".into(),
                     sha256: "ab".repeat(32),
