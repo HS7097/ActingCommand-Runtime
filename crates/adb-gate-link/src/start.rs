@@ -109,6 +109,10 @@ impl GateStart {
             ("--protected-adb", self.protected_adb.clone().into()),
             ("--protected-sha256", self.protected_sha256.clone().into()),
             ("--mode", rules.mode.word().into()),
+            (
+                "--check-device-registration",
+                rules.check_device_registration.to_string().into(),
+            ),
         ]
         .into_iter()
         .chain(allow)

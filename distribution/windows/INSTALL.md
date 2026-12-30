@@ -86,9 +86,10 @@ or with another file in its place, no package with an external step runs.
 Since 0.12.196 it also holds `actingcommand-adb-gate.exe`, in the manifest too: once
 the configuration gives the adb server a port of its own (`adb_gate.server_port`),
 the watchdog and the Runtime start it to stand on adb's own port, 5037. While that
-key is 5037, the default, nothing starts it. From 0.12.198, while it stands, it also
-ends the adb servers other programs start on other ports, those of an emulator's own
-tools among them (`contracts/runtime-config.md`, "The adb gate").
+key is 5037, the default, nothing starts it. From 0.12.198, while it stands in
+`enforce` or `observe`, it also ends the adb servers other programs start on other
+ports, those of an emulator's own tools among them (`contracts/runtime-config.md`,
+"The adb gate").
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime
 v0.11.6; `platform-tools-v3` Tools artifacts built before that release also hold
 it (ten files). Historical Tools artifacts with `platform-tools-v2` hold
@@ -318,7 +319,8 @@ fails the check only when an instance uses that adb.
 doctor output; its device commands run in the Runtime. That label does not show
 which adb the Runtime uses.
 
-Sharing the adb server (port 5037) with other tools:
+**Default: shared server on 5037.** With `adb_gate.server_port` set to 5037 or
+omitted, there is no gate. An update does not change this port. In this setup:
 
 - Do not point ALAS, MAA or other tools at the install root's adb. To use 37.0.1
   there as well, keep a separate byte-identical copy elsewhere.
@@ -332,6 +334,29 @@ Sharing the adb server (port 5037) with other tools:
   process, not by `adb kill-server`. The port is the configuration's
   `adb_gate.server_port`, 5037 by default; `ANDROID_ADB_SERVER_PORT` of the
   Runtime's environment is no longer read.
+
+**With the gate on 5037.** If `adb_gate.server_port` names a different port,
+the Runtime uses that port and the gate listens on 5037. See "Changing the port"
+in `contracts/runtime-config.md` before changing it. Since 0.12.203:
+
+- A tool that runs adb through the gate must use the installed
+  `tools\platform-tools\adb.exe`. A copy elsewhere fails even if its bytes match.
+  No mode, list entry or external job exempts it.
+- A tool outside an external job that speaks directly to 5037 can ask for the server version or list
+  devices. For device access it must identify one target. By default it can
+  reach a device outside the Runtime, but a managed Android phone or emulator,
+  even idle or paused, requires an `adb_gate.allow` entry matching the tool's full
+  path and SHA-256. Programs in an active external job stay within its loan.
+- `observe` counts unlisted access to a managed device instead of refusing it.
+  If ownership cannot be checked, both `enforce` and `observe` refuse requests
+  that need the check. See `provider.adb_gate` and `adb_gate_program_refused`.
+  Setting `adb_gate.check_device_registration` to `false` skips just this check.
+  Mode `off` skips it and leaves other servers running. Caller identity, explicit
+  targets for direct clients, shared server protection and external loans still apply.
+
+The new boolean defaults to `true`. Editing it requires an `actingd-config`
+revision 79 writer. Before reverting to an older reader, clear any override and
+remove the key from the configuration file, even if set to its default.
 
 ## Start, inspect and close
 

@@ -5,18 +5,19 @@
 // are the test's, on a clock the test moves; one test lets the watch run on its own thread. No gate, no
 // pipe and no adb is touched.
 
+use super::gate_369_s6c::{instance_scope, pause};
 use super::*;
 use actingcommand_adb_gate_link::{
     AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Closed, ClosedProgram,
-    ClosedServer, Counted, Counts, HeldLoan, KeptGate, LeftServer, Loan, Mode, News, Place,
-    ProtectedServer, Refused, Rules, Status, Trouble,
+    ClosedServer, Counted, Counts, DeviceOwnership, DeviceQueries, HeldLoan, KeptGate, LeftServer,
+    Loan, Mode, News, Place, ProtectedServer, Refused, Rules, Status, Trouble,
 };
-use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{
-    ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, PublicEventPayload,
-    RuntimeConfigManifest, RuntimeLifecyclePhase, RuntimePayload,
+    ConfigParameter, ConfigParameterSource, ConfigSettingChange, EmulatorRunningState, FactScalar,
+    PublicEventPayload, RuntimeConfigManifest, RuntimeLifecyclePhase, RuntimePayload,
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -24,7 +25,7 @@ use std::sync::Mutex;
 /// One row of the fact.
 type Row = BTreeMap<String, FactScalar>;
 
-/// The bound of the one positive wait here; it only ends a broken run.
+/// The bound of the positive waits here; it only ends a broken run.
 const GATE_WAIT: Duration = Duration::from_secs(60);
 const LOOK_MS: u64 = 10_000;
 const HOUR_MS: u64 = 3_600_000;
@@ -77,8 +78,30 @@ impl Drop for Told {
 struct FakeGate {
     said: Mutex<Said>,
     loans: Arc<Mutex<Loans>>,
+    devices: Mutex<VecDeque<Questions>>,
     /// Where each question is told.
     heard: Option<mpsc::Sender<()>>,
+}
+
+/// One gate's questions. Dropping the sender ends that gate's line.
+struct Questions {
+    asked: mpsc::Receiver<[u8; 32]>,
+    answers: mpsc::Sender<DeviceOwnership>,
+}
+
+impl DeviceQueries for Questions {
+    fn next(&mut self, _until: Instant) -> Result<Option<[u8; 32]>, Trouble> {
+        self.asked
+            .recv_timeout(GATE_WAIT)
+            .map(Some)
+            .map_err(|_| Trouble::of(AdbGateTrouble::Silent))
+    }
+
+    fn answer(&mut self, ownership: DeviceOwnership) -> Result<(), Trouble> {
+        self.answers
+            .send(ownership)
+            .map_err(|_| Trouble::of(AdbGateTrouble::Silent))
+    }
 }
 
 impl FakeGate {
@@ -97,6 +120,7 @@ impl FakeGate {
                     began_ms: 1_000,
                     mode: Mode::Enforce,
                     allow: Vec::new(),
+                    check_device_registration: true,
                     stand: Place::Held { process_id: 12 },
                     server: Place::Held { process_id: 25 },
                     server_started: true,
@@ -114,6 +138,7 @@ impl FakeGate {
                 asked: 0,
             }),
             loans: Arc::default(),
+            devices: Mutex::default(),
             heard: None,
         }
     }
@@ -159,6 +184,7 @@ impl KeptGate for FakeGate {
             Ask::JudgeBy { rules } => {
                 said.status.mode = rules.mode;
                 said.status.allow.clone_from(&rules.allow);
+                said.status.check_device_registration = rules.check_device_registration;
                 said.told.push(rules);
             }
             Ask::Recorded { news, lost } => {
@@ -183,6 +209,16 @@ impl KeptGate for FakeGate {
             gate: loans.gate,
             loans: Arc::clone(&self.loans),
         }))
+    }
+
+    fn device_queries(&self) -> Result<Box<dyn DeviceQueries>, Trouble> {
+        let line = self
+            .devices
+            .lock()
+            .expect("questions")
+            .pop_front()
+            .ok_or_else(|| Trouble::of(AdbGateTrouble::Absent))?;
+        Ok(Box::new(line))
     }
 }
 
@@ -209,6 +245,7 @@ impl RuntimeDaemonReporter for DaemonLog {
 struct Runs {
     host: RuntimeHost,
     instance: InstanceId,
+    state: Arc<FakeState>,
     clock: Arc<ManualRuntimeClock>,
     log: Arc<DaemonLog>,
 }
@@ -224,6 +261,10 @@ fn started(
         ("adb_gate.server_port", FactScalar::Integer(port)),
         ("adb_gate.mode", FactScalar::String("enforce".to_owned())),
         ("adb_gate.allow", FactScalar::String("[]".to_owned())),
+        (
+            "adb_gate.check_device_registration",
+            FactScalar::Boolean(true),
+        ),
         (OTHER_KEY, FactScalar::Integer(15)),
     ]
     .into_iter()
@@ -247,18 +288,16 @@ fn started(
     if let Some(gate) = gate {
         host = host.with_adb_gate(gate);
     }
+    let state = Arc::new(FakeState::default());
     let host = RuntimeHost::start(
         host,
-        Arc::new(FakeProvider::one(
-            "node.a",
-            instance,
-            Arc::new(FakeState::default()),
-        )),
+        Arc::new(FakeProvider::one("node.a", instance, Arc::clone(&state))),
     )
     .expect("a Runtime");
     Runs {
         host,
         instance,
+        state,
         clock,
         log,
     }
@@ -434,6 +473,7 @@ fn the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew() 
     let off = Rules {
         mode: Mode::Off,
         allow: Vec::new(),
+        check_device_registration: true,
     };
     assert_eq!(gate.said().told, std::slice::from_ref(&off));
     assert_eq!(runtime.row()["mode"], text("off"));
@@ -454,6 +494,17 @@ fn the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew() 
     assert_eq!(gate.said().told, [off.clone(), listed.clone()]);
     runtime.look();
     assert_eq!(gate.said().told.len(), 2, "it goes by them");
+    runtime.configure(&[("adb_gate.check_device_registration", Some(json!(false)))]);
+    runtime.tick();
+    let skipped = Rules {
+        check_device_registration: false,
+        ..listed.clone()
+    };
+    assert_eq!(gate.said().told.last(), Some(&skipped));
+    assert_eq!(
+        runtime.row()["check_device_registration"],
+        FactScalar::Boolean(false)
+    );
 
     {
         let mut said = gate.said();
@@ -461,9 +512,20 @@ fn the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew() 
         said.status.began_ms = 2_000;
         said.status.mode = Mode::Enforce;
         said.status.allow.clear();
+        said.status.check_device_registration = true;
     }
     runtime.look();
-    assert_eq!(gate.said().told, [off, listed.clone(), listed]);
+    assert_eq!(
+        gate.said().told,
+        [off, listed.clone(), skipped.clone(), skipped]
+    );
+    runtime.configure(&[("adb_gate.check_device_registration", None)]);
+    runtime.tick();
+    assert_eq!(gate.said().told.last(), Some(&listed));
+    assert_eq!(
+        runtime.row()["check_device_registration"],
+        FactScalar::Boolean(true)
+    );
 
     runtime.configure(&[("adb_gate.mode", None), ("adb_gate.allow", None)]);
     runtime.tick();
@@ -918,6 +980,7 @@ fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
             ("answers", FactScalar::Boolean(true)),
             ("server_port", FactScalar::Integer(25_037)),
             ("mode", text("enforce")),
+            ("check_device_registration", FactScalar::Boolean(true)),
             ("allowed_programs", FactScalar::Integer(0)),
             ("began_at_unix_ms", FactScalar::TimestampMs(1_000)),
             ("stand", text("held")),
@@ -1325,19 +1388,130 @@ fn another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs() {
     runtime.close();
 }
 
-// The watch runs on a thread of its own once the Runtime starts it, asks the gate without being told to,
-// and ends with the Runtime.
+// The watch asks the gate without being told to. On its other line an answer follows the current
+// registration, including a phone bound anew and a stopped emulator, without waiting for a look.
+// A lost line is reported once and replaced. Both threads end with the Runtime.
 #[test]
 fn the_watch_asks_the_gate_by_itself_and_ends_with_the_runtime() {
     let root = TempDir::new().expect("a state root");
     let (heard, asked) = mpsc::channel();
+    let line = || {
+        let (ask, asked) = mpsc::channel();
+        let (answers, receive) = mpsc::channel();
+        (Questions { asked, answers }, ask, receive)
+    };
+    let (first, ask, receive) = line();
+    let (second, again, after) = line();
     let gate = Arc::new(FakeGate {
         heard: Some(heard),
+        devices: Mutex::new(VecDeque::from([first, second])),
         ..FakeGate::new()
     });
     let runtime = runs(&root, &gate);
     runtime.host.start_adb_gate_watch().expect("a watch");
     asked.recv_timeout(GATE_WAIT).expect("a question");
     runtime.host.start_adb_gate_watch().expect("the same one");
+    let opens = || {
+        runtime.state.open_count.load(Ordering::Acquire)
+            + runtime.state.capture_open_count.load(Ordering::Acquire)
+    };
+    let before = opens();
+
+    let query = |name: &str| {
+        ask.send(device_token(name).expect("a target"))
+            .expect("a question");
+        receive.recv_timeout(GATE_WAIT).expect("an answer")
+    };
+    const PHONE: &str = "TESTGATEPHONE1";
+    const OTHER: &str = "TESTGATEPHONE2";
+    let emulator = |port, state| {
+        let resolved = fake_discovered_instance(runtime.instance, port);
+        runtime
+            .host
+            .set_emulator_for_test("node.a", resolved.adb_endpoint().cloned(), state)
+            .expect("the emulator");
+    };
+    assert_eq!(
+        query(PHONE),
+        DeviceOwnership::Unknown,
+        "physical registration without an endpoint"
+    );
+    let paused = pause(&runtime.host, instance_scope("node.a"), 1_229);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    emulator(Some(16_512), EmulatorRunningState::observed(true, 1));
+    assert_eq!(query("localhost:16512"), DeviceOwnership::Managed);
+    assert_eq!(query(PHONE), DeviceOwnership::Unmanaged);
+    emulator(Some(16_513), EmulatorRunningState::observed(true, 2));
+    assert_eq!(query("127.0.0.1:16512"), DeviceOwnership::Unmanaged);
+    assert_eq!(query("[::1]:16513"), DeviceOwnership::Managed);
+    emulator(None, EmulatorRunningState::Unknown);
+    assert_eq!(query(PHONE), DeviceOwnership::Unknown);
+    emulator(None, EmulatorRunningState::observed(false, 3));
+    assert_eq!(query(PHONE), DeviceOwnership::Unmanaged);
+
+    let bind = |phone| {
+        let endpoint = ResolvedAdbEndpoint::new("127.0.0.1", 0, true).with_handset(phone);
+        runtime
+            .host
+            .replace_instance_endpoint_for_test(
+                "node.a",
+                Some(ResolvedInstanceEndpoint::Bound(endpoint)),
+            )
+            .expect("the handset");
+    };
+    bind(HandsetEndpoint::Unbound);
+    assert_eq!(query(PHONE), DeviceOwnership::Unmanaged);
+    bind(gate_398_rd1b::bound("node.a", PHONE));
+    assert_eq!(query(PHONE), DeviceOwnership::Managed);
+    assert_eq!(query(OTHER), DeviceOwnership::Unmanaged);
+    bind(gate_398_rd1b::bound("node.a", OTHER));
+    assert_eq!(query(PHONE), DeviceOwnership::Unmanaged);
+    assert_eq!(query(OTHER), DeviceOwnership::Managed);
+    bind(HandsetEndpoint::Ios(None));
+    assert_eq!(query(OTHER), DeviceOwnership::Unmanaged);
+
+    // A serial set directly in an entry takes precedence over its host and port.
+    let serial = ResolvedAdbEndpoint::new("127.0.0.1", 16_512, true);
+    runtime
+        .host
+        .replace_instance_endpoint_for_test("node.a", Some(ResolvedInstanceEndpoint::Bound(serial)))
+        .expect("the explicit entry");
+    assert_eq!(
+        query(PHONE),
+        DeviceOwnership::Unknown,
+        "no address from the provider"
+    );
+    let explicit = ExternalRunnerDevice {
+        adb_path: "neutral-adb".to_owned(),
+        address: PHONE.to_owned(),
+    };
+    *runtime
+        .state
+        .external_runner_device
+        .lock()
+        .expect("a target") = Some(explicit);
+    assert_eq!(query("127.0.0.1:16512"), DeviceOwnership::Unmanaged);
+    assert_eq!(query(PHONE), DeviceOwnership::Managed);
+
+    drop(ask);
+    again
+        .send(device_token(PHONE).expect("a target"))
+        .expect("a new line");
+    assert_eq!(
+        after.recv_timeout(GATE_WAIT).expect("an answer"),
+        DeviceOwnership::Managed
+    );
+    let recorded = runtime.recorded();
+    let [(severity, outcome)] = recorded.as_slice() else {
+        panic!("one warning: {recorded:?}");
+    };
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(outcome.code().as_str(), "adb_gate_registry_unavailable");
+    assert_eq!(
+        Value::Object(outcome.values().clone()),
+        json!({"adb_gate_trouble": "silent"})
+    );
+    assert_eq!(opens(), before);
+    drop(again);
     runtime.close();
 }
