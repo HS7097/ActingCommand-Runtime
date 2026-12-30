@@ -94,8 +94,10 @@ use crate::codes::{
 use crate::front::Connection;
 use crate::{overview, runtime_facts};
 use actingcommand_contract::adb_child::{DEFAULT_ADB_SERVER_PORT, adb_command};
-use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
-use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, RawSource};
+use actingcommand_contract::codes::{
+    ContractCode, RuntimeContractCode, SanitizationCode, SharedCode,
+};
+use actingcommand_contract::outcome::{CauseRelation, Code, Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     CONFIG_SELECTION_FACT_KEY, DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem,
     DeviceBindings, DeviceBindingsFile, DeviceBoundVia, DeviceLinkState, DeviceSystem, FactValue,
@@ -107,7 +109,7 @@ use actingcommand_host_metrics::{
     LoopbackListener, ProcessImage, loopback_listener, process_image,
 };
 use actingcommand_ledger::Sha256SecretFingerprinter;
-use actingcommand_runtime_client::RuntimeClient;
+use actingcommand_runtime_client::{ClientCode, RuntimeClient};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1423,11 +1425,78 @@ fn same_place(left: &Path, right: &Path) -> bool {
     )
 }
 
-fn binding_read_manifest(root: &Path) -> Result<Value, &'static str> {
+/// Unavailable evidence is not a negative reading. Preserve a registered cause as a typed
+/// code until the display boundary; the remaining words describe incomplete observations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BindingProblem {
+    Registered(Code),
+    RuntimeFileUnavailable,
+    RuntimeFilesChanged,
+    RuntimeImageMismatch,
+    RuntimeListenerUnavailable,
+    RuntimeListenerMismatch,
+    RuntimeProcessUnavailable,
+    RuntimeProcessMismatch,
+    ConfigSelectionUnavailable,
+    IosDevicesUnlisted,
+    RuntimeSelectionChanged,
+    ConfigUnreadable,
+    BindingFileUnreadable,
+    BindingInputsChanged,
+    ConfigurationIncomplete,
+    InstanceRegistryMismatch,
+    MissingHandsetBindings,
+    HandsetRegistryMismatch,
+    BindingAliasUnknown,
+    BindingSystemMismatch,
+    DeviceKeyInvalid,
+    DeviceKeyMissing,
+    AmbiguousUsbDevice,
+    UsbBindingMismatch,
+    BindingGroupMismatch,
+}
+
+impl BindingProblem {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Registered(code) => code.as_str(),
+            Self::RuntimeFileUnavailable => "runtime_file_unavailable",
+            Self::RuntimeFilesChanged => "runtime_files_changed",
+            Self::RuntimeImageMismatch => "runtime_image_mismatch",
+            Self::RuntimeListenerUnavailable => "runtime_listener_unavailable",
+            Self::RuntimeListenerMismatch => "runtime_listener_mismatch",
+            Self::RuntimeProcessUnavailable => "runtime_process_unavailable",
+            Self::RuntimeProcessMismatch => "runtime_process_mismatch",
+            Self::ConfigSelectionUnavailable => "config_selection_unavailable",
+            Self::IosDevicesUnlisted => IOS_DEVICES_UNLISTED_MEMBER,
+            Self::RuntimeSelectionChanged => "runtime_selection_changed",
+            Self::ConfigUnreadable => CONFIG_UNREADABLE,
+            Self::BindingFileUnreadable => "binding_file_unreadable",
+            Self::BindingInputsChanged => "binding_inputs_changed",
+            Self::ConfigurationIncomplete => "configuration_incomplete",
+            Self::InstanceRegistryMismatch => "instance_registry_mismatch",
+            Self::MissingHandsetBindings => "missing_handset_bindings",
+            Self::HandsetRegistryMismatch => "handset_registry_mismatch",
+            Self::BindingAliasUnknown => "binding_alias_unknown",
+            Self::BindingSystemMismatch => "binding_system_mismatch",
+            Self::DeviceKeyInvalid => DeviceBindingProblem::DeviceKeyInvalid.as_str(),
+            Self::DeviceKeyMissing => "device_key_missing",
+            Self::AmbiguousUsbDevice => "ambiguous_usb_device",
+            Self::UsbBindingMismatch => "usb_binding_mismatch",
+            Self::BindingGroupMismatch => "binding_group_mismatch",
+        }
+    }
+}
+
+fn binding_read_manifest(root: &Path) -> Result<Value, BindingProblem> {
     match runtime_facts::runtime_manifest_for(root, 50) {
         Ok(Some(manifest)) => Ok(manifest),
-        Ok(None) => Err("runtime_operation_unsupported"),
-        Err(_) => Err("install_build_manifest_unreadable"),
+        Ok(None) => Err(BindingProblem::Registered(
+            ClientCode::RuntimeOperationUnsupported.code(),
+        )),
+        Err(_) => Err(BindingProblem::Registered(
+            ActingctlCode::InstallBuildManifestUnreadable.code(),
+        )),
     }
 }
 
@@ -1448,12 +1517,16 @@ struct BindingFile {
 }
 
 /// A later installation at the same path cannot speak for an earlier process.
-fn binding_file(path: &Path, started: SystemTime) -> Result<BindingFile, &'static str> {
-    let file = fs::metadata(path).map_err(|_| "runtime_file_unavailable")?;
-    let created = file.created().map_err(|_| "runtime_file_unavailable")?;
-    let modified = file.modified().map_err(|_| "runtime_file_unavailable")?;
+fn binding_file(path: &Path, started: SystemTime) -> Result<BindingFile, BindingProblem> {
+    let file = fs::metadata(path).map_err(|_| BindingProblem::RuntimeFileUnavailable)?;
+    let created = file
+        .created()
+        .map_err(|_| BindingProblem::RuntimeFileUnavailable)?;
+    let modified = file
+        .modified()
+        .map_err(|_| BindingProblem::RuntimeFileUnavailable)?;
     if !file.is_file() || created > started || modified > started {
-        return Err("runtime_files_changed");
+        return Err(BindingProblem::RuntimeFilesChanged);
     }
     Ok(BindingFile {
         created,
@@ -1464,9 +1537,13 @@ fn binding_file(path: &Path, started: SystemTime) -> Result<BindingFile, &'stati
 
 /// Only the explicit comparison reads this file, once. Check the same manifest that declared
 /// the capability; never open a path obtained from its rows.
-fn check_binding_program(program: &Path, size: u64, manifest: &Value) -> Result<(), &'static str> {
+fn check_binding_program(
+    program: &Path,
+    size: u64,
+    manifest: &Value,
+) -> Result<(), BindingProblem> {
     use sha2::{Digest, Sha256};
-    let mismatch = "runtime_image_mismatch";
+    let mismatch = BindingProblem::RuntimeImageMismatch;
     let mut files = manifest["files"]
         .as_array()
         .ok_or(mismatch)?
@@ -1481,10 +1558,10 @@ fn check_binding_program(program: &Path, size: u64, manifest: &Value) -> Result<
         return Err(mismatch);
     }
     let expected = row["sha256"].as_str().ok_or(mismatch)?;
-    let file = fs::File::open(program).map_err(|_| "runtime_file_unavailable")?;
+    let file = fs::File::open(program).map_err(|_| BindingProblem::RuntimeFileUnavailable)?;
     let mut hash = Sha256::new();
     let read = std::io::copy(&mut file.take(size.saturating_add(1)), &mut hash)
-        .map_err(|_| "runtime_file_unavailable")?;
+        .map_err(|_| BindingProblem::RuntimeFileUnavailable)?;
     if read != size || !expected.eq_ignore_ascii_case(&format!("{:x}", hash.finalize())) {
         return Err(mismatch);
     }
@@ -1497,40 +1574,43 @@ fn binding_owner(
     client: &RuntimeClient,
     root: &Path,
     state_root: &Path,
-) -> Result<BindingOwner, &'static str> {
+) -> Result<BindingOwner, BindingProblem> {
     client
         .verify_current_owner(state_root)
-        .map_err(|error| error.code().as_str())?;
+        .map_err(|error| BindingProblem::Registered(error.code()))?;
     let info = client.runtime_info();
     // loopback_listener identifies the owner of 127.0.0.1 only, not another local address.
     if info.host() != "127.0.0.1" {
-        return Err("runtime_listener_unavailable");
+        return Err(BindingProblem::RuntimeListenerUnavailable);
     }
     match loopback_listener(info.port()) {
         Ok(LoopbackListener::Process(pid)) if pid == info.pid() => {}
-        Ok(_) => return Err("runtime_listener_mismatch"),
-        Err(_) => return Err("runtime_listener_unavailable"),
+        Ok(_) => return Err(BindingProblem::RuntimeListenerMismatch),
+        Err(_) => return Err(BindingProblem::RuntimeListenerUnavailable),
     }
-    let image = process_image(info.pid()).ok_or("runtime_process_unavailable")?;
+    let image = process_image(info.pid()).ok_or(BindingProblem::RuntimeProcessUnavailable)?;
     let created = image
         .created_at_windows_100ns
         .checked_sub(116_444_736_000_000_000)
-        .ok_or("runtime_process_unavailable")?;
+        .ok_or(BindingProblem::RuntimeProcessUnavailable)?;
     let started = UNIX_EPOCH
         .checked_add(Duration::from_nanos(
             created
                 .checked_mul(100)
-                .ok_or("runtime_process_unavailable")?,
+                .ok_or(BindingProblem::RuntimeProcessUnavailable)?,
         ))
-        .ok_or("runtime_process_unavailable")?;
+        .ok_or(BindingProblem::RuntimeProcessUnavailable)?;
     let program = fs::canonicalize(root)
-        .map_err(|_| "install_root_unavailable")?
+        .map_err(|_| {
+            BindingProblem::Registered(RuntimeContractCode::InstallRootUnavailable.code())
+        })?
         .join("runtime")
         .join(DAEMON);
     if created / 10_000 > info.started_at_unix_ms()
-        || fs::canonicalize(&image.path).map_err(|_| "runtime_process_unavailable")? != program
+        || fs::canonicalize(&image.path).map_err(|_| BindingProblem::RuntimeProcessUnavailable)?
+            != program
     {
-        return Err("runtime_process_mismatch");
+        return Err(BindingProblem::RuntimeProcessMismatch);
     }
     Ok(BindingOwner {
         image,
@@ -1544,24 +1624,28 @@ fn binding_owner(
 fn binding_selection(
     client: &RuntimeClient,
     hash: &str,
-) -> Result<(RuntimeFactRecord, u64), &'static str> {
+) -> Result<(RuntimeFactRecord, u64), BindingProblem> {
     let facts = client
         .runtime_fact_snapshot_kept(&[CONFIG_SELECTION_FACT_KEY], true)
-        .map_err(|error| error.code().as_str())?;
+        .map_err(|error| BindingProblem::Registered(error.code()))?;
     let snapshot = &facts.snapshot;
     let [record] = snapshot.records.as_slice() else {
-        return Err("config_selection_unavailable");
+        return Err(BindingProblem::ConfigSelectionUnavailable);
     };
-    let version = facts.config_version.ok_or("config_selection_unavailable")?;
+    let version = facts
+        .config_version
+        .ok_or(BindingProblem::ConfigSelectionUnavailable)?;
     if snapshot.parts != 1
         || record.source != actingcommand_contract::OriginModule::Runtime
         || record.ttl_ms.is_some()
         || !matches!(&record.value, FactValue::RecordList(rows) if rows.len() == 1)
     {
-        return Err("config_selection_unavailable");
+        return Err(BindingProblem::ConfigSelectionUnavailable);
     }
     if overview::running_selection(snapshot, "config_sha256") != Some(hash) {
-        return Err("config_generation_mismatch");
+        return Err(BindingProblem::Registered(
+            ActingctlCode::ConfigGenerationMismatch.code(),
+        ));
     }
     Ok((record.clone(), version))
 }
@@ -1610,7 +1694,7 @@ fn list_with_runtime(
     let before = binding_read_manifest(installed).and_then(|manifest| {
         let client = connection
             .reach(state_root, |config| config)
-            .map_err(|error| error.code().as_str())?;
+            .map_err(|error| BindingProblem::Registered(error.code()))?;
         let owner = binding_owner(&client, installed, state_root)?;
         check_binding_program(Path::new(&owner.image.path), owner.program.size, &manifest)?;
         let selection = binding_selection(&client, &hash)?;
@@ -1643,34 +1727,35 @@ fn list_with_runtime(
     )?;
     let comparison = before.and_then(|(client, owner, selection, manifest)| {
         if unlisted.is_some() {
-            return Err("ios_devices_unlisted");
+            return Err(BindingProblem::IosDevicesUnlisted);
         }
         if binding_owner(&client, installed, state_root)? != owner {
-            return Err("runtime_process_mismatch");
+            return Err(BindingProblem::RuntimeProcessMismatch);
         }
         if binding_read_manifest(installed)? != manifest {
-            return Err("runtime_files_changed");
+            return Err(BindingProblem::RuntimeFilesChanged);
         }
         let status = client
             .status_with_handset_bindings()
-            .map_err(|error| error.code().as_str())?;
+            .map_err(|error| BindingProblem::Registered(error.code()))?;
         if status.source().is_none()
             || status.owner_epoch() != client.runtime_info().owner_epoch()
             || binding_selection(&client, &hash)? != selection
             || binding_owner(&client, installed, state_root)? != owner
         {
-            return Err("runtime_selection_changed");
+            return Err(BindingProblem::RuntimeSelectionChanged);
         }
         if !same_place(installed, root)
             || !same_place(&selected, state_root)
-            || overview::read_bounded(&config, CONFIG_LIMIT).map_err(|_| "config_unreadable")?
+            || overview::read_bounded(&config, CONFIG_LIMIT)
+                .map_err(|_| BindingProblem::ConfigUnreadable)?
                 != bytes
-            || binding_image(state_root).map_err(|_| "binding_file_unreadable")? != file
+            || binding_image(state_root).map_err(|_| BindingProblem::BindingFileUnreadable)? != file
         {
-            return Err("binding_inputs_changed");
+            return Err(BindingProblem::BindingInputsChanged);
         }
         if binding_read_manifest(installed)? != manifest {
-            return Err("runtime_files_changed");
+            return Err(BindingProblem::RuntimeFilesChanged);
         }
         compare_bindings(
             &status,
@@ -1691,7 +1776,7 @@ fn list_with_runtime(
     }
     answer.insert(
         "runtime_bindings".to_owned(),
-        comparison.unwrap_or_else(|why| json!({"state": "unavailable", "why": why})),
+        comparison.unwrap_or_else(|why| json!({"state": "unavailable", "why": why.as_str()})),
     );
     Ok(answer)
 }
@@ -1702,7 +1787,7 @@ fn list_with_runtime(
 fn check_registration(
     status: &RuntimeControlPlaneStatus,
     document: &Value,
-) -> Result<(), &'static str> {
+) -> Result<(), BindingProblem> {
     #[derive(Deserialize)]
     struct Registered {
         instance_id: InstanceId,
@@ -1710,26 +1795,28 @@ fn check_registration(
         entry: ConfigInstance,
     }
     let mut configured = Vec::<Registered>::deserialize(&document["instances"])
-        .map_err(|_| "configuration_incomplete")?;
+        .map_err(|_| BindingProblem::ConfigurationIncomplete)?;
     configured.sort_by(|a, b| a.entry.alias.cmp(&b.entry.alias));
     if configured.len() != status.instances().len() {
-        return Err("instance_registry_mismatch");
+        return Err(BindingProblem::InstanceRegistryMismatch);
     }
     let mut phones = status
         .handset_bindings()
-        .ok_or("missing_handset_bindings")?
+        .ok_or(BindingProblem::MissingHandsetBindings)?
         .iter();
     for (registered, instance) in configured.iter().zip(status.instances()) {
         let entry = &registered.entry;
         if registered.instance_id != instance.instance_id()
             || entry.alias != instance.instance_alias()
         {
-            return Err("instance_registry_mismatch");
+            return Err(BindingProblem::InstanceRegistryMismatch);
         }
         if let Some(device) = &entry.device
             && device.kind == InstanceDeviceKind::Handset
         {
-            let phone = phones.next().ok_or("missing_handset_bindings")?;
+            let phone = phones
+                .next()
+                .ok_or(BindingProblem::MissingHandsetBindings)?;
             if phone.instance_alias != entry.alias
                 || phone.instance_id != registered.instance_id
                 || phone.system.as_str()
@@ -1743,12 +1830,12 @@ fn check_registration(
                     .is_some_and(|value| !value.is_string())
                 || phone.device_group.as_deref() != entry.device_group()
             {
-                return Err("handset_registry_mismatch");
+                return Err(BindingProblem::HandsetRegistryMismatch);
             }
         }
     }
     if phones.next().is_some() {
-        return Err("handset_registry_mismatch");
+        return Err(BindingProblem::HandsetRegistryMismatch);
     }
     Ok(())
 }
@@ -1763,24 +1850,27 @@ fn compare_bindings(
     present: bool,
     keyer: &Keyer,
     devices: &[Value],
-) -> Result<Value, &'static str> {
+) -> Result<Value, BindingProblem> {
     check_registration(status, document)?;
     let phones = status
         .handset_bindings()
-        .ok_or("missing_handset_bindings")?;
+        .ok_or(BindingProblem::MissingHandsetBindings)?;
     let mut file = BTreeMap::new();
     for binding in bindings.iter() {
         let index = phones
             .binary_search_by(|phone| phone.instance_alias.cmp(&binding.alias))
-            .map_err(|_| "binding_alias_unknown")?;
+            .map_err(|_| BindingProblem::BindingAliasUnknown)?;
         if phones[index].system != binding.system() {
-            return Err("binding_system_mismatch");
+            return Err(BindingProblem::BindingSystemMismatch);
         }
         let key = match binding.serial() {
-            Some(serial) => keyer
-                .device_key(serial)
-                .map_err(|_| "fingerprinter_failed")?,
-            None => binding.device_key().ok_or("device_key_invalid")?.to_owned(),
+            Some(serial) => keyer.device_key(serial).map_err(|_| {
+                BindingProblem::Registered(SanitizationCode::FingerprinterFailed.code())
+            })?,
+            None => binding
+                .device_key()
+                .ok_or(BindingProblem::DeviceKeyInvalid)?
+                .to_owned(),
         };
         file.insert(binding.alias.as_str(), key);
     }
@@ -1791,12 +1881,12 @@ fn compare_bindings(
     for device in devices.iter().filter(|device| device["transport"] == USB) {
         let key = device[DEVICE_KEY_MEMBER]
             .as_str()
-            .ok_or("device_key_missing")?;
+            .ok_or(BindingProblem::DeviceKeyMissing)?;
         let system = device[SYSTEM_MEMBER]
             .as_str()
             .unwrap_or(DeviceSystem::Android.as_str());
         if !listed.insert((system, key)) {
-            return Err("ambiguous_usb_device");
+            return Err(BindingProblem::AmbiguousUsbDevice);
         }
         let owners = |runtime: bool| {
             phones
@@ -1822,7 +1912,7 @@ fn compare_bindings(
             .filter_map(Value::as_str)
             .collect::<BTreeSet<_>>();
         if aliases != saved {
-            return Err("usb_binding_mismatch");
+            return Err(BindingProblem::UsbBindingMismatch);
         }
         usb.push(json!({
             "system": system, "device_key": key, "state": state(effective == saved),
@@ -1842,13 +1932,13 @@ fn compare_bindings(
             && let Some(other) = groups.insert(name, (system, saved))
             && other != (system, saved)
         {
-            return Err("binding_group_mismatch");
+            return Err(BindingProblem::BindingGroupMismatch);
         }
         if let Some(key) = saved
             && let Some(other) = shared.insert((system, key), group)
             && (group.is_none() || group != other)
         {
-            return Err("binding_group_mismatch");
+            return Err(BindingProblem::BindingGroupMismatch);
         }
         let presence = |key: Option<&str>| match key {
             None => "unbound",
@@ -3929,7 +4019,10 @@ mod tests {
         let compare = |status: &RuntimeControlPlaneStatus, config: &Value| {
             compare_bindings(status, config, &saved, true, &keyer, &devices)
         };
-        assert_eq!(compare(&status, &document), Err("missing_handset_bindings"));
+        assert_eq!(
+            compare(&status, &document),
+            Err(BindingProblem::MissingHandsetBindings)
+        );
         let matched = status
             .clone()
             .with_handset_bindings(phones.clone())
@@ -3987,7 +4080,7 @@ mod tests {
         document["instances"][0]["instance_id"] = document["instances"][1]["instance_id"].clone();
         assert_eq!(
             compare(&matched, &document),
-            Err("instance_registry_mismatch")
+            Err(BindingProblem::InstanceRegistryMismatch)
         );
     }
 
@@ -4102,7 +4195,7 @@ mod tests {
         fs::write(&image, b"another program").expect("same size, different image");
         assert_eq!(
             check_binding_program(&image, size, &files),
-            Err("runtime_image_mismatch")
+            Err(BindingProblem::RuntimeImageMismatch)
         );
         assert!(binding_file(&image, UNIX_EPOCH).is_err(), "a later file");
         let calls = std::cell::Cell::new(0);
